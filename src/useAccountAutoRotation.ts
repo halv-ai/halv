@@ -7,7 +7,6 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   autoRotationActive,
   autoRotationSetting,
-  autoRotationTarget,
   claudePanesBusy,
   claudeStaleSessionIds,
   finishAutoRotation,
@@ -15,7 +14,7 @@ import {
   nextAutoRotationStep,
   rememberRotatedAway,
   rotatedAwayIds,
-  rotatedAwayUntil,
+  runAutoRotation,
   type AutoRotationSettings,
   type RotatedAwayAccounts,
 } from "./accountAutoRotation.ts";
@@ -138,42 +137,57 @@ export function useAccountAutoRotation({
       setNotice((shown) => (shown?.kind === "failed" ? null : shown));
     }
     if (step.rotate && current.usedPercent !== null) {
-      void rotate(current.accountKey, current.usedPercent, settings.startPercent);
+      void rotate(current.accountKey, current.usedPercent, settings);
     }
   }, [active, busy, loaded, nowMs, reading.accountKey, reading.usedPercent, settings]);
 
-  async function rotate(accountKey: string, usedPercent: number, startPercent: number) {
+  async function rotate(
+    accountKey: string,
+    usedPercent: number,
+    thresholds: Pick<AutoRotationSettings, "startPercent" | "latestPercent">,
+  ) {
     const finish = (outcome: Parameters<typeof finishAutoRotation>[2]) => {
       watchRef.current = finishAutoRotation(watchRef.current, accountKey, outcome, Date.now());
     };
     try {
       const from = activeWalletAccount(walletStore.getSnapshot().state.claude);
       if (from?.id !== accountKey) return finish("cancelled");
-      // Only Orca knows the usage of the accounts that are not active.
-      const usage =
-        walletStore.getSnapshot().state.store === "orca"
-          ? await ipc.wallet.usage().catch(() => [])
-          : [];
-      // The active account, or the access, can change while the usage loads.
-      const state = walletStore.getSnapshot().state.claude;
-      if (state.activeId !== accountKey || !activeRef.current) return finish("cancelled");
-      const nowMs = Date.now();
-      const target = autoRotationTarget({
-        state,
-        usage,
-        activeUsedPercent: usedPercent,
-        startPercent,
-        rotatedAway: rotatedAwayIds(rotatedAway, nowMs),
-        nowMs,
-      });
-      if (!target) {
+      // The active account, the access, or the activity of the panes can
+      // change while the usage loads. runAutoRotation reads them again.
+      const run = await runAutoRotation(
+        { accountKey, usedPercent, settings: thresholds },
+        {
+          claude: () => walletStore.getSnapshot().state.claude,
+          // Only Orca knows the usage of the accounts that are not active.
+          loadUsage: () =>
+            walletStore.getSnapshot().state.store === "orca"
+              ? ipc.wallet.usage().catch(() => [])
+              : Promise.resolve([]),
+          active: () => activeRef.current,
+          busy: claudePanesBusyNow,
+          usedPercent: () => {
+            const latest = inputRef.current.reading;
+            return latest.accountKey === accountKey ? latest.usedPercent : null;
+          },
+          windows: () => inputRef.current.windows,
+          rotatedAway: (nowMs) => rotatedAwayIds(rotatedAway, nowMs),
+          select: (accountId) => walletStore.select("claude", accountId),
+          now: Date.now,
+        },
+      );
+      if (run.outcome === "cancelled") return finish("cancelled");
+      if (run.outcome === "noTarget") {
         finish("noTarget");
         setFallback(true);
         return;
       }
-      const until = rotatedAwayUntil(inputRef.current.windows, startPercent, nowMs);
-      const result = await walletStore.select("claude", target.account.id);
-      rotatedAway = rememberRotatedAway(rotatedAway, accountKey, until, Date.now());
+      const { target, result } = run;
+      rotatedAway = rememberRotatedAway(
+        rotatedAway,
+        accountKey,
+        run.rotatedAwayUntilMs,
+        Date.now(),
+      );
       accountRestartStore.apply(result.staleSessions);
       // The user opted in to automatic switches, so the stale Claude panes
       // restart between turns without a question.
