@@ -29,11 +29,11 @@ components.
 
 To make this file again, run `pnpm licenses:collect`.
 
-- Rust crates: 622
+- Rust crates: 621
 - npm packages: 121
 - Entries with a standard SPDX text: 37
 - Entries without license text (exceptions): 0
-- License texts: 386
+- License texts: 385
 
 ## Rust crates
 
@@ -907,7 +907,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-lang/cc-rs
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-84e1bbfebd74](#t-84e1bbfebd74) (`LICENSE-MIT`)
 
-### flate2 1.1.10
+### flate2 1.1.11
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/rust-lang/flate2-rs
@@ -943,7 +943,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/sfackler/foreign-types
 - License texts: [t-c5accbbd8546](#t-c5accbbd8546) (`LICENSE-APACHE`), [t-c9067b1cc20b](#t-c9067b1cc20b) (`LICENSE-MIT`)
 
-### form_urlencoded 1.2.2
+### form_urlencoded 1.2.3
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/servo/rust-url
@@ -1142,12 +1142,6 @@ To make this file again, run `pnpm licenses:collect`.
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-ae9791f02f2b](#t-ae9791f02f2b) (`LICENSE-MIT`)
 
 ### hashbrown 0.14.5
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/rust-lang/hashbrown
-- License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-ae9791f02f2b](#t-ae9791f02f2b) (`LICENSE-MIT`)
-
-### hashbrown 0.16.1
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/rust-lang/hashbrown
@@ -1534,7 +1528,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://gitlab.redox-os.org/redox-os/libredox.git
 - License texts: [t-7dbbefcddfaa](#t-7dbbefcddfaa) (`LICENSE`)
 
-### libsqlite3-sys 0.39.1
+### libsqlite3-sys 0.40.0
 
 - License: MIT
 - Source: https://github.com/rusqlite/rusqlite
@@ -2113,7 +2107,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/awxkee/pxfm
 - License texts: [t-5fef7bba6620](#t-5fef7bba6620) (`LICENSE-APACHE.md`), [t-2aa92cada643](#t-2aa92cada643) (`LICENSE.md`)
 
-### qrcode 0.14.1
+### qrcode 0.15.0
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/kennytm/qrcode-rust
@@ -2149,7 +2143,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/r-efi/r-efi
 - License texts: [t-c274f80372d9](#t-c274f80372d9) (standard SPDX text: Apache-2.0)
 
-### rand 0.10.3
+### rand 0.10.4
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/rust-random/rand
@@ -2229,14 +2223,14 @@ To make this file again, run `pnpm licenses:collect`.
 - Note: The crate contains code from BoringSSL, once_cell, and fiat-crypto.
 - License texts: [t-edb9c6dbff46](#t-edb9c6dbff46) (`LICENSE`), [t-e5a78f2b8153](#t-e5a78f2b8153) (`LICENSE-BoringSSL`), [t-07414b6c33f3](#t-07414b6c33f3) (`LICENSE-other-bits`), [t-769f80b5bcb4](#t-769f80b5bcb4) (`src/polyfill/once_cell/LICENSE-APACHE`), [t-740a360e4d9c](#t-740a360e4d9c) (`src/polyfill/once_cell/LICENSE-MIT`), [t-f1954d2b51ee](#t-f1954d2b51ee) (`third_party/fiat/LICENSE`)
 
-### rsqlite-vfs 0.1.1
+### rsqlite-vfs 0.2.0
 
 - License: MIT
-- Source: https://crates.io/crates/rsqlite-vfs/0.1.1
+- Source: https://github.com/Spxg/sqlite-wasm-rs
 - Note: The published package has no license file. The license text comes from its source repository.
 - License texts: [t-4a219f6afd09](#t-4a219f6afd09) (copy of the upstream text: `packages/sqlite-wasm-rs/LICENSE`)
 
-### rusqlite 0.41.1
+### rusqlite 0.43.0
 
 - License: MIT
 - Source: https://github.com/rusqlite/rusqlite
@@ -2597,7 +2591,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://gitlab.gnome.org/World/Rust/soup3-rs
 - License texts: [t-4603441e4a5a](#t-4603441e4a5a) (`LICENSE`)
 
-### sqlite-wasm-rs 0.5.5
+### sqlite-wasm-rs 0.6.3
 
 - License: MIT
 - Source: https://github.com/Spxg/sqlite-wasm-rs
@@ -2687,7 +2681,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/mystor/synstructure
 - License texts: [t-3a036676ec8c](#t-3a036676ec8c) (`LICENSE`)
 
-### sysinfo 0.40.1
+### sysinfo 0.40.4
 
 - License: MIT
 - Source: https://github.com/GuillaumeGomez/sysinfo
@@ -2735,25 +2729,25 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/bytecodealliance/target-lexicon
 - License texts: [t-c97b46182557](#t-c97b46182557) (`LICENSE`)
 
-### tauri 2.12.5
+### tauri 2.12.7
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-build 2.7.4
+### tauri-build 2.7.6
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-codegen 2.7.4
+### tauri-codegen 2.7.6
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-macros 2.7.4
+### tauri-macros 2.7.6
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
@@ -2784,13 +2778,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/tauri-apps/plugins-workspace
 - License texts: [t-eb8a6c846304](#t-eb8a6c846304) (`LICENSE.spdx`), [t-59899c6091b5](#t-59899c6091b5) (`LICENSE_APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE_MIT`)
 
-### tauri-plugin-notification 2.8.0
+### tauri-plugin-notification 2.8.1
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/plugins-workspace
 - License texts: [t-eb8a6c846304](#t-eb8a6c846304) (`LICENSE.spdx`), [t-59899c6091b5](#t-59899c6091b5) (`LICENSE_APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE_MIT`)
 
-### tauri-plugin-opener 2.7.2
+### tauri-plugin-opener 2.7.3
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/plugins-workspace
@@ -2814,19 +2808,19 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/tauri-apps/plugins-workspace
 - License texts: [t-eb8a6c846304](#t-eb8a6c846304) (`LICENSE.spdx`), [t-59899c6091b5](#t-59899c6091b5) (`LICENSE_APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE_MIT`)
 
-### tauri-runtime 2.12.2
+### tauri-runtime 2.12.4
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-runtime-wry 2.12.3
+### tauri-runtime-wry 2.12.5
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-utils 2.10.2
+### tauri-utils 2.10.4
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
@@ -2862,7 +2856,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/dtolnay/thiserror
 - License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### thiserror 2.0.18
+### thiserror 2.0.21
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/dtolnay/thiserror
@@ -2874,7 +2868,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/dtolnay/thiserror
 - License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### thiserror-impl 2.0.18
+### thiserror-impl 2.0.21
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/dtolnay/thiserror
@@ -3115,7 +3109,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/briansmith/untrusted
 - License texts: [t-a1fff3442978](#t-a1fff3442978) (`LICENSE.txt`)
 
-### url 2.5.8
+### url 2.5.9
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/servo/rust-url
@@ -3732,7 +3726,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### zeroize 1.9.1
+### zeroize 1.9.2
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/RustCrypto/utils
@@ -3800,11 +3794,11 @@ To make this file again, run `pnpm licenses:collect`.
 
 ## npm packages
 
-### @tauri-apps/api 2.12.4
+### @tauri-apps/api 2.12.5
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
-- License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`), [t-7c667b0cf986](#t-7c667b0cf986) (`LICENSE.spdx`)
+- License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
 ### @tauri-apps/plugin-dialog 2.8.4
 
@@ -3812,7 +3806,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/tauri-apps/plugins-workspace
 - License texts: [t-eb8a6c846304](#t-eb8a6c846304) (`LICENSE.spdx`), [t-c274f80372d9](#t-c274f80372d9) (standard SPDX text: Apache-2.0)
 
-### @tauri-apps/plugin-notification 2.8.0
+### @tauri-apps/plugin-notification 2.8.1
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/tauri-apps/plugins-workspace
@@ -14884,31 +14878,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-```
-
-### t-7c667b0cf986
-
-```text
-SPDXVersion: SPDX-2.1
-DataLicense: CC0-1.0
-PackageName: tauri
-DataFormat: SPDXRef-1
-PackageSupplier: Organization: The Tauri Programme in the Commons Conservancy
-PackageHomePage: https://tauri.app
-PackageLicenseDeclared: Apache-2.0
-PackageLicenseDeclared: MIT
-PackageCopyrightText: 2019-2025, The Tauri Programme in the Commons Conservancy
-PackageSummary: <text>Tauri is a rust project that enables developers to make secure
-and small desktop applications using a web frontend.
-                </text>
-PackageComment: <text>The package includes the following libraries; see
-Relationship information.
-                </text>
-Created: 2019-05-20T09:00:00Z
-PackageDownloadLocation: git://github.com/tauri-apps/tauri
-PackageDownloadLocation: git+https://github.com/tauri-apps/tauri.git
-PackageDownloadLocation: git+ssh://github.com/tauri-apps/tauri.git
-Creator: Person: Daniel Thompson-Yvetot
 ```
 
 ### t-7cb9ce0134f3
