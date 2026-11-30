@@ -34,9 +34,47 @@ use std::{
     collections::HashMap,
     env, fs, io,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
+
+/// Permission for work that outlives the wallet lock. A new opt-in gets a
+/// fresh permission, so queued work from before an opt-out stays revoked.
+#[derive(Clone)]
+pub(super) struct Access(Arc<Mutex<bool>>);
+
+impl Access {
+    pub(super) fn new(active: bool) -> Self {
+        Self(Arc::new(Mutex::new(active)))
+    }
+
+    pub(super) fn active(&self) -> bool {
+        *self.0.lock().expect("orca access lock poisoned")
+    }
+
+    /// Serialize the preference write with Orca I/O. A failed write leaves
+    /// the current permission intact.
+    pub(super) fn revoke_on_success<T, E>(
+        &self,
+        save: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut active = self.0.lock().expect("orca access lock poisoned");
+        let saved = save()?;
+        *active = false;
+        Ok(saved)
+    }
+
+    /// Hold permission through store I/O or the start of an RPC, never
+    /// while waiting for a reply or sleeping between attempts.
+    fn run<T>(&self, action: impl FnOnce() -> T) -> Result<T, OrcaError> {
+        let active = self.0.lock().expect("orca access lock poisoned");
+        if *active {
+            Ok(action())
+        } else {
+            Err(OrcaError::local("Halv now manages accounts. Try again."))
+        }
+    }
+}
 
 const PROFILE_INDEX_FILE: &str = "orca-profile-index.json";
 /// Orca reads this copy when the index itself is torn.
@@ -1021,15 +1059,17 @@ fn update_mirror(
 }
 
 /// Asks the running Orca for its accounts and updates the mirror.
-fn refresh_mirror(root: &Path) -> Result<(), OrcaError> {
+fn refresh_mirror(root: &Path, access: &Access) -> Result<(), OrcaError> {
     let generation = mirror_generation(root);
     let snapshot = call(
         root,
+        access,
         "accounts.list",
         json!({ "refreshUsage": false }),
         READ_TIMEOUT,
     )?;
-    update_mirror(root, generation, &snapshot, MIRROR_LIFETIME)
+    access
+        .run(|| update_mirror(root, generation, &snapshot, MIRROR_LIFETIME))?
         .map(|_| ())
         .ok_or_else(|| OrcaError::local("Orca sent an account list that Halv cannot read."))
 }
@@ -1061,11 +1101,17 @@ fn apply_answer(root: &Path, provider: WalletProvider, answer: &Value) -> bool {
 }
 
 /// Makes Halv show a change that Orca answered at once.
-fn after_change(root: &Path, provider: WalletProvider, answer: &Value) {
-    if apply_answer(root, provider, answer) {
+fn after_change(root: &Path, access: &Access, provider: WalletProvider, answer: &Value) {
+    if !matches!(
+        access.run(|| apply_answer(root, provider, answer)),
+        Ok(false)
+    ) {
         return;
     }
-    if let Err(error) = refresh_mirror(root) {
+    if let Err(error) = refresh_mirror(root, access) {
+        if !access.active() {
+            return;
+        }
         eprintln!(
             "wallet: could not read Orca's accounts after a change: {}",
             error.message
@@ -1076,11 +1122,13 @@ fn after_change(root: &Path, provider: WalletProvider, answer: &Value) {
 /// Makes `account_id` (or System default) the active account in Orca.
 pub(super) fn select(
     root: &Path,
+    access: &Access,
     provider: WalletProvider,
     account_id: Option<&str>,
 ) -> Result<(), String> {
     if let Some(id) = account_id {
-        let needs_sign_in = read_store(root)
+        let needs_sign_in = access
+            .run(|| read_store(root))?
             .and_then(|store| {
                 store
                     .provider(provider)
@@ -1099,14 +1147,15 @@ pub(super) fn select(
         WalletProvider::Claude => "accounts.selectClaude",
         WalletProvider::Codex => "accounts.selectCodex",
     };
-    let answer = call_starting(root, method, json!({ "accountId": account_id }))?;
-    after_change(root, provider, &answer);
+    let answer = call_starting(root, access, method, json!({ "accountId": account_id }))?;
+    after_change(root, access, provider, &answer);
     Ok(())
 }
 
 /// Removes an account from Orca. Orca deletes its folder and keychain item.
 pub(super) fn remove(
     root: &Path,
+    access: &Access,
     provider: WalletProvider,
     account_id: &str,
 ) -> Result<(), String> {
@@ -1114,8 +1163,8 @@ pub(super) fn remove(
         WalletProvider::Claude => "accounts.removeClaude",
         WalletProvider::Codex => "accounts.removeCodex",
     };
-    let answer = call_starting(root, method, json!({ "accountId": account_id }))?;
-    after_change(root, provider, &answer);
+    let answer = call_starting(root, access, method, json!({ "accountId": account_id }))?;
+    after_change(root, access, provider, &answer);
     Ok(())
 }
 
@@ -1140,10 +1189,11 @@ pub(super) fn claude_profiles_in_use(root: &Path) -> bool {
 /// would select the wrong account.
 pub(super) fn add_from_folder(
     root: &Path,
+    access: &Access,
     provider: WalletProvider,
     folder: &Path,
 ) -> Result<Option<String>, String> {
-    let before = account_ids_before_add(root, provider);
+    let before = account_ids_before_add(root, access, provider);
     let folder = folder.to_string_lossy().to_string();
     let (method, params) = match provider {
         WalletProvider::Claude => (
@@ -1152,27 +1202,33 @@ pub(super) fn add_from_folder(
         ),
         WalletProvider::Codex => ("accounts.addCodexFromHome", json!({ "sourceHome": folder })),
     };
-    let answer = match call_starting(root, method, params) {
+    let answer = match call_starting(root, access, method, params) {
         Ok(answer) => answer,
         Err(error) if provider == WalletProvider::Claude && claude_import_refused(&error) => {
             return Err(CLAUDE_ADD_IN_ORCA.to_string());
         }
         Err(error) => return Err(error.into()),
     };
-    let added = before.and_then(|before| {
-        parse_accounts(provider, answer.get("accounts"), None, root)
-            .into_iter()
-            .map(|account| account.id)
-            .find(|id| !before.contains(id))
-    });
-    after_change(root, provider, &answer);
+    let added = access.run(|| {
+        before.and_then(|before| {
+            parse_accounts(provider, answer.get("accounts"), None, root)
+                .into_iter()
+                .map(|account| account.id)
+                .find(|id| !before.contains(id))
+        })
+    })?;
+    after_change(root, access, provider, &answer);
     Ok(added)
 }
 
 /// The ids of Orca's accounts before an add. When Halv cannot read Orca's
 /// accounts now, it asks the running Orca. `None` means that Halv does not
 /// know them.
-fn account_ids_before_add(root: &Path, provider: WalletProvider) -> Option<Vec<String>> {
+fn account_ids_before_add(
+    root: &Path,
+    access: &Access,
+    provider: WalletProvider,
+) -> Option<Vec<String>> {
     let ids = |state: &OrcaProvider| {
         state
             .accounts
@@ -1180,20 +1236,23 @@ fn account_ids_before_add(root: &Path, provider: WalletProvider) -> Option<Vec<S
             .map(|account| account.id.clone())
             .collect::<Vec<_>>()
     };
-    if let Some(store) = read_store(root) {
+    if let Some(store) = access.run(|| read_store(root)).ok()? {
         return Some(ids(store.provider(provider)));
     }
-    if !running(root) {
+    if !access.run(|| running(root)).ok()? {
         return None;
     }
     let snapshot = call(
         root,
+        access,
         "accounts.list",
         json!({ "refreshUsage": false }),
         READ_TIMEOUT,
     )
     .ok()?;
-    let (store, _) = parse_snapshot(&snapshot, &OrcaStore::default(), root)?;
+    let (store, _) = access
+        .run(|| parse_snapshot(&snapshot, &OrcaStore::default(), root))
+        .ok()??;
     Some(ids(store.provider(provider)))
 }
 
@@ -1206,17 +1265,21 @@ fn claude_import_refused(error: &OrcaError) -> bool {
 /// The usage that Orca knows for its accounts that are not active. Halv
 /// reads only what Orca has; it never asks Orca to fetch, because each fetch
 /// costs one provider request per account.
-pub(super) fn inactive_usage(root: &Path) -> Result<Vec<OrcaAccountUsage>, String> {
+pub(super) fn inactive_usage(
+    root: &Path,
+    access: &Access,
+) -> Result<Vec<OrcaAccountUsage>, String> {
     if let Some(usage) = with_mirror(root, |slot| {
         live_mirror(slot).map(|mirror| mirror.usage.clone())
     }) {
         return Ok(usage);
     }
-    if !running(root) {
+    if !access.run(|| running(root))? {
         return Ok(Vec::new());
     }
     let answer = call(
         root,
+        access,
         "accounts.list",
         json!({ "refreshUsage": false }),
         READ_TIMEOUT,
@@ -1339,16 +1402,14 @@ fn claude_auth_env_remove_for(custom_headers: Option<&std::ffi::OsStr>) -> Vec<&
 }
 
 /// Keeps the mirror of Orca's accounts and calls `changed` when the accounts
-/// that Halv reads change. The function returns when `active` turns false,
-/// within one tick. It reads nothing from Orca when `active` is false at
-/// the start.
-pub(super) fn watch(root: &Path, active: impl Fn() -> bool, mut changed: impl FnMut()) {
-    if !active() {
+/// that Halv reads change. Revoking access stops all new fixture I/O and
+/// RPCs, even when the current tick was waiting for an answer.
+pub(super) fn watch(root: &Path, access: &Access, mut changed: impl FnMut()) {
+    let Ok(mut watcher) = access.run(|| Watcher::new(root)) else {
         return;
-    }
-    let mut watcher = Watcher::new(root);
-    while active() {
-        if watcher.step(root) {
+    };
+    while access.active() {
+        if watcher.step(root, access) {
             changed();
         }
     }
@@ -1372,9 +1433,11 @@ impl Watcher {
     /// One step of the watcher. Returns true when the accounts that Halv
     /// reads changed. While the mirror is down, the read checks the stamps
     /// of Orca's store files and reads SQLite only after Orca wrote.
-    fn step(&mut self, root: &Path) -> bool {
-        self.link.step(root);
-        let store = read_store(root);
+    fn step(&mut self, root: &Path, access: &Access) -> bool {
+        self.link.step(root, access);
+        let Ok(store) = access.run(|| read_store(root)) else {
+            return false;
+        };
         if store == self.last {
             return false;
         }
@@ -1402,10 +1465,14 @@ struct Link {
 
 impl Link {
     /// One step of the watcher. It waits for at most one tick.
-    fn step(&mut self, root: &Path) {
-        let process = endpoint(root)
-            .filter(|endpoint| endpoint.pid.is_none_or(process_alive))
-            .map(|endpoint| (endpoint.pid, endpoint.socket));
+    fn step(&mut self, root: &Path, access: &Access) {
+        let Ok(process) = access.run(|| {
+            endpoint(root)
+                .filter(|endpoint| endpoint.pid.is_none_or(process_alive))
+                .map(|endpoint| (endpoint.pid, endpoint.socket))
+        }) else {
+            return;
+        };
         if process.is_none() || process != self.process {
             // Why: a new Orca gets a new token, and it can stream where the
             // old one could not.
@@ -1423,7 +1490,7 @@ impl Link {
         }
         #[cfg(unix)]
         if self.stream.is_some() {
-            self.read_stream(root);
+            self.read_stream(root, access);
             return;
         }
         let now = Instant::now();
@@ -1432,48 +1499,62 @@ impl Link {
             return;
         }
         if self.polling {
-            self.poll(root);
+            self.poll(root, access);
         } else {
-            self.subscribe(root);
+            self.subscribe(root, access);
         }
     }
 
-    fn poll(&mut self, root: &Path) {
-        match refresh_mirror(root) {
+    fn poll(&mut self, root: &Path, access: &Access) {
+        match refresh_mirror(root, access) {
             Ok(()) => {
                 self.failures = 0;
                 self.next_attempt = Some(Instant::now() + MIRROR_POLL);
             }
-            Err(error) => self.fail(root, &error),
+            Err(error) if access.active() => self.fail(root, &error),
+            Err(_) => {}
         }
     }
 
-    fn subscribe(&mut self, root: &Path) {
-        match open_subscription(root) {
+    fn subscribe(&mut self, root: &Path, access: &Access) {
+        match open_subscription(root, access) {
             #[cfg(unix)]
             Subscription::Stream(stream, snapshot) => {
-                update_mirror(root, mirror_generation(root), &snapshot, STREAM_LIFETIME);
-                self.failures = 0;
-                self.stream = Some(stream);
+                if access
+                    .run(|| {
+                        update_mirror(root, mirror_generation(root), &snapshot, STREAM_LIFETIME)
+                    })
+                    .is_ok()
+                {
+                    self.failures = 0;
+                    self.stream = Some(stream);
+                }
             }
             Subscription::Unsupported => {
                 // Why: Orca's local socket answers one request per
                 // connection. A poll costs Orca no provider request.
                 self.polling = true;
-                self.poll(root);
+                self.poll(root, access);
             }
-            Subscription::Failed(error) => self.fail(root, &error),
+            Subscription::Failed(error) if access.active() => self.fail(root, &error),
+            Subscription::Failed(_) => {}
         }
     }
 
     #[cfg(unix)]
-    fn read_stream(&mut self, root: &Path) {
+    fn read_stream(&mut self, root: &Path, access: &Access) {
         let Some(stream) = self.stream.as_mut() else {
             return;
         };
-        match stream.next_event(WATCH_TICK) {
+        let event = stream.next_event(WATCH_TICK, access);
+        if !access.active() {
+            return;
+        }
+        match event {
             StreamEvent::Snapshot(snapshot) => {
-                update_mirror(root, mirror_generation(root), &snapshot, STREAM_LIFETIME);
+                let _ = access.run(|| {
+                    update_mirror(root, mirror_generation(root), &snapshot, STREAM_LIFETIME)
+                });
             }
             StreamEvent::Quiet => extend_mirror(root, STREAM_LIFETIME),
             StreamEvent::Closed => {
@@ -1575,12 +1656,15 @@ enum StreamEvent {
 #[cfg(unix)]
 impl Stream {
     /// Waits up to `wait` for the next account snapshot.
-    fn next_event(&mut self, wait: Duration) -> StreamEvent {
+    fn next_event(&mut self, wait: Duration, access: &Access) -> StreamEvent {
         use std::io::{BufRead, ErrorKind, Write};
         if self.last_write.elapsed() >= STREAM_HEARTBEAT {
             // Why: Orca skips an empty line, and any traffic keeps the
             // socket open.
-            if self.reader.get_mut().write_all(b"\n").is_err() {
+            if !matches!(
+                access.run(|| self.reader.get_mut().write_all(b"\n")),
+                Ok(Ok(()))
+            ) {
                 return StreamEvent::Closed;
             }
             self.last_write = Instant::now();
@@ -1588,7 +1672,7 @@ impl Stream {
         let deadline = Instant::now() + wait;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
+            if left.is_zero() || !access.active() {
                 return StreamEvent::Quiet;
             }
             // Why a failure is not an end: macOS refuses the option on a
@@ -1623,9 +1707,12 @@ impl Stream {
 }
 
 #[cfg(unix)]
-fn open_subscription(root: &Path) -> Subscription {
+fn open_subscription(root: &Path, access: &Access) -> Subscription {
     use std::io::BufRead;
-    let (mut reader, id) = match send(root, "accounts.subscribe", json!({}), READ_TIMEOUT) {
+    let (mut reader, id) = match access
+        .run(|| send(root, "accounts.subscribe", json!({}), READ_TIMEOUT))
+        .and_then(|result| result)
+    {
         Ok(sent) => sent,
         Err(error) => return Subscription::Failed(error),
     };
@@ -1669,7 +1756,7 @@ fn open_subscription(root: &Path) -> Subscription {
 }
 
 #[cfg(not(unix))]
-fn open_subscription(_root: &Path) -> Subscription {
+fn open_subscription(_root: &Path, _access: &Access) -> Subscription {
     Subscription::Unsupported
 }
 
@@ -1742,7 +1829,7 @@ fn send(
         UnixStream::connect(&endpoint.socket).map_err(|_| OrcaError::local(UNAVAILABLE))?;
     stream
         .set_read_timeout(Some(timeout))
-        .and_then(|()| stream.set_write_timeout(Some(timeout)))
+        .and_then(|()| stream.set_write_timeout(Some(READ_TIMEOUT)))
         .map_err(|_| OrcaError::local(UNAVAILABLE))?;
     let id = request_id();
     let mut request = json!({
@@ -1761,15 +1848,16 @@ fn send(
 
 /// Sends one request to the running Orca and returns its result.
 #[cfg(unix)]
-pub(super) fn call(
+fn call(
     root: &Path,
+    access: &Access,
     method: &str,
     params: Value,
     timeout: Duration,
 ) -> Result<Value, OrcaError> {
     use std::io::BufRead;
 
-    let (mut reader, id) = send(root, method, params, timeout)?;
+    let (mut reader, id) = access.run(|| send(root, method, params, timeout))??;
     let deadline = Instant::now() + timeout;
     let mut line = Vec::new();
     loop {
@@ -1794,8 +1882,9 @@ pub(super) fn call(
 }
 
 #[cfg(not(unix))]
-pub(super) fn call(
+fn call(
     _root: &Path,
+    _access: &Access,
     _method: &str,
     _params: Value,
     _timeout: Duration,
@@ -1840,28 +1929,36 @@ fn request_id() -> String {
 }
 
 /// Sends a change to Orca, and starts Orca first when it is closed.
-fn call_starting(root: &Path, method: &str, params: Value) -> Result<Value, OrcaError> {
-    if running(root) {
-        match call(root, method, params.clone(), CHANGE_TIMEOUT) {
-            Err(error) if !running(root) => eprintln!("wallet: orca stopped: {}", error.message),
+fn call_starting(
+    root: &Path,
+    access: &Access,
+    method: &str,
+    params: Value,
+) -> Result<Value, OrcaError> {
+    if access.run(|| running(root))? {
+        match call(root, access, method, params.clone(), CHANGE_TIMEOUT) {
+            Err(error) if !access.run(|| running(root))? => {
+                eprintln!("wallet: orca stopped: {}", error.message);
+            }
             result => return result,
         }
     }
-    start_orca().map_err(|message| OrcaError::local(&message))?;
+    start_orca(access)?;
     let deadline = Instant::now() + START_TIMEOUT;
     loop {
         // The account list answers only after Orca's account services
         // are ready, so it is the readiness probe.
-        if running(root)
+        if access.run(|| running(root))?
             && call(
                 root,
+                access,
                 "accounts.list",
                 json!({ "refreshUsage": false }),
                 READ_TIMEOUT,
             )
             .is_ok()
         {
-            return call(root, method, params, CHANGE_TIMEOUT);
+            return call(root, access, method, params, CHANGE_TIMEOUT);
         }
         if Instant::now() >= deadline {
             return Err(OrcaError::local(
@@ -1874,24 +1971,34 @@ fn call_starting(root: &Path, method: &str, params: Value) -> Result<Value, Orca
 
 /// Opens Orca in the background, without focus.
 #[cfg(all(target_os = "macos", not(test)))]
-fn start_orca() -> Result<(), String> {
-    let status = std::process::Command::new("open")
-        .args(["-g", "-b", APP_BUNDLE_ID])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map_err(|_| "Halv could not start Orca. Open Orca and try again.".to_string())?;
-    if status.success() {
+fn start_orca(access: &Access) -> Result<(), OrcaError> {
+    let failed = |_| OrcaError::local("Halv could not start Orca. Open Orca and try again.");
+    let mut child = access
+        .run(|| {
+            std::process::Command::new("open")
+                .args(["-g", "-b", APP_BUNDLE_ID])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+        })?
+        .map_err(failed)?;
+    if child.wait().map_err(failed)?.success() {
         Ok(())
     } else {
-        Err("Halv could not find the Orca app. Open Orca and try again.".to_string())
+        Err(OrcaError::local(
+            "Halv could not find the Orca app. Open Orca and try again.",
+        ))
     }
 }
 
 #[cfg(any(not(target_os = "macos"), test))]
-fn start_orca() -> Result<(), String> {
-    Err("Orca is not running. Open Orca and try again.".to_string())
+fn start_orca(access: &Access) -> Result<(), OrcaError> {
+    access.run(|| {
+        Err(OrcaError::local(
+            "Orca is not running. Open Orca and try again.",
+        ))
+    })?
 }
 
 /// Puts a snapshot into the mirror, as the watcher does.
@@ -2405,6 +2512,7 @@ mod tests {
         // Orca has its database open, but no runtime socket answers.
         let writer = create_database(&profile.join(DATABASE_FILE), true);
         write_document(&writer, SETTINGS_DOMAIN, &settings("a1"), 1, "s1");
+        let access = Access::new(true);
         let mut watcher = Watcher::new(&root);
         assert_eq!(
             watcher
@@ -2416,11 +2524,11 @@ mod tests {
 
         // Orca saves other documents often. They announce nothing.
         write_document(&writer, "terminal", &json!({ "tabs": [] }), 2, "t2");
-        assert!(!watcher.step(&root));
+        assert!(!watcher.step(&root, &access));
 
         // A switch in Orca reaches Halv at the next step.
         write_document(&writer, SETTINGS_DOMAIN, &settings("a2"), 3, "s3");
-        assert!(watcher.step(&root));
+        assert!(watcher.step(&root, &access));
         assert_eq!(
             read_store(&root).unwrap().claude.active_id.as_deref(),
             Some("a2")
@@ -2432,16 +2540,9 @@ mod tests {
     fn an_inactive_watcher_reads_nothing_and_returns_at_once() {
         let scratch = Scratch::new("watch-inactive");
         let started = Instant::now();
-        let checks = std::cell::Cell::new(0);
-        watch(
-            &scratch.0,
-            || {
-                checks.set(checks.get() + 1);
-                false
-            },
-            || panic!("an inactive watcher announces nothing"),
-        );
-        assert_eq!(checks.get(), 1);
+        watch(&scratch.0, &Access::new(false), || {
+            panic!("an inactive watcher announces nothing");
+        });
         assert!(started.elapsed() < WATCH_TICK);
         // The watcher did not read Orca's store, so the mirror has no entry.
         assert!(MIRROR
@@ -2449,23 +2550,6 @@ mod tests {
             .unwrap()
             .as_ref()
             .is_none_or(|slots| !slots.contains_key(&scratch.0)));
-    }
-
-    #[test]
-    fn the_watcher_stops_when_it_turns_inactive() {
-        let scratch = Scratch::new("watch-stops");
-        // Two checks pass: the start and the first step. No Orca runs, so
-        // the step waits one tick.
-        let checks = std::cell::Cell::new(0);
-        watch(
-            &scratch.0,
-            || {
-                checks.set(checks.get() + 1);
-                checks.get() <= 2
-            },
-            || {},
-        );
-        assert_eq!(checks.get(), 3);
     }
 
     #[test]
@@ -2773,7 +2857,13 @@ mod tests {
         assert!(store.claude.find("a3").unwrap().needs_sign_in);
 
         // Orca is closed. Halv refuses the account and does not start Orca.
-        let error = select(&root, WalletProvider::Claude, Some("a3")).unwrap_err();
+        let error = select(
+            &root,
+            &Access::new(true),
+            WalletProvider::Claude,
+            Some("a3"),
+        )
+        .unwrap_err();
         assert_eq!(
             error,
             "Sign in to this Claude account again in Orca, then select it."
@@ -2878,7 +2968,8 @@ mod tests {
         let scratch = Scratch::new("needs-sign-in");
         let root = &scratch.0;
         mirror_snapshot(root, &snapshot(Some("a1")));
-        let error = select(root, WalletProvider::Claude, Some("a2")).unwrap_err();
+        let error =
+            select(root, &Access::new(true), WalletProvider::Claude, Some("a2")).unwrap_err();
         assert_eq!(
             error,
             "Sign in to this Claude account again in Orca, then select it."
@@ -2935,6 +3026,107 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn opt_out_during_subscription_skips_the_store_read_and_fallback_rpc() {
+        let scratch = Scratch::new("opt-out");
+        let store = scratch.0.join(DATA_FILE);
+        fs::write(&store, json!({ "settings": settings("a1") }).to_string()).unwrap();
+        let access = Access::new(true);
+        let opted_out = access.clone();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        let _server = fake_orca(&scratch.0, move |method, id| {
+            let mut seen = seen.lock().unwrap();
+            seen.push(method.to_string());
+            match method {
+                "accounts.subscribe" if seen.len() == 1 => {
+                    // The watcher has sent its request. Change the fixture
+                    // and opt out before returning the reply.
+                    // Use a different length so the store stamp changes even
+                    // on filesystems with coarse timestamp resolution.
+                    fs::write(
+                        &store,
+                        format!("{}\n", json!({ "settings": settings("a2") })),
+                    )
+                    .unwrap();
+                    opted_out.revoke_on_success(|| Ok::<_, ()>(())).unwrap();
+                    vec![json!({ "id": id, "ok": true, "result": null })]
+                }
+                "accounts.subscribe" => vec![json!({
+                    "id": id, "ok": true, "streaming": true,
+                    "result": { "type": "ready", "snapshot": snapshot(None) }
+                })],
+                _ => vec![],
+            }
+        });
+        watch(&scratch.0, &access, || {
+            panic!("the watcher read the store after opt-out")
+        });
+        assert!(!access.active(), "the subscription must reach Orca");
+        assert_eq!(*calls.lock().unwrap(), ["accounts.subscribe"]);
+
+        // An opt-in starts a fresh watcher that sees the next Orca change.
+        let resumed = Access::new(true);
+        let mut announced = false;
+        watch(&scratch.0, &resumed, || {
+            announced = true;
+            resumed.revoke_on_success(|| Ok::<_, ()>(())).unwrap();
+        });
+        assert!(announced);
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["accounts.subscribe", "accounts.subscribe"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn queued_wallet_operations_never_send_rpc_with_revoked_access() {
+        let scratch = Scratch::new("rpc-revoked");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        let _server = fake_orca(&scratch.0, move |method, id| {
+            seen.lock().unwrap().push(method.to_string());
+            vec![json!({ "id": id, "ok": true, "result": snapshot(None) })]
+        });
+        let access = Access::new(true);
+        access.revoke_on_success(|| Ok::<_, ()>(())).unwrap();
+        let root = &scratch.0;
+        let provider = WalletProvider::Codex;
+        assert!(select(root, &access, provider, Some("a1")).is_err());
+        assert!(remove(root, &access, provider, "a1").is_err());
+        assert!(add_from_folder(root, &access, provider, &root.join("sign-in")).is_err());
+        assert!(inactive_usage(root, &access).is_err());
+        assert!(calls.lock().unwrap().is_empty());
+
+        // Positive control: the same endpoint answers RPC after a new opt-in.
+        assert!(inactive_usage(root, &Access::new(true)).is_ok());
+        assert_eq!(*calls.lock().unwrap(), ["accounts.list"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opt_out_during_a_change_skips_the_follow_up_refresh() {
+        let scratch = Scratch::new("rpc-in-flight");
+        let access = Access::new(true);
+        let opted_out = access.clone();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        let _server = fake_orca(&scratch.0, move |method, id| {
+            seen.lock().unwrap().push(method.to_string());
+            if method == "accounts.removeCodex" {
+                opted_out.revoke_on_success(|| Ok::<_, ()>(())).unwrap();
+            }
+            vec![json!({ "id": id, "ok": true, "result": null })]
+        });
+        // Orca already received and completed the change, but Halv does not
+        // send a new accounts.list to refresh the mirror after opt-out.
+        remove(&scratch.0, &access, WalletProvider::Codex, "c1").unwrap();
+        assert!(!access.active());
+        assert_eq!(*calls.lock().unwrap(), ["accounts.removeCodex"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn the_mirror_polls_when_orca_cannot_stream() {
         let scratch = Scratch::new("poll");
         let root = scratch.0.clone();
@@ -2953,8 +3145,9 @@ mod tests {
             }
         });
 
+        let access = Access::new(true);
         let mut link = Link::default();
-        link.step(&root);
+        link.step(&root, &access);
 
         assert!(link.polling);
         assert_eq!(
@@ -2967,7 +3160,7 @@ mod tests {
         let store = read_store(&root).expect("mirror");
         assert_eq!(store.claude.active_id.as_deref(), Some("a1"));
         assert_eq!(
-            inactive_usage(&root).unwrap()[0].account_id,
+            inactive_usage(&root, &access).unwrap()[0].account_id,
             "a2",
             "usage comes from the mirror"
         );
@@ -2989,20 +3182,21 @@ mod tests {
             _ => Vec::new(),
         });
 
+        let access = Access::new(true);
         let mut link = Link::default();
-        link.step(&root);
+        link.step(&root, &access);
         assert!(link.stream.is_some());
         assert_eq!(
             read_store(&root).unwrap().claude.active_id.as_deref(),
             Some("a1")
         );
 
-        link.step(&root);
+        link.step(&root, &access);
         let store = read_store(&root).unwrap();
         assert_eq!(store.claude.active_id, None, "the change in Orca arrived");
         assert_eq!(store.claude.accounts.len(), 3);
 
-        link.step(&root);
+        link.step(&root, &access);
         assert!(link.stream.is_none());
         assert_eq!(link.failures, 1);
         assert_eq!(mirrored_store(&root), None, "the mirror is down");
@@ -3037,24 +3231,40 @@ mod tests {
         });
         let active_id = || read_store(&root).unwrap().claude.active_id;
 
+        let access = Access::new(true);
         let mut watcher = Watcher::new(&root);
-        assert!(watcher.step(&root), "the first poll fills the mirror");
+        assert!(
+            watcher.step(&root, &access),
+            "the first poll fills the mirror"
+        );
         assert!(watcher.link.polling, "Orca without the method gets polls");
         assert_eq!(active_id().as_deref(), Some("a1"));
 
         // A switch in Halv shows at once and stays after the next poll.
-        select(&root, WalletProvider::Claude, Some("n3")).unwrap();
+        select(
+            &root,
+            &Access::new(true),
+            WalletProvider::Claude,
+            Some("n3"),
+        )
+        .unwrap();
         assert_eq!(active_id().as_deref(), Some("n3"));
         watcher.link.next_attempt = None;
-        assert!(watcher.step(&root), "the watcher announces the switch once");
+        assert!(
+            watcher.step(&root, &access),
+            "the watcher announces the switch once"
+        );
         watcher.link.next_attempt = None;
-        assert!(!watcher.step(&root), "an equal poll announces nothing");
+        assert!(
+            !watcher.step(&root, &access),
+            "an equal poll announces nothing"
+        );
         assert_eq!(active_id().as_deref(), Some("n3"));
 
         // A switch in Orca arrives with the next poll.
         *active.lock().unwrap() = "a1".to_string();
         watcher.link.next_attempt = None;
-        assert!(watcher.step(&root));
+        assert!(watcher.step(&root, &access));
         assert_eq!(active_id().as_deref(), Some("a1"));
     }
 
@@ -3069,8 +3279,13 @@ mod tests {
                     "message": "Update the Orca CLI to add accounts. Importing Claude logins is no longer supported." } })],
             _ => Vec::new(),
         });
-        let error =
-            add_from_folder(&root, WalletProvider::Claude, &root.join("sign-in")).unwrap_err();
+        let error = add_from_folder(
+            &root,
+            &Access::new(true),
+            WalletProvider::Claude,
+            &root.join("sign-in"),
+        )
+        .unwrap_err();
         assert_eq!(error, CLAUDE_ADD_IN_ORCA);
     }
 
@@ -3104,7 +3319,12 @@ mod tests {
                 _ => Vec::new(),
             });
 
-            let added = add_from_folder(&root, WalletProvider::Codex, &root.join("sign-in"));
+            let added = add_from_folder(
+                &root,
+                &Access::new(true),
+                WalletProvider::Codex,
+                &root.join("sign-in"),
+            );
 
             // Without the accounts from before, every account looks new.
             let expected = list_answers.then(|| "c-new".to_string());

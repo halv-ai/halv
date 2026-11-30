@@ -535,8 +535,7 @@ impl PreferencesManager {
         Ok(next)
     }
 
-    /// Saves the owner of the account list. The wallet reads it again in
-    /// `preferences_set_accounts_owner`.
+    /// Saves the owner of the account list while the wallet excludes Orca I/O.
     pub fn set_accounts_owner(&self, owner: AccountsOwner) -> Result<AgentPreferences, String> {
         let mut current = self
             .preferences
@@ -1140,9 +1139,7 @@ pub fn preferences_set_accounts_owner(
     manager: tauri::State<'_, PreferencesManager>,
     owner: AccountsOwner,
 ) -> Result<AgentPreferences, String> {
-    let saved = manager.set_accounts_owner(owner)?;
-    crate::wallet::set_accounts_owner(&app, Some(owner));
-    Ok(saved)
+    crate::wallet::set_accounts_owner(&app, owner, || manager.set_accounts_owner(owner))
 }
 
 #[tauri::command]
