@@ -102,6 +102,26 @@ impl WorkerLanePreference {
     }
 }
 
+/// The owner of the Claude and Codex account list (`accounts.owner`).
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AccountsOwner {
+    /// Halv's own registry. Halv never reads Orca's store, never calls
+    /// Orca, and never starts Orca.
+    Halv,
+    /// Orca's store when the Orca app is on this computer, else Halv's own
+    /// registry.
+    Orca,
+}
+
+/// The account preferences, saved as the `accounts` object.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AccountsPreferences {
+    /// `None` keeps the default: Orca owns the accounts when it is installed.
+    pub owner: Option<AccountsOwner>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentPreferences {
@@ -159,6 +179,9 @@ pub struct AgentPreferences {
     /// Shows the Dot pin in the sidebar and the Dot entries in the command
     /// palette. Off until the user turns it on. A missing key reads `false`.
     pub show_dot_shortcut: bool,
+    /// The owner of the account list. A file without the key keeps the
+    /// default of `AccountsPreferences`.
+    pub accounts: AccountsPreferences,
 }
 
 impl AgentPreferences {
@@ -213,6 +236,7 @@ impl Default for AgentPreferences {
             remote_relay_url: None,
             remote_relay_url_dev: None,
             show_dot_shortcut: false,
+            accounts: AccountsPreferences::default(),
         }
     }
 }
@@ -511,6 +535,20 @@ impl PreferencesManager {
         Ok(next)
     }
 
+    /// Saves the owner of the account list. The wallet reads it again in
+    /// `preferences_set_accounts_owner`.
+    pub fn set_accounts_owner(&self, owner: AccountsOwner) -> Result<AgentPreferences, String> {
+        let mut current = self
+            .preferences
+            .write()
+            .map_err(|_| "Preferences lock is poisoned".to_string())?;
+        let mut next = current.clone();
+        next.accounts.owner = Some(owner);
+        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        *current = next.clone();
+        Ok(next)
+    }
+
     pub fn set_worker_lane(
         &self,
         worker_lane: WorkerLanePreference,
@@ -752,6 +790,22 @@ fn parse_preferences(contents: &[u8]) -> serde_json::Result<AgentPreferences> {
         {
             object.remove(BRIEF_SHARING_KEY);
         }
+        // A damaged account owner reads as missing, so the default owner
+        // applies and the app still starts.
+        match object.get_mut(ACCOUNTS_KEY) {
+            Some(serde_json::Value::Object(accounts)) => {
+                if accounts
+                    .get(ACCOUNTS_OWNER_KEY)
+                    .is_some_and(|value| accounts_owner_from_value(value).is_none())
+                {
+                    accounts.remove(ACCOUNTS_OWNER_KEY);
+                }
+            }
+            Some(_) => {
+                object.remove(ACCOUNTS_KEY);
+            }
+            None => {}
+        }
     }
     let has_asked = value.get("analyticsConsentAsked").is_some();
     let mut preferences = serde_json::from_value::<AgentPreferences>(value)?;
@@ -785,6 +839,28 @@ fn brief_sharing_from_value(value: &serde_json::Value) -> Option<BriefSharing> {
 /// The path of the preferences file in the app data folder.
 pub(crate) fn preferences_path(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(PREFERENCES_FILE_NAME)
+}
+
+const ACCOUNTS_KEY: &str = "accounts";
+const ACCOUNTS_OWNER_KEY: &str = "owner";
+
+/// The owner of a JSON value, or `None` for a value that is not an owner
+/// name.
+fn accounts_owner_from_value(value: &serde_json::Value) -> Option<AccountsOwner> {
+    match value.as_str()? {
+        "halv" => Some(AccountsOwner::Halv),
+        "orca" => Some(AccountsOwner::Orca),
+        _ => None,
+    }
+}
+
+/// Reads `accounts.owner` from a preferences file, for the wallet. The
+/// wallet opens before the `PreferencesManager`. A missing file, a damaged
+/// file, or a damaged value reads `None`, the default owner.
+pub(crate) fn accounts_owner_in_file(path: &Path) -> Option<AccountsOwner> {
+    let contents = fs::read(path).ok()?;
+    let value = serde_json::from_slice::<serde_json::Value>(&contents).ok()?;
+    accounts_owner_from_value(value.get(ACCOUNTS_KEY)?.get(ACCOUNTS_OWNER_KEY)?)
 }
 
 /// The path of the "no" file next to a preferences file.
@@ -1054,6 +1130,21 @@ pub fn preferences_set_show_dot_shortcut(
     manager.set_show_dot_shortcut(show_dot_shortcut)
 }
 
+/// Saves the owner of the account list and applies it now, without a
+/// restart. With `halv`, Halv stops the Orca watcher and never reads Orca's
+/// store, calls Orca, or starts Orca. Running panes keep their account; the
+/// stale-session prompt offers a restart on the new active account.
+#[tauri::command]
+pub fn preferences_set_accounts_owner(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, PreferencesManager>,
+    owner: AccountsOwner,
+) -> Result<AgentPreferences, String> {
+    let saved = manager.set_accounts_owner(owner)?;
+    crate::wallet::set_accounts_owner(&app, Some(owner));
+    Ok(saved)
+}
+
 #[tauri::command]
 pub fn preferences_set_worker_lane(
     manager: tauri::State<'_, PreferencesManager>,
@@ -1166,6 +1257,73 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn accounts_owner_defaults_to_none_and_roundtrips() {
+        assert_eq!(AgentPreferences::default().accounts.owner, None);
+        let saved = serde_json::to_value(AgentPreferences::default()).unwrap();
+        assert_eq!(saved["accounts"], serde_json::json!({ "owner": null }));
+
+        let directory = TestDirectory::new("accounts-owner");
+        let path = preferences_path(&directory.0);
+        assert_eq!(accounts_owner_in_file(&path), None, "no file");
+        let manager = PreferencesManager::open(&directory.0).expect("open preferences");
+        assert_eq!(manager.get().unwrap().accounts.owner, None);
+        manager.set_memories_enabled(false).unwrap();
+        assert_eq!(
+            accounts_owner_in_file(&path),
+            None,
+            "a file without a choice"
+        );
+
+        let saved = manager
+            .set_accounts_owner(AccountsOwner::Halv)
+            .expect("make Halv the owner");
+        assert_eq!(saved.accounts.owner, Some(AccountsOwner::Halv));
+        assert!(!saved.memories_enabled, "other preferences stay");
+        let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(file["accounts"]["owner"], "halv");
+        assert_eq!(accounts_owner_in_file(&path), Some(AccountsOwner::Halv));
+        let reopened = PreferencesManager::open(&directory.0).expect("reopen preferences");
+        assert_eq!(
+            reopened.get().unwrap().accounts.owner,
+            Some(AccountsOwner::Halv)
+        );
+
+        reopened
+            .set_accounts_owner(AccountsOwner::Orca)
+            .expect("make Orca the owner");
+        assert_eq!(accounts_owner_in_file(&path), Some(AccountsOwner::Orca));
+        let reopened = PreferencesManager::open(&directory.0).expect("reopen preferences");
+        assert_eq!(
+            reopened.get().unwrap().accounts.owner,
+            Some(AccountsOwner::Orca)
+        );
+    }
+
+    #[test]
+    fn a_damaged_accounts_owner_reads_the_default_and_the_app_starts() {
+        for contents in [
+            r#"{ "accounts": { "owner": "HALV" } }"#,
+            r#"{ "accounts": { "owner": true } }"#,
+            r#"{ "accounts": { "owner": null } }"#,
+            r#"{ "accounts": "halv" }"#,
+            r#"{ "accounts": null }"#,
+            r#"{ "accounts": {} }"#,
+            r#"{ "memoriesEnabled": false }"#,
+        ] {
+            let directory = TestDirectory::new("accounts-owner-damaged");
+            let path = preferences_path(&directory.0);
+            fs::write(&path, contents).expect("write preferences");
+            let manager = PreferencesManager::open(&directory.0).expect(contents);
+            assert_eq!(manager.get().unwrap().accounts.owner, None, "{contents}");
+            assert_eq!(accounts_owner_in_file(&path), None, "{contents}");
+        }
+        let directory = TestDirectory::new("accounts-owner-not-json");
+        let path = preferences_path(&directory.0);
+        fs::write(&path, b"{ not json").unwrap();
+        assert_eq!(accounts_owner_in_file(&path), None);
     }
 
     #[test]

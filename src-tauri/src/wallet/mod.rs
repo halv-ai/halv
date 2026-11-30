@@ -9,7 +9,9 @@
 //!
 //! The design adapts the managed accounts of Orca (stablyai/orca, MIT).
 //! When Orca is installed, Halv uses Orca's account store instead of its
-//! own registry. See `orca.rs`.
+//! own registry. See `orca.rs`. The `accounts.owner` preference set to
+//! `halv` keeps Halv's own registry and turns every Orca read, call, and
+//! watcher off.
 
 mod claude;
 mod codex;
@@ -20,6 +22,7 @@ mod orca;
 pub(crate) use claude::read_keychain;
 
 use crate::agent_sessions::{AgentKind, AgentSessionManager, SessionLaneKind, SessionMode};
+use crate::preferences::AccountsOwner;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -50,6 +53,8 @@ static ORCA_ADDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static CLAUDE_IDENTITIES: Mutex<Option<HashMap<PathBuf, CachedIdentity>>> = Mutex::new(None);
 /// The account folder of each agent pane. See `launches.rs`.
 static LAUNCHES: Mutex<Option<launches::LaunchRegistry>> = Mutex::new(None);
+/// True while the Orca watcher thread runs. See `spawn_orca_watcher`.
+static ORCA_WATCHER_RUNNING: Mutex<bool> = Mutex::new(false);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -363,24 +368,49 @@ pub(crate) struct Wallet {
     orca: Option<PathBuf>,
     /// Finds the Orca app. Tests replace it.
     orca_installed: fn(&Path) -> bool,
+    /// The `accounts.owner` preference. `Some(Halv)` turns the Orca store
+    /// off. `None` and `Some(Orca)` use Orca when it is installed.
+    owner: Option<AccountsOwner>,
 }
 
 impl Wallet {
     /// Opens the wallet below `root`. An unreadable registry is moved aside,
     /// and Halv rebuilds the account list from the account folders on disk.
-    pub(crate) fn open(root: PathBuf) -> Self {
+    pub(crate) fn open(root: PathBuf, owner: Option<AccountsOwner>) -> Self {
         let mut wallet = Self::open_with(root, None);
         wallet.orca = orca::data_root();
-        // Why now: the first check for the Orca app can start a slow lookup
-        // on its own thread. Halv starts it before a launch needs the answer.
-        if let Some(root) = wallet
+        wallet.owner = owner;
+        wallet.prepare_orca_check();
+        wallet
+    }
+
+    /// Why: the first check for the Orca app can start a slow lookup on its
+    /// own thread. Halv starts it before a launch needs the answer. With
+    /// Halv as the owner, Halv does not look at Orca at all.
+    fn prepare_orca_check(&self) {
+        if !self.orca_enabled() {
+            return;
+        }
+        if let Some(root) = self
             .orca
             .as_deref()
             .filter(|root| orca::store_file(root).is_some())
         {
             orca::installed(root);
         }
-        wallet
+    }
+
+    /// False when the user made Halv the owner of the accounts. Then Halv
+    /// never reads Orca's store, never calls Orca, and never watches it.
+    fn orca_enabled(&self) -> bool {
+        self.owner != Some(AccountsOwner::Halv)
+    }
+
+    /// Applies a new `accounts.owner`. Halv's registry stays as it is, so a
+    /// change back shows the earlier accounts again.
+    fn set_owner(&mut self, owner: Option<AccountsOwner>) {
+        self.owner = owner;
+        self.prepare_orca_check();
     }
 
     fn open_with(root: PathBuf, system: Option<SystemFolders>) -> Self {
@@ -412,6 +442,7 @@ impl Wallet {
             system,
             orca: None,
             orca_installed: orca::installed,
+            owner: None,
         };
         if wallet.sweep_orphans() {
             if let Err(error) = wallet.save() {
@@ -429,7 +460,14 @@ impl Wallet {
 
     /// Orca's data folder when Orca owns the accounts. A new Orca profile
     /// keeps its store only in SQLite, so either store file counts.
+    ///
+    /// The owner check comes first: with Halv as the owner, Halv does not
+    /// look at Orca's files or for the Orca app. This also applies outside
+    /// macOS, where Orca's data alone would turn the Orca store on.
     fn orca_root(&self) -> Option<&Path> {
+        if !self.orca_enabled() {
+            return None;
+        }
         self.orca
             .as_deref()
             .filter(|root| orca::store_file(root).is_some() && (self.orca_installed)(root))
@@ -983,12 +1021,42 @@ fn live_identity(provider: WalletProvider, home: &Path) -> Option<AccountIdentit
 }
 
 /// Loads the wallet from the Halv app data folder. Call once at startup.
+/// The wallet reads `accounts.owner` from the preferences file, because it
+/// opens before the preferences manager.
 pub(crate) fn init(app_data_dir: &Path) {
     let root = app_data_dir.join(ROOT_DIR);
     *LAUNCHES.lock().expect("wallet launch lock poisoned") =
         Some(launches::LaunchRegistry::open(&root, now_ms()));
-    let wallet = Wallet::open(root);
+    let owner = crate::preferences::accounts_owner_in_file(&crate::preferences::preferences_path(
+        app_data_dir,
+    ));
+    let wallet = Wallet::open(root, owner);
     *WALLET.lock().expect("wallet lock poisoned") = Some(wallet);
+}
+
+/// Applies a new `accounts.owner` without a restart. Views get the new
+/// account list. The Orca watcher stops within one tick for `halv`, and
+/// starts again for the other owners.
+pub(crate) fn set_accounts_owner(app: &AppHandle, owner: Option<AccountsOwner>) {
+    let state = with_wallet(|wallet| {
+        wallet.set_owner(owner);
+        Ok(wallet.state())
+    });
+    match state {
+        Ok(state) => emit_changed(app, &state),
+        Err(error) => eprintln!("wallet: {error}"),
+    }
+    spawn_orca_watcher(app.clone());
+}
+
+/// True when the Orca watcher should run: the wallet is open and the user
+/// did not make Halv the owner of the accounts.
+fn orca_watch_wanted() -> bool {
+    WALLET
+        .lock()
+        .expect("wallet lock poisoned")
+        .as_ref()
+        .is_some_and(Wallet::orca_enabled)
 }
 
 fn now_ms() -> u64 {
@@ -1602,15 +1670,25 @@ pub async fn wallet_usage() -> Result<Vec<WalletAccountUsage>, String> {
 /// follow Orca within seconds. One thread keeps the live mirror of Orca's
 /// accounts. Orca's store changes for many other reasons, so Halv announces
 /// only a changed account state.
+///
+/// With `accounts.owner` set to `halv`, no thread starts. A running thread
+/// stops when the user makes Halv the owner. A later change back calls this
+/// function again. At most one thread runs.
 pub(crate) fn spawn_orca_watcher(app: AppHandle) {
+    let mut running = ORCA_WATCHER_RUNNING
+        .lock()
+        .expect("orca watcher lock poisoned");
+    if *running || !orca_watch_wanted() {
+        return;
+    }
     let Some(root) = orca::data_root() else {
         return;
     };
     let spawned = std::thread::Builder::new()
         .name("halv-orca-accounts".to_string())
-        .spawn(move || {
+        .spawn(move || loop {
             let mut last_state = current_state().ok();
-            orca::watch(&root, || {
+            orca::watch(&root, orca_watch_wanted, || {
                 let Ok(state) = current_state() else {
                     return;
                 };
@@ -1618,10 +1696,21 @@ pub(crate) fn spawn_orca_watcher(app: AppHandle) {
                     emit_changed(&app, &state);
                     last_state = Some(state);
                 }
-            })
+            });
+            // Why the check under the lock: a change back to Orca while the
+            // thread stops finds the flag still set and starts no thread.
+            let mut running = ORCA_WATCHER_RUNNING
+                .lock()
+                .expect("orca watcher lock poisoned");
+            if orca_watch_wanted() {
+                continue;
+            }
+            *running = false;
+            return;
         });
-    if let Err(error) = spawned {
-        eprintln!("wallet: could not watch Orca's accounts: {error}");
+    match spawned {
+        Ok(_) => *running = true,
+        Err(error) => eprintln!("wallet: could not watch Orca's accounts: {error}"),
     }
 }
 
@@ -2336,5 +2425,128 @@ mod tests {
         assert!(state.codex.accounts.is_empty());
         assert!(!profile.join("profile-state.db").exists());
         assert!(!profile.join("profile-state.db-shm").exists());
+    }
+
+    /// Fails a test that looks for the Orca app.
+    fn orca_app_never_checked(_: &Path) -> bool {
+        panic!("Halv must not look for the Orca app when Halv owns the accounts")
+    }
+
+    #[test]
+    fn the_default_owner_keeps_orca_when_it_is_installed() {
+        let scratch = Scratch::new("owner-default");
+        let mut wallet = orca_wallet(&scratch, true);
+        assert_eq!(wallet.owner, None, "no saved preference");
+        assert!(wallet.orca_enabled());
+        assert_eq!(wallet.state().store, WalletStoreKind::Orca);
+
+        wallet.set_owner(Some(AccountsOwner::Orca));
+        assert!(wallet.orca_enabled());
+        assert_eq!(wallet.state().store, WalletStoreKind::Orca);
+        assert_eq!(
+            wallet.active_home(WalletProvider::Codex),
+            ActiveHome::Linked(scratch.0.join("orca/codex-accounts/c1/home"))
+        );
+    }
+
+    #[test]
+    fn halv_as_the_owner_uses_the_halv_registry_and_never_reads_orca() {
+        let scratch = Scratch::new("owner-halv");
+        let mut wallet = scratch.open();
+        let id = add_codex(&mut wallet, "halv@example.com", "acct-h").unwrap();
+        let mut wallet = orca_wallet(&scratch, true);
+        // Orca's Claude pointer is unreadable. In Orca mode this blocks the
+        // Claude launch.
+        fs::create_dir_all(scratch.0.join("orca/claude-profiles")).unwrap();
+        fs::write(scratch.0.join("orca/claude-profiles/selected-host"), "").unwrap();
+        wallet.set_owner(Some(AccountsOwner::Halv));
+        wallet.orca_installed = orca_app_never_checked;
+
+        assert!(!wallet.orca_enabled());
+        assert_eq!(wallet.orca_root(), None);
+        assert!(wallet.orca_store().is_none());
+        let state = wallet.state();
+        assert_eq!(state.store, WalletStoreKind::Halv);
+        assert_eq!(state.codex.active_id.as_deref(), Some(id.as_str()));
+        assert_eq!(state.codex.accounts.len(), 1);
+        assert_eq!(state.codex.accounts[0].email, "halv@example.com");
+        assert!(state.claude.accounts.is_empty());
+        assert_eq!(wallet.active_id(WalletProvider::Codex), Some(id.clone()));
+
+        // Both launches work without Orca.
+        let claude = wallet.active_home(WalletProvider::Claude);
+        assert_eq!(claude, ActiveHome::System);
+        assert!(environment_for_active(WalletProvider::Claude, &claude).is_ok());
+        let codex = wallet.active_home(WalletProvider::Codex);
+        assert_eq!(
+            codex,
+            ActiveHome::Managed(wallet.home(WalletProvider::Codex, &id))
+        );
+        assert!(environment_for_active(WalletProvider::Codex, &codex).is_ok());
+
+        // A switch changes only Halv's registry.
+        wallet.select(WalletProvider::Codex, None).unwrap();
+        assert_eq!(wallet.state().codex.active_id, None);
+    }
+
+    #[test]
+    fn halv_as_the_owner_ignores_orca_data_outside_macos() {
+        // Outside macOS, Orca's data alone counts as an installed Orca.
+        let scratch = Scratch::new("owner-halv-other-os");
+        let mut wallet = orca_wallet(&scratch, true);
+        assert_eq!(wallet.state().store, WalletStoreKind::Orca);
+        wallet.set_owner(Some(AccountsOwner::Halv));
+        assert_eq!(wallet.state().store, WalletStoreKind::Halv);
+        assert_eq!(
+            wallet.active_home(WalletProvider::Codex),
+            ActiveHome::System
+        );
+    }
+
+    #[test]
+    fn halv_as_the_owner_launches_with_an_unreadable_orca_store() {
+        let scratch = Scratch::new("owner-halv-unreadable");
+        let root = scratch.0.join("orca");
+        let profile = root.join("profiles/work");
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(
+            root.join("orca-profile-index.json"),
+            r#"{"activeProfileId":"work"}"#,
+        )
+        .unwrap();
+        fs::write(profile.join("profile-state.db-wal"), b"").unwrap();
+        let mut wallet = scratch.open();
+        wallet.orca = Some(root);
+        wallet.orca_installed = orca_app_never_checked;
+        wallet.set_owner(Some(AccountsOwner::Halv));
+
+        let active = wallet.active_home(WalletProvider::Codex);
+        assert_eq!(active, ActiveHome::System);
+        assert!(environment_for_active(WalletProvider::Codex, &active).is_ok());
+        assert_eq!(wallet.state().store, WalletStoreKind::Halv);
+    }
+
+    #[test]
+    fn a_change_of_owner_keeps_both_stores_byte_for_byte() {
+        let scratch = Scratch::new("owner-round-trip");
+        let mut wallet = scratch.open();
+        add_codex(&mut wallet, "halv@example.com", "acct-h").unwrap();
+        let mut wallet = orca_wallet(&scratch, true);
+        let registry = scratch.0.join(ROOT_DIR).join(REGISTRY_FILE);
+        let orca_file = scratch.0.join("orca/orca-data.json");
+        let registry_before = fs::read(&registry).unwrap();
+        let orca_before = fs::read(&orca_file).unwrap();
+        let orca_view = wallet.state();
+        assert_eq!(orca_view.store, WalletStoreKind::Orca);
+
+        wallet.set_owner(Some(AccountsOwner::Halv));
+        assert_eq!(wallet.state().store, WalletStoreKind::Halv);
+        wallet.set_owner(Some(AccountsOwner::Orca));
+        assert_eq!(wallet.state(), orca_view);
+        wallet.set_owner(None);
+        assert_eq!(wallet.state(), orca_view);
+
+        assert_eq!(fs::read(&registry).unwrap(), registry_before);
+        assert_eq!(fs::read(&orca_file).unwrap(), orca_before);
     }
 }

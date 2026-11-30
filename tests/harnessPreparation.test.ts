@@ -115,6 +115,30 @@ test("harness preferences persist Claude subscription proxy opt-out", async () =
   );
 });
 
+test("harness accounts owner swaps the Orca and Halv account lists", async () => {
+  const mock = createUxAuditHarnessMock(
+    readHarnessSelection("?state=status-bar-orca"),
+  );
+  const initial = await mock.invoke<AppPreferences>("preferences_get");
+  // No saved choice: Orca owns the accounts, as today (decision M1).
+  assert.equal(initial.accounts.owner, null);
+  const orca = await mock.invoke<{ store: string }>("wallet_list");
+  assert.equal(orca.store, "orca");
+
+  const saved = await mock.invoke<AppPreferences>(
+    "preferences_set_accounts_owner",
+    { owner: "halv" },
+  );
+  assert.equal(saved.accounts.owner, "halv");
+  assert.equal((await mock.invoke<{ store: string }>("wallet_list")).store, "halv");
+
+  await mock.invoke("preferences_set_accounts_owner", { owner: "orca" });
+  assert.deepEqual(await mock.invoke("wallet_list"), orca);
+  await assert.rejects(
+    mock.invoke("preferences_set_accounts_owner", { owner: "nobody" }),
+  );
+});
+
 test("harness new installs start with Halv Engine off", async () => {
   const mock = createUxAuditHarnessMock(
     readHarnessSelection("?state=connect-gate"),

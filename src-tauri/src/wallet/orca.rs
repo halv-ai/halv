@@ -1339,14 +1339,21 @@ fn claude_auth_env_remove_for(custom_headers: Option<&std::ffi::OsStr>) -> Vec<&
 }
 
 /// Keeps the mirror of Orca's accounts and calls `changed` when the accounts
-/// that Halv reads change. The function never returns.
-pub(super) fn watch(root: &Path, mut changed: impl FnMut()) -> ! {
+/// that Halv reads change. The function returns when `active` turns false,
+/// within one tick. It reads nothing from Orca when `active` is false at
+/// the start.
+pub(super) fn watch(root: &Path, active: impl Fn() -> bool, mut changed: impl FnMut()) {
+    if !active() {
+        return;
+    }
     let mut watcher = Watcher::new(root);
-    loop {
+    while active() {
         if watcher.step(root) {
             changed();
         }
     }
+    // Why: the dropped link closes the stream, so the mirror is not live.
+    mark_offline(root);
 }
 
 struct Watcher {
@@ -2419,6 +2426,46 @@ mod tests {
             Some("a2")
         );
         drop(writer);
+    }
+
+    #[test]
+    fn an_inactive_watcher_reads_nothing_and_returns_at_once() {
+        let scratch = Scratch::new("watch-inactive");
+        let started = Instant::now();
+        let checks = std::cell::Cell::new(0);
+        watch(
+            &scratch.0,
+            || {
+                checks.set(checks.get() + 1);
+                false
+            },
+            || panic!("an inactive watcher announces nothing"),
+        );
+        assert_eq!(checks.get(), 1);
+        assert!(started.elapsed() < WATCH_TICK);
+        // The watcher did not read Orca's store, so the mirror has no entry.
+        assert!(MIRROR
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_none_or(|slots| !slots.contains_key(&scratch.0)));
+    }
+
+    #[test]
+    fn the_watcher_stops_when_it_turns_inactive() {
+        let scratch = Scratch::new("watch-stops");
+        // Two checks pass: the start and the first step. No Orca runs, so
+        // the step waits one tick.
+        let checks = std::cell::Cell::new(0);
+        watch(
+            &scratch.0,
+            || {
+                checks.set(checks.get() + 1);
+                checks.get() <= 2
+            },
+            || {},
+        );
+        assert_eq!(checks.get(), 3);
     }
 
     #[test]
