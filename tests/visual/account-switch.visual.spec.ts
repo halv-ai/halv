@@ -100,6 +100,26 @@ test("a resting pane restarts in place and resumes its CLI session", async ({ pa
   await expect(page.getByRole("region", { name: "Account switched", exact: true })).toHaveCount(1);
 });
 
+test("a failed check keeps the pane on the old account and shows the reason", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as Window & { __harnessRestartBlocker?: string }).__harnessRestartBlocker =
+      "signedOut";
+  });
+  await openVisualState(page, "account-restart-dark");
+  const codex = chip(page, IDS.done);
+  await codex.getByRole("button", { name: "Restart", exact: true }).click();
+
+  await expect(codex.getByRole("alert")).toHaveText(
+    "The new account is signed out. Sign in to it, then try again. The session stays on the old account.",
+  );
+  await expect(codex.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+  // Halv never stopped the pane, and never launched a replacement.
+  await expect(pane(page, IDS.done)).toBeVisible();
+  expect(
+    await page.evaluate(() => (window as HarnessWindow).__harnessTerminalCreateRequests ?? []),
+  ).not.toContain("codex-refresh-api-service");
+});
+
 test("Keep old account leaves the pane alone until the next switch", async ({ page }) => {
   await openVisualState(page, "account-restart-dark");
   const codex = chip(page, IDS.done);

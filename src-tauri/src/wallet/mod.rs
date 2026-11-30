@@ -18,6 +18,7 @@ mod codex;
 mod files;
 mod launches;
 mod orca;
+mod restart_check;
 
 pub(crate) use claude::read_keychain;
 
@@ -1460,6 +1461,45 @@ pub fn wallet_stale_sessions(
     manager: State<'_, AgentSessionManager>,
 ) -> Result<Vec<WalletStaleSession>, String> {
     Ok(stale_sessions(manager.inner()))
+}
+
+/// Checks if a stale pane can restart on the active account: the account
+/// folder exists, it holds a login, and it has the transcript of the CLI
+/// session. The UI runs the check before it stops the pane.
+#[tauri::command]
+pub fn wallet_restart_check(
+    manager: State<'_, AgentSessionManager>,
+    session_id: String,
+) -> Result<restart_check::WalletRestartCheck, String> {
+    let session = manager
+        .list()
+        .into_iter()
+        .find(|session| session.id == session_id)
+        .ok_or_else(|| "The agent session is gone.".to_string())?;
+    let Some(provider) = subscription_provider(session.agent_kind, session.lane_kind) else {
+        return Err("This session does not use an account from the wallet.".to_string());
+    };
+    let Some(cli_session_id) = session.cli_session_id.as_deref() else {
+        return Ok(restart_check::WalletRestartCheck {
+            blocker: Some(restart_check::RestartBlocker::TranscriptMissing),
+            fresh: false,
+        });
+    };
+    let active = active_home(provider);
+    let system = with_wallet(|wallet| Ok(wallet.system_folders()))?;
+    let previous = LAUNCHES
+        .lock()
+        .expect("wallet launch lock poisoned")
+        .as_ref()
+        .and_then(|registry| registry.home(&session.id).cloned());
+    let cwd = PathBuf::from(&session.cwd);
+    Ok(restart_check::check(
+        &active,
+        &system,
+        provider,
+        previous.as_ref(),
+        |home| restart_check::transcript_exists(provider, home, &cwd, cli_session_id),
+    ))
 }
 
 /// Keeps panes on their account. They ask again after the next switch to

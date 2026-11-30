@@ -2806,6 +2806,12 @@ export class FixtureTransport implements Transport {
       }
       case "wallet_stale_sessions":
         return this.liveStaleSessions();
+      case "wallet_restart_check": {
+        // A visual test can set a blocker before the page loads.
+        const blocker =
+          (globalThis as { __harnessRestartBlocker?: string }).__harnessRestartBlocker ?? null;
+        return { blocker, fresh: false };
+      }
       case "wallet_keep_sessions": {
         const kept = new Set(args.sessionIds as string[]);
         this.walletStale = this.walletStale.filter(
@@ -4442,6 +4448,7 @@ export const fixtureCommandHandlers: Record<
   wallet_usage: routeFixtureCommand("wallet_usage"),
   wallet_stale_sessions: routeFixtureCommand("wallet_stale_sessions"),
   wallet_keep_sessions: routeFixtureCommand("wallet_keep_sessions"),
+  wallet_restart_check: routeFixtureCommand("wallet_restart_check"),
   agent_session_checkpoint_preview: routeFixtureCommand("agent_session_checkpoint_preview"),
   agent_session_checkpoint_restore: routeFixtureCommand("agent_session_checkpoint_restore"),
   agent_session_checkpoints: routeFixtureCommand("agent_session_checkpoints"),

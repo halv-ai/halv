@@ -98,6 +98,25 @@ export type WalletProviderArgs = { provider: WalletProvider };
 export type WalletPendingArgs = { provider: WalletProvider; pendingId: string };
 export type WalletAccountArgs = { provider: WalletProvider; accountId: string };
 export type WalletKeepSessionsArgs = { sessionIds: string[] };
+export type WalletRestartCheckArgs = { sessionId: string };
+
+/** Why a pane cannot restart on the active account now. */
+export type WalletRestartBlocker =
+  // The folder of the active account is gone, or Orca has not set it up.
+  | "accountFolderMissing"
+  // The folder of the active account holds no login.
+  | "signedOut"
+  // Only the old account has the transcript of the CLI session.
+  | "transcriptMissing";
+
+/** The check before an account restart stops a pane. */
+export type WalletRestartCheck = {
+  // Null when the pane can restart.
+  blocker: WalletRestartBlocker | null;
+  // The CLI session ran no turn, so no account has its transcript. The
+  // restart starts it again under the same id and loses nothing.
+  fresh: boolean;
+};
 
 export const EMPTY_WALLET_STATE: WalletState = {
   claude: { activeId: null, systemDefault: { email: null, plan: null }, accounts: [] },

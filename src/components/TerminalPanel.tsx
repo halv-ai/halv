@@ -31,6 +31,7 @@ import {
   agentSessionStore,
   forgetAgentSession,
   type AgentKind,
+  type AgentResumeMissing,
   type AgentSessionEntry,
   type AgentSessionStatus,
   sessionSavingsMeasurementNote,
@@ -1880,9 +1881,13 @@ export function TerminalPanel({
 
   // Creates the replacement session for a saved pane without touching any
   // panel state. Callers apply all state in one place.
+  // `resumeMissing` decides what the CLI does without a transcript. A pane
+  // restore passes "startFresh": a session that ran no turn starts again
+  // under the same id. An account restart passes "fail".
   async function createResumedSession(
     pane: TerminalPaneState,
     startFresh: boolean,
+    resumeMissing: AgentResumeMissing,
   ): Promise<TerminalSession> {
     if (pane.agentKind) {
       const lane = resumeLaneForTerminalPane(
@@ -1907,6 +1912,7 @@ export function TerminalPanel({
           model: boundConversationId ? boundConversationModel : undefined,
           mode: "terminal_embedded",
           resumeCliSessionId,
+          resumeMissing,
           // The resumed pane inherits the saved session's meter history.
           previousSessionId: pane.sessionId,
           cols: pane.cols,
@@ -2001,7 +2007,7 @@ export function TerminalPanel({
         try {
           replacements.push({
             pane,
-            session: await createResumedSession(pane, false),
+            session: await createResumedSession(pane, false, "startFresh"),
           });
         } catch (cause) {
           // Delayed, capped claim release: the next effect pass retries a
@@ -2063,11 +2069,13 @@ export function TerminalPanel({
     }
   }
 
+  // Returns the error of a failed resume. The panel also shows it.
   async function resumeSession(
     source: TerminalSession,
     startFresh = false,
     paneOverride: TerminalPaneState | null = null,
-  ) {
+    resumeMissing: AgentResumeMissing = "startFresh",
+  ): Promise<unknown> {
     const paneId =
       paneOverride?.paneId ??
       paneIdForSession(paneSessionIdsRef.current, source.id);
@@ -2091,7 +2099,7 @@ export function TerminalPanel({
     clearResumeFailure(paneId);
     setError(null);
     try {
-      const session = await createResumedSession(pane, startFresh);
+      const session = await createResumedSession(pane, startFresh, resumeMissing);
       // The conversation changed while the backend created the session. The
       // session stays tagged to its own conversation and reappears on return
       // (its stale saved pane is healed by the CLI-session match); applying
@@ -2156,6 +2164,7 @@ export function TerminalPanel({
       onSessionsChangedRef.current(await ipc.terminal.list());
     } catch (cause) {
       setError(errorMessage(cause));
+      return cause;
     } finally {
       endResume();
       setResumingSessionIds((current) => {
@@ -2164,6 +2173,7 @@ export function TerminalPanel({
         return next;
       });
     }
+    return undefined;
   }
 
   // The agent entry still knows the folder, lane, and CLI session id after
@@ -2221,12 +2231,14 @@ export function TerminalPanel({
         return { paneId, row, saved, cliSessionId: entry.session.cliSessionId ?? null };
       },
       resumeBusy: () => resumeGuardRef.current.active(),
+      check: () => ipc.wallet.restartCheck({ sessionId }),
       stop: () => {
         expectedTerminalSessionIds.delete(sessionId);
         return agentSessionStore.kill(sessionId);
       },
       waitForExit: () => waitForTerminalExit(sessionId, () => ipc.terminal.list()),
-      resume: (row, saved) => resumeSessionRef.current(row, false, saved),
+      resume: (row, saved, resumeMissing) =>
+        resumeSessionRef.current(row, false, saved, resumeMissing),
       boundSessionId: (paneId) => paneSessionIdsRef.current[paneId] ?? null,
       keepForRetry: (paneId, saved) => {
         if (storageKeyRef.current !== scopeKey) return;
@@ -2243,6 +2255,20 @@ export function TerminalPanel({
       messages: {
         noCliSession: t("Halv cannot resume this session. Restart it yourself to use the new account."),
         resumeFailed: t("Halv could not restart this session. Select Resume to try again."),
+        resumeTranscriptMissing: t(
+          "The new account cannot open this conversation. Switch back to the old account, then select Resume.",
+        ),
+        blocked: {
+          accountFolderMissing: t(
+            "The folder of the new account is missing. The session stays on the old account.",
+          ),
+          signedOut: t(
+            "The new account is signed out. Sign in to it, then try again. The session stays on the old account.",
+          ),
+          transcriptMissing: t(
+            "The new account cannot open this conversation. The session stays on the old account.",
+          ),
+        },
       },
     });
   });

@@ -180,6 +180,8 @@ pub(super) struct InteractiveLaunchContext<'a> {
     /// The launch runs in a Halv PTY pane, which tracks the agent status.
     /// An external terminal gets no status hooks or notification flags.
     pub agent_status: bool,
+    /// What a resume does when the CLI session has no transcript.
+    pub resume_missing: super::ResumeMissing,
 }
 
 #[derive(Debug, Clone, Copy)]

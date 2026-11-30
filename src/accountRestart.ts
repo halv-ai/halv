@@ -7,9 +7,15 @@ import { ipc } from "./ipc.ts";
 import {
   walletStore,
   type WalletProvider,
+  type WalletRestartBlocker,
+  type WalletRestartCheck,
   type WalletStaleSession,
 } from "./accountWallet.ts";
-import { agentSessionStore } from "./agentSessions.ts";
+import {
+  agentSessionStore,
+  isResumeTranscriptMissing,
+  type AgentResumeMissing,
+} from "./agentSessions.ts";
 import type { TerminalSession } from "./types.ts";
 
 /**
@@ -161,15 +167,25 @@ export type PaneRestartSteps<Row, Saved> = {
   find: () => RestartablePane<Row, Saved> | null;
   // True while another resume runs in this panel.
   resumeBusy: () => boolean;
+  // Checks the active account before the stop (wallet_restart_check).
+  check: () => Promise<WalletRestartCheck>;
   stop: () => Promise<unknown>;
   waitForExit: () => Promise<void>;
-  resume: (row: Row, saved: Saved) => Promise<void>;
+  // Returns the error of a failed resume, if the panel kept it.
+  resume: (row: Row, saved: Saved, resumeMissing: AgentResumeMissing) => Promise<unknown>;
   // The session that the pane shows now.
   boundSessionId: (paneId: string) => string | null;
   // Keeps the saved state on the pane, so the user can resume it by hand.
   keepForRetry: (paneId: string, saved: Saved) => void;
   forgetOld: () => Promise<void>;
-  messages: { noCliSession: string; resumeFailed: string };
+  messages: {
+    noCliSession: string;
+    resumeFailed: string;
+    // The resume after the stop found no transcript in the active account.
+    resumeTranscriptMissing: string;
+    // The check failed. The pane still runs on the old account.
+    blocked: Record<WalletRestartBlocker, string>;
+  };
 };
 
 /**
@@ -177,22 +193,42 @@ export type PaneRestartSteps<Row, Saved> = {
  * process, then resumes the same CLI session in the same pane. The new
  * launch takes the active account. "later" means that another resume runs
  * in the panel, and nothing changed.
+ *
+ * The check runs before the stop. When the active account has no folder,
+ * no login, or no transcript of the session, the pane keeps running on the
+ * old account, and the error tells the reason.
  */
 export async function restartPaneOnActiveAccount<Row, Saved>(
   sessionId: string,
   steps: PaneRestartSteps<Row, Saved>,
 ): Promise<"done" | "later" | "gone"> {
+  const found = steps.find();
+  if (!found) return "gone";
+  // Without the CLI session id, a restart would lose the conversation.
+  if (!found.cliSessionId) throw new Error(steps.messages.noCliSession);
+  if (steps.resumeBusy()) return "later";
+  const check = await steps.check();
+  if (check.blocker) throw new Error(steps.messages.blocked[check.blocker]);
+  // The panel can change while the check runs.
   const pane = steps.find();
   if (!pane) return "gone";
-  // Without the CLI session id, a restart would lose the conversation.
   if (!pane.cliSessionId) throw new Error(steps.messages.noCliSession);
   if (steps.resumeBusy()) return "later";
   await steps.stop();
   await steps.waitForExit();
-  await steps.resume(pane.row, pane.saved);
+  // Only a session that ran no turn may start again without a transcript.
+  const failure = await steps.resume(
+    pane.row,
+    pane.saved,
+    check.fresh ? "startFresh" : "fail",
+  );
   if (steps.boundSessionId(pane.paneId) === sessionId) {
     steps.keepForRetry(pane.paneId, pane.saved);
-    throw new Error(steps.messages.resumeFailed);
+    throw new Error(
+      isResumeTranscriptMissing(failure)
+        ? steps.messages.resumeTranscriptMissing
+        : steps.messages.resumeFailed,
+    );
   }
   await steps.forgetOld().catch(() => undefined);
   return "done";

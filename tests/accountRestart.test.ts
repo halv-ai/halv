@@ -161,15 +161,20 @@ function steps(overrides: Partial<PaneRestartSteps<Row, Saved>> = {}) {
       cliSessionId: "cli-1",
     }),
     resumeBusy: () => false,
+    check: async () => {
+      calls.push("check");
+      return { blocker: null, fresh: false };
+    },
     stop: async () => {
       calls.push("stop");
     },
     waitForExit: async () => {
       calls.push("wait");
     },
-    resume: async () => {
-      calls.push("resume");
+    resume: async (_row, _saved, resumeMissing) => {
+      calls.push(`resume:${resumeMissing}`);
       bound = "new";
+      return undefined;
     },
     boundSessionId: () => bound,
     keepForRetry: () => {
@@ -178,7 +183,16 @@ function steps(overrides: Partial<PaneRestartSteps<Row, Saved>> = {}) {
     forgetOld: async () => {
       calls.push("forget");
     },
-    messages: { noCliSession: "no cli session", resumeFailed: "resume failed" },
+    messages: {
+      noCliSession: "no cli session",
+      resumeFailed: "resume failed",
+      resumeTranscriptMissing: "transcript gone after the stop",
+      blocked: {
+        accountFolderMissing: "folder missing",
+        signedOut: "signed out",
+        transcriptMissing: "transcript missing",
+      },
+    },
   };
   return { steps: { ...base, ...overrides }, calls };
 }
@@ -186,7 +200,83 @@ function steps(overrides: Partial<PaneRestartSteps<Row, Saved>> = {}) {
 test("a restart stops the old process, then resumes the CLI session in the pane", async () => {
   const { steps: done, calls } = steps();
   assert.equal(await restartPaneOnActiveAccount("old", done), "done");
-  assert.deepEqual(calls, ["stop", "wait", "resume", "forget"]);
+  // The check runs before the stop. A strict resume never starts fresh.
+  assert.deepEqual(calls, ["check", "stop", "wait", "resume:fail", "forget"]);
+});
+
+for (const [blocker, message] of [
+  ["accountFolderMissing", /folder missing/],
+  ["signedOut", /signed out/],
+  ["transcriptMissing", /transcript missing/],
+] as const) {
+  test(`a failed check (${blocker}) keeps the pane on the old account`, async () => {
+    const { steps: blocked, calls } = steps({
+      check: async () => {
+        calls.push("check");
+        return { blocker, fresh: false };
+      },
+    });
+    await assert.rejects(restartPaneOnActiveAccount("old", blocked), message);
+    // Nothing stopped, so the pane still runs.
+    assert.deepEqual(calls, ["check"]);
+  });
+}
+
+test("a session that ran no turn restarts fresh under the same id", async () => {
+  const { steps: fresh, calls } = steps({
+    check: async () => {
+      calls.push("check");
+      return { blocker: null, fresh: true };
+    },
+  });
+  assert.equal(await restartPaneOnActiveAccount("old", fresh), "done");
+  assert.deepEqual(calls, ["check", "stop", "wait", "resume:startFresh", "forget"]);
+});
+
+test("a check that fails to run keeps the pane on the old account", async () => {
+  const { steps: broken, calls } = steps({
+    check: async () => {
+      throw new Error("The agent session is gone.");
+    },
+  });
+  await assert.rejects(restartPaneOnActiveAccount("old", broken), /session is gone/);
+  assert.deepEqual(calls, []);
+});
+
+test("the panel can change while the check runs", async () => {
+  // The pane closes during the check.
+  const closing = steps();
+  const find = closing.steps.find;
+  let checked = false;
+  closing.steps.check = async () => {
+    checked = true;
+    return { blocker: null, fresh: false };
+  };
+  closing.steps.find = () => (checked ? null : find());
+  assert.equal(await restartPaneOnActiveAccount("old", closing.steps), "gone");
+  assert.deepEqual(closing.calls, []);
+
+  // Another resume starts during the check.
+  const racing = steps();
+  let raced = false;
+  racing.steps.check = async () => {
+    raced = true;
+    return { blocker: null, fresh: false };
+  };
+  racing.steps.resumeBusy = () => raced;
+  assert.equal(await restartPaneOnActiveAccount("old", racing.steps), "later");
+  assert.deepEqual(racing.calls, []);
+});
+
+test("a strict resume without a transcript names the reason", async () => {
+  const { steps: strict, calls } = steps({
+    resume: async () =>
+      new Error(
+        "resume-transcript-missing: the account of this launch has no transcript of the CLI session",
+      ),
+  });
+  await assert.rejects(restartPaneOnActiveAccount("old", strict), /transcript gone after the stop/);
+  assert.deepEqual(calls, ["check", "stop", "wait", "keep"]);
 });
 
 test("a restart waits while another resume runs, and touches nothing", async () => {
@@ -215,7 +305,7 @@ test("a failed resume keeps the saved pane for a manual resume", async () => {
     resume: async () => undefined,
   });
   await assert.rejects(restartPaneOnActiveAccount("old", failing), /resume failed/);
-  assert.deepEqual(calls, ["stop", "wait", "keep"]);
+  assert.deepEqual(calls, ["check", "stop", "wait", "keep"]);
 });
 
 test("the restart waits until the old terminal stops", async () => {
