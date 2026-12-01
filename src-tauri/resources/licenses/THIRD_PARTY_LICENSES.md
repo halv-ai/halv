@@ -496,7 +496,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/tkaitchuck/constrandom
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-ae9791f02f2b](#t-ae9791f02f2b) (`LICENSE-MIT`)
 
-### cookie 0.18.1
+### cookie 0.18.3
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/SergioBenitez/cookie-rs
