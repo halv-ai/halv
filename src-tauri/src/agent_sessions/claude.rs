@@ -3290,6 +3290,80 @@ mod tests {
     }
 
     #[test]
+    fn a_strict_resume_uses_the_selected_claude_config_folder() {
+        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK.lock().unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "halv-claude-selected-resume-{:016x}",
+            rand::random::<u64>()
+        ));
+        let cwd = root.join("project");
+        let inherited = root.join("system/.claude");
+        let selected = root.join("orca/profile/home");
+        let inherited_id = "77777777-7777-4777-8777-777777777777";
+        let selected_id = "88888888-8888-4888-8888-888888888888";
+        fs::create_dir_all(&cwd).unwrap();
+        for (folder, id) in [(&inherited, inherited_id), (&selected, selected_id)] {
+            let project = transcript_project_directory_in(&folder.join("projects"), &cwd);
+            fs::create_dir_all(&project).unwrap();
+            fs::write(project.join(format!("{id}.jsonl")), "{}\n").unwrap();
+        }
+        let previous = env::var_os("CLAUDE_CONFIG_DIR");
+        env::set_var("CLAUDE_CONFIG_DIR", &inherited);
+        let account = crate::wallet::AccountEnvironment {
+            set: vec![(
+                "CLAUDE_CONFIG_DIR".into(),
+                selected.clone().into_os_string(),
+            )],
+            ..Default::default()
+        };
+        let resume = |id| {
+            interactive_launch_spec_with_program_and_crux(
+                AgentKind::Claude,
+                root.join("claude"),
+                &cwd,
+                &SessionLane::ClaudeSubscription,
+                "ask",
+                Some(id),
+                None,
+                None,
+                "selected-resume",
+                &root.join("halv.sqlite3"),
+                None,
+                PonytailMode::Off,
+                false,
+                TaskRoutingContext::default(),
+                false,
+                None,
+                None,
+                false,
+                ResumeMissing::Fail,
+                Some(&account),
+            )
+        };
+        let resumed = resume(selected_id);
+        let wrong_folder = resume(inherited_id);
+        match previous {
+            Some(value) => env::set_var("CLAUDE_CONFIG_DIR", value),
+            None => env::remove_var("CLAUDE_CONFIG_DIR"),
+        }
+        fs::remove_dir_all(&root).unwrap();
+
+        let spec = resumed.expect("the transcript in the selected folder must be resumable");
+        assert!(spec
+            .args
+            .windows(2)
+            .any(|pair| pair == ["--resume", selected_id]));
+        assert_eq!(
+            launch_spec_env(&spec, "CLAUDE_CONFIG_DIR"),
+            selected.to_str()
+        );
+        assert_eq!(
+            wrong_folder.err().as_deref(),
+            Some(RESUME_TRANSCRIPT_MISSING_ERROR)
+        );
+    }
+
+    #[test]
     fn requested_model_adds_the_claude_cli_model_flag() {
         let mut command = Command::new("claude");
         apply_model_argument(&mut command, Some("sonnet"));

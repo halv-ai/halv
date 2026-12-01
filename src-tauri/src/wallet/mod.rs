@@ -2993,6 +2993,59 @@ mod tests {
     }
 
     #[test]
+    fn an_explicit_linked_launch_pins_the_external_folder_without_provisioning() {
+        for provider in WalletProvider::ALL {
+            let scratch = Scratch::new("named-linked-account");
+            let mut wallet = scratch.open();
+            let id = "linked";
+            let home = scratch.0.join("orca/profile/home");
+            fs::create_dir_all(&home).unwrap();
+            let mut record =
+                AccountRecord::new(id.into(), AccountIdentity::default(), String::new());
+            record.linked_home = Some(home.clone());
+            wallet.provider_mut(provider).accounts.push(record);
+
+            let launch = resolve_launch(Some(&wallet), provider, Some(id)).unwrap();
+            assert_eq!(launch.id.as_deref(), Some(id));
+            assert!(launch.pinned);
+            assert_eq!(launch.environment, linked_environment(provider, &home));
+            if provider == WalletProvider::Codex {
+                assert_eq!(launch.codex_home().as_deref(), Some(home.as_path()));
+            }
+            assert_eq!(wallet.active_launch(provider).0, ActiveHome::System);
+            assert!(!wallet.account_dir(provider, id).exists());
+            assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+            assert_eq!(fs::read_dir(home.parent().unwrap()).unwrap().count(), 1);
+
+            wallet.provider_mut(provider).active_id = Some(id.into());
+            let active = resolve_launch(Some(&wallet), provider, None).unwrap();
+            assert_eq!(active.id.as_deref(), Some(id));
+            assert!(!active.pinned);
+            assert_eq!(active.environment, launch.environment);
+        }
+    }
+
+    #[test]
+    fn an_explicit_launch_refuses_an_account_that_needs_sign_in_even_with_a_folder() {
+        let scratch = Scratch::new("named-needs-sign-in");
+        let mut wallet = scratch.open();
+        let provider = WalletProvider::Claude;
+        let id = "waiting";
+        let mut record = AccountRecord::new(id.into(), AccountIdentity::default(), String::new());
+        record.needs_sign_in = true;
+        wallet.provider_mut(provider).accounts.push(record);
+        fs::create_dir_all(wallet.home(provider, id)).unwrap();
+
+        let error = resolve_launch(Some(&wallet), provider, Some(id))
+            .err()
+            .expect("an explicit launch cannot use a sign-in placeholder");
+        assert!(
+            error.starts_with("Sign in to this Claude account in Halv"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn an_explicit_system_launch_overrides_the_supervisor_home() {
         let environment = explicit_system_environment(WalletProvider::Codex, None);
         assert_eq!(environment.remove, vec![OsString::from("CODEX_HOME")]);
