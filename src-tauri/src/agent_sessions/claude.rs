@@ -8,7 +8,8 @@ use super::{
     cli_binary::{self, HostOs},
     command_environment,
     install::{self, ManagedAgent},
-    session_files, AgentEvent, AgentKind, LaunchSpec, SessionLane, TurnUsage,
+    session_files, AgentEvent, AgentKind, LaunchSpec, ResumeMissing, SessionLane, TurnUsage,
+    RESUME_TRANSCRIPT_MISSING_ERROR,
 };
 use crate::{
     host_env,
@@ -580,6 +581,7 @@ impl AgentAdapter for ClaudeAdapter {
             ctx.claude_ultracode,
             ctx.extension_manager,
             ctx.agent_status,
+            ctx.resume_missing,
         )
     }
 
@@ -986,6 +988,7 @@ fn interactive_launch_spec(
     claude_ultracode: bool,
     extension_manager: &crate::extensions::ExtensionManager,
     agent_status: bool,
+    resume_missing: ResumeMissing,
 ) -> Result<LaunchSpec, String> {
     let program = find_binary().ok_or_else(|| {
         "Claude Code was not found in PATH or supported install location".to_string()
@@ -1017,6 +1020,7 @@ fn interactive_launch_spec(
         bundled_rtk.as_deref(),
         status_hooks.as_ref(),
         crate::extensions::crux_enabled_for_project(Some(extension_manager), Some(cwd)),
+        resume_missing,
     )
 }
 
@@ -1040,6 +1044,7 @@ fn interactive_launch_spec_with_program_and_crux(
     bundled_rtk: Option<&Path>,
     status_hooks: Option<&crate::agent_status::ClaudeStatusHooks>,
     crux_enabled: bool,
+    resume_missing: ResumeMissing,
 ) -> Result<LaunchSpec, String> {
     let routing = routing.for_lane(crate::task_routing::Lane::Claude);
     let mut args = vec![
@@ -1069,25 +1074,6 @@ fn interactive_launch_spec_with_program_and_crux(
         args.push(OsString::from("--append-system-prompt"));
         args.push(OsString::from(text));
     }
-    if let Some(cli_session_id) = resume_cli_session_id {
-        if session_file_exists(cwd, cli_session_id) {
-            args.push(OsString::from("--resume"));
-            args.push(OsString::from(cli_session_id));
-        } else {
-            // Claude never persisted this session (an assigned id whose pane
-            // ran no turn). `--resume` exits 1 with "No conversation found";
-            // a fresh launch under the same id loses nothing and keeps the
-            // pane resumable.
-            args.push(OsString::from("--session-id"));
-            args.push(OsString::from(cli_session_id));
-        }
-    } else if let Some(cli_session_id) = assigned_cli_session_id {
-        // A fresh interactive session gets a Halv-assigned session id, so the
-        // saved terminal can resume it later with `--resume`.
-        args.push(OsString::from("--session-id"));
-        args.push(OsString::from(cli_session_id));
-    }
-
     let mut environment_command = Command::new(&program);
     environment_command.current_dir(cwd);
     apply_lane_environment(
@@ -1100,6 +1086,15 @@ fn interactive_launch_spec_with_program_and_crux(
     )?;
     host_env::apply_to_command(&mut environment_command);
     let (env, env_remove) = command_environment(&environment_command);
+    // The transcript lives in the account folder of this launch, which can
+    // differ from the folder of the Halv process.
+    let projects_directory = launch_projects_directory(&env, &env_remove);
+    args.extend(session_id_args(
+        resume_cli_session_id,
+        assigned_cli_session_id,
+        |cli_session_id| session_file_exists(projects_directory.as_deref(), cwd, cli_session_id),
+        resume_missing,
+    )?);
     Ok(LaunchSpec {
         program,
         args,
@@ -1144,6 +1139,7 @@ pub(super) fn interactive_launch_spec_with_program(
         bundled_rtk,
         None,
         false,
+        ResumeMissing::StartFresh,
     )
 }
 
@@ -1874,14 +1870,80 @@ fn add_binary_candidates(candidates: &mut Vec<PathBuf>, directory: &Path) {
     cli_binary::push_candidates(candidates, directory, CLAUDE_BINARY_NAME, HostOs::current());
 }
 
+/// The `--resume` or `--session-id` arguments of an interactive launch.
+///
+/// A resumed session without a transcript is a session that Claude never
+/// persisted, such as an assigned id whose pane ran no turn. `--resume`
+/// exits 1 with "No conversation found" for it. `StartFresh` launches it
+/// again under the same id, so the pane stays resumable. `Fail` returns
+/// `RESUME_TRANSCRIPT_MISSING_ERROR`, because there the transcript can
+/// exist in another account folder.
+fn session_id_args(
+    resume_cli_session_id: Option<&str>,
+    assigned_cli_session_id: Option<&str>,
+    transcript_exists: impl FnOnce(&str) -> bool,
+    resume_missing: ResumeMissing,
+) -> Result<Vec<OsString>, String> {
+    if let Some(cli_session_id) = resume_cli_session_id {
+        if transcript_exists(cli_session_id) {
+            return Ok(vec![
+                OsString::from("--resume"),
+                OsString::from(cli_session_id),
+            ]);
+        }
+        return match resume_missing {
+            ResumeMissing::StartFresh => Ok(vec![
+                OsString::from("--session-id"),
+                OsString::from(cli_session_id),
+            ]),
+            ResumeMissing::Fail => Err(RESUME_TRANSCRIPT_MISSING_ERROR.to_string()),
+        };
+    }
+    // A fresh interactive session gets a Halv-assigned session id, so the
+    // saved terminal can resume it later with `--resume`.
+    Ok(assigned_cli_session_id
+        .map(|cli_session_id| {
+            vec![
+                OsString::from("--session-id"),
+                OsString::from(cli_session_id),
+            ]
+        })
+        .unwrap_or_default())
+}
+
+/// The `projects` folder that a CLI with this launch environment reads: the
+/// `CLAUDE_CONFIG_DIR` of the launch, else the folder of the Halv process.
+fn launch_projects_directory(
+    env: &[(OsString, OsString)],
+    env_remove: &[OsString],
+) -> Option<PathBuf> {
+    if let Some((_, value)) = env
+        .iter()
+        .rev()
+        .find(|(name, _)| name == "CLAUDE_CONFIG_DIR")
+    {
+        if !value.is_empty() {
+            return Some(PathBuf::from(value).join("projects"));
+        }
+    }
+    if env_remove.iter().any(|name| name == "CLAUDE_CONFIG_DIR") {
+        return home_directory().map(|home| home.join(".claude").join("projects"));
+    }
+    transcript_projects_directory()
+}
+
 // Claude stores sessions as
 // <config dir>/projects/<cwd with '/' and '.' as '-'>/<session id>.jsonl.
 // An unknown config dir returns true so the launch still attempts --resume.
-fn session_file_exists(cwd: &Path, cli_session_id: &str) -> bool {
-    let Some(project_directory) = transcript_project_directory(cwd) else {
+fn session_file_exists(
+    projects_directory: Option<&Path>,
+    cwd: &Path,
+    cli_session_id: &str,
+) -> bool {
+    let Some(projects_directory) = projects_directory else {
         return true;
     };
-    project_directory
+    transcript_project_directory_in(projects_directory, cwd)
         .join(format!("{cli_session_id}.jsonl"))
         .exists()
 }
@@ -1891,11 +1953,6 @@ pub(super) fn transcript_projects_directory() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| home_directory().map(|home| home.join(".claude")))
         .map(|config_dir| config_dir.join("projects"))
-}
-
-pub(super) fn transcript_project_directory(cwd: &Path) -> Option<PathBuf> {
-    transcript_projects_directory()
-        .map(|projects_directory| transcript_project_directory_in(&projects_directory, cwd))
 }
 
 pub(super) fn transcript_project_directory_in(projects_directory: &Path, cwd: &Path) -> PathBuf {
@@ -2768,6 +2825,7 @@ mod tests {
                 None,
                 None,
                 false,
+                ResumeMissing::StartFresh,
             )
             .expect("Claude-compatible terminal specification should build");
             let expected = ["--permission-mode", "default"];
@@ -2939,6 +2997,137 @@ mod tests {
             .windows(2)
             .any(|pair| pair == ["--session-id", "33333333-3333-4333-8333-333333333333"]));
         assert!(!unpersisted_args.iter().any(|arg| arg == "--resume"));
+    }
+
+    #[test]
+    fn a_strict_resume_without_a_transcript_returns_the_typed_error() {
+        let id = "33333333-3333-4333-8333-333333333333";
+        let text = |args: Result<Vec<OsString>, String>| {
+            args.map(|args| {
+                args.iter()
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            })
+        };
+        // An account restart never replaces the conversation with an empty one.
+        assert_eq!(
+            text(session_id_args(
+                Some(id),
+                None,
+                |_| false,
+                ResumeMissing::Fail
+            )),
+            Err(RESUME_TRANSCRIPT_MISSING_ERROR.to_string())
+        );
+        // A pane restore asks for a fresh session under the same id.
+        assert_eq!(
+            text(session_id_args(
+                Some(id),
+                None,
+                |_| false,
+                ResumeMissing::StartFresh
+            )),
+            Ok(vec!["--session-id".to_string(), id.to_string()])
+        );
+        for mode in [ResumeMissing::Fail, ResumeMissing::StartFresh] {
+            assert_eq!(
+                text(session_id_args(Some(id), None, |_| true, mode)),
+                Ok(vec!["--resume".to_string(), id.to_string()])
+            );
+            // A new pane has no transcript to check.
+            assert_eq!(
+                text(session_id_args(
+                    None,
+                    Some("fresh"),
+                    |_| panic!("a new pane reads no transcript"),
+                    mode
+                )),
+                Ok(vec!["--session-id".to_string(), "fresh".to_string()])
+            );
+        }
+        assert_eq!(ResumeMissing::default(), ResumeMissing::StartFresh);
+    }
+
+    #[test]
+    fn the_transcript_lookup_follows_the_config_folder_of_the_launch() {
+        let env = vec![
+            (
+                OsString::from("CLAUDE_CONFIG_DIR"),
+                OsString::from("/accounts/old/home"),
+            ),
+            (
+                OsString::from("CLAUDE_CONFIG_DIR"),
+                OsString::from("/accounts/next/home"),
+            ),
+        ];
+        assert_eq!(
+            launch_projects_directory(&env, &[]),
+            Some(PathBuf::from("/accounts/next/home/projects"))
+        );
+        assert!(
+            session_file_exists(None, Path::new("/tmp"), "any"),
+            "an unknown folder still attempts --resume"
+        );
+    }
+
+    #[test]
+    fn a_strict_terminal_resume_fails_before_the_launch() {
+        let _guard = super::super::CLAUDE_CONFIG_DIR_TEST_LOCK
+            .lock()
+            .expect("Claude config test lock poisoned");
+        let config_dir =
+            std::env::temp_dir().join(format!("halv-claude-strict-{:016x}", rand::random::<u64>()));
+        let project_dir = config_dir.join("projects/-tmp");
+        fs::create_dir_all(&project_dir).expect("test directory should exist");
+        fs::write(
+            project_dir.join("22222222-2222-4222-8222-222222222222.jsonl"),
+            "{}\n",
+        )
+        .expect("session fixture should write");
+        let previous = env::var_os("CLAUDE_CONFIG_DIR");
+        env::set_var("CLAUDE_CONFIG_DIR", &config_dir);
+        let launch = |resume: &str, resume_missing| {
+            interactive_launch_spec_with_program_and_crux(
+                AgentKind::Claude,
+                PathBuf::from("/tmp/claude"),
+                Path::new("/tmp"),
+                &SessionLane::ClaudeSubscription,
+                "ask",
+                Some(resume),
+                None,
+                None,
+                "session-123",
+                Path::new("/tmp/halv.sqlite3"),
+                None,
+                PonytailMode::Off,
+                false,
+                TaskRoutingContext::default(),
+                false,
+                None,
+                None,
+                false,
+                resume_missing,
+            )
+            .map(|spec| {
+                spec.args
+                    .iter()
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let resumed = launch("22222222-2222-4222-8222-222222222222", ResumeMissing::Fail);
+        let missing = launch("33333333-3333-4333-8333-333333333333", ResumeMissing::Fail);
+        match previous {
+            Some(value) => env::set_var("CLAUDE_CONFIG_DIR", value),
+            None => env::remove_var("CLAUDE_CONFIG_DIR"),
+        }
+        let _ = fs::remove_dir_all(&config_dir);
+
+        assert!(resumed
+            .expect("a strict resume with a transcript should build")
+            .windows(2)
+            .any(|pair| pair == ["--resume", "22222222-2222-4222-8222-222222222222"]));
+        assert_eq!(missing, Err(RESUME_TRANSCRIPT_MISSING_ERROR.to_string()));
     }
 
     #[test]
@@ -3754,6 +3943,7 @@ mod tests {
                 None,
                 None,
                 false,
+                ResumeMissing::StartFresh,
             )
             .expect("Claude terminal specification should build")
             .args
@@ -3846,6 +4036,7 @@ mod tests {
             None,
             None,
             false,
+            ResumeMissing::StartFresh,
         )
         .expect("Claude terminal specification should build")
         .args

@@ -1725,6 +1725,39 @@ pub(super) fn sessions_root() -> Option<PathBuf> {
     home_directory().map(|home| home.join(".codex/sessions"))
 }
 
+/// True when the sessions folder `root` holds a rollout of the CLI session.
+/// The search reads only file names, so a large history stays fast.
+pub(super) fn rollout_exists(root: &Path, cli_session_id: &str) -> bool {
+    rollout_exists_below(root, cli_session_id, 0)
+}
+
+fn rollout_exists_below(directory: &Path, cli_session_id: &str, depth: usize) -> bool {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        // `metadata` follows a linked history folder.
+        let Ok(metadata) = fs::metadata(&path) else {
+            continue;
+        };
+        if metadata.is_dir() {
+            if depth < ROLLOUT_MAX_DIRECTORY_DEPTH
+                && rollout_exists_below(&path, cli_session_id, depth + 1)
+            {
+                return true;
+            }
+            continue;
+        }
+        if rollout_created_at_and_session_id(&path)
+            .is_some_and(|(_, session_id)| session_id.eq_ignore_ascii_case(cli_session_id))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn collect_rollout_candidates(
     directory: &Path,
     cwd: &Path,

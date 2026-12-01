@@ -6,6 +6,9 @@ import { openVisualState } from "./capture";
 // after a finished turn, and the Claude pane works.
 type HarnessWindow = Window & {
   __harnessTerminalCreateRequests?: Array<string | null>;
+  __harnessTerminalResizes?: string[];
+  __harnessRestartBlocker?: string | null;
+  __harnessSupervisedClose?: boolean;
 };
 
 function pane(page: Page, sessionId: string) {
@@ -99,6 +102,74 @@ test("a resting pane restarts in place and resumes its CLI session", async ({ pa
   // Only the working Claude pane still runs an old account.
   await expect(page.getByRole("region", { name: "Account switched", exact: true })).toHaveCount(1);
 });
+
+test("a failed check keeps the pane on the old account and shows the reason", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as Window & { __harnessRestartBlocker?: string }).__harnessRestartBlocker =
+      "signedOut";
+  });
+  await openVisualState(page, "account-restart-dark");
+  const codex = chip(page, IDS.done);
+  await codex.getByRole("button", { name: "Restart", exact: true }).click();
+
+  await expect(codex.getByRole("alert")).toHaveText(
+    "The new account is signed out. Sign in to it, then try again. The session stays on the old account.",
+  );
+  await expect(codex.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+  // Halv never stopped the pane, and never launched a replacement.
+  await expect(pane(page, IDS.done)).toBeVisible();
+  expect(
+    await page.evaluate(() => (window as HarnessWindow).__harnessTerminalCreateRequests ?? []),
+  ).not.toContain("codex-refresh-api-service");
+});
+
+for (const blocked of [true, false]) {
+  test(`a restart ${blocked ? "after a failed check" : "on the first try"} leaves no stale session error`, async ({
+    page,
+  }) => {
+    await page.addInitScript((blockFirst) => {
+      const harness = window as HarnessWindow;
+      if (blockFirst) harness.__harnessRestartBlocker = "signedOut";
+      // Like a supervised terminal: the kill drops the PTY, no exit event
+      // follows, and any later call for the old id fails as in Rust.
+      harness.__harnessSupervisedClose = true;
+    }, blocked);
+    // The slow launch keeps the old pane on screen while the restart runs.
+    await openVisualState(page, "account-restart-dark", "slow=800");
+    const codex = chip(page, IDS.done);
+    await codex.getByRole("button", { name: "Restart", exact: true }).click();
+    if (blocked) {
+      await expect(codex.getByRole("alert")).toBeVisible();
+      // The user signs in to the new account, then tries again.
+      await page.evaluate(() => {
+        (window as HarnessWindow).__harnessRestartBlocker = null;
+      });
+      await codex.getByRole("button", { name: "Try again", exact: true }).click();
+    }
+    // The old session is stopped, and the new one starts. A layout change
+    // in this gap resizes the old pane.
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as HarnessWindow).__harnessTerminalCreateRequests ?? []),
+      )
+      .toContain("codex-refresh-api-service");
+    const resizesBefore = await page.evaluate(
+      () => (window as HarnessWindow).__harnessTerminalResizes?.length ?? 0,
+    );
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({ width: viewport.width - 160, height: viewport.height - 80 });
+
+    await expect(pane(page, IDS.done)).toHaveCount(0);
+    await expect(page.locator(".terminal-pane")).toHaveCount(3);
+    // The panel shows no error, and the stopped session got no size.
+    await expect(page.locator(".terminal-error")).toHaveCount(0);
+    const resizesAfter = await page.evaluate(
+      () => (window as HarnessWindow).__harnessTerminalResizes ?? [],
+    );
+    expect(resizesAfter.length).toBeGreaterThan(resizesBefore);
+    expect(resizesAfter.slice(resizesBefore)).not.toContain(IDS.done);
+  });
+}
 
 test("Keep old account leaves the pane alone until the next switch", async ({ page }) => {
   await openVisualState(page, "account-restart-dark");

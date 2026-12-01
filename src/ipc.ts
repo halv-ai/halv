@@ -101,6 +101,8 @@ import type {
   WalletPendingArgs,
   WalletProviderArgs,
   WalletKeepSessionsArgs,
+  WalletRestartCheck,
+  WalletRestartCheckArgs,
   WalletSelectArgs,
   WalletSelectResult,
   WalletStaleSession,
@@ -677,6 +679,7 @@ export interface IpcContract {
   wallet_usage: { args: undefined; result: WalletAccountUsage[] };
   wallet_stale_sessions: { args: undefined; result: WalletStaleSession[] };
   wallet_keep_sessions: { args: WalletKeepSessionsArgs; result: void };
+  wallet_restart_check: { args: WalletRestartCheckArgs; result: WalletRestartCheck };
   agent_session_checkpoint_preview: { args: AgentSessionCheckpointIdArgs; result: AgentSessionCheckpointPreview };
   agent_session_checkpoint_restore: { args: AgentSessionCheckpointIdArgs; result: AgentSessionCheckpointRestoreResult };
   agent_session_checkpoints: { args: AgentSessionIdArgs; result: AgentSessionCheckpoint[] };
@@ -1009,6 +1012,7 @@ export const commandNames = [
   "wallet_usage",
   "wallet_stale_sessions",
   "wallet_keep_sessions",
+  "wallet_restart_check",
   "agent_session_checkpoint_preview",
   "agent_session_checkpoint_restore",
   "agent_session_checkpoints",

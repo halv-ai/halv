@@ -58,6 +58,7 @@ import { useT, type Translate } from "../i18n/runtime";
 import { useExclusiveDetailsMenu } from "./detailsMenu";
 import { AgentStateGlyph } from "./AgentStateGlyph";
 import { AccountRestartChip } from "./AccountRestartChip";
+import { terminalStopping } from "../terminalStopping";
 
 type TerminalPaneProps = {
   active: boolean;
@@ -356,6 +357,11 @@ export function TerminalPane({
   // produce "terminal session is not running" errors in the panel.
   const processEndedRef = useRef(processEnded);
   processEndedRef.current = processEnded;
+  // A session that Halv stops to replace it has no PTY either, though the
+  // pane still shows it as running (see terminalStopping.ts).
+  const ptyGoneRef = useRef<() => boolean>(() => false);
+  ptyGoneRef.current = () =>
+    processEndedRef.current || terminalStopping.has(session.id);
   // After a clean agent exit, a continuation shell normally replaces this
   // pane within a moment. With the shell tab rules, a clean shell exit
   // closes the pane. The exit card waits a short grace time, so it does
@@ -565,7 +571,7 @@ export function TerminalPane({
     let lastInputWrite: Promise<void> = Promise.resolve();
     const writeInput = createTerminalInputStream(session.id);
     const dataDisposable = terminal.onData((data) => {
-      if (restoredScrollback !== undefined || processEndedRef.current) return;
+      if (restoredScrollback !== undefined || ptyGoneRef.current()) return;
       // While replaying stored scrollback, xterm answers the historical
       // terminal queries it contains. Sending those stale answers to the live
       // PTY makes the CLI echo them back as garbage, so drop them during replay.
@@ -596,7 +602,7 @@ export function TerminalPane({
       },
       shell: session.shell,
       paste: (text) => {
-        if (processEndedRef.current || attachingRef.current) return;
+        if (ptyGoneRef.current() || attachingRef.current) return;
         callbacksRef.current.onActivate();
         callbacksRef.current.onInput(session.id);
         terminal.paste(sanitizeTerminalPaste(text));
@@ -608,7 +614,7 @@ export function TerminalPane({
     });
     const releaseNativeDrop = retainNativeTerminalDrop();
     const unregisterDraft = terminalDraftBridge.register(session.id, async (text) => {
-      if (restoredScrollback !== undefined || processEndedRef.current || replayingRef.current || attachingRef.current) {
+      if (restoredScrollback !== undefined || ptyGoneRef.current() || replayingRef.current || attachingRef.current) {
         throw new TerminalDraftError("unavailable");
       }
       if (promptSubmissionTracker.hasDraft()) throw new TerminalDraftError("occupied");
@@ -627,7 +633,7 @@ export function TerminalPane({
             ({ cols, rows }) =>
               ipc.terminal.resize({ sessionId: session.id, cols, rows }),
             (cause) => callbacksRef.current.onError(errorMessage(cause)),
-            () => !processEndedRef.current,
+            () => !ptyGoneRef.current(),
           )
         : null;
     const reportSize = (cols: number, rows: number) => {
@@ -992,7 +998,7 @@ export function TerminalPane({
     event.preventDefault();
     const text = event.dataTransfer.getData("text/plain");
     const terminal = terminalRef.current;
-    if (!text || !terminal || processEndedRef.current || attachingRef.current) return;
+    if (!text || !terminal || ptyGoneRef.current() || attachingRef.current) return;
     callbacksRef.current.onActivate();
     callbacksRef.current.onInput(session.id);
     terminal.paste(sanitizeTerminalPaste(text));

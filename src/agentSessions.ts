@@ -307,6 +307,22 @@ export type AgentSessionsState = {
   nextItemId: number;
 };
 
+/**
+ * "startFresh" starts a new CLI session under the same id. A pane that ran
+ * no turn has no transcript, so it loses nothing. "fail" rejects the launch
+ * with the resume-transcript-missing error, so an account restart never
+ * replaces a conversation with an empty one.
+ */
+export type AgentResumeMissing = "startFresh" | "fail";
+
+/** The error prefix of a strict resume without a transcript. */
+export const RESUME_TRANSCRIPT_MISSING_ERROR = "resume-transcript-missing:";
+
+export function isResumeTranscriptMissing(cause: unknown) {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  return message.startsWith(RESUME_TRANSCRIPT_MISSING_ERROR);
+}
+
 export type AgentSessionCreateInput = {
   agentKind: AgentKind;
   lane: AgentSessionCreateLane;
@@ -319,6 +335,8 @@ export type AgentSessionCreateInput = {
   permissionMode?: string;
   initialPrompt?: string;
   resumeCliSessionId?: string;
+  // What a terminal resume does when the CLI session has no transcript.
+  resumeMissing?: AgentResumeMissing;
   previousSessionId?: string;
   mode?: AgentSessionMode;
   cols?: number;
@@ -1183,6 +1201,7 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       model,
       effort,
       resumeCliSessionId,
+      resumeMissing,
       cols,
       rows,
       titleState,
@@ -1200,6 +1219,7 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       model,
       effort,
       resumeCliSessionId,
+      resumeMissing,
       cols,
       rows,
       titleState,

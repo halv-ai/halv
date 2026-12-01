@@ -74,6 +74,40 @@ rtk compresses command output and keeps the same information. \
 If rtk does not support a command, run the command directly.";
 const DUPLICATE_CREDENTIAL_REFRESH_ERROR: &str =
     "failed to duplicate agent session: sign in again to refresh its credentials";
+/// The error of a strict resume when the CLI session has no transcript in
+/// the account folder of the launch. The UI matches the prefix.
+pub(crate) const RESUME_TRANSCRIPT_MISSING_ERROR: &str =
+    "resume-transcript-missing: the account of this launch has no transcript of the CLI session";
+
+/// What a terminal resume does when the CLI session has no transcript.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResumeMissing {
+    /// Start a new CLI session under the same id. A pane that ran no turn has
+    /// no transcript, so it loses nothing. A pane restore uses this mode.
+    #[default]
+    StartFresh,
+    /// Fail with `RESUME_TRANSCRIPT_MISSING_ERROR`. An account restart uses
+    /// this mode, so it never replaces a conversation with an empty one.
+    Fail,
+}
+
+/// True when the Claude config folder `config_dir` holds the transcript of
+/// the CLI session for `cwd`.
+pub(crate) fn claude_transcript_exists(
+    config_dir: &Path,
+    cwd: &Path,
+    cli_session_id: &str,
+) -> bool {
+    claude::transcript_project_directory_in(&config_dir.join("projects"), cwd)
+        .join(format!("{cli_session_id}.jsonl"))
+        .is_file()
+}
+
+/// True when the Codex home `home` holds a rollout of the CLI session.
+pub(crate) fn codex_rollout_exists(home: &Path, cli_session_id: &str) -> bool {
+    codex::rollout_exists(&home.join("sessions"), cli_session_id)
+}
 // A runaway backstop, not a product limit — Orca runs with no cap at all.
 const MAX_AGENT_SESSIONS: usize = 32;
 const SAVINGS_SETTLE_ATTEMPTS: usize = 7;
@@ -855,6 +889,7 @@ pub(crate) fn launch_spec(
     workflow_routing: bool,
     claude_ultracode: bool,
     agent_status: bool,
+    resume_missing: ResumeMissing,
 ) -> AgentSessionResult<LaunchSpec> {
     if !cwd.is_dir() {
         return Err(format!(
@@ -889,6 +924,7 @@ pub(crate) fn launch_spec(
         claude_ultracode,
         extension_manager,
         agent_status,
+        resume_missing,
     };
     let spec = adapter::launch_spec_with_prompt(adapter, &context, initial_prompt)?;
     let spec = add_savings_stack_to_launch_spec(spec, headroom_project);
@@ -5413,6 +5449,7 @@ struct SessionRequest {
     surface_mode: LaunchSurfaceMode,
     initial_prompt: Option<String>,
     resume_cli_session_id: Option<String>,
+    resume_missing: ResumeMissing,
     previous_session_id: Option<String>,
     title_state: Option<AgentSessionTitleState>,
     validate_conversation: bool,
@@ -5617,6 +5654,7 @@ impl SessionLauncher<'_> {
             workflow_routing,
             claude_ultracode,
             matches!(req.surface_mode, LaunchSurfaceMode::Embedded { .. }),
+            req.resume_missing,
         )?;
         let project_name = project_name(self.storage, req.project_id, &cwd_path)?;
         let project_name = (req.surface_mode != LaunchSurfaceMode::Ghostty).then_some(project_name);
@@ -5861,6 +5899,7 @@ pub async fn agent_terminal_create(
     permission_mode: Option<String>,
     initial_prompt: Option<String>,
     resume_cli_session_id: Option<String>,
+    resume_missing: Option<ResumeMissing>,
     previous_session_id: Option<String>,
     cols: Option<u16>,
     rows: Option<u16>,
@@ -5894,6 +5933,7 @@ pub async fn agent_terminal_create(
             surface_mode,
             initial_prompt,
             resume_cli_session_id,
+            resume_missing: resume_missing.unwrap_or_default(),
             previous_session_id,
             title_state,
             validate_conversation: true,
@@ -5954,6 +5994,7 @@ pub async fn agent_terminal_duplicate(
             surface_mode,
             initial_prompt: None,
             resume_cli_session_id: None,
+            resume_missing: ResumeMissing::StartFresh,
             previous_session_id: None,
             title_state: None,
             validate_conversation: false,
@@ -6010,6 +6051,7 @@ pub async fn agent_ghostty_launch(
             surface_mode,
             initial_prompt: None,
             resume_cli_session_id,
+            resume_missing: ResumeMissing::StartFresh,
             previous_session_id: None,
             title_state,
             validate_conversation: true,

@@ -236,6 +236,7 @@ pub fn run() {
             wallet::wallet_usage,
             wallet::wallet_stale_sessions,
             wallet::wallet_keep_sessions,
+            wallet::wallet_restart_check,
             agent_sessions::install::agent_cli_install,
             agent_sessions::agent_session_create,
             agent_sessions::agent_terminal_create,

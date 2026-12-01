@@ -99,6 +99,11 @@ impl LaunchRegistry {
         self.save();
     }
 
+    /// The folder that a pane got at launch, when Halv recorded it.
+    pub(super) fn home(&self, session_id: &str) -> Option<&LaunchHome> {
+        self.records.get(session_id).map(|record| &record.home)
+    }
+
     /// The live panes whose folder differs from the folder that a new launch
     /// gets now. `current` gives that folder, or `None` when Halv cannot
     /// tell. A pane without a record is never stale.
