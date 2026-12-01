@@ -234,7 +234,8 @@ fn profile_login_from_json(contents: &str) -> ProfileLogin {
 
 #[cfg(all(target_os = "macos", not(test)))]
 fn probe_profile_keychain(home: &Path) -> ProfileLogin {
-    use std::process::{Command, Stdio};
+    use security_framework::item::{ItemClass, ItemSearchOptions};
+    const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 
     let Ok(canonical) = home.canonicalize() else {
         return ProfileLogin::Unverified;
@@ -252,17 +253,13 @@ fn probe_profile_keychain(home: &Path) -> ProfileLogin {
         }
     }
     for service in services {
-        // No -w or -g: query only the item metadata, without requesting the
-        // password or prompting to unlock it. Never search the default item.
-        let absent = Command::new("/usr/bin/security")
-            .args(["find-generic-password", "-s", &service])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            // security returns errSecItemNotFound (-25300) modulo 256.
-            .is_ok_and(|status| status.code() == Some(44));
-        if !absent {
+        // Query for existence only. Unlike the `security` CLI, the native
+        // API keeps lookup errors distinct from errSecItemNotFound.
+        let result = ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .service(&service)
+            .search();
+        if !result.is_err_and(|error| error.code() == ERR_SEC_ITEM_NOT_FOUND) {
             // An item we didn't decrypt or an inaccessible keychain is not
             // proof of either a usable login or its absence.
             return ProfileLogin::Unverified;
