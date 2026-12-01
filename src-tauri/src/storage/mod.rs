@@ -11974,7 +11974,8 @@ mod tests {
         let migration_count: i64 = connection
             .query_row("SELECT COUNT(*) FROM migrations", [], |row| row.get(0))
             .expect("migration count should query");
-        assert_eq!(migration_count, 60);
+        assert_eq!(migration_count, 61);
+        assert!(column_exists(&connection, "agent_sessions", "account_id").unwrap());
         assert!(
             table_exists(&connection, "task_hierarchies").expect("hierarchy table should exist")
         );
