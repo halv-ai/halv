@@ -34,7 +34,7 @@ use std::{
     sync::Mutex,
     time::{Duration, SystemTime},
 };
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 const ROOT_DIR: &str = "accounts";
 const REGISTRY_FILE: &str = "wallet.json";
