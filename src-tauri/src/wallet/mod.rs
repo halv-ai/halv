@@ -2094,7 +2094,8 @@ pub(crate) fn claude_history_folders() -> Vec<PathBuf> {
             .chain(
                 accounts
                     .iter()
-                    .filter(|account| !account.needs_sign_in)
+                    // A signed-out link still owns the location of its transcripts.
+                    .filter(|account| !account.needs_sign_in || account.linked_home.is_some())
                     .map(|account| wallet.account_home(WalletProvider::Claude, account)),
             )
             .collect())

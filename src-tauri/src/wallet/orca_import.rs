@@ -23,9 +23,9 @@ pub(super) const ORCA_OWNS_ACCOUNTS: &str =
 pub struct WalletOrcaImportCounts {
     /// Contas que ganharam um vínculo nesta importação.
     pub linked: u32,
-    /// Novas contas que precisam de login no Halv.
+    /// Contas novas ou atualizadas que precisam de login no Halv.
     pub needs_sign_in: u32,
-    /// Contas do Orca que já estavam na carteira.
+    /// Contas do Orca que não mudaram nesta importação.
     pub unchanged: u32,
 }
 
@@ -41,8 +41,12 @@ enum Candidate {
     Linked {
         home: PathBuf,
         identity: AccountIdentity,
+        verified: bool,
     },
-    NeedsSignIn(AccountIdentity),
+    NeedsSignIn {
+        identity: AccountIdentity,
+        confirmed_absence: bool,
+    },
 }
 
 impl Wallet {
@@ -63,20 +67,21 @@ impl Wallet {
         let root = self.orca.clone().ok_or(NO_ORCA_ACCOUNTS)?;
         let file = orca::store_file(&root).ok_or(NO_ORCA_ACCOUNTS)?;
         let store = orca::read_store_for_import(&file, &root).ok_or(ORCA_STORE_UNREADABLE)?;
-        self.import_orca_store(&root, &store)
+        self.import_orca_store(&root, &store, claude::profile_login)
     }
 
     pub(super) fn import_orca_store(
         &mut self,
         root: &Path,
         store: &orca::OrcaStore,
+        profile_login: impl Fn(&Path) -> claude::ProfileLogin,
     ) -> Result<WalletOrcaImportCounts, String> {
         let previous = self.registry.clone();
         let mut counts = WalletOrcaImportCounts::default();
         let now = chrono::Utc::now().to_rfc3339();
         for provider in WalletProvider::ALL {
             for account in &store.provider(provider).accounts {
-                let Some(candidate) = candidate(root, provider, account) else {
+                let Some(candidate) = candidate(root, provider, account, &profile_login) else {
                     continue;
                 };
                 self.import_account(provider, &account.id, candidate, &now, &mut counts);
@@ -109,36 +114,63 @@ impl Wallet {
             .position(|record| record.orca_id.as_deref() == Some(orca_id))
         {
             let current = &self.provider(provider).accounts[index];
-            if let Candidate::Linked { home, identity } = candidate {
-                let moved = current
-                    .linked_home
-                    .as_ref()
-                    .is_some_and(|old| old != &home && !old.is_dir());
-                if current.needs_sign_in || moved {
-                    let duplicate = self
-                        .duplicate_of(provider, &identity)
-                        .is_some_and(|record| record.id != current.id);
-                    let waiting = current.needs_sign_in;
-                    let accounts = &mut self.provider_mut(provider).accounts;
-                    if !duplicate {
-                        // O Orca preparou ou moveu a pasta desde o último import.
-                        link(&mut accounts[index], home, identity, now);
-                        counts.linked += 1;
-                        return;
+            match candidate {
+                Candidate::NeedsSignIn {
+                    confirmed_absence: true,
+                    ..
+                } if current.linked_home.is_some() && !current.needs_sign_in => {
+                    let registry = self.provider_mut(provider);
+                    let record = &mut registry.accounts[index];
+                    // Keep the folder for transcript lookup, but do not launch with it.
+                    record.needs_sign_in = true;
+                    record.updated_at = now.to_string();
+                    if registry.active_id.as_ref() == Some(&record.id) {
+                        registry.active_id = None;
                     }
-                    if waiting {
-                        accounts.remove(index);
+                    counts.needs_sign_in += 1;
+                    return;
+                }
+                Candidate::Linked {
+                    home,
+                    identity,
+                    verified,
+                } => {
+                    let moved = current
+                        .linked_home
+                        .as_ref()
+                        .is_some_and(|old| old != &home && !old.is_dir());
+                    let placeholder = current.needs_sign_in && current.linked_home.is_none();
+                    // An inconclusive probe cannot reverse a confirmed sign-out.
+                    if placeholder
+                        || (current.needs_sign_in && verified)
+                        || (moved && !current.needs_sign_in)
+                    {
+                        let duplicate = self
+                            .duplicate_of(provider, &identity)
+                            .is_some_and(|record| record.id != current.id);
+                        let accounts = &mut self.provider_mut(provider).accounts;
+                        if !duplicate {
+                            link(&mut accounts[index], home, identity, now);
+                            counts.linked += 1;
+                            return;
+                        }
+                        if placeholder {
+                            accounts.remove(index);
+                        }
                     }
                 }
+                Candidate::NeedsSignIn { .. } => {}
             }
             counts.unchanged += 1;
             return;
         }
         let identity = match &candidate {
-            Candidate::Linked { identity, .. } | Candidate::NeedsSignIn(identity) => identity,
+            Candidate::Linked { identity, .. } | Candidate::NeedsSignIn { identity, .. } => {
+                identity
+            }
         };
         let known = self.duplicate_of(provider, identity).is_some()
-            || (matches!(candidate, Candidate::NeedsSignIn(_))
+            || (matches!(candidate, Candidate::NeedsSignIn { .. })
                 && self
                     .provider(provider)
                     .accounts
@@ -154,7 +186,7 @@ impl Wallet {
         }
         let registry = self.provider_mut(provider);
         let record = match candidate {
-            Candidate::Linked { home, identity } => {
+            Candidate::Linked { home, identity, .. } => {
                 // O login já disponível na pasta substitui o pedido de login.
                 registry
                     .accounts
@@ -164,7 +196,7 @@ impl Wallet {
                 counts.linked += 1;
                 record
             }
-            Candidate::NeedsSignIn(identity) => {
+            Candidate::NeedsSignIn { identity, .. } => {
                 let mut record = AccountRecord::new(id, identity, now.to_string());
                 record.needs_sign_in = true;
                 counts.needs_sign_in += 1;
@@ -194,6 +226,7 @@ fn candidate(
     root: &Path,
     provider: WalletProvider,
     account: &orca::OrcaAccount,
+    profile_login: impl FnOnce(&Path) -> claude::ProfileLogin,
 ) -> Option<Candidate> {
     let linked = match provider {
         WalletProvider::Claude => {
@@ -213,23 +246,33 @@ fn candidate(
         identity.organization_name = identity
             .organization_name
             .or_else(|| account.organization_name.clone());
-        if provider == WalletProvider::Claude
-            && claude::profile_login(&home) == claude::ProfileLogin::Absent
-        {
-            return Some(Candidate::NeedsSignIn(identity));
+        let login = match provider {
+            WalletProvider::Claude => profile_login(&home),
+            WalletProvider::Codex => claude::ProfileLogin::Present,
+        };
+        if login == claude::ProfileLogin::Absent {
+            return Some(Candidate::NeedsSignIn {
+                identity,
+                confirmed_absence: true,
+            });
         }
         // External or unreadable storage does not prove that the profile
-        // needs a new login. Keep Orca's folder without copying credentials.
-        return Some(Candidate::Linked { home, identity });
+        // needs a new login. Keep Orca’s folder without copying credentials.
+        return Some(Candidate::Linked {
+            home,
+            identity,
+            verified: login == claude::ProfileLogin::Present,
+        });
     }
     let email = account.email.trim();
-    (!email.is_empty()).then(|| {
-        Candidate::NeedsSignIn(AccountIdentity {
+    (!email.is_empty()).then(|| Candidate::NeedsSignIn {
+        identity: AccountIdentity {
             email: email.to_string(),
             organization_id: account.organization_id.clone(),
             organization_name: account.organization_name.clone(),
             plan: None,
-        })
+        },
+        confirmed_absence: false,
     })
 }
 
