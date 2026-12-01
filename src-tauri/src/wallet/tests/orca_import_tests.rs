@@ -405,8 +405,10 @@ fn the_import_makes_halv_the_owner_only_after_it_worked() {
         import_orca_and_take_ownership(&mut wallet, || Err::<(), _>("sem acesso".into())).is_err()
     );
     assert_eq!(wallet.registry, before);
-    assert_eq!(scratch.open().registry, before);
+    // Reabrir o registro também normaliza a versão inicial da carteira.
+    assert_eq!(scratch.open().registry, sanitize(before));
     assert_eq!(wallet.owner, None);
+    assert_eq!(accounts_owner_in_file(&path), None);
 
     let counts = import_orca_and_take_ownership(&mut wallet, || {
         prefs.set_accounts_owner(AccountsOwner::Halv)
