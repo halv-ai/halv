@@ -1,0 +1,237 @@
+//! Importação das contas do Orca para o registro do Halv.
+//!
+//! Lê o store salvo e as pastas das contas, sem usar RPC nem iniciar o Orca.
+//! Guarda a referência à pasta quando há login próprio. Caso contrário,
+//! pede um novo login no Halv, sem copiar a credencial do perfil padrão.
+
+use super::{
+    claude, codex, new_account_id, orca, AccountIdentity, AccountRecord, Wallet, WalletProvider,
+    WalletState,
+};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+pub(super) const NO_ORCA_ACCOUNTS: &str = "Halv found no Orca accounts on this computer.";
+pub(super) const ORCA_STORE_UNREADABLE: &str =
+    "Halv could not read Orca's accounts. Quit Orca, then try again.";
+pub(super) const ORCA_OWNS_ACCOUNTS: &str =
+    "Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.";
+
+/// Alterações feitas em uma importação.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalletOrcaImportCounts {
+    /// Contas que ganharam um vínculo nesta importação.
+    pub linked: u32,
+    /// Novas contas que precisam de login no Halv.
+    pub needs_sign_in: u32,
+    /// Contas do Orca que já estavam na carteira.
+    pub unchanged: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalletOrcaImportResult {
+    pub state: WalletState,
+    pub counts: WalletOrcaImportCounts,
+}
+
+/// Como o Halv pode importar uma conta do Orca.
+enum Candidate {
+    Linked {
+        home: PathBuf,
+        identity: AccountIdentity,
+    },
+    NeedsSignIn(AccountIdentity),
+}
+
+impl Wallet {
+    /// No modo Halv explícito, oferece a ação sem sondar o store do Orca.
+    /// A leitura acontece só depois do clique.
+    pub(super) fn orca_import_offered(&self) -> bool {
+        let Some(root) = self.orca.as_deref() else {
+            return false;
+        };
+        !self.orca_enabled() || orca::store_file(root).is_some()
+    }
+
+    /// Importa a partir do store salvo, sem consultar o Orca em execução.
+    pub(super) fn import_from_orca(&mut self) -> Result<WalletOrcaImportCounts, String> {
+        if self.orca_root().is_some() {
+            return Err(ORCA_OWNS_ACCOUNTS.to_string());
+        }
+        let root = self.orca.clone().ok_or(NO_ORCA_ACCOUNTS)?;
+        let file = orca::store_file(&root).ok_or(NO_ORCA_ACCOUNTS)?;
+        let store = orca::read_store_for_import(&file, &root).ok_or(ORCA_STORE_UNREADABLE)?;
+        self.import_orca_store(&root, &store)
+    }
+
+    pub(super) fn import_orca_store(
+        &mut self,
+        root: &Path,
+        store: &orca::OrcaStore,
+    ) -> Result<WalletOrcaImportCounts, String> {
+        let previous = self.registry.clone();
+        let mut counts = WalletOrcaImportCounts::default();
+        let now = chrono::Utc::now().to_rfc3339();
+        for provider in WalletProvider::ALL {
+            for account in &store.provider(provider).accounts {
+                let Some(candidate) = candidate(root, provider, account) else {
+                    continue;
+                };
+                self.import_account(provider, &account.id, candidate, &now, &mut counts);
+            }
+        }
+        if counts == WalletOrcaImportCounts::default() {
+            return Err(NO_ORCA_ACCOUNTS.to_string());
+        }
+        if self.registry != previous {
+            if let Err(error) = self.save() {
+                self.registry = previous;
+                return Err(error);
+            }
+        }
+        Ok(counts)
+    }
+
+    fn import_account(
+        &mut self,
+        provider: WalletProvider,
+        orca_id: &str,
+        candidate: Candidate,
+        now: &str,
+        counts: &mut WalletOrcaImportCounts,
+    ) {
+        if let Some(index) = self
+            .provider(provider)
+            .accounts
+            .iter()
+            .position(|record| record.orca_id.as_deref() == Some(orca_id))
+        {
+            let current = &self.provider(provider).accounts[index];
+            if let Candidate::Linked { home, identity } = candidate {
+                let moved = current
+                    .linked_home
+                    .as_ref()
+                    .is_some_and(|old| old != &home && !old.is_dir());
+                if current.needs_sign_in || moved {
+                    let duplicate = self
+                        .duplicate_of(provider, &identity)
+                        .is_some_and(|record| record.id != current.id);
+                    let waiting = current.needs_sign_in;
+                    let accounts = &mut self.provider_mut(provider).accounts;
+                    if !duplicate {
+                        // O Orca preparou ou moveu a pasta desde o último import.
+                        link(&mut accounts[index], home, identity, now);
+                        counts.linked += 1;
+                        return;
+                    }
+                    if waiting {
+                        accounts.remove(index);
+                    }
+                }
+            }
+            counts.unchanged += 1;
+            return;
+        }
+        let identity = match &candidate {
+            Candidate::Linked { identity, .. } | Candidate::NeedsSignIn(identity) => identity,
+        };
+        let known = self.duplicate_of(provider, identity).is_some()
+            || (matches!(candidate, Candidate::NeedsSignIn(_))
+                && self
+                    .provider(provider)
+                    .accounts
+                    .iter()
+                    .any(|record| record.waits_for(identity)));
+        if known {
+            counts.unchanged += 1;
+            return;
+        }
+        let mut id = new_account_id();
+        while self.find(provider, &id).is_some() || self.account_dir(provider, &id).exists() {
+            id = new_account_id();
+        }
+        let registry = self.provider_mut(provider);
+        let record = match candidate {
+            Candidate::Linked { home, identity } => {
+                // O login já disponível na pasta substitui o pedido de login.
+                registry
+                    .accounts
+                    .retain(|record| !record.waits_for(&identity));
+                let mut record = AccountRecord::new(id, identity.clone(), now.to_string());
+                link(&mut record, home, identity, now);
+                counts.linked += 1;
+                record
+            }
+            Candidate::NeedsSignIn(identity) => {
+                let mut record = AccountRecord::new(id, identity, now.to_string());
+                record.needs_sign_in = true;
+                counts.needs_sign_in += 1;
+                record
+            }
+        };
+        registry.accounts.push(AccountRecord {
+            orca_id: Some(orca_id.to_string()),
+            ..record
+        });
+    }
+}
+
+fn link(record: &mut AccountRecord, home: PathBuf, identity: AccountIdentity, now: &str) {
+    record.email = identity.email;
+    record.organization_id = identity.organization_id;
+    record.organization_name = identity.organization_name;
+    record.plan = identity.plan.or(record.plan.take());
+    record.linked_home = Some(home);
+    record.needs_sign_in = false;
+    record.updated_at = now.to_string();
+}
+
+/// Uma conta ligada precisa de um caminho absoluto e login próprio.
+/// Sem pasta utilizável, o e-mail identifica a conta que pede login.
+fn candidate(
+    root: &Path,
+    provider: WalletProvider,
+    account: &orca::OrcaAccount,
+) -> Option<Candidate> {
+    let linked = match provider {
+        WalletProvider::Claude => {
+            let home = claude_folder(root, &account.id);
+            orca::claude_profile_ready(&home)
+                .then(|| claude::state_file(Some(&home)))
+                .flatten()
+                .and_then(|state| claude::read_identity(&state))
+                .map(|identity| (home, identity))
+        }
+        WalletProvider::Codex => (account.path.is_absolute() && account.path.is_dir())
+            .then(|| codex::read_identity(&account.path))
+            .flatten()
+            .map(|identity| (account.path.clone(), identity)),
+    };
+    if let Some((home, mut identity)) = linked.filter(|(home, _)| home.is_absolute()) {
+        identity.organization_name = identity
+            .organization_name
+            .or_else(|| account.organization_name.clone());
+        return Some(Candidate::Linked { home, identity });
+    }
+    let email = account.email.trim();
+    (!email.is_empty()).then(|| {
+        Candidate::NeedsSignIn(AccountIdentity {
+            email: email.to_string(),
+            organization_id: account.organization_id.clone(),
+            organization_name: account.organization_name.clone(),
+            plan: None,
+        })
+    })
+}
+
+/// Preserva o texto do caminho registrado pelo Orca. O Claude Code usa
+/// esse texto para identificar o item correspondente no chaveiro.
+fn claude_folder(root: &Path, id: &str) -> PathBuf {
+    let home = orca::claude_profile_home(root, id);
+    match orca::claude_route(root) {
+        orca::ClaudeRoute::Profile(pointer) if pointer == home => pointer,
+        _ => home,
+    }
+}

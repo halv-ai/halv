@@ -97,6 +97,7 @@ import type {
   WalletAccountArgs,
   WalletAccountUsage,
   WalletAddFinishResult,
+  WalletOrcaImportResult,
   WalletPendingAdd,
   WalletPendingArgs,
   WalletProviderArgs,
@@ -671,9 +672,10 @@ export interface IpcContract {
   agent_ghostty_launch: { args: AgentGhosttyLaunchArgs; result: AgentSession };
   agent_login_launch: { args: AgentLoginLaunchArgs; result: string };
   wallet_list: { args: undefined; result: WalletState };
+  wallet_orca_import: { args: undefined; result: WalletOrcaImportResult };
   wallet_select: { args: WalletSelectArgs; result: WalletSelectResult };
   wallet_add_launch: { args: WalletProviderArgs; result: WalletPendingAdd };
-  wallet_add_finish: { args: WalletPendingArgs; result: WalletAddFinishResult };
+  wallet_add_finish: { args: WalletPendingArgs & { targetAccountId?: string }; result: WalletAddFinishResult };
   wallet_add_cancel: { args: WalletPendingArgs; result: void };
   wallet_remove: { args: WalletAccountArgs; result: WalletState };
   wallet_usage: { args: undefined; result: WalletAccountUsage[] };
@@ -1004,6 +1006,7 @@ export const commandNames = [
   "agent_ghostty_launch",
   "agent_login_launch",
   "wallet_list",
+  "wallet_orca_import",
   "wallet_select",
   "wallet_add_launch",
   "wallet_add_finish",

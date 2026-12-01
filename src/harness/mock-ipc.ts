@@ -40,6 +40,7 @@ import type {
   AgentSessionEvent,
 } from "../agentSessions";
 import type {
+  WalletOrcaImportCounts,
   WalletProvider,
   WalletStaleSession,
   WalletState,
@@ -784,6 +785,7 @@ export class FixtureTransport implements Transport {
         ? null
         : new URLSearchParams(window.location.search).get("remote"),
     );
+    if (state.fixture.wallet === "orca-import") this.wallet.orcaImport = true;
     if (state.fixture.wallet === "orca" || state.fixture.wallet === "orca-limit") {
       this.otherWallet = this.wallet;
       this.wallet = orcaWalletState();
@@ -796,6 +798,7 @@ export class FixtureTransport implements Transport {
         claude: MARKETING_PRO_SPLIT_SESSION_IDS.bypass,
       });
     }
+    if (this.otherWallet) this.otherWallet.orcaImport = true;
     this.credentialProfiles =
       state.fixture.credentials === "none"
         ? []
@@ -2756,14 +2759,44 @@ export class FixtureTransport implements Transport {
       }
       case "wallet_list":
         return clone(this.wallet);
+      case "wallet_orca_import": {
+        if (this.wallet.store === "orca") {
+          throw new Error("Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.");
+        }
+        const saved = this.otherWallet ?? (this.state.fixture.wallet === "orca-import" ? orcaWalletState() : null);
+        if (!saved) throw new Error("Halv found no Orca accounts on this computer.");
+        const counts: WalletOrcaImportCounts = { linked: 0, needsSignIn: 0, unchanged: 0 };
+        for (const provider of ["claude", "codex"] as const) {
+          const accounts = this.wallet[provider].accounts;
+          for (const account of saved[provider].accounts) {
+            if (accounts.some((current) => current.email === account.email)) {
+              counts.unchanged += 1;
+              continue;
+            }
+            // A conta Claude legada não tem uma pasta própria na fixture.
+            const needsSignIn = account.needsSignIn || account.missing ||
+              (this.state.fixture.wallet === "orca-import" && account.id === "orca-claude-research");
+            accounts.push({
+              ...account,
+              id: `imported-${account.id}`,
+              missing: false,
+              ...(needsSignIn ? { needsSignIn: true } : { linked: true }),
+            });
+            if (needsSignIn) counts.needsSignIn += 1; else counts.linked += 1;
+          }
+        }
+        this.preferences.accounts = { owner: "halv" };
+        const state = clone(this.wallet);
+        void this.emit("wallet-changed", state);
+        return { state, counts };
+      }
       case "wallet_select": {
         const provider = stringArg(args, "provider") as WalletProvider;
         const nextId = nullableStringArg(args, "accountId");
-        if (
-          nextId !== null &&
-          !this.wallet[provider].accounts.some((account) => account.id === nextId)
-        ) {
-          throw new Error("That account is no longer in the wallet.");
+        if (nextId !== null) {
+          const account = this.wallet[provider].accounts.find((account) => account.id === nextId);
+          if (!account) throw new Error("That account is no longer in the wallet.");
+          if (account.needsSignIn) throw new Error("Sign in to this account before selecting it.");
         }
         const commit = () => {
           this.wallet[provider].activeId = nextId;
@@ -2793,9 +2826,15 @@ export class FixtureTransport implements Transport {
       case "wallet_add_finish": {
         const provider = stringArg(args, "provider") as WalletProvider;
         const pendingId = stringArg(args, "pendingId");
-        this.wallet[provider].accounts.push({
+        const accounts = this.wallet[provider].accounts;
+        // Esta fixture simula o login com a identidade pedida na lista.
+        const targetAccountId = nullableStringArg(args, "targetAccountId");
+        const placeholder = accounts.findIndex((account) => account.needsSignIn && account.id === targetAccountId);
+        const email = placeholder < 0 ? `work${accounts.length + 1}@example.com` : accounts[placeholder].email;
+        if (placeholder >= 0) accounts.splice(placeholder, 1);
+        accounts.push({
           id: pendingId,
-          email: `work${this.wallet[provider].accounts.length + 1}@example.com`,
+          email,
           organizationName: null,
           plan: provider === "codex" ? "plus" : "max",
           missing: false,
@@ -4521,6 +4560,7 @@ export const fixtureCommandHandlers: Record<
   agent_ghostty_launch: routeFixtureCommand("agent_ghostty_launch"),
   agent_login_launch: routeFixtureCommand("agent_login_launch"),
   wallet_list: routeFixtureCommand("wallet_list"),
+  wallet_orca_import: routeFixtureCommand("wallet_orca_import"),
   wallet_select: routeFixtureCommand("wallet_select"),
   wallet_add_launch: routeFixtureCommand("wallet_add_launch"),
   wallet_add_finish: routeFixtureCommand("wallet_add_finish"),

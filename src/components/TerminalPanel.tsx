@@ -30,6 +30,7 @@ import {
   agentSessionTitle,
   agentSessionStore,
   forgetAgentSession,
+  resumeErrorMessage,
   type AgentKind,
   type AgentResumeMissing,
   type AgentSessionEntry,
@@ -2014,7 +2015,7 @@ export function TerminalPanel({
           // Delayed, capped claim release: the next effect pass retries a
           // transient failure without the infinite create/kill loop.
           scheduleAutoResumeRetry(pane.paneId);
-          setError(errorMessage(cause));
+          setError(resumeErrorMessage(cause, t));
         }
       }
       if (storageKeyRef.current !== scopeKey || replacements.length === 0) {
@@ -2164,7 +2165,7 @@ export function TerminalPanel({
       }
       onSessionsChangedRef.current(await ipc.terminal.list());
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(resumeErrorMessage(cause, t));
       return cause;
     } finally {
       endResume();

@@ -5701,6 +5701,23 @@ impl SessionLauncher<'_> {
             .state::<extensions::ExtensionManager>()
             .inner()
             .clone();
+        // A pasta do launch anterior ainda pode ter o histórico, mesmo
+        // depois de desvincular a conta da carteira.
+        let resume_missing = match (
+            req.agent_kind,
+            req.resume_missing,
+            req.previous_session_id.as_deref(),
+            req.resume_cli_session_id.as_deref(),
+        ) {
+            (AgentKind::Claude, ResumeMissing::StartFresh, Some(previous), Some(cli_id))
+                if crate::wallet::previous_claude_transcript_exists(
+                    previous, &cwd_path, cli_id,
+                ) =>
+            {
+                ResumeMissing::Fail
+            }
+            _ => req.resume_missing,
+        };
         let launch_spec = launch_spec(
             req.agent_kind,
             &req.lane,
@@ -5724,7 +5741,7 @@ impl SessionLauncher<'_> {
             workflow_routing,
             claude_ultracode,
             matches!(req.surface_mode, LaunchSurfaceMode::Embedded { .. }),
-            req.resume_missing,
+            resume_missing,
             launch_account.as_ref().map(|account| &account.environment),
         )?;
         let project_name = project_name(self.storage, req.project_id, &cwd_path)?;

@@ -25,6 +25,7 @@ const APP_COMMANDS: &[&str] = &[
     "wallet_stale_sessions",
     "wallet_keep_sessions",
     "wallet_restart_check",
+    "wallet_orca_import",
     "agent_cli_install",
     "agent_session_create",
     "agent_terminal_create",

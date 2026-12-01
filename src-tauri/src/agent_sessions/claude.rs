@@ -1104,6 +1104,14 @@ fn interactive_launch_spec_with_program_and_crux(
         resume_cli_session_id,
         assigned_cli_session_id,
         |cli_session_id| session_file_exists(projects_directory.as_deref(), cwd, cli_session_id),
+        |cli_session_id| {
+            transcript_in_other_folder(
+                projects_directory.as_deref(),
+                &crate::wallet::claude_history_folders(),
+                cwd,
+                cli_session_id,
+            )
+        },
         resume_missing,
     )?);
     Ok(LaunchSpec {
@@ -1887,10 +1895,15 @@ fn add_binary_candidates(candidates: &mut Vec<PathBuf>, directory: &Path) {
 /// again under the same id, so the pane stays resumable. `Fail` returns
 /// `RESUME_TRANSCRIPT_MISSING_ERROR`, because there the transcript can
 /// exist in another account folder.
+///
+/// `StartFresh` também retorna o erro se outra pasta conhecida tiver a
+/// transcrição. Sem o link de `projects` entre as pastas, começar outra
+/// sessão ocultaria a conversa anterior.
 fn session_id_args(
     resume_cli_session_id: Option<&str>,
     assigned_cli_session_id: Option<&str>,
     transcript_exists: impl FnOnce(&str) -> bool,
+    transcript_elsewhere: impl FnOnce(&str) -> bool,
     resume_missing: ResumeMissing,
 ) -> Result<Vec<OsString>, String> {
     if let Some(cli_session_id) = resume_cli_session_id {
@@ -1901,6 +1914,9 @@ fn session_id_args(
             ]);
         }
         return match resume_missing {
+            ResumeMissing::StartFresh if transcript_elsewhere(cli_session_id) => {
+                Err(RESUME_TRANSCRIPT_MISSING_ERROR.to_string())
+            }
             ResumeMissing::StartFresh => Ok(vec![
                 OsString::from("--session-id"),
                 OsString::from(cli_session_id),
@@ -1955,6 +1971,24 @@ fn session_file_exists(
     transcript_project_directory_in(projects_directory, cwd)
         .join(format!("{cli_session_id}.jsonl"))
         .exists()
+}
+
+/// Indica se outra pasta do Claude contém a transcrição. Um link para o
+/// mesmo diretório `projects` do launch não conta como outra pasta.
+fn transcript_in_other_folder(
+    launch_projects: Option<&Path>,
+    folders: &[PathBuf],
+    cwd: &Path,
+    cli_session_id: &str,
+) -> bool {
+    let launch = launch_projects.and_then(|projects| fs::canonicalize(projects).ok());
+    folders.iter().any(|folder| {
+        let projects = folder.join("projects");
+        if launch.is_some() && fs::canonicalize(&projects).ok() == launch {
+            return false;
+        }
+        session_file_exists(Some(&projects), cwd, cli_session_id)
+    })
 }
 
 pub(super) fn transcript_projects_directory() -> Option<PathBuf> {
@@ -3026,6 +3060,7 @@ mod tests {
                 Some(id),
                 None,
                 |_| false,
+                |_| false,
                 ResumeMissing::Fail
             )),
             Err(RESUME_TRANSCRIPT_MISSING_ERROR.to_string())
@@ -3036,13 +3071,31 @@ mod tests {
                 Some(id),
                 None,
                 |_| false,
+                |_| false,
                 ResumeMissing::StartFresh
             )),
             Ok(vec!["--session-id".to_string(), id.to_string()])
         );
+        // Não abre uma conversa vazia quando o histórico está em outra pasta.
+        assert_eq!(
+            text(session_id_args(
+                Some(id),
+                None,
+                |_| false,
+                |_| true,
+                ResumeMissing::StartFresh
+            )),
+            Err(RESUME_TRANSCRIPT_MISSING_ERROR.to_string())
+        );
         for mode in [ResumeMissing::Fail, ResumeMissing::StartFresh] {
             assert_eq!(
-                text(session_id_args(Some(id), None, |_| true, mode)),
+                text(session_id_args(
+                    Some(id),
+                    None,
+                    |_| true,
+                    |_| panic!("a found transcript needs no other folder"),
+                    mode
+                )),
                 Ok(vec!["--resume".to_string(), id.to_string()])
             );
             // A new pane has no transcript to check.
@@ -3050,6 +3103,7 @@ mod tests {
                 text(session_id_args(
                     None,
                     Some("fresh"),
+                    |_| panic!("a new pane reads no transcript"),
                     |_| panic!("a new pane reads no transcript"),
                     mode
                 )),
@@ -3078,6 +3132,99 @@ mod tests {
         assert!(
             session_file_exists(None, Path::new("/tmp"), "any"),
             "an unknown folder still attempts --resume"
+        );
+    }
+
+    /// Na pasta do Orca sem o link de `projects`, a restauração retorna
+    /// um erro em vez de abrir uma conversa vazia. Com o link, retoma.
+    #[test]
+    fn a_pane_restore_never_hides_a_transcript_of_another_folder() {
+        let root = std::env::temp_dir().join(format!(
+            "halv-claude-orca-history-{:016x}",
+            rand::random::<u64>()
+        ));
+        let id = "55555555-5555-4555-8555-555555555555";
+        let cwd = root.join("project");
+        let system = root.join("system/.claude");
+        let unlinked = root.join("orca/claude-profiles/a1/home");
+        let linked = root.join("orca/claude-profiles/a2/home");
+        let project = transcript_project_directory_in(&system.join("projects"), &cwd);
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join(format!("{id}.jsonl")), "{}\n").unwrap();
+        fs::create_dir_all(unlinked.join("projects")).unwrap();
+        fs::create_dir_all(&linked).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(system.join("projects"), linked.join("projects")).unwrap();
+        let folders = vec![system.clone(), unlinked.clone(), linked.clone()];
+        let restore = |config_dir: &Path| {
+            let projects = config_dir.join("projects");
+            session_id_args(
+                Some(id),
+                None,
+                |cli_session_id| session_file_exists(Some(&projects), &cwd, cli_session_id),
+                |cli_session_id| {
+                    transcript_in_other_folder(Some(&projects), &folders, &cwd, cli_session_id)
+                },
+                ResumeMissing::StartFresh,
+            )
+            .map(|args| {
+                args.iter()
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            })
+        };
+
+        let without_link = restore(&unlinked);
+        // Sem examinar as outras pastas, a restauração abre uma conversa vazia.
+        let launch_folder_only = session_id_args(
+            Some(id),
+            None,
+            |cli_session_id| {
+                session_file_exists(Some(&unlinked.join("projects")), &cwd, cli_session_id)
+            },
+            |_| false,
+            ResumeMissing::StartFresh,
+        );
+        #[cfg(unix)]
+        let with_link = restore(&linked);
+        let in_system = restore(&system);
+        // Uma sessão sem nenhum turno ainda pode começar vazia.
+        let none = session_id_args(
+            Some("66666666-6666-4666-8666-666666666666"),
+            None,
+            |_| false,
+            |cli_session_id| {
+                transcript_in_other_folder(
+                    Some(&unlinked.join("projects")),
+                    &folders,
+                    &cwd,
+                    cli_session_id,
+                )
+            },
+            ResumeMissing::StartFresh,
+        );
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(
+            launch_folder_only.unwrap(),
+            vec![OsString::from("--session-id"), OsString::from(id)]
+        );
+        assert_eq!(
+            without_link,
+            Err(RESUME_TRANSCRIPT_MISSING_ERROR.to_string())
+        );
+        #[cfg(unix)]
+        assert_eq!(with_link, Ok(vec!["--resume".to_string(), id.to_string()]));
+        assert_eq!(in_system, Ok(vec!["--resume".to_string(), id.to_string()]));
+        assert_eq!(
+            none.unwrap()
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            vec![
+                "--session-id".to_string(),
+                "66666666-6666-4666-8666-666666666666".to_string()
+            ]
         );
     }
 

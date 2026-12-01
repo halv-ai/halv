@@ -614,7 +614,7 @@ function ProviderPopover({
               />
               {providerState.accounts.map((account) => {
                 const active = providerState.activeId === account.id;
-                const problem = walletAccountProblem(account, t);
+                const problem = walletAccountProblem(account, walletState.store, t);
                 return (
                   <AccountRow
                     active={active}

@@ -56,7 +56,7 @@ export function useTransientNotice() {
 type AccountWalletListProps = {
   provider: WalletProvider;
   disabled: boolean;
-  onAdd: (provider: WalletProvider) => void;
+  onAdd: (provider: WalletProvider, target?: WalletAccount) => void;
 };
 
 /** The account list of one provider in Settings > Connections. */
@@ -98,10 +98,12 @@ export function AccountWalletList({
   async function remove(account: WalletAccount) {
     const confirmed = await confirmDialog({
       title: t("Remove account"),
-      message: t(
-        "Remove {email} from Halv? Halv deletes its sign-in on this computer. Open sessions that use this account stop working.",
-        { email: account.email },
-      ),
+      message: state.store === "halv" && (account.linked || account.needsSignIn)
+        ? t("Remove {email} from Halv? This only removes it from the account list.", { email: account.email })
+        : t(
+            "Remove {email} from Halv? Halv deletes its sign-in on this computer. Open sessions that use this account stop working.",
+            { email: account.email },
+          ),
       confirmLabel: t("Remove"),
       danger: true,
     });
@@ -149,7 +151,8 @@ export function AccountWalletList({
           pending={pendingKey === SYSTEM_DEFAULT_KEY}
         />
         {providerState.accounts.map((account) => {
-          const problem = walletAccountProblem(account, t);
+          const problem = walletAccountProblem(account, state.store, t);
+          const signInHere = state.store === "halv" && account.needsSignIn;
           return (
             <AccountRow
               blocked={problem !== null}
@@ -162,6 +165,11 @@ export function AccountWalletList({
               onSelect={() => void choose(account.id)}
               pending={pendingKey === account.id}
               removeLabel={t("Remove {email}", { email: account.email })}
+              signIn={signInHere ? {
+                label: t("Sign in to account"),
+                accessibleLabel: t("Sign in as {email}", { email: account.email }),
+                onClick: () => onAdd(provider, account),
+              } : undefined}
             />
           );
         })}
@@ -205,6 +213,7 @@ function AccountRow({
   onSelect,
   pending,
   removeLabel,
+  signIn,
 }: {
   // The account cannot be picked now. The detail tells why.
   blocked?: boolean;
@@ -216,6 +225,7 @@ function AccountRow({
   onSelect: () => void;
   pending: boolean;
   removeLabel?: string;
+  signIn?: { label: string; accessibleLabel: string; onClick: () => void };
 }) {
   return (
     <div
@@ -229,7 +239,7 @@ function AccountRow({
         <input
           checked={checked}
           className="accent-accent"
-          disabled={blocked && !checked}
+          disabled={blocked && (!checked || !!signIn)}
           name={name}
           onChange={onSelect}
           type="radio"
@@ -249,6 +259,16 @@ function AccountRow({
           ) : null}
         </span>
       </label>
+      {signIn ? (
+        <button
+          aria-label={signIn.accessibleLabel}
+          className="shrink-0 rounded px-1.5 text-xs text-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          onClick={signIn.onClick}
+          type="button"
+        >
+          {signIn.label}
+        </button>
+      ) : null}
       {onRemove ? (
         <button
           aria-label={removeLabel}

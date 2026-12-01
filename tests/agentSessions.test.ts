@@ -25,6 +25,7 @@ import {
   replaceAgentSessions,
   restartLaneForAgentSession,
   resolvedAgentSessionModelForConversation,
+  resumeErrorMessage,
   sessionSavingsDisplay,
   sessionSavingsMeasurementNote,
   writeAgentSessionProMode,
@@ -32,6 +33,15 @@ import {
   type AgentSessionEventPayload,
   type AgentSessionLaneOptions,
 } from "../src/agentSessions.ts";
+
+test("resume errors translate a missing transcript without exposing the backend prefix", () => {
+  const cause = "resume-transcript-missing: the current account has no transcript";
+  const t = (message: string) => `Traduzido: ${message}`;
+  const message = "Traduzido: This conversation is not available on the active account. Switch to the account that started it, then select Resume.";
+  assert.equal(resumeErrorMessage(cause, t), message);
+  assert.equal(resumeErrorMessage(new Error(cause), t), message);
+  assert.equal(resumeErrorMessage(new Error("offline"), t), "offline");
+});
 
 const session: AgentSession = {
   id: "session-1",
