@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod stream_partial_tests;
 mod turn_diff;
 
 use crate::{
@@ -1380,27 +1382,71 @@ impl ToolInvocation {
     }
 }
 
+/// Events parsed from one network chunk. A chunk can carry valid frames
+/// followed by a broken one: `events` keeps every valid event that preceded
+/// the failure, in order, and `error` reports the failure. Callers must apply
+/// the events before surfacing the error, so the text a provider already sent
+/// does not depend on how the bytes were split into chunks.
+#[derive(Debug)]
+struct SseBatch<T> {
+    events: Vec<T>,
+    error: Option<ChatError>,
+}
+
+#[cfg(test)]
+impl<T> SseBatch<T> {
+    fn into_result(self) -> ChatResult<Vec<T>> {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok(self.events),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct SseParser {
     buffer: Vec<u8>,
 }
 
 impl SseParser {
-    fn push(&mut self, chunk: &[u8], max_events: usize) -> ChatResult<Vec<ParsedSseEvent>> {
+    fn push(&mut self, chunk: &[u8], max_events: usize) -> SseBatch<ParsedSseEvent> {
         self.buffer.extend_from_slice(chunk);
         let mut events = Vec::new();
         let mut consumed = 0_usize;
+        let scanned = self.scan_frames(&mut events, &mut consumed, max_events);
 
-        while let Some((relative_index, width)) = find_sse_delimiter(&self.buffer[consumed..]) {
+        // Frames already handed out (and a rejected frame) never re-parse.
+        if consumed > 0 {
+            self.buffer.drain(..consumed);
+        }
+        let error = scanned.err().or_else(|| {
+            (self.buffer.len() > MAX_SSE_FRAME_BYTES).then(|| {
+                ChatError::new(format!(
+                    "incomplete SSE frame exceeds the {} MiB safety limit",
+                    MAX_SSE_FRAME_BYTES / (1024 * 1024)
+                ))
+            })
+        });
+
+        SseBatch { events, error }
+    }
+
+    fn scan_frames(
+        &self,
+        events: &mut Vec<ParsedSseEvent>,
+        consumed: &mut usize,
+        max_events: usize,
+    ) -> ChatResult<()> {
+        while let Some((relative_index, width)) = find_sse_delimiter(&self.buffer[*consumed..]) {
             let frame_end = consumed.saturating_add(relative_index);
-            if frame_end.saturating_sub(consumed) > MAX_SSE_FRAME_BYTES {
+            if frame_end.saturating_sub(*consumed) > MAX_SSE_FRAME_BYTES {
                 return Err(ChatError::new(format!(
                     "SSE frame exceeds the {} MiB safety limit",
                     MAX_SSE_FRAME_BYTES / (1024 * 1024)
                 )));
             }
-            let frame = &self.buffer[consumed..frame_end];
-            consumed = frame_end.saturating_add(width);
+            let frame = &self.buffer[*consumed..frame_end];
+            *consumed = frame_end.saturating_add(width);
 
             if frame.is_empty() {
                 continue;
@@ -1415,18 +1461,7 @@ impl SseParser {
                 events.push(event);
             }
         }
-
-        if consumed > 0 {
-            self.buffer.drain(..consumed);
-        }
-        if self.buffer.len() > MAX_SSE_FRAME_BYTES {
-            return Err(ChatError::new(format!(
-                "incomplete SSE frame exceeds the {} MiB safety limit",
-                MAX_SSE_FRAME_BYTES / (1024 * 1024)
-            )));
-        }
-
-        Ok(events)
+        Ok(())
     }
 
     fn is_empty(&self) -> bool {
@@ -4954,17 +4989,35 @@ struct ClaudeSseParser {
 }
 
 impl ClaudeSseParser {
-    fn push(&mut self, chunk: &[u8], max_events: usize) -> ChatResult<Vec<Value>> {
+    fn push(&mut self, chunk: &[u8], max_events: usize) -> SseBatch<Value> {
         self.buffer.extend_from_slice(chunk);
         let mut events = Vec::new();
         let mut consumed = 0_usize;
-        while let Some((relative_index, width)) = find_sse_delimiter(&self.buffer[consumed..]) {
+        let scanned = self.scan_frames(&mut events, &mut consumed, max_events);
+        // Frames already handed out (and a rejected frame) never re-parse.
+        if consumed > 0 {
+            self.buffer.drain(..consumed);
+        }
+        let error = scanned.err().or_else(|| {
+            (self.buffer.len() > MAX_SSE_FRAME_BYTES)
+                .then(|| ChatError::new("incomplete Claude SSE frame exceeded the safety limit"))
+        });
+        SseBatch { events, error }
+    }
+
+    fn scan_frames(
+        &self,
+        events: &mut Vec<Value>,
+        consumed: &mut usize,
+        max_events: usize,
+    ) -> ChatResult<()> {
+        while let Some((relative_index, width)) = find_sse_delimiter(&self.buffer[*consumed..]) {
             let frame_end = consumed.saturating_add(relative_index);
-            if frame_end.saturating_sub(consumed) > MAX_SSE_FRAME_BYTES {
+            if frame_end.saturating_sub(*consumed) > MAX_SSE_FRAME_BYTES {
                 return Err(ChatError::new("Claude SSE frame exceeded the safety limit"));
             }
-            let frame = &self.buffer[consumed..frame_end];
-            consumed = frame_end.saturating_add(width);
+            let frame = &self.buffer[*consumed..frame_end];
+            *consumed = frame_end.saturating_add(width);
             if frame.is_empty() {
                 continue;
             }
@@ -4979,15 +5032,7 @@ impl ClaudeSseParser {
                 events.push(value);
             }
         }
-        if consumed > 0 {
-            self.buffer.drain(..consumed);
-        }
-        if self.buffer.len() > MAX_SSE_FRAME_BYTES {
-            return Err(ChatError::new(
-                "incomplete Claude SSE frame exceeded the safety limit",
-            ));
-        }
-        Ok(events)
+        Ok(())
     }
 
     fn is_empty(&self) -> bool {
@@ -5240,7 +5285,7 @@ async fn stream_single_claude_response(
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
     let mut retry_index = 0;
-    let mut response = loop {
+    let response = loop {
         let port = proxy_port(sidecar).await?;
         let url = format!("http://127.0.0.1:{port}/v1/messages");
         let request = add_headroom_compression_headers(client.post(url).headers(headers.clone()))
@@ -5280,6 +5325,30 @@ async fn stream_single_claude_response(
         retry_index += 1;
     };
 
+    read_claude_sse_response(
+        app,
+        response,
+        conversation_id,
+        budget,
+        tool_budget,
+        emit_assistant_events,
+        cancel,
+    )
+    .await
+}
+
+/// Consumes an accepted Claude `/v1/messages` SSE body. Kept apart from the
+/// request/retry code so the production event handling can be replayed
+/// offline in tests with any chunking.
+async fn read_claude_sse_response(
+    app: &impl ChatDeltaEmitter,
+    mut response: reqwest::Response,
+    conversation_id: &str,
+    budget: &mut StreamBudget,
+    tool_budget: &mut ToolBudget<'_>,
+    emit_assistant_events: bool,
+    cancel: Arc<AtomicBool>,
+) -> ChatResult<ClaudeSingleResponse> {
     let mut parser = ClaudeSseParser::default();
     let mut blocks = BTreeMap::<usize, ClaudeContentBlockState>::new();
     let mut content = Vec::new();
@@ -5302,9 +5371,10 @@ async fn stream_single_claude_response(
         budget
             .charge_raw(chunk.len())
             .map_err(|error| ChatError::with_partial(error.message, assistant_text.clone()))?;
-        let events = parser
-            .push(&chunk, budget.remaining_events())
-            .map_err(|error| ChatError::with_partial(error.message, assistant_text.clone()))?;
+        let SseBatch {
+            events,
+            error: parse_error,
+        } = parser.push(&chunk, budget.remaining_events());
         budget
             .charge_events(events.len())
             .map_err(|error| ChatError::with_partial(error.message, assistant_text.clone()))?;
@@ -5584,6 +5654,13 @@ async fn stream_single_claude_response(
                 "ping" => {}
                 _ => {}
             }
+        }
+        // Valid events that preceded a broken frame were applied above, so
+        // the error carries the full prefix. Once message_stop arrived the
+        // stream is over and trailing bytes are ignored, as they would be had
+        // they come in a later chunk.
+        if let Some(error) = parse_error.filter(|_| !completed) {
+            return Err(ChatError::with_partial(error.message, assistant_text));
         }
     }
     if !completed {
@@ -6221,7 +6298,7 @@ async fn stream_single_response(
     let request = add_headroom_compression_headers(client.post(&url).headers(headers))
         .json(body)
         .send();
-    let mut response = tokio::select! {
+    let response = tokio::select! {
         result = tokio::time::timeout(RESPONSE_HEADERS_TIMEOUT, request) => match result {
             Ok(result) => result.map_err(|error| ChatError::transient(format!("Failed to connect to the proxy: {error}")))?,
             Err(_) => return Err(ChatError::transient("Timed out waiting for proxy response headers")),
@@ -6248,6 +6325,35 @@ async fn stream_single_response(
     }
     capacity.clear_cooldown();
 
+    read_responses_sse_response(
+        app,
+        response,
+        conversation_id,
+        history,
+        budget,
+        tool_budget,
+        progress,
+        emit_assistant_events,
+        cancel,
+    )
+    .await
+}
+
+/// Consumes an accepted `/v1/responses` SSE body. Kept apart from the
+/// request code so the production event handling can be replayed offline in
+/// tests with any chunking.
+#[allow(clippy::too_many_arguments)]
+async fn read_responses_sse_response(
+    app: &impl ChatDeltaEmitter,
+    mut response: reqwest::Response,
+    conversation_id: &str,
+    history: &mut Vec<Value>,
+    budget: &mut StreamBudget,
+    tool_budget: &mut ToolBudget<'_>,
+    progress: &mut StreamAttemptProgress,
+    emit_assistant_events: bool,
+    cancel: Arc<AtomicBool>,
+) -> ChatResult<SingleResponse> {
     let mut parser = SseParser::default();
     let mut assistant_text = String::new();
     let mut web_citations = Vec::new();
@@ -6282,9 +6388,10 @@ async fn stream_single_response(
             .charge_raw(chunk.len())
             .map_err(|error| ChatError::with_partial(error.message, assistant_text.clone()))?;
 
-        let events = parser
-            .push(&chunk, budget.remaining_events())
-            .map_err(|error| ChatError::with_partial(error.message, assistant_text.clone()))?;
+        let SseBatch {
+            events,
+            error: parse_error,
+        } = parser.push(&chunk, budget.remaining_events());
         budget
             .charge_events(events.len())
             .map_err(|error| ChatError::with_partial(error.message, assistant_text.clone()))?;
@@ -6461,6 +6568,15 @@ async fn stream_single_response(
 
         if completed {
             break;
+        }
+        // Valid events that preceded a broken frame were applied above, so
+        // the error carries the full prefix. After response.completed the
+        // loop already stopped reading, whatever followed it.
+        if let Some(error) = parse_error {
+            return Err(ChatError::with_partial(
+                error.message,
+                assistant_text.clone(),
+            ));
         }
     }
 
@@ -15214,6 +15330,7 @@ mod tests {
         let mut parser = SseParser::default();
         let mut events = parser
             .push(SSE_FIXTURE.as_bytes(), MAX_STREAM_EVENTS)
+            .into_result()
             .expect("fixture should parse");
 
         events.retain(|event| !matches!(event, ParsedSseEvent::Ignored));
@@ -15279,6 +15396,7 @@ mod tests {
         );
         let events = SseParser::default()
             .push(input.as_bytes(), MAX_STREAM_EVENTS)
+            .into_result()
             .expect("reasoning summary stream should parse");
         let displayed = events.into_iter().fold(String::new(), |mut text, event| {
             match event {
@@ -15303,9 +15421,11 @@ mod tests {
         let split = MAX_SSE_FRAME_BYTES / 2;
         parser
             .push(&incomplete[..split], MAX_STREAM_EVENTS)
+            .into_result()
             .expect("first partial frame should fit");
         let error = parser
             .push(&incomplete[split..], MAX_STREAM_EVENTS)
+            .into_result()
             .expect_err("slow oversized frame should be rejected");
         assert!(error.message.contains("incomplete SSE frame"));
 
@@ -15314,6 +15434,7 @@ mod tests {
         complete.extend_from_slice(b"\n\n");
         let error = parser
             .push(&complete, MAX_STREAM_EVENTS)
+            .into_result()
             .expect_err("complete oversized frame should be rejected");
         assert!(error.message.contains("SSE frame exceeds"));
     }
@@ -15328,6 +15449,7 @@ mod tests {
 
         let events = parser
             .push(&chunk, MAX_STREAM_EVENTS)
+            .into_result()
             .expect("individually small frames should parse");
 
         assert!(events.is_empty());
@@ -15342,6 +15464,7 @@ mod tests {
 
         let error = parser
             .push(&chunk, 1)
+            .into_result()
             .expect_err("second parsed event should exceed the budget");
 
         assert!(error.message.contains("event count"));
@@ -18475,10 +18598,12 @@ mod tests {
         let split = fixture.len() / 2;
         let mut events = parser
             .push(&fixture.as_bytes()[..split], 10)
+            .into_result()
             .expect("first chunk should parse");
         events.extend(
             parser
                 .push(&fixture.as_bytes()[split..], 10)
+                .into_result()
                 .expect("second chunk should parse"),
         );
         assert_eq!(events.len(), 3);

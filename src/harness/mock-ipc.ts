@@ -3686,9 +3686,54 @@ export class FixtureTransport implements Transport {
         revertibleFiles: 0,
       };
       this.activeStreams.set(conversation.id, task);
-      this.scheduleStream(task);
+      const failure = (window as HarnessChatStreamWindow)
+        .__harnessChatStreamFailure;
+      if (failure && !regenerate) {
+        this.scheduleFailingStream(task, failure);
+      } else {
+        this.scheduleStream(task);
+      }
     });
     return promise;
+  }
+
+  // Mirrors the Rust contract for a stream that breaks after valid deltas:
+  // one assistant row (partial text, or the error when nothing streamed)
+  // is stored with error=true before the `error` delta, then chat_send fails.
+  private scheduleFailingStream(
+    task: ActiveStream,
+    failure: HarnessChatStreamFailure,
+  ) {
+    const conversationId = task.conversationId;
+    failure.deltas.forEach((text, index) => {
+      this.schedule(task, 120 * (index + 1), () =>
+        this.emitTextDelta(task, text),
+      );
+    });
+    this.schedule(task, 120 * (failure.deltas.length + 1), async () => {
+      (this.state.messages[conversationId] ??= []).push({
+        id: `audit-assistant-error-${Date.now()}`,
+        conversationId,
+        role: "assistant",
+        content: task.assistantText || failure.error,
+        createdAt: new Date().toISOString(),
+        model: this.requireConversation(conversationId).model,
+        inputTokens: null,
+        outputTokens: null,
+        error: true,
+        mentions: null,
+        tokensSaved: null,
+        savingsUsd: null,
+      });
+      syncConversationSummary(this.state, conversationId);
+      await this.emitChatDelta({
+        conversationId,
+        kind: "error",
+        text: failure.error,
+      });
+      this.activeStreams.delete(conversationId);
+      task.reject(failure.error);
+    });
   }
 
   private startShellStream(args: InvokeArgs) {
@@ -4709,6 +4754,13 @@ export const fixtureCommandHandlers: Record<
   notification_permission_state: routeFixtureCommand("notification_permission_state"),
   notification_request_permission: routeFixtureCommand("notification_request_permission"),
   notification_open_system_settings: routeFixtureCommand("notification_open_system_settings"),
+};
+
+type HarnessChatStreamFailure = { deltas: string[]; error: string };
+
+// A spec can make the next chat_send turns stream `deltas` and then fail.
+type HarnessChatStreamWindow = typeof window & {
+  __harnessChatStreamFailure?: HarnessChatStreamFailure | null;
 };
 
 // Worktree operations of the tree specs (ADR 0010, S7). While
