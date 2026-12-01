@@ -569,18 +569,18 @@ mod tests {
     }
 
     #[test]
-    fn codex_rollouts_give_deltas_of_the_running_total() {
+    fn codex_rollouts_in_the_chosen_home_give_deltas_of_the_running_total() {
         let root = temp_dir("codex");
         let session = "01a13baa-3166-7333-af24-5885a65fc636";
         let path = root
-            .join("2026/10/14")
+            .join("sessions/2026/10/14")
             .join(format!("rollout-2026-10-14T15-26-12-{session}.jsonl"));
         append(
             &path,
             &[r#"{"type":"turn_context","payload":{"model":"gpt-6.1-sol"}}"#],
         );
         let mut meter = SessionUsageMeter::new("codex");
-        meter.poll_paths(&root, Path::new("/"), session);
+        meter.poll(Some(session), Path::new("/"), Some(&root));
         append(
             &path,
             &[
@@ -588,7 +588,7 @@ mod tests {
                 r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":3000,"cached_input_tokens":2500,"cache_write_input_tokens":200,"output_tokens":50}}}}"#,
             ],
         );
-        let window = meter.poll_paths(&root, Path::new("/"), session);
+        let window = meter.poll(Some(session), Path::new("/"), Some(&root));
         assert_eq!(
             window.usage,
             TokenUsage {
@@ -613,7 +613,7 @@ mod tests {
             .poll(Some("../etc"), Path::new("/"), None)
             .usage
             .is_empty());
-        assert!(meter.poll(None, Path::new("/")).usage.is_empty());
+        assert!(meter.poll(None, Path::new("/"), None).usage.is_empty());
         assert!(SessionUsageMeter::new("kimi")
             .poll(Some("abc"), Path::new("/"), None)
             .usage
