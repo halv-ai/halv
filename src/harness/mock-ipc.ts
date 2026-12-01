@@ -647,6 +647,11 @@ export class FixtureTransport implements Transport {
   private walletStale: WalletStaleSession[] = [];
   private agentSessions: AgentSession[] = [];
   private terminalSessions: TerminalSession[] = [];
+  // Ids that terminal_forget removed. Rust answers any later call for them
+  // with "terminal session `<id>` was not found".
+  private readonly forgottenTerminalIds = new Set<string>();
+  // Ids whose PTY the supervisor dropped at a kill (supervised close mode).
+  private readonly droppedTerminalIds = new Set<string>();
   private readonly terminalScrollback = new Map<string, string>();
   private readonly terminalPreludes = new Map<string, TerminalPrelude>();
   private readonly terminalContinuations = new Map<string, string>();
@@ -1197,6 +1202,17 @@ export class FixtureTransport implements Transport {
       this.automaticInstallTimer = null;
       void this.beginHeadroomInstall();
     }, 2_000);
+  }
+
+  // The Rust error for a terminal call on a session that is gone: the app
+  // forgot it, or the supervisor dropped its PTY at the close.
+  private requireTerminalPty(sessionId: string) {
+    const forgotten =
+      this.forgottenTerminalIds.has(sessionId) &&
+      !this.terminalSessions.some((candidate) => candidate.id === sessionId);
+    if (forgotten || this.droppedTerminalIds.has(sessionId)) {
+      throw new Error(`terminal session \`${sessionId}\` was not found`);
+    }
   }
 
   routeCommand(command: string, args: InvokeArgs): unknown {
@@ -2958,10 +2974,19 @@ export class FixtureTransport implements Transport {
         const terminal = this.terminalSessions.find(
           (candidate) => candidate.id === session.id,
         );
+        // A test can set this to act like a supervised terminal: the close
+        // drops the PTY in the supervisor, and no exit event follows.
+        const supervisedClose = (
+          window as typeof window & { __harnessSupervisedClose?: boolean }
+        ).__harnessSupervisedClose;
         if (terminal) {
           terminal.status = "exited";
           terminal.exitCode = 0;
           terminal.exitedAt = session.lastActiveAt;
+        }
+        if (terminal && supervisedClose) {
+          this.droppedTerminalIds.add(session.id);
+        } else if (terminal) {
           globalThis.setTimeout(() => {
             void this.emit("terminal_event", {
               sessionId: session.id,
@@ -3060,6 +3085,7 @@ export class FixtureTransport implements Transport {
         return clone(session);
       }
       case "terminal_attach": {
+        this.requireTerminalPty(stringArg(args, "sessionId"));
         const session = this.terminalSessions.find(
           (candidate) => candidate.id === stringArg(args, "sessionId"),
         );
@@ -3216,6 +3242,7 @@ export class FixtureTransport implements Transport {
         return clone(session);
       }
       case "terminal_write": {
+        this.requireTerminalPty(stringArg(args, "sessionId"));
         // Tests inspect what reached the PTY.
         const global = window as typeof window & {
           __harnessTerminalWrites?: Array<{ sessionId: string; data: string }>;
@@ -3226,7 +3253,14 @@ export class FixtureTransport implements Transport {
         });
         return null;
       }
-      case "terminal_resize":
+      case "terminal_resize": {
+        // Tests inspect which sessions the panes resized.
+        const sessionId = stringArg(args, "sessionId");
+        const resizes = window as typeof window & { __harnessTerminalResizes?: string[] };
+        (resizes.__harnessTerminalResizes ??= []).push(sessionId);
+        this.requireTerminalPty(sessionId);
+        return null;
+      }
       case "terminal_close":
         return null;
       case "terminal_open_shell":
@@ -3289,8 +3323,10 @@ export class FixtureTransport implements Transport {
         const index = this.terminalSessions.findIndex(
           (candidate) => candidate.id === sessionId,
         );
-        if (index < 0) throw new Error("Terminal session was not found");
+        if (index < 0) throw new Error(`terminal session \`${sessionId}\` was not found`);
         this.terminalSessions.splice(index, 1);
+        this.forgottenTerminalIds.add(sessionId);
+        this.droppedTerminalIds.delete(sessionId);
         return null;
       }
       case "agent_status_snapshot":

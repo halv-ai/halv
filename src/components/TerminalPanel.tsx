@@ -111,6 +111,7 @@ import {
 import { registerTerminalShellRequest } from "../terminalShellRequest";
 import { restartPaneOnActiveAccount, waitForTerminalExit } from "../accountRestart";
 import { useAccountRestartRunner } from "../useAccountRestartRunner";
+import { terminalStopping } from "../terminalStopping";
 import {
   terminalPanelRegistry,
   type TerminalPanelPaneFact,
@@ -2219,7 +2220,7 @@ export function TerminalPanel({
   resumeSessionRef.current = resumeSession;
   useAccountRestartRunner(Object.values(paneSessionIds), (sessionId) => {
     const scopeKey = storageKeyRef.current;
-    return restartPaneOnActiveAccount(sessionId, {
+    const restart = restartPaneOnActiveAccount(sessionId, {
       find: () => {
         const paneId = paneIdForSession(paneSessionIdsRef.current, sessionId);
         const row = sessionsRef.current.find((session) => session.id === sessionId);
@@ -2234,6 +2235,9 @@ export function TerminalPanel({
       check: () => ipc.wallet.restartCheck({ sessionId }),
       stop: () => {
         expectedTerminalSessionIds.delete(sessionId);
+        // The close drops the PTY, but the pane shows the old session until
+        // the resume binds the new one. It must not resize or write to it.
+        terminalStopping.add(sessionId);
         return agentSessionStore.kill(sessionId);
       },
       waitForExit: () => waitForTerminalExit(sessionId, () => ipc.terminal.list()),
@@ -2271,6 +2275,7 @@ export function TerminalPanel({
         },
       },
     });
+    return restart.finally(() => terminalStopping.delete(sessionId));
   });
 
   async function resumeAllSessions() {
