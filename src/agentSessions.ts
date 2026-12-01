@@ -101,6 +101,7 @@ export type AgentSessionLaneOptions = AgentSessionAgentOptions[];
 
 export type AgentSession = {
   id: string;
+  accountId?: string;
   defaultTitle?: string;
   generatedTitle?: string | null;
   aiVaultTitle?: AiVaultSessionTitle | null;
@@ -342,6 +343,9 @@ export type AgentSessionCreateInput = {
   cols?: number;
   rows?: number;
   titleState?: AgentSessionTitleState;
+  // Conta só desta sessão: ID da carteira do Halv ou "system" para a pasta
+  // padrão do CLI. Sem o campo, usa a conta ativa.
+  accountId?: string;
 };
 
 // Savings accumulated since the current message started. Poll samples
@@ -1208,6 +1212,7 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       permissionMode,
       initialPrompt,
       previousSessionId,
+      accountId,
     } = commandInput;
     return ipc.agent.terminalCreate({
       agentKind,
@@ -1226,9 +1231,13 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       permissionMode,
       initialPrompt,
       previousSessionId,
+      accountId,
     });
   }
   if (mode === "terminal_ghostty") {
+    if (commandInput.accountId !== undefined) {
+      throw new Error("A escolha de conta não está disponível no Ghostty.");
+    }
     const {
       agentKind,
       lane,

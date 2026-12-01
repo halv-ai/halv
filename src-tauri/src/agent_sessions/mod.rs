@@ -890,6 +890,7 @@ pub(crate) fn launch_spec(
     claude_ultracode: bool,
     agent_status: bool,
     resume_missing: ResumeMissing,
+    account_environment: Option<&crate::wallet::AccountEnvironment>,
 ) -> AgentSessionResult<LaunchSpec> {
     if !cwd.is_dir() {
         return Err(format!(
@@ -925,6 +926,7 @@ pub(crate) fn launch_spec(
         extension_manager,
         agent_status,
         resume_missing,
+        account_environment,
     };
     let spec = adapter::launch_spec_with_prompt(adapter, &context, initial_prompt)?;
     let spec = add_savings_stack_to_launch_spec(spec, headroom_project);
@@ -1051,6 +1053,8 @@ pub struct AgentSession {
     pub pid: u32,
     pub status: String,
     pub cli_session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
     pub created_at: String,
     pub last_active_at: String,
     pub exit_code: Option<i32>,
@@ -1673,6 +1677,8 @@ struct ManagedAgentSession {
     adapter_state: Mutex<AdapterState>,
     lane: SessionLane,
     credentials_rehydrated: bool,
+    account_pinned: bool,
+    codex_launch_home: Option<PathBuf>,
     permission_mode: String,
     writer: Mutex<Option<ProtocolWriter>>,
     process: Mutex<Option<Child>>,
@@ -1874,8 +1880,8 @@ impl ManagedAgentSession {
     }
 
     fn persist_with_storage_and_savings_paths(&self, storage: &Storage) -> AgentSessionResult<()> {
-        self.persist_with_storage(storage)?;
         let snapshot = self.snapshot();
+        persist_snapshot(storage, &snapshot)?;
         let id = snapshot.id;
         let billing =
             crate::storage::savings_dollars::lane_billing(snapshot.lane_kind.storage_name());
@@ -2359,7 +2365,11 @@ impl ManagedAgentSession {
             .usage_meter
             .lock()
             .expect("usage meter lock poisoned")
-            .poll(snapshot.cli_session_id.as_deref(), Path::new(&snapshot.cwd));
+            .poll(
+                snapshot.cli_session_id.as_deref(),
+                Path::new(&snapshot.cwd),
+                self.codex_launch_home.as_deref(),
+            );
         if let (Some(model), Some(storage)) =
             (window.latest_model.as_deref(), app.try_state::<Storage>())
         {
@@ -3068,6 +3078,7 @@ fn rehydrated_agent_session_record(
             pid: terminal.pid,
             status: "running".to_string(),
             cli_session_id: row.cli_session_id.clone(),
+            account_id: row.account_id.clone(),
             created_at: row.created_at.clone(),
             last_active_at: row.last_active_at.clone(),
             exit_code: row.exit_code,
@@ -3123,6 +3134,9 @@ fn build_rehydrated_managed_session(
     sidecar: Option<SidecarManager>,
 ) -> Arc<ManagedAgentSession> {
     let id = record.id.clone();
+    let codex_launch_home = (record.agent_kind == AgentKind::Codex)
+        .then(|| crate::wallet::pinned_codex_launch_home(&id))
+        .flatten();
     let adapter = adapter_for(record.agent_kind);
     let adapter_state = adapter.new_state(
         record.cli_session_id.is_some(),
@@ -3149,6 +3163,8 @@ fn build_rehydrated_managed_session(
         adapter_state: Mutex::new(adapter_state),
         lane,
         credentials_rehydrated: true,
+        account_pinned: false,
+        codex_launch_home,
         permission_mode: DEFAULT_PERMISSION_MODE.to_string(),
         writer: Mutex::new(None),
         process: Mutex::new(None),
@@ -3569,7 +3585,8 @@ impl AgentSessionManager {
             .values()
             .filter(|session| {
                 let snapshot = session.snapshot();
-                snapshot.mode == SessionMode::Gui
+                !session.account_pinned
+                    && snapshot.mode == SessionMode::Gui
                     && snapshot.conversation_id.as_deref() == Some(conversation_id)
             })
             .cloned()
@@ -3634,6 +3651,7 @@ impl AgentSessionManager {
                     resume_cli_session_id,
                     Some(model.to_string()),
                     effort.map(str::to_string),
+                    None,
                 )
                 .map_err(|error| actionable_agent_error(agent_kind, error))?;
             let managed = self.get(&session.id)?;
@@ -3694,6 +3712,7 @@ impl AgentSessionManager {
         session_proxy: Option<SessionProxyContext>,
         model: Option<String>,
         effort: Option<String>,
+        account_id: Option<String>,
     ) -> AgentSessionResult<AgentSession> {
         self.spawn_internal(
             app,
@@ -3708,6 +3727,7 @@ impl AgentSessionManager {
             None,
             model,
             effort,
+            account_id,
         )
     }
 
@@ -3726,6 +3746,7 @@ impl AgentSessionManager {
         cli_session_id: String,
         model: Option<String>,
         effort: Option<String>,
+        account_id: Option<String>,
     ) -> AgentSessionResult<AgentSession> {
         if cli_session_id.trim().is_empty() {
             return Err("the agent resume session ID cannot be empty".to_string());
@@ -3743,6 +3764,7 @@ impl AgentSessionManager {
             Some(cli_session_id),
             model,
             effort,
+            account_id,
         )
     }
 
@@ -3761,6 +3783,7 @@ impl AgentSessionManager {
         resume_cli_session_id: Option<String>,
         model: Option<String>,
         effort: Option<String>,
+        account_id: Option<String>,
     ) -> AgentSessionResult<AgentSession> {
         reserve_session_slot(&self.active_sessions)?;
         let session_id = new_uuid_v4();
@@ -3784,6 +3807,7 @@ impl AgentSessionManager {
             model,
             effort,
             session_id,
+            account_id,
         );
         if result.is_err() {
             self.active_sessions.fetch_sub(1, Ordering::SeqCst);
@@ -3808,6 +3832,7 @@ impl AgentSessionManager {
         model: Option<String>,
         effort: Option<String>,
         session_id: String,
+        account_id: Option<String>,
     ) -> AgentSessionResult<AgentSession> {
         let cwd_path = PathBuf::from(&cwd);
         if !cwd_path.is_dir() {
@@ -3819,6 +3844,15 @@ impl AgentSessionManager {
             .filter(|value| !value.is_empty())
             .unwrap_or(DEFAULT_PERMISSION_MODE);
         let permission_mode = canonical_permission_mode(permission_mode)?;
+        let nested_codex_home = session_proxy
+            .as_ref()
+            .and_then(|proxy| proxy.nested_codex_home.as_deref());
+        let launch_account = crate::wallet::session_account(
+            agent_kind,
+            lane.kind(),
+            account_id.as_deref(),
+            nested_codex_home,
+        )?;
         let spawn_started_at = Instant::now();
         let extension_manager = app.state::<extensions::ExtensionManager>().inner().clone();
         let adapter = adapter_for(agent_kind);
@@ -3839,11 +3873,10 @@ impl AgentSessionManager {
                 savings_database_path: storage.database_path(),
                 model: model.as_deref(),
                 effort: effort.as_deref(),
-                nested_codex_home: session_proxy
-                    .as_ref()
-                    .and_then(|proxy| proxy.nested_codex_home.as_deref()),
+                nested_codex_home,
                 ponytail_mode,
                 extension_manager: &extension_manager,
+                account_environment: launch_account.as_ref().map(|account| &account.environment),
             },
             &mut adapter_state,
         )?;
@@ -3883,6 +3916,9 @@ impl AgentSessionManager {
             pid,
             status: "starting".to_string(),
             cli_session_id: resume_cli_session_id,
+            account_id: launch_account
+                .as_ref()
+                .and_then(|account| account.id.clone()),
             created_at: now.clone(),
             last_active_at: now,
             exit_code: None,
@@ -3903,6 +3939,12 @@ impl AgentSessionManager {
             adapter_state: Mutex::new(adapter_state),
             lane,
             credentials_rehydrated: false,
+            account_pinned: launch_account
+                .as_ref()
+                .is_some_and(|account| account.pinned),
+            codex_launch_home: launch_account
+                .as_ref()
+                .and_then(crate::wallet::SessionAccount::codex_home),
             permission_mode: permission_mode.to_string(),
             writer: Mutex::new(stdin.map(ProtocolWriter::spawn)),
             process: Mutex::new(child),
@@ -3988,6 +4030,7 @@ impl AgentSessionManager {
         permission_mode: String,
         session_proxy: Option<SessionProxyContext>,
         previous_session_id: Option<&str>,
+        launch_account: Option<&crate::wallet::SessionAccount>,
     ) -> AgentSessionResult<AgentSession> {
         let now = Utc::now().to_rfc3339();
         let lane_kind = lane.kind();
@@ -4029,6 +4072,7 @@ impl AgentSessionManager {
                 pid,
                 status: "running".to_string(),
                 cli_session_id: None,
+                account_id: launch_account.and_then(|account| account.id.clone()),
                 created_at: now.clone(),
                 last_active_at: now,
                 exit_code: None,
@@ -4043,6 +4087,8 @@ impl AgentSessionManager {
             adapter_state: Mutex::new(adapter_state),
             lane,
             credentials_rehydrated: false,
+            account_pinned: launch_account.is_some_and(|account| account.pinned),
+            codex_launch_home: launch_account.and_then(crate::wallet::SessionAccount::codex_home),
             permission_mode,
             writer: Mutex::new(None),
             process: Mutex::new(None),
@@ -4521,35 +4567,40 @@ fn generated_title_from_prompt(prompt: &str) -> Option<String> {
 }
 
 fn persist_snapshot(storage: &Storage, session: &AgentSession) -> AgentSessionResult<()> {
-    storage
-        .upsert_agent_session(&AgentSessionRecord {
-            id: &session.id,
-            agent_kind: session.agent_kind.storage_name(),
-            lane: session.lane_kind.storage_name(),
-            mode: session.mode.storage_name(),
-            ponytail_mode: session.ponytail_mode,
-            project_id: session.project_id,
-            conversation_id: session.conversation_id.as_deref(),
-            cwd: &session.cwd,
-            cli_session_id: session.cli_session_id.as_deref(),
-            custom_title: session.custom_title.as_deref(),
-            default_title: &session.default_title,
-            generated_title: session.generated_title.as_deref(),
-            ai_vault_title: session
-                .ai_vault_title
-                .as_ref()
-                .map(|title| title.title.as_str()),
-            ai_vault_session_id: session
-                .ai_vault_title
-                .as_ref()
-                .map(|title| title.session_id.as_str()),
-            generation: session.generation,
-            status: &session.status,
-            created_at: &session.created_at,
-            last_active_at: &session.last_active_at,
-            exit_code: session.exit_code,
-        })
-        .map_err(|error| error.to_string())
+    let account_id = session.account_id.as_deref();
+    let record = AgentSessionRecord {
+        id: &session.id,
+        agent_kind: session.agent_kind.storage_name(),
+        lane: session.lane_kind.storage_name(),
+        mode: session.mode.storage_name(),
+        ponytail_mode: session.ponytail_mode,
+        project_id: session.project_id,
+        conversation_id: session.conversation_id.as_deref(),
+        cwd: &session.cwd,
+        cli_session_id: session.cli_session_id.as_deref(),
+        custom_title: session.custom_title.as_deref(),
+        default_title: &session.default_title,
+        generated_title: session.generated_title.as_deref(),
+        ai_vault_title: session
+            .ai_vault_title
+            .as_ref()
+            .map(|title| title.title.as_str()),
+        ai_vault_session_id: session
+            .ai_vault_title
+            .as_ref()
+            .map(|title| title.session_id.as_str()),
+        generation: session.generation,
+        status: &session.status,
+        created_at: &session.created_at,
+        last_active_at: &session.last_active_at,
+        exit_code: session.exit_code,
+    };
+    let result = if account_id.is_some() {
+        storage.upsert_agent_session_with_account(&record, account_id)
+    } else {
+        storage.upsert_agent_session(&record)
+    };
+    result.map_err(|error| error.to_string())
 }
 
 fn spawn_stderr_reader(
@@ -5316,8 +5367,10 @@ pub async fn agent_session_create(
     permission_mode: Option<String>,
     resume_cli_session_id: Option<String>,
     title_state: Option<AgentSessionTitleState>,
+    account_id: Option<String>,
 ) -> AgentSessionResult<AgentSession> {
     validate_conversation_tag(&conversation_id, &conversation_title, &model)?;
+    crate::wallet::check_launch_account(agent_kind, lane.kind(), account_id.as_deref())?;
     let lane = resolve_lane_credentials(&storage, lane)?;
     let ponytail_mode = preferences.ponytail()?;
     let session_proxy = session_proxy_context(agent_kind, &lane, sidecar.inner()).await?;
@@ -5335,6 +5388,7 @@ pub async fn agent_session_create(
             cli_session_id,
             model.clone(),
             effort.clone(),
+            account_id,
         ),
         None => manager.spawn(
             app.clone(),
@@ -5348,6 +5402,7 @@ pub async fn agent_session_create(
             session_proxy,
             model.clone(),
             effort.clone(),
+            account_id,
         ),
     }?;
     let session = manager.apply_title_state(&storage, &session.id, title_state)?;
@@ -5452,6 +5507,8 @@ struct SessionRequest {
     resume_missing: ResumeMissing,
     previous_session_id: Option<String>,
     title_state: Option<AgentSessionTitleState>,
+    /// Conta escolhida só para este pane. `None` usa a conta ativa.
+    account_id: Option<String>,
     validate_conversation: bool,
     apply_title_state: bool,
     touch_conversation_activity: bool,
@@ -5524,6 +5581,7 @@ struct PreparedLaunch {
     resume_cli_session_id: Option<String>,
     previous_session_id: Option<String>,
     title_state: Option<AgentSessionTitleState>,
+    launch_account: Option<crate::wallet::SessionAccount>,
     apply_title_state: bool,
     initial_prompt_marks_activity: bool,
     discovery_mode: SessionDiscoveryMode,
@@ -5579,6 +5637,11 @@ impl SessionLauncher<'_> {
             }
             LaneCredentialMode::Rehydrate { required: false } => req.lane,
         };
+        crate::wallet::check_launch_account(
+            req.agent_kind,
+            req.lane.kind(),
+            req.account_id.as_deref(),
+        )?;
         let ponytail_mode = self.preferences.ponytail()?;
         // The subscription lane uses the engine only when both switches are on.
         let claude_subscription_proxy = self.preferences.effective_claude_subscription_proxy()?;
@@ -5622,6 +5685,16 @@ impl SessionLauncher<'_> {
                 req.initial_prompt.as_deref(),
             )
             .is_some();
+        let nested_codex_home = guard
+            .session_proxy()
+            .as_ref()
+            .and_then(|proxy| proxy.nested_codex_home.as_deref());
+        let launch_account = crate::wallet::session_account(
+            req.agent_kind,
+            req.lane.kind(),
+            req.account_id.as_deref(),
+            nested_codex_home,
+        )?;
         let cwd_path = PathBuf::from(&req.cwd);
         let extension_manager = self
             .app
@@ -5640,10 +5713,7 @@ impl SessionLauncher<'_> {
             guard.session_proxy().as_ref().and_then(|proxy| proxy.port),
             &session_id,
             self.storage.database_path(),
-            guard
-                .session_proxy()
-                .as_ref()
-                .and_then(|proxy| proxy.nested_codex_home.as_deref()),
+            nested_codex_home,
             ponytail_mode,
             claude_subscription_proxy,
             req.conversation.model.as_deref(),
@@ -5655,6 +5725,7 @@ impl SessionLauncher<'_> {
             claude_ultracode,
             matches!(req.surface_mode, LaunchSurfaceMode::Embedded { .. }),
             req.resume_missing,
+            launch_account.as_ref().map(|account| &account.environment),
         )?;
         let project_name = project_name(self.storage, req.project_id, &cwd_path)?;
         let project_name = (req.surface_mode != LaunchSurfaceMode::Ghostty).then_some(project_name);
@@ -5685,6 +5756,7 @@ impl SessionLauncher<'_> {
             resume_cli_session_id: req.resume_cli_session_id,
             previous_session_id: req.previous_session_id,
             title_state: req.title_state,
+            launch_account,
             apply_title_state: req.apply_title_state,
             initial_prompt_marks_activity,
             discovery_mode: req.discovery_mode,
@@ -5716,6 +5788,11 @@ impl SessionLauncher<'_> {
             return Err("prepared launch surface does not match the requested surface".to_string());
         }
         let spawned_at = SystemTime::now();
+        // Um pane Codex com conta explícita pode ter histórico separado.
+        let codex_launch_home = prepared
+            .launch_account
+            .as_ref()
+            .and_then(crate::wallet::SessionAccount::codex_home);
         let spawned_surface = match surface_mode {
             LaunchSurfaceMode::Embedded { cols, rows } => {
                 let terminals = self
@@ -5725,12 +5802,9 @@ impl SessionLauncher<'_> {
                     "the embedded terminal project name is unavailable".to_string()
                 })?;
                 let spec = prepared.launch_spec;
-                crate::wallet::record_launch(
-                    &prepared.session_id,
-                    prepared.agent_kind,
-                    prepared.lane.kind(),
-                    &spec.env,
-                );
+                if let Some(account) = &prepared.launch_account {
+                    crate::wallet::record_launch(&prepared.session_id, account, &spec.env);
+                }
                 crate::agent_status::register_launch(
                     self.app,
                     &prepared.session_id,
@@ -5792,6 +5866,7 @@ impl SessionLauncher<'_> {
             prepared.permission_mode,
             prepared.session_proxy.take(),
             prepared.previous_session_id.as_deref(),
+            prepared.launch_account.as_ref(),
         ) {
             Ok(session) => session,
             Err(error) => {
@@ -5861,6 +5936,7 @@ impl SessionLauncher<'_> {
                 prepared.session_id.clone(),
                 PathBuf::from(&session.cwd),
                 spawned_at,
+                codex_launch_home,
             );
         }
         match surface_mode {
@@ -5904,6 +5980,7 @@ pub async fn agent_terminal_create(
     cols: Option<u16>,
     rows: Option<u16>,
     title_state: Option<AgentSessionTitleState>,
+    account_id: Option<String>,
 ) -> AgentSessionResult<AgentSession> {
     let surface_mode = LaunchSurfaceMode::Embedded {
         cols: cols.unwrap_or(100),
@@ -5936,6 +6013,7 @@ pub async fn agent_terminal_create(
             resume_missing: resume_missing.unwrap_or_default(),
             previous_session_id,
             title_state,
+            account_id,
             validate_conversation: true,
             apply_title_state: true,
             touch_conversation_activity: true,
@@ -5997,6 +6075,7 @@ pub async fn agent_terminal_duplicate(
             resume_missing: ResumeMissing::StartFresh,
             previous_session_id: None,
             title_state: None,
+            account_id: None,
             validate_conversation: false,
             apply_title_state: false,
             touch_conversation_activity: false,
@@ -6054,6 +6133,7 @@ pub async fn agent_ghostty_launch(
             resume_missing: ResumeMissing::StartFresh,
             previous_session_id: None,
             title_state,
+            account_id: None,
             validate_conversation: true,
             apply_title_state: true,
             touch_conversation_activity: false,
@@ -6157,6 +6237,7 @@ fn spawn_codex_session_discovery(
     session_id: String,
     cwd: PathBuf,
     spawned_at: SystemTime,
+    launch_home: Option<PathBuf>,
 ) {
     thread::spawn(move || {
         let deadline = Instant::now() + CODEX_DISCOVERY_TIMEOUT;
@@ -6169,7 +6250,7 @@ fn spawn_codex_session_discovery(
             {
                 return;
             }
-            let candidates = codex::discover_session_ids(&cwd, spawned_at);
+            let candidates = codex::discover_session_ids(&cwd, spawned_at, launch_home.as_deref());
             if claim_cli_session_id(&app, &manager, &session_id, &candidates) {
                 return;
             }
@@ -7163,6 +7244,7 @@ mod tests {
             rtk_db_path: None,
             crux_ledger_path: None,
             headroom_route: None,
+            account_id: None,
         };
         let terminal = TerminalSession {
             id: row.id.clone(),
@@ -8509,6 +8591,7 @@ mod tests {
             pid: 123,
             status: status.to_string(),
             cli_session_id: Some("codex-thread".to_string()),
+            account_id: None,
             created_at: "2026-10-15T12:00:00Z".to_string(),
             last_active_at: "2026-10-15T12:01:00Z".to_string(),
             exit_code: None,
@@ -9295,6 +9378,7 @@ mod tests {
             pid: 123,
             status: "running".to_string(),
             cli_session_id: Some("claude-session".to_string()),
+            account_id: None,
             created_at: "2026-08-16T12:00:00Z".to_string(),
             last_active_at: "2026-08-16T12:01:00Z".to_string(),
             exit_code: None,

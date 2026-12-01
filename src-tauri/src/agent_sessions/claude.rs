@@ -582,6 +582,7 @@ impl AgentAdapter for ClaudeAdapter {
             ctx.extension_manager,
             ctx.agent_status,
             ctx.resume_missing,
+            ctx.account_environment,
         )
     }
 
@@ -610,6 +611,7 @@ impl AgentAdapter for ClaudeAdapter {
                 ..TaskRoutingContext::default()
             },
             ctx.extension_manager,
+            ctx.account_environment,
         )?;
         AdapterProcess::persistent(child, "Claude")
     }
@@ -749,6 +751,7 @@ fn spawn(
     ponytail_mode: PonytailMode,
     routing: TaskRoutingContext<'_>,
     extension_manager: &crate::extensions::ExtensionManager,
+    account_environment: Option<&crate::wallet::AccountEnvironment>,
 ) -> Result<Child, String> {
     let binary = find_binary().ok_or_else(|| {
         "Claude Code was not found in PATH or a supported install location".to_string()
@@ -769,6 +772,7 @@ fn spawn(
         ponytail_mode,
         routing,
         crate::extensions::crux_enabled_for_project(Some(extension_manager), Some(cwd)),
+        account_environment,
     )?;
     command
         .spawn()
@@ -792,6 +796,7 @@ fn gui_command_with_program_and_crux(
     ponytail_mode: PonytailMode,
     routing: TaskRoutingContext<'_>,
     crux_enabled: bool,
+    account_environment: Option<&crate::wallet::AccountEnvironment>,
 ) -> Result<Command, String> {
     let permission_args = permission_flags(agent_kind, permission_mode)?.cli_args();
     let mut rtk_args = Vec::new();
@@ -842,6 +847,7 @@ fn gui_command_with_program_and_crux(
         project,
         nested_codex_home,
         false,
+        account_environment,
     )?;
     apply_savings_stack_environment(&mut command, project);
     host_env::apply_to_command(&mut command);
@@ -881,6 +887,7 @@ fn gui_command_with_program(
         ponytail_mode,
         TaskRoutingContext::default(),
         false,
+        None,
     )
 }
 
@@ -989,6 +996,7 @@ fn interactive_launch_spec(
     extension_manager: &crate::extensions::ExtensionManager,
     agent_status: bool,
     resume_missing: ResumeMissing,
+    account_environment: Option<&crate::wallet::AccountEnvironment>,
 ) -> Result<LaunchSpec, String> {
     let program = find_binary().ok_or_else(|| {
         "Claude Code was not found in PATH or supported install location".to_string()
@@ -1021,6 +1029,7 @@ fn interactive_launch_spec(
         status_hooks.as_ref(),
         crate::extensions::crux_enabled_for_project(Some(extension_manager), Some(cwd)),
         resume_missing,
+        account_environment,
     )
 }
 
@@ -1045,6 +1054,7 @@ fn interactive_launch_spec_with_program_and_crux(
     status_hooks: Option<&crate::agent_status::ClaudeStatusHooks>,
     crux_enabled: bool,
     resume_missing: ResumeMissing,
+    account_environment: Option<&crate::wallet::AccountEnvironment>,
 ) -> Result<LaunchSpec, String> {
     let routing = routing.for_lane(crate::task_routing::Lane::Claude);
     let mut args = vec![
@@ -1083,6 +1093,7 @@ fn interactive_launch_spec_with_program_and_crux(
         project,
         nested_codex_home,
         claude_subscription_proxy,
+        account_environment,
     )?;
     host_env::apply_to_command(&mut environment_command);
     let (env, env_remove) = command_environment(&environment_command);
@@ -1140,6 +1151,7 @@ pub(super) fn interactive_launch_spec_with_program(
         None,
         false,
         ResumeMissing::StartFresh,
+        None,
     )
 }
 
@@ -1254,16 +1266,13 @@ fn apply_lane_environment(
     project: &str,
     nested_codex_home: Option<&Path>,
     claude_subscription_proxy: bool,
+    account_environment: Option<&crate::wallet::AccountEnvironment>,
 ) -> Result<(), String> {
     match lane {
         SessionLane::ClaudeSubscription => {
-            // A new subscription session uses the active wallet accounts. The
-            // nested Codex home already carries the Codex account.
-            crate::wallet::session_environment(
-                crate::wallet::WalletProvider::Claude,
-                nested_codex_home.is_none(),
-            )?
-            .apply(command);
+            if let Some(environment) = account_environment {
+                environment.apply(command);
+            }
             if claude_subscription_proxy {
                 let port = proxy_port.ok_or_else(|| {
                     "the Claude subscription lane requires a managed Headroom proxy".to_string()
@@ -2803,6 +2812,7 @@ mod tests {
                 PonytailMode::Off,
                 TaskRoutingContext::default(),
                 false,
+                None,
             )
             .expect("Claude-compatible GUI command should build");
             let gui_args = command.get_args().map(OsString::from).collect::<Vec<_>>();
@@ -2826,6 +2836,7 @@ mod tests {
                 None,
                 false,
                 ResumeMissing::StartFresh,
+                None,
             )
             .expect("Claude-compatible terminal specification should build");
             let expected = ["--permission-mode", "default"];
@@ -3107,6 +3118,7 @@ mod tests {
                 None,
                 false,
                 resume_missing,
+                None,
             )
             .map(|spec| {
                 spec.args
@@ -3944,6 +3956,7 @@ mod tests {
                 None,
                 false,
                 ResumeMissing::StartFresh,
+                None,
             )
             .expect("Claude terminal specification should build")
             .args
@@ -4037,6 +4050,7 @@ mod tests {
             None,
             false,
             ResumeMissing::StartFresh,
+            None,
         )
         .expect("Claude terminal specification should build")
         .args

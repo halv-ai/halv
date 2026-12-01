@@ -385,7 +385,12 @@ impl SessionUsageMeter {
     }
 
     /// Reads the usage that came after the previous poll.
-    pub(crate) fn poll(&mut self, cli_session_id: Option<&str>, cwd: &Path) -> PricedUsage {
+    pub(crate) fn poll(
+        &mut self,
+        cli_session_id: Option<&str>,
+        cwd: &Path,
+        codex_launch_home: Option<&Path>,
+    ) -> PricedUsage {
         let Some(session_id) = cli_session_id.filter(|id| is_safe_session_id(id)) else {
             return PricedUsage::default();
         };
@@ -396,7 +401,7 @@ impl SessionUsageMeter {
                     source.poll(&projects, cwd, session_id, self.agent_kind, &mut window)
                 })
             }
-            UsageSource::Codex(source) => codex::sessions_root()
+            UsageSource::Codex(source) => codex::sessions_root_for(codex_launch_home)
                 .is_some_and(|root| source.poll(&root, session_id, self.agent_kind, &mut window)),
             UsageSource::None => false,
         };
@@ -604,10 +609,13 @@ mod tests {
     #[test]
     fn unsafe_session_ids_read_nothing() {
         let mut meter = SessionUsageMeter::new("claude");
-        assert!(meter.poll(Some("../etc"), Path::new("/")).usage.is_empty());
+        assert!(meter
+            .poll(Some("../etc"), Path::new("/"), None)
+            .usage
+            .is_empty());
         assert!(meter.poll(None, Path::new("/")).usage.is_empty());
         assert!(SessionUsageMeter::new("kimi")
-            .poll(Some("abc"), Path::new("/"))
+            .poll(Some("abc"), Path::new("/"), None)
             .usage
             .is_empty());
     }

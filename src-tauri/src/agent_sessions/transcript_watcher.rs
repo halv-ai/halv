@@ -44,6 +44,7 @@ impl TranscriptKind {
 struct GroupKey {
     kind: TranscriptKind,
     cwd: PathBuf,
+    codex_sessions: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -554,6 +555,7 @@ pub(super) fn recent_memory_sources(
             group: GroupKey {
                 kind,
                 cwd: PathBuf::from(row.cwd),
+                codex_sessions: None,
             },
             cli_session_id: Some(row.cli_session_id),
             started_at: started_at.with_timezone(&chrono::Utc).into(),
@@ -579,6 +581,7 @@ pub(super) fn recent_memory_sources(
 }
 
 fn tracked_sessions(manager: &AgentSessionManager) -> Vec<TrackedSession> {
+    let system_root = codex::sessions_root().and_then(|root| root.canonicalize().ok());
     let Ok(sessions) = manager.sessions.lock() else {
         return Vec::new();
     };
@@ -600,6 +603,14 @@ fn tracked_sessions(manager: &AgentSessionManager) -> Vec<TrackedSession> {
                 group: GroupKey {
                     kind,
                     cwd: PathBuf::from(&record.cwd),
+                    codex_sessions: managed
+                        .codex_launch_home
+                        .as_ref()
+                        .map(|home| {
+                            let root = home.join("sessions");
+                            root.canonicalize().unwrap_or(root)
+                        })
+                        .filter(|root| system_root.as_ref() != Some(root)),
                 },
                 cli_session_id: record.cli_session_id.clone(),
                 started_at,
@@ -927,7 +938,10 @@ fn scan_codex<F>(
 where
     F: Fn(&Path) -> Option<TranscriptTimes>,
 {
-    let sessions_directory = roots.codex_sessions.as_deref()?;
+    let sessions_directory = group
+        .codex_sessions
+        .as_deref()
+        .or(roots.codex_sessions.as_deref())?;
     let mut transcripts = Vec::new();
     for date in [Some(today), today.pred_opt()].into_iter().flatten() {
         let directory = sessions_directory.join(date.format("%Y/%m/%d").to_string());
@@ -1059,6 +1073,7 @@ mod tests {
             group: GroupKey {
                 kind: TranscriptKind::Claude,
                 cwd: cwd.to_path_buf(),
+                codex_sessions: None,
             },
             cli_session_id: Some(cli_session_id.to_string()),
             started_at: at(started_at),
@@ -1076,6 +1091,7 @@ mod tests {
             group: GroupKey {
                 kind: TranscriptKind::Codex,
                 cwd: cwd.to_path_buf(),
+                codex_sessions: None,
             },
             cli_session_id: Some(cli_session_id.to_string()),
             started_at: at(started_at),
@@ -1093,6 +1109,7 @@ mod tests {
             group: GroupKey {
                 kind: TranscriptKind::Gemini,
                 cwd: cwd.to_path_buf(),
+                codex_sessions: None,
             },
             cli_session_id: cli_session_id.map(str::to_string),
             started_at: at(started_at),
@@ -1364,6 +1381,7 @@ mod tests {
             group: GroupKey {
                 kind: TranscriptKind::Codex,
                 cwd: cwd.to_path_buf(),
+                codex_sessions: None,
             },
             cli_session_id: Some("old-codex-session".to_string()),
             started_at: at(100),
@@ -1683,6 +1701,7 @@ mod tests {
             group: GroupKey {
                 kind: TranscriptKind::Codex,
                 cwd: PathBuf::from("/work/project"),
+                codex_sessions: None,
             },
             cli_session_id: Some("codex-session-1".to_string()),
             started_at: at(100),
@@ -1739,6 +1758,7 @@ mod tests {
             group: GroupKey {
                 kind: TranscriptKind::Codex,
                 cwd: cwd.to_path_buf(),
+                codex_sessions: None,
             },
             cli_session_id: Some("old-codex-session".to_string()),
             started_at: at(100),
