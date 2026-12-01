@@ -13,6 +13,9 @@ import {
   walletAccountProblem,
   walletSwitchNotice,
   walletSyncedWithOrca,
+  accountsOwnerPreference,
+  accountsOwnerSwitchVisible,
+  halvOwnsAccounts,
   type WalletState,
 } from "../src/accountWallet.ts";
 
@@ -204,4 +207,34 @@ test("the wallet reports when Orca owns the accounts", () => {
     walletSyncedWithOrca({ ...EMPTY_WALLET_STATE, store: "orca" }),
     true,
   );
+});
+
+test("the account owner preference reads null without a saved choice", () => {
+  assert.equal(accountsOwnerPreference(null), null);
+  assert.equal(accountsOwnerPreference(undefined), null);
+  assert.equal(accountsOwnerPreference({}), null);
+  assert.equal(accountsOwnerPreference({ accounts: null }), null);
+  assert.equal(accountsOwnerPreference({ accounts: { owner: null } }), null);
+  assert.equal(accountsOwnerPreference({ accounts: { owner: "HALV" } }), null);
+  assert.equal(accountsOwnerPreference({ accounts: { owner: true } }), null);
+  assert.equal(accountsOwnerPreference({ accounts: { owner: "halv" } }), "halv");
+  assert.equal(accountsOwnerPreference({ accounts: { owner: "orca" } }), "orca");
+});
+
+test("only the halv owner makes Halv the only owner of the accounts", () => {
+  assert.equal(halvOwnsAccounts("halv"), true);
+  assert.equal(halvOwnsAccounts("orca"), false);
+  // The default keeps Orca when it is installed (decision M1).
+  assert.equal(halvOwnsAccounts(null), false);
+});
+
+test("the owner switch shows only where Orca matters", () => {
+  // Default, no Orca: nothing to choose.
+  assert.equal(accountsOwnerSwitchVisible("halv", null), false);
+  // Default, Orca owns the accounts.
+  assert.equal(accountsOwnerSwitchVisible("orca", null), true);
+  // A saved choice always shows, so the user can change it back.
+  assert.equal(accountsOwnerSwitchVisible("halv", "halv"), true);
+  assert.equal(accountsOwnerSwitchVisible("halv", "orca"), true);
+  assert.equal(accountsOwnerSwitchVisible("orca", "orca"), true);
 });

@@ -3,6 +3,7 @@
 // reported. The design adapts Orca's managed accounts (stablyai/orca, MIT).
 import { ipc } from "./ipc.ts";
 import type { Translate } from "./i18n/runtime.tsx";
+import type { AccountsOwner } from "./types.ts";
 
 export type WalletProvider = "claude" | "codex";
 
@@ -318,4 +319,33 @@ export function hasManagedAccounts(state: WalletState, provider: WalletProvider)
 /** True when the accounts come from the shared Orca store. */
 export function walletSyncedWithOrca(state: WalletState) {
   return state.store === "orca";
+}
+
+/**
+ * The saved `accounts.owner`. A missing key, a damaged value, or a failed
+ * load reads `null`: the default, where Orca owns the accounts when it is
+ * installed.
+ */
+export function accountsOwnerPreference(
+  preferences: { accounts?: { owner?: unknown } | null } | null | undefined,
+): AccountsOwner | null {
+  const owner = preferences?.accounts?.owner;
+  return owner === "halv" || owner === "orca" ? owner : null;
+}
+
+/** True when the user made Halv the only owner of the accounts. */
+export function halvOwnsAccounts(owner: AccountsOwner | null) {
+  return owner === "halv";
+}
+
+/**
+ * The owner switch shows only where Orca matters: Orca owns the accounts
+ * now, or the user already chose an owner. Halv does not look for Orca to
+ * decide, so the switch never makes Halv read Orca's files.
+ */
+export function accountsOwnerSwitchVisible(
+  store: WalletStoreKind,
+  owner: AccountsOwner | null,
+) {
+  return store === "orca" || owner !== null;
 }

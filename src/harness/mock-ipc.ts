@@ -639,6 +639,9 @@ export class FixtureTransport implements Transport {
   private credentialProfiles: CredentialProfile[];
   private readonly agentLogins = new Set<AgentKind>();
   private wallet: WalletState = halvWalletState();
+  // The wallet that the other owner shows. `accounts.owner` swaps the two,
+  // as the native command does. Null when the fixture has no Orca.
+  private otherWallet: WalletState | null = null;
   private walletPendingCount = 0;
   // Agent panes that still run an old account (wallet_stale_sessions).
   private walletStale: WalletStaleSession[] = [];
@@ -713,6 +716,7 @@ export class FixtureTransport implements Transport {
     briefSharing: "unset",
     claudeUltracode: false,
     showDotShortcut: false,
+    accounts: { owner: null },
     workerLane: "auto",
     routingTierAgents: {
       cheapest: { lane: "auto", model: null, effort: null },
@@ -776,9 +780,11 @@ export class FixtureTransport implements Transport {
         : new URLSearchParams(window.location.search).get("remote"),
     );
     if (state.fixture.wallet === "orca" || state.fixture.wallet === "orca-limit") {
+      this.otherWallet = this.wallet;
       this.wallet = orcaWalletState();
     }
     if (state.fixture.wallet === "orca-restart") {
+      this.otherWallet = this.wallet;
       this.wallet = orcaRestartWalletState();
       this.walletStale = orcaRestartStaleSessions({
         codex: MARKETING_PRO_SPLIT_SESSION_IDS.codex,
@@ -1547,6 +1553,20 @@ export class FixtureTransport implements Transport {
       case "preferences_set_show_dot_shortcut":
         this.preferences.showDotShortcut = Boolean(args.showDotShortcut);
         return clone(this.preferences);
+      case "preferences_set_accounts_owner": {
+        if (args.owner !== "halv" && args.owner !== "orca") {
+          throw new Error("The account owner must be halv or orca");
+        }
+        this.preferences.accounts = { owner: args.owner };
+        // As in Rust: Halv's own list for `halv`, Orca's list for `orca`
+        // when the fixture has Orca. The change applies without a restart.
+        const wantOrca = args.owner === "orca";
+        if (this.otherWallet && (this.wallet.store === "orca") !== wantOrca) {
+          [this.wallet, this.otherWallet] = [this.otherWallet, this.wallet];
+          void this.emit("wallet-changed", clone(this.wallet));
+        }
+        return clone(this.preferences);
+      }
       case "preferences_set_routing_tier_agents":
         this.preferences.routingTierAgents = clone(
           args.routingTierAgents as AppPreferences["routingTierAgents"],
@@ -4564,6 +4584,7 @@ export const fixtureCommandHandlers: Record<
   preferences_set_brief_sharing: routeFixtureCommand("preferences_set_brief_sharing"),
   preferences_set_claude_ultracode: routeFixtureCommand("preferences_set_claude_ultracode"),
   preferences_set_show_dot_shortcut: routeFixtureCommand("preferences_set_show_dot_shortcut"),
+  preferences_set_accounts_owner: routeFixtureCommand("preferences_set_accounts_owner"),
   preferences_set_routing_tier_agents: routeFixtureCommand("preferences_set_routing_tier_agents"),
   project_add_local: routeFixtureCommand("project_add_local"),
   project_clone_github: routeFixtureCommand("project_clone_github"),

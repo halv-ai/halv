@@ -1,11 +1,11 @@
 import { ipc } from "../ipc";
 import type { KeyboardShortcutOverrides } from "../shortcuts";
-import type { AccountAuthStatus, TerminalEvent } from "../types";
+import type { AccountAuthStatus, AccountsOwner, TerminalEvent } from "../types";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { launchAgentLogin, listAgentSessionLaneOptions, probeAgentSessions, probeForAgent, type AgentSessionProbe, type AgentSessionLaneOptions } from "../agentSessions";
 import { useT } from "../i18n/runtime";
 import { useAgentCliInstall } from "../useAgentCliInstall";
-import { walletProviderName, walletStore, type WalletPendingAdd, type WalletProvider } from "../accountWallet";
+import { accountsOwnerPreference, accountsOwnerSwitchVisible, halvOwnsAccounts, walletProviderName, walletStore, type WalletPendingAdd, type WalletProvider } from "../accountWallet";
 import { ACCOUNT_SWAP_NOTICE_PERCENT, accountSwapSetting } from "../accountSwap";
 import { AUTO_ROTATION_MAX_PERCENT, AUTO_ROTATION_MIN_START_PERCENT, autoRotationSetting, rotationCloudCardVisible, type AutoRotationSettings } from "../accountAutoRotation";
 import { cloudAccess } from "../halvCloud.ts";
@@ -278,6 +278,7 @@ export function SettingsConnections(props: Props) {
         })}
       </div>
       <p className="text-xs leading-5 text-content-muted">{t("Your AI subscriptions are separate from your Halv plan.")}</p>
+      <AccountsOwnerSetting />
       <AccountSwitchSettings account={props.account} onAccountStatusChange={props.onAccountStatusChange} onHalvSignIn={props.onHalvSignIn} />
       {installer.progress ? <p className="text-xs text-content-muted" role="status">{installer.progress.line}</p> : null}
       {error || installer.error ? <p className="text-xs text-danger" role="alert">{error || installer.error?.message}</p> : null}
@@ -299,6 +300,66 @@ export function SettingsConnections(props: Props) {
         </section>
       ) : null}
       {terminal ? <div className="h-[26rem] overflow-hidden rounded-xl border border-surface-border/30"><TerminalPanel open project={null} workspaceId={null} focusSessionId={terminal} shortcutOverrides={shortcutOverrides} onClose={() => { setTerminal(null); void refresh(); props.onConnectionsChanged(); }} /></div> : null}
+    </div>
+  );
+}
+
+/**
+ * The owner of the Claude and Codex accounts (`accounts.owner`). On makes
+ * Halv the only owner: Halv stops all reads, calls, and watches of Orca, so
+ * the two apps stop syncing accounts. The change applies at once; running
+ * panes keep their account until the user restarts them.
+ */
+function AccountsOwnerSetting() {
+  const t = useT();
+  const { state, loaded } = useWalletSnapshot();
+  const [owner, setOwner] = useState<AccountsOwner | null>(null);
+  const [ownerLoaded, setOwnerLoaded] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    ipc.preferences
+      .get()
+      .then((preferences) => {
+        if (!cancelled) setOwner(accountsOwnerPreference(preferences));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setOwnerLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  if (!loaded || !ownerLoaded || !accountsOwnerSwitchVisible(state.store, owner)) return null;
+
+  async function save(halvOnly: boolean) {
+    setPending(true);
+    setError(null);
+    try {
+      const saved = await ipc.preferences.setAccountsOwner({ owner: halvOnly ? "halv" : "orca" });
+      setOwner(accountsOwnerPreference(saved));
+      // Rust also sends the new list in a wallet event. The refresh covers a
+      // missed event.
+      await walletStore.refresh().catch(() => undefined);
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="space-y-1" data-accounts-owner-setting>
+      <label className="flex items-start gap-2 text-xs leading-5 text-content-secondary">
+        <input type="checkbox" className="mt-1 accent-accent" checked={halvOwnsAccounts(owner)} disabled={pending} onChange={(event) => void save(event.target.checked)} />
+        <span>
+          <span className="block text-content-primary">{t("Manage accounts in Halv only")}</span>
+          <span className="block text-content-muted">{t("Halv stops syncing accounts with Orca. Account changes in one app no longer reach the other.")}</span>
+        </span>
+      </label>
+      {error ? <p className="ml-6 text-xs text-danger" role="alert">{error}</p> : null}
     </div>
   );
 }

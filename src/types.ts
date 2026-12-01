@@ -288,7 +288,18 @@ export type AppPreferences = {
   claudeUltracode: boolean;
   /** Shows the Dot pin and the Dot commands. Off by default. */
   showDotShortcut: boolean;
+  /**
+   * The owner of the Claude and Codex account list. `null` keeps the
+   * default: Orca owns the accounts when it is installed.
+   */
+  accounts: { owner: AccountsOwner | null };
 };
+
+/**
+ * `halv` keeps Halv's own account list and never reads, calls, or starts
+ * Orca. `orca` uses Orca's accounts when Orca is installed.
+ */
+export type AccountsOwner = "halv" | "orca";
 
 export type RoutingAgent = AppPreferences["workerLane"];
 export type RoutingTier = "cheapest" | "cheap" | "medium" | "strong";

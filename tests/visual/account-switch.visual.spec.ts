@@ -326,3 +326,37 @@ test("at the latest percent, the rotation does not wait for busy panes", async (
   await page.keyboard.press("Escape");
   await expect(rotationCard(page)).toHaveCount(0);
 });
+
+async function openConnections(page: Page, state: string) {
+  await page.goto(`/ux-audit.html?state=${state}`);
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("button", { name: /^AI connections/ }).click();
+  return dialog;
+}
+
+test("the account owner switch moves the accounts from Orca to Halv and back", async ({ page }) => {
+  const dialog = await openConnections(page, "status-bar-orca");
+  const owner = dialog.locator("[data-accounts-owner-setting]");
+  const toggle = owner.getByRole("checkbox", { name: /^Manage accounts in Halv only/ });
+  // Without a saved choice, Orca owns the accounts, as before.
+  await expect(toggle).not.toBeChecked();
+  await expect(owner).toContainText("Halv stops syncing accounts with Orca.");
+  await expect(dialog.getByText("Synced with Orca").first()).toBeVisible();
+
+  // The change applies at once, without a restart.
+  await toggle.check();
+  await expect(toggle).toBeChecked();
+  await expect(dialog.getByText("Synced with Orca")).toHaveCount(0);
+
+  await toggle.uncheck();
+  await expect(toggle).not.toBeChecked();
+  await expect(dialog.getByText("Synced with Orca").first()).toBeVisible();
+});
+
+test("without Orca and without a choice, the account owner switch stays away", async ({ page }) => {
+  const dialog = await openConnections(page, "marketing-app-dark");
+  await expect(dialog.getByRole("checkbox", { name: /^Rotate Claude accounts automatically/ })).toBeVisible();
+  await expect(dialog.locator("[data-accounts-owner-setting]")).toHaveCount(0);
+});
