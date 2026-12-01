@@ -213,6 +213,13 @@ fn candidate(
         identity.organization_name = identity
             .organization_name
             .or_else(|| account.organization_name.clone());
+        if provider == WalletProvider::Claude
+            && claude::profile_login(&home) == claude::ProfileLogin::Absent
+        {
+            return Some(Candidate::NeedsSignIn(identity));
+        }
+        // External or unreadable storage does not prove that the profile
+        // needs a new login. Keep Orca's folder without copying credentials.
         return Some(Candidate::Linked { home, identity });
     }
     let email = account.email.trim();

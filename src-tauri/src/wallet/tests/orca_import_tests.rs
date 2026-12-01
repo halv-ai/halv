@@ -21,6 +21,7 @@ fn orca_import_fixture(scratch: &Scratch) -> PathBuf {
         fs::create_dir_all(&home).unwrap();
         fs::write(home.parent().unwrap().join("profile.json"), "{}").unwrap();
         sign_in_claude(&home, email, &format!("org-{id}"));
+        write_claude_oauth_fixture(&home);
         if linked {
             #[cfg(unix)]
             std::os::unix::fs::symlink(&system_projects, home.join("projects")).unwrap();
@@ -55,6 +56,14 @@ fn orca_import_fixture(scratch: &Scratch) -> PathBuf {
         }),
     );
     root
+}
+
+fn write_claude_oauth_fixture(home: &Path) {
+    fs::write(
+        home.join(".credentials.json"),
+        json!({ "claudeAiOauth": { "refreshToken": "fixture-only" } }).to_string(),
+    )
+    .unwrap();
 }
 
 /// A wallet with Halv as the owner and the Orca fixture as Orca's data.
@@ -177,6 +186,72 @@ fn an_orca_import_links_folders_and_asks_for_a_sign_in_without_one() {
         wallet.state().claude.active_id.as_deref(),
         Some(one.as_str())
     );
+}
+
+#[test]
+fn profile_login_distinguishes_absent_unavailable_and_external_storage() {
+    use claude::{profile_login_from, ProfileLogin};
+
+    let scratch = Scratch::new("claude-login-probe");
+    let home = &scratch.0;
+    assert_eq!(
+        profile_login_from(home, false, |_| ProfileLogin::Absent),
+        ProfileLogin::Absent
+    );
+    assert_eq!(
+        profile_login_from(home, false, |_| ProfileLogin::Unverified),
+        ProfileLogin::Unverified
+    );
+    assert_eq!(
+        profile_login_from(home, true, |_| panic!("do not query external storage")),
+        ProfileLogin::Unverified
+    );
+
+    let path = home.join(".credentials.json");
+    fs::write(&path, "{").unwrap();
+    assert_eq!(
+        profile_login_from(home, false, |_| ProfileLogin::Absent),
+        ProfileLogin::Unverified
+    );
+    fs::write(&path, r#"{"claudeAiOauth":{"subscriptionType":"max"}}"#).unwrap();
+    assert_eq!(
+        profile_login_from(home, false, |_| ProfileLogin::Absent),
+        ProfileLogin::Absent
+    );
+    for key in ["accessToken", "refreshToken"] {
+        fs::write(
+            &path,
+            format!(r#"{{"claudeAiOauth":{{"{key}":"fixture-only"}}}}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            profile_login_from(home, false, |_| panic!("file already holds a login")),
+            ProfileLogin::Present
+        );
+    }
+}
+
+#[test]
+fn a_claude_profile_with_only_identity_requires_sign_in() {
+    let scratch = Scratch::new("orca-import-identity-only");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    let root = scratch.0.join("orca");
+    let home = root.join("claude-profiles/a3/home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(root.join("claude-profiles/a3/profile.json"), "{}").unwrap();
+    sign_in_claude(&home, "three@example.com", "org-a3");
+    let original = snapshot_tree(&root);
+
+    let counts = wallet.import_from_orca().unwrap();
+    assert_eq!(counts.needs_sign_in, 2);
+    let imported = account(&wallet.state().claude, "three@example.com").clone();
+    assert!(imported.needs_sign_in && !imported.linked && !imported.missing);
+    let error = wallet
+        .select(WalletProvider::Claude, Some(&imported.id))
+        .unwrap_err();
+    assert!(error.contains("Sign in"), "{error}");
+    assert_eq!(wallet.state().claude.active_id, None);
+    assert_eq!(snapshot_tree(&root), original);
 }
 
 #[test]
@@ -330,6 +405,7 @@ fn a_placeholder_becomes_linked_when_orca_sets_up_its_folder() {
     fs::create_dir_all(&home).unwrap();
     fs::write(root.join("claude-profiles/a3/profile.json"), "{}").unwrap();
     sign_in_claude(&home, "three@example.com", "org-a3");
+    write_claude_oauth_fixture(&home);
 
     let counts = wallet.import_from_orca().unwrap();
     assert_eq!(counts.linked, 1);
