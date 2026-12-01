@@ -45,6 +45,9 @@ The API key lanes do not use the wallet, so they do not count.
 A pane is busy while a turn runs, or while an approval or a question waits (`terminalActivityStore.paneIsBusy`).
 A pane without an activity signal rests.
 Halv evaluates the rotation again when the activity of a pane changes. So a waiting switch starts when the turn ends.
+Before a switch, Halv loads the usage of the accounts. A turn can start while the usage loads.
+Thus Halv reads the activity of the panes and the used percent again before it switches.
+Below the latest percent, a busy pane cancels the switch, and the switch starts at the next pause.
 
 ### The target
 

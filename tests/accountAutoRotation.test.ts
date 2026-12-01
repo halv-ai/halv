@@ -20,6 +20,7 @@ import {
   rememberRotatedAway,
   rotatedAwayIds,
   rotatedAwayUntil,
+  runAutoRotation,
   type AutoRotationWatch,
 } from "../src/accountAutoRotation.ts";
 // @ts-expect-error Node's test runner needs the source extension.
@@ -316,6 +317,150 @@ test("one rotation per crossing, and a failure tries again after a minute", () =
   assert.deepEqual(finishAutoRotation(next.watch, "work", "failed", NOW), next.watch);
   ({ watch } = read(INITIAL_AUTO_ROTATION_WATCH, 95));
   assert.equal(finishAutoRotation(watch, "work", "cancelled", NOW).phase, "armed");
+});
+
+// A mock of the hook: one reading of the active account, a busy flag that
+// the test changes, and a usage load that the test holds and releases.
+function rotationHarness(usedPercent: number) {
+  let busy = false;
+  let watch: AutoRotationWatch = INITIAL_AUTO_ROTATION_WATCH;
+  let releaseUsage: (() => void) | null = null;
+  let running: Promise<void> | null = null;
+  const selected: string[] = [];
+  const claude = state(["spare"]);
+  const evaluate = () => {
+    const step = nextAutoRotationStep(watch, {
+      accountKey: "active",
+      usedPercent,
+      busy,
+      nowMs: NOW,
+      settings: SETTINGS,
+    });
+    watch = step.watch;
+    if (!step.rotate) return;
+    running = runAutoRotation(
+      { accountKey: "active", usedPercent, settings: SETTINGS },
+      {
+        claude: () => claude,
+        loadUsage: () =>
+          new Promise<WalletAccountUsage[]>((resolve) => {
+            releaseUsage = () => resolve([usage("spare", 10)]);
+          }),
+        active: () => true,
+        busy: () => busy,
+        usedPercent: () => usedPercent,
+        windows: () => [],
+        rotatedAway: () => new Set(),
+        select: async (accountId) => void selected.push(accountId),
+        now: () => NOW,
+      },
+    ).then((run) => {
+      watch = finishAutoRotation(watch, "active", run.outcome, NOW);
+    });
+  };
+  return {
+    selected,
+    get phase() {
+      return watch.phase;
+    },
+    // A change of activity runs the hook effect again.
+    setBusy(next: boolean) {
+      busy = next;
+      evaluate();
+    },
+    async release() {
+      assert.ok(releaseUsage, "the usage load started");
+      releaseUsage();
+      releaseUsage = null;
+      await running;
+    },
+  };
+}
+
+test("a turn that starts while the usage loads delays the switch to the next pause", async () => {
+  const rotation = rotationHarness(92);
+  // The pane pauses, and the switch starts to load the usage.
+  rotation.setBusy(false);
+  assert.equal(rotation.phase, "rotating");
+  // A new turn starts before the usage arrives.
+  rotation.setBusy(true);
+  await rotation.release();
+  assert.deepEqual(rotation.selected, []);
+  assert.equal(rotation.phase, "armed");
+  // The turn goes on: still no switch.
+  rotation.setBusy(true);
+  assert.equal(rotation.phase, "armed");
+  // The next pause switches once.
+  rotation.setBusy(false);
+  await rotation.release();
+  assert.deepEqual(rotation.selected, ["spare"]);
+  assert.equal(rotation.phase, "done");
+  rotation.setBusy(true);
+  rotation.setBusy(false);
+  assert.deepEqual(rotation.selected, ["spare"]);
+});
+
+test("at the latest percent, the switch goes on during a turn", async () => {
+  const rotation = rotationHarness(99);
+  rotation.setBusy(false);
+  rotation.setBusy(true);
+  await rotation.release();
+  assert.deepEqual(rotation.selected, ["spare"]);
+  assert.equal(rotation.phase, "done");
+
+  // A turn that is already busy does not stop the switch either.
+  const busyAtStart = rotationHarness(99);
+  busyAtStart.setBusy(true);
+  await busyAtStart.release();
+  assert.deepEqual(busyAtStart.selected, ["spare"]);
+});
+
+test("a use that reaches the latest percent while the usage loads switches during the turn", async () => {
+  let used = 92;
+  let release: (() => void) | null = null;
+  const selected: string[] = [];
+  const run = runAutoRotation(
+    { accountKey: "active", usedPercent: 92, settings: SETTINGS },
+    {
+      claude: () => state(["spare"]),
+      loadUsage: () =>
+        new Promise<WalletAccountUsage[]>((resolve) => {
+          release = () => resolve([]);
+        }),
+      active: () => true,
+      busy: () => true,
+      usedPercent: () => used,
+      windows: () => [],
+      rotatedAway: () => new Set(),
+      select: async (accountId) => void selected.push(accountId),
+      now: () => NOW,
+    },
+  );
+  used = 99;
+  assert.ok(release);
+  (release as () => void)();
+  assert.equal((await run).outcome, "switched");
+  assert.deepEqual(selected, ["spare"]);
+});
+
+test("a switch cancels when the account or the access changes while the usage loads", async () => {
+  const deps = (activeId: string, active: boolean) => ({
+    claude: () => state(["spare"], activeId),
+    loadUsage: async () => [],
+    active: () => active,
+    busy: () => false,
+    usedPercent: () => 95,
+    windows: () => [],
+    rotatedAway: () => new Set<string>(),
+    select: async () => assert.fail("no switch"),
+    now: () => NOW,
+  });
+  const request = { accountKey: "active", usedPercent: 95, settings: SETTINGS };
+  assert.equal((await runAutoRotation(request, deps("spare", true))).outcome, "cancelled");
+  assert.equal((await runAutoRotation(request, deps("active", false))).outcome, "cancelled");
+  // Without a target, the run says so and does not switch.
+  const lone = { ...deps("active", true), claude: () => state([]) };
+  assert.equal((await runAutoRotation(request, lone)).outcome, "noTarget");
 });
 
 test("with rotation on, the assisted card shows only as the fallback", () => {

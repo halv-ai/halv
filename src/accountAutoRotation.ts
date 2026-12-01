@@ -347,10 +347,104 @@ export function nextAutoRotationStep(
   if (watch.phase === "retry" && input.nowMs < watch.retryAtMs) {
     return { watch, rotate: false, rearmed };
   }
-  if (input.busy && input.usedPercent < input.settings.latestPercent) {
+  if (
+    autoRotationWaitsForPause({
+      busy: input.busy,
+      usedPercent: input.usedPercent,
+      latestPercent: input.settings.latestPercent,
+    })
+  ) {
     return { watch, rotate: false, rearmed };
   }
   return { watch: { ...watch, phase: "rotating" }, rotate: true, rearmed };
+}
+
+/**
+ * True while a busy Claude pane makes the rotation wait. Below the latest
+ * percent, Halv waits for a pause. At the latest percent, Halv switches at
+ * once, also during a turn.
+ */
+export function autoRotationWaitsForPause(input: {
+  busy: boolean;
+  usedPercent: number;
+  latestPercent: number;
+}): boolean {
+  return input.busy && input.usedPercent < input.latestPercent;
+}
+
+export type AutoRotationRun<Result> =
+  | { outcome: "cancelled" }
+  | { outcome: "noTarget" }
+  | {
+      outcome: "switched";
+      target: AccountSwapTarget;
+      // The time until which the left account is not an automatic target.
+      rotatedAwayUntilMs: number;
+      result: Result;
+    };
+
+/**
+ * Runs one automatic switch away from `accountKey`, after
+ * `nextAutoRotationStep` returned `rotate`. A failure throws.
+ *
+ * The usage of the accounts loads before the switch. A turn can start, or
+ * the active account can change, while it loads. Thus Halv reads the state
+ * again before it switches. Below the latest percent, a busy Claude pane
+ * cancels the switch. "cancelled" arms the watch again, and the switch
+ * starts at the next pause.
+ */
+export async function runAutoRotation<Result>(
+  request: {
+    accountKey: string;
+    usedPercent: number;
+    settings: Pick<AutoRotationSettings, "startPercent" | "latestPercent">;
+  },
+  deps: {
+    // The Claude wallet state now.
+    claude: () => WalletProviderState;
+    // The usage of all accounts. Only Orca knows the usage of the accounts
+    // that are not active.
+    loadUsage: () => Promise<readonly WalletAccountUsage[]>;
+    // False when the setting or the access ended.
+    active: () => boolean;
+    // True while a Claude pane is busy now.
+    busy: () => boolean;
+    // The used percent of the active account now, or null without a reading.
+    usedPercent: () => number | null;
+    // The plan windows of the active account now.
+    windows: () => readonly ProviderPlanWindow[];
+    rotatedAway: (nowMs: number) => ReadonlySet<string>;
+    select: (accountId: string) => Promise<Result>;
+    now: () => number;
+  },
+): Promise<AutoRotationRun<Result>> {
+  const { accountKey, settings } = request;
+  const usage = await deps.loadUsage();
+  const state = deps.claude();
+  if (state.activeId !== accountKey || !deps.active()) return { outcome: "cancelled" };
+  const usedPercent = deps.usedPercent() ?? request.usedPercent;
+  if (
+    autoRotationWaitsForPause({
+      busy: deps.busy(),
+      usedPercent,
+      latestPercent: settings.latestPercent,
+    })
+  ) {
+    return { outcome: "cancelled" };
+  }
+  const nowMs = deps.now();
+  const target = autoRotationTarget({
+    state,
+    usage,
+    activeUsedPercent: request.usedPercent,
+    startPercent: settings.startPercent,
+    rotatedAway: deps.rotatedAway(nowMs),
+    nowMs,
+  });
+  if (!target) return { outcome: "noTarget" };
+  const rotatedAwayUntilMs = rotatedAwayUntil(deps.windows(), settings.startPercent, nowMs);
+  const result = await deps.select(target.account.id);
+  return { outcome: "switched", target, rotatedAwayUntilMs, result };
 }
 
 /**
