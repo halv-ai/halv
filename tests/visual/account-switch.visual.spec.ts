@@ -171,6 +171,56 @@ for (const blocked of [true, false]) {
   });
 }
 
+for (const supervised of [true, false]) {
+  test(`a failed resume after a restart offers Resume and Start fresh${supervised ? " (supervised close)" : ""}`, async ({
+    page,
+  }) => {
+    await page.addInitScript((supervisedClose) => {
+      // A supervised close drops the PTY, and no exit event follows.
+      (window as HarnessWindow).__harnessSupervisedClose = supervisedClose;
+    }, supervised);
+    // Every agent launch fails, so the resume after the stop fails.
+    await openVisualState(page, "account-restart-dark", "failAgentLaunch=1");
+    const codex = chip(page, IDS.done);
+    await codex.getByRole("button", { name: "Restart", exact: true }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as HarnessWindow).__harnessTerminalCreateRequests ?? []),
+      )
+      .toContain("codex-refresh-api-service");
+
+    // The pane keeps the saved state, and shows its actions at once.
+    const card = pane(page, IDS.done).locator(".terminal-exit-card");
+    await expect(card).toContainText("Saved terminal");
+    await expect(card.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Start fresh", exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Close pane", exact: true })).toBeVisible();
+    // The retry is manual: no automatic resume launches the agent again.
+    await page.waitForTimeout(1500);
+    expect(
+      await page.evaluate(() => (window as HarnessWindow).__harnessTerminalCreateRequests ?? []),
+    ).toEqual(["codex-refresh-api-service"]);
+
+    // Start fresh launches the agent again in the same pane, without the
+    // old CLI session.
+    await page.evaluate(() => {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("failAgentLaunch");
+      window.history.replaceState(null, "", url);
+    });
+    const launchesBefore = await page.evaluate(
+      () => (window as HarnessWindow).__harnessTerminalCreateRequests?.length ?? 0,
+    );
+    await card.getByRole("button", { name: "Start fresh", exact: true }).click();
+    await expect(pane(page, IDS.done)).toHaveCount(0);
+    await expect(page.locator(".terminal-pane")).toHaveCount(3);
+    const launches = await page.evaluate(
+      () => (window as HarnessWindow).__harnessTerminalCreateRequests ?? [],
+    );
+    expect(launches.slice(launchesBefore)).toEqual([null]);
+  });
+}
+
 test("Keep old account leaves the pane alone until the next switch", async ({ page }) => {
   await openVisualState(page, "account-restart-dark");
   const codex = chip(page, IDS.done);

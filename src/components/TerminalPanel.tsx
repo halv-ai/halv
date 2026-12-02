@@ -2247,7 +2247,23 @@ export function TerminalPanel({
       boundSessionId: (paneId) => paneSessionIdsRef.current[paneId] ?? null,
       keepForRetry: (paneId, saved) => {
         if (storageKeyRef.current !== scopeKey) return;
+        // The user retries by hand. The automatic resume of saved panes
+        // would launch again with "startFresh" instead of "fail".
+        autoResumeClaimedPaneIds.add(paneId);
         setRestoredPanes((current) => ({ ...current, [paneId]: saved }));
+        // A supervised close sends no exit event, so the row of the stopped
+        // session still says "running". Mark it as ended: the pane then
+        // shows the saved terminal card with Resume and Start fresh.
+        const stopped = sessionsRef.current.find((row) => row.id === sessionId);
+        if (stopped?.status !== "running") return;
+        setSessions((current) =>
+          current.map((row) =>
+            row.id === sessionId && row.status === "running"
+              ? { ...row, status: "exited", exitedAt: new Date().toISOString() }
+              : row,
+          ),
+        );
+        setAllRunningCount((count) => Math.max(0, count - 1));
       },
       forgetOld: async () => {
         dismissedSessionIdsRef.current.add(sessionId);
