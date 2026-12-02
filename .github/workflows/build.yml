@@ -21,6 +21,17 @@ env:
   LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
+    - Settings > AI connections has a new switch, "Manage accounts in Halv only". With it on, Halv keeps its own list of Claude and Codex accounts and stops syncing them with Orca. The switch shows when Orca manages your accounts.
+    - Before Halv restarts a pane on another account, it checks that the account is signed in and can open the conversation. If it cannot, the pane keeps running on the old account and Halv shows the reason.
+    - Automatic account rotation checks the Claude panes again right before it switches, so it no longer switches during a turn that just started. At the "Switch by" percent, it still switches at once.
+    - Chat keeps the text that arrived before a malformed stream frame. Before, part of the answer could be lost.
+    - Linux: the memory chip no longer counts the app once for each thread.
+    - Halv now records which account each agent session uses. This prepares account selection per pane, which has no screen yet.
+    - The remote protocol library (halv-remote) now treats a relay 503 with a cut body as "host offline", not as a connection error.
+    - Dependency updates: rusqlite 0.41, sysinfo 0.40, tokio-tungstenite 0.30, ed25519-dalek 3.0, hkdf 0.13, sha2 0.11, and newer dialog and single-instance plugins.
+    - Security update for the cookie library (private cookie nonces). Halv builds do not include the affected code.
+
+    ## 1.0.3
     - The consent screens now call usage events pseudonymous instead of anonymous, because each event carries a random install ID. Your saved answer stays the same.
     - Halv now runs on Tauri 2.12, with newer updater, notification, dialog, deep-link and opener plugins.
     - Security updates for tokio, webpki-roots and webpki-root-certs, in the app and in its remote protocol library (halv-remote).
