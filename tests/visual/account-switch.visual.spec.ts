@@ -23,6 +23,18 @@ function swapNotice(page: Page) {
   return page.getByRole("region", { name: "Claude usage limit", exact: true });
 }
 
+function invoke<T>(page: Page, command: string, args: Record<string, unknown> = {}) {
+  return page.evaluate(
+    ([name, payload]) =>
+      (
+        window as unknown as {
+          __TAURI_INTERNALS__: { invoke: (name: string, args: unknown) => Promise<unknown> };
+        }
+      ).__TAURI_INTERNALS__.invoke(name, payload),
+    [command, args] as const,
+  ) as Promise<T>;
+}
+
 async function waitForClaudeUsage(page: Page) {
   await expect(page.locator('[data-status-provider="claude"]')).toContainText("% used");
 }
@@ -168,6 +180,112 @@ for (const blocked of [true, false]) {
     );
     expect(resizesAfter.length).toBeGreaterThan(resizesBefore);
     expect(resizesAfter.slice(resizesBefore)).not.toContain(IDS.done);
+  });
+}
+
+for (const supervised of [true, false]) {
+  test(`a failed resume after a restart offers Resume and Start fresh${supervised ? " (supervised close)" : ""}`, async ({
+    page,
+  }) => {
+    await page.addInitScript((supervisedClose) => {
+      // A supervised close drops the PTY, and no exit event follows.
+      (window as HarnessWindow).__harnessSupervisedClose = supervisedClose;
+    }, supervised);
+    // Every agent launch fails, so the resume after the stop fails.
+    await openVisualState(page, "account-restart-dark", "failAgentLaunch=1");
+    const codex = chip(page, IDS.done);
+    await codex.getByRole("button", { name: "Restart", exact: true }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as HarnessWindow).__harnessTerminalCreateRequests ?? []),
+      )
+      .toContain("codex-refresh-api-service");
+
+    // The pane keeps the saved state, and shows its actions at once.
+    const card = pane(page, IDS.done).locator(".terminal-exit-card");
+    await expect(card).toContainText("Saved terminal");
+    await expect(card.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Start fresh", exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Close pane", exact: true })).toBeVisible();
+    // The retry is manual: no automatic resume launches the agent again.
+    await page.waitForTimeout(1500);
+    expect(
+      await page.evaluate(() => (window as HarnessWindow).__harnessTerminalCreateRequests ?? []),
+    ).toEqual(["codex-refresh-api-service"]);
+
+    // Start fresh launches the agent again in the same pane, without the
+    // old CLI session.
+    await page.evaluate(() => {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("failAgentLaunch");
+      window.history.replaceState(null, "", url);
+    });
+    const launchesBefore = await page.evaluate(
+      () => (window as HarnessWindow).__harnessTerminalCreateRequests?.length ?? 0,
+    );
+    await card.getByRole("button", { name: "Start fresh", exact: true }).click();
+    await expect(pane(page, IDS.done)).toHaveCount(0);
+    await expect(page.locator(".terminal-pane")).toHaveCount(3);
+    const launches = await page.evaluate(
+      () => (window as HarnessWindow).__harnessTerminalCreateRequests ?? [],
+    );
+    expect(launches.slice(launchesBefore)).toEqual([null]);
+  });
+}
+
+for (const recovery of ["Resume", "Start fresh"] as const) {
+  test(`${recovery} after a failed restart forgets the stopped session`, async ({ page }) => {
+    await page.addInitScript(() => {
+      (window as HarnessWindow).__harnessSupervisedClose = true;
+    });
+    await openVisualState(page, "account-restart-dark", "failAgentLaunch=1");
+    await chip(page, IDS.done).getByRole("button", { name: "Restart", exact: true }).click();
+    const card = pane(page, IDS.done).locator(".terminal-exit-card");
+    await expect(card).toContainText("Saved terminal");
+
+    // The user fixes the cause and recovers the pane from the card.
+    await page.evaluate(() => {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("failAgentLaunch");
+      window.history.replaceState(null, "", url);
+    });
+    await card.getByRole("button", { name: recovery, exact: true }).click();
+    await expect(pane(page, IDS.done)).toHaveCount(0);
+    await expect(page.locator(".terminal-pane")).toHaveCount(3);
+    // Resume keeps the CLI session. Start fresh starts a new one.
+    expect(
+      (await page.evaluate(() => (window as HarnessWindow).__harnessTerminalCreateRequests ?? [])).slice(1),
+    ).toEqual([recovery === "Resume" ? "codex-refresh-api-service" : null]);
+
+    // The stopped session goes, as after a restart that worked.
+    await expect
+      .poll(async () => (await invoke<{ id: string }[]>(page, "terminal_list")).map((row) => row.id))
+      .not.toContain(IDS.done);
+    await expect
+      .poll(async () =>
+        (await invoke<{ id: string }[]>(page, "agent_session_list")).map((entry) => entry.id),
+      )
+      .not.toContain(IDS.done);
+    // The status bar no longer asks to restart the stopped session.
+    await page.locator('[data-status-provider="codex"]').click();
+    const popover = page.getByRole("dialog", { name: "Codex usage and accounts" });
+    await expect(popover).toBeVisible();
+    await expect(popover.locator('[data-account-restart-prompt="codex"]')).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(popover).toHaveCount(0);
+
+    // Each close removes one pane. The stopped session never comes back,
+    // also after the last pane of the conversation closes.
+    for (let open = 3; open > 0; open -= 1) {
+      const panes = page.locator(".terminal-pane");
+      await expect(panes).toHaveCount(open);
+      await panes.last().getByRole("button", { name: /^Close / }).first().click();
+      await page.getByRole("dialog").getByRole("button", { name: "Confirm", exact: true }).click();
+      await expect(panes).toHaveCount(open - 1);
+    }
+    await page.waitForTimeout(1000);
+    await expect(page.locator(".terminal-pane")).toHaveCount(0);
+    await expect(page.getByText("was not found")).toHaveCount(0);
   });
 }
 
