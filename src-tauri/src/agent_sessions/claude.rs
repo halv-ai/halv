@@ -2029,6 +2029,53 @@ fn adopt_orphaned_transcript(
         })
 }
 
+/// The largest transcript that a resume copies from the folder of a removed
+/// account.
+///
+/// Long Claude Code sessions with images reach 100 to 400 MB on disk
+/// (anthropics/claude-code#22149 and #79196 report 102, 193, 223, and
+/// 265 MB). 1 GiB keeps these sessions, and it bounds the copy, which runs
+/// synchronously in the launch path. Halv does not copy a larger transcript.
+/// Then the resume stops with `RESUME_TRANSCRIPT_ORPHANED_ERROR`.
+pub(super) const ADOPTED_TRANSCRIPT_LIMIT: u64 = 1 << 30;
+
+/// The transcript of the CLI session with the newest copy in the folders of
+/// `sources`, with its size. A link is never a transcript, because it can
+/// point to a file that is not a transcript.
+fn newest_transcript(
+    sources: &[PathBuf],
+    cwd: &Path,
+    cli_session_id: &str,
+) -> Option<(PathBuf, u64)> {
+    // The id becomes a file name in the launch folder.
+    if cli_session_id.is_empty()
+        || !cli_session_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
+        return None;
+    }
+    let name = format!("{cli_session_id}.jsonl");
+    sources
+        .iter()
+        .filter_map(|folder| {
+            let file = transcript_project_directory_in(&folder.join("projects"), cwd).join(&name);
+            let metadata = fs::symlink_metadata(&file).ok()?;
+            metadata
+                .is_file()
+                .then(|| (metadata.modified().ok(), file, metadata.len()))
+        })
+        .max_by(|left, right| left.0.cmp(&right.0))
+        .map(|(_, file, size)| (file, size))
+}
+
+/// True when `adopt_transcript` can copy the transcript of the CLI session
+/// from one of the Claude config folders in `sources`.
+pub(super) fn transcript_adoptable(sources: &[PathBuf], cwd: &Path, cli_session_id: &str) -> bool {
+    newest_transcript(sources, cwd, cli_session_id)
+        .is_some_and(|(_, size)| size <= ADOPTED_TRANSCRIPT_LIMIT)
+}
+
 /// Copies the transcript of the CLI session into `launch_projects` from the
 /// folder in `sources` with the newest copy. Returns `Ok(false)` when no
 /// folder has the transcript.
@@ -2042,31 +2089,68 @@ pub(super) fn adopt_transcript(
     cwd: &Path,
     cli_session_id: &str,
 ) -> io::Result<bool> {
-    // The id becomes a file name in the launch folder.
-    if cli_session_id.is_empty()
-        || !cli_session_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    adopt_transcript_within(
+        launch_projects,
+        sources,
+        cwd,
+        cli_session_id,
+        ADOPTED_TRANSCRIPT_LIMIT,
+    )
+}
+
+fn transcript_too_large(size: u64, limit: u64) -> io::Error {
+    io::Error::other(format!(
+        "the transcript has more than {limit} bytes ({size} bytes)"
+    ))
+}
+
+/// Opens the regular file `path` for reading, and returns its size.
+///
+/// Why: a caller checks the file first, and opens it later. The open does
+/// not follow a link, so a link that replaced the file in between fails.
+fn open_transcript(path: &Path) -> io::Result<(File, u64)> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
     {
-        return Ok(false);
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NONBLOCK: a FIFO in the place of the file does not block the open.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let name = format!("{cli_session_id}.jsonl");
-    let source = sources
-        .iter()
-        .filter_map(|folder| {
-            let file = transcript_project_directory_in(&folder.join("projects"), cwd).join(&name);
-            // A link can point to a file that is not a transcript.
-            let metadata = fs::symlink_metadata(&file).ok()?;
-            metadata.is_file().then(|| (metadata.modified().ok(), file))
-        })
-        .max_by(|left, right| left.0.cmp(&right.0))
-        .map(|(_, file)| file);
-    let Some(source) = source else {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::other("the transcript is not a regular file"));
+    }
+    Ok((file, metadata.len()))
+}
+
+/// `adopt_transcript` with the size limit `limit` in bytes.
+fn adopt_transcript_within(
+    launch_projects: &Path,
+    sources: &[PathBuf],
+    cwd: &Path,
+    cli_session_id: &str,
+    limit: u64,
+) -> io::Result<bool> {
+    let Some((source, size)) = newest_transcript(sources, cwd, cli_session_id) else {
         return Ok(false);
     };
+    if size > limit {
+        return Err(transcript_too_large(size, limit));
+    }
+    let (reader, size) = open_transcript(&source)?;
+    if size > limit {
+        return Err(transcript_too_large(size, limit));
+    }
     let directory = transcript_project_directory_in(launch_projects, cwd);
     fs::create_dir_all(&directory)?;
-    let target = directory.join(&name);
+    let target = directory.join(format!("{cli_session_id}.jsonl"));
     // Claude Code reads only `.jsonl` files, so it ignores a partial copy.
     let temporary = directory.join(format!(
         ".{cli_session_id}.halv-{:016x}.tmp",
@@ -2080,20 +2164,28 @@ pub(super) fn adopt_transcript(
         options.mode(0o600);
     }
     let result = (|| {
-        let mut reader = File::open(&source)?;
         let mut writer = options.open(&temporary)?;
-        io::copy(&mut reader, &mut writer)?;
+        // Why: the CLI of another pane can still write to the source.
+        let copied = io::copy(
+            &mut io::Read::take(reader, limit.saturating_add(1)),
+            &mut writer,
+        )?;
+        if copied > limit {
+            return Err(transcript_too_large(copied, limit));
+        }
         writer.sync_all()?;
         drop(writer);
-        if fs::symlink_metadata(&target).is_ok() {
+        // Why: a hard link fails when the target exists, and a rename
+        // replaces it. So a transcript that another launch wrote after the
+        // check above stays as it is.
+        match fs::hard_link(&temporary, &target) {
             // Another launch copied the transcript first.
-            return fs::remove_file(&temporary);
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            other => other,
         }
-        fs::rename(&temporary, &target)
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
+    // The target, if any, is a second name of the temporary file now.
+    let _ = fs::remove_file(&temporary);
     result.map(|()| true)
 }
 
@@ -3493,6 +3585,127 @@ mod tests {
         assert!(matches!(unsafe_id, Ok(false)), "{unsafe_id:?}");
         assert_eq!(empty, Ok(()));
         assert!(!created, "no copy creates no folder");
+    }
+
+    /// A removed account with the transcript `text` of the CLI session
+    /// `id`. Returns the root, the cwd, the folder of the removed account,
+    /// the launch `projects` folder, and the source file.
+    fn removed_account_with(
+        name: &str,
+        id: &str,
+        text: &str,
+    ) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "halv-claude-adopt-{name}-{:016x}",
+            rand::random::<u64>()
+        ));
+        let cwd = root.join("project");
+        let removed = root.join("orca/claude-profiles/a1/home");
+        let launch = root.join("halv/home/projects");
+        let project = transcript_project_directory_in(&removed.join("projects"), &cwd);
+        fs::create_dir_all(&project).unwrap();
+        let source = project.join(format!("{id}.jsonl"));
+        fs::write(&source, text).unwrap();
+        (root, cwd, removed, launch, source)
+    }
+
+    /// Criterion 1 of the hardening: a transcript above the limit is not
+    /// copied, and the resume stops with the error that offers Start fresh.
+    #[test]
+    fn a_transcript_above_the_size_limit_is_not_copied() {
+        let id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+        let text = "{\"type\":\"user\"}\n";
+        let size = text.len() as u64;
+        let (root, cwd, removed, launch, source) = removed_account_with("limit", id, text);
+        let sources = vec![removed.clone()];
+        let target = transcript_project_directory_in(&launch, &cwd).join(format!("{id}.jsonl"));
+
+        let above = adopt_transcript_within(&launch, &sources, &cwd, id, size - 1);
+        let created_above = launch.exists();
+        let at = adopt_transcript_within(&launch, &sources, &cwd, id, size);
+        let copied = fs::read_to_string(&target);
+
+        // The real limit. A sparse file does not use the space on disk.
+        #[cfg(unix)]
+        let real_limit = {
+            fs::remove_dir_all(&launch).unwrap();
+            let file = File::options().write(true).open(&source).unwrap();
+            file.set_len(ADOPTED_TRANSCRIPT_LIMIT + 1).unwrap();
+            let large = (
+                transcript_adoptable(&sources, &cwd, id),
+                adopt_orphaned_transcript(&launch, || sources.clone(), &cwd, id),
+                launch.exists(),
+            );
+            file.set_len(ADOPTED_TRANSCRIPT_LIMIT).unwrap();
+            (large, transcript_adoptable(&sources, &cwd, id))
+        };
+        fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(ADOPTED_TRANSCRIPT_LIMIT, 1024 * 1024 * 1024);
+        let error = above.unwrap_err().to_string();
+        assert!(error.contains("more than"), "{error}");
+        assert!(
+            !created_above,
+            "a transcript above the limit creates no folder"
+        );
+        assert!(matches!(at, Ok(true)), "{at:?}");
+        assert_eq!(copied.unwrap(), text);
+        #[cfg(unix)]
+        {
+            let ((adoptable, resume, created), adoptable_at_limit) = real_limit;
+            assert!(!adoptable, "the restart check does not offer the copy");
+            assert_eq!(resume, Err(RESUME_TRANSCRIPT_ORPHANED_ERROR.to_string()));
+            assert!(!created);
+            assert!(adoptable_at_limit);
+        }
+    }
+
+    /// Criterion 2 of the hardening: the open of the source does not follow
+    /// a link, and a FIFO does not block it.
+    #[cfg(unix)]
+    #[test]
+    fn the_source_of_a_copy_is_opened_without_following_a_link() {
+        let id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+        let (root, _cwd, _removed, _launch, source) = removed_account_with("open", id, "{}\n");
+        let secret = root.join("secret");
+        fs::write(&secret, "not a transcript").unwrap();
+        let link = source.with_file_name("link.jsonl");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        let fifo = source.with_file_name("fifo.jsonl");
+        let path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+
+        let file = open_transcript(&source).map(|(_, size)| size);
+        let linked = open_transcript(&link).map(|(_, size)| size);
+        let piped = open_transcript(&fifo).map(|(_, size)| size);
+        fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(file.unwrap(), 3);
+        assert!(linked.is_err(), "{linked:?}");
+        assert!(piped.is_err(), "{piped:?}");
+    }
+
+    /// Criterion 3 of the hardening: the copy never replaces a transcript
+    /// that the launch folder got after the first check.
+    #[test]
+    fn a_copy_does_not_replace_a_transcript_in_the_launch_folder() {
+        let id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+        let (root, cwd, removed, launch, _source) = removed_account_with("no-replace", id, "{}\n");
+        let directory = transcript_project_directory_in(&launch, &cwd);
+        fs::create_dir_all(&directory).unwrap();
+        let target = directory.join(format!("{id}.jsonl"));
+        fs::write(&target, "newer\n").unwrap();
+
+        // Without the check of `adopt_orphaned_transcript`, as when another
+        // launch writes the target during the copy.
+        let copied = adopt_transcript(&launch, &[removed], &cwd, id);
+        let text = fs::read_to_string(&target);
+        let files = fs::read_dir(&directory).unwrap().flatten().count();
+        fs::remove_dir_all(&root).unwrap();
+
+        assert!(matches!(copied, Ok(true)), "{copied:?}");
+        assert_eq!(text.unwrap(), "newer\n");
+        assert_eq!(files, 1, "the copy leaves no temporary file");
     }
 
     #[test]

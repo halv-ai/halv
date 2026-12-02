@@ -267,7 +267,18 @@ impl AccountRecord {
 struct AccountMarker {
     version: u32,
     provider: WalletProvider,
+    /// The id of the account that uses the folder.
     id: String,
+    /// The name of the folder, when it is not `id`. This is the folder of a
+    /// sign-in that kept the id of an imported account.
+    ///
+    /// Why the marker names the account: Halv 1.0.4 owns a folder only when
+    /// the marker id is the folder name, and it ignores the `folder` field of
+    /// the registry. Its startup sweep would delete such a folder as a second
+    /// copy of the account. With the account id here, 1.0.4 leaves the
+    /// folder alone, and a later version can link it to the account again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -911,16 +922,10 @@ impl Wallet {
             .and_then(|()| files::create_private_dir(&self.provider_dir(provider)))
             .and_then(|()| files::create_private_dir(&account_dir))
             .map_err(|error| format!("Halv could not create the account folder: {error}"))?;
-        let marker = AccountMarker {
-            version: REGISTRY_VERSION,
-            provider,
-            id: id.clone(),
-        };
-        let marker_text = serde_json::to_string(&marker).map_err(|error| error.to_string())?;
-        let result =
-            files::write_private_file(&account_dir.join(MARKER_FILE), marker_text.as_bytes())
-                .map_err(|error| format!("Halv could not mark the account folder: {error}"))
-                .and_then(|()| provision(provider, &account_dir, &self.system_folders()));
+        let result = self
+            .write_marker(provider, &id, &id)
+            .map_err(|error| format!("Halv could not mark the account folder: {error}"))
+            .and_then(|()| provision(provider, &account_dir, &self.system_folders()));
         if let Err(error) = result {
             let _ = files::remove_tree(&account_dir);
             return Err(error);
@@ -979,11 +984,12 @@ impl Wallet {
         let previous = self.provider(provider).clone();
         let registry = self.provider_mut(provider);
         let account_id = registry.finish_sign_in(id.to_string(), identity, now, target_account_id);
-        registry.active_id = Some(account_id);
+        registry.active_id = Some(account_id.clone());
         if let Err(error) = self.save() {
             *self.provider_mut(provider) = previous;
             return Err(error);
         }
+        self.mark_kept_folder(provider, id, &account_id);
         Ok(true)
     }
 
@@ -1060,13 +1066,98 @@ impl Wallet {
         Ok(())
     }
 
-    /// True when `<root>/<provider>/<id>` carries Halv's marker for that id.
-    fn owns_folder(&self, provider: WalletProvider, id: &str) -> bool {
-        let marker = self.account_dir(provider, id).join(MARKER_FILE);
+    /// True when `<root>/<provider>/<name>` carries Halv's marker for that
+    /// folder.
+    fn owns_folder(&self, provider: WalletProvider, name: &str) -> bool {
+        self.folder_marker(provider, name).is_some()
+    }
+
+    /// Halv's marker of the folder `<root>/<provider>/<name>`.
+    fn folder_marker(&self, provider: WalletProvider, name: &str) -> Option<AccountMarker> {
+        let marker = self.account_dir(provider, name).join(MARKER_FILE);
         fs::read(marker)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<AccountMarker>(&bytes).ok())
-            .is_some_and(|marker| marker.provider == provider && marker.id == id)
+            .filter(|marker| {
+                marker.provider == provider
+                    && marker.folder.as_deref().unwrap_or(&marker.id) == name
+            })
+    }
+
+    /// Marks the folder `folder` as the folder of the account `account_id`.
+    /// When the two are equal, the marker is the one of Halv 1.0.4.
+    fn write_marker(
+        &self,
+        provider: WalletProvider,
+        folder: &str,
+        account_id: &str,
+    ) -> io::Result<()> {
+        let marker = AccountMarker {
+            version: REGISTRY_VERSION,
+            provider,
+            id: account_id.to_string(),
+            folder: (folder != account_id).then(|| folder.to_string()),
+        };
+        let text = serde_json::to_string(&marker).map_err(io::Error::other)?;
+        files::write_private_file(
+            &self.account_dir(provider, folder).join(MARKER_FILE),
+            text.as_bytes(),
+        )
+    }
+
+    /// Writes the account id into the marker of a sign-in folder that kept
+    /// the id of another account. See `AccountMarker::folder`.
+    fn mark_kept_folder(&self, provider: WalletProvider, folder: &str, account_id: &str) {
+        if folder == account_id
+            || self
+                .folder_marker(provider, folder)
+                .is_none_or(|marker| marker.id == account_id)
+        {
+            return;
+        }
+        if let Err(error) = self.write_marker(provider, folder, account_id) {
+            eprintln!("wallet: could not mark the folder of an account: {error}");
+        }
+    }
+
+    /// `mark_kept_folder` for every account of `provider`. A failed write at
+    /// the sign-in gets one more try at each start.
+    fn mark_kept_folders(&self, provider: WalletProvider) {
+        let kept = self
+            .provider(provider)
+            .accounts
+            .iter()
+            .filter(|account| account.managed())
+            .filter_map(|account| Some((account.folder.clone()?, account.id.clone())))
+            .collect::<Vec<_>>();
+        for (folder, id) in kept {
+            self.mark_kept_folder(provider, &folder, &id);
+        }
+    }
+
+    /// Links the folder `name` again to the account that its marker names.
+    ///
+    /// Halv 1.0.4 drops the `folder` field when it saves the registry. Then
+    /// the account names a folder with its id, which does not exist, and its
+    /// login stays in the folder of the sign-in. Returns false when the
+    /// folder is not that case.
+    fn relink_kept_folder(&mut self, provider: WalletProvider, name: &str, owner: &str) -> bool {
+        let marked = self
+            .folder_marker(provider, name)
+            .is_some_and(|marker| marker.id == owner && marker.folder.as_deref() == Some(name));
+        if !marked || self.account_dir(provider, owner).exists() {
+            return false;
+        }
+        let Some(account) = self
+            .provider_mut(provider)
+            .accounts
+            .iter_mut()
+            .find(|account| account.id == owner && account.managed() && account.folder.is_none())
+        else {
+            return false;
+        };
+        account.folder = Some(name.to_string());
+        true
     }
 
     /// Adopts finished sign-in folders that are not in the registry, and
@@ -1074,6 +1165,7 @@ impl Wallet {
     fn sweep_orphans(&mut self) -> bool {
         let mut changed = false;
         for provider in WalletProvider::ALL {
+            self.mark_kept_folders(provider);
             let Ok(entries) = fs::read_dir(self.provider_dir(provider)) else {
                 continue;
             };
@@ -1093,15 +1185,32 @@ impl Wallet {
                 }
                 let home = self.home(provider, &id);
                 match read_identity(provider, &home) {
-                    Some(identity) if self.duplicate_of(provider, &identity).is_none() => {
-                        let created = folder_time(&self.account_dir(provider, &id))
-                            .map(|time| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339())
-                            .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
-                        self.provider_mut(provider)
-                            .finish_sign_in(id, identity, created, None);
-                        changed = true;
+                    Some(identity) => {
+                        let owner = self
+                            .duplicate_of(provider, &identity)
+                            .map(|account| account.id.clone());
+                        match owner {
+                            None => {
+                                let created = folder_time(&self.account_dir(provider, &id))
+                                    .map(|time| {
+                                        chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339()
+                                    })
+                                    .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+                                let account_id = self.provider_mut(provider).finish_sign_in(
+                                    id.clone(),
+                                    identity,
+                                    created,
+                                    None,
+                                );
+                                self.mark_kept_folder(provider, &id, &account_id);
+                                changed = true;
+                            }
+                            Some(owner) if self.relink_kept_folder(provider, &id, &owner) => {
+                                changed = true;
+                            }
+                            Some(_) => self.discard_folder(provider, &id),
+                        }
                     }
-                    Some(_) => self.discard_folder(provider, &id),
                     None => {
                         let old = folder_time(&self.account_dir(provider, &id))
                             .and_then(|time| time.elapsed().ok())
@@ -1903,9 +2012,11 @@ pub fn wallet_restart_check(
     // The launch copies the transcript of a removed account into the folder
     // of the active account. Only Claude panes have this copy.
     let adoptable = provider == WalletProvider::Claude
-        && orphaned_claude_folders()
-            .iter()
-            .any(|home| restart_check::transcript_exists(provider, home, &cwd, cli_session_id));
+        && crate::agent_sessions::claude_transcript_adoptable(
+            &orphaned_claude_folders(),
+            &cwd,
+            cli_session_id,
+        );
     Ok(restart_check::check(
         &active,
         &system,
@@ -2356,6 +2467,7 @@ pub(crate) fn spawn_orca_watcher(app: AppHandle) {
 mod tests {
     use super::*;
     use serde_json::json;
+    mod legacy_wallet_tests;
     mod orca_import_tests;
 
     struct Scratch(PathBuf);

@@ -110,6 +110,17 @@ pub(crate) fn claude_transcript_exists(
         .is_file()
 }
 
+/// True when the resume can copy the transcript of the CLI session from one
+/// of the Claude config folders in `sources`. A transcript above the size
+/// limit of the copy is not adoptable. See `claude::adopt_transcript`.
+pub(crate) fn claude_transcript_adoptable(
+    sources: &[PathBuf],
+    cwd: &Path,
+    cli_session_id: &str,
+) -> bool {
+    claude::transcript_adoptable(sources, cwd, cli_session_id)
+}
+
 /// Copies the transcript of the CLI session into the Claude config folder
 /// `config_dir` from the first folder in `sources` that has it. See
 /// `claude::adopt_transcript`.
