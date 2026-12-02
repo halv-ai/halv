@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { launchAgentLogin, listAgentSessionLaneOptions, probeAgentSessions, probeForAgent, type AgentSessionProbe, type AgentSessionLaneOptions } from "../agentSessions";
 import { useT } from "../i18n/runtime";
 import { useAgentCliInstall } from "../useAgentCliInstall";
-import { accountsOwnerPreference, accountsOwnerSwitchVisible, halvOwnsAccounts, walletProviderName, walletStore, type WalletPendingAdd, type WalletProvider } from "../accountWallet";
+import { accountsOwnerPreference, accountsOwnerSwitchVisible, halvOwnsAccounts, walletOrcaImportError, walletProviderName, walletStore, type WalletAccount, type WalletPendingAdd, type WalletProvider } from "../accountWallet";
 import { ACCOUNT_SWAP_NOTICE_PERCENT, accountSwapSetting } from "../accountSwap";
 import { AUTO_ROTATION_MAX_PERCENT, AUTO_ROTATION_MIN_START_PERCENT, autoRotationSetting, rotationCloudCardVisible, type AutoRotationSettings } from "../accountAutoRotation";
 import { cloudAccess } from "../halvCloud.ts";
@@ -42,7 +42,8 @@ function cliSubscriptionReady(lanes: AgentSessionLaneOptions, agent: Connectable
   return lanes.find((option) => option.agentKind === agent)?.lanes.some((lane) => lane.kind === kind && lane.loggedIn === true) ?? false;
 }
 
-type PendingWalletAdd = WalletPendingAdd & { provider: WalletProvider };
+type PendingWalletAdd = WalletPendingAdd & { provider: WalletProvider; target?: WalletAccount };
+type WalletManagementPending = "owner" | "import" | null;
 
 // How the save of a new wallet account starts. The login terminal is still
 // open after "button"; it is gone after "closed" and "exited".
@@ -90,6 +91,8 @@ export function SettingsConnections(props: Props) {
   const [shortcutOverrides, setShortcutOverrides] = useState<KeyboardShortcutOverrides>({});
   const [walletAdd, setWalletAddState] = useState<PendingWalletAdd | null>(null);
   const [walletAddPending, setWalletAddPending] = useState(false);
+  const [walletAddLaunching, setWalletAddLaunching] = useState(false);
+  const [walletManagementPending, setWalletManagementPending] = useState<WalletManagementPending>(null);
   // Refs let the terminal exit listener see the current sign-in.
   const walletAddRef = useRef<PendingWalletAdd | null>(null);
   const walletAddSavingRef = useRef(false);
@@ -157,23 +160,26 @@ export function SettingsConnections(props: Props) {
   // The status bar asks for a sign-in. The install check needs the probe.
   const { walletAddRequest, onWalletAddRequestHandled } = props;
   useEffect(() => {
-    if (!walletAddRequest || loading || !probe) return;
+    if (!walletAddRequest || loading || !probe || walletManagementPending || walletAddLaunching) return;
     onWalletAddRequestHandled?.();
     if (walletAddRef.current) return;
     void startWalletAdd(walletAddRequest);
     // startWalletAdd reads the current probe, so it needs no other inputs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, probe, walletAddRequest]);
+  }, [loading, probe, walletAddRequest, walletManagementPending, walletAddLaunching]);
 
-  async function startWalletAdd(provider: WalletProvider) {
+  async function startWalletAdd(provider: WalletProvider, target?: WalletAccount) {
+    setWalletAddLaunching(true);
     setError(null);
     setWalletAddMessage(null);
     try {
       if (!probeForAgent(probe, provider)?.found && !(await installer.install(provider))) return;
       const pending = await walletStore.startAdd(provider);
-      setWalletAdd({ ...pending, provider });
+      setWalletAdd({ ...pending, provider, target });
     } catch (cause) {
       setWalletAddMessage(String(cause));
+    } finally {
+      setWalletAddLaunching(false);
     }
   }
 
@@ -192,7 +198,7 @@ export function SettingsConnections(props: Props) {
     setWalletAddMessage(null);
     const name = walletProviderName(current.provider);
     try {
-      const result = await walletStore.finishAdd(current.provider, current.pendingId);
+      const result = await walletStore.finishAdd(current.provider, current.pendingId, current.target?.id);
       if (!result.added) {
         if (trigger === "button") {
           setWalletAddMessage(t("The {provider} sign-in has not finished yet. Finish it in the terminal, then select Save account.", { provider: name }));
@@ -210,7 +216,9 @@ export function SettingsConnections(props: Props) {
     } catch (cause) {
       if (!terminalClosed) dismissWalletTerminal(current.terminalId);
       setWalletAdd(null);
-      setWalletAddMessage(String(cause));
+      setWalletAddMessage(String(cause) === "wallet-sign-in-mismatch"
+        ? t("The sign-in did not match the account you chose. Try again.")
+        : String(cause));
     } finally {
       walletAddSavingRef.current = false;
       setWalletAddPending(false);
@@ -251,7 +259,8 @@ export function SettingsConnections(props: Props) {
     }
   }
 
-  const busy = pending !== null || props.chatGptPending || props.logoutPending || walletAdd !== null;
+  const busy = pending !== null || props.chatGptPending || props.logoutPending ||
+    walletAdd !== null || walletAddLaunching || walletManagementPending !== null;
   return (
     <div className="space-y-4">
       <div className="flex justify-end"><button type="button" className="text-xs text-content-muted hover:text-content-primary disabled:opacity-50" onClick={() => void refresh()} disabled={loading || busy}>{t("Refresh")}</button></div>
@@ -269,7 +278,7 @@ export function SettingsConnections(props: Props) {
                 <span className={`settings-connection-state ${ready ? "is-ready" : ""}`}><span aria-hidden="true" />{loading ? t("Checking…") : ready ? t("Connected") : t("Not connected")}</span>
               </div>
               <div className="mt-4"><h4 className="font-semibold text-content-primary">{name}</h4><p className="mt-1 text-xs leading-5 text-content-muted">{descriptions[agent]}</p></div>
-              {walletAgent ? <AccountWalletList provider={agent} disabled={busy || loading} onAdd={(provider) => void startWalletAdd(provider)} /> : null}
+              {walletAgent ? <AccountWalletList provider={agent} disabled={busy || loading} onAdd={(provider, target) => void startWalletAdd(provider, target)} /> : null}
               <button type="button" className="settings-provider-action" disabled={busy || loading || !probe} onClick={() => void connect(agent)}>
                 {pending === agent ? t("Connecting…") : ready ? (walletAgent ? t("Reconnect") : t("Switch account")) : !probeForAgent(probe, agent)?.found ? (agent === "gemini" || agent === "antigravity" ? t("Installation instructions") : t("Install & connect")) : t("Connect")}
               </button>
@@ -278,7 +287,12 @@ export function SettingsConnections(props: Props) {
         })}
       </div>
       <p className="text-xs leading-5 text-content-muted">{t("Your AI subscriptions are separate from your Halv plan.")}</p>
-      <AccountsOwnerSetting />
+      <AccountsOwnerSetting
+        disabled={busy}
+        pending={walletManagementPending}
+        setPending={setWalletManagementPending}
+        onImported={props.onConnectionsChanged}
+      />
       <AccountSwitchSettings account={props.account} onAccountStatusChange={props.onAccountStatusChange} onHalvSignIn={props.onHalvSignIn} />
       {installer.progress ? <p className="text-xs text-content-muted" role="status">{installer.progress.line}</p> : null}
       {error || installer.error ? <p className="text-xs text-danger" role="alert">{error || installer.error?.message}</p> : null}
@@ -290,7 +304,11 @@ export function SettingsConnections(props: Props) {
       {walletAdd ? (
         <section className="space-y-2" aria-label={t("Add {provider} account", { provider: walletProviderName(walletAdd.provider) })} ref={walletAddSectionRef}>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="min-w-0 flex-1 text-xs leading-5 text-content-muted">{t("Sign in to the new {provider} account in the terminal. Then select Save account.", { provider: walletProviderName(walletAdd.provider) })}</p>
+            <p className="min-w-0 flex-1 text-xs leading-5 text-content-muted">
+              {walletAdd.target
+                ? t("In the terminal, sign in to {provider} as {email}. Then select Save account.", { provider: walletProviderName(walletAdd.provider), email: walletAdd.target.email })
+                : t("Sign in to the new {provider} account in the terminal. Then select Save account.", { provider: walletProviderName(walletAdd.provider) })}
+            </p>
             <div className="flex shrink-0 gap-2">
               <button type="button" className="settings-secondary-action" disabled={walletAddPending} onClick={() => void cancelWalletAdd()}>{t("Cancel")}</button>
               <button type="button" className="settings-secondary-action" disabled={walletAddPending} onClick={() => void saveWalletAdd("button")}>{walletAddPending ? t("Saving...") : t("Save account")}</button>
@@ -310,13 +328,18 @@ export function SettingsConnections(props: Props) {
  * the two apps stop syncing accounts. The change applies at once; running
  * panes keep their account until the user restarts them.
  */
-function AccountsOwnerSetting() {
+function AccountsOwnerSetting({ disabled, pending, setPending, onImported }: {
+  disabled: boolean;
+  pending: WalletManagementPending;
+  setPending: (pending: WalletManagementPending) => void;
+  onImported: () => void;
+}) {
   const t = useT();
   const { state, loaded } = useWalletSnapshot();
   const [owner, setOwner] = useState<AccountsOwner | null>(null);
   const [ownerLoaded, setOwnerLoaded] = useState(false);
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [importFeedback, setImportFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   useEffect(() => {
     let cancelled = false;
     ipc.preferences
@@ -332,11 +355,15 @@ function AccountsOwnerSetting() {
       cancelled = true;
     };
   }, []);
-  if (!loaded || !ownerLoaded || !accountsOwnerSwitchVisible(state.store, owner)) return null;
+  if (!loaded || !ownerLoaded) return null;
+  const showOwner = accountsOwnerSwitchVisible(state.store, owner);
+  const showImport = state.store === "halv" && state.orcaImport === true;
+  if (!showOwner && !showImport && !importFeedback) return null;
 
   async function save(halvOnly: boolean) {
-    setPending(true);
+    setPending("owner");
     setError(null);
+    setImportFeedback(null);
     try {
       const saved = await ipc.preferences.setAccountsOwner({ owner: halvOnly ? "halv" : "orca" });
       setOwner(accountsOwnerPreference(saved));
@@ -346,20 +373,56 @@ function AccountsOwnerSetting() {
     } catch (cause) {
       setError(String(cause));
     } finally {
-      setPending(false);
+      setPending(null);
     }
   }
 
+  async function importFromOrca() {
+    setPending("import");
+    setError(null);
+    setImportFeedback(null);
+    try {
+      const { counts } = await walletStore.importOrca();
+      // O comando já salva a preferência; a mudança da carteira aciona o aviso de reinício.
+      setOwner("halv");
+      setImportFeedback({
+        kind: "success",
+        text: t("Linked: {linked} · Need sign-in: {needsSignIn} · Unchanged: {unchanged}", counts),
+      });
+    } catch (cause) {
+      setImportFeedback({ kind: "error", text: walletOrcaImportError(cause, t) });
+      return;
+    } finally {
+      setPending(null);
+    }
+    onImported();
+  }
+
   return (
-    <div className="space-y-1" data-accounts-owner-setting>
-      <label className="flex items-start gap-2 text-xs leading-5 text-content-secondary">
-        <input type="checkbox" className="mt-1 accent-accent" checked={halvOwnsAccounts(owner)} disabled={pending} onChange={(event) => void save(event.target.checked)} />
-        <span>
-          <span className="block text-content-primary">{t("Manage accounts in Halv only")}</span>
-          <span className="block text-content-muted">{t("Halv stops syncing accounts with Orca. Account changes in one app no longer reach the other.")}</span>
-        </span>
-      </label>
+    <div className="space-y-3" data-accounts-owner-setting>
+      {showOwner ? (
+        <label className="flex items-start gap-2 text-xs leading-5 text-content-secondary">
+          <input type="checkbox" className="mt-1 accent-accent" checked={halvOwnsAccounts(owner)} disabled={disabled} onChange={(event) => void save(event.target.checked)} />
+          <span>
+            <span className="block text-content-primary">{t("Manage accounts in Halv only")}</span>
+            <span className="block text-content-muted">{t("Halv stops syncing accounts with Orca. Account changes in one app no longer reach the other.")}</span>
+          </span>
+        </label>
+      ) : null}
       {error ? <p className="ml-6 text-xs text-danger" role="alert">{error}</p> : null}
+      {showImport ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="settings-secondary-action" disabled={disabled} onClick={() => void importFromOrca()}>
+            {pending === "import" ? t("Importing…") : t("Import accounts from Orca")}
+          </button>
+          <p className="text-xs text-content-muted">{t("Link accounts saved by Orca. Some accounts may need a new sign-in in Halv.")}</p>
+        </div>
+      ) : null}
+      {importFeedback ? (
+        <p className={importFeedback.kind === "error" ? "text-xs text-danger" : "text-xs text-content-muted"} role={importFeedback.kind === "error" ? "alert" : "status"}>
+          {importFeedback.text}
+        </p>
+      ) : null}
     </div>
   );
 }

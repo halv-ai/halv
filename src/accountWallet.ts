@@ -16,9 +16,9 @@ export type WalletAccount = {
   organizationName: string | null;
   plan: string | null;
   missing: boolean;
-  // Orca refuses to select the account until the user signs in to it again
-  // in Orca. Rust sends the field only when it is true.
+  // A conta só pode ser escolhida depois do login no app que a gerencia.
   needsSignIn?: boolean;
+  linked?: boolean;
   createdAt: string;
 };
 
@@ -43,6 +43,18 @@ export type WalletState = {
   // Halv could not read the registry at startup and rebuilt it from disk.
   recovered: boolean;
   store: WalletStoreKind;
+  orcaImport?: boolean;
+};
+
+export type WalletOrcaImportCounts = {
+  linked: number;
+  needsSignIn: number;
+  unchanged: number;
+};
+
+export type WalletOrcaImportResult = {
+  state: WalletState;
+  counts: WalletOrcaImportCounts;
 };
 
 export type WalletUsageWindowKind = "session" | "weekly" | "fableWeekly";
@@ -150,6 +162,7 @@ export class WalletStore {
   private listening = false;
   private refreshingOnFocus = false;
   private loadRequest = 0;
+  private walletChangeEvent = 0;
 
   subscribe = (listener: WalletListener) => {
     this.listeners.add(listener);
@@ -181,6 +194,7 @@ export class WalletStore {
         .listen<WalletState>(WALLET_CHANGED_EVENT, (state) => {
           // The event is newer than any refresh still in flight.
           this.loadRequest += 1;
+          this.walletChangeEvent += 1;
           this.commit(state);
         })
         .catch(() => {
@@ -212,13 +226,23 @@ export class WalletStore {
     return result;
   }
 
+  async importOrca() {
+    this.loadRequest += 1;
+    const event = this.walletChangeEvent;
+    const result = await ipc.wallet.orcaImport();
+    this.loadRequest += 1;
+    if (event === this.walletChangeEvent) this.commit(result.state);
+    else void this.refresh().catch(() => undefined);
+    return result;
+  }
+
   async startAdd(provider: WalletProvider) {
     return ipc.wallet.addLaunch({ provider });
   }
 
-  async finishAdd(provider: WalletProvider, pendingId: string) {
+  async finishAdd(provider: WalletProvider, pendingId: string, targetAccountId?: string) {
     this.loadRequest += 1;
-    const result = await ipc.wallet.addFinish({ provider, pendingId });
+    const result = await ipc.wallet.addFinish({ provider, pendingId, targetAccountId });
     this.commit(result.state);
     return result;
   }
@@ -284,11 +308,13 @@ export function walletAccountDetail(account: WalletAccount) {
 }
 
 /** Why the user cannot pick the account now, or null when they can. */
-export function walletAccountProblem(account: WalletAccount, t: Translate) {
+export function walletAccountProblem(account: WalletAccount, store: WalletStoreKind, t: Translate) {
   if (account.missing) {
     return t("Account folder missing. Remove it and add it again.");
   }
-  if (account.needsSignIn) return t("Sign in again in Orca");
+  if (account.needsSignIn) {
+    return store === "halv" ? t("Sign in to this account in Halv") : t("Sign in again in Orca");
+  }
   return null;
 }
 
@@ -338,6 +364,20 @@ export function hasManagedAccounts(state: WalletState, provider: WalletProvider)
 /** True when the accounts come from the shared Orca store. */
 export function walletSyncedWithOrca(state: WalletState) {
   return state.store === "orca";
+}
+
+export function walletOrcaImportError(cause: unknown, t: Translate) {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  switch (message) {
+    case "Halv found no Orca accounts on this computer.":
+      return t("Halv found no Orca accounts on this computer.");
+    case "Halv could not read Orca's accounts. Quit Orca, then try again.":
+      return t("Halv could not read Orca's accounts. Quit Orca, then try again.");
+    case "Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.":
+      return t("Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.");
+    default:
+      return t("Halv could not import accounts from Orca. Try again.");
+  }
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   formatWalletPlan,
   walletAccountLabel,
   walletAccountProblem,
+  walletOrcaImportError,
   walletSwitchNotice,
   walletSyncedWithOrca,
   accountsOwnerPreference,
@@ -86,6 +87,28 @@ test("a slow refresh never overwrites a newer switch", async () => {
   assert.equal(store.getSnapshot().state.codex.activeId, "work");
 });
 
+test("Orca import invokes IPC without arguments and commits the returned wallet ahead of a stale refresh", async () => {
+  const imported = stateWithActive(null);
+  imported.orcaImport = true;
+  imported.codex.accounts[0].linked = true;
+  const counts = { linked: 1, needsSignIn: 2, unchanged: 3 };
+  let releaseList!: (state: WalletState) => void;
+  installTransport(async (name, args) => {
+    if (name === "wallet_list") return new Promise<WalletState>((resolve) => { releaseList = resolve; });
+    assert.equal(name, "wallet_orca_import");
+    assert.equal(args, undefined);
+    return { state: imported, counts };
+  });
+  const store = new WalletStore();
+  store.commit(EMPTY_WALLET_STATE);
+
+  const refresh = store.refresh();
+  assert.deepEqual(await store.importOrca(), { state: imported, counts });
+  releaseList(EMPTY_WALLET_STATE);
+  await refresh;
+  assert.deepEqual(store.getSnapshot(), { state: imported, loaded: true, version: 1 });
+});
+
 test("the version changes only when the wallet changes", async () => {
   let current = stateWithActive(null);
   installTransport(async (name) => {
@@ -157,15 +180,31 @@ test("labels name the active account or the system default", () => {
 
 test("rows that cannot be picked tell the user why", () => {
   const account = stateWithActive(null).codex.accounts[0];
-  assert.equal(walletAccountProblem(account, t), null);
+  assert.equal(walletAccountProblem(account, "halv", t), null);
   assert.equal(
-    walletAccountProblem({ ...account, needsSignIn: true }, t),
+    walletAccountProblem({ ...account, needsSignIn: true }, "orca", t),
     "Sign in again in Orca",
   );
   assert.equal(
-    walletAccountProblem({ ...account, missing: true, needsSignIn: true }, t),
+    walletAccountProblem({ ...account, missing: true, needsSignIn: true }, "orca", t),
     "Account folder missing. Remove it and add it again.",
   );
+});
+
+test("an imported placeholder asks for sign-in in Halv rather than Orca", () => {
+  const account = stateWithActive(null).codex.accounts[0];
+  assert.equal(
+    walletAccountProblem({ ...account, needsSignIn: true }, "halv", t),
+    "Sign in to this account in Halv",
+  );
+});
+
+test("Orca import errors are translated without showing unknown backend details", () => {
+  const translate = (source: string) => `Traduzido: ${source}`;
+  const unreadable = "Halv could not read Orca's accounts. Quit Orca, then try again.";
+  assert.equal(walletOrcaImportError(new Error(unreadable), translate), `Traduzido: ${unreadable}`);
+  assert.equal(walletOrcaImportError("failed to write registry", translate),
+    "Traduzido: Halv could not import accounts from Orca. Try again.");
 });
 
 test("the wallet reloads when the window gets the focus", async () => {

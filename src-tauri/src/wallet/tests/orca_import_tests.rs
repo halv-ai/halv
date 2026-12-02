@@ -1,0 +1,701 @@
+use super::*;
+
+const ORCA_SESSION: &str = "44444444-4444-4444-8444-444444444444";
+
+/// An Orca profile with SQLite state and five accounts:
+/// - Claude `a1`: a ready folder with a login, and its own `projects`.
+/// - Claude `a2`: a ready folder with a login. Its `projects` links to
+///   the user's Claude folder, as Orca's setup makes it.
+/// - Claude `a3`: no folder, as in Orca 1.4.x.
+/// - Codex `c1`: a home with a login.
+/// - Codex `c2`: a home that is gone.
+fn orca_import_fixture(scratch: &Scratch) -> PathBuf {
+    let root = scratch.0.join("orca");
+    let system_projects = scratch.0.join("system/.claude/projects");
+    fs::create_dir_all(&system_projects).unwrap();
+    for (id, email, linked) in [
+        ("a1", "one@example.com", false),
+        ("a2", "two@example.com", true),
+    ] {
+        let home = root.join("claude-profiles").join(id).join("home");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.parent().unwrap().join("profile.json"), "{}").unwrap();
+        sign_in_claude(&home, email, &format!("org-{id}"));
+        write_claude_oauth_fixture(&home);
+        if linked {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&system_projects, home.join("projects")).unwrap();
+        } else {
+            fs::create_dir_all(home.join("projects")).unwrap();
+        }
+    }
+    let codex_home = root.join("codex-accounts/c1/home");
+    fs::create_dir_all(&codex_home).unwrap();
+    sign_in_codex(&codex_home, "codex@example.com", "acct-c1");
+    orca::write_sqlite_profile(
+        &root,
+        &json!({
+            "claudeManagedAccounts": [
+                { "id": "a1", "email": "one@example.com", "organizationUuid": "org-a1",
+                  "managedAuthPath": root.join("claude-accounts/a1/auth"),
+                  "managedAuthRuntime": "host", "createdAt": 1 },
+                { "id": "a2", "email": "two@example.com", "organizationUuid": "org-a2",
+                  "managedAuthRuntime": "host", "createdAt": 2 },
+                { "id": "a3", "email": "three@example.com",
+                  "managedAuthPath": root.join("claude-accounts/a3/auth"),
+                  "managedAuthRuntime": "host", "createdAt": 3 },
+                { "id": "w1", "email": "wsl@example.com", "managedAuthRuntime": "wsl", "createdAt": 4 }
+            ],
+            "activeClaudeManagedAccountIdsByRuntime": { "host": "a1", "wsl": {} },
+            "codexManagedAccounts": [
+                { "id": "c1", "email": "codex@example.com", "managedHomePath": codex_home, "createdAt": 5 },
+                { "id": "c2", "email": "gone@example.com",
+                  "managedHomePath": root.join("codex-accounts/c2/home"), "createdAt": 6 }
+            ],
+            "activeCodexManagedAccountIdsByRuntime": { "host": "c1", "wsl": {} }
+        }),
+    );
+    root
+}
+
+fn write_claude_oauth_fixture(home: &Path) {
+    fs::write(
+        home.join(".credentials.json"),
+        json!({ "claudeAiOauth": { "refreshToken": "fixture-only" } }).to_string(),
+    )
+    .unwrap();
+}
+
+/// A wallet with Halv as the owner and the Orca fixture as Orca's data.
+fn halv_wallet_with_orca(scratch: &Scratch) -> Wallet {
+    let root = orca_import_fixture(scratch);
+    let mut wallet = scratch.open();
+    wallet.orca = Some(root);
+    wallet.orca_installed = orca_app_never_checked;
+    wallet
+        .set_owner(Some(AccountsOwner::Halv), || Ok(()))
+        .unwrap();
+    wallet
+}
+
+/// Every file below `root` with its bytes, and every link with its
+/// target, so a test can prove that Halv changed nothing in it.
+fn snapshot_tree(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut entries = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(folder) = stack.pop() {
+        for entry in fs::read_dir(&folder).unwrap().flatten() {
+            let path = entry.path();
+            let kind = fs::symlink_metadata(&path).unwrap().file_type();
+            if kind.is_symlink() {
+                let target = fs::read_link(&path).unwrap();
+                entries.push((path, target.to_string_lossy().as_bytes().to_vec()));
+            } else if kind.is_dir() {
+                entries.push((path.clone(), Vec::new()));
+                stack.push(path);
+            } else {
+                entries.push((path.clone(), fs::read(&path).unwrap()));
+            }
+        }
+    }
+    entries.sort();
+    entries
+}
+
+fn account<'a>(state: &'a WalletProviderState, email: &str) -> &'a WalletAccount {
+    state
+        .accounts
+        .iter()
+        .find(|account| account.email == email)
+        .unwrap_or_else(|| panic!("{email} is not in the wallet"))
+}
+
+#[test]
+fn an_orca_import_links_folders_and_asks_for_a_sign_in_without_one() {
+    let scratch = Scratch::new("orca-import");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    let root = scratch.0.join("orca");
+    let orca_before = snapshot_tree(&root);
+
+    let counts = wallet.import_from_orca().unwrap();
+    assert_eq!(
+        counts,
+        orca_import::WalletOrcaImportCounts {
+            linked: 3,
+            needs_sign_in: 2,
+            unchanged: 0
+        }
+    );
+    // Halv read Orca's files only: no byte, link, or SQLite side file
+    // changed in Orca's folder.
+    assert_eq!(snapshot_tree(&root), orca_before);
+
+    let state = wallet.state();
+    assert_eq!(state.store, WalletStoreKind::Halv);
+    // The import keeps the active accounts of Halv.
+    assert_eq!(state.claude.active_id, None);
+    assert_eq!(state.codex.active_id, None);
+    // A WSL account belongs to Windows.
+    assert_eq!(state.claude.accounts.len(), 3);
+    assert_eq!(state.codex.accounts.len(), 2);
+    for email in ["one@example.com", "two@example.com"] {
+        let imported = account(&state.claude, email);
+        assert!(imported.linked && !imported.needs_sign_in && !imported.missing);
+    }
+    let claude_placeholder = account(&state.claude, "three@example.com");
+    assert!(claude_placeholder.needs_sign_in && !claude_placeholder.linked);
+    assert!(!claude_placeholder.missing);
+    assert!(account(&state.codex, "codex@example.com").linked);
+    assert!(account(&state.codex, "gone@example.com").needs_sign_in);
+
+    // A linked Claude account launches in Orca's folder, with Orca's
+    // variables, and Halv adds nothing to the folder.
+    let one = account(&state.claude, "one@example.com").id.clone();
+    wallet.select(WalletProvider::Claude, Some(&one)).unwrap();
+    let home = root.join("claude-profiles/a1/home");
+    let active = wallet.active_home(WalletProvider::Claude);
+    assert_eq!(active, ActiveHome::Linked(home.clone()));
+    let environment = environment_for_active(WalletProvider::Claude, &active).unwrap();
+    assert_eq!(
+        environment.set,
+        vec![
+            (
+                OsString::from("CLAUDE_CONFIG_DIR"),
+                home.clone().into_os_string()
+            ),
+            (
+                OsString::from("ORCA_CLAUDE_INJECTED_CONFIG_DIR"),
+                home.into_os_string()
+            ),
+        ]
+    );
+    let codex = account(&state.codex, "codex@example.com").id.clone();
+    wallet.select(WalletProvider::Codex, Some(&codex)).unwrap();
+    assert_eq!(
+        wallet.active_home(WalletProvider::Codex),
+        ActiveHome::Linked(root.join("codex-accounts/c1/home"))
+    );
+    assert_eq!(snapshot_tree(&root), orca_before);
+
+    // A placeholder cannot become the active account.
+    let error = wallet
+        .select(WalletProvider::Claude, Some(&claude_placeholder.id))
+        .unwrap_err();
+    assert!(error.contains("Sign in"), "{error}");
+    assert_eq!(
+        wallet.state().claude.active_id.as_deref(),
+        Some(one.as_str())
+    );
+}
+
+#[test]
+fn profile_login_distinguishes_absent_unavailable_and_external_storage() {
+    use claude::{profile_login_from, ProfileLogin};
+
+    let scratch = Scratch::new("claude-login-probe");
+    let home = &scratch.0;
+    assert_eq!(
+        profile_login_from(home, false, |_| ProfileLogin::Absent),
+        ProfileLogin::Absent
+    );
+    assert_eq!(
+        profile_login_from(home, false, |_| ProfileLogin::Unverified),
+        ProfileLogin::Unverified
+    );
+    assert_eq!(
+        profile_login_from(home, true, |_| panic!("do not query external storage")),
+        ProfileLogin::Unverified
+    );
+
+    let path = home.join(".credentials.json");
+    fs::write(&path, "{").unwrap();
+    assert_eq!(
+        profile_login_from(home, false, |_| ProfileLogin::Absent),
+        ProfileLogin::Unverified
+    );
+    fs::write(&path, r#"{"claudeAiOauth":{"subscriptionType":"max"}}"#).unwrap();
+    assert_eq!(
+        profile_login_from(home, false, |_| ProfileLogin::Absent),
+        ProfileLogin::Absent
+    );
+    for key in ["accessToken", "refreshToken"] {
+        fs::write(
+            &path,
+            format!(r#"{{"claudeAiOauth":{{"{key}":"fixture-only"}}}}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            profile_login_from(home, false, |_| panic!("file already holds a login")),
+            ProfileLogin::Present
+        );
+    }
+}
+
+#[test]
+fn a_claude_profile_with_only_identity_requires_sign_in() {
+    let scratch = Scratch::new("orca-import-identity-only");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    let root = scratch.0.join("orca");
+    let home = root.join("claude-profiles/a3/home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(root.join("claude-profiles/a3/profile.json"), "{}").unwrap();
+    sign_in_claude(&home, "three@example.com", "org-a3");
+    let original = snapshot_tree(&root);
+
+    let counts = wallet.import_from_orca().unwrap();
+    assert_eq!(counts.needs_sign_in, 2);
+    let imported = account(&wallet.state().claude, "three@example.com").clone();
+    assert!(imported.needs_sign_in && !imported.linked && !imported.missing);
+    let error = wallet
+        .select(WalletProvider::Claude, Some(&imported.id))
+        .unwrap_err();
+    assert!(error.contains("Sign in"), "{error}");
+    assert_eq!(wallet.state().claude.active_id, None);
+    assert_eq!(snapshot_tree(&root), original);
+}
+
+#[test]
+fn reimport_after_claude_loses_its_login_keeps_the_link_but_rejects_selection() {
+    let scratch = Scratch::new("orca-reimport-signed-out");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    let root = scratch.0.join("orca");
+    let home = root.join("claude-profiles/a1/home");
+    let credentials = home.join(".credentials.json");
+    wallet.import_from_orca().unwrap();
+    let before = wallet.state().claude;
+    let one = &account(&before, "one@example.com").id;
+    let two = &account(&before, "two@example.com").id;
+    wallet.select(WalletProvider::Claude, Some(one)).unwrap();
+
+    fs::remove_file(credentials).unwrap();
+    let orca_before = snapshot_tree(&root);
+    let counts = wallet.import_from_orca().unwrap();
+    assert_eq!(counts.needs_sign_in, 1);
+    assert_eq!(counts.unchanged, 4);
+    let after = wallet.state().claude;
+    let signed_out = account(&after, "one@example.com");
+    assert_eq!(&signed_out.id, one);
+    assert!(signed_out.needs_sign_in && signed_out.linked && !signed_out.missing);
+    assert_eq!(after.accounts.len(), before.accounts.len());
+    assert_eq!(after.active_id, None);
+    assert_eq!(
+        wallet.active_home(WalletProvider::Claude),
+        ActiveHome::System
+    );
+    assert!(wallet
+        .select(WalletProvider::Claude, Some(one))
+        .unwrap_err()
+        .contains("Sign in"));
+    assert_eq!(
+        wallet
+            .find(WalletProvider::Claude, one)
+            .unwrap()
+            .linked_home
+            .as_ref(),
+        Some(&home)
+    );
+
+    // Reopening and repeating preserve the same record and other active accounts.
+    let registry = scratch.0.join(ROOT_DIR).join(REGISTRY_FILE);
+    let persisted = fs::read(&registry).unwrap();
+    let mut reopened = scratch.open();
+    reopened.orca = Some(root.clone());
+    reopened.orca_installed = orca_app_never_checked;
+    reopened
+        .set_owner(Some(AccountsOwner::Halv), || Ok(()))
+        .unwrap();
+    assert!(account(&reopened.state().claude, "one@example.com").needs_sign_in);
+    assert_eq!(reopened.import_from_orca().unwrap().unchanged, 5);
+    assert_eq!(fs::read(&registry).unwrap(), persisted);
+    reopened.select(WalletProvider::Claude, Some(two)).unwrap();
+    assert_eq!(reopened.import_from_orca().unwrap().unchanged, 5);
+    assert_eq!(reopened.state().claude.active_id.as_ref(), Some(two));
+    assert_eq!(snapshot_tree(&root), orca_before);
+
+    // A usable credential can restore the same wallet ID and linked folder.
+    write_claude_oauth_fixture(&home);
+    assert_eq!(reopened.import_from_orca().unwrap().linked, 1);
+    assert_eq!(reopened.state().claude.active_id.as_ref(), Some(two));
+    reopened.select(WalletProvider::Claude, Some(one)).unwrap();
+    assert_eq!(
+        reopened.active_home(WalletProvider::Claude),
+        ActiveHome::Linked(home)
+    );
+}
+
+#[test]
+fn reimport_keeps_claude_readiness_unchanged_when_the_probe_is_inconclusive() {
+    use claude::{profile_login_from, ProfileLogin};
+
+    let scratch = Scratch::new("orca-reimport-inconclusive");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    let root = scratch.0.join("orca");
+    let credentials = root.join("claude-profiles/a1/home/.credentials.json");
+    let store = orca::read_store_for_import(&orca::store_file(&root).unwrap(), &root).unwrap();
+    wallet.import_from_orca().unwrap();
+    let state = wallet.state().claude;
+    let id = &account(&state, "one@example.com").id;
+    wallet.select(WalletProvider::Claude, Some(id)).unwrap();
+    fs::remove_file(credentials).unwrap();
+
+    let import_with_uncertain_probe = |wallet: &mut Wallet, external| {
+        wallet
+            .import_orca_store(&root, &store, |home| {
+                profile_login_from(home, external, |_| {
+                    assert!(!external, "external storage must not be queried");
+                    ProfileLogin::Unverified
+                })
+            })
+            .unwrap()
+    };
+    for external in [false, true] {
+        assert_eq!(
+            import_with_uncertain_probe(&mut wallet, external).unchanged,
+            5
+        );
+        let state = wallet.state().claude;
+        assert!(!account(&state, "one@example.com").needs_sign_in);
+        assert_eq!(state.active_id.as_ref(), Some(id));
+    }
+
+    assert_eq!(wallet.import_from_orca().unwrap().needs_sign_in, 1);
+    for external in [false, true] {
+        assert_eq!(
+            import_with_uncertain_probe(&mut wallet, external).unchanged,
+            5
+        );
+        assert!(account(&wallet.state().claude, "one@example.com").needs_sign_in);
+    }
+}
+
+#[test]
+fn import_reads_legacy_json_without_a_live_mirror() {
+    let scratch = Scratch::new("orca-legacy-import");
+    let mut wallet = orca_wallet(&scratch, true);
+    let root = scratch.0.join("orca");
+    sign_in_codex(
+        &root.join("codex-accounts/c1/home"),
+        "codex@example.com",
+        "acct-c1",
+    );
+    orca::mirror_snapshot(
+        &root,
+        &json!({
+            "claude": { "accounts": [{ "id": "other", "email": "mirror@example.com" }] },
+            "codex": { "accounts": [] }
+        }),
+    );
+    wallet
+        .set_owner(Some(AccountsOwner::Halv), || Ok(()))
+        .unwrap();
+    let original = snapshot_tree(&root);
+
+    let counts = wallet.import_from_orca().unwrap();
+    assert_eq!(counts.linked, 1);
+    assert_eq!(counts.needs_sign_in, 1);
+    let state = wallet.state();
+    assert!(account(&state.claude, "one@example.com").needs_sign_in);
+    assert!(account(&state.codex, "codex@example.com").linked);
+    assert_eq!(snapshot_tree(&root), original);
+}
+
+#[test]
+fn import_rejects_sqlite_with_a_wal_without_changing_it() {
+    let scratch = Scratch::new("orca-wal-import");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    let root = scratch.0.join("orca");
+    for side in ["-wal", "-shm"] {
+        fs::write(
+            root.join(format!("profiles/work/profile-state.db{side}")),
+            b"fixture",
+        )
+        .unwrap();
+    }
+    let original = snapshot_tree(&root);
+
+    assert_eq!(
+        wallet.import_from_orca().unwrap_err(),
+        orca_import::ORCA_STORE_UNREADABLE
+    );
+    assert_eq!(snapshot_tree(&root), original);
+    assert!(wallet.state().claude.accounts.is_empty());
+}
+
+#[test]
+fn a_second_orca_import_adds_no_account() {
+    let scratch = Scratch::new("orca-import-twice");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    wallet.import_from_orca().unwrap();
+    let registry = scratch.0.join(ROOT_DIR).join(REGISTRY_FILE);
+    let first = fs::read(&registry).unwrap();
+    let first_state = wallet.state();
+
+    let counts = wallet.import_from_orca().unwrap();
+    assert_eq!(
+        counts,
+        orca_import::WalletOrcaImportCounts {
+            linked: 0,
+            needs_sign_in: 0,
+            unchanged: 5
+        }
+    );
+    assert_eq!(fs::read(&registry).unwrap(), first);
+    assert_eq!(wallet.state(), first_state);
+
+    // A restart reads the same registry, and a third import finds the
+    // accounts by their Orca id again.
+    let mut reopened = scratch.open();
+    reopened.orca = Some(scratch.0.join("orca"));
+    reopened.orca_installed = orca_app_never_checked;
+    reopened
+        .set_owner(Some(AccountsOwner::Halv), || Ok(()))
+        .unwrap();
+    assert_eq!(reopened.import_from_orca().unwrap().unchanged, 5);
+    assert_eq!(fs::read(&registry).unwrap(), first);
+}
+
+#[test]
+fn an_orca_account_already_in_halv_is_not_imported_again() {
+    let scratch = Scratch::new("orca-import-known");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    // The user added the same ChatGPT login in Halv before.
+    let id = add_codex(&mut wallet, "codex@example.com", "acct-c1").unwrap();
+
+    let counts = wallet.import_from_orca().unwrap();
+    assert_eq!(counts.linked, 2);
+    assert_eq!(counts.unchanged, 1);
+    let codex = wallet.state().codex;
+    assert_eq!(codex.accounts.len(), 2);
+    assert_eq!(account(&codex, "codex@example.com").id, id);
+    assert!(!account(&codex, "codex@example.com").linked);
+}
+
+#[test]
+fn a_sign_in_in_halv_replaces_the_imported_placeholder() {
+    let scratch = Scratch::new("orca-import-sign-in");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    wallet.import_from_orca().unwrap();
+
+    let target = account(&wallet.state().claude, "three@example.com")
+        .id
+        .clone();
+    let wrong = wallet.begin_add(WalletProvider::Claude).unwrap();
+    sign_in_claude(&wrong.home, "other@example.com", "org-a4");
+    assert_eq!(
+        wallet
+            .finish_add(WalletProvider::Claude, &wrong.id, Some(&target))
+            .unwrap_err(),
+        "wallet-sign-in-mismatch"
+    );
+    assert!(!wrong.home.exists());
+    assert!(account(&wallet.state().claude, "three@example.com").needs_sign_in);
+    assert_eq!(wallet.state().claude.active_id, None);
+
+    let pending = wallet.begin_add(WalletProvider::Claude).unwrap();
+    sign_in_claude(&pending.home, "three@example.com", "org-a3");
+    assert!(wallet
+        .finish_add(WalletProvider::Claude, &pending.id, Some(&target))
+        .unwrap());
+    let claude = wallet.state().claude;
+    assert_eq!(claude.accounts.len(), 3);
+    let signed_in = account(&claude, "three@example.com");
+    assert_eq!(signed_in.id, pending.id);
+    assert!(!signed_in.needs_sign_in && !signed_in.linked);
+    assert_eq!(claude.active_id.as_deref(), Some(pending.id.as_str()));
+
+    // Orca now has a profile with this identity, but no usable login.
+    // The source ID carried over at sign-in must not invalidate Halv's login.
+    let root = scratch.0.join("orca");
+    let source = root.join("claude-profiles/a3");
+    let source_home = source.join("home");
+    fs::create_dir_all(&source_home).unwrap();
+    fs::write(source.join("profile.json"), "{}").unwrap();
+    sign_in_claude(&source_home, "three@example.com", "org-a3");
+    write_claude_oauth_fixture(&pending.home);
+    let source_before = snapshot_tree(&root);
+    let counts = wallet.import_from_orca().unwrap();
+    assert_eq!(counts.needs_sign_in, 0);
+    assert_eq!(counts.unchanged, 5);
+    assert_eq!(wallet.state().claude, claude);
+    wallet
+        .select(WalletProvider::Claude, Some(&pending.id))
+        .unwrap();
+    assert_eq!(
+        wallet.active_home(WalletProvider::Claude),
+        ActiveHome::Managed(pending.home)
+    );
+    assert_eq!(snapshot_tree(&root), source_before);
+}
+
+#[test]
+fn a_placeholder_becomes_linked_when_orca_sets_up_its_folder() {
+    let scratch = Scratch::new("orca-import-upgrade");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    wallet.import_from_orca().unwrap();
+    let root = scratch.0.join("orca");
+    let home = root.join("claude-profiles/a3/home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(root.join("claude-profiles/a3/profile.json"), "{}").unwrap();
+    sign_in_claude(&home, "three@example.com", "org-a3");
+    write_claude_oauth_fixture(&home);
+
+    let counts = wallet.import_from_orca().unwrap();
+    assert_eq!(counts.linked, 1);
+    assert_eq!(counts.unchanged, 4);
+    let three = account(&wallet.state().claude, "three@example.com").clone();
+    assert!(three.linked && !three.needs_sign_in);
+    wallet
+        .select(WalletProvider::Claude, Some(&three.id))
+        .unwrap();
+    assert_eq!(
+        wallet.active_home(WalletProvider::Claude),
+        ActiveHome::Linked(home)
+    );
+}
+
+#[test]
+fn removing_a_linked_account_keeps_the_orca_folder() {
+    let scratch = Scratch::new("orca-import-remove");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    wallet.import_from_orca().unwrap();
+    let root = scratch.0.join("orca");
+    let orca_before = snapshot_tree(&root);
+    let state = wallet.state();
+    let one = account(&state.claude, "one@example.com").id.clone();
+    let three = account(&state.claude, "three@example.com").id.clone();
+    wallet.select(WalletProvider::Claude, Some(&one)).unwrap();
+
+    wallet.remove(WalletProvider::Claude, &one).unwrap();
+    wallet.remove(WalletProvider::Claude, &three).unwrap();
+    let claude = wallet.state().claude;
+    assert_eq!(claude.active_id, None);
+    assert_eq!(claude.accounts.len(), 1);
+    assert_eq!(snapshot_tree(&root), orca_before);
+}
+
+#[test]
+fn the_import_makes_halv_the_owner_only_after_it_worked() {
+    use crate::preferences::{accounts_owner_in_file, preferences_path, PreferencesManager};
+
+    // Orca's data without the Orca app: Halv's registry is in use, but
+    // the owner is still the default.
+    let scratch = Scratch::new("orca-import-owner");
+    let root = orca_import_fixture(&scratch);
+    let mut wallet = scratch.open();
+    wallet.orca = Some(root.clone());
+    wallet.orca_installed = |_| false;
+    let prefs = PreferencesManager::open(&scratch.0).unwrap();
+    let path = preferences_path(&scratch.0);
+    assert_eq!(wallet.owner, None);
+    assert!(wallet.state().orca_import);
+
+    // A failed import keeps the default owner.
+    let orca_file = root.join("profiles/work/profile-state.db");
+    let saved = fs::read(&orca_file).unwrap();
+    fs::write(&orca_file, b"not a database").unwrap();
+    assert!(import_orca_and_take_ownership(&mut wallet, || prefs
+        .set_accounts_owner(AccountsOwner::Halv))
+    .is_err());
+    assert_eq!(wallet.owner, None);
+    assert_eq!(accounts_owner_in_file(&path), None);
+    fs::write(&orca_file, saved).unwrap();
+
+    // O store pode existir sem conter contas importáveis.
+    let empty = orca::parse_store(&json!({"settings": {}}), &root);
+    assert_eq!(
+        wallet
+            .import_orca_store(&root, &empty, claude::profile_login)
+            .unwrap_err(),
+        orca_import::NO_ORCA_ACCOUNTS
+    );
+    // Se a preferência não for gravada, um novo import ainda encontra a
+    // carteira original, tanto em memória como em disco.
+    let before = wallet.registry.clone();
+    assert!(
+        import_orca_and_take_ownership(&mut wallet, || Err::<(), _>("sem acesso".into())).is_err()
+    );
+    assert_eq!(wallet.registry, before);
+    // Reabrir o registro também normaliza a versão inicial da carteira.
+    assert_eq!(scratch.open().registry, sanitize(before));
+    assert_eq!(wallet.owner, None);
+    assert_eq!(accounts_owner_in_file(&path), None);
+
+    let counts = import_orca_and_take_ownership(&mut wallet, || {
+        prefs.set_accounts_owner(AccountsOwner::Halv)
+    })
+    .unwrap();
+    assert_eq!(counts.linked, 3);
+    assert_eq!(wallet.owner, Some(AccountsOwner::Halv));
+    assert_eq!(accounts_owner_in_file(&path), Some(AccountsOwner::Halv));
+    // The Orca app on this computer does not take the accounts back.
+    wallet.orca_installed = orca_app_never_checked;
+    assert_eq!(wallet.state().store, WalletStoreKind::Halv);
+}
+
+#[test]
+fn the_import_needs_halv_as_the_owner_and_orca_data() {
+    let scratch = Scratch::new("orca-import-refused");
+    // Orca owns the accounts: Settings offers no import, and a call
+    // changes nothing.
+    let mut wallet = orca_wallet(&scratch, true);
+    assert_eq!(wallet.state().store, WalletStoreKind::Orca);
+    assert!(!wallet.state().orca_import);
+    assert_eq!(
+        wallet.import_from_orca().unwrap_err(),
+        orca_import::ORCA_OWNS_ACCOUNTS
+    );
+    assert!(wallet.provider(WalletProvider::Claude).accounts.is_empty());
+
+    // Halv as the owner: Settings offers the import without a look at
+    // Orca's files. Without Orca's data, the import says so.
+    let mut wallet = scratch.open();
+    wallet.orca = Some(scratch.0.join("no-orca"));
+    wallet.orca_installed = orca_app_never_checked;
+    assert!(!wallet.state().orca_import, "the default owner looks first");
+    wallet
+        .set_owner(Some(AccountsOwner::Halv), || Ok(()))
+        .unwrap();
+    assert!(wallet.state().orca_import);
+    assert_eq!(
+        wallet.import_from_orca().unwrap_err(),
+        orca_import::NO_ORCA_ACCOUNTS
+    );
+    wallet.orca = None;
+    assert!(!wallet.state().orca_import);
+}
+
+/// Item 7 do escopo: reproduz o layout de `shareClaudeProfileHistory`
+/// no Orca (5e0391545). Sem o link de `projects`, a pasta da conta não
+/// vê as transcrições do usuário; a retomada não pode começar do zero.
+#[test]
+fn only_an_orca_folder_with_the_projects_link_sees_the_user_transcripts() {
+    let scratch = Scratch::new("orca-import-history");
+    let root = orca_import_fixture(&scratch);
+    let cwd = scratch.0.join("project");
+    fs::create_dir_all(&cwd).unwrap();
+    let system = scratch.0.join("system/.claude");
+    let slug = cwd.to_string_lossy().replace(['/', '\\', '.'], "-");
+    let project = system.join("projects").join(slug);
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join(format!("{ORCA_SESSION}.jsonl")), "{}\n").unwrap();
+
+    let unlinked = root.join("claude-profiles/a1/home");
+    #[cfg(unix)]
+    let linked = root.join("claude-profiles/a2/home");
+    assert!(crate::agent_sessions::claude_transcript_exists(
+        &system,
+        &cwd,
+        ORCA_SESSION
+    ));
+    #[cfg(unix)]
+    assert!(crate::agent_sessions::claude_transcript_exists(
+        &linked,
+        &cwd,
+        ORCA_SESSION
+    ));
+    assert!(!crate::agent_sessions::claude_transcript_exists(
+        &unlinked,
+        &cwd,
+        ORCA_SESSION
+    ));
+}

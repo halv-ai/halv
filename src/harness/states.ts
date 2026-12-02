@@ -56,6 +56,7 @@ export const FEATURE_STATE_NAMES = [
   "agent-glyphs-light",
   "account-restart-dark",
   "account-restart-light",
+  "orca-import",
   "account-swap-dark",
   "account-swap-light",
   "account-rotation-busy-dark",
@@ -118,7 +119,7 @@ export type HarnessFixtureConfig = {
   // "orca" seeds a wallet that the Orca app owns, with several accounts.
   // "orca-limit" puts the active Claude account near its 5-hour limit.
   // "orca-restart" seeds agent panes that still run the old accounts.
-  wallet?: "halv" | "orca" | "orca-limit" | "orca-restart";
+  wallet?: "halv" | "orca" | "orca-limit" | "orca-restart" | "orca-import";
   // "none" starts with no project, as a new viewer does.
   projects?: "none";
   update?: AppUpdateHarnessState;
@@ -591,6 +592,12 @@ export const HARNESS_STATES = {
     onboarding: "dismissed",
     bootstrap: "open-status-bar-wallet",
     readyText: "Synced with Orca",
+  },
+  "orca-import": {
+    fixture: { ...RUNNING_FIXTURE, wallet: "orca-import" },
+    onboarding: "dismissed",
+    bootstrap: "none",
+    readyText: null,
   },
   "account-restart-dark": {
     fixture: { ...AGENT_STATUS_FIXTURE, wallet: "orca-restart" },

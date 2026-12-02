@@ -620,6 +620,33 @@ fn read_saved_store(root: &Path) -> Option<OrcaStore> {
     store
 }
 
+/// Lê o store direto do disco, sem usar o espelho nem o cache. Na
+/// importação, não abrimos o WAL: até uma conexão somente leitura pode
+/// criar ou alterar os arquivos auxiliares do SQLite em uso pelo Orca.
+pub(super) fn read_store_for_import(file: &StoreFile, root: &Path) -> Option<OrcaStore> {
+    match file {
+        StoreFile::Legacy(path) => {
+            let data: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+            data.get("settings")?.as_object()?;
+            Some(parse_store(&data, root))
+        }
+        StoreFile::Database(path) => {
+            let has_transaction = || {
+                ["-wal", "-journal"]
+                    .iter()
+                    .any(|suffix| side_file(path, suffix).exists())
+            };
+            let before = stamp(path)?;
+            if has_transaction() {
+                return None;
+            }
+            let connection = open_database_with_mode(path, true).ok()?;
+            let (_, store) = read_account_document(&connection, root, None).ok()?;
+            (!has_transaction() && stamp(path) == Some(before)).then_some(store)
+        }
+    }
+}
+
 /// Reads the settings document of Orca's SQLite profile state.
 ///
 /// The payload can be large, so the query returns it only when the
@@ -630,11 +657,18 @@ fn read_database(
     root: &Path,
     cached: Option<&CachedStore>,
 ) -> Result<(Option<(i64, String)>, OrcaStore), String> {
+    read_account_document(&open_database(database)?, root, cached)
+}
+
+fn read_account_document(
+    connection: &rusqlite::Connection,
+    root: &Path,
+    cached: Option<&CachedStore>,
+) -> Result<(Option<(i64, String)>, OrcaStore), String> {
     use rusqlite::OptionalExtension;
     let known = cached
         .filter(|cached| cached.store.is_some())
         .and_then(|cached| cached.version.clone());
-    let connection = open_database(database)?;
     let row = connection
         .query_row(
             "SELECT revision, content_hash,
@@ -691,7 +725,6 @@ fn read_database(
 /// Orca can delete its `-wal` file after these checks, when it closes the
 /// database. `held_store` keeps Halv from reading while Orca quits.
 fn open_database(database: &Path) -> Result<rusqlite::Connection, String> {
-    use rusqlite::{config::DbConfig, Connection, OpenFlags};
     let wal = side_file(database, "-wal").exists();
     if wal && !side_file(database, "-shm").exists() {
         return Err("Orca's database has a write-ahead log without its index.".to_string());
@@ -701,6 +734,14 @@ fn open_database(database: &Path) -> Result<rusqlite::Connection, String> {
     } else {
         !wal && !side_file(database, "-journal").exists()
     };
+    open_database_with_mode(database, immutable)
+}
+
+fn open_database_with_mode(
+    database: &Path,
+    immutable: bool,
+) -> Result<rusqlite::Connection, String> {
+    use rusqlite::{config::DbConfig, Connection, OpenFlags};
     let connection = Connection::open_with_flags(
         database_uri(database, immutable),
         OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -867,8 +908,16 @@ fn parse_accounts(
 }
 
 /// The config folder that newer Orca gives a Claude account.
-fn claude_profile_home(root: &Path, id: &str) -> PathBuf {
+pub(super) fn claude_profile_home(root: &Path, id: &str) -> PathBuf {
     root.join(CLAUDE_PROFILES_DIR).join(id).join("home")
+}
+
+/// O marcador confirma que o Orca terminou de preparar a pasta da conta.
+pub(super) fn claude_profile_ready(home: &Path) -> bool {
+    home.is_dir()
+        && home
+            .parent()
+            .is_some_and(|account| account.join(CLAUDE_PROFILE_MARKER).is_file())
 }
 
 /// Orca's folder of an account whose entry names no folder.
@@ -1368,11 +1417,7 @@ pub(super) fn claude_route(root: &Path) -> ClaudeRoute {
     if !home.is_absolute() {
         return ClaudeRoute::Unreadable;
     }
-    let ready = home.is_dir()
-        && home
-            .parent()
-            .is_some_and(|account| account.join(CLAUDE_PROFILE_MARKER).is_file());
-    if ready {
+    if claude_profile_ready(&home) {
         ClaudeRoute::Profile(home)
     } else {
         ClaudeRoute::NotSetUp(home)

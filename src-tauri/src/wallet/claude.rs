@@ -167,6 +167,112 @@ fn identity_from_state(state: &Value) -> Option<AccountIdentity> {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProfileLogin {
+    Present,
+    Absent,
+    Unverified,
+}
+
+/// An identity in `.claude.json` can outlive a login. Only a definitive
+/// absence from both stores is a reason to require a new login.
+pub(super) fn profile_login(home: &Path) -> ProfileLogin {
+    profile_login_from(
+        home,
+        cfg!(not(test)) && env::var_os("CLAUDE_SECURESTORAGE_CONFIG_DIR").is_some(),
+        probe_profile_keychain,
+    )
+}
+
+pub(super) fn profile_login_from(
+    home: &Path,
+    external_storage: bool,
+    probe_keychain: impl FnOnce(&Path) -> ProfileLogin,
+) -> ProfileLogin {
+    if external_storage {
+        // Do not read the external store: it may hold a different account.
+        return ProfileLogin::Unverified;
+    }
+    let file = match fs::read_to_string(home.join(".credentials.json")) {
+        Ok(contents) => profile_login_from_json(&contents),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ProfileLogin::Absent,
+        Err(_) => ProfileLogin::Unverified,
+    };
+    if file == ProfileLogin::Present {
+        return file;
+    }
+    match (file, probe_keychain(home)) {
+        (_, ProfileLogin::Present) => ProfileLogin::Present,
+        (ProfileLogin::Absent, ProfileLogin::Absent) => ProfileLogin::Absent,
+        _ => ProfileLogin::Unverified,
+    }
+}
+
+fn profile_login_from_json(contents: &str) -> ProfileLogin {
+    let Ok(Value::Object(json)) = serde_json::from_str(contents) else {
+        return ProfileLogin::Unverified;
+    };
+    match json.get("claudeAiOauth") {
+        None => ProfileLogin::Absent,
+        Some(Value::Object(oauth)) => {
+            let tokens = [oauth.get("accessToken"), oauth.get("refreshToken")];
+            if tokens
+                .iter()
+                .flatten()
+                .any(|value| value.as_str().is_some_and(|token| !token.trim().is_empty()))
+            {
+                ProfileLogin::Present
+            } else if tokens.iter().flatten().any(|value| !value.is_string()) {
+                ProfileLogin::Unverified
+            } else {
+                ProfileLogin::Absent
+            }
+        }
+        Some(_) => ProfileLogin::Unverified,
+    }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+fn probe_profile_keychain(home: &Path) -> ProfileLogin {
+    use security_framework::item::{ItemClass, ItemSearchOptions};
+    const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+
+    let Ok(canonical) = home.canonicalize() else {
+        return ProfileLogin::Unverified;
+    };
+    let mut services = std::collections::BTreeSet::new();
+    for path in [home, &canonical] {
+        // Claude can normalize Unicode when deriving the service name. Do
+        // not infer absence from a spelling we cannot match with certainty.
+        let Some(text) = path.to_str().filter(|text| text.is_ascii()) else {
+            return ProfileLogin::Unverified;
+        };
+        let plain = text.trim_end_matches('/');
+        for spelling in [text, plain, &format!("{plain}/")] {
+            services.insert(keychain_service(Some(Path::new(spelling))));
+        }
+    }
+    for service in services {
+        // Query for existence only. Unlike the `security` CLI, the native
+        // API keeps lookup errors distinct from errSecItemNotFound.
+        let result = ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .service(&service)
+            .search();
+        if !result.is_err_and(|error| error.code() == ERR_SEC_ITEM_NOT_FOUND) {
+            // An item we didn't decrypt or an inaccessible keychain is not
+            // proof of either a usable login or its absence.
+            return ProfileLogin::Unverified;
+        }
+    }
+    ProfileLogin::Absent
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn probe_profile_keychain(_home: &Path) -> ProfileLogin {
+    ProfileLogin::Absent
+}
+
 /// Reads the subscription type from the stored credential, when Halv can
 /// read it without a prompt.
 pub(super) fn read_plan(home: &Path) -> Option<String> {

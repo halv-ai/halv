@@ -28,6 +28,7 @@
     "allow-wallet-stale-sessions",
     "allow-wallet-keep-sessions",
     "allow-wallet-restart-check",
+    "allow-wallet-orca-import",
     "allow-agent-cli-install",
     "allow-agent-session-create",
     "allow-agent-terminal-create",

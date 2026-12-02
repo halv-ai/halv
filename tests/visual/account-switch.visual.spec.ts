@@ -415,11 +415,14 @@ test("the account owner switch moves the accounts from Orca to Halv and back", a
   await expect(toggle).not.toBeChecked();
   await expect(owner).toContainText("Halv stops syncing accounts with Orca.");
   await expect(dialog.getByText("Synced with Orca").first()).toBeVisible();
+  const importar = owner.getByRole("button", { name: "Import accounts from Orca" });
+  await expect(importar).toHaveCount(0);
 
   // The change applies at once, without a restart.
   await toggle.check();
   await expect(toggle).toBeChecked();
   await expect(dialog.getByText("Synced with Orca")).toHaveCount(0);
+  await expect(importar).toBeVisible();
 
   await toggle.uncheck();
   await expect(toggle).not.toBeChecked();
@@ -430,4 +433,20 @@ test("without Orca and without a choice, the account owner switch stays away", a
   const dialog = await openConnections(page, "marketing-app-dark");
   await expect(dialog.getByRole("checkbox", { name: /^Rotate Claude accounts automatically/ })).toBeVisible();
   await expect(dialog.locator("[data-accounts-owner-setting]")).toHaveCount(0);
+});
+
+
+test("importa as pastas do Orca e pede login para o Claude legado", async ({ page }) => {
+  const dialog = await openConnections(page, "orca-import");
+  const importar = dialog.getByRole("button", { name: "Import accounts from Orca" });
+  await importar.click();
+  await expect(dialog.getByText("Linked: 3 · Need sign-in: 1 · Unchanged: 0")).toBeVisible();
+  const claude = dialog.getByRole("group", { name: "Claude accounts" });
+  const codex = dialog.getByRole("group", { name: "Codex accounts" });
+  await expect(claude.getByText("dev@acme.example")).toBeVisible();
+  await expect(codex.getByText("ops@acme.example")).toBeVisible();
+  await expect(claude.getByRole("button", { name: "Sign in as research@lab.example" })).toBeVisible();
+  await importar.click();
+  await expect(dialog.getByText("Linked: 0 · Need sign-in: 0 · Unchanged: 4")).toBeVisible();
+  await expect(claude.getByText("research@lab.example")).toHaveCount(1);
 });

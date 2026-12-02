@@ -1,4 +1,5 @@
 import { ipc } from "./ipc.ts";
+import type { Translate } from "./i18n/runtime.tsx";
 import { deriveSavingsMeasurement } from "./savingsMeasurement.ts";
 import type {
   CredentialProfile,
@@ -322,6 +323,12 @@ export const RESUME_TRANSCRIPT_MISSING_ERROR = "resume-transcript-missing:";
 export function isResumeTranscriptMissing(cause: unknown) {
   const message = cause instanceof Error ? cause.message : String(cause);
   return message.startsWith(RESUME_TRANSCRIPT_MISSING_ERROR);
+}
+
+export function resumeErrorMessage(cause: unknown, t: Translate) {
+  return isResumeTranscriptMissing(cause)
+    ? t("This conversation is not available on the active account. Switch to the account that started it, then select Resume.")
+    : errorMessage(cause);
 }
 
 export type AgentSessionCreateInput = {
