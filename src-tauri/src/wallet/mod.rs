@@ -980,6 +980,12 @@ impl Wallet {
             }
             identity.plan = claude::read_plan(&home);
         }
+        // The folder of the old login, when the account signs in again.
+        let old_folder = target_account_id
+            .and_then(|target| self.find(provider, target))
+            .filter(|account| account.linked_home.is_none())
+            .map(|account| account.folder_name().to_string())
+            .filter(|folder| folder != id);
         let now = chrono::Utc::now().to_rfc3339();
         let previous = self.provider(provider).clone();
         let registry = self.provider_mut(provider);
@@ -990,6 +996,10 @@ impl Wallet {
             return Err(error);
         }
         self.mark_kept_folder(provider, id, &account_id);
+        // Only after the save: the registry names the new folder now.
+        if let Some(old_folder) = old_folder {
+            self.retire_folder(provider, &old_folder, &account_id);
+        }
         Ok(true)
     }
 
@@ -1117,6 +1127,33 @@ impl Wallet {
         }
         if let Err(error) = self.write_marker(provider, folder, account_id) {
             eprintln!("wallet: could not mark the folder of an account: {error}");
+        }
+    }
+
+    /// Takes the old folder `name` of the account `account_id` out of use,
+    /// after a new sign-in of the account moved its login to another folder.
+    ///
+    /// Why: only the current folder of an account can link to it again.
+    /// Halv 1.0.4 drops the `folder` field of the registry. If the old
+    /// folder still named the account, a later start could link the old
+    /// folder to the account again, and delete the new one as a second copy.
+    ///
+    /// The old folder gets the marker of Halv 1.0.4 again, so it is a usual
+    /// sign-in folder. The startup sweep of this version and of 1.0.4
+    /// deletes it as a second copy of the account. A folder with the name
+    /// of the account id cannot get a marker that leaves the account, so
+    /// Halv deletes it now. The caller saved the new folder before.
+    fn retire_folder(&self, provider: WalletProvider, name: &str, account_id: &str) {
+        if !self
+            .folder_marker(provider, name)
+            .is_some_and(|marker| marker.id == account_id)
+        {
+            return;
+        }
+        if name == account_id {
+            self.discard_folder(provider, name);
+        } else if let Err(error) = self.write_marker(provider, name, name) {
+            eprintln!("wallet: could not mark the old folder of an account: {error}");
         }
     }
 

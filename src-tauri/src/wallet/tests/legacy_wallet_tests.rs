@@ -241,3 +241,167 @@ fn a_folder_that_kept_an_imported_id_survives_a_downgrade_to_1_0_4() {
     wallet.remove(WalletProvider::Claude, &target).unwrap();
     assert!(!folder.exists());
 }
+
+/// A finished sign-in folder with the name `name`, as `begin_add` makes it.
+/// The file `tag` tells the folders apart.
+fn signed_in_folder(wallet: &Wallet, name: &str, tag: &str) -> PathBuf {
+    let folder = wallet.account_dir(WalletProvider::Claude, name);
+    fs::create_dir_all(folder.join(HOME_DIR)).unwrap();
+    wallet
+        .write_marker(WalletProvider::Claude, name, name)
+        .unwrap();
+    sign_in_claude(&folder.join(HOME_DIR), "one@example.com", "org-one");
+    fs::write(folder.join(HOME_DIR).join("tag"), tag).unwrap();
+    folder
+}
+
+fn deleted_keychain_homes() -> Vec<PathBuf> {
+    claude::DELETED_KEYCHAIN_HOMES.with(|homes| homes.borrow().clone())
+}
+
+/// Sets `needs_sign_in` on the account `id`, as a request for a new
+/// sign-in does.
+fn ask_for_a_new_sign_in(wallet: &mut Wallet, id: &str) {
+    wallet
+        .registry
+        .claude
+        .accounts
+        .iter_mut()
+        .find(|account| account.id == id)
+        .unwrap()
+        .needs_sign_in = true;
+    wallet.save().unwrap();
+}
+
+/// An account that kept its id signs in again, and its login moves from
+/// the folder `old` to the folder `new`. Then Halv 1.0.4 saves the
+/// registry without `folder`. The next start must link the account to
+/// `new`, never to `old`, and must not delete `new` or its Keychain items.
+/// The sweep goes through the folders in name order, so the test runs with
+/// both orders.
+fn a_new_sign_in_of_a_kept_account_survives_1_0_4(old: &str, new: &str) {
+    let claude = WalletProvider::Claude;
+    let scratch = Scratch::new("relogin-1-0-4");
+    let registry = scratch.0.join(ROOT_DIR).join(REGISTRY_FILE);
+    let mut wallet = scratch.open();
+    let target = "5d3a91c07e2b";
+    let mut placeholder = AccountRecord::new(
+        target.to_string(),
+        AccountIdentity {
+            email: "one@example.com".to_string(),
+            organization_id: Some("org-one".to_string()),
+            organization_name: Some("Org".to_string()),
+            plan: None,
+        },
+        "2026-11-20T14:03:11+00:00".to_string(),
+    );
+    placeholder.needs_sign_in = true;
+    wallet.registry.claude.accounts.push(placeholder);
+    wallet.save().unwrap();
+
+    // The first sign-in in Halv keeps the id, and the login is in `old`.
+    let old_folder = signed_in_folder(&wallet, old, "old");
+    assert!(wallet.finish_add(claude, old, Some(target)).unwrap());
+    assert_eq!(
+        wallet.find(claude, target).unwrap().folder.as_deref(),
+        Some(old)
+    );
+
+    // The second sign-in moves the login to `new`.
+    ask_for_a_new_sign_in(&mut wallet, target);
+    let new_folder = signed_in_folder(&wallet, new, "new");
+    assert!(wallet.finish_add(claude, new, Some(target)).unwrap());
+    let signed_in = wallet.state().claude;
+    assert_eq!(signed_in.accounts.len(), 1);
+    assert_eq!(signed_in.accounts[0].id, target);
+    assert_eq!(
+        wallet.find(claude, target).unwrap().folder.as_deref(),
+        Some(new)
+    );
+
+    // Only the new folder names the account. The old folder has the marker
+    // of 1.0.4 again, so no start can link it to the account.
+    let marker: serde_json::Value =
+        serde_json::from_slice(&fs::read(new_folder.join(MARKER_FILE)).unwrap()).unwrap();
+    assert_eq!(marker["id"], target);
+    assert_eq!(marker["folder"], new);
+    assert_eq!(
+        fs::read_to_string(old_folder.join(MARKER_FILE)).unwrap(),
+        marker_1_0_4("claude", old)
+    );
+    assert!(
+        old_folder.exists(),
+        "the sweep at the next start deletes it"
+    );
+    assert_eq!(deleted_keychain_homes(), Vec::<PathBuf>::new());
+
+    // 1.0.4 runs and saves the registry without `folder`. 1.0.4 does not
+    // own the new folder, so it leaves it.
+    assert!(!owned_by_1_0_4("claude", &new_folder));
+    saved_by_1_0_4(&registry);
+    let reopened = scratch.open();
+    assert_eq!(reopened.state().claude, signed_in);
+    assert_eq!(
+        reopened.find(claude, target).unwrap().folder.as_deref(),
+        Some(new)
+    );
+    assert_eq!(
+        reopened.active_home(claude),
+        ActiveHome::Managed(new_folder.join(HOME_DIR))
+    );
+    assert_eq!(
+        fs::read_to_string(new_folder.join(HOME_DIR).join("tag")).unwrap(),
+        "new"
+    );
+    // The sweep deleted the old login and its Keychain items, and only it.
+    assert!(!old_folder.exists());
+    assert_eq!(deleted_keychain_homes(), vec![old_folder.join(HOME_DIR)]);
+}
+
+#[test]
+fn a_new_sign_in_of_a_kept_account_survives_1_0_4_when_the_old_folder_sorts_first() {
+    a_new_sign_in_of_a_kept_account_survives_1_0_4("1b3c6fc41130", "f4f098a30fc9");
+}
+
+#[test]
+fn a_new_sign_in_of_a_kept_account_survives_1_0_4_when_the_new_folder_sorts_first() {
+    a_new_sign_in_of_a_kept_account_survives_1_0_4("f4f098a30fc9", "1b3c6fc41130");
+}
+
+/// An account with its login in the folder with its own id signs in again.
+/// No marker can take that folder from the account, so Halv deletes it
+/// after the registry names the new folder. Then 1.0.4 cannot point the
+/// account back to the old login, and the next start links the new folder.
+#[test]
+fn a_new_sign_in_deletes_an_old_folder_with_the_account_id_after_the_save() {
+    let claude = WalletProvider::Claude;
+    let scratch = Scratch::new("relogin-own-id");
+    let registry = scratch.0.join(ROOT_DIR).join(REGISTRY_FILE);
+    let mut wallet = scratch.open();
+    let target = "5d3a91c07e2b";
+    let old_folder = signed_in_folder(&wallet, target, "old");
+    assert!(wallet.sweep_orphans(), "the sweep adopts the folder");
+    wallet.save().unwrap();
+    assert_eq!(wallet.find(claude, target).unwrap().folder, None);
+
+    ask_for_a_new_sign_in(&mut wallet, target);
+    let new = "0a1b2c3d4e5f";
+    let new_folder = signed_in_folder(&wallet, new, "new");
+    assert!(wallet.finish_add(claude, new, Some(target)).unwrap());
+
+    // The saved registry names the new folder, and the old one is gone.
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
+    assert_eq!(saved["claude"]["accounts"][0]["id"], target);
+    assert_eq!(saved["claude"]["accounts"][0]["folder"], new);
+    assert!(!old_folder.exists());
+    assert_eq!(deleted_keychain_homes(), vec![old_folder.join(HOME_DIR)]);
+
+    saved_by_1_0_4(&registry);
+    let reopened = scratch.open();
+    assert_eq!(
+        reopened.active_home(claude),
+        ActiveHome::Managed(new_folder.join(HOME_DIR))
+    );
+    assert!(new_folder.join(HOME_DIR).join("tag").is_file());
+    assert_eq!(deleted_keychain_homes(), vec![old_folder.join(HOME_DIR)]);
+}
