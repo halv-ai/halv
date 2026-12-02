@@ -996,3 +996,238 @@ fn only_an_orca_folder_with_the_projects_link_sees_the_user_transcripts() {
         ORCA_SESSION
     ));
 }
+
+/// The first start of 1.0.5 on a profile where Orca owned the accounts.
+#[test]
+fn the_first_start_imports_orca_once_without_touching_orca() {
+    use crate::preferences::{accounts_owner_in_file, preferences_path, PreferencesManager};
+
+    let scratch = Scratch::new("orca-start-import");
+    let root = orca_import_fixture(&scratch);
+    let mut wallet = scratch.open();
+    wallet.orca = Some(root.clone());
+    // Orca is installed, but without a saved owner Halv never looks for it.
+    wallet.orca_installed = orca_app_never_checked;
+    let prefs = PreferencesManager::open(&scratch.0).unwrap();
+    let path = preferences_path(&scratch.0);
+    let orca_before = snapshot_tree(&root);
+    assert_eq!(wallet.owner, None);
+    assert_eq!(wallet.state().store, WalletStoreKind::Halv);
+
+    let outcome = wallet.import_orca_at_start(|| prefs.set_accounts_owner(AccountsOwner::Halv));
+    assert_eq!(
+        outcome,
+        orca_import::StartImport::Imported(orca_import::WalletOrcaImportCounts {
+            linked: 3,
+            needs_sign_in: 2,
+            unchanged: 0
+        })
+    );
+    // Read-only: no byte, link, or SQLite side file changed in Orca's folder.
+    assert_eq!(snapshot_tree(&root), orca_before);
+    assert_eq!(wallet.owner, Some(AccountsOwner::Halv));
+    assert_eq!(accounts_owner_in_file(&path), Some(AccountsOwner::Halv));
+
+    // Orca's accounts stay in the list, and Orca's active accounts stay
+    // active, so new panes keep their account after the update.
+    let state = wallet.state();
+    assert_eq!(state.store, WalletStoreKind::Halv);
+    assert_eq!(state.orca_import_error, None);
+    assert_eq!(state.claude.accounts.len(), 3);
+    assert_eq!(state.codex.accounts.len(), 2);
+    let claude = account(&state.claude, "one@example.com");
+    assert_eq!(state.claude.active_id.as_deref(), Some(claude.id.as_str()));
+    let codex = account(&state.codex, "codex@example.com");
+    assert_eq!(state.codex.active_id.as_deref(), Some(codex.id.as_str()));
+    assert_eq!(
+        wallet.active_home(WalletProvider::Codex),
+        ActiveHome::Linked(root.join("codex-accounts/c1/home"))
+    );
+    assert_eq!(
+        wallet.active_home(WalletProvider::Claude),
+        ActiveHome::Linked(root.join("claude-profiles/a1/home"))
+    );
+
+    // The saved owner stops the import at the next start.
+    let registry = wallet.registry.clone();
+    assert_eq!(
+        wallet.import_orca_at_start(|| -> Result<(), String> {
+            panic!("a second start must not save the owner again")
+        }),
+        orca_import::StartImport::Skipped
+    );
+    assert_eq!(wallet.registry, registry);
+    assert_eq!(snapshot_tree(&root), orca_before);
+}
+
+#[test]
+fn a_repeated_start_import_is_idempotent() {
+    let scratch = Scratch::new("orca-start-import-twice");
+    let root = orca_import_fixture(&scratch);
+    let mut wallet = scratch.open();
+    wallet.orca = Some(root.clone());
+    wallet.orca_installed = orca_app_never_checked;
+    // A failed save of the owner keeps the default, so the next start
+    // runs the import again.
+    let first = wallet.import_orca_at_start(|| Err::<(), _>("disk full".to_string()));
+    assert!(matches!(first, orca_import::StartImport::Imported(_)));
+    assert_eq!(wallet.owner, None);
+    let registry = wallet.registry.clone();
+
+    let mut reopened = scratch.open();
+    reopened.orca = Some(root);
+    reopened.orca_installed = orca_app_never_checked;
+    assert_eq!(
+        reopened.import_orca_at_start(|| Ok(())),
+        orca_import::StartImport::Imported(orca_import::WalletOrcaImportCounts {
+            linked: 0,
+            needs_sign_in: 0,
+            unchanged: 5
+        })
+    );
+    assert_eq!(reopened.registry, sanitize(registry));
+    assert_eq!(reopened.owner, Some(AccountsOwner::Halv));
+}
+
+#[test]
+fn a_failed_start_import_keeps_the_error_and_offers_the_import() {
+    use crate::preferences::{accounts_owner_in_file, preferences_path, PreferencesManager};
+
+    let scratch = Scratch::new("orca-start-import-failed");
+    let root = orca_import_fixture(&scratch);
+    // A running Orca keeps a write-ahead log. Halv does not read the store
+    // then, so it cannot change Orca's files.
+    let wal = root.join("profiles/work/profile-state.db-wal");
+    fs::write(&wal, b"").unwrap();
+    let mut wallet = scratch.open();
+    wallet.orca = Some(root.clone());
+    wallet.orca_installed = orca_app_never_checked;
+    let prefs = PreferencesManager::open(&scratch.0).unwrap();
+    let path = preferences_path(&scratch.0);
+    let orca_before = snapshot_tree(&root);
+
+    let outcome = wallet.import_orca_at_start(|| prefs.set_accounts_owner(AccountsOwner::Halv));
+    assert_eq!(
+        outcome,
+        orca_import::StartImport::Failed(orca_import::ORCA_STORE_UNREADABLE.to_string())
+    );
+    assert_eq!(snapshot_tree(&root), orca_before);
+    // Nothing is saved, so the next start tries again.
+    assert_eq!(wallet.owner, None);
+    assert_eq!(accounts_owner_in_file(&path), None);
+    // The accounts do not go away silently: the UI gets the reason and
+    // the offer to import.
+    let state = wallet.state();
+    assert_eq!(state.store, WalletStoreKind::Halv);
+    assert_eq!(
+        state.orca_import_error.as_deref(),
+        Some(orca_import::ORCA_STORE_UNREADABLE)
+    );
+    assert!(state.orca_import);
+    let json = serde_json::to_value(&state).unwrap();
+    assert_eq!(json["orcaImportError"], orca_import::ORCA_STORE_UNREADABLE);
+
+    // "Import from Orca" after Orca quits clears the error.
+    fs::remove_file(&wal).unwrap();
+    let counts = import_orca_and_take_ownership(&mut wallet, || {
+        prefs.set_accounts_owner(AccountsOwner::Halv)
+    })
+    .unwrap();
+    assert_eq!(counts.linked, 3);
+    let state = wallet.state();
+    assert_eq!(state.orca_import_error, None);
+    assert!(serde_json::to_value(&state)
+        .unwrap()
+        .get("orcaImportError")
+        .is_none());
+    assert_eq!(accounts_owner_in_file(&path), Some(AccountsOwner::Halv));
+}
+
+#[test]
+fn the_start_import_runs_only_without_a_saved_owner_and_with_orca_data() {
+    let scratch = Scratch::new("orca-start-import-skip");
+    // An explicit `orca` keeps Orca as the owner.
+    let mut wallet = orca_wallet(&scratch, true);
+    let never = || -> Result<(), String> { panic!("no owner is saved") };
+    assert_eq!(
+        wallet.import_orca_at_start(never),
+        orca_import::StartImport::Skipped
+    );
+    assert_eq!(wallet.owner, Some(AccountsOwner::Orca));
+    assert_eq!(wallet.state().store, WalletStoreKind::Orca);
+
+    // An explicit `halv` already had its chance to import.
+    wallet
+        .set_owner(Some(AccountsOwner::Halv), || Ok(()))
+        .unwrap();
+    assert_eq!(
+        wallet.import_orca_at_start(never),
+        orca_import::StartImport::Skipped
+    );
+    assert!(wallet.provider(WalletProvider::Codex).accounts.is_empty());
+
+    // No Orca data on this computer.
+    let mut wallet = scratch.open();
+    wallet.orca = Some(scratch.0.join("no-orca"));
+    wallet.orca_installed = orca_app_never_checked;
+    assert_eq!(
+        wallet.import_orca_at_start(never),
+        orca_import::StartImport::Skipped
+    );
+    assert_eq!(wallet.owner, None);
+
+    // Orca's store without accounts: nothing to import, and Halv saves
+    // the owner so it does not read the store again.
+    let empty = scratch.0.join("empty-orca");
+    fs::create_dir_all(&empty).unwrap();
+    fs::write(empty.join("orca-data.json"), r#"{ "settings": {} }"#).unwrap();
+    wallet.orca = Some(empty);
+    let mut saved = false;
+    assert_eq!(
+        wallet.import_orca_at_start(|| {
+            saved = true;
+            Ok(())
+        }),
+        orca_import::StartImport::Empty
+    );
+    assert!(saved);
+    assert_eq!(wallet.owner, Some(AccountsOwner::Halv));
+    assert_eq!(wallet.state().orca_import_error, None);
+}
+
+/// "Add account" in the default Halv mode, with Orca installed: Halv's own
+/// sign-in flow, no Orca call, and no write to Orca's files.
+#[test]
+fn halv_mode_adds_claude_and_codex_accounts_without_orca() {
+    let scratch = Scratch::new("halv-add-with-orca");
+    let root = orca_import_fixture(&scratch);
+    let mut wallet = scratch.open();
+    wallet.orca = Some(root.clone());
+    wallet.orca_installed = orca_app_never_checked;
+    let orca_before = snapshot_tree(&root);
+    // `wallet_add_launch` and `wallet_add_finish` take the Orca path only
+    // with an Orca route. The default owner has none.
+    assert_eq!(wallet.orca_root(), None);
+
+    let pending = wallet.begin_add(WalletProvider::Claude).unwrap();
+    assert!(pending.home.starts_with(scratch.0.join(ROOT_DIR)));
+    sign_in_claude(&pending.home, "new-claude@example.com", "org-new");
+    assert!(wallet
+        .finish_add(WalletProvider::Claude, &pending.id, None)
+        .unwrap());
+    let codex_id = add_codex(&mut wallet, "new-codex@example.com", "acct-new").unwrap();
+
+    let state = wallet.state();
+    assert_eq!(state.store, WalletStoreKind::Halv);
+    assert_eq!(state.claude.active_id.as_deref(), Some(pending.id.as_str()));
+    assert_eq!(
+        account(&state.claude, "new-claude@example.com").id,
+        pending.id
+    );
+    assert_eq!(state.codex.active_id.as_deref(), Some(codex_id.as_str()));
+    assert_eq!(
+        wallet.active_home(WalletProvider::Claude),
+        ActiveHome::Managed(wallet.home(WalletProvider::Claude, &pending.id))
+    );
+    assert_eq!(snapshot_tree(&root), orca_before);
+}

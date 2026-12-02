@@ -411,7 +411,7 @@ test("the account owner switch moves the accounts from Orca to Halv and back", a
   const dialog = await openConnections(page, "status-bar-orca");
   const owner = dialog.locator("[data-accounts-owner-setting]");
   const toggle = owner.getByRole("checkbox", { name: /^Manage accounts in Halv only/ });
-  // Without a saved choice, Orca owns the accounts, as before.
+  // Orca owns the accounts only after an explicit `orca` choice.
   await expect(toggle).not.toBeChecked();
   await expect(owner).toContainText("Halv stops syncing accounts with Orca.");
   await expect(dialog.getByText("Synced with Orca").first()).toBeVisible();
@@ -435,6 +435,41 @@ test("without Orca and without a choice, the account owner switch stays away", a
   await expect(dialog.locator("[data-accounts-owner-setting]")).toHaveCount(0);
 });
 
+
+test("a failed Orca import at startup says why and offers Import from Orca", async ({ page }) => {
+  const dialog = await openConnections(page, "orca-import-failed");
+  const failure = dialog.locator("[data-orca-import-failure]");
+  await expect(failure).toContainText("Halv could not import your Orca accounts.");
+  await expect(failure).toContainText("Halv could not read Orca's accounts. Quit Orca, then try again.");
+  // Halv owns the accounts by default, also with Orca on the computer.
+  await expect(dialog.getByText("Synced with Orca")).toHaveCount(0);
+  await expect(dialog.getByRole("checkbox", { name: /^Manage accounts in Halv only/ })).toBeChecked();
+
+  await failure.getByRole("button", { name: "Import from Orca" }).click();
+  await expect(failure).toHaveCount(0);
+  const claude = dialog.getByRole("group", { name: "Claude accounts" });
+  const codex = dialog.getByRole("group", { name: "Codex accounts" });
+  await expect(claude.getByText("dev@acme.example")).toBeVisible();
+  await expect(codex.getByText("ops@acme.example")).toBeVisible();
+});
+
+test("Halv mode adds Claude and Codex accounts with its own sign-in", async ({ page }) => {
+  const dialog = await openConnections(page, "orca-import-failed");
+  await expect(dialog.getByText("Synced with Orca")).toHaveCount(0);
+  for (const [provider, group] of [["Claude", "Claude accounts"], ["Codex", "Codex accounts"]] as const) {
+    const accounts = dialog.getByRole("group", { name: group });
+    const before = await accounts.getByRole("radio").count();
+    await dialog.getByRole("region", { name: provider === "Claude" ? "Claude Code" : "Codex", exact: true })
+      .getByRole("button", { name: "Add account" }).click();
+    const add = dialog.getByRole("region", { name: `Add ${provider} account` });
+    await expect(add).toContainText(`Sign in to the new ${provider} account in the terminal.`);
+    await add.getByRole("button", { name: "Save account" }).click();
+    await expect(add).toHaveCount(0);
+    await expect(accounts.getByRole("radio")).toHaveCount(before + 1);
+  }
+  // No add goes through Orca.
+  await expect(dialog.getByText(/Orca now adds Claude accounts|could not (find|reach) (the )?Orca/)).toHaveCount(0);
+});
 
 test("importa as pastas do Orca e pede login para o Claude legado", async ({ page }) => {
   const dialog = await openConnections(page, "orca-import");

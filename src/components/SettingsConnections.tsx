@@ -264,6 +264,12 @@ export function SettingsConnections(props: Props) {
   return (
     <div className="space-y-4">
       <div className="flex justify-end"><button type="button" className="text-xs text-content-muted hover:text-content-primary disabled:opacity-50" onClick={() => void refresh()} disabled={loading || busy}>{t("Refresh")}</button></div>
+      <OrcaImportFailure
+        disabled={busy}
+        pending={walletManagementPending}
+        setPending={setWalletManagementPending}
+        onImported={props.onConnectionsChanged}
+      />
       <div className="settings-provider-grid">
         {(["codex", "claude", "gemini", "antigravity"] as const).map((agent) => {
           const ready = cliSubscriptionReady(lanes, agent);
@@ -356,7 +362,7 @@ function AccountsOwnerSetting({ disabled, pending, setPending, onImported }: {
     };
   }, []);
   if (!loaded || !ownerLoaded) return null;
-  const showOwner = accountsOwnerSwitchVisible(state.store, owner);
+  const showOwner = accountsOwnerSwitchVisible(state, owner);
   const showImport = state.store === "halv" && state.orcaImport === true;
   if (!showOwner && !showImport && !importFeedback) return null;
 
@@ -423,6 +429,47 @@ function AccountsOwnerSetting({ disabled, pending, setPending, onImported }: {
           {importFeedback.text}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Shows why the automatic Orca import at startup failed, so Orca's accounts
+ * never go away without a word. "Import from Orca" runs the same read-only
+ * import again.
+ */
+function OrcaImportFailure({ disabled, pending, setPending, onImported }: {
+  disabled: boolean;
+  pending: WalletManagementPending;
+  setPending: (pending: WalletManagementPending) => void;
+  onImported: () => void;
+}) {
+  const t = useT();
+  const { state } = useWalletSnapshot();
+  const [retryError, setRetryError] = useState<string | null>(null);
+  if (state.store !== "halv" || !state.orcaImportError) return null;
+
+  async function retry() {
+    setPending("import");
+    setRetryError(null);
+    try {
+      await walletStore.importOrca();
+    } catch (cause) {
+      setRetryError(walletOrcaImportError(cause, t));
+      return;
+    } finally {
+      setPending(null);
+    }
+    onImported();
+  }
+
+  return (
+    <div className="space-y-2 rounded-xl border border-warning/35 bg-warning-surface/45 p-3" data-orca-import-failure role="alert">
+      <p className="text-xs font-medium text-content-primary">{t("Halv could not import your Orca accounts.")}</p>
+      <p className="text-xs text-content-muted">{retryError ?? walletOrcaImportError(new Error(state.orcaImportError), t)}</p>
+      <button type="button" className="settings-secondary-action" disabled={disabled} onClick={() => void retry()}>
+        {pending === "import" ? t("Importing…") : t("Import from Orca")}
+      </button>
     </div>
   );
 }

@@ -290,14 +290,15 @@ export type AppPreferences = {
   showDotShortcut: boolean;
   /**
    * The owner of the Claude and Codex account list. `null` keeps the
-   * default: Orca owns the accounts when it is installed.
+   * default: Halv owns the accounts.
    */
   accounts: { owner: AccountsOwner | null };
 };
 
 /**
  * `halv` keeps Halv's own account list and never reads, calls, or starts
- * Orca. `orca` uses Orca's accounts when Orca is installed.
+ * Orca. `orca` uses Orca's accounts when Orca is installed. Only an
+ * explicit `orca` keeps Orca as the owner.
  */
 export type AccountsOwner = "halv" | "orca";
 

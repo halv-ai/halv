@@ -44,6 +44,8 @@ export type WalletState = {
   recovered: boolean;
   store: WalletStoreKind;
   orcaImport?: boolean;
+  // The automatic Orca import at startup failed. The text tells why.
+  orcaImportError?: string;
 };
 
 export type WalletOrcaImportCounts = {
@@ -382,8 +384,7 @@ export function walletOrcaImportError(cause: unknown, t: Translate) {
 
 /**
  * The saved `accounts.owner`. A missing key, a damaged value, or a failed
- * load reads `null`: the default, where Orca owns the accounts when it is
- * installed.
+ * load reads `null`: the default, where Halv owns the accounts.
  */
 export function accountsOwnerPreference(
   preferences: { accounts?: { owner?: unknown } | null } | null | undefined,
@@ -392,19 +393,21 @@ export function accountsOwnerPreference(
   return owner === "halv" || owner === "orca" ? owner : null;
 }
 
-/** True when the user made Halv the only owner of the accounts. */
+/**
+ * True when Halv owns the accounts. Only an explicit `orca` keeps Orca as
+ * the owner; without a saved choice, Halv owns them.
+ */
 export function halvOwnsAccounts(owner: AccountsOwner | null) {
-  return owner === "halv";
+  return owner !== "orca";
 }
 
 /**
  * The owner switch shows only where Orca matters: Orca owns the accounts
- * now, or the user already chose an owner. Halv does not look for Orca to
- * decide, so the switch never makes Halv read Orca's files.
+ * now, the user already chose an owner, or Halv found Orca's saved store.
  */
 export function accountsOwnerSwitchVisible(
-  store: WalletStoreKind,
+  state: Pick<WalletState, "store" | "orcaImport">,
   owner: AccountsOwner | null,
 ) {
-  return store === "orca" || owner !== null;
+  return state.store === "orca" || owner !== null || state.orcaImport === true;
 }

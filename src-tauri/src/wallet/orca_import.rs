@@ -5,8 +5,8 @@
 //! pede um novo login no Halv, sem copiar a credencial do perfil padrão.
 
 use super::{
-    claude, codex, new_account_id, orca, AccountIdentity, AccountRecord, Wallet, WalletProvider,
-    WalletState,
+    claude, codex, new_account_id, orca, AccountIdentity, AccountRecord, AccountsOwner, Wallet,
+    WalletProvider, WalletState,
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,18 @@ pub struct WalletOrcaImportResult {
     pub counts: WalletOrcaImportCounts,
 }
 
+/// What the automatic Orca import at startup did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum StartImport {
+    /// A saved owner exists, or Orca left no saved store on this computer.
+    Skipped,
+    /// Orca's store has no accounts. Halv saves `halv` as the owner.
+    Empty,
+    Imported(WalletOrcaImportCounts),
+    /// The import failed. The wallet keeps the error for the UI.
+    Failed(String),
+}
+
 /// Como o Halv pode importar uma conta do Orca.
 enum Candidate {
     Linked {
@@ -50,24 +62,106 @@ enum Candidate {
 }
 
 impl Wallet {
-    /// No modo Halv explícito, oferece a ação sem sondar o store do Orca.
-    /// A leitura acontece só depois do clique.
+    /// With an explicit `halv` owner, or after a failed import at startup,
+    /// the UI offers the import without a look at Orca's store. Without a
+    /// saved owner, the offer needs Orca's saved store. The read happens
+    /// only after the click.
     pub(super) fn orca_import_offered(&self) -> bool {
         let Some(root) = self.orca.as_deref() else {
             return false;
         };
-        !self.orca_enabled() || orca::store_file(root).is_some()
+        if self.orca_enabled() {
+            return false;
+        }
+        self.orca_import_error.is_some()
+            || self.owner == Some(AccountsOwner::Halv)
+            || orca::store_file(root).is_some()
     }
 
     /// Importa a partir do store salvo, sem consultar o Orca em execução.
     pub(super) fn import_from_orca(&mut self) -> Result<WalletOrcaImportCounts, String> {
+        let (root, store) = self.saved_orca_store()?;
+        self.import_orca_store(&root, &store, claude::profile_login)
+    }
+
+    /// Reads Orca's saved store for an import. No RPC, no Orca start.
+    fn saved_orca_store(&self) -> Result<(PathBuf, orca::OrcaStore), String> {
         if self.orca_root().is_some() {
             return Err(ORCA_OWNS_ACCOUNTS.to_string());
         }
         let root = self.orca.clone().ok_or(NO_ORCA_ACCOUNTS)?;
         let file = orca::store_file(&root).ok_or(NO_ORCA_ACCOUNTS)?;
         let store = orca::read_store_for_import(&file, &root).ok_or(ORCA_STORE_UNREADABLE)?;
-        self.import_orca_store(&root, &store, claude::profile_login)
+        Ok((root, store))
+    }
+
+    /// The import at the first start without a saved owner. See
+    /// `wallet::import_orca_at_start`. `save` writes `halv` as the owner.
+    pub(super) fn import_orca_at_start<T>(
+        &mut self,
+        save: impl FnOnce() -> Result<T, String>,
+    ) -> StartImport {
+        if self.owner.is_some() {
+            return StartImport::Skipped;
+        }
+        let Some(root) = self.orca.clone() else {
+            return StartImport::Skipped;
+        };
+        if orca::store_file(&root).is_none() {
+            return StartImport::Skipped;
+        }
+        let imported = self.saved_orca_store().and_then(|(root, store)| {
+            let counts = self.import_orca_store(&root, &store, claude::profile_login)?;
+            self.adopt_orca_active(&store);
+            Ok(counts)
+        });
+        let outcome = match imported {
+            Ok(counts) => StartImport::Imported(counts),
+            Err(error) if error == NO_ORCA_ACCOUNTS => StartImport::Empty,
+            Err(error) => {
+                self.orca_import_error = Some(error.clone());
+                return StartImport::Failed(error);
+            }
+        };
+        self.orca_import_error = None;
+        // Why: the saved owner stops later imports at startup. A failed save
+        // only repeats the import at the next start, and the import is
+        // idempotent.
+        if let Err(error) = self.set_owner(Some(AccountsOwner::Halv), save) {
+            eprintln!("wallet: could not save Halv as the owner of the accounts: {error}");
+        }
+        outcome
+    }
+
+    /// Keeps the account that Orca had active, so new panes use the same
+    /// account after the update. Halv's own choice wins, and an account that
+    /// needs a new sign-in stays inactive.
+    fn adopt_orca_active(&mut self, store: &orca::OrcaStore) {
+        let previous = self.registry.clone();
+        for provider in WalletProvider::ALL {
+            let Some(orca_id) = store.provider(provider).active_id.as_deref() else {
+                continue;
+            };
+            let registry = self.provider_mut(provider);
+            if registry.active_id.is_some() {
+                continue;
+            }
+            registry.active_id = registry
+                .accounts
+                .iter()
+                .find(|record| {
+                    record.orca_id.as_deref() == Some(orca_id)
+                        && record.linked_home.is_some()
+                        && !record.needs_sign_in
+                })
+                .map(|record| record.id.clone());
+        }
+        if self.registry != previous {
+            if let Err(error) = self.save() {
+                eprintln!("wallet: could not keep Orca's active account: {error}");
+                self.registry = previous;
+            }
+        }
     }
 
     pub(super) fn import_orca_store(

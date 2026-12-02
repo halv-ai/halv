@@ -260,20 +260,20 @@ test("the account owner preference reads null without a saved choice", () => {
   assert.equal(accountsOwnerPreference({ accounts: { owner: "orca" } }), "orca");
 });
 
-test("only the halv owner makes Halv the only owner of the accounts", () => {
+test("Halv owns the accounts unless the user chose Orca", () => {
   assert.equal(halvOwnsAccounts("halv"), true);
   assert.equal(halvOwnsAccounts("orca"), false);
-  // The default keeps Orca when it is installed (decision M1).
-  assert.equal(halvOwnsAccounts(null), false);
+  // Without a saved choice, Halv owns the accounts, also with Orca.
+  assert.equal(halvOwnsAccounts(null), true);
 });
 
 test("the owner switch shows only where Orca matters", () => {
   // Default, no Orca: nothing to choose.
-  assert.equal(accountsOwnerSwitchVisible("halv", null), false);
-  // Default, Orca owns the accounts.
-  assert.equal(accountsOwnerSwitchVisible("orca", null), true);
+  assert.equal(accountsOwnerSwitchVisible({ store: "halv" }, null), false);
+  // Default, Halv found Orca's saved store.
+  assert.equal(accountsOwnerSwitchVisible({ store: "halv", orcaImport: true }, null), true);
   // A saved choice always shows, so the user can change it back.
-  assert.equal(accountsOwnerSwitchVisible("halv", "halv"), true);
-  assert.equal(accountsOwnerSwitchVisible("halv", "orca"), true);
-  assert.equal(accountsOwnerSwitchVisible("orca", "orca"), true);
+  assert.equal(accountsOwnerSwitchVisible({ store: "halv" }, "halv"), true);
+  assert.equal(accountsOwnerSwitchVisible({ store: "halv" }, "orca"), true);
+  assert.equal(accountsOwnerSwitchVisible({ store: "orca" }, "orca"), true);
 });

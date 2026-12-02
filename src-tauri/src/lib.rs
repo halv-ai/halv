@@ -137,6 +137,9 @@ pub fn run() {
             // Off stops the launch start and gives the `Off` status.
             sidecar_manager.set_enabled(headroom_enabled);
             app.manage(preferences);
+            // Halv owns the accounts now. An update from a version where
+            // Orca owned them copies Orca's saved accounts once.
+            wallet::import_orca_at_start(app.handle());
             app.manage(analytics::AnalyticsManager::open(&app_data_dir)?);
             analytics::listen_for_download_links(app.handle());
             analytics::on_app_start(app.handle());
