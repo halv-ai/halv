@@ -45,6 +45,8 @@ const REGISTRY_VERSION: u32 = 1;
 /// terminal can outlive an app restart.
 const PENDING_GRACE: Duration = Duration::from_secs(6 * 60 * 60);
 pub(crate) const WALLET_CHANGED_EVENT: &str = "wallet-changed";
+/// ID reservado para a pasta padrão do CLI. Os IDs da carteira são hexadecimais.
+pub(crate) const SYSTEM_ACCOUNT_ID: &str = "system";
 
 static WALLET: Mutex<Option<Wallet>> = Mutex::new(None);
 /// Sign-ins that Halv gave to Orca, or is giving now. The UI can finish a
@@ -564,7 +566,11 @@ impl Wallet {
         if let Some(root) = self.orca_root() {
             return orca_active_home(root, provider);
         }
-        match self.provider(provider).active_id.as_deref() {
+        self.managed_home(provider, self.provider(provider).active_id.as_deref())
+    }
+
+    fn managed_home(&self, provider: WalletProvider, id: Option<&str>) -> ActiveHome {
+        match id {
             None => ActiveHome::System,
             Some(id) => {
                 let home = self.home(provider, id);
@@ -575,6 +581,56 @@ impl Wallet {
                 }
             }
         }
+    }
+
+    /// Resolve a pasta e o ID sob o mesmo lock da carteira. Para Claude no
+    /// Orca, o ponteiro de pasta e a seleção mudam separadamente. Sem uma
+    /// associação verificável, não gravamos um ID no histórico da sessão.
+    fn active_launch(&self, provider: WalletProvider) -> (ActiveHome, Option<String>) {
+        if let Some(root) = self.orca_root() {
+            return match provider {
+                WalletProvider::Codex => {
+                    let (home, id) = orca_codex_launch(root);
+                    let id = id.or_else(|| {
+                        matches!(home, ActiveHome::System).then(|| SYSTEM_ACCOUNT_ID.to_owned())
+                    });
+                    (home, id)
+                }
+                WalletProvider::Claude => (orca_active_home(root, provider), None),
+            };
+        }
+        let id = self.provider(provider).active_id.as_deref();
+        (
+            self.managed_home(provider, id),
+            Some(id.unwrap_or(SYSTEM_ACCOUNT_ID).to_owned()),
+        )
+    }
+
+    /// A escolha explícita é do Halv. Um login em uma pasta controlada
+    /// pelo Orca pode mudar sem que o pane mude de pasta.
+    fn account_home(
+        &self,
+        provider: WalletProvider,
+        account_id: &str,
+    ) -> Result<ActiveHome, String> {
+        if self.orca_root().is_some() {
+            return Err("To launch with a chosen account, let Halv manage the accounts in Settings > Connections.".to_string());
+        }
+        if account_id == SYSTEM_ACCOUNT_ID {
+            return Ok(ActiveHome::System);
+        }
+        if !valid_account_id(account_id) || self.find(provider, account_id).is_none() {
+            return Err(format!(
+                "Halv could not find this {} account. Choose another account in Settings > Connections.",
+                provider.display_name()
+            ));
+        }
+        let home = self.home(provider, account_id);
+        Ok(if home.is_dir() {
+            ActiveHome::Managed(home)
+        } else {
+            ActiveHome::Missing(home)
+        })
     }
 
     pub(crate) fn state(&self) -> WalletState {
@@ -887,17 +943,25 @@ fn orca_active_home(root: &Path, provider: WalletProvider) -> ActiveHome {
             orca::ClaudeRoute::NotSetUp(home) => ActiveHome::NotReady(Some(home)),
             orca::ClaudeRoute::Unreadable => ActiveHome::NotReady(None),
         },
-        WalletProvider::Codex => {
-            let Some(store) = orca::read_store(root) else {
-                return ActiveHome::NotReady(None);
+        WalletProvider::Codex => orca_codex_launch(root).0,
+    }
+}
+
+fn orca_codex_launch(root: &Path) -> (ActiveHome, Option<String>) {
+    let Some(store) = orca::read_store(root) else {
+        return (ActiveHome::NotReady(None), None);
+    };
+    let codex = store.provider(WalletProvider::Codex);
+    match codex.active_id.as_deref().and_then(|id| codex.find(id)) {
+        Some(account) => {
+            let home = if account.path.is_dir() {
+                ActiveHome::Linked(account.path.clone())
+            } else {
+                ActiveHome::Missing(account.path.clone())
             };
-            let codex = store.provider(provider);
-            match codex.active_id.as_deref().and_then(|id| codex.find(id)) {
-                Some(account) if account.path.is_dir() => ActiveHome::Linked(account.path.clone()),
-                Some(account) => ActiveHome::Missing(account.path.clone()),
-                None => ActiveHome::System,
-            }
+            (home, Some(account.id.clone()))
         }
+        None => (ActiveHome::System, None),
     }
 }
 
@@ -1090,27 +1154,64 @@ fn subscription_provider(
     })
 }
 
-/// Records the account folder of a new agent pane from its launch
-/// environment.
+/// Registra a pasta do pane com a mesma conta usada no lançamento.
 pub(crate) fn record_launch(
     session_id: &str,
-    agent_kind: AgentKind,
-    lane_kind: SessionLaneKind,
+    account: &SessionAccount,
     env: &[(OsString, OsString)],
 ) {
-    let Some(provider) = subscription_provider(agent_kind, lane_kind) else {
-        return;
+    let home = launches::launch_home(account.provider, env);
+    let account_id = match account.id.as_deref() {
+        Some(SYSTEM_ACCOUNT_ID) => None,
+        Some(id) => Some(id.to_owned()),
+        None => with_wallet(|wallet| Ok(wallet.active_id(account.provider)))
+            .ok()
+            .flatten(),
     };
-    let home = launches::launch_home(provider, env);
-    let account_id = with_wallet(|wallet| Ok(wallet.active_id(provider)))
-        .ok()
-        .flatten();
     if let Some(registry) = LAUNCHES
         .lock()
         .expect("wallet launch lock poisoned")
         .as_mut()
     {
-        registry.record(session_id, provider, home, account_id, now_ms());
+        registry.record(
+            session_id,
+            account.provider,
+            home,
+            account_id,
+            account.pinned,
+            now_ms(),
+        );
+    }
+}
+
+/// Conserva a pasta efetiva do Codex se o supervisor manteve o pane vivo.
+pub(crate) fn pinned_codex_launch_home(session_id: &str) -> Option<PathBuf> {
+    let guard = LAUNCHES.lock().expect("wallet launch lock poisoned");
+    match guard
+        .as_ref()?
+        .pinned_home(session_id, WalletProvider::Codex)?
+    {
+        launches::LaunchHome::Folder(home) => Some(home.clone()),
+        launches::LaunchHome::System => None,
+    }
+}
+
+/// Só as lanes de assinatura de Claude e Codex aceitam uma conta explícita.
+pub(crate) fn check_launch_account(
+    agent_kind: AgentKind,
+    lane_kind: SessionLaneKind,
+    account_id: Option<&str>,
+) -> Result<(), String> {
+    match account_id {
+        None => Ok(()),
+        Some(_) if subscription_provider(agent_kind, lane_kind).is_none() => Err(
+            "Only a Claude subscription or ChatGPT session can start with a chosen account."
+                .to_string(),
+        ),
+        Some(account_id) if account_id.trim().is_empty() => {
+            Err("The chosen account is empty. Choose an account again.".to_string())
+        }
+        Some(_) => Ok(()),
     }
 }
 
@@ -1385,18 +1486,110 @@ fn orca_active_id(provider: WalletProvider) -> Option<String> {
 /// Environment changes for a new CLI launch of `provider` with the active
 /// account. An empty result keeps the user's own CLI folder.
 pub(crate) fn launch_environment(provider: WalletProvider) -> Result<AccountEnvironment, String> {
-    let active = active_home(provider);
-    if let ActiveHome::Managed(home) = &active {
+    launch_environment_in(
+        provider,
+        active_home(provider),
+        SystemFolders::from_environment,
+    )
+}
+
+/// Conta e ambiente da sessão, resolvidos juntos antes do launch.
+pub(crate) struct SessionAccount {
+    provider: WalletProvider,
+    pub id: Option<String>,
+    pub environment: AccountEnvironment,
+    pub pinned: bool,
+}
+
+impl SessionAccount {
+    pub(crate) fn codex_home(&self) -> Option<PathBuf> {
+        if !self.pinned || self.provider != WalletProvider::Codex {
+            return None;
+        }
+        self.environment
+            .set
+            .iter()
+            .find(|(name, _)| name == "CODEX_HOME")
+            .map(|(_, value)| PathBuf::from(value))
+    }
+}
+
+/// `account_id` vale só para este launch. Sem ele, usa a conta ativa sem
+/// fixar o pane. Uma conta inválida não cai silenciosamente na ativa.
+pub(crate) fn launch_environment_for(
+    provider: WalletProvider,
+    account_id: Option<&str>,
+) -> Result<SessionAccount, String> {
+    let guard = WALLET.lock().expect("wallet lock poisoned");
+    resolve_launch(guard.as_ref(), provider, account_id)
+}
+
+fn resolve_launch(
+    wallet: Option<&Wallet>,
+    provider: WalletProvider,
+    account_id: Option<&str>,
+) -> Result<SessionAccount, String> {
+    let (home, id) = match (wallet, account_id) {
+        (Some(wallet), Some(id)) => (wallet.account_home(provider, id)?, Some(id.to_owned())),
+        (Some(wallet), None) => wallet.active_launch(provider),
+        (None, Some(_)) => return Err("The account wallet is not ready yet.".to_string()),
+        (None, None) => (ActiveHome::System, None),
+    };
+    if account_id.is_some() && matches!(home, ActiveHome::Missing(_)) {
+        return Err(format!(
+            "The folder of this {} account is missing. Choose another account in Settings > Connections.",
+            provider.display_name()
+        ));
+    }
+    let environment = if account_id == Some(SYSTEM_ACCOUNT_ID) {
+        explicit_system_environment(provider, std::env::var_os(provider.home_variable()))
+    } else {
+        launch_environment_in(provider, home, || {
+            wallet.map(Wallet::system_folders).unwrap_or_default()
+        })?
+    };
+    Ok(SessionAccount {
+        provider,
+        id,
+        environment,
+        pinned: account_id.is_some(),
+    })
+}
+
+// Um supervisor já em execução pode ter herdado um valor diferente do
+// Halv atual. A escolha explícita deve fixar o valor ou removê-lo.
+fn explicit_system_environment(
+    provider: WalletProvider,
+    value: Option<OsString>,
+) -> AccountEnvironment {
+    let name = OsString::from(provider.home_variable());
+    match value.filter(|value| !value.is_empty()) {
+        Some(value) => AccountEnvironment {
+            set: vec![(name, value)],
+            remove: Vec::new(),
+        },
+        None => AccountEnvironment {
+            set: Vec::new(),
+            remove: vec![name],
+        },
+    }
+}
+
+fn launch_environment_in(
+    provider: WalletProvider,
+    home: ActiveHome,
+    system: impl FnOnce() -> SystemFolders,
+) -> Result<AccountEnvironment, String> {
+    if let ActiveHome::Managed(folder) = &home {
         // Links and settings can change between launches, so each launch
         // refreshes them. A failure keeps the launch going.
-        if let Some(account_dir) = home.parent() {
-            if let Err(error) = provision(provider, account_dir, &SystemFolders::from_environment())
-            {
+        if let Some(account_dir) = folder.parent() {
+            if let Err(error) = provision(provider, account_dir, &system()) {
                 eprintln!("wallet: {error}");
             }
         }
     }
-    environment_for_active(provider, &active)
+    environment_for_active(provider, &home)
 }
 
 /// Environment changes for a short probe of the active account, such as
@@ -1419,25 +1612,37 @@ pub(crate) fn shell_environment() -> AccountEnvironment {
     environment
 }
 
-/// Environment changes for a subscription session of `primary`.
-///
-/// The session also gets the active account folder of the other provider,
-/// so a CLI that the session starts, and Halv's quota probe inside the
-/// session, use the active accounts too. Only the primary account removes
-/// inherited login variables.
-pub(crate) fn session_environment(
-    primary: WalletProvider,
-    include_other: bool,
-) -> Result<AccountEnvironment, String> {
-    let mut environment = launch_environment(primary)?;
-    if include_other {
-        let other = match primary {
-            WalletProvider::Claude => WalletProvider::Codex,
-            WalletProvider::Codex => WalletProvider::Claude,
-        };
-        environment.extend(inherited_environment(other, &active_home(other)));
-    }
-    Ok(environment)
+/// Resolve a conta da sessão. O outro provedor continua na conta ativa,
+/// inclusive quando a conta primária foi escolhida explicitamente.
+pub(crate) fn session_account(
+    agent_kind: AgentKind,
+    lane_kind: SessionLaneKind,
+    account_id: Option<&str>,
+    nested_codex_home: Option<&Path>,
+) -> Result<Option<SessionAccount>, String> {
+    check_launch_account(agent_kind, lane_kind, account_id)?;
+    // Zai e Grok também usam o adaptador Claude. Mantém o ambiente anterior
+    // para chamadas sem ID, sem aceitar seleção explícita para esses agentes.
+    let primary = if matches!(agent_kind, AgentKind::Zai | AgentKind::Grok)
+        && lane_kind == SessionLaneKind::ClaudeSubscription
+    {
+        Some(WalletProvider::Claude)
+    } else {
+        subscription_provider(agent_kind, lane_kind)
+    };
+    let Some(primary) = primary else {
+        return Ok(None);
+    };
+    let mut account = launch_environment_for(primary, account_id)?;
+    let other = match primary {
+        WalletProvider::Claude if nested_codex_home.is_some() => return Ok(Some(account)),
+        WalletProvider::Claude => WalletProvider::Codex,
+        WalletProvider::Codex => WalletProvider::Claude,
+    };
+    account
+        .environment
+        .extend(inherited_environment(other, &active_home(other)));
+    Ok(Some(account))
 }
 
 fn current_state() -> Result<WalletState, String> {
@@ -2491,6 +2696,172 @@ mod tests {
     /// Fails a test that looks for the Orca app.
     fn orca_app_never_checked(_: &Path) -> bool {
         panic!("Halv must not look for the Orca app when Halv owns the accounts")
+    }
+
+    fn codex_home_variable(environment: &AccountEnvironment) -> Option<&OsString> {
+        environment
+            .set
+            .iter()
+            .find(|(name, _)| name == "CODEX_HOME")
+            .map(|(_, value)| value)
+    }
+
+    #[test]
+    fn a_named_account_launches_in_its_own_folder_and_keeps_the_active_one() {
+        let scratch = Scratch::new("named-account");
+        let mut wallet = scratch.open();
+        let first = add_codex(&mut wallet, "one@example.com", "acct-1").unwrap();
+        let second = add_codex(&mut wallet, "two@example.com", "acct-2").unwrap();
+        assert_eq!(
+            wallet.active_id(WalletProvider::Codex),
+            Some(second.clone())
+        );
+
+        let home = wallet.account_home(WalletProvider::Codex, &first).unwrap();
+        assert_eq!(
+            home,
+            ActiveHome::Managed(wallet.home(WalletProvider::Codex, &first))
+        );
+        let launch = resolve_launch(Some(&wallet), WalletProvider::Codex, Some(&first)).unwrap();
+        assert_eq!(launch.id.as_deref(), Some(first.as_str()));
+        assert!(launch.pinned);
+        assert_eq!(
+            codex_home_variable(&launch.environment),
+            Some(&wallet.home(WalletProvider::Codex, &first).into_os_string())
+        );
+        // O lançamento não altera o registro.
+        assert_eq!(
+            wallet.active_id(WalletProvider::Codex),
+            Some(second.clone())
+        );
+        let launch = resolve_launch(Some(&wallet), WalletProvider::Codex, None).unwrap();
+        assert!(!launch.pinned);
+        assert_eq!(launch.id.as_deref(), Some(second.as_str()));
+        assert_eq!(
+            codex_home_variable(&launch.environment),
+            Some(&wallet.home(WalletProvider::Codex, &second).into_os_string())
+        );
+
+        assert_eq!(
+            wallet
+                .account_home(WalletProvider::Codex, SYSTEM_ACCOUNT_ID)
+                .unwrap(),
+            ActiveHome::System
+        );
+        for unknown in ["0123456789ab", "../escape", ""] {
+            assert!(
+                wallet.account_home(WalletProvider::Codex, unknown).is_err(),
+                "`{unknown}` is no account"
+            );
+        }
+        // Um ID de outro provedor não identifica uma conta Claude.
+        assert!(wallet.account_home(WalletProvider::Claude, &first).is_err());
+
+        fs::remove_dir_all(wallet.account_dir(WalletProvider::Codex, &first)).unwrap();
+        assert_eq!(
+            wallet.account_home(WalletProvider::Codex, &first).unwrap(),
+            ActiveHome::Missing(wallet.home(WalletProvider::Codex, &first))
+        );
+
+        wallet.select(WalletProvider::Codex, None).unwrap();
+        assert_eq!(
+            wallet.active_launch(WalletProvider::Codex),
+            (ActiveHome::System, Some(SYSTEM_ACCOUNT_ID.to_owned()))
+        );
+    }
+
+    #[test]
+    fn an_explicit_system_launch_overrides_the_supervisor_home() {
+        let environment = explicit_system_environment(WalletProvider::Codex, None);
+        assert_eq!(environment.remove, vec![OsString::from("CODEX_HOME")]);
+        let environment =
+            explicit_system_environment(WalletProvider::Claude, Some("/tmp/system-claude".into()));
+        assert_eq!(
+            environment.set,
+            vec![("CLAUDE_CONFIG_DIR".into(), "/tmp/system-claude".into())]
+        );
+        assert!(environment.remove.is_empty());
+    }
+
+    #[test]
+    fn a_named_account_never_reads_orca_when_halv_owns_the_accounts() {
+        let scratch = Scratch::new("named-account-halv-owner");
+        let mut wallet = scratch.open();
+        let id = add_codex(&mut wallet, "halv@example.com", "acct-h").unwrap();
+        let mut wallet = orca_wallet(&scratch, true);
+        wallet
+            .set_owner(Some(AccountsOwner::Halv), || Ok(()))
+            .unwrap();
+        // O store do Orca ainda aponta para `c1`. Consultar o app causaria pânico.
+        wallet.orca_installed = orca_app_never_checked;
+
+        assert_eq!(
+            wallet.account_home(WalletProvider::Codex, &id).unwrap(),
+            ActiveHome::Managed(wallet.home(WalletProvider::Codex, &id))
+        );
+        // A conta do Orca não está no registro do Halv.
+        assert!(wallet.account_home(WalletProvider::Codex, "c1").is_err());
+        assert_eq!(wallet.active_launch(WalletProvider::Codex).1, Some(id));
+        assert_eq!(
+            wallet.active_launch(WalletProvider::Claude).1.as_deref(),
+            Some(SYSTEM_ACCOUNT_ID)
+        );
+    }
+
+    #[test]
+    fn an_orca_launch_follows_the_active_account_without_pinning() {
+        let scratch = Scratch::new("named-account-orca-owner");
+        let wallet = orca_wallet(&scratch, true);
+        let (home, id) = wallet.active_launch(WalletProvider::Codex);
+        assert_eq!(
+            home,
+            ActiveHome::Linked(scratch.0.join("orca/codex-accounts/c1/home"))
+        );
+        assert_eq!(id.as_deref(), Some("c1"));
+        assert!(wallet.account_home(WalletProvider::Codex, "c1").is_err());
+        // O perfil Claude do Orca pode mudar de login na própria pasta.
+        assert_eq!(wallet.active_launch(WalletProvider::Claude).1, None);
+    }
+
+    #[test]
+    fn only_a_subscription_launch_can_name_an_account() {
+        assert!(
+            check_launch_account(AgentKind::Claude, SessionLaneKind::ClaudeApiKey, None).is_ok()
+        );
+        assert!(check_launch_account(
+            AgentKind::Claude,
+            SessionLaneKind::ClaudeSubscription,
+            Some("a1b2c3d4e5f6")
+        )
+        .is_ok());
+        assert!(check_launch_account(
+            AgentKind::Codex,
+            SessionLaneKind::CodexChatGpt,
+            Some(SYSTEM_ACCOUNT_ID)
+        )
+        .is_ok());
+        assert!(check_launch_account(
+            AgentKind::Claude,
+            SessionLaneKind::ClaudeApiKey,
+            Some("a1b2c3d4e5f6")
+        )
+        .is_err());
+        assert!(check_launch_account(
+            AgentKind::Kimi,
+            SessionLaneKind::KimiSubscription,
+            Some("x")
+        )
+        .is_err());
+        assert!(
+            check_launch_account(AgentKind::Codex, SessionLaneKind::CodexChatGpt, Some("  "))
+                .is_err()
+        );
+        // Uma lane fora da carteira não tem conta para salvar.
+        assert!(
+            session_account(AgentKind::Claude, SessionLaneKind::ClaudeApiKey, None, None)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

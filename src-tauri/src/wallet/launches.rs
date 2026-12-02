@@ -44,6 +44,10 @@ struct LaunchRecord {
     /// The user chose to keep the old account while this folder was active.
     #[serde(default)]
     kept_for: Option<LaunchHome>,
+    /// O pane usa a conta escolhida, mesmo se a conta ativa mudar.
+    /// Registros antigos, sem o campo, não são fixados.
+    #[serde(default)]
+    pinned: bool,
     recorded_at: u64,
 }
 
@@ -83,6 +87,7 @@ impl LaunchRegistry {
         provider: WalletProvider,
         home: LaunchHome,
         account_id: Option<String>,
+        pinned: bool,
         now: u64,
     ) {
         self.prune(now);
@@ -93,6 +98,7 @@ impl LaunchRegistry {
                 home,
                 account_id,
                 kept_for: None,
+                pinned,
                 recorded_at: now,
             },
         );
@@ -104,9 +110,19 @@ impl LaunchRegistry {
         self.records.get(session_id).map(|record| &record.home)
     }
 
+    pub(super) fn pinned_home(
+        &self,
+        session_id: &str,
+        provider: WalletProvider,
+    ) -> Option<&LaunchHome> {
+        let record = self.records.get(session_id)?;
+        (record.pinned && record.provider == provider).then_some(&record.home)
+    }
+
     /// The live panes whose folder differs from the folder that a new launch
     /// gets now. `current` gives that folder, or `None` when Halv cannot
     /// tell. A pane without a record is never stale.
+    /// Panes com conta fixada também não entram na lista.
     pub(super) fn stale(
         &self,
         live: &[(String, WalletProvider)],
@@ -122,6 +138,7 @@ impl LaunchRegistry {
                     return None;
                 };
                 let differs = record.provider == *provider
+                    && !record.pinned
                     && record.home != *home
                     && record.kept_for.as_ref() != Some(home);
                 differs.then(|| StaleLaunch {
@@ -264,6 +281,7 @@ mod tests {
             WalletProvider::Codex,
             folder("/a"),
             Some("a".into()),
+            false,
             1,
         );
         registry.record(
@@ -271,6 +289,7 @@ mod tests {
             WalletProvider::Codex,
             folder("/b"),
             Some("b".into()),
+            false,
             1,
         );
         let current = |provider| match provider {
@@ -305,6 +324,7 @@ mod tests {
             WalletProvider::Claude,
             LaunchHome::System,
             Some("orca-work".into()),
+            false,
             1,
         );
         let stale = registry.stale(&live(&[("claude-1", WalletProvider::Claude)]), |_| {
@@ -321,6 +341,7 @@ mod tests {
             WalletProvider::Claude,
             folder("/orca/claude-profiles/work/home"),
             Some("work".into()),
+            false,
             1,
         );
         let stale = registry.stale(&live(&[("claude-1", WalletProvider::Claude)]), |_| {
@@ -333,7 +354,14 @@ mod tests {
     #[test]
     fn an_unknown_active_folder_marks_no_pane() {
         let mut registry = registry();
-        registry.record("codex-a", WalletProvider::Codex, folder("/a"), None, 1);
+        registry.record(
+            "codex-a",
+            WalletProvider::Codex,
+            folder("/a"),
+            None,
+            false,
+            1,
+        );
         let stale = registry.stale(&live(&[("codex-a", WalletProvider::Codex)]), |_| None);
         assert!(stale.is_empty());
     }
@@ -341,7 +369,14 @@ mod tests {
     #[test]
     fn a_switch_back_to_the_launch_folder_clears_the_pane() {
         let mut registry = registry();
-        registry.record("codex-a", WalletProvider::Codex, folder("/a"), None, 1);
+        registry.record(
+            "codex-a",
+            WalletProvider::Codex,
+            folder("/a"),
+            None,
+            false,
+            1,
+        );
         let panes = live(&[("codex-a", WalletProvider::Codex)]);
         assert_eq!(registry.stale(&panes, |_| Some(folder("/b"))).len(), 1);
         assert!(registry.stale(&panes, |_| Some(folder("/a"))).is_empty());
@@ -350,7 +385,14 @@ mod tests {
     #[test]
     fn a_kept_pane_asks_again_only_after_another_switch() {
         let mut registry = registry();
-        registry.record("codex-a", WalletProvider::Codex, folder("/a"), None, 1);
+        registry.record(
+            "codex-a",
+            WalletProvider::Codex,
+            folder("/a"),
+            None,
+            false,
+            1,
+        );
         let panes = live(&[("codex-a", WalletProvider::Codex)]);
         registry.keep(&["codex-a".to_string()], |_| Some(folder("/b")));
         assert!(registry.stale(&panes, |_| Some(folder("/b"))).is_empty());
@@ -372,6 +414,7 @@ mod tests {
             WalletProvider::Codex,
             folder("/a"),
             Some("a".into()),
+            false,
             1_000,
         );
         registry.keep(&["codex-a".to_string()], |_| Some(folder("/b")));
@@ -387,6 +430,68 @@ mod tests {
     }
 
     #[test]
+    fn a_pinned_pane_never_counts_as_stale() {
+        let mut registry = registry();
+        registry.record(
+            "codex-pinned",
+            WalletProvider::Codex,
+            folder("/a"),
+            Some("a".into()),
+            true,
+            1,
+        );
+        registry.record(
+            "codex-active",
+            WalletProvider::Codex,
+            folder("/a"),
+            Some("a".into()),
+            false,
+            1,
+        );
+        let panes = live(&[
+            ("codex-pinned", WalletProvider::Codex),
+            ("codex-active", WalletProvider::Codex),
+        ]);
+        let stale = registry.stale(&panes, |_| Some(folder("/b")));
+        assert_eq!(
+            stale
+                .iter()
+                .map(|launch| launch.session_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["codex-active"]
+        );
+    }
+
+    #[test]
+    fn a_record_from_1_0_3_reads_as_not_pinned() {
+        let directory = std::env::temp_dir().join(format!(
+            "halv-wallet-launches-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        // O Halv 1.0.3 não gravava o campo `pinned`.
+        std::fs::write(
+            directory.join(REGISTRY_FILE),
+            r#"{
+  "codex-a": {
+    "provider": "codex",
+    "home": { "kind": "folder", "path": "/a" },
+    "accountId": "a",
+    "keptFor": null,
+    "recordedAt": 1000
+  }
+}
+"#,
+        )
+        .unwrap();
+        let registry = LaunchRegistry::open(&directory, 2_000);
+        assert_eq!(registry.home("codex-a"), Some(&folder("/a")));
+        let panes = live(&[("codex-a", WalletProvider::Codex)]);
+        assert_eq!(registry.stale(&panes, |_| Some(folder("/b"))).len(), 1);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
     fn the_file_keeps_the_newest_records() {
         let mut registry = registry();
         for index in 0..(RECORD_LIMIT as u64 + 20) {
@@ -395,6 +500,7 @@ mod tests {
                 WalletProvider::Codex,
                 folder("/a"),
                 None,
+                false,
                 10 + index,
             );
         }

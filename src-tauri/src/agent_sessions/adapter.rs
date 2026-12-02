@@ -153,6 +153,8 @@ pub(super) struct LaunchContext<'a> {
     pub nested_codex_home: Option<&'a Path>,
     pub ponytail_mode: PonytailMode,
     pub extension_manager: &'a extensions::ExtensionManager,
+    /// Ambiente da conta da carteira já resolvida para este launch.
+    pub account_environment: Option<&'a crate::wallet::AccountEnvironment>,
 }
 
 pub(super) struct InteractiveLaunchContext<'a> {
@@ -182,6 +184,8 @@ pub(super) struct InteractiveLaunchContext<'a> {
     pub agent_status: bool,
     /// What a resume does when the CLI session has no transcript.
     pub resume_missing: super::ResumeMissing,
+    /// Ambiente da conta da carteira já resolvida para este launch.
+    pub account_environment: Option<&'a crate::wallet::AccountEnvironment>,
 }
 
 #[derive(Debug, Clone, Copy)]

@@ -78,6 +78,7 @@ const MIGRATION_REMOTE_DEVICES: &str = "0053_remote_devices";
 const MIGRATION_LOCAL_ENVIRONMENT_APPROVALS: &str = "0055_local_environment_approvals";
 const MIGRATION_TASK_ROUTE_RECEIPTS: &str = "0056_task_route_receipts";
 const MIGRATION_AGENT_SESSION_HEADROOM_ROUTE: &str = "0060_agent_session_headroom_route";
+const MIGRATION_AGENT_SESSION_ACCOUNT: &str = "0061_agent_session_account";
 const DEFAULT_STORAGE_MODEL: &str = "gpt-5.5";
 const MAX_CONVERSATION_DRAFT_CHARS: usize = 100_000;
 const MAX_AGENT_MEMORIES_PER_SCOPE: usize = 50;
@@ -774,6 +775,9 @@ pub(crate) struct AgentSessionRow {
     /// or `isolated` (see `agent_sessions::HeadroomRoute`). `None` for a row
     /// from 1.0.0 or older.
     pub headroom_route: Option<String>,
+    /// ID da conta no lançamento, ou `system` para a pasta padrão do CLI.
+    /// `None` quando não se conhece a conta ou a lane não usa a carteira.
+    pub account_id: Option<String>,
 }
 
 fn agent_session_from_row(row: &Row<'_>) -> rusqlite::Result<AgentSessionRow> {
@@ -803,6 +807,7 @@ fn agent_session_from_row(row: &Row<'_>) -> rusqlite::Result<AgentSessionRow> {
         rtk_db_path: row.get(19)?,
         crux_ledger_path: row.get(20)?,
         headroom_route: row.get(21)?,
+        account_id: row.get(22)?,
     })
 }
 
@@ -1632,15 +1637,24 @@ impl Storage {
         &self,
         session: &AgentSessionRecord<'_>,
     ) -> StorageResult<()> {
+        self.upsert_agent_session_with_account(session, None)
+    }
+
+    pub(crate) fn upsert_agent_session_with_account(
+        &self,
+        session: &AgentSessionRecord<'_>,
+        account_id: Option<&str>,
+    ) -> StorageResult<()> {
         let mut connection = self.connection.lock().expect("storage lock poisoned");
         let transaction = connection.transaction()?;
         transaction.execute(
             "INSERT INTO agent_sessions (
                id, agent_kind, lane, mode, ponytail_mode, project_id, conversation_id, cwd,
                  cli_session_id, custom_title, status, created_at, last_active_at, exit_code,
-                 default_title, generated_title, ai_vault_title, ai_vault_session_id, generation
+                 default_title, generated_title, ai_vault_title, ai_vault_session_id, generation,
+                 account_id
                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                         ?15, ?16, ?17, ?18, ?19)
+                         ?15, ?16, ?17, ?18, ?19, ?20)
              ON CONFLICT(id) DO UPDATE SET
                 agent_kind = excluded.agent_kind,
                lane = excluded.lane,
@@ -1659,7 +1673,8 @@ impl Storage {
                  generated_title = excluded.generated_title,
                  ai_vault_title = excluded.ai_vault_title,
                  ai_vault_session_id = excluded.ai_vault_session_id,
-                 generation = excluded.generation",
+                 generation = excluded.generation,
+                 account_id = COALESCE(excluded.account_id, agent_sessions.account_id)",
             params![
                 session.id,
                 session.agent_kind,
@@ -1680,6 +1695,7 @@ impl Storage {
                 session.ai_vault_title,
                 session.ai_vault_session_id,
                 i64::try_from(session.generation).unwrap_or(i64::MAX),
+                account_id,
             ],
         )?;
         if matches!(session.status, "exited" | "failed") {
@@ -1698,7 +1714,7 @@ impl Storage {
                         conversation_id, cwd, cli_session_id, custom_title, default_title,
                         generated_title, ai_vault_title, ai_vault_session_id, generation,
                         status, created_at, last_active_at, exit_code, rtk_db_path,
-                        crux_ledger_path, headroom_route
+                        crux_ledger_path, headroom_route, account_id
                  FROM agent_sessions
                  WHERE id = ?1",
                 params![id],
@@ -1718,7 +1734,7 @@ impl Storage {
                     conversation_id, cwd, cli_session_id, custom_title, default_title,
                     generated_title, ai_vault_title, ai_vault_session_id, generation,
                     status, created_at, last_active_at, exit_code, rtk_db_path,
-                    crux_ledger_path, headroom_route
+                    crux_ledger_path, headroom_route, account_id
              FROM agent_sessions
              WHERE status = ?1
              ORDER BY created_at DESC",
@@ -6009,6 +6025,7 @@ pub(crate) fn run_migrations(connection: &Connection) -> StorageResult<()> {
         apply_local_environment_approvals_migration(connection)?;
         apply_task_route_receipts_migration(connection)?;
         apply_agent_session_headroom_route_migration(connection)?;
+        apply_agent_session_account_migration(connection)?;
         savings_dollars::apply_savings_dollars_migration(connection)?;
         routing_savings::apply_routing_savings_migration(connection)?;
         session_token::apply_auth_session_token_account_migration(connection)?;
@@ -6754,6 +6771,21 @@ fn apply_agent_session_headroom_route_migration(connection: &Connection) -> Stor
     connection.execute(
         "INSERT OR IGNORE INTO migrations (version, applied_at) VALUES (?1, ?2)",
         params![MIGRATION_AGENT_SESSION_HEADROOM_ROUTE, now_string()],
+    )?;
+    Ok(())
+}
+
+/// Adiciona `agent_sessions.account_id` sem atribuir contas às sessões antigas.
+fn apply_agent_session_account_migration(connection: &Connection) -> StorageResult<()> {
+    if !column_exists(connection, "agent_sessions", "account_id")? {
+        connection.execute(
+            "ALTER TABLE agent_sessions ADD COLUMN account_id TEXT NULL",
+            [],
+        )?;
+    }
+    connection.execute(
+        "INSERT OR IGNORE INTO migrations (version, applied_at) VALUES (?1, ?2)",
+        params![MIGRATION_AGENT_SESSION_ACCOUNT, now_string()],
     )?;
     Ok(())
 }
@@ -10038,6 +10070,163 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Banco gerado pelo Halv 1.0.3 (ver `tests/fixtures/README.md`).
+    const AGENT_SESSIONS_1_0_3: &[u8] =
+        include_bytes!("../../tests/fixtures/halv-1.0.3-agent-sessions.sqlite3.gz");
+
+    fn table_rows(connection: &Connection, sql: &str) -> Vec<Vec<rusqlite::types::Value>> {
+        let mut statement = connection.prepare(sql).expect("query should prepare");
+        let columns = statement.column_count();
+        statement
+            .query_map([], |row| {
+                (0..columns)
+                    .map(|index| row.get::<_, rusqlite::types::Value>(index))
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .expect("query should run")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("rows should read")
+    }
+
+    #[test]
+    fn a_1_0_3_database_gains_the_session_account_and_keeps_every_row() {
+        let path = test_db_path("agent-session-account-1-0-3");
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(
+            &mut flate2::read::GzDecoder::new(AGENT_SESSIONS_1_0_3),
+            &mut bytes,
+        )
+        .expect("the fixture should unpack");
+        fs::write(&path, bytes).expect("the fixture should copy");
+
+        let sessions_sql = "SELECT * FROM agent_sessions ORDER BY id";
+        let turns_sql = "SELECT * FROM agent_session_turns ORDER BY id";
+        let (sessions_before, turns_before, columns_before) = {
+            let connection = Connection::open(&path).expect("the 1.0.3 file should open");
+            assert!(
+                !column_exists(&connection, "agent_sessions", "account_id").unwrap(),
+                "1.0.3 has no account column"
+            );
+            let latest: String = connection
+                .query_row("SELECT MAX(version) FROM migrations", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(latest, MIGRATION_AGENT_SESSION_HEADROOM_ROUTE);
+            let columns = connection
+                .prepare(sessions_sql)
+                .unwrap()
+                .column_names()
+                .collect::<Vec<_>>()
+                .join(", ");
+            (
+                table_rows(&connection, sessions_sql),
+                table_rows(&connection, turns_sql),
+                columns,
+            )
+        };
+        assert_eq!(sessions_before.len(), 3);
+        assert_eq!(turns_before.len(), 6);
+
+        let storage = Storage::open(&path).expect("Halv should open a 1.0.3 database");
+        {
+            let connection = storage.connection.lock().unwrap();
+            // Preserva todos os valores das colunas antigas e os turnos.
+            assert_eq!(
+                table_rows(
+                    &connection,
+                    &format!("SELECT {columns_before} FROM agent_sessions ORDER BY id")
+                ),
+                sessions_before
+            );
+            assert_eq!(table_rows(&connection, turns_sql), turns_before);
+            let accounts: Vec<Option<String>> = connection
+                .prepare("SELECT account_id FROM agent_sessions")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            // Não atribui uma conta às sessões antigas.
+            assert_eq!(accounts, vec![None, None, None]);
+            let applied: i64 = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM migrations WHERE version = ?1",
+                    params![MIGRATION_AGENT_SESSION_ACCOUNT],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(applied, 1);
+        }
+        let old = storage
+            .get_agent_session("11111111-1111-4111-8111-111111111111")
+            .unwrap()
+            .expect("the 1.0.3 session should load");
+        assert_eq!(old.headroom_route.as_deref(), Some("engine"));
+        assert_eq!(old.custom_title.as_deref(), Some("Release checks"));
+        assert_eq!(old.account_id, None);
+
+        drop(storage);
+        let reopened = Storage::open(&path).expect("the database should open again");
+        assert_eq!(reopened.get_agent_session(&old.id).unwrap(), Some(old));
+        drop(reopened);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn agent_session_account_survives_later_saves() {
+        let path = test_db_path("agent-session-account");
+        let storage = Storage::open(&path).expect("storage should open");
+        let session_id = new_uuid_v4();
+        let record = |status| AgentSessionRecord {
+            id: &session_id,
+            agent_kind: "codex",
+            lane: "codex_chatgpt",
+            mode: "terminal_embedded",
+            ponytail_mode: None,
+            project_id: None,
+            conversation_id: None,
+            cwd: "/tmp/project",
+            cli_session_id: None,
+            custom_title: None,
+            default_title: "Codex 1",
+            generated_title: None,
+            ai_vault_title: None,
+            ai_vault_session_id: None,
+            generation: 0,
+            status,
+            created_at: "2026-12-01T12:00:00Z",
+            last_active_at: "2026-12-01T12:00:00Z",
+            exit_code: None,
+        };
+        let account = |storage: &Storage| {
+            storage
+                .get_agent_session(&session_id)
+                .expect("agent session should load")
+                .expect("agent session should exist")
+                .account_id
+        };
+        storage
+            .upsert_agent_session_with_account(&record("running"), Some("system"))
+            .expect("agent session should insert with its account");
+        assert_eq!(account(&storage).as_deref(), Some("system"));
+        for status in ["waiting_input", "exited"] {
+            storage
+                .upsert_agent_session(&record(status))
+                .expect("agent session should update");
+            assert_eq!(account(&storage).as_deref(), Some("system"));
+        }
+        assert_eq!(
+            storage
+                .list_agent_sessions_with_status("exited")
+                .unwrap()
+                .into_iter()
+                .map(|row| row.account_id)
+                .collect::<Vec<_>>(),
+            vec![Some("system".to_string())]
+        );
+        drop(storage);
+        let _ = fs::remove_file(path);
+    }
+
     #[test]
     fn agent_session_headroom_route_survives_later_saves() {
         let path = test_db_path("agent-session-headroom-route");
@@ -10156,6 +10345,7 @@ mod tests {
             rtk_db_path: Some(rtk_db_path.to_string_lossy().into_owned()),
             crux_ledger_path: Some(crux_ledger_path.to_string_lossy().into_owned()),
             headroom_route: None,
+            account_id: None,
         };
         assert_eq!(
             storage
@@ -11784,7 +11974,8 @@ mod tests {
         let migration_count: i64 = connection
             .query_row("SELECT COUNT(*) FROM migrations", [], |row| row.get(0))
             .expect("migration count should query");
-        assert_eq!(migration_count, 60);
+        assert_eq!(migration_count, 61);
+        assert!(column_exists(&connection, "agent_sessions", "account_id").unwrap());
         assert!(
             table_exists(&connection, "task_hierarchies").expect("hierarchy table should exist")
         );

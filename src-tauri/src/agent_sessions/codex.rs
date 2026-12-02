@@ -798,6 +798,7 @@ impl AgentAdapter for CodexAdapter {
             ctx.routing().for_lane(crate::task_routing::Lane::Codex),
             ctx.extension_manager,
             ctx.agent_status,
+            ctx.account_environment,
         )
     }
 
@@ -819,6 +820,7 @@ impl AgentAdapter for CodexAdapter {
                 ..TaskRoutingContext::default()
             },
             ctx.extension_manager,
+            ctx.account_environment,
         )?;
         let mut process = AdapterProcess::persistent(child, "Codex")?;
         if let Err(error) = write_startup(
@@ -945,6 +947,7 @@ fn spawn(
     ponytail_mode: PonytailMode,
     routing: TaskRoutingContext<'_>,
     extension_manager: &crate::extensions::ExtensionManager,
+    account_environment: Option<&crate::wallet::AccountEnvironment>,
 ) -> Result<Child, String> {
     let binary = find_binary().ok_or_else(|| {
         "Codex CLI was not found in PATH or a supported install location".to_string()
@@ -960,6 +963,7 @@ fn spawn(
         ponytail_mode,
         routing,
         crate::extensions::crux_enabled_for_project(Some(extension_manager), Some(cwd)),
+        account_environment,
     )?;
     command
         .spawn()
@@ -978,6 +982,7 @@ fn gui_command_with_program_and_crux(
     ponytail_mode: PonytailMode,
     routing: TaskRoutingContext<'_>,
     crux_enabled: bool,
+    account_environment: Option<&crate::wallet::AccountEnvironment>,
 ) -> Result<Command, String> {
     let args = invocation_args(
         lane,
@@ -996,7 +1001,7 @@ fn gui_command_with_program_and_crux(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    apply_custom_environment(&mut command, lane)?;
+    apply_custom_environment(&mut command, lane, account_environment)?;
     command.env("HEADROOM_PROJECT", headroom_project);
     apply_savings_stack_environment(&mut command, headroom_project);
     host_env::apply_to_command(&mut command);
@@ -1026,6 +1031,7 @@ fn gui_command_with_program(
         ponytail_mode,
         TaskRoutingContext::default(),
         false,
+        None,
     )
 }
 
@@ -1042,6 +1048,7 @@ fn interactive_launch_spec(
     routing: TaskRoutingContext<'_>,
     extension_manager: &crate::extensions::ExtensionManager,
     terminal_notifications: bool,
+    account_environment: Option<&crate::wallet::AccountEnvironment>,
 ) -> Result<LaunchSpec, String> {
     let program = find_binary().ok_or_else(|| {
         "Codex CLI was not found in PATH or supported install location".to_string()
@@ -1059,6 +1066,7 @@ fn interactive_launch_spec(
         routing,
         crate::extensions::crux_enabled_for_project(Some(extension_manager), Some(cwd)),
         terminal_notifications,
+        account_environment,
     )
 }
 
@@ -1089,6 +1097,7 @@ fn interactive_launch_spec_with_program_and_crux(
     routing: TaskRoutingContext<'_>,
     crux_enabled: bool,
     terminal_notifications: bool,
+    account_environment: Option<&crate::wallet::AccountEnvironment>,
 ) -> Result<LaunchSpec, String> {
     let mut args = invocation_args(
         lane,
@@ -1115,7 +1124,7 @@ fn interactive_launch_spec_with_program_and_crux(
     let launch = cli_binary::launch_for(&program);
     let mut environment_command = Command::new(&launch.program);
     environment_command.current_dir(cwd);
-    apply_custom_environment(&mut environment_command, lane)?;
+    apply_custom_environment(&mut environment_command, lane, account_environment)?;
     environment_command.env("HEADROOM_PROJECT", headroom_project);
     host_env::apply_to_command(&mut environment_command);
     let (env, env_remove) = command_environment(&environment_command);
@@ -1153,6 +1162,7 @@ pub(super) fn interactive_launch_spec_with_program(
         TaskRoutingContext::default(),
         false,
         true,
+        None,
     )
 }
 
@@ -1392,11 +1402,15 @@ fn invocation_args(
     Ok(args)
 }
 
-fn apply_custom_environment(command: &mut Command, lane: &SessionLane) -> Result<(), String> {
+fn apply_custom_environment(
+    command: &mut Command,
+    lane: &SessionLane,
+    account_environment: Option<&crate::wallet::AccountEnvironment>,
+) -> Result<(), String> {
     if let SessionLane::CodexChatGpt { .. } = lane {
-        // A new ChatGPT session uses the active wallet accounts.
-        crate::wallet::session_environment(crate::wallet::WalletProvider::Codex, true)?
-            .apply(command);
+        if let Some(environment) = account_environment {
+            environment.apply(command);
+        }
         return Ok(());
     }
     let SessionLane::Custom { env } = lane else {
@@ -1703,8 +1717,13 @@ const ROLLOUT_MAX_DIRECTORY_DEPTH: usize = 4;
 // session that is still writing its rollout has a fresh mtime, and an mtime
 // filter made a duplicate split steal the sibling's session id. Oldest-first
 // order lets concurrent spawns in one cwd claim distinct files.
-pub(super) fn discover_session_ids(cwd: &Path, spawned_at: SystemTime) -> Vec<String> {
-    let Some(root) = sessions_root() else {
+pub(super) fn discover_session_ids(
+    cwd: &Path,
+    spawned_at: SystemTime,
+    launch_home: Option<&Path>,
+) -> Vec<String> {
+    let root = sessions_root_for(launch_home);
+    let Some(root) = root else {
         return Vec::new();
     };
     let spawned_at_local = chrono::DateTime::<chrono::Local>::from(spawned_at).naive_local()
@@ -1716,6 +1735,12 @@ pub(super) fn discover_session_ids(cwd: &Path, spawned_at: SystemTime) -> Vec<St
         .into_iter()
         .map(|(_, session_id)| session_id)
         .collect()
+}
+
+pub(super) fn sessions_root_for(launch_home: Option<&Path>) -> Option<PathBuf> {
+    launch_home
+        .map(|home| home.join("sessions"))
+        .or_else(sessions_root)
 }
 
 pub(super) fn sessions_root() -> Option<PathBuf> {
@@ -2071,6 +2096,7 @@ mod tests {
             TaskRoutingContext::default(),
             false,
             false,
+            None,
         )
         .expect("terminal specification should build");
         assert!(!spec
@@ -3241,13 +3267,9 @@ mod tests {
         write(11, "22222222-2222-4222-8222-222222222222", "/work/project");
         write(12, "33333333-3333-4333-8333-333333333333", "/work/other");
 
-        let previous = env::var_os("CODEX_HOME");
-        env::set_var("CODEX_HOME", &root);
-        let ids = discover_session_ids(Path::new("/work/project"), SystemTime::now());
-        match previous {
-            Some(value) => env::set_var("CODEX_HOME", value),
-            None => env::remove_var("CODEX_HOME"),
-        }
+        // O histórico de uma conta explícita pode ficar fora do CODEX_HOME
+        // do processo Halv. Usa só o diretório do launch.
+        let ids = discover_session_ids(Path::new("/work/project"), SystemTime::now(), Some(&root));
         let _ = std::fs::remove_dir_all(&root);
 
         assert_eq!(
