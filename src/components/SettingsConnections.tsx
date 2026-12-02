@@ -270,6 +270,28 @@ export function SettingsConnections(props: Props) {
         setPending={setWalletManagementPending}
         onImported={props.onConnectionsChanged}
       />
+      {/* The sign-in of a new account shows above the provider cards. The
+          save adds a row to the wallet list of a card, and WKWebView has no
+          scroll anchoring. Below the cards, that growth moved
+          "Connect ChatGPT" into the place of "Save account". Here, the card
+          headers take that place after the save, and they have no action. */}
+      {walletAddMessage ? <p className="text-xs text-danger" role="alert">{walletAddMessage}</p> : null}
+      {walletAdd ? (
+        <section className="space-y-2" aria-label={t("Add {provider} account", { provider: walletProviderName(walletAdd.provider) })} ref={walletAddSectionRef}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="min-w-0 flex-1 text-xs leading-5 text-content-muted">
+              {walletAdd.target
+                ? t("In the terminal, sign in to {provider} as {email}. Then select Save account.", { provider: walletProviderName(walletAdd.provider), email: walletAdd.target.email })
+                : t("Sign in to the new {provider} account in the terminal. Then select Save account.", { provider: walletProviderName(walletAdd.provider) })}
+            </p>
+            <div className="flex shrink-0 gap-2">
+              <button type="button" className="settings-secondary-action" disabled={walletAddPending} onClick={() => void cancelWalletAdd()}>{t("Cancel")}</button>
+              <button type="button" className="settings-secondary-action" disabled={walletAddPending} onClick={() => void saveWalletAdd("button")}>{walletAddPending ? t("Saving...") : t("Save account")}</button>
+            </div>
+          </div>
+          <div className="h-[26rem] overflow-hidden rounded-xl border border-surface-border/30"><TerminalPanel open project={null} workspaceId={null} focusSessionId={walletAdd.terminalId} shortcutOverrides={shortcutOverrides} onClose={() => void saveWalletAdd("closed")} /></div>
+        </section>
+      ) : null}
       <div className="settings-provider-grid">
         {(["codex", "claude", "gemini", "antigravity"] as const).map((agent) => {
           const ready = cliSubscriptionReady(lanes, agent);
@@ -306,23 +328,6 @@ export function SettingsConnections(props: Props) {
         <div><h4 className="text-sm font-medium text-content-primary">{t("ChatGPT for Halv chat")}</h4><p className="mt-1 text-xs leading-5 text-content-muted">{t("Connect ChatGPT to use it in Halv's built-in chat.")}</p></div>
         <button type="button" className="settings-secondary-action" disabled={busy} onClick={props.chatGptConnected ? props.onChatGptLogout : props.onChatGptLogin}>{props.chatGptPending ? t("Connecting…") : props.logoutPending ? t("Signing out…") : props.chatGptConnected ? t("Sign out") : t("Connect ChatGPT")}</button>
       </section>
-      {walletAddMessage ? <p className="text-xs text-danger" role="alert">{walletAddMessage}</p> : null}
-      {walletAdd ? (
-        <section className="space-y-2" aria-label={t("Add {provider} account", { provider: walletProviderName(walletAdd.provider) })} ref={walletAddSectionRef}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="min-w-0 flex-1 text-xs leading-5 text-content-muted">
-              {walletAdd.target
-                ? t("In the terminal, sign in to {provider} as {email}. Then select Save account.", { provider: walletProviderName(walletAdd.provider), email: walletAdd.target.email })
-                : t("Sign in to the new {provider} account in the terminal. Then select Save account.", { provider: walletProviderName(walletAdd.provider) })}
-            </p>
-            <div className="flex shrink-0 gap-2">
-              <button type="button" className="settings-secondary-action" disabled={walletAddPending} onClick={() => void cancelWalletAdd()}>{t("Cancel")}</button>
-              <button type="button" className="settings-secondary-action" disabled={walletAddPending} onClick={() => void saveWalletAdd("button")}>{walletAddPending ? t("Saving...") : t("Save account")}</button>
-            </div>
-          </div>
-          <div className="h-[26rem] overflow-hidden rounded-xl border border-surface-border/30"><TerminalPanel open project={null} workspaceId={null} focusSessionId={walletAdd.terminalId} shortcutOverrides={shortcutOverrides} onClose={() => void saveWalletAdd("closed")} /></div>
-        </section>
-      ) : null}
       {terminal ? <div className="h-[26rem] overflow-hidden rounded-xl border border-surface-border/30"><TerminalPanel open project={null} workspaceId={null} focusSessionId={terminal} shortcutOverrides={shortcutOverrides} onClose={() => { setTerminal(null); void refresh(); props.onConnectionsChanged(); }} /></div> : null}
     </div>
   );

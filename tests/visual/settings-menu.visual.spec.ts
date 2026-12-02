@@ -160,6 +160,44 @@ test("Google CLI connections show installation guidance and launch the selected 
   expect(await page.evaluate(() => (window as unknown as { googleLoginCalls: string[] }).googleLoginCalls)).toEqual(["gemini", "antigravity"]);
 });
 
+test("a second click where Save account was does not reach another action", async ({ page }, testInfo) => {
+  await page.goto("/ux-audit.html?state=marketing-app-dark");
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("button", { name: /^AI connections/ }).click();
+  // The native app runs in WKWebView, which has no scroll anchoring.
+  // Chromium keeps the view still when content above grows, so turn that off.
+  await dialog.locator(".settings-content").evaluate((element) => { element.style.overflowAnchor = "none"; });
+  const codexCard = dialog.getByRole("region", { name: "Codex", exact: true });
+  const chatGptSignOut = dialog.getByRole("button", { name: "Sign out", exact: true });
+  await expect(chatGptSignOut).toBeEnabled();
+
+  await codexCard.getByRole("button", { name: "Add account", exact: true }).click();
+  const addSection = dialog.getByRole("region", { name: "Add Codex account", exact: true });
+  const save = addSection.getByRole("button", { name: "Save account", exact: true });
+  await expect(save).toBeVisible();
+  await dialog.screenshot({ animations: "disabled", path: testInfo.outputPath("settings-add-open.png") });
+  const box = await save.boundingBox();
+  if (!box) throw new Error("Save account has no box");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.click(x, y);
+  await expect(addSection).toBeHidden();
+  // The new account makes the Codex card taller.
+  await expect(codexCard.getByRole("radio", { name: /work1@example\.com/ })).toBeChecked();
+
+  const target = await page.evaluate(([pointX, pointY]) => {
+    const control = document.elementFromPoint(pointX, pointY)?.closest("button, a, input, select, textarea, [role='button']");
+    return control ? `${control.tagName} ${control.textContent?.trim() ?? ""}`.trim() : null;
+  }, [x, y]);
+  expect(target).toBeNull();
+  await page.mouse.click(x, y);
+  await expect(chatGptSignOut).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: "Connect ChatGPT", exact: true })).toHaveCount(0);
+  await dialog.screenshot({ animations: "disabled", path: testInfo.outputPath("settings-after-add.png") });
+});
+
 test("the account wallet adds, switches, and removes a Codex account", async ({ page }, testInfo) => {
   await page.goto("/ux-audit.html?state=marketing-app-dark");
   await page.getByLabel("Workspace and application menu", { exact: true }).click();
