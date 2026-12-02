@@ -1182,6 +1182,7 @@
   "Optionally cap how many child agents can run at once to help control usage. Leave this empty for Unlimited.": "可限制同时运行的子智能体数量，以控制用量。留空表示不设限制。",
   "Or install manually: {command}": "Or install manually: {command}",
   "Or use another account": "或使用其他账号",
+  "Orca import failed": "Orca 导入失败",
   "Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.": "账户目前由 Orca 管理。请开启“仅在 Halv 中管理账户”，然后再导入。",
   "Other savings: {count}": "其他节省量：{count}",
   "PLAN WINDOWS": "套餐限额",

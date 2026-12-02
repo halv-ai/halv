@@ -1182,6 +1182,7 @@
   "Optionally cap how many child agents can run at once to help control usage. Leave this empty for Unlimited.": "Limitez si besoin le nombre de sous-agents simultanés pour maîtriser l’utilisation. Laissez vide pour Illimité.",
   "Or install manually: {command}": "Or install manually: {command}",
   "Or use another account": "Ou utilisez un autre compte",
+  "Orca import failed": "Échec de l’import Orca",
   "Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.": "Orca gère actuellement les comptes. Activez « Gérer les comptes uniquement dans Halv », puis lancez l’importation.",
   "Other savings: {count}": "Autres économies : {count}",
   "PLAN WINDOWS": "LIMITES DU FORFAIT",

@@ -474,6 +474,8 @@ test("a failed Orca import at startup shows in the status bar switcher", async (
   await claude.locator("[data-orca-import-failure]").getByRole("button", { name: "Import from Orca" }).click();
   await expect(claude.locator("[data-orca-import-failure]")).toHaveCount(0);
   await expect(claude.getByRole("group", { name: "Claude accounts" })).toContainText("dev@acme.example");
+  // As at startup, the import keeps the account that Orca had active.
+  await expect(claude.getByRole("button", { name: /^dev@acme\.example active/ })).toBeVisible();
   await page.keyboard.press("Escape");
 
   // The import fills both lists, so the Codex switcher has no failure left.
@@ -481,6 +483,42 @@ test("a failed Orca import at startup shows in the status bar switcher", async (
   const codex = page.getByRole("dialog", { name: "Codex usage and accounts" });
   await expect(codex.getByRole("group", { name: "Codex accounts" })).toContainText("ops@acme.example");
   await expect(codex.locator("[data-orca-import-failure]")).toHaveCount(0);
+});
+
+test("a failed Orca import with no connection shows on the connect gate, not the welcome screen", async ({ page }, testInfo) => {
+  await page.goto("/ux-audit.html?state=orca-import-failed-gate");
+  // The user had accounts in Orca, so Halv does not greet a new user.
+  await expect(page.getByRole("heading", { name: "Bring the account you already use." })).toBeVisible();
+  await expect(page.getByText("More getting it done.", { exact: true })).toHaveCount(0);
+  const failure = page.locator("[data-orca-import-failure]");
+  await expect(failure).toContainText("Halv could not import your Orca accounts.");
+  await expect(failure).toContainText("Halv could not read Orca's accounts. Quit Orca, then try again.");
+  await page.screenshot({ path: testInfo.outputPath("orca-import-failed-gate.png") });
+
+  await failure.getByRole("button", { name: "Import from Orca", exact: true }).click();
+  await expect(failure).toHaveCount(0);
+  // The import keeps Orca's active Claude account, so Claude is connected
+  // and the gate lets the user go on without a new sign-in.
+  await expect(page.getByText("One account connected. You're ready.")).toBeVisible();
+  await page.getByRole("button", { name: /^Choose my first task/ }).click();
+  await page.locator('[data-status-provider="claude"]').click();
+  const claude = page.getByRole("dialog", { name: "Claude usage and accounts" });
+  await expect(claude.getByRole("button", { name: /^dev@acme\.example active/ })).toBeVisible();
+});
+
+test("the status bar shows a failed Orca import also for a provider without a pill", async ({ page }, testInfo) => {
+  await page.goto("/ux-audit.html?state=orca-import-failed");
+  const failureChip = page.locator("[data-orca-import-failure-chip]");
+  await expect(failureChip).toHaveText(/Orca import failed/);
+  await page.getByRole("region", { name: "Status bar" }).screenshot({ path: testInfo.outputPath("orca-import-failed-status-bar.png") });
+  await expect(failureChip).toHaveAttribute("title", "Halv could not read Orca's accounts. Quit Orca, then try again.");
+  await failureChip.click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  const failure = dialog.locator("[data-orca-import-failure]");
+  await expect(failure).toContainText("Halv could not import your Orca accounts.");
+  await failure.getByRole("button", { name: "Import from Orca" }).click();
+  await expect(failure).toHaveCount(0);
+  await expect(failureChip).toHaveCount(0);
 });
 
 test("Halv mode adds Claude and Codex accounts with its own sign-in", async ({ page }) => {

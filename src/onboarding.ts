@@ -14,15 +14,21 @@ export function onboardingReplayEnabled(
   );
 }
 
+// `orcaImportFailed` is true while the automatic Orca import at startup has
+// failed. The user had accounts in Orca, so Halv does not greet them as a new
+// user. The connect gate shows the failure and offers the import instead.
 export function shouldShowWelcomeScreen({
   welcomeSeen,
   connectionRequired,
   replayOnboarding,
+  orcaImportFailed = false,
 }: {
   welcomeSeen: boolean;
   connectionRequired: boolean;
   replayOnboarding: boolean;
+  orcaImportFailed?: boolean;
 }) {
+  if (orcaImportFailed && !replayOnboarding) return false;
   return !welcomeSeen && (connectionRequired || replayOnboarding);
 }
 

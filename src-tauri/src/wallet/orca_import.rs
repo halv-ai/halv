@@ -79,9 +79,19 @@ impl Wallet {
     }
 
     /// Importa a partir do store salvo, sem consultar o Orca em execução.
+    ///
+    /// After a failed import at startup, this import takes its place. Then
+    /// it also keeps the accounts that Orca had active, as the import at
+    /// startup does. Why: without them, Claude moves to the system default
+    /// and Codex has no account after the click on "Import from Orca".
     pub(super) fn import_from_orca(&mut self) -> Result<WalletOrcaImportCounts, String> {
+        let replaces_start_import = self.start_import_retry_due();
         let (root, store) = self.saved_orca_store()?;
-        self.import_orca_store(&root, &store, claude::profile_login)
+        let counts = self.import_orca_store(&root, &store, claude::profile_login)?;
+        if replaces_start_import {
+            self.adopt_orca_active(&store);
+        }
+        Ok(counts)
     }
 
     /// Reads Orca's saved store for an import. No RPC, no Orca start.

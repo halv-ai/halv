@@ -16,8 +16,6 @@ import {
   formatWalletPlan,
   walletAccountDetail,
   walletAccountProblem,
-  walletOrcaImportError,
-  walletOrcaImportFailure,
   walletProviderName,
   walletStore,
   walletSyncedWithOrca,
@@ -50,7 +48,7 @@ import {
 import type { SidecarStats, TerminalSession } from "../types";
 import { usePlanWindowGroups } from "../usePlanWindowGroups";
 import { accountRestartStore } from "../accountRestart";
-import { errorText, useWalletSnapshot } from "./AccountWallet";
+import { errorText, useOrcaImportFailure, useWalletSnapshot } from "./AccountWallet";
 import { AccountRestartPrompt } from "./AccountRestartChip";
 import { AccountSwapNotice } from "./AccountSwapNotice";
 import { AppUpdateSegment } from "./AppUpdateSegment";
@@ -79,7 +77,8 @@ type StatusBarProps = {
   leading?: ReactNode;
   onToggleSavingsDrawer: () => void;
   onOpenUsageDetails: () => void;
-  onManageAccounts: (provider: WalletProvider) => void;
+  /** `null` opens the connections without a provider. */
+  onManageAccounts: (provider: WalletProvider | null) => void;
   onAddAccount: (provider: WalletProvider) => void;
 };
 
@@ -272,6 +271,9 @@ export function StatusBar({
       {leading}
       {/* Padding inside the clipped row leaves room for focus rings. */}
       <div className="-mx-1 flex min-w-0 flex-1 items-center gap-3 self-stretch overflow-hidden px-1">
+        {wallet.loaded ? (
+          <OrcaImportFailureChip onOpen={() => onManageAccounts(null)} />
+        ) : null}
         {visibleGroups.map((group) => {
           const usage = statusProviderUsage(group, nowMs, labels);
           const walletProvider = isWalletPlanProvider(group.id) ? group.id : null;
@@ -643,7 +645,7 @@ function ProviderPopover({
           </div>
         ) : null}
         {walletProvider && walletLoaded ? (
-          <OrcaImportFailureNotice busy={switchBusy} walletState={walletState} />
+          <OrcaImportFailureNotice busy={switchBusy} />
         ) : null}
         {walletProvider ? <AccountRestartPrompt provider={walletProvider} /> : null}
         {message ? (
@@ -680,30 +682,10 @@ function ProviderPopover({
  * The automatic Orca import at startup failed. The switcher says why the
  * accounts from Orca are not in the list and offers the import again.
  */
-function OrcaImportFailureNotice({
-  busy,
-  walletState,
-}: {
-  busy: boolean;
-  walletState: WalletState;
-}) {
+function OrcaImportFailureNotice({ busy }: { busy: boolean }) {
   const t = useT();
-  const [pending, setPending] = useState(false);
-  const [retryError, setRetryError] = useState<string | null>(null);
-  const failure = walletOrcaImportFailure(walletState);
-  if (!failure) return null;
-
-  async function retry() {
-    setPending(true);
-    setRetryError(null);
-    try {
-      await walletStore.importOrca();
-    } catch (cause) {
-      setRetryError(walletOrcaImportError(cause, t));
-    } finally {
-      setPending(false);
-    }
-  }
+  const { reason, pending, retry } = useOrcaImportFailure();
+  if (!reason) return null;
 
   return (
     <div
@@ -714,9 +696,7 @@ function OrcaImportFailureNotice({
       <p className="text-[11px] font-medium leading-4 text-warning">
         {t("Halv could not import your Orca accounts.")}
       </p>
-      <p className="text-[11px] leading-4 text-content-muted">
-        {retryError ?? walletOrcaImportError(new Error(failure), t)}
-      </p>
+      <p className="text-[11px] leading-4 text-content-muted">{reason}</p>
       <button
         className="min-h-[24px] rounded border border-surface-border/40 px-2 py-1 text-[11px] text-content-primary transition-colors hover:bg-surface-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50"
         disabled={busy || pending}
@@ -726,6 +706,30 @@ function OrcaImportFailureNotice({
         {pending ? t("Importing…") : t("Import from Orca")}
       </button>
     </div>
+  );
+}
+
+/**
+ * The status bar shows a failed Orca import at startup also when Claude or
+ * Codex has no pill, because the provider has no connection. A click opens
+ * Settings › AI connections, which shows the reason and "Import from Orca".
+ */
+function OrcaImportFailureChip({ onOpen }: { onOpen: () => void }) {
+  const t = useT();
+  const { reason } = useOrcaImportFailure();
+  if (!reason) return null;
+  return (
+    <button
+      aria-label={`${t("Orca import failed")}. ${reason}`}
+      className="inline-flex h-5 min-h-[20px] shrink-0 items-center gap-1 rounded px-1 text-warning transition-colors hover:bg-surface-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+      data-orca-import-failure-chip
+      onClick={onOpen}
+      title={reason}
+      type="button"
+    >
+      <span aria-hidden className="text-[10px]">{"⚠"}</span>
+      <span className="font-medium">{t("Orca import failed")}</span>
+    </button>
   );
 }
 

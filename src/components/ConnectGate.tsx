@@ -29,6 +29,7 @@ import {
   type AgentCliInstallProgress,
   type AgentCliKind,
 } from "../useAgentCliInstall";
+import { useOrcaImportFailure } from "./AccountWallet";
 import { StepIndicator } from "./StepIndicator";
 import { TerminalPanel } from "./TerminalPanel";
 
@@ -408,6 +409,8 @@ export function ConnectGate({
             )}
           </p>
         </header>
+
+        <OrcaImportFailureCard onImported={onConnectionsChanged} />
 
         {gateState === "optional" ? (
           <div className="flex items-center justify-between gap-4 rounded-xl border border-accent/30 bg-accent/5 px-4 py-3" role="status">
@@ -1009,4 +1012,48 @@ function probeErrorText(binary: AgentBinaryProbe | null): string | null {
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * The automatic Orca import at startup failed, so the accounts that the user
+ * had in Orca are not in Halv yet. The gate says why and offers the same
+ * read-only import, so the user does not sign in again. Why: a user who
+ * updates with Orca open lands here with no connection, and the gate is the
+ * only screen they can reach.
+ */
+function OrcaImportFailureCard({
+  onImported,
+}: {
+  onImported: () => Promise<void>;
+}) {
+  const t = useT();
+  const { reason, pending, retry } = useOrcaImportFailure();
+  if (!reason) return null;
+
+  async function importFromOrca() {
+    if (await retry()) await onImported();
+  }
+
+  return (
+    <div
+      className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/35 bg-warning-surface/45 px-4 py-3"
+      data-orca-import-failure
+      role="alert"
+    >
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium text-content-primary">
+          {t("Halv could not import your Orca accounts.")}
+        </p>
+        <p className="mt-1 text-sm leading-5 text-content-secondary">{reason}</p>
+      </div>
+      <button
+        className="shrink-0 rounded-lg border border-surface-border/50 bg-surface-raised px-4 py-2.5 text-sm font-semibold text-content-primary hover:bg-surface-panel focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:opacity-50"
+        disabled={pending}
+        onClick={() => void importFromOrca()}
+        type="button"
+      >
+        {pending ? t("Importing…") : t("Import from Orca")}
+      </button>
+    </div>
+  );
 }

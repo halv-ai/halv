@@ -1182,6 +1182,7 @@
   "Optionally cap how many child agents can run at once to help control usage. Leave this empty for Unlimited.": "使用量を管理するため、同時に実行できるサブエージェント数を必要に応じて制限できます。無制限にする場合は空欄にします。",
   "Or install manually: {command}": "Or install manually: {command}",
   "Or use another account": "別のアカウントを使う",
+  "Orca import failed": "Orca のインポートに失敗",
   "Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.": "現在は Orca がアカウントを管理しています。「アカウントを Halv だけで管理」をオンにしてからインポートしてください。",
   "Other savings: {count}": "その他の削減：{count}",
   "PLAN WINDOWS": "プランの上限",

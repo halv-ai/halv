@@ -111,6 +111,28 @@ test("onboarding replay shows welcome with existing connections", () => {
   );
 });
 
+test("a failed Orca import at startup skips the welcome screen", () => {
+  // The user had accounts in Orca. The connect gate shows the failure.
+  assert.equal(
+    shouldShowWelcomeScreen({
+      welcomeSeen: false,
+      connectionRequired: true,
+      replayOnboarding: false,
+      orcaImportFailed: true,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldShowWelcomeScreen({
+      welcomeSeen: false,
+      connectionRequired: true,
+      replayOnboarding: false,
+      orcaImportFailed: false,
+    }),
+    true,
+  );
+});
+
 test("onboarding replay skips the last conversation restore", () => {
   assert.equal(
     conversationIdToRestore({

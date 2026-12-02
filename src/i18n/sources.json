@@ -1182,6 +1182,7 @@
   "Optionally cap how many child agents can run at once to help control usage. Leave this empty for Unlimited.",
   "Or install manually: {command}",
   "Or use another account",
+  "Orca import failed",
   "Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.",
   "Other savings: {count}",
   "PLAN WINDOWS",

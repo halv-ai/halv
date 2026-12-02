@@ -58,6 +58,7 @@ export const FEATURE_STATE_NAMES = [
   "account-restart-light",
   "orca-import",
   "orca-import-failed",
+  "orca-import-failed-gate",
   "account-swap-dark",
   "account-swap-light",
   "account-rotation-busy-dark",
@@ -607,6 +608,16 @@ export const HARNESS_STATES = {
     onboarding: "dismissed",
     bootstrap: "none",
     readyText: null,
+  },
+  // The same failure with the accounts only in Orca: no provider has a
+  // connection, so the app opens the connect gate. The welcome screen was
+  // never seen, as in a 1.0.4 install that Orca signed in.
+  "orca-import-failed-gate": {
+    fixture: { ...CONNECT_FIXTURE, wallet: "orca-import-failed" },
+    onboarding: "available",
+    bootstrap: "none",
+    readyText: "Bring the account you already use.",
+    welcome: "unseen",
   },
   "account-restart-dark": {
     fixture: { ...AGENT_STATUS_FIXTURE, wallet: "orca-restart" },

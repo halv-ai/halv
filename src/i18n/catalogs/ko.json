@@ -1182,6 +1182,7 @@
   "Optionally cap how many child agents can run at once to help control usage. Leave this empty for Unlimited.": "사용량을 관리하도록 동시에 실행할 수 있는 서브에이전트 수를 제한할 수 있습니다. 제한하지 않으려면 비워 두세요.",
   "Or install manually: {command}": "Or install manually: {command}",
   "Or use another account": "또는 다른 계정 사용",
+  "Orca import failed": "Orca 가져오기 실패",
   "Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.": "현재 Orca에서 계정을 관리하고 있습니다. ‘Halv에서만 계정 관리’를 켠 다음 가져오세요.",
   "Other savings: {count}": "기타 절감: {count}",
   "PLAN WINDOWS": "요금제 한도",

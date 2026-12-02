@@ -1182,6 +1182,7 @@
   "Optionally cap how many child agents can run at once to help control usage. Leave this empty for Unlimited.": "Impostare facoltativamente un limite al numero di subagenti simultanei per controllare l’uso. Lasciare vuoto per non impostare alcun limite.",
   "Or install manually: {command}": "Or install manually: {command}",
   "Or use another account": "Oppure usa un altro account",
+  "Orca import failed": "Importazione da Orca non riuscita",
   "Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.": "Orca gestisce gli account al momento. Attiva «Gestisci gli account solo in Halv», poi avvia l’importazione.",
   "Other savings: {count}": "Altri risparmi: {count}",
   "PLAN WINDOWS": "LIMITI DEL PIANO",
