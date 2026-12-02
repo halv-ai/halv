@@ -81,14 +81,37 @@ test("a new user can connect, choose a task, edit it, and reach a completed repl
     page.getByText("Your first result. Your next move.", { exact: true }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "Send message", exact: true }).click();
-  const trial = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Sign in to start my trial" }) });
-  await expect(trial).toBeVisible();
-  expect(await page.evaluate(() => (window as any).__taskSendCount)).toBe(1);
-  await trial.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(/small implementation plan/);
-  await page.getByRole("button", { name: "Send message", exact: true }).click();
-  await expect(trial).toBeVisible();
-  expect(await page.evaluate(() => (window as any).__taskSendCount)).toBe(1);
+  // ADR 0021: the Halv Cloud offer never blocks the chat. The second send
+  // goes through, and the offer is an inline card, never a dialog.
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__taskSendCount))
+    .toBe(2);
+  const pitch = page.getByRole("region", {
+    name: "Try Halv Cloud free for 7 days",
+    exact: true,
+  });
+  await expect(pitch).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    pitch.getByRole("button", { name: "Keep going without it", exact: true }),
+  ).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("05b-cloud-pitch.png") });
+  await pitch
+    .getByRole("button", { name: "Sign in to start my trial", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Sign in", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+  await expect(pitch).toBeVisible();
+  await pitch
+    .getByRole("button", { name: "Keep going without it", exact: true })
+    .click();
+  await expect(pitch).toHaveCount(0);
+  expect(
+    await page.evaluate(() => localStorage.getItem("halv.cloudPitchDismissed")),
+  ).toBe("1");
+  expect(await page.evaluate(() => (window as any).__taskSendCount)).toBe(2);
 });
 
 test("changing folders preserves the edited task and empty tasks cannot run", async ({
@@ -174,7 +197,7 @@ test("a failed first task can retry without a false completion", async ({
     .toBe("completed");
 });
 
-test("Pro prepares the next task in the same terminal and repeated Enter cannot bypass trial", async ({ page }, testInfo) => {
+test("Pro prepares the next task in the same terminal and Enter reaches the terminal", async ({ page }, testInfo) => {
   await page.goto("/ux-audit.html?state=first-run-codex&ghostty=off");
   await expect(page.getByRole("radio", { name: /Find a quick win/ })).toBeChecked();
   await prepareTask(page, "Find a quick win");
@@ -204,14 +227,14 @@ test("Pro prepares the next task in the same terminal and repeated Enter cannot 
   expect(writes[0].sessionId).toBe(sessionId);
   expect(writes[0].data).toContain("Review the proposed fix without changing files.");
   expect(writes[0].data).not.toMatch(/[\r\n]/);
-  const trial = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Sign in to start my trial" }) });
-  for (let attempt = 0; attempt < 2; attempt++) {
-    await pane.locator(".xterm-helper-textarea").focus();
-    await page.keyboard.press("Enter");
-    await expect(trial).toBeVisible();
-    expect(await page.evaluate(() => (window as any).__harnessTerminalWrites)).toEqual(writes);
-    await trial.getByRole("button", { name: "Close", exact: true }).click();
-  }
+  // ADR 0021: the Halv Cloud offer never blocks a terminal. Enter goes to
+  // the PTY of the same session, and no dialog opens.
+  await pane.locator(".xterm-helper-textarea").focus();
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__harnessTerminalWrites))
+    .toEqual([...writes, { sessionId, data: "\r" }]);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("an aborted Pro task never counts as onboarding completion", async ({ page }) => {
