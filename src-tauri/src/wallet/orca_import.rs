@@ -95,6 +95,12 @@ impl Wallet {
         Ok((root, store))
     }
 
+    /// True when the import at startup failed and no owner is saved yet.
+    /// Then a focus of the main window runs the same import again.
+    pub(super) fn start_import_retry_due(&self) -> bool {
+        self.owner.is_none() && self.orca_import_error.is_some()
+    }
+
     /// The import at the first start without a saved owner. See
     /// `wallet::import_orca_at_start`. `save` writes `halv` as the owner.
     pub(super) fn import_orca_at_start<T>(

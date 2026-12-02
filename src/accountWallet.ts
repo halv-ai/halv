@@ -368,6 +368,15 @@ export function walletSyncedWithOrca(state: WalletState) {
   return state.store === "orca";
 }
 
+/**
+ * The error of the automatic Orca import at startup, or `null`. Halv shows
+ * it wherever the accounts are listed, so Orca's accounts never go away
+ * without a word.
+ */
+export function walletOrcaImportFailure(state: Pick<WalletState, "store" | "orcaImportError">) {
+  return state.store === "halv" && state.orcaImportError ? state.orcaImportError : null;
+}
+
 export function walletOrcaImportError(cause: unknown, t: Translate) {
   const message = cause instanceof Error ? cause.message : String(cause);
   switch (message) {

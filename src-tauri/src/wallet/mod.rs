@@ -33,7 +33,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -2184,6 +2184,32 @@ pub(crate) fn import_orca_at_start(app: &AppHandle) {
         }
         Err(error) => eprintln!("wallet: could not run the Orca import at startup: {error}"),
     }
+}
+
+/// The shortest time between two retries of a failed Orca import.
+const ORCA_IMPORT_RETRY_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Runs the failed Orca import at startup again when the main window gets
+/// the focus, until it succeeds.
+///
+/// Why: the usual cause of the failure is a running Orca, which keeps a
+/// write-ahead log next to its store. When the user quits Orca and comes
+/// back to Halv, Orca's accounts come back without a click. The retry uses
+/// the same read-only import as the start. It runs on a blocking thread, at
+/// most once in `ORCA_IMPORT_RETRY_INTERVAL`.
+pub(crate) fn retry_orca_import_on_focus(app: &AppHandle) {
+    static LAST_RETRY: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST_RETRY.lock().unwrap_or_else(|error| error.into_inner());
+    if last.is_some_and(|at| at.elapsed() < ORCA_IMPORT_RETRY_INTERVAL) {
+        return;
+    }
+    if !with_wallet(|wallet| Ok(wallet.start_import_retry_due())).unwrap_or(false) {
+        return;
+    }
+    *last = Some(Instant::now());
+    drop(last);
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || import_orca_at_start(&app));
 }
 
 /// Consulta a pasta gravada no launch, mesmo se a conta foi desvinculada.

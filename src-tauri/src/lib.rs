@@ -81,6 +81,7 @@ pub fn run() {
                 }
                 if let tauri::WindowEvent::Focused(true) = event {
                     app_update::on_main_window_focused(window.app_handle());
+                    wallet::retry_orca_import_on_focus(window.app_handle());
                 }
             }
         })

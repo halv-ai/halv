@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { launchAgentLogin, listAgentSessionLaneOptions, probeAgentSessions, probeForAgent, type AgentSessionProbe, type AgentSessionLaneOptions } from "../agentSessions";
 import { useT } from "../i18n/runtime";
 import { useAgentCliInstall } from "../useAgentCliInstall";
-import { accountsOwnerPreference, accountsOwnerSwitchVisible, halvOwnsAccounts, walletOrcaImportError, walletProviderName, walletStore, type WalletAccount, type WalletPendingAdd, type WalletProvider } from "../accountWallet";
+import { accountsOwnerPreference, accountsOwnerSwitchVisible, halvOwnsAccounts, walletOrcaImportError, walletOrcaImportFailure, walletProviderName, walletStore, type WalletAccount, type WalletPendingAdd, type WalletProvider } from "../accountWallet";
 import { ACCOUNT_SWAP_NOTICE_PERCENT, accountSwapSetting } from "../accountSwap";
 import { AUTO_ROTATION_MAX_PERCENT, AUTO_ROTATION_MIN_START_PERCENT, autoRotationSetting, rotationCloudCardVisible, type AutoRotationSettings } from "../accountAutoRotation";
 import { cloudAccess } from "../halvCloud.ts";
@@ -447,7 +447,8 @@ function OrcaImportFailure({ disabled, pending, setPending, onImported }: {
   const t = useT();
   const { state } = useWalletSnapshot();
   const [retryError, setRetryError] = useState<string | null>(null);
-  if (state.store !== "halv" || !state.orcaImportError) return null;
+  const failure = walletOrcaImportFailure(state);
+  if (!failure) return null;
 
   async function retry() {
     setPending("import");
@@ -466,7 +467,7 @@ function OrcaImportFailure({ disabled, pending, setPending, onImported }: {
   return (
     <div className="space-y-2 rounded-xl border border-warning/35 bg-warning-surface/45 p-3" data-orca-import-failure role="alert">
       <p className="text-xs font-medium text-content-primary">{t("Halv could not import your Orca accounts.")}</p>
-      <p className="text-xs text-content-muted">{retryError ?? walletOrcaImportError(new Error(state.orcaImportError), t)}</p>
+      <p className="text-xs text-content-muted">{retryError ?? walletOrcaImportError(new Error(failure), t)}</p>
       <button type="button" className="settings-secondary-action" disabled={disabled} onClick={() => void retry()}>
         {pending === "import" ? t("Importing…") : t("Import from Orca")}
       </button>

@@ -1143,6 +1143,57 @@ fn a_failed_start_import_keeps_the_error_and_offers_the_import() {
     assert_eq!(accounts_owner_in_file(&path), Some(AccountsOwner::Halv));
 }
 
+/// The focus of the main window runs a failed start import again. After
+/// the user quits Orca, Orca's accounts come back without a click.
+#[test]
+fn a_failed_start_import_runs_again_after_orca_quits() {
+    use crate::preferences::{accounts_owner_in_file, preferences_path, PreferencesManager};
+
+    let scratch = Scratch::new("orca-start-import-retry");
+    let root = orca_import_fixture(&scratch);
+    let wal = root.join("profiles/work/profile-state.db-wal");
+    fs::write(&wal, b"").unwrap();
+    let mut wallet = scratch.open();
+    wallet.orca = Some(root.clone());
+    wallet.orca_installed = orca_app_never_checked;
+    let prefs = PreferencesManager::open(&scratch.0).unwrap();
+    let path = preferences_path(&scratch.0);
+    let orca_before = snapshot_tree(&root);
+    // No failure yet: a focus does nothing.
+    assert!(!wallet.start_import_retry_due());
+
+    let save = || prefs.set_accounts_owner(AccountsOwner::Halv);
+    assert!(matches!(
+        wallet.import_orca_at_start(save),
+        orca_import::StartImport::Failed(_)
+    ));
+    assert!(wallet.start_import_retry_due());
+    // Orca still runs: the retry fails the same way and changes nothing.
+    assert!(matches!(
+        wallet.import_orca_at_start(save),
+        orca_import::StartImport::Failed(_)
+    ));
+    assert!(wallet.start_import_retry_due());
+    assert!(wallet.provider(WalletProvider::Claude).accounts.is_empty());
+    assert_eq!(accounts_owner_in_file(&path), None);
+    assert_eq!(snapshot_tree(&root), orca_before);
+
+    // Orca quits. The next retry imports, keeps Orca's active accounts,
+    // and saves Halv as the owner, so no later focus retries.
+    fs::remove_file(&wal).unwrap();
+    assert!(matches!(
+        wallet.import_orca_at_start(save),
+        orca_import::StartImport::Imported(_)
+    ));
+    assert!(!wallet.start_import_retry_due());
+    let state = wallet.state();
+    assert_eq!(state.orca_import_error, None);
+    assert_eq!(state.claude.accounts.len(), 3);
+    let codex = account(&state.codex, "codex@example.com");
+    assert_eq!(state.codex.active_id.as_deref(), Some(codex.id.as_str()));
+    assert_eq!(accounts_owner_in_file(&path), Some(AccountsOwner::Halv));
+}
+
 #[test]
 fn the_start_import_runs_only_without_a_saved_owner_and_with_orca_data() {
     let scratch = Scratch::new("orca-start-import-skip");

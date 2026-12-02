@@ -16,6 +16,8 @@ import {
   formatWalletPlan,
   walletAccountDetail,
   walletAccountProblem,
+  walletOrcaImportError,
+  walletOrcaImportFailure,
   walletProviderName,
   walletStore,
   walletSyncedWithOrca,
@@ -640,6 +642,9 @@ function ProviderPopover({
             </div>
           </div>
         ) : null}
+        {walletProvider && walletLoaded ? (
+          <OrcaImportFailureNotice busy={switchBusy} walletState={walletState} />
+        ) : null}
         {walletProvider ? <AccountRestartPrompt provider={walletProvider} /> : null}
         {message ? (
           <p
@@ -667,6 +672,59 @@ function ProviderPopover({
           <PopoverLink onClick={onOpenUsageDetails}>{t("Usage details")}</PopoverLink>
         </span>
       </footer>
+    </div>
+  );
+}
+
+/**
+ * The automatic Orca import at startup failed. The switcher says why the
+ * accounts from Orca are not in the list and offers the import again.
+ */
+function OrcaImportFailureNotice({
+  busy,
+  walletState,
+}: {
+  busy: boolean;
+  walletState: WalletState;
+}) {
+  const t = useT();
+  const [pending, setPending] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const failure = walletOrcaImportFailure(walletState);
+  if (!failure) return null;
+
+  async function retry() {
+    setPending(true);
+    setRetryError(null);
+    try {
+      await walletStore.importOrca();
+    } catch (cause) {
+      setRetryError(walletOrcaImportError(cause, t));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div
+      className="space-y-1.5 border-t border-surface-border/25 px-3 py-2.5"
+      data-orca-import-failure
+      role="alert"
+    >
+      <p className="text-[11px] font-medium leading-4 text-warning">
+        {t("Halv could not import your Orca accounts.")}
+      </p>
+      <p className="text-[11px] leading-4 text-content-muted">
+        {retryError ?? walletOrcaImportError(new Error(failure), t)}
+      </p>
+      <button
+        className="min-h-[24px] rounded border border-surface-border/40 px-2 py-1 text-[11px] text-content-primary transition-colors hover:bg-surface-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50"
+        disabled={busy || pending}
+        onClick={() => void retry()}
+        type="button"
+      >
+        {pending ? t("Importing…") : t("Import from Orca")}
+      </button>
     </div>
   );
 }

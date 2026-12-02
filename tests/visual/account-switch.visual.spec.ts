@@ -453,6 +453,36 @@ test("a failed Orca import at startup says why and offers Import from Orca", asy
   await expect(codex.getByText("ops@acme.example")).toBeVisible();
 });
 
+test("a failed Orca import at startup shows in the status bar switcher", async ({ page }, testInfo) => {
+  await page.goto("/ux-audit.html?state=orca-import-failed");
+  for (const provider of ["claude", "codex"] as const) {
+    const name = provider === "claude" ? "Claude" : "Codex";
+    await page.locator(`[data-status-provider="${provider}"]`).click();
+    const popover = page.getByRole("dialog", { name: `${name} usage and accounts` });
+    const failure = popover.locator("[data-orca-import-failure]");
+    await expect(failure).toContainText("Halv could not import your Orca accounts.");
+    await expect(failure).toContainText("Halv could not read Orca's accounts. Quit Orca, then try again.");
+    await expect(failure.getByRole("button", { name: "Import from Orca", exact: true })).toBeEnabled();
+    await expect(popover).not.toContainText("Synced with Orca");
+    await popover.screenshot({ path: testInfo.outputPath(`orca-import-failed-${provider}.png`) });
+    await page.keyboard.press("Escape");
+    await expect(popover).toBeHidden();
+  }
+
+  await page.locator('[data-status-provider="claude"]').click();
+  const claude = page.getByRole("dialog", { name: "Claude usage and accounts" });
+  await claude.locator("[data-orca-import-failure]").getByRole("button", { name: "Import from Orca" }).click();
+  await expect(claude.locator("[data-orca-import-failure]")).toHaveCount(0);
+  await expect(claude.getByRole("group", { name: "Claude accounts" })).toContainText("dev@acme.example");
+  await page.keyboard.press("Escape");
+
+  // The import fills both lists, so the Codex switcher has no failure left.
+  await page.locator('[data-status-provider="codex"]').click();
+  const codex = page.getByRole("dialog", { name: "Codex usage and accounts" });
+  await expect(codex.getByRole("group", { name: "Codex accounts" })).toContainText("ops@acme.example");
+  await expect(codex.locator("[data-orca-import-failure]")).toHaveCount(0);
+});
+
 test("Halv mode adds Claude and Codex accounts with its own sign-in", async ({ page }) => {
   const dialog = await openConnections(page, "orca-import-failed");
   await expect(dialog.getByText("Synced with Orca")).toHaveCount(0);
