@@ -181,7 +181,7 @@ import {
   type AttentionQueueRow,
 } from "./useAttentionQueue";
 import type { SettingsConnectionsRequest } from "./components/SettingsConnections";
-import type { WalletProvider } from "./accountWallet";
+import { walletOrcaImportFailure, type WalletProvider } from "./accountWallet";
 import { useWalletSnapshot } from "./components/AccountWallet";
 import { TaskFindBar } from "./components/TaskFindBar";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
@@ -1369,7 +1369,8 @@ function App() {
     setConnectGateAccountsResolved(true);
   }, []);
   // A wallet switch changes which login each CLI lane reports.
-  const walletVersion = useWalletSnapshot().version;
+  const walletSnapshot = useWalletSnapshot();
+  const walletVersion = walletSnapshot.version;
   const walletVersionSeenRef = useRef(walletVersion);
   useEffect(() => {
     if (walletVersionSeenRef.current === walletVersion) return;
@@ -10369,6 +10370,7 @@ function App() {
     welcomeSeen,
     connectionRequired: connectGateState === "required",
     replayOnboarding: ONBOARDING_REPLAY_ENABLED,
+    orcaImportFailed: walletOrcaImportFailure(walletSnapshot.state) !== null,
   });
   // An install without a consent answer sees one banner (ADR 0021). The
   // welcome screen and the first-task cards ask in their own place.

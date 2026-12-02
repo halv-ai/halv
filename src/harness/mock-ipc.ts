@@ -786,6 +786,11 @@ export class FixtureTransport implements Transport {
         : new URLSearchParams(window.location.search).get("remote"),
     );
     if (state.fixture.wallet === "orca-import") this.wallet.orcaImport = true;
+    if (state.fixture.wallet === "orca-import-failed") {
+      // As in Rust: the startup import could not read Orca's store.
+      this.wallet.orcaImport = true;
+      this.wallet.orcaImportError = "Halv could not read Orca's accounts. Quit Orca, then try again.";
+    }
     if (state.fixture.wallet === "orca" || state.fixture.wallet === "orca-limit") {
       this.otherWallet = this.wallet;
       this.wallet = orcaWalletState();
@@ -798,7 +803,11 @@ export class FixtureTransport implements Transport {
         claude: MARKETING_PRO_SPLIT_SESSION_IDS.bypass,
       });
     }
-    if (this.otherWallet) this.otherWallet.orcaImport = true;
+    if (this.otherWallet) {
+      this.otherWallet.orcaImport = true;
+      // As in Rust: Orca owns the accounts only after an explicit `orca`.
+      this.preferences.accounts = { owner: "orca" };
+    }
     this.credentialProfiles =
       state.fixture.credentials === "none"
         ? []
@@ -2763,9 +2772,14 @@ export class FixtureTransport implements Transport {
         if (this.wallet.store === "orca") {
           throw new Error("Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.");
         }
-        const saved = this.otherWallet ?? (this.state.fixture.wallet === "orca-import" ? orcaWalletState() : null);
+        const fixtureImport = this.state.fixture.wallet === "orca-import" || this.state.fixture.wallet === "orca-import-failed";
+        const saved = this.otherWallet ?? (fixtureImport ? orcaWalletState() : null);
         if (!saved) throw new Error("Halv found no Orca accounts on this computer.");
         const counts: WalletOrcaImportCounts = { linked: 0, needsSignIn: 0, unchanged: 0 };
+        // As in Rust: an import that takes the place of a failed startup
+        // import keeps the accounts that Orca had active.
+        const replacesStartImport =
+          Boolean(this.wallet.orcaImportError) && !this.preferences.accounts?.owner;
         for (const provider of ["claude", "codex"] as const) {
           const accounts = this.wallet[provider].accounts;
           for (const account of saved[provider].accounts) {
@@ -2775,7 +2789,7 @@ export class FixtureTransport implements Transport {
             }
             // A conta Claude legada não tem uma pasta própria na fixture.
             const needsSignIn = account.needsSignIn || account.missing ||
-              (this.state.fixture.wallet === "orca-import" && account.id === "orca-claude-research");
+              (fixtureImport && account.id === "orca-claude-research");
             accounts.push({
               ...account,
               id: `imported-${account.id}`,
@@ -2784,8 +2798,18 @@ export class FixtureTransport implements Transport {
             });
             if (needsSignIn) counts.needsSignIn += 1; else counts.linked += 1;
           }
+          const orcaActive = accounts.find((account) =>
+            account.id === `imported-${saved[provider].activeId}` && account.linked === true,
+          );
+          if (replacesStartImport && orcaActive && this.wallet[provider].activeId === null) {
+            this.wallet[provider].activeId = orcaActive.id;
+            // The active account signs the provider in, as its folder does.
+            this.agentLogins.add(provider);
+          }
         }
         this.preferences.accounts = { owner: "halv" };
+        // As in Rust: a finished import clears the startup failure.
+        delete this.wallet.orcaImportError;
         const state = clone(this.wallet);
         void this.emit("wallet-changed", state);
         return { state, counts };

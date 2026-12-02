@@ -118,7 +118,9 @@ pub enum AccountsOwner {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AccountsPreferences {
-    /// `None` keeps the default: Orca owns the accounts when it is installed.
+    /// `None` keeps the default: Halv owns the accounts. Only an explicit
+    /// `Orca` keeps Orca as the owner. At the first start without a value,
+    /// Halv imports Orca's saved accounts once and saves `Halv`.
     pub owner: Option<AccountsOwner>,
 }
 

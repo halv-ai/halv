@@ -3,6 +3,8 @@ import {
   formatWalletPlan,
   walletAccountDetail,
   walletAccountProblem,
+  walletOrcaImportError,
+  walletOrcaImportFailure,
   walletProviderName,
   walletStore,
   walletSwitchNotice,
@@ -31,6 +33,39 @@ export function useWalletSnapshot() {
     walletStore.ensureLoaded();
   }, []);
   return snapshot;
+}
+
+/**
+ * The failed Orca import at startup, and the same import again. The status
+ * bar and the connect gate use it, so both show the same reason and run
+ * the same import. `reason` is `null` when no import failed.
+ */
+export function useOrcaImportFailure() {
+  const t = useT();
+  const { state } = useWalletSnapshot();
+  const [pending, setPending] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const failure = walletOrcaImportFailure(state);
+
+  async function retry() {
+    setPending(true);
+    setRetryError(null);
+    try {
+      await walletStore.importOrca();
+      return true;
+    } catch (cause) {
+      setRetryError(walletOrcaImportError(cause, t));
+      return false;
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return {
+    reason: failure ? retryError ?? walletOrcaImportError(new Error(failure), t) : null,
+    pending,
+    retry,
+  };
 }
 
 /** Shows a message for a few seconds. A new message restarts the timer. */

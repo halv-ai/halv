@@ -8,10 +8,11 @@
 //! the CLI uses the user's own folder, as before the wallet.
 //!
 //! The design adapts the managed accounts of Orca (stablyai/orca, MIT).
-//! When Orca is installed, Halv uses Orca's account store instead of its
-//! own registry. See `orca.rs`. The `accounts.owner` preference set to
-//! `halv` keeps Halv's own registry and turns every Orca read, call, and
-//! watcher off.
+//! Halv owns the accounts by default. Only the `accounts.owner` preference
+//! set to `orca` makes Halv use Orca's account store when Orca is
+//! installed. See `orca.rs`. Without a saved preference, Halv imports
+//! Orca's saved accounts once at startup (read-only, see `orca_import.rs`)
+//! and then never reads, calls, or watches Orca.
 
 mod claude;
 mod codex;
@@ -32,7 +33,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -282,6 +283,10 @@ pub struct WalletState {
     /// Indica se a interface pode oferecer a importação do Orca.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub orca_import: bool,
+    /// Why the automatic Orca import at startup failed. The UI shows it and
+    /// offers the import again, so Orca's accounts never go away silently.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orca_import_error: Option<String>,
 }
 
 /// The owner of the account list.
@@ -474,10 +479,14 @@ pub(crate) struct Wallet {
     orca: Option<PathBuf>,
     /// Finds the Orca app. Tests replace it.
     orca_installed: fn(&Path) -> bool,
-    /// The `accounts.owner` preference. `Some(Halv)` turns the Orca store
-    /// off. `None` and `Some(Orca)` use Orca when it is installed.
+    /// The `accounts.owner` preference. Only `Some(Orca)` uses the Orca
+    /// store, when Orca is installed. `None` and `Some(Halv)` keep Halv's
+    /// own registry.
     owner: Option<AccountsOwner>,
     orca_access: orca::Access,
+    /// The error of the automatic Orca import at startup. A later import
+    /// that succeeds clears it.
+    orca_import_error: Option<String>,
 }
 
 impl Wallet {
@@ -493,8 +502,8 @@ impl Wallet {
     }
 
     /// Why: the first check for the Orca app can start a slow lookup on its
-    /// own thread. Halv starts it before a launch needs the answer. With
-    /// Halv as the owner, Halv does not look at Orca at all.
+    /// own thread. Halv starts it before a launch needs the answer. Unless
+    /// the user chose Orca, Halv does not look for the Orca app at all.
     fn prepare_orca_check(&self) {
         if !self.orca_enabled() {
             return;
@@ -508,10 +517,11 @@ impl Wallet {
         }
     }
 
-    /// False when the user made Halv the owner of the accounts. Then Halv
-    /// never reads Orca's store, never calls Orca, and never watches it.
+    /// True only when the user chose Orca as the owner of the accounts.
+    /// Without a saved choice, Halv owns the accounts: it never reads Orca's
+    /// store for the account list, never calls Orca, and never watches it.
     fn orca_enabled(&self) -> bool {
-        self.owner != Some(AccountsOwner::Halv)
+        self.owner == Some(AccountsOwner::Orca)
     }
 
     /// Applies a new `accounts.owner`. Halv's registry stays as it is, so a
@@ -521,14 +531,14 @@ impl Wallet {
         owner: Option<AccountsOwner>,
         save: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
-        let saved = if owner == Some(AccountsOwner::Halv) {
-            self.orca_access.revoke_on_success(save)?
-        } else {
+        let saved = if owner == Some(AccountsOwner::Orca) {
             let saved = save()?;
             if !self.orca_enabled() {
                 self.orca_access = orca::Access::new(true);
             }
             saved
+        } else {
+            self.orca_access.revoke_on_success(save)?
         };
         self.owner = owner;
         self.prepare_orca_check();
@@ -565,7 +575,8 @@ impl Wallet {
             orca: None,
             orca_installed: orca::installed,
             owner: None,
-            orca_access: orca::Access::new(true),
+            orca_access: orca::Access::new(false),
+            orca_import_error: None,
         };
         if wallet.sweep_orphans() {
             if let Err(error) = wallet.save() {
@@ -807,6 +818,7 @@ impl Wallet {
                 recovered: false,
                 store: WalletStoreKind::Orca,
                 orca_import: false,
+                orca_import_error: None,
             };
         }
         WalletState {
@@ -815,6 +827,7 @@ impl Wallet {
             recovered: self.recovered,
             store: WalletStoreKind::Halv,
             orca_import: self.orca_import_offered(),
+            orca_import_error: self.orca_import_error.clone(),
         }
     }
 
@@ -2141,7 +2154,62 @@ fn import_orca_and_take_ownership<T>(
             return Err(error);
         }
     }
+    wallet.orca_import_error = None;
     Ok(counts)
+}
+
+/// Runs the read-only Orca import once, at the first start without a saved
+/// `accounts.owner`. Call it after the preferences manager is managed.
+///
+/// Why: before 1.0.5, Orca owned the accounts when it was installed and no
+/// owner was saved. Halv owns them now, so it copies Orca's accounts into
+/// its own registry. The import reads Orca's saved store only: no RPC, no
+/// Orca start, and no write to Orca's files. A success saves `halv` as the
+/// owner, so the import does not run again. A failure saves nothing; the
+/// UI shows the error and offers the import again.
+pub(crate) fn import_orca_at_start(app: &AppHandle) {
+    let preferences = app.state::<crate::preferences::PreferencesManager>();
+    let outcome = with_wallet(|wallet| {
+        let outcome =
+            wallet.import_orca_at_start(|| preferences.set_accounts_owner(AccountsOwner::Halv));
+        Ok((outcome, wallet.state()))
+    });
+    match outcome {
+        Ok((orca_import::StartImport::Skipped, _)) => {}
+        Ok((outcome, state)) => {
+            if let orca_import::StartImport::Failed(error) = &outcome {
+                eprintln!("wallet: the Orca import at startup failed: {error}");
+            }
+            emit_changed(app, &state);
+        }
+        Err(error) => eprintln!("wallet: could not run the Orca import at startup: {error}"),
+    }
+}
+
+/// The shortest time between two retries of a failed Orca import.
+const ORCA_IMPORT_RETRY_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Runs the failed Orca import at startup again when the main window gets
+/// the focus, until it succeeds.
+///
+/// Why: the usual cause of the failure is a running Orca, which keeps a
+/// write-ahead log next to its store. When the user quits Orca and comes
+/// back to Halv, Orca's accounts come back without a click. The retry uses
+/// the same read-only import as the start. It runs on a blocking thread, at
+/// most once in `ORCA_IMPORT_RETRY_INTERVAL`.
+pub(crate) fn retry_orca_import_on_focus(app: &AppHandle) {
+    static LAST_RETRY: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST_RETRY.lock().unwrap_or_else(|error| error.into_inner());
+    if last.is_some_and(|at| at.elapsed() < ORCA_IMPORT_RETRY_INTERVAL) {
+        return;
+    }
+    if !with_wallet(|wallet| Ok(wallet.start_import_retry_due())).unwrap_or(false) {
+        return;
+    }
+    *last = Some(Instant::now());
+    drop(last);
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || import_orca_at_start(&app));
 }
 
 /// Consulta a pasta gravada no launch, mesmo se a conta foi desvinculada.
@@ -2746,7 +2814,15 @@ mod tests {
         let mut wallet = scratch.open();
         wallet.orca = Some(root);
         wallet.orca_installed = |_| true;
+        choose_orca(&mut wallet);
         wallet
+    }
+
+    /// Orca owns the accounts only after the user chose it.
+    fn choose_orca(wallet: &mut Wallet) {
+        wallet
+            .set_owner(Some(AccountsOwner::Orca), || Ok(()))
+            .unwrap();
     }
 
     #[test]
@@ -2834,6 +2910,7 @@ mod tests {
         let mut wallet = scratch.open();
         wallet.orca = Some(root);
         wallet.orca_installed = |_| true;
+        choose_orca(&mut wallet);
 
         let state = wallet.state();
         assert_eq!(state.store, WalletStoreKind::Orca);
@@ -3024,6 +3101,7 @@ mod tests {
         let mut wallet = scratch.open();
         wallet.orca = Some(root);
         wallet.orca_installed = |_| true;
+        choose_orca(&mut wallet);
 
         let active = wallet.active_home(WalletProvider::Codex);
         assert_eq!(active, ActiveHome::NotReady(None));
@@ -3264,18 +3342,37 @@ mod tests {
     }
 
     #[test]
-    fn the_default_owner_keeps_orca_when_it_is_installed() {
+    fn without_a_saved_owner_halv_owns_the_accounts_also_with_orca_installed() {
         let scratch = Scratch::new("owner-default");
         let mut wallet = orca_wallet(&scratch, true);
+        wallet.set_owner(None, || Ok(())).unwrap();
+        wallet.orca_installed = orca_app_never_checked;
         assert_eq!(wallet.owner, None, "no saved preference");
-        assert!(wallet.orca_enabled());
-        assert_eq!(wallet.state().store, WalletStoreKind::Orca);
+        assert!(!wallet.orca_enabled());
+        assert_eq!(wallet.orca_root(), None);
+        assert!(!wallet.orca_access.active());
 
-        wallet
-            .set_owner(Some(AccountsOwner::Orca), || Ok(()))
-            .unwrap();
+        let state = wallet.state();
+        assert_eq!(state.store, WalletStoreKind::Halv);
+        assert!(state.orca_import, "Orca's saved store offers the import");
+        assert_eq!(state.orca_import_error, None);
+        assert_eq!(
+            wallet.active_home(WalletProvider::Codex),
+            ActiveHome::System
+        );
+        // Serialized, the Halv view never says "Synced with Orca".
+        assert_eq!(serde_json::to_value(&state).unwrap()["store"], "halv");
+    }
+
+    #[test]
+    fn an_explicit_orca_owner_keeps_the_orca_store() {
+        let scratch = Scratch::new("owner-orca");
+        let wallet = orca_wallet(&scratch, true);
+        assert_eq!(wallet.owner, Some(AccountsOwner::Orca));
         assert!(wallet.orca_enabled());
-        assert_eq!(wallet.state().store, WalletStoreKind::Orca);
+        let state = wallet.state();
+        assert_eq!(state.store, WalletStoreKind::Orca);
+        assert!(!state.orca_import);
         assert_eq!(
             wallet.active_home(WalletProvider::Codex),
             ActiveHome::Linked(scratch.0.join("orca/codex-accounts/c1/home"))
@@ -3423,13 +3520,15 @@ mod tests {
         wallet
             .set_owner(Some(AccountsOwner::Halv), || Ok(()))
             .unwrap();
-        assert_eq!(wallet.state().store, WalletStoreKind::Halv);
+        let halv_view = wallet.state();
+        assert_eq!(halv_view.store, WalletStoreKind::Halv);
         wallet
             .set_owner(Some(AccountsOwner::Orca), || Ok(()))
             .unwrap();
         assert_eq!(wallet.state(), orca_view);
+        // No saved owner is Halv's own registry again.
         wallet.set_owner(None, || Ok(())).unwrap();
-        assert_eq!(wallet.state(), orca_view);
+        assert_eq!(wallet.state(), halv_view);
 
         assert_eq!(fs::read(&registry).unwrap(), registry_before);
         assert_eq!(fs::read(&orca_file).unwrap(), orca_before);

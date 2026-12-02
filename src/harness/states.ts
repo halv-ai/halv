@@ -57,6 +57,8 @@ export const FEATURE_STATE_NAMES = [
   "account-restart-dark",
   "account-restart-light",
   "orca-import",
+  "orca-import-failed",
+  "orca-import-failed-gate",
   "account-swap-dark",
   "account-swap-light",
   "account-rotation-busy-dark",
@@ -119,7 +121,7 @@ export type HarnessFixtureConfig = {
   // "orca" seeds a wallet that the Orca app owns, with several accounts.
   // "orca-limit" puts the active Claude account near its 5-hour limit.
   // "orca-restart" seeds agent panes that still run the old accounts.
-  wallet?: "halv" | "orca" | "orca-limit" | "orca-restart" | "orca-import";
+  wallet?: "halv" | "orca" | "orca-limit" | "orca-restart" | "orca-import" | "orca-import-failed";
   // "none" starts with no project, as a new viewer does.
   projects?: "none";
   update?: AppUpdateHarnessState;
@@ -598,6 +600,24 @@ export const HARNESS_STATES = {
     onboarding: "dismissed",
     bootstrap: "none",
     readyText: null,
+  },
+  // The automatic Orca import at startup failed: Halv owns the accounts
+  // and tells why Orca's accounts are not in the list.
+  "orca-import-failed": {
+    fixture: { ...RUNNING_FIXTURE, wallet: "orca-import-failed" },
+    onboarding: "dismissed",
+    bootstrap: "none",
+    readyText: null,
+  },
+  // The same failure with the accounts only in Orca: no provider has a
+  // connection, so the app opens the connect gate. The welcome screen was
+  // never seen, as in a 1.0.4 install that Orca signed in.
+  "orca-import-failed-gate": {
+    fixture: { ...CONNECT_FIXTURE, wallet: "orca-import-failed" },
+    onboarding: "available",
+    bootstrap: "none",
+    readyText: "Bring the account you already use.",
+    welcome: "unseen",
   },
   "account-restart-dark": {
     fixture: { ...AGENT_STATUS_FIXTURE, wallet: "orca-restart" },
