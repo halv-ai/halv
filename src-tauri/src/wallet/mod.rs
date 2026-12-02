@@ -150,25 +150,44 @@ struct ProviderRegistry {
 }
 
 impl ProviderRegistry {
-    /// O login substitui o pedido de login correspondente sem perder a
-    /// origem da importação, mesmo se o UUID não estava no store legado.
+    /// Saves the login in the sign-in folder `folder` as an account, and
+    /// returns the id of the account.
+    ///
+    /// A login for an account that waits for a sign-in replaces that
+    /// account in place. The account keeps its id and its import source, so
+    /// a pane or a session that names the id stays valid. Only the folder
+    /// is new. Any other login becomes a new account with the folder name
+    /// as its id.
     fn finish_sign_in(
         &mut self,
-        id: String,
+        folder: String,
         identity: AccountIdentity,
         now: String,
         target: Option<&str>,
-    ) -> AccountRecord {
+    ) -> String {
         let mut matches = self.accounts.iter().enumerate().filter(|(_, account)| {
             target.is_none_or(|id| id == account.id) && account.waits_for(&identity)
         });
         let matching = matches.next().map(|(index, _)| index);
         let unique = matching.filter(|_| matches.next().is_none());
-        let mut record = AccountRecord::new(id, identity, now);
-        if let Some(index) = unique {
-            record.orca_id = self.accounts.remove(index).orca_id;
-        }
-        record
+        let Some(index) = unique else {
+            let mut record = AccountRecord::new(folder.clone(), identity, now);
+            // Why: an older sign-in folder can have the id of an account.
+            while self.accounts.iter().any(|account| account.id == record.id) {
+                record.id = new_account_id();
+                record.folder = Some(folder.clone());
+            }
+            let id = record.id.clone();
+            self.accounts.push(record);
+            return id;
+        };
+        let waiting = &self.accounts[index];
+        let mut record = AccountRecord::new(waiting.id.clone(), identity, now);
+        record.orca_id = waiting.orca_id.clone();
+        record.folder = Some(folder);
+        let id = record.id.clone();
+        self.accounts[index] = record;
+        id
     }
 }
 
@@ -195,6 +214,10 @@ struct AccountRecord {
     /// Conta importada que precisa de um novo login no Halv.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     needs_sign_in: bool,
+    /// The name of the managed folder, when it is not the id. A sign-in
+    /// that replaces an imported account keeps the id of that account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder: Option<String>,
 }
 
 impl AccountRecord {
@@ -210,7 +233,18 @@ impl AccountRecord {
             linked_home: None,
             orca_id: None,
             needs_sign_in: false,
+            folder: None,
         }
+    }
+
+    /// The name of the account folder below the provider folder.
+    fn folder_name(&self) -> &str {
+        self.folder.as_deref().unwrap_or(&self.id)
+    }
+
+    /// True when Halv keeps the login of the account in its own folder.
+    fn managed(&self) -> bool {
+        self.linked_home.is_none() && !self.needs_sign_in
     }
 
     /// Indica se este é o pedido de login para a identidade informada.
@@ -619,7 +653,15 @@ impl Wallet {
         record
             .linked_home
             .clone()
-            .unwrap_or_else(|| self.home(provider, &record.id))
+            .unwrap_or_else(|| self.home(provider, record.folder_name()))
+    }
+
+    /// The managed account that keeps its login in the folder `name`.
+    fn folder_owner(&self, provider: WalletProvider, name: &str) -> Option<&AccountRecord> {
+        self.provider(provider)
+            .accounts
+            .iter()
+            .find(|account| account.managed() && account.folder_name() == name)
     }
 
     fn find(&self, provider: WalletProvider, id: &str) -> Option<&AccountRecord> {
@@ -720,6 +762,34 @@ impl Wallet {
         Ok(self.launch_home_for_record(provider, record))
     }
 
+    /// The Claude folders in `recorded` that no account owns now. A pane
+    /// started in such a folder, and then the user removed the account, or
+    /// a sign-in in Halv replaced its link to the folder.
+    ///
+    /// The transcripts of these panes are only in that folder. A resume
+    /// copies the transcript into the folder of the launch, because the
+    /// user cannot switch back to the account.
+    fn orphaned_claude_folders(&self, recorded: Vec<PathBuf>) -> Vec<PathBuf> {
+        if self.orca_root().is_some() {
+            // Orca owns the accounts, and the user can select each of them.
+            return Vec::new();
+        }
+        let system = self.system_folders().claude;
+        let accounts = &self.provider(WalletProvider::Claude).accounts;
+        recorded
+            .into_iter()
+            .filter(|folder| {
+                folder.is_absolute()
+                    // Halv deletes the folder of a removed managed account.
+                    && !folder.starts_with(&self.root)
+                    && system.as_ref() != Some(folder)
+                    && !accounts
+                        .iter()
+                        .any(|account| &self.account_home(WalletProvider::Claude, account) == folder)
+            })
+            .collect()
+    }
+
     pub(crate) fn state(&self) -> WalletState {
         if let Some(root) = self.orca_root() {
             // Why an empty list when Halv cannot read Orca's store: Halv's own
@@ -818,7 +888,11 @@ impl Wallet {
     }
 
     fn begin_add(&self, provider: WalletProvider) -> Result<PendingAccount, String> {
-        let id = new_account_id();
+        let mut id = new_account_id();
+        // Why: the id can become an account id, so it must be free.
+        while self.find(provider, &id).is_some() || self.account_dir(provider, &id).exists() {
+            id = new_account_id();
+        }
         let account_dir = self.account_dir(provider, &id);
         files::create_private_dir(&self.root)
             .and_then(|()| files::create_private_dir(&self.provider_dir(provider)))
@@ -858,7 +932,7 @@ impl Wallet {
         if !valid_account_id(id) || !self.owns_folder(provider, id) {
             return Err("Halv could not find this sign-in. Start the sign-in again.".to_string());
         }
-        if self.find(provider, id).is_some() {
+        if self.folder_owner(provider, id).is_some() {
             return Ok(true);
         }
         let home = self.home(provider, id);
@@ -891,9 +965,8 @@ impl Wallet {
         let now = chrono::Utc::now().to_rfc3339();
         let previous = self.provider(provider).clone();
         let registry = self.provider_mut(provider);
-        let record = registry.finish_sign_in(id.to_string(), identity, now, target_account_id);
-        registry.accounts.push(record);
-        registry.active_id = Some(id.to_string());
+        let account_id = registry.finish_sign_in(id.to_string(), identity, now, target_account_id);
+        registry.active_id = Some(account_id);
         if let Err(error) = self.save() {
             *self.provider_mut(provider) = previous;
             return Err(error);
@@ -914,7 +987,10 @@ impl Wallet {
 
     /// Deletes a sign-in folder that never became an account.
     fn discard_pending(&self, provider: WalletProvider, id: &str) -> Result<(), String> {
-        if !valid_account_id(id) || self.find(provider, id).is_some() {
+        if !valid_account_id(id)
+            || self.find(provider, id).is_some()
+            || self.folder_owner(provider, id).is_some()
+        {
             return Ok(());
         }
         if self.owns_folder(provider, id) {
@@ -945,13 +1021,14 @@ impl Wallet {
                 provider.display_name()
             ));
         };
-        let managed = record.linked_home.is_none() && !record.needs_sign_in;
+        let managed = record.managed();
+        let folder = record.folder_name().to_string();
         // Why first: no new launch may pick the folder while Halv deletes it.
         if self.provider(provider).active_id.as_deref() == Some(id) {
             self.select(provider, None)?;
         }
-        if managed && valid_account_id(id) && self.owns_folder(provider, id) {
-            self.delete_folder(provider, id).map_err(|error| {
+        if managed && valid_account_id(&folder) && self.owns_folder(provider, &folder) {
+            self.delete_folder(provider, &folder).map_err(|error| {
                 eprintln!("wallet: could not delete an account folder: {error}");
                 format!(
                     "Halv could not delete the folder of this {} account. Close the sessions that use it, then try again.",
@@ -995,7 +1072,10 @@ impl Wallet {
                 .collect::<Vec<_>>();
             ids.sort();
             for id in ids {
-                if self.find(provider, &id).is_some() || !self.owns_folder(provider, &id) {
+                if self.find(provider, &id).is_some()
+                    || self.folder_owner(provider, &id).is_some()
+                    || !self.owns_folder(provider, &id)
+                {
                     continue;
                 }
                 let home = self.home(provider, &id);
@@ -1004,9 +1084,8 @@ impl Wallet {
                         let created = folder_time(&self.account_dir(provider, &id))
                             .map(|time| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339())
                             .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
-                        let registry = self.provider_mut(provider);
-                        let record = registry.finish_sign_in(id, identity, created, None);
-                        registry.accounts.push(record);
+                        self.provider_mut(provider)
+                            .finish_sign_in(id, identity, created, None);
                         changed = true;
                     }
                     Some(_) => self.discard_folder(provider, &id),
@@ -1098,10 +1177,14 @@ fn folder_time(path: &Path) -> Option<SystemTime> {
 fn sanitize(mut registry: Registry) -> Registry {
     for provider in [&mut registry.claude, &mut registry.codex] {
         let mut seen = std::collections::HashSet::new();
+        let mut folders = std::collections::HashSet::new();
         provider.accounts.retain(|account| {
             valid_account_id(&account.id)
                 && account.linked_home.as_deref().is_none_or(Path::is_absolute)
+                // The folder name becomes a path below the provider folder.
+                && account.folder.as_deref().is_none_or(valid_account_id)
                 && seen.insert(account.id.clone())
+                && (!account.managed() || folders.insert(account.folder_name().to_string()))
         });
         if provider.active_id.as_ref().is_some_and(|id| {
             !provider
@@ -1804,12 +1887,19 @@ pub fn wallet_restart_check(
         .as_ref()
         .and_then(|registry| registry.home(&session.id).cloned());
     let cwd = PathBuf::from(&session.cwd);
+    // The launch copies the transcript of a removed account into the folder
+    // of the active account. Only Claude panes have this copy.
+    let adoptable = provider == WalletProvider::Claude
+        && orphaned_claude_folders()
+            .iter()
+            .any(|home| restart_check::transcript_exists(provider, home, &cwd, cli_session_id));
     Ok(restart_check::check(
         &active,
         &system,
         provider,
         previous.as_ref(),
         |home| restart_check::transcript_exists(provider, home, &cwd, cli_session_id),
+        adoptable,
     ))
 }
 
@@ -2077,6 +2167,21 @@ pub(crate) fn previous_claude_transcript_exists(
     home.is_some_and(|home| {
         crate::agent_sessions::claude_transcript_exists(&home, cwd, cli_session_id)
     })
+}
+
+/// The Claude folders of earlier launches that no account owns now. See
+/// `Wallet::orphaned_claude_folders`.
+pub(crate) fn orphaned_claude_folders() -> Vec<PathBuf> {
+    let recorded = LAUNCHES
+        .lock()
+        .expect("wallet launch lock poisoned")
+        .as_ref()
+        .map(|registry| registry.folders(WalletProvider::Claude))
+        .unwrap_or_default();
+    if recorded.is_empty() {
+        return recorded;
+    }
+    with_wallet(|wallet| Ok(wallet.orphaned_claude_folders(recorded))).unwrap_or_default()
 }
 
 /// Pastas de configuração do Claude que podem conter transcrições fora
@@ -2492,13 +2597,31 @@ mod tests {
                         needs_sign_in: true,
                         ..record("waiting")
                     },
+                    // A folder name is a path segment below the wallet.
+                    AccountRecord {
+                        folder: Some("../../escape".to_string()),
+                        ..record("unsafe-folder")
+                    },
+                    AccountRecord {
+                        folder: Some("shared".to_string()),
+                        ..record("first")
+                    },
+                    // Two accounts never use one folder.
+                    record("shared"),
                 ],
             },
         });
         assert!(registry.claude.accounts.is_empty());
         assert_eq!(registry.claude.active_id, None);
-        assert_eq!(registry.codex.accounts.len(), 1);
-        assert_eq!(registry.codex.accounts[0].id, "waiting");
+        assert_eq!(
+            registry
+                .codex
+                .accounts
+                .iter()
+                .map(|account| account.id.as_str())
+                .collect::<Vec<_>>(),
+            ["waiting", "first"]
+        );
         // A placeholder is never the active account.
         assert_eq!(registry.codex.active_id, None);
         assert_eq!(registry.version, REGISTRY_VERSION);

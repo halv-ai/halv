@@ -79,6 +79,12 @@ const DUPLICATE_CREDENTIAL_REFRESH_ERROR: &str =
 pub(crate) const RESUME_TRANSCRIPT_MISSING_ERROR: &str =
     "resume-transcript-missing: the account of this launch has no transcript of the CLI session";
 
+/// The error of a resume when only the folder of an account that is no
+/// longer in the wallet has the transcript, and Halv could not copy it into
+/// the account folder of the launch. The UI matches the prefix.
+pub(crate) const RESUME_TRANSCRIPT_ORPHANED_ERROR: &str =
+    "resume-transcript-orphaned: Halv could not copy the transcript of the CLI session from the folder of an account that is no longer in the wallet";
+
 /// What a terminal resume does when the CLI session has no transcript.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,6 +108,19 @@ pub(crate) fn claude_transcript_exists(
     claude::transcript_project_directory_in(&config_dir.join("projects"), cwd)
         .join(format!("{cli_session_id}.jsonl"))
         .is_file()
+}
+
+/// Copies the transcript of the CLI session into the Claude config folder
+/// `config_dir` from the first folder in `sources` that has it. See
+/// `claude::adopt_transcript`.
+#[cfg(test)]
+pub(crate) fn adopt_claude_transcript(
+    config_dir: &Path,
+    sources: &[PathBuf],
+    cwd: &Path,
+    cli_session_id: &str,
+) -> std::io::Result<bool> {
+    claude::adopt_transcript(&config_dir.join("projects"), sources, cwd, cli_session_id)
 }
 
 /// True when the Codex home `home` holds a rollout of the CLI session.

@@ -9,7 +9,7 @@ use super::{
     command_environment,
     install::{self, ManagedAgent},
     session_files, AgentEvent, AgentKind, LaunchSpec, ResumeMissing, SessionLane, TurnUsage,
-    RESUME_TRANSCRIPT_MISSING_ERROR,
+    RESUME_TRANSCRIPT_MISSING_ERROR, RESUME_TRANSCRIPT_ORPHANED_ERROR,
 };
 use crate::{
     host_env,
@@ -23,7 +23,7 @@ use std::{
     env,
     ffi::OsString,
     fs::{self, File},
-    io::{BufRead, BufReader},
+    io::{self, BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
@@ -1100,6 +1100,16 @@ fn interactive_launch_spec_with_program_and_crux(
     // The transcript lives in the account folder of this launch, which can
     // differ from the folder of the Halv process.
     let projects_directory = launch_projects_directory(&env, &env_remove);
+    if let (Some(projects), Some(cli_session_id)) =
+        (projects_directory.as_deref(), resume_cli_session_id)
+    {
+        adopt_orphaned_transcript(
+            projects,
+            crate::wallet::orphaned_claude_folders,
+            cwd,
+            cli_session_id,
+        )?;
+    }
     args.extend(session_id_args(
         resume_cli_session_id,
         assigned_cli_session_id,
@@ -1989,6 +1999,102 @@ fn transcript_in_other_folder(
         }
         session_file_exists(Some(&projects), cwd, cli_session_id)
     })
+}
+
+/// Makes the transcript of a removed account available to the launch.
+///
+/// A pane can start in the folder of a linked account that has its own
+/// `projects` folder. When the user removes the account, or signs in to it
+/// again in Halv, no account of the wallet uses that folder. The user cannot
+/// switch back to it, so the launch copies the transcript.
+///
+/// `orphaned` gives the folders of earlier launches that no account owns
+/// now. The function reads them only when the launch folder has no
+/// transcript. A failed copy stops the launch, because a new session would
+/// hide the conversation.
+fn adopt_orphaned_transcript(
+    launch_projects: &Path,
+    orphaned: impl FnOnce() -> Vec<PathBuf>,
+    cwd: &Path,
+    cli_session_id: &str,
+) -> Result<(), String> {
+    if session_file_exists(Some(launch_projects), cwd, cli_session_id) {
+        return Ok(());
+    }
+    adopt_transcript(launch_projects, &orphaned(), cwd, cli_session_id)
+        .map(|_| ())
+        .map_err(|error| {
+            eprintln!("agent session: could not copy the transcript of a removed account: {error}");
+            RESUME_TRANSCRIPT_ORPHANED_ERROR.to_string()
+        })
+}
+
+/// Copies the transcript of the CLI session into `launch_projects` from the
+/// folder in `sources` with the newest copy. Returns `Ok(false)` when no
+/// folder has the transcript.
+///
+/// The function only reads the source folder. It copies the transcript
+/// file alone. Claude Code names the other files of the session by absolute
+/// path, so they stay readable in the source folder.
+pub(super) fn adopt_transcript(
+    launch_projects: &Path,
+    sources: &[PathBuf],
+    cwd: &Path,
+    cli_session_id: &str,
+) -> io::Result<bool> {
+    // The id becomes a file name in the launch folder.
+    if cli_session_id.is_empty()
+        || !cli_session_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
+        return Ok(false);
+    }
+    let name = format!("{cli_session_id}.jsonl");
+    let source = sources
+        .iter()
+        .filter_map(|folder| {
+            let file = transcript_project_directory_in(&folder.join("projects"), cwd).join(&name);
+            // A link can point to a file that is not a transcript.
+            let metadata = fs::symlink_metadata(&file).ok()?;
+            metadata.is_file().then(|| (metadata.modified().ok(), file))
+        })
+        .max_by(|left, right| left.0.cmp(&right.0))
+        .map(|(_, file)| file);
+    let Some(source) = source else {
+        return Ok(false);
+    };
+    let directory = transcript_project_directory_in(launch_projects, cwd);
+    fs::create_dir_all(&directory)?;
+    let target = directory.join(&name);
+    // Claude Code reads only `.jsonl` files, so it ignores a partial copy.
+    let temporary = directory.join(format!(
+        ".{cli_session_id}.halv-{:016x}.tmp",
+        rand::random::<u64>()
+    ));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let result = (|| {
+        let mut reader = File::open(&source)?;
+        let mut writer = options.open(&temporary)?;
+        io::copy(&mut reader, &mut writer)?;
+        writer.sync_all()?;
+        drop(writer);
+        if fs::symlink_metadata(&target).is_ok() {
+            // Another launch copied the transcript first.
+            return fs::remove_file(&temporary);
+        }
+        fs::rename(&temporary, &target)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.map(|()| true)
 }
 
 pub(super) fn transcript_projects_directory() -> Option<PathBuf> {
@@ -3226,6 +3332,167 @@ mod tests {
                 "66666666-6666-4666-8666-666666666666".to_string()
             ]
         );
+    }
+
+    /// Every file below `root` with its bytes, in a stable order.
+    fn folder_snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut entries = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(folder) = stack.pop() {
+            for entry in fs::read_dir(&folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    entries.push((path.clone(), Vec::new()));
+                    stack.push(path);
+                } else {
+                    entries.push((path.clone(), fs::read(&path).unwrap()));
+                }
+            }
+        }
+        entries.sort();
+        entries
+    }
+
+    /// The account of the pane is no longer in the wallet, and only its
+    /// folder has the transcript. The resume copies the transcript into the
+    /// folder of the launch, and reads the old folder only.
+    #[test]
+    fn a_resume_copies_the_transcript_of_a_removed_account() {
+        let root = std::env::temp_dir().join(format!(
+            "halv-claude-adopt-transcript-{:016x}",
+            rand::random::<u64>()
+        ));
+        let id = "99999999-9999-4999-8999-999999999999";
+        let cwd = root.join("project");
+        let removed = root.join("orca/claude-profiles/a1/home");
+        let stale = root.join("orca/claude-profiles/a0/home");
+        let launch = root.join("halv/accounts/claude/aaaaaaaaaaaa/home/projects");
+        let transcript = "{\"type\":\"user\"}\n{\"type\":\"assistant\"}\n";
+        for (folder, text) in [(&stale, "{}\n"), (&removed, transcript)] {
+            let project = transcript_project_directory_in(&folder.join("projects"), &cwd);
+            fs::create_dir_all(&project).unwrap();
+            let file = project.join(format!("{id}.jsonl"));
+            fs::write(&file, text).unwrap();
+            if folder == &stale {
+                let old = SystemTime::now() - std::time::Duration::from_secs(3_600);
+                File::options()
+                    .write(true)
+                    .open(&file)
+                    .unwrap()
+                    .set_modified(old)
+                    .unwrap();
+            }
+        }
+        let orphaned = vec![stale.clone(), removed.clone()];
+        let before = folder_snapshot(&root.join("orca"));
+        let args = |transcript_exists: bool| {
+            session_id_args(
+                Some(id),
+                None,
+                |_| transcript_exists,
+                |_| false,
+                ResumeMissing::Fail,
+            )
+            .map(|args| {
+                args.iter()
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            })
+        };
+
+        let without_copy = args(session_file_exists(Some(&launch), &cwd, id));
+        let adopted = adopt_orphaned_transcript(&launch, || orphaned.clone(), &cwd, id);
+        let copied = transcript_project_directory_in(&launch, &cwd).join(format!("{id}.jsonl"));
+        let copied_text = fs::read_to_string(&copied);
+        let with_copy = args(session_file_exists(Some(&launch), &cwd, id));
+        // The launch folder has the transcript now, so no folder is read.
+        let again = adopt_orphaned_transcript(
+            &launch,
+            || panic!("a found transcript needs no other folder"),
+            &cwd,
+            id,
+        );
+        let leftovers = fs::read_dir(copied.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .count();
+        let after = folder_snapshot(&root.join("orca"));
+        #[cfg(unix)]
+        let mode = {
+            use std::os::unix::fs::PermissionsExt;
+            fs::metadata(&copied).unwrap().permissions().mode() & 0o777
+        };
+        fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(
+            without_copy,
+            Err(RESUME_TRANSCRIPT_MISSING_ERROR.to_string())
+        );
+        assert_eq!(adopted, Ok(()));
+        // The newest copy wins, and the old folders keep every byte.
+        assert_eq!(copied_text.unwrap(), transcript);
+        assert_eq!(after, before);
+        assert_eq!(with_copy, Ok(vec!["--resume".to_string(), id.to_string()]));
+        assert_eq!(again, Ok(()));
+        assert_eq!(leftovers, 1, "the copy leaves no temporary file");
+        #[cfg(unix)]
+        assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn a_failed_copy_of_an_orphaned_transcript_stops_the_resume() {
+        let root = std::env::temp_dir().join(format!(
+            "halv-claude-adopt-failure-{:016x}",
+            rand::random::<u64>()
+        ));
+        let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let cwd = root.join("project");
+        let removed = root.join("orca/claude-profiles/a1/home");
+        let launch = root.join("halv/home/projects");
+        let project = transcript_project_directory_in(&removed.join("projects"), &cwd);
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join(format!("{id}.jsonl")), "{}\n").unwrap();
+        // A file in the place of the project folder stops the copy.
+        fs::create_dir_all(&launch).unwrap();
+        fs::write(transcript_project_directory_in(&launch, &cwd), "").unwrap();
+
+        let failed = adopt_orphaned_transcript(&launch, || vec![removed.clone()], &cwd, id);
+        fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(failed, Err(RESUME_TRANSCRIPT_ORPHANED_ERROR.to_string()));
+    }
+
+    /// Without a transcript in a removed account, the launch continues as
+    /// before. A link or an unsafe id is never a source of the copy.
+    #[test]
+    fn only_a_transcript_file_of_a_removed_account_is_copied() {
+        let root = std::env::temp_dir().join(format!(
+            "halv-claude-adopt-nothing-{:016x}",
+            rand::random::<u64>()
+        ));
+        let id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let cwd = root.join("project");
+        let removed = root.join("orca/claude-profiles/a1/home");
+        let launch = root.join("halv/home/projects");
+        let project = transcript_project_directory_in(&removed.join("projects"), &cwd);
+        fs::create_dir_all(&project).unwrap();
+        fs::write(root.join("secret"), "not a transcript").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("secret"), project.join(format!("{id}.jsonl")))
+            .unwrap();
+        fs::write(project.join("escape.jsonl"), "{}\n").unwrap();
+        let sources = vec![removed.clone()];
+
+        let link = adopt_transcript(&launch, &sources, &cwd, id);
+        let unsafe_id = adopt_transcript(&launch, &sources, &cwd, "../escape");
+        let empty = adopt_orphaned_transcript(&launch, Vec::new, &cwd, id);
+        let created = launch.exists();
+        fs::remove_dir_all(&root).unwrap();
+
+        assert!(matches!(link, Ok(false)), "{link:?}");
+        assert!(matches!(unsafe_id, Ok(false)), "{unsafe_id:?}");
+        assert_eq!(empty, Ok(()));
+        assert!(!created, "no copy creates no folder");
     }
 
     #[test]

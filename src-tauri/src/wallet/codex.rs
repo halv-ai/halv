@@ -5,6 +5,7 @@
 //! (stablyai/orca, MIT).
 
 use super::{
+    claude::ProfileLogin,
     files::{self, LinkOutcome},
     AccountIdentity,
 };
@@ -57,6 +58,58 @@ pub(super) fn system_home() -> Option<PathBuf> {
 pub(super) fn read_identity(home: &Path) -> Option<AccountIdentity> {
     let contents = fs::read_to_string(home.join("auth.json")).ok()?;
     identity_from_auth(&contents)
+}
+
+/// Tells if a Codex home that Halv does not manage holds a login.
+///
+/// Only a home that keeps its login in `auth.json` can prove that the login
+/// is gone. Codex can also keep the login in the system keyring. Halv
+/// cannot read the keyring without a prompt, so that home is `Unverified`.
+pub(super) fn profile_login(home: &Path) -> ProfileLogin {
+    let keyring = match fs::read_to_string(home.join("config.toml")) {
+        Ok(text) => match text.parse::<toml::Table>() {
+            Ok(config) => config
+                .get("cli_auth_credentials_store")
+                .is_some_and(|store| store.as_str() != Some("file")),
+            Err(_) => return ProfileLogin::Unverified,
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => return ProfileLogin::Unverified,
+    };
+    let file = match fs::read_to_string(home.join("auth.json")) {
+        Ok(contents) => profile_login_from_auth(&contents),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ProfileLogin::Absent,
+        Err(_) => ProfileLogin::Unverified,
+    };
+    match file {
+        ProfileLogin::Absent if keyring => ProfileLogin::Unverified,
+        other => other,
+    }
+}
+
+fn profile_login_from_auth(contents: &str) -> ProfileLogin {
+    let Ok(Value::Object(auth)) = serde_json::from_str(contents) else {
+        return ProfileLogin::Unverified;
+    };
+    let tokens = match auth.get("tokens") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Object(tokens)) => ["id_token", "access_token", "refresh_token"]
+            .iter()
+            .filter_map(|name| tokens.get(*name))
+            .collect(),
+        Some(_) => return ProfileLogin::Unverified,
+    };
+    let values = tokens.into_iter().chain(auth.get("OPENAI_API_KEY"));
+    let mut login = ProfileLogin::Absent;
+    for value in values {
+        match value {
+            Value::String(text) if !text.trim().is_empty() => return ProfileLogin::Present,
+            Value::String(_) | Value::Null => {}
+            // An unknown shape proves neither a login nor its absence.
+            _ => login = ProfileLogin::Unverified,
+        }
+    }
+    login
 }
 
 pub(super) fn identity_from_auth(contents: &str) -> Option<AccountIdentity> {
@@ -271,6 +324,92 @@ mod tests {
         assert_eq!(identity.email, "dev@example.com");
         assert_eq!(identity.organization_id.as_deref(), Some("acct-1"));
         assert_eq!(identity.plan.as_deref(), Some("pro"));
+    }
+
+    #[test]
+    fn profile_login_proves_a_sign_out_only_for_a_readable_file_store() {
+        let home = env::temp_dir().join(format!(
+            "halv-codex-profile-login-{:016x}",
+            rand::random::<u64>()
+        ));
+        fs::create_dir_all(&home).unwrap();
+        let auth = home.join("auth.json");
+        let config = home.join("config.toml");
+        let mut results = Vec::new();
+        let mut check = |label: &str| results.push((label.to_string(), profile_login(&home)));
+
+        check("no file");
+        for (label, contents) in [
+            ("empty object", json!({}).to_string()),
+            (
+                "null tokens",
+                json!({ "tokens": null, "OPENAI_API_KEY": null }).to_string(),
+            ),
+            (
+                "blank tokens",
+                json!({ "tokens": { "access_token": " " } }).to_string(),
+            ),
+            (
+                "tokens",
+                json!({ "tokens": { "refresh_token": "fixture-only" } }).to_string(),
+            ),
+            (
+                "api key",
+                json!({ "OPENAI_API_KEY": "fixture-only" }).to_string(),
+            ),
+            ("odd tokens", json!({ "tokens": [] }).to_string()),
+            (
+                "odd token",
+                json!({ "tokens": { "access_token": 1 } }).to_string(),
+            ),
+            ("bad json", "{".to_string()),
+        ] {
+            fs::write(&auth, contents).unwrap();
+            check(label);
+        }
+        fs::remove_file(&auth).unwrap();
+        for (label, contents) in [
+            ("file store", "cli_auth_credentials_store = \"file\"\n"),
+            (
+                "keyring store",
+                "cli_auth_credentials_store = \"keyring\"\n",
+            ),
+            ("auto store", "cli_auth_credentials_store = \"auto\"\n"),
+            ("bad config", "cli_auth_credentials_store = \n"),
+        ] {
+            fs::write(&config, contents).unwrap();
+            check(label);
+        }
+        // A login in the file counts with every store.
+        fs::write(
+            &auth,
+            json!({ "OPENAI_API_KEY": "fixture-only" }).to_string(),
+        )
+        .unwrap();
+        fs::write(&config, "cli_auth_credentials_store = \"keyring\"\n").unwrap();
+        check("keyring store with a file login");
+        fs::remove_dir_all(&home).unwrap();
+
+        let expected = [
+            ("no file", ProfileLogin::Absent),
+            ("empty object", ProfileLogin::Absent),
+            ("null tokens", ProfileLogin::Absent),
+            ("blank tokens", ProfileLogin::Absent),
+            ("tokens", ProfileLogin::Present),
+            ("api key", ProfileLogin::Present),
+            ("odd tokens", ProfileLogin::Unverified),
+            ("odd token", ProfileLogin::Unverified),
+            ("bad json", ProfileLogin::Unverified),
+            ("file store", ProfileLogin::Absent),
+            ("keyring store", ProfileLogin::Unverified),
+            ("auto store", ProfileLogin::Unverified),
+            ("bad config", ProfileLogin::Unverified),
+            ("keyring store with a file login", ProfileLogin::Present),
+        ];
+        assert_eq!(
+            results,
+            expected.map(|(label, login)| (label.to_string(), login))
+        );
     }
 
     #[test]

@@ -245,7 +245,8 @@ function AccountRow({
           type="radio"
         />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-xs text-content-primary">
+          {/* The row truncates long text. The tooltip shows all of it. */}
+          <span className="block truncate text-xs text-content-primary" title={label}>
             {label}
           </span>
           {detail ? (
@@ -253,6 +254,7 @@ function AccountRow({
               className={`block truncate text-[10px] ${
                 blocked ? "text-warning" : "text-content-muted"
               }`}
+              title={detail}
             >
               {detail}
             </span>
@@ -262,7 +264,8 @@ function AccountRow({
       {signIn ? (
         <button
           aria-label={signIn.accessibleLabel}
-          className="shrink-0 rounded px-1.5 text-xs text-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          // The app scales rem, so the 24 px pointer target is in px, as in the status bar.
+          className="inline-flex min-h-[24px] shrink-0 items-center rounded px-1.5 text-xs text-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           onClick={signIn.onClick}
           type="button"
         >

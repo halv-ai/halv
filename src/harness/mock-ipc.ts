@@ -2831,16 +2831,19 @@ export class FixtureTransport implements Transport {
         const targetAccountId = nullableStringArg(args, "targetAccountId");
         const placeholder = accounts.findIndex((account) => account.needsSignIn && account.id === targetAccountId);
         const email = placeholder < 0 ? `work${accounts.length + 1}@example.com` : accounts[placeholder].email;
-        if (placeholder >= 0) accounts.splice(placeholder, 1);
-        accounts.push({
-          id: pendingId,
+        // As in Rust, a sign-in for a listed account keeps its id and place.
+        const id = placeholder < 0 ? pendingId : accounts[placeholder].id;
+        const signedIn = {
+          id,
           email,
           organizationName: null,
           plan: provider === "codex" ? "plus" : "max",
           missing: false,
           createdAt: new Date(0).toISOString(),
-        });
-        this.wallet[provider].activeId = pendingId;
+        };
+        if (placeholder < 0) accounts.push(signedIn);
+        else accounts[placeholder] = signedIn;
+        this.wallet[provider].activeId = id;
         const state = clone(this.wallet);
         void this.emit("wallet-changed", state);
         return { state, added: true };

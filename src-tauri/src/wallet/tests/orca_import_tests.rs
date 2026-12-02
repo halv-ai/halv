@@ -499,9 +499,29 @@ fn a_sign_in_in_halv_replaces_the_imported_placeholder() {
     let claude = wallet.state().claude;
     assert_eq!(claude.accounts.len(), 3);
     let signed_in = account(&claude, "three@example.com");
-    assert_eq!(signed_in.id, pending.id);
-    assert!(!signed_in.needs_sign_in && !signed_in.linked);
-    assert_eq!(claude.active_id.as_deref(), Some(pending.id.as_str()));
+    // The account keeps its id and its place. Only the folder is new.
+    assert_eq!(signed_in.id, target);
+    assert_ne!(pending.id, target);
+    assert_eq!(claude.accounts[2].id, target);
+    assert!(!signed_in.needs_sign_in && !signed_in.linked && !signed_in.missing);
+    assert_eq!(claude.active_id.as_deref(), Some(target.as_str()));
+    // A second save of the same sign-in changes nothing.
+    assert!(wallet
+        .finish_add(WalletProvider::Claude, &pending.id, Some(&target))
+        .unwrap());
+    assert_eq!(wallet.state().claude, claude);
+    // A cancel of the saved sign-in keeps the folder of the account.
+    wallet
+        .discard_pending(WalletProvider::Claude, &pending.id)
+        .unwrap();
+    assert!(pending.home.is_dir());
+    // A restart finds the account in its folder, and adopts no second one.
+    let reopened = scratch.open();
+    assert_eq!(reopened.state().claude, claude);
+    assert_eq!(
+        reopened.active_home(WalletProvider::Claude),
+        ActiveHome::Managed(pending.home.clone())
+    );
 
     // Orca now has a profile with this identity, but no usable login.
     // The source ID carried over at sign-in must not invalidate Halv's login.
@@ -518,13 +538,290 @@ fn a_sign_in_in_halv_replaces_the_imported_placeholder() {
     assert_eq!(counts.unchanged, 5);
     assert_eq!(wallet.state().claude, claude);
     wallet
-        .select(WalletProvider::Claude, Some(&pending.id))
+        .select(WalletProvider::Claude, Some(&target))
         .unwrap();
     assert_eq!(
         wallet.active_home(WalletProvider::Claude),
-        ActiveHome::Managed(pending.home)
+        ActiveHome::Managed(pending.home.clone())
     );
     assert_eq!(snapshot_tree(&root), source_before);
+
+    // The removal deletes the folder of the sign-in, not a folder with
+    // the name of the id.
+    wallet.remove(WalletProvider::Claude, &target).unwrap();
+    assert!(!pending.home.exists());
+    assert_eq!(wallet.state().claude.accounts.len(), 2);
+    assert_eq!(snapshot_tree(&root), source_before);
+}
+
+/// A pane of the linked account `a1`, which has its own `projects` folder:
+/// the transcript of its CLI session, and the record of its launch.
+fn pane_of_the_first_claude_account(
+    scratch: &Scratch,
+    wallet: &mut Wallet,
+) -> (String, PathBuf, PathBuf, launches::LaunchRegistry) {
+    let home = scratch.0.join("orca/claude-profiles/a1/home");
+    let id = account(&wallet.state().claude, "one@example.com")
+        .id
+        .clone();
+    wallet.select(WalletProvider::Claude, Some(&id)).unwrap();
+    assert_eq!(
+        wallet.active_home(WalletProvider::Claude),
+        ActiveHome::Linked(home.clone())
+    );
+    let cwd = scratch.0.join("project");
+    fs::create_dir_all(&cwd).unwrap();
+    let slug = cwd.to_string_lossy().replace(['/', '\\', '.'], "-");
+    let project = home.join("projects").join(slug);
+    fs::create_dir_all(&project).unwrap();
+    fs::write(
+        project.join(format!("{ORCA_SESSION}.jsonl")),
+        "{\"type\":\"user\"}\n",
+    )
+    .unwrap();
+    let mut panes = launches::LaunchRegistry::default();
+    panes.record(
+        "pane",
+        WalletProvider::Claude,
+        launches::LaunchHome::Folder(home.clone()),
+        Some(id.clone()),
+        false,
+        1,
+    );
+    (id, home, cwd, panes)
+}
+
+/// Criterion 1 and 2 of the follow-up: after a sign-out in Orca and a
+/// sign-in in Halv, the account keeps its id, and the pane resumes its
+/// conversation on the account.
+#[test]
+fn a_pane_of_a_signed_out_link_resumes_after_the_sign_in_in_halv() {
+    let scratch = Scratch::new("orca-resume-after-sign-in");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    let root = scratch.0.join("orca");
+    wallet.import_from_orca().unwrap();
+    let (id, home, cwd, panes) = pane_of_the_first_claude_account(&scratch, &mut wallet);
+    let recorded = || panes.folders(WalletProvider::Claude);
+    // While an account owns the folder, the user can switch to it.
+    assert!(wallet.orphaned_claude_folders(recorded()).is_empty());
+    fs::remove_file(home.join(".credentials.json")).unwrap();
+    assert_eq!(wallet.import_from_orca().unwrap().needs_sign_in, 1);
+    assert!(wallet.orphaned_claude_folders(recorded()).is_empty());
+    let orca_before = snapshot_tree(&root);
+
+    let pending = wallet.begin_add(WalletProvider::Claude).unwrap();
+    sign_in_claude(&pending.home, "one@example.com", "org-a1");
+    assert!(wallet
+        .finish_add(WalletProvider::Claude, &pending.id, Some(&id))
+        .unwrap());
+
+    // The account keeps its id, so a pane that names the id still launches.
+    let claude = wallet.state().claude;
+    let signed_in = account(&claude, "one@example.com");
+    assert_eq!(signed_in.id, id);
+    assert!(!signed_in.needs_sign_in && !signed_in.linked && !signed_in.missing);
+    assert_eq!(claude.active_id.as_deref(), Some(id.as_str()));
+    let pinned = resolve_launch(Some(&wallet), WalletProvider::Claude, Some(&id)).unwrap();
+    assert!(pinned.pinned);
+    assert_eq!(pinned.id.as_deref(), Some(id.as_str()));
+    assert_eq!(
+        launches::launch_home(WalletProvider::Claude, &pinned.environment.set),
+        launches::LaunchHome::Folder(pending.home.clone())
+    );
+
+    // No account owns Orca's folder now, and only that folder has the
+    // transcript. The restart check lets the pane go, and the launch
+    // copies the transcript into the folder of the account.
+    let orphaned = wallet.orphaned_claude_folders(recorded());
+    assert_eq!(orphaned, vec![home.clone()]);
+    let transcript = |folder: &Path| {
+        restart_check::transcript_exists(WalletProvider::Claude, folder, &cwd, ORCA_SESSION)
+    };
+    assert!(!transcript(&pending.home));
+    let previous = launches::LaunchHome::Folder(home.clone());
+    let check = |adoptable| {
+        restart_check::check(
+            &wallet.active_home(WalletProvider::Claude),
+            &wallet.system_folders(),
+            WalletProvider::Claude,
+            Some(&previous),
+            transcript,
+            adoptable,
+        )
+    };
+    assert_eq!(
+        check(false).blocker,
+        Some(restart_check::RestartBlocker::TranscriptMissing)
+    );
+    assert_eq!(
+        check(orphaned.iter().any(|folder| transcript(folder))).blocker,
+        None
+    );
+    assert!(crate::agent_sessions::adopt_claude_transcript(
+        &pending.home,
+        &orphaned,
+        &cwd,
+        ORCA_SESSION
+    )
+    .unwrap());
+    assert!(transcript(&pending.home));
+    assert_eq!(snapshot_tree(&root), orca_before);
+}
+
+/// Criterion 1 of the follow-up: after the removal of the account, the
+/// pane resumes its conversation on the active account.
+#[test]
+fn a_pane_of_a_removed_link_resumes_on_the_active_account() {
+    let scratch = Scratch::new("orca-resume-after-removal");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    let root = scratch.0.join("orca");
+    wallet.import_from_orca().unwrap();
+    let (id, home, cwd, mut panes) = pane_of_the_first_claude_account(&scratch, &mut wallet);
+    // Panes in the user's folder, in a Halv folder, and in the folder of
+    // another linked account never count.
+    let managed = wallet.begin_add(WalletProvider::Claude).unwrap();
+    for (pane, folder) in [
+        ("managed", managed.home.clone()),
+        ("linked", root.join("claude-profiles/a2/home")),
+        ("system", scratch.0.join("system/.claude")),
+        ("relative", PathBuf::from("claude-profiles/a1/home")),
+    ] {
+        panes.record(
+            pane,
+            WalletProvider::Claude,
+            launches::LaunchHome::Folder(folder),
+            None,
+            false,
+            1,
+        );
+    }
+    panes.record(
+        "codex",
+        WalletProvider::Codex,
+        launches::LaunchHome::Folder(root.join("codex-accounts/c9/home")),
+        None,
+        false,
+        1,
+    );
+    let orca_before = snapshot_tree(&root);
+
+    wallet.remove(WalletProvider::Claude, &id).unwrap();
+    assert_eq!(
+        wallet.active_home(WalletProvider::Claude),
+        ActiveHome::System
+    );
+    // The removed account has a clear launch error. No account takes its place.
+    let error = resolve_launch(Some(&wallet), WalletProvider::Claude, Some(&id))
+        .err()
+        .unwrap();
+    assert!(
+        error.contains("could not find this Claude account"),
+        "{error}"
+    );
+
+    let orphaned = wallet.orphaned_claude_folders(panes.folders(WalletProvider::Claude));
+    assert_eq!(orphaned, vec![home.clone()]);
+    let system = wallet.system_folders().claude.unwrap();
+    assert!(
+        crate::agent_sessions::adopt_claude_transcript(&system, &orphaned, &cwd, ORCA_SESSION)
+            .unwrap()
+    );
+    assert!(crate::agent_sessions::claude_transcript_exists(
+        &system,
+        &cwd,
+        ORCA_SESSION
+    ));
+    // Halv only read Orca's folder.
+    assert_eq!(snapshot_tree(&root), orca_before);
+
+    // With Orca as the owner, the user selects the account in Orca.
+    wallet.orca_installed = |_| true;
+    wallet.owner = None;
+    assert_eq!(wallet.state().store, WalletStoreKind::Orca);
+    assert!(wallet
+        .orphaned_claude_folders(panes.folders(WalletProvider::Claude))
+        .is_empty());
+}
+
+/// Criterion 4 of the follow-up: a linked Codex home that lost its login
+/// asks for a sign-in, as a Claude profile does.
+#[test]
+fn reimport_after_codex_loses_its_login_asks_for_a_sign_in() {
+    let scratch = Scratch::new("orca-reimport-codex-signed-out");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    let root = scratch.0.join("orca");
+    let home = root.join("codex-accounts/c1/home");
+    wallet.import_from_orca().unwrap();
+    let id = account(&wallet.state().codex, "codex@example.com")
+        .id
+        .clone();
+    wallet.select(WalletProvider::Codex, Some(&id)).unwrap();
+    let saved = fs::read(home.join("auth.json")).unwrap();
+
+    // A keyring can hold the login. Halv cannot tell, so nothing changes.
+    fs::remove_file(home.join("auth.json")).unwrap();
+    fs::write(
+        home.join("config.toml"),
+        "cli_auth_credentials_store = \"keyring\"\n",
+    )
+    .unwrap();
+    assert_eq!(wallet.import_from_orca().unwrap().unchanged, 5);
+    assert!(!account(&wallet.state().codex, "codex@example.com").needs_sign_in);
+    assert_eq!(wallet.state().codex.active_id.as_ref(), Some(&id));
+
+    // With the login in a file, the missing file proves the sign-out.
+    fs::write(
+        home.join("config.toml"),
+        "cli_auth_credentials_store = \"file\"\n",
+    )
+    .unwrap();
+    let orca_before = snapshot_tree(&root);
+    let counts = wallet.import_from_orca().unwrap();
+    assert_eq!(counts.needs_sign_in, 1);
+    assert_eq!(counts.unchanged, 4);
+    let codex = wallet.state().codex;
+    let signed_out = account(&codex, "codex@example.com");
+    assert_eq!(signed_out.id, id);
+    assert!(signed_out.needs_sign_in && signed_out.linked && !signed_out.missing);
+    assert_eq!(codex.accounts.len(), 2);
+    assert_eq!(codex.active_id, None);
+    assert!(wallet
+        .select(WalletProvider::Codex, Some(&id))
+        .unwrap_err()
+        .contains("Sign in"));
+    let error = resolve_launch(Some(&wallet), WalletProvider::Codex, Some(&id))
+        .err()
+        .unwrap();
+    assert!(error.contains("Sign in"), "{error}");
+    // A second import changes nothing.
+    assert_eq!(wallet.import_from_orca().unwrap().unchanged, 5);
+    assert_eq!(snapshot_tree(&root), orca_before);
+
+    // A login in Orca's home restores the same account and folder.
+    fs::write(home.join("auth.json"), &saved).unwrap();
+    assert_eq!(wallet.import_from_orca().unwrap().linked, 1);
+    wallet.select(WalletProvider::Codex, Some(&id)).unwrap();
+    assert_eq!(
+        wallet.active_home(WalletProvider::Codex),
+        ActiveHome::Linked(home.clone())
+    );
+
+    // A sign-in in Halv keeps the id too.
+    fs::remove_file(home.join("auth.json")).unwrap();
+    assert_eq!(wallet.import_from_orca().unwrap().needs_sign_in, 1);
+    let pending = wallet.begin_add(WalletProvider::Codex).unwrap();
+    sign_in_codex(&pending.home, "codex@example.com", "acct-c1");
+    assert!(wallet
+        .finish_add(WalletProvider::Codex, &pending.id, Some(&id))
+        .unwrap());
+    let codex = wallet.state().codex;
+    assert_eq!(account(&codex, "codex@example.com").id, id);
+    assert_eq!(codex.active_id.as_ref(), Some(&id));
+    assert_eq!(
+        wallet.active_home(WalletProvider::Codex),
+        ActiveHome::Managed(pending.home)
+    );
+    assert_eq!(wallet.import_from_orca().unwrap().unchanged, 5);
 }
 
 #[test]
