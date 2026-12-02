@@ -743,6 +743,87 @@ fn a_pane_of_a_removed_link_resumes_on_the_active_account() {
         .is_empty());
 }
 
+/// Criterion 4 of the follow-up: a linked Codex home that lost its login
+/// asks for a sign-in, as a Claude profile does.
+#[test]
+fn reimport_after_codex_loses_its_login_asks_for_a_sign_in() {
+    let scratch = Scratch::new("orca-reimport-codex-signed-out");
+    let mut wallet = halv_wallet_with_orca(&scratch);
+    let root = scratch.0.join("orca");
+    let home = root.join("codex-accounts/c1/home");
+    wallet.import_from_orca().unwrap();
+    let id = account(&wallet.state().codex, "codex@example.com")
+        .id
+        .clone();
+    wallet.select(WalletProvider::Codex, Some(&id)).unwrap();
+    let saved = fs::read(home.join("auth.json")).unwrap();
+
+    // A keyring can hold the login. Halv cannot tell, so nothing changes.
+    fs::remove_file(home.join("auth.json")).unwrap();
+    fs::write(
+        home.join("config.toml"),
+        "cli_auth_credentials_store = \"keyring\"\n",
+    )
+    .unwrap();
+    assert_eq!(wallet.import_from_orca().unwrap().unchanged, 5);
+    assert!(!account(&wallet.state().codex, "codex@example.com").needs_sign_in);
+    assert_eq!(wallet.state().codex.active_id.as_ref(), Some(&id));
+
+    // With the login in a file, the missing file proves the sign-out.
+    fs::write(
+        home.join("config.toml"),
+        "cli_auth_credentials_store = \"file\"\n",
+    )
+    .unwrap();
+    let orca_before = snapshot_tree(&root);
+    let counts = wallet.import_from_orca().unwrap();
+    assert_eq!(counts.needs_sign_in, 1);
+    assert_eq!(counts.unchanged, 4);
+    let codex = wallet.state().codex;
+    let signed_out = account(&codex, "codex@example.com");
+    assert_eq!(signed_out.id, id);
+    assert!(signed_out.needs_sign_in && signed_out.linked && !signed_out.missing);
+    assert_eq!(codex.accounts.len(), 2);
+    assert_eq!(codex.active_id, None);
+    assert!(wallet
+        .select(WalletProvider::Codex, Some(&id))
+        .unwrap_err()
+        .contains("Sign in"));
+    let error = resolve_launch(Some(&wallet), WalletProvider::Codex, Some(&id))
+        .err()
+        .unwrap();
+    assert!(error.contains("Sign in"), "{error}");
+    // A second import changes nothing.
+    assert_eq!(wallet.import_from_orca().unwrap().unchanged, 5);
+    assert_eq!(snapshot_tree(&root), orca_before);
+
+    // A login in Orca's home restores the same account and folder.
+    fs::write(home.join("auth.json"), &saved).unwrap();
+    assert_eq!(wallet.import_from_orca().unwrap().linked, 1);
+    wallet.select(WalletProvider::Codex, Some(&id)).unwrap();
+    assert_eq!(
+        wallet.active_home(WalletProvider::Codex),
+        ActiveHome::Linked(home.clone())
+    );
+
+    // A sign-in in Halv keeps the id too.
+    fs::remove_file(home.join("auth.json")).unwrap();
+    assert_eq!(wallet.import_from_orca().unwrap().needs_sign_in, 1);
+    let pending = wallet.begin_add(WalletProvider::Codex).unwrap();
+    sign_in_codex(&pending.home, "codex@example.com", "acct-c1");
+    assert!(wallet
+        .finish_add(WalletProvider::Codex, &pending.id, Some(&id))
+        .unwrap());
+    let codex = wallet.state().codex;
+    assert_eq!(account(&codex, "codex@example.com").id, id);
+    assert_eq!(codex.active_id.as_ref(), Some(&id));
+    assert_eq!(
+        wallet.active_home(WalletProvider::Codex),
+        ActiveHome::Managed(pending.home)
+    );
+    assert_eq!(wallet.import_from_orca().unwrap().unchanged, 5);
+}
+
 #[test]
 fn a_placeholder_becomes_linked_when_orca_sets_up_its_folder() {
     let scratch = Scratch::new("orca-import-upgrade");

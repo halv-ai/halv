@@ -248,6 +248,7 @@ fn candidate(
             .or_else(|| account.organization_name.clone());
         let login = match provider {
             WalletProvider::Claude => profile_login(&home),
+            // The identity comes from the tokens in `auth.json`.
             WalletProvider::Codex => claude::ProfileLogin::Present,
         };
         if login == claude::ProfileLogin::Absent {
@@ -264,6 +265,13 @@ fn candidate(
             verified: login == claude::ProfileLogin::Present,
         });
     }
+    // A Codex home that is there, and that keeps its login in a file, can
+    // prove that the login is gone. A home that is not there proves nothing,
+    // because its drive can be offline.
+    let confirmed_absence = provider == WalletProvider::Codex
+        && account.path.is_absolute()
+        && account.path.is_dir()
+        && codex::profile_login(&account.path) == claude::ProfileLogin::Absent;
     let email = account.email.trim();
     (!email.is_empty()).then(|| Candidate::NeedsSignIn {
         identity: AccountIdentity {
@@ -272,7 +280,7 @@ fn candidate(
             organization_name: account.organization_name.clone(),
             plan: None,
         },
-        confirmed_absence: false,
+        confirmed_absence,
     })
 }
 
