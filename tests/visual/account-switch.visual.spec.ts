@@ -450,3 +450,31 @@ test("importa as pastas do Orca e pede login para o Claude legado", async ({ pag
   await expect(dialog.getByText("Linked: 0 · Need sign-in: 0 · Unchanged: 4")).toBeVisible();
   await expect(claude.getByText("research@lab.example")).toHaveCount(1);
 });
+
+test("a wallet row shows its full text in a tooltip, and its sign-in link is a 24 px target", async ({ page }) => {
+  const dialog = await openConnections(page, "orca-import");
+  await dialog.getByRole("button", { name: "Import accounts from Orca" }).click();
+  const claude = dialog.getByRole("group", { name: "Claude accounts" });
+  // The row truncates a long email and reason. The tooltip has all of it.
+  await expect(claude.getByText("research@lab.example")).toHaveAttribute("title", "research@lab.example");
+  const reason = "Sign in to this account in Halv";
+  await expect(claude.getByText(reason)).toHaveAttribute("title", reason);
+  const signIn = claude.getByRole("button", { name: "Sign in as research@lab.example" });
+  await expect(signIn).toHaveText("Sign in to account");
+  const box = (await signIn.boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(24);
+  expect(box.width).toBeGreaterThanOrEqual(24);
+  // The taller link does not make the row taller than a row without it.
+  const row = (locator: ReturnType<typeof claude.getByText>) => locator.locator("xpath=ancestor::div[1]");
+  const withLink = (await row(claude.getByText("research@lab.example")).boundingBox())!;
+  const plain = (await row(claude.getByText("dev@acme.example")).boundingBox())!;
+  expect(withLink.height).toBe(plain.height);
+
+  // A sign-in keeps the account in its place in the list.
+  const emails = () => claude.locator("label span.text-xs").allTextContents();
+  const before = await emails();
+  await signIn.click();
+  await dialog.getByRole("button", { name: "Save account" }).click();
+  await expect(signIn).toHaveCount(0);
+  expect(await emails()).toEqual(before);
+});
