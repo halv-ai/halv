@@ -713,6 +713,7 @@
   "Halv closed the diff rail after an error. Retry when you are ready.",
   "Halv closes to install the update. Open terminals and agents will restart.",
   "Halv could not copy the code. Scan the QR code instead.",
+  "Halv could not copy this conversation from an account that is no longer in Halv. Select Start fresh to start a new conversation.",
   "Halv could not import accounts from Orca. Try again.",
   "Halv could not install the update with the current system permissions.",
   "Halv could not open this window.",

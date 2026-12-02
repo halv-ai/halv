@@ -110,6 +110,23 @@ impl LaunchRegistry {
         self.records.get(session_id).map(|record| &record.home)
     }
 
+    /// The folders that the panes of `provider` got at launch, each one
+    /// time, in a stable order.
+    pub(super) fn folders(&self, provider: WalletProvider) -> Vec<PathBuf> {
+        let mut folders = self
+            .records
+            .values()
+            .filter(|record| record.provider == provider)
+            .filter_map(|record| match &record.home {
+                LaunchHome::Folder(folder) => Some(folder.clone()),
+                LaunchHome::System => None,
+            })
+            .collect::<Vec<_>>();
+        folders.sort();
+        folders.dedup();
+        folders
+    }
+
     pub(super) fn pinned_home(
         &self,
         session_id: &str,

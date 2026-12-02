@@ -43,6 +43,18 @@ test("resume errors translate a missing transcript without exposing the backend 
   assert.equal(resumeErrorMessage(new Error("offline"), t), "offline");
 });
 
+test("a resume error for an account that is gone offers Start fresh and names no account to switch to", () => {
+  const cause =
+    "resume-transcript-orphaned: Halv could not copy the transcript of the CLI session from the folder of an account that is no longer in the wallet";
+  const t = (message: string) => message;
+  for (const error of [cause, new Error(cause)]) {
+    const message = resumeErrorMessage(error, t);
+    assert.match(message, /Start fresh/);
+    assert.match(message, /no longer in Halv/);
+    assert.doesNotMatch(message, /Switch to the account|resume-transcript/);
+  }
+});
+
 const session: AgentSession = {
   id: "session-1",
   agentKind: "claude",

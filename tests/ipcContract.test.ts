@@ -89,9 +89,15 @@ test("fixture uses the usual add-account flow to sign in to an imported placehol
   const { pendingId } = await mock.invoke<{ pendingId: string }>("wallet_add_launch", { provider: "claude" });
   const { state, added } = await mock.invoke<{ state: WalletState; added: boolean }>("wallet_add_finish", { provider: "claude", pendingId, targetAccountId: placeholder.id });
   assert.equal(added, true);
-  assert.equal(state.claude.activeId, pendingId);
+  // As in Rust, the account keeps its id and its place in the list.
+  assert.notEqual(pendingId, placeholder.id);
+  assert.equal(state.claude.activeId, placeholder.id);
   assert.equal(state.claude.accounts.length, 3);
-  const account = state.claude.accounts.find((account) => account.id === pendingId);
+  assert.deepEqual(
+    state.claude.accounts.map((account) => account.id),
+    imported.state.claude.accounts.map((account) => account.id),
+  );
+  const account = state.claude.accounts.find((account) => account.id === placeholder.id);
   assert.equal(account?.email, placeholder.email);
   assert.ok(!account?.needsSignIn);
 });

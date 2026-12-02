@@ -713,6 +713,7 @@
   "Halv closed the diff rail after an error. Retry when you are ready.": "Halv closed the diff rail after an error. Retry when you are ready.",
   "Halv closes to install the update. Open terminals and agents will restart.": "Halv はアップデートのインストールのため終了します。開いているターミナルとエージェントは再起動されます。",
   "Halv could not copy the code. Scan the QR code instead.": "Halv はコードをコピーできませんでした。代わりに QR コードをスキャンしてください。",
+  "Halv could not copy this conversation from an account that is no longer in Halv. Select Start fresh to start a new conversation.": "Halv に存在しなくなったアカウントから、この会話をコピーできませんでした。新しい会話を開始するには、「Start fresh」を選択してください。",
   "Halv could not import accounts from Orca. Try again.": "Halv は Orca からアカウントをインポートできませんでした。もう一度お試しください。",
   "Halv could not install the update with the current system permissions.": "Halv could not install the update with the current system permissions.",
   "Halv could not open this window.": "Halv はこのウインドウを開けませんでした。",

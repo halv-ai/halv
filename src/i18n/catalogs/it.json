@@ -713,6 +713,7 @@
   "Halv closed the diff rail after an error. Retry when you are ready.": "Halv closed the diff rail after an error. Retry when you are ready.",
   "Halv closes to install the update. Open terminals and agents will restart.": "Halv si chiude per installare l’aggiornamento. Terminali e agenti aperti si riavvieranno.",
   "Halv could not copy the code. Scan the QR code instead.": "Halv non è riuscito a copiare il codice. Scansiona invece il codice QR.",
+  "Halv could not copy this conversation from an account that is no longer in Halv. Select Start fresh to start a new conversation.": "Halv non ha potuto copiare questa conversazione da un account che non è più in Halv. Seleziona «Start fresh» per avviare una nuova conversazione.",
   "Halv could not import accounts from Orca. Try again.": "Halv non ha potuto importare gli account da Orca. Riprova.",
   "Halv could not install the update with the current system permissions.": "Halv could not install the update with the current system permissions.",
   "Halv could not open this window.": "Halv non ha potuto aprire questa finestra.",
