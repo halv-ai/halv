@@ -8,6 +8,9 @@ on:
   repository_dispatch:
     types:
       - release-halv
+  # Runs only the Test job again on a branch, without a new commit:
+  # gh workflow run Build --repo halv-ai/halv --ref <branch>
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -96,7 +99,7 @@ concurrency:
 jobs:
   test:
     name: Test
-    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.actor_id == '34296734'
+    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.actor_id == '34296734'
     runs-on: ${{ github.event_name == 'repository_dispatch' && 'macos-latest' || 'ubuntu-22.04' }}
     steps:
       - name: Checkout
