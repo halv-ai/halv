@@ -159,13 +159,17 @@ impl ProviderRegistry {
     /// a pane or a session that names the id stays valid. Only the folder
     /// is new. Any other login becomes a new account with the folder name
     /// as its id.
+    ///
+    /// The second value is the old folder of the account that the login
+    /// replaced, when Halv kept that login in its own folder. It is never
+    /// the folder of a linked account.
     fn finish_sign_in(
         &mut self,
         folder: String,
         identity: AccountIdentity,
         now: String,
         target: Option<&str>,
-    ) -> String {
+    ) -> (String, Option<String>) {
         let mut matches = self.accounts.iter().enumerate().filter(|(_, account)| {
             target.is_none_or(|id| id == account.id) && account.waits_for(&identity)
         });
@@ -180,15 +184,17 @@ impl ProviderRegistry {
             }
             let id = record.id.clone();
             self.accounts.push(record);
-            return id;
+            return (id, None);
         };
         let waiting = &self.accounts[index];
+        let old_folder = (waiting.linked_home.is_none() && waiting.folder_name() != folder)
+            .then(|| waiting.folder_name().to_string());
         let mut record = AccountRecord::new(waiting.id.clone(), identity, now);
         record.orca_id = waiting.orca_id.clone();
         record.folder = Some(folder);
         let id = record.id.clone();
         self.accounts[index] = record;
-        id
+        (id, old_folder)
     }
 }
 
@@ -980,24 +986,25 @@ impl Wallet {
             }
             identity.plan = claude::read_plan(&home);
         }
-        // The folder of the old login, when the account signs in again.
-        let old_folder = target_account_id
-            .and_then(|target| self.find(provider, target))
-            .filter(|account| account.linked_home.is_none())
-            .map(|account| account.folder_name().to_string())
-            .filter(|folder| folder != id);
         let now = chrono::Utc::now().to_rfc3339();
         let previous = self.provider(provider).clone();
         let registry = self.provider_mut(provider);
-        let account_id = registry.finish_sign_in(id.to_string(), identity, now, target_account_id);
+        // `old_folder` is the folder of the old login, when the login
+        // replaced an account that waits for a sign-in. That is also true
+        // without a target, for example from "Add account".
+        let (account_id, old_folder) =
+            registry.finish_sign_in(id.to_string(), identity, now, target_account_id);
         registry.active_id = Some(account_id.clone());
         if let Err(error) = self.save() {
             *self.provider_mut(provider) = previous;
             return Err(error);
         }
-        self.mark_kept_folder(provider, id, &account_id);
-        // Only after the save: the registry names the new folder now.
-        if let Some(old_folder) = old_folder {
+        let marked = self.mark_kept_folder(provider, id, &account_id);
+        // Only after the save, and only when the new folder names the
+        // account. Why: if the marker of the new folder did not change, the
+        // old folder must keep its marker, or no folder links to the account
+        // after a downgrade, and the sweep of 1.0.4 deletes both logins.
+        if let (true, Some(old_folder)) = (marked, old_folder) {
             self.retire_folder(provider, &old_folder, &account_id);
         }
         Ok(true)
@@ -1117,17 +1124,19 @@ impl Wallet {
 
     /// Writes the account id into the marker of a sign-in folder that kept
     /// the id of another account. See `AccountMarker::folder`.
-    fn mark_kept_folder(&self, provider: WalletProvider, folder: &str, account_id: &str) {
-        if folder == account_id
-            || self
-                .folder_marker(provider, folder)
-                .is_none_or(|marker| marker.id == account_id)
-        {
-            return;
+    ///
+    /// Returns true when the marker of the folder names the account after
+    /// the call.
+    fn mark_kept_folder(&self, provider: WalletProvider, folder: &str, account_id: &str) -> bool {
+        let marker = self.folder_marker(provider, folder);
+        if folder == account_id || marker.as_ref().is_none_or(|marker| marker.id == account_id) {
+            return marker.is_some_and(|marker| marker.id == account_id);
         }
         if let Err(error) = self.write_marker(provider, folder, account_id) {
             eprintln!("wallet: could not mark the folder of an account: {error}");
+            return false;
         }
+        true
     }
 
     /// Takes the old folder `name` of the account `account_id` out of use,
@@ -1233,7 +1242,7 @@ impl Wallet {
                                         chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339()
                                     })
                                     .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
-                                let account_id = self.provider_mut(provider).finish_sign_in(
+                                let (account_id, _) = self.provider_mut(provider).finish_sign_in(
                                     id.clone(),
                                     identity,
                                     created,

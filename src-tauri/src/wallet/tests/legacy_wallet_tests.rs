@@ -273,18 +273,16 @@ fn ask_for_a_new_sign_in(wallet: &mut Wallet, id: &str) {
     wallet.save().unwrap();
 }
 
-/// An account that kept its id signs in again, and its login moves from
-/// the folder `old` to the folder `new`. Then Halv 1.0.4 saves the
-/// registry without `folder`. The next start must link the account to
-/// `new`, never to `old`, and must not delete `new` or its Keychain items.
-/// The sweep goes through the folders in name order, so the test runs with
-/// both orders.
-fn a_new_sign_in_of_a_kept_account_survives_1_0_4(old: &str, new: &str) {
+/// The id of the account in the tests of a new sign-in.
+const KEPT_ID: &str = "5d3a91c07e2b";
+
+/// A wallet with the account `KEPT_ID`, imported with a request for a
+/// sign-in. The first sign-in in Halv keeps the id, and the login is in the
+/// folder `old`. Returns the wallet and the folder `old`.
+fn a_kept_account_signed_in_once(scratch: &Scratch, old: &str) -> (Wallet, PathBuf) {
     let claude = WalletProvider::Claude;
-    let scratch = Scratch::new("relogin-1-0-4");
-    let registry = scratch.0.join(ROOT_DIR).join(REGISTRY_FILE);
     let mut wallet = scratch.open();
-    let target = "5d3a91c07e2b";
+    let target = KEPT_ID;
     let mut placeholder = AccountRecord::new(
         target.to_string(),
         AccountIdentity {
@@ -306,11 +304,29 @@ fn a_new_sign_in_of_a_kept_account_survives_1_0_4(old: &str, new: &str) {
         wallet.find(claude, target).unwrap().folder.as_deref(),
         Some(old)
     );
+    (wallet, old_folder)
+}
+
+/// An account that kept its id signs in again, and its login moves from
+/// the folder `old` to the folder `new`. Then Halv 1.0.4 saves the
+/// registry without `folder`. The next start must link the account to
+/// `new`, never to `old`, and must not delete `new` or its Keychain items.
+/// The sweep goes through the folders in name order, so the test runs with
+/// both orders. The second sign-in comes from "Sign in as" (`with_target`)
+/// or from "Add account", which sends no target.
+fn a_new_sign_in_of_a_kept_account_survives_1_0_4(old: &str, new: &str, with_target: bool) {
+    let claude = WalletProvider::Claude;
+    let scratch = Scratch::new("relogin-1-0-4");
+    let registry = scratch.0.join(ROOT_DIR).join(REGISTRY_FILE);
+    let target = KEPT_ID;
+    let (mut wallet, old_folder) = a_kept_account_signed_in_once(&scratch, old);
 
     // The second sign-in moves the login to `new`.
     ask_for_a_new_sign_in(&mut wallet, target);
     let new_folder = signed_in_folder(&wallet, new, "new");
-    assert!(wallet.finish_add(claude, new, Some(target)).unwrap());
+    assert!(wallet
+        .finish_add(claude, new, with_target.then_some(target))
+        .unwrap());
     let signed_in = wallet.state().claude;
     assert_eq!(signed_in.accounts.len(), 1);
     assert_eq!(signed_in.accounts[0].id, target);
@@ -360,12 +376,81 @@ fn a_new_sign_in_of_a_kept_account_survives_1_0_4(old: &str, new: &str) {
 
 #[test]
 fn a_new_sign_in_of_a_kept_account_survives_1_0_4_when_the_old_folder_sorts_first() {
-    a_new_sign_in_of_a_kept_account_survives_1_0_4("1b3c6fc41130", "f4f098a30fc9");
+    a_new_sign_in_of_a_kept_account_survives_1_0_4("1b3c6fc41130", "f4f098a30fc9", true);
 }
 
 #[test]
 fn a_new_sign_in_of_a_kept_account_survives_1_0_4_when_the_new_folder_sorts_first() {
-    a_new_sign_in_of_a_kept_account_survives_1_0_4("f4f098a30fc9", "1b3c6fc41130");
+    a_new_sign_in_of_a_kept_account_survives_1_0_4("f4f098a30fc9", "1b3c6fc41130", true);
+}
+
+#[test]
+fn a_new_sign_in_without_a_target_survives_1_0_4_when_the_old_folder_sorts_first() {
+    a_new_sign_in_of_a_kept_account_survives_1_0_4("1b3c6fc41130", "f4f098a30fc9", false);
+}
+
+#[test]
+fn a_new_sign_in_without_a_target_survives_1_0_4_when_the_new_folder_sorts_first() {
+    a_new_sign_in_of_a_kept_account_survives_1_0_4("f4f098a30fc9", "1b3c6fc41130", false);
+}
+
+/// The marker of the new folder cannot change after a new sign-in. Then
+/// the old folder must keep the marker that names the account: else no
+/// folder names the account, and the sweep of 1.0.4 deletes both logins.
+/// The next start writes the marker again and takes the old folder out of
+/// use.
+#[cfg(unix)]
+#[test]
+fn a_new_sign_in_keeps_the_old_folder_when_the_new_marker_cannot_change() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let claude = WalletProvider::Claude;
+    let scratch = Scratch::new("relogin-marker-fails");
+    let target = KEPT_ID;
+    let (old, new) = ("1b3c6fc41130", "f4f098a30fc9");
+    let (mut wallet, old_folder) = a_kept_account_signed_in_once(&scratch, old);
+    let old_marker = fs::read_to_string(old_folder.join(MARKER_FILE)).unwrap();
+
+    ask_for_a_new_sign_in(&mut wallet, target);
+    let new_folder = signed_in_folder(&wallet, new, "new");
+    // A folder without write access: the marker cannot change.
+    fs::set_permissions(&new_folder, fs::Permissions::from_mode(0o500)).unwrap();
+    // The root user can write to any folder.
+    // SAFETY: geteuid reads the effective user ID and has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        fs::set_permissions(&new_folder, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    assert!(wallet.finish_add(claude, new, None).unwrap());
+    assert_eq!(
+        wallet.find(claude, target).unwrap().folder.as_deref(),
+        Some(new)
+    );
+    assert_eq!(
+        fs::read_to_string(new_folder.join(MARKER_FILE)).unwrap(),
+        marker_1_0_4("claude", new)
+    );
+    // The old folder still names the account, so 1.0.4 cannot delete it.
+    assert_eq!(
+        fs::read_to_string(old_folder.join(MARKER_FILE)).unwrap(),
+        old_marker
+    );
+    assert!(!owned_by_1_0_4("claude", &old_folder));
+    assert_eq!(deleted_keychain_homes(), Vec::<PathBuf>::new());
+
+    // The next start marks the new folder, and deletes the old login.
+    fs::set_permissions(&new_folder, fs::Permissions::from_mode(0o755)).unwrap();
+    let reopened = scratch.open();
+    assert_eq!(
+        reopened.active_home(claude),
+        ActiveHome::Managed(new_folder.join(HOME_DIR))
+    );
+    let marker: serde_json::Value =
+        serde_json::from_slice(&fs::read(new_folder.join(MARKER_FILE)).unwrap()).unwrap();
+    assert_eq!(marker["id"], target);
+    assert_eq!(marker["folder"], new);
+    assert!(!old_folder.exists());
+    assert_eq!(deleted_keychain_homes(), vec![old_folder.join(HOME_DIR)]);
 }
 
 /// An account with its login in the folder with its own id signs in again.
