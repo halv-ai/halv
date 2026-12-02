@@ -110,7 +110,11 @@ import {
   type TerminalCloseSnapshot,
 } from "../terminalClose";
 import { registerTerminalShellRequest } from "../terminalShellRequest";
-import { restartPaneOnActiveAccount, waitForTerminalExit } from "../accountRestart";
+import {
+  accountRestartStore,
+  restartPaneOnActiveAccount,
+  waitForTerminalExit,
+} from "../accountRestart";
 import { useAccountRestartRunner } from "../useAccountRestartRunner";
 import { terminalStopping } from "../terminalStopping";
 import {
@@ -232,6 +236,13 @@ const EMPTY_PROMPT_SUBMIT_SIGNALS: Readonly<Record<string, number>> = {};
 // state must never auto-resume the same pane twice. Manual Resume stays
 // available for panes whose automatic attempt failed.
 const autoResumeClaimedPaneIds = new Set<string>();
+// Sessions that an account restart stopped, when the resume after the stop
+// failed. The pane keeps the saved terminal card. When the user resumes it
+// by hand (Resume or Start fresh), the new session replaces the old one, and
+// the old terminal and agent session must go, as after a restart that
+// worked. Otherwise the conversation shows them again when its last pane
+// closes. Module scope, so the mark outlives a change of conversation.
+const restartStoppedSessionIds = new Set<string>();
 // Bounded retry for auto-resume: transient startup failures (the sidecar
 // still booting) release the claim after a delay, capped so a persistent
 // failure never loops create/kill. Manual Resume ignores all of this.
@@ -2102,6 +2113,10 @@ export function TerminalPanel({
     setError(null);
     try {
       const session = await createResumedSession(pane, startFresh, resumeMissing);
+      // The new session replaces a session that an account restart stopped.
+      if (source.id !== session.id && restartStoppedSessionIds.delete(source.id)) {
+        void forgetRestartStoppedSession(source.id).catch(() => undefined);
+      }
       // The conversation changed while the backend created the session. The
       // session stays tagged to its own conversation and reappears on return
       // (its stale saved pane is healed by the CLI-session match); applying
@@ -2178,6 +2193,23 @@ export function TerminalPanel({
     return undefined;
   }
 
+  // Forgets the terminal and the agent session that an account restart
+  // stopped, after a new session replaced it. The restart prompt of the old
+  // session goes too.
+  async function forgetRestartStoppedSession(sessionId: string) {
+    dismissedSessionIdsRef.current.add(sessionId);
+    try {
+      await forgetTerminalSession(sessionId, (id) => ipc.terminal.forget({ sessionId: id }));
+      await forgetStoppedAgentSession(sessionId, {
+        forgetAgent: forgetAgentSession,
+        refreshAgentSessions: () => agentSessionStore.refreshSessions(),
+      });
+    } finally {
+      accountRestartStore.finish(sessionId);
+      void accountRestartStore.refresh().catch(() => undefined);
+    }
+  }
+
   // The agent entry still knows the folder, lane, and CLI session id after
   // the terminal process is gone, so the dead "unavailable" state can offer
   // resume / start-fresh even when no pane was saved for this scope.
@@ -2250,6 +2282,8 @@ export function TerminalPanel({
         // The user retries by hand. The automatic resume of saved panes
         // would launch again with "startFresh" instead of "fail".
         autoResumeClaimedPaneIds.add(paneId);
+        // A manual resume forgets the stopped session (see resumeSession).
+        restartStoppedSessionIds.add(sessionId);
         setRestoredPanes((current) => ({ ...current, [paneId]: saved }));
         // A supervised close sends no exit event, so the row of the stopped
         // session still says "running". Mark it as ended: the pane then
@@ -2577,6 +2611,7 @@ export function TerminalPanel({
     }
     const wasExpected = expectedTerminalSessionIds.has(session.id);
     const wasAutoResumeClaimed = autoResumeClaimedPaneIds.has(paneId);
+    const wasRestartStopped = restartStoppedSessionIds.has(session.id);
     setClosingSessionIds((current) => new Set(current).add(session.id));
     setError(null);
     let waitsForExit = false;
@@ -2584,6 +2619,7 @@ export function TerminalPanel({
       dismissedSessionIdsRef.current.add(session.id);
       expectedTerminalSessionIds.delete(session.id);
       autoResumeClaimedPaneIds.add(paneId);
+      restartStoppedSessionIds.delete(session.id);
       let deferredError: unknown = null;
       const restoredOnly =
         Boolean(closeSnapshot.restoredPanes[paneId]) && session.pid === 0;
@@ -2731,6 +2767,7 @@ export function TerminalPanel({
       );
       if (wasExpected) expectedTerminalSessionIds.add(session.id);
       if (!wasAutoResumeClaimed) autoResumeClaimedPaneIds.delete(paneId);
+      if (wasRestartStopped) restartStoppedSessionIds.add(session.id);
       setError(errorMessage(cause));
     } finally {
       if (!waitsForExit) {
