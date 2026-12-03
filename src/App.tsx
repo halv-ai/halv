@@ -3456,6 +3456,20 @@ function App() {
     setTerminalSessions(sessions);
     return sessions;
   }, []);
+  const updateTerminalPanelSessions = useCallback(
+    (rows: TerminalSession[], preserveDetached = false) => {
+      setTerminalSessions((current) => {
+        if (!preserveDetached) return rows;
+        // A restart from an old scope cannot replace the current scope's saved panes.
+        const ids = new Set(rows.map((row) => row.id));
+        return [
+          ...rows,
+          ...current.filter((row) => row.pid === 0 && row.shell === "" && !ids.has(row.id)),
+        ];
+      });
+    },
+    [],
+  );
   // A login panel forgot its login terminal, so the sidebar list is old.
   const refreshTerminalSessionsAfterLogin = useCallback(() => {
     void refreshTerminalSessions().catch((error) =>
@@ -11893,7 +11907,7 @@ function App() {
                 acknowledgeTerminalPromptSubmitSignal
               }
               promptSubmitSignals={terminalPromptSubmitSignals}
-              onSessionsChanged={setTerminalSessions}
+              onSessionsChanged={updateTerminalPanelSessions}
               open={terminalOpen}
               project={composerProject}
               shortcutOverrides={shortcutOverrides}

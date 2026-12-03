@@ -9,6 +9,7 @@ type HarnessWindow = Window & {
   __harnessTerminalResizes?: string[];
   __harnessRestartBlocker?: string | null;
   __harnessSupervisedClose?: boolean;
+  __harnessSupervisedExitDelayMs?: number;
 };
 
 function pane(page: Page, sessionId: string) {
@@ -248,6 +249,38 @@ for (const supervised of [true, false]) {
     expect(launches.slice(launchesBefore)).toEqual([null]);
   });
 }
+
+test("a timed-out account restart updates the pane and status bar when the process exits", async ({ page }) => {
+  await page.addInitScript(() => {
+    const harness = window as HarnessWindow;
+    harness.__harnessSupervisedClose = true;
+    harness.__harnessSupervisedExitDelayMs = 15_000;
+  });
+  await openVisualState(page, "account-restart-dark");
+  await page.clock.install();
+  const codex = chip(page, IDS.done);
+  const oldTerminal = async () =>
+    (await invoke<{ id: string; status: string }[]>(page, "terminal_list"))
+      .find((row) => row.id === IDS.done)?.status;
+  await codex.getByRole("button", { name: "Restart", exact: true }).click();
+  await expect(codex).toContainText("Restarting");
+  await page.clock.runFor(11_000);
+  await expect(codex.getByRole("alert")).toHaveText("The old session did not stop in time.");
+  expect(await oldTerminal()).toBe("running");
+  const card = pane(page, IDS.done).locator(".terminal-exit-card");
+  await expect(card).toHaveCount(0);
+  await expectStatusBarTerminalCount(page);
+
+  // The supervisor records the late exit without sending a terminal event.
+  await page.clock.runFor(10_000);
+  expect(await oldTerminal()).toBe("exited");
+  await expectStatusBarTerminalCount(page);
+  await expect(card).toContainText("Saved terminal");
+  await expect(card.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
+  expect(
+    await page.evaluate(() => (window as HarnessWindow).__harnessTerminalCreateRequests ?? []),
+  ).toEqual([]);
+});
 
 for (const recovery of ["Resume", "Start fresh"] as const) {
   test(`${recovery} after a failed restart forgets the stopped session`, async ({ page }) => {
