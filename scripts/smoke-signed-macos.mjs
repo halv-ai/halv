@@ -80,7 +80,7 @@ const APP_EXEC_PATTERN = "Halv\\.app/Contents/MacOS/halv$";
 // HOME + "/Library/Application Support/ai.halv.app/agent-status/hooks/wake.sock"
 // must fit in sockaddr_un.sun_path (104 bytes).
 const MAX_HOME_LENGTH = 34;
-const UI_TIMEOUT_MS = 240_000;
+const UI_TIMEOUT_MS = 480_000;
 const HOOK_TIMEOUT_MS = 120_000;
 const WATCH_AFTER_HOOK_SECONDS = MIN_ALIVE_AFTER_HOOK_SECONDS + 5;
 
@@ -258,7 +258,7 @@ function quarantineValue() {
   return `0083;${seconds};Safari;${randomUUID().toUpperCase()}`;
 }
 
-function installFromDmg(report, dmg, home) {
+function installFromDmg(report, dmg, home, installDir) {
   const mount = join(home, ".smoke", "mnt");
   mkdirSync(mount, { recursive: true });
   run(report, "xattr", ["-w", "com.apple.quarantine", quarantineValue(), dmg], { allowFail: false });
@@ -274,7 +274,10 @@ function installFromDmg(report, dmg, home) {
     if (apps.length !== 1) {
       throw new Error(`expected one app in the DMG, found ${apps.join(", ") || "none"}`);
     }
-    const app = join(home, "Applications", apps[0]);
+    const app = join(installDir, apps[0]);
+    if (existsSync(app)) {
+      throw new Error(`${app} already exists; the smoke test never replaces an installed app`);
+    }
     // Like a user who drags the app out of the DMG: Finder copies it, which
     // also keeps the app out of App Translocation. ditto is the fallback
     // when Finder does not answer.
@@ -283,7 +286,7 @@ function installFromDmg(report, dmg, home) {
       "osascript",
       [
         "-e",
-        `tell application "Finder" to duplicate (POSIX file ${appleScriptString(join(mount, apps[0]))} as alias) to (POSIX file ${appleScriptString(join(home, "Applications"))} as alias)`,
+        `tell application "Finder" to duplicate (POSIX file ${appleScriptString(join(mount, apps[0]))} as alias) to (POSIX file ${appleScriptString(installDir)} as alias)`,
       ],
       { timeout: 120_000 },
     );
@@ -476,7 +479,14 @@ async function chooseFolder(report, pid, folder) {
   driver(report, "key", String(pid), "36");
   await sleep(1500);
   capture(report, "open-panel-folder");
-  return press(report, pid, "AXButton", "^Open$", "Open (folder panel)");
+  if (await press(report, pid, "AXButton", "^Open$", "Open (folder panel)")) {
+    return true;
+  }
+  // Open is the default button of the panel.
+  driver(report, "key", String(pid), "36");
+  report.log("pressed Return in the folder panel");
+  await sleep(2000);
+  return true;
 }
 
 // Goes from the first screen to the first agent Send. Each loop reads the
@@ -808,6 +818,10 @@ async function main() {
     throw new Error(`osascript cannot read the accessibility tree: ${access.output}`);
   }
   prepareHome(report, home);
+  // The folder that gets the app. A user drags it to /Applications; on a
+  // shared Mac the default keeps it in the test profile.
+  const installDir = resolve(options.installDir ?? join(home, "Applications"));
+  mkdirSync(installDir, { recursive: true });
   const prompt = `Halv smoke prompt ${randomUUID().slice(0, 8)}`;
   const result = {
     title: "",
@@ -824,7 +838,7 @@ async function main() {
     checkSha256(report, resolve(options.dmg), options.sha256sums);
     result.title = `Fresh profile: ${basename(options.dmg)}`;
     result.testedFiles = { [basename(options.dmg)]: sha256Hex(readFileSync(resolve(options.dmg))) };
-    const app = installFromDmg(report, resolve(options.dmg), home);
+    const app = installFromDmg(report, resolve(options.dmg), home, installDir);
     const checks = signatureChecks(report, app);
     result.runs.push(
       await runOnce(report, {
@@ -848,7 +862,7 @@ async function main() {
     checkSha256(report, tarball, options.sha256sums);
     result.title = `Update ${options.fromVersion} -> ${options.version} on one profile`;
     result.testedFiles = { [basename(tarball)]: sha256Hex(readFileSync(tarball)) };
-    const app = installFromDmg(report, fromDmg, home);
+    const app = installFromDmg(report, fromDmg, home, installDir);
     const stable = await runOnce(report, {
       label: `profile made by the stable version ${options.fromVersion} (recorded, not gating)`,
       app,

@@ -48,6 +48,7 @@ jobs:
             --dmg "$RUNNER_TEMP/pkg/Halv_1.0.4_aarch64.dmg" \
             --sha256sums "$RUNNER_TEMP/pkg/SHA256SUMS" \
             --version 1.0.4 \
+            --install-dir /Applications \
             --home "$RUNNER_TEMP/h-n1" \
             --out "$RUNNER_TEMP/smoke-n1"
           echo "exit=$?" >> "$GITHUB_OUTPUT"

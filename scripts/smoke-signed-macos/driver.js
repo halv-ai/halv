@@ -121,20 +121,28 @@ function labelOf(node) {
     .join(" | ");
 }
 
-// Depth-first walk over all windows of the process. `visit` returns true to
-// stop the walk.
-function walk(proc, maxDepth, visit) {
+// Walk over all windows of the process, depth-first (reading order) or
+// breadth-first. A search is breadth-first: the buttons of a dialog sit near
+// the top, and a file browser below them can hold thousands of elements.
+// `visit` returns true to stop the walk.
+function walk(proc, maxDepth, visit, breadthFirst = false) {
   const windows = children(proc).filter((node) => node.role === "AXWindow");
-  const stack = windows.map((node) => ({ node, depth: 0, path: "w" }));
-  while (stack.length > 0) {
-    const { node, depth, path } = stack.shift();
+  const queue = windows.map((node, i) => ({ node, depth: 0, path: `w${i}` }));
+  while (queue.length > 0) {
+    const { node, depth, path } = queue.shift();
     if (visit(node, depth, path)) {
       return true;
     }
     if (depth < maxDepth) {
-      const kids = children(node.ref);
-      for (let i = kids.length - 1; i >= 0; i -= 1) {
-        stack.unshift({ node: kids[i], depth: depth + 1, path: `${path}.${i}` });
+      const kids = children(node.ref).map((kid, i) => ({
+        node: kid,
+        depth: depth + 1,
+        path: `${path}.${i}`,
+      }));
+      if (breadthFirst) {
+        queue.push(...kids);
+      } else {
+        queue.unshift(...kids);
       }
     }
   }
@@ -156,7 +164,7 @@ function findFirst(proc, role, pattern) {
       return true;
     }
     return false;
-  });
+  }, true);
   return found;
 }
 
