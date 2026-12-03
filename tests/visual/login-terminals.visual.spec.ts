@@ -18,6 +18,14 @@ async function terminalRows(page: Page): Promise<Row[]> {
   });
 }
 
+// The app is ready. On a cold Vite server, the first load can reload the
+// page (dependency optimization), and a shell that the test opened before
+// is then gone.
+async function openApp(page: Page) {
+  await page.goto("/ux-audit.html?state=marketing-app-dark");
+  await expect(page.getByLabel("Workspace and application menu", { exact: true })).toBeVisible();
+}
+
 // A plain shell of the user, without a conversation. A panel without an
 // owner lists such shells, so a login panel must not show or touch it.
 async function openUserShell(page: Page) {
@@ -134,7 +142,7 @@ for (const supervised of [false, true]) {
   const mode = supervised ? "supervised" : "in-process";
 
   test(`the Connect login in Settings leaves no pane, row, or shell behind (${mode} close)`, async ({ page }) => {
-    await page.goto("/ux-audit.html?state=marketing-app-dark");
+    await openApp(page);
     await supervisedClose(page, supervised);
     const userShellId = await openUserShell(page);
     await page.getByLabel("Workspace and application menu", { exact: true }).click();
@@ -164,7 +172,7 @@ for (const supervised of [false, true]) {
   });
 
   test(`the Agent sessions login leaves no pane, row, or shell behind (${mode} close)`, async ({ page }) => {
-    await page.goto("/ux-audit.html?state=marketing-app-dark");
+    await openApp(page);
     await supervisedClose(page, supervised);
     const userShellId = await openUserShell(page);
     await keepSignedOut(page, "kimi");
@@ -238,5 +246,245 @@ for (const supervised of [false, true]) {
     await expect(page.getByRole("complementary", { name: "Conversation navigation" })).toBeVisible();
     await expect(page.locator("aside").getByText(/^claude login$/)).toHaveCount(0);
     await expectNothingLeft(page, before, userShellId);
+  });
+}
+
+// The user can leave a login panel while its login runs. The login then
+// ends, as with the × of the panel, and leaves no row behind. Only on the
+// connection screen, a login whose agent already shows as connected runs
+// on, and Halv forgets its row after it exits.
+
+// Records the IPC calls that end a login, in order.
+async function recordLoginCalls(page: Page) {
+  await page.evaluate(async () => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath);
+    const runtime = window as unknown as { __loginCalls: string[] };
+    runtime.__loginCalls = [];
+    const close = ipc.terminal.close;
+    ipc.terminal.close = async (args: { sessionId: string }) => {
+      runtime.__loginCalls.push(`close ${args.sessionId}`);
+      return close(args);
+    };
+    const forget = ipc.terminal.forget;
+    ipc.terminal.forget = async (args: { sessionId: string }) => {
+      const result = await forget(args);
+      runtime.__loginCalls.push(`forget ${args.sessionId}`);
+      return result;
+    };
+  });
+}
+
+async function loginCalls(page: Page) {
+  return page.evaluate(() => (window as unknown as { __loginCalls: string[] }).__loginCalls);
+}
+
+async function openLoginPane(panel: Locator, agentKind: string) {
+  const pane = panel.locator("[data-terminal-session-id]");
+  await expect(pane).toHaveCount(1);
+  const loginId = (await pane.getAttribute("data-terminal-session-id"))!;
+  expect(loginId).toMatch(new RegExp(`^audit-${agentKind}-(wallet-)?login-\\d+$`));
+  return loginId;
+}
+
+async function expectLoginGone(page: Page, loginId: string, before: Row[], userShellId: string) {
+  await expect.poll(async () => (await terminalRows(page)).filter((row) => row.id === loginId)).toEqual([]);
+  await expect(page.locator("aside").getByText(/^(codex|claude|kimi) login$/)).toHaveCount(0);
+  expect(await terminalRows(page)).toEqual(before);
+  expect((await terminalRows(page)).find((row) => row.id === userShellId)?.status).toBe("running");
+}
+
+async function openSettingsConnections(page: Page) {
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("button", { name: /^AI connections/ }).click();
+  return dialog;
+}
+
+for (const supervised of [false, true]) {
+  const mode = supervised ? "supervised" : "in-process";
+
+  test(`a close of Settings ends the Connect login (${mode} close)`, async ({ page }) => {
+    await openApp(page);
+    await supervisedClose(page, supervised);
+    const userShellId = await openUserShell(page);
+    const dialog = await openSettingsConnections(page);
+    const before = await terminalRows(page);
+    await recordLoginCalls(page);
+    await dialog.getByRole("region", { name: "Codex", exact: true }).getByRole("button", { name: "Reconnect", exact: true }).click();
+    const loginId = await openLoginPane(dialog, "codex");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expectLoginGone(page, loginId, before, userShellId);
+    expect(await loginCalls(page)).toEqual([`close ${loginId}`, `forget ${loginId}`]);
+  });
+
+  for (const added of [false, true]) {
+    test(`a close of Settings ends the add-account sign-in (${added ? "signed in" : "not signed in"}, ${mode} close)`, async ({ page }) => {
+      await openApp(page);
+      await supervisedClose(page, supervised);
+      const userShellId = await openUserShell(page);
+      const dialog = await openSettingsConnections(page);
+      const before = await terminalRows(page);
+      await recordLoginCalls(page);
+      const accountsBefore = await page.evaluate(async () => {
+        const modulePath = "/src/ipc.ts";
+        const { ipc } = await import(modulePath);
+        return (await ipc.wallet.list()).codex.accounts.length as number;
+      });
+      await page.evaluate(async (signedIn) => {
+        const modulePath = "/src/ipc.ts";
+        const { ipc } = await import(modulePath);
+        const runtime = window as unknown as { __loginCalls: string[] };
+        const finish = ipc.wallet.addFinish;
+        ipc.wallet.addFinish = async (args: { provider: string; pendingId: string }) => {
+          runtime.__loginCalls.push(`finish ${args.pendingId}`);
+          return signedIn ? finish(args) : { state: await ipc.wallet.list(), added: false };
+        };
+        const cancel = ipc.wallet.addCancel;
+        ipc.wallet.addCancel = async (args: { provider: string; pendingId: string }) => {
+          runtime.__loginCalls.push(`cancel ${args.pendingId}`);
+          return cancel(args);
+        };
+      }, added);
+      await dialog.getByRole("region", { name: "Codex", exact: true }).getByRole("button", { name: "Add account", exact: true }).click();
+      const loginId = await openLoginPane(dialog.getByRole("region", { name: "Add Codex account", exact: true }), "codex");
+      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await expectLoginGone(page, loginId, before, userShellId);
+      // As the × of the pane: a finished sign-in saves the account once. An
+      // unfinished one deletes its folder after its login stopped.
+      await expect.poll(() => loginCalls(page)).toEqual(
+        added
+          ? ["finish pending1", `close ${loginId}`, `forget ${loginId}`]
+          : ["finish pending1", `close ${loginId}`, `forget ${loginId}`, "cancel pending1"],
+      );
+      const accountsAfter = await page.evaluate(async () => {
+        const modulePath = "/src/ipc.ts";
+        const { ipc } = await import(modulePath);
+        return (await ipc.wallet.list()).codex.accounts.length as number;
+      });
+      expect(accountsAfter).toBe(accountsBefore + (added ? 1 : 0));
+      // The add ends once: no second finish or cancel comes later.
+      await page.waitForTimeout(300);
+      expect((await loginCalls(page)).filter((call) => call.startsWith("finish") || call.startsWith("cancel")).length).toBe(added ? 1 : 2);
+    });
+  }
+
+  test(`a close of Agent sessions ends its login (${mode} close)`, async ({ page }) => {
+    await openApp(page);
+    await supervisedClose(page, supervised);
+    const userShellId = await openUserShell(page);
+    await keepSignedOut(page, "kimi");
+    const menu = page.locator('summary[aria-label="Workspace and application menu"]');
+    await menu.click();
+    await page.getByRole("button", { name: "Agent sessions", exact: true }).click();
+    const overlay = page.locator(".agent-sessions-overlay");
+    const before = await terminalRows(page);
+    await recordLoginCalls(page);
+    await overlay.getByRole("button", { name: /Open agent terminal/ }).click();
+    await overlay.locator(".agent-session-agent-card", { hasText: "Kimi" }).click();
+    const connection = overlay.getByLabel("Session connection");
+    if (!(await connection.isVisible())) {
+      await overlay.locator("summary", { hasText: "Advanced options" }).click();
+    }
+    await connection.selectOption("kimiSubscription");
+    const login = overlay.locator(".agent-session-account-status").getByRole("button", { name: "Log in", exact: true });
+    await expect(async () => {
+      if (!(await login.isVisible())) {
+        await overlay.locator("summary", { hasText: "Advanced options" }).click();
+      }
+      await expect(login).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    await login.click();
+    const loginId = await openLoginPane(overlay.locator(".agent-sessions-main"), "kimi");
+    await overlay.locator(".agent-sessions-close").click();
+    await expect(overlay).toBeHidden();
+    await expectLoginGone(page, loginId, before, userShellId);
+    expect(await loginCalls(page)).toEqual([`close ${loginId}`, `forget ${loginId}`]);
+    // The panel opens again without the ended login.
+    await menu.click();
+    await page.getByRole("button", { name: "Agent sessions", exact: true }).click();
+    await expect(overlay).toBeVisible();
+    await expect(overlay.locator(".agent-session-row, .agent-sessions-main").first()).toBeVisible();
+    await page.waitForTimeout(300);
+    await expect(overlay.locator(`[data-terminal-session-id="${loginId}"]`)).toHaveCount(0);
+  });
+}
+
+test("a login that runs when the user leaves the connection screen ends, unless its agent shows as connected", async ({ page }) => {
+  await page.goto("/ux-audit.html?state=connect-gate");
+  await page.getByText("Bring the account you already use.").waitFor();
+  const userShellId = await openUserShell(page);
+  const gate = page.locator("main");
+  const before = await terminalRows(page);
+  await recordLoginCalls(page);
+  // The browser sign-in is done, and the gate shows Claude as connected,
+  // but the login command has not exited yet.
+  await gate.getByRole("button", { name: "Log in", exact: true }).click();
+  const loginId = await openLoginPane(gate, "claude");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.getByRole("button", { name: /Choose my first task/ }).click();
+  await expect(page.getByRole("complementary", { name: "Conversation navigation" })).toBeVisible();
+  // Halv does not stop the login in the middle.
+  await page.waitForTimeout(300);
+  expect(await loginCalls(page)).toEqual([]);
+  expect((await terminalRows(page)).find((row) => row.id === loginId)?.status).toBe("running");
+  // After its exit, its row goes, and the sidebar does not show it.
+  await exitLogin(page, loginId);
+  await expectLoginGone(page, loginId, before, userShellId);
+  expect(await loginCalls(page)).toEqual([`close ${loginId}`, `forget ${loginId}`]);
+});
+
+test("a login whose agent does not show as connected ends when the user leaves the connection screen", async ({ page }) => {
+  await page.goto("/ux-audit.html?state=connect-gate");
+  await page.getByText("Bring the account you already use.").waitFor();
+  const userShellId = await openUserShell(page);
+  await keepSignedOut(page, "claude");
+  const gate = page.locator("main");
+  const before = await terminalRows(page);
+  await recordLoginCalls(page);
+  await gate.getByRole("button", { name: "Log in", exact: true }).click();
+  const loginId = await openLoginPane(gate, "claude");
+  // Another account connects, so the user can leave the screen.
+  await gate.getByRole("button", { name: /Sign in with ChatGPT/ }).click();
+  await page.getByRole("button", { name: /Choose my first task/ }).click();
+  await expect(page.getByRole("complementary", { name: "Conversation navigation" })).toBeVisible();
+  await expectLoginGone(page, loginId, before, userShellId);
+  expect(await loginCalls(page)).toEqual([`close ${loginId}`, `forget ${loginId}`]);
+});
+
+// Settings › AI connections: the Connect panel is below the cards. When it
+// opens, it comes into view, so a failed login shows without a scroll. It
+// keeps its place on the page.
+for (const anchoring of ["auto", "none"]) {
+  test(`the Connect login in Settings opens in view (overflow-anchor ${anchoring})`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await openApp(page);
+    const dialog = await openSettingsConnections(page);
+    const scroller = dialog.locator(".settings-content");
+    await scroller.evaluate((element, mode) => {
+      element.style.overflowAnchor = mode;
+      element.scrollTop = 0;
+    }, anchoring);
+    await dialog.getByRole("region", { name: "Codex", exact: true }).getByRole("button", { name: "Reconnect", exact: true }).click();
+    const loginId = await openLoginPane(dialog, "codex");
+    const pane = dialog.locator(`[data-terminal-session-id="${loginId}"]`);
+    const inView = async (locator: Locator) => {
+      const view = await scroller.boundingBox();
+      const box = await locator.boundingBox();
+      return Boolean(view && box && box.y >= view.y - 0.5 && box.y + box.height <= view.y + view.height + 0.5);
+    };
+    // The panel is the box around the login pane.
+    const panel = pane.locator("xpath=ancestor::div[contains(@class, 'h-[26rem]')][1]");
+    await expect.poll(() => inView(panel)).toBe(true);
+    // The panel stays below the ChatGPT setting, the last item of the page.
+    expect(await panel.evaluate((element) => element.previousElementSibling?.classList.contains("settings-chat-connection"))).toBe(true);
+    await exitLogin(page, loginId, 1);
+    const exited = pane.getByText("Process exited (1)", { exact: true });
+    await expect(exited).toBeVisible();
+    expect(await inView(exited)).toBe(true);
+    await dialog.screenshot({ animations: "disabled", path: testInfo.outputPath(`settings-connect-in-view-${anchoring}.png`) });
   });
 }

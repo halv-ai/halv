@@ -121,6 +121,7 @@ export function SettingsConnections(props: Props) {
 
   // The login terminal of Connect. When it ends, the connection state can
   // have changed.
+  const connectLoginRef = useRef<HTMLDivElement>(null);
   const connectLogin = useSignInTerminal({
     onEnd: () => {
       void refresh();
@@ -128,6 +129,12 @@ export function SettingsConnections(props: Props) {
     },
     onForgotten: () => props.onTerminalSessionsChanged?.(),
   });
+
+  // The Connect panel opens below the cards, often below the fold. Bring
+  // it into view, so a login that fails shows without a scroll.
+  useEffect(() => {
+    if (connectLogin.sessionId) connectLoginRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [connectLogin.sessionId]);
 
   useEffect(() => {
     void refresh();
@@ -158,7 +165,23 @@ export function SettingsConnections(props: Props) {
   useEffect(() => {
     if (walletAddMessage) walletAddMessageRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [walletAddMessage]);
-  useSignInTerminalExit(walletTerminalId, () => void saveWalletAdd("exited"));
+  // Only an exit of the login of this sign-in saves it.
+  useSignInTerminalExit(walletTerminalId, (_exitCode, terminalId) => {
+    if (walletAddRef.current?.terminalId === terminalId) void saveWalletAdd("exited");
+  });
+  // A close of Settings (or of this section) ends the sign-in, as the × of
+  // its pane does: a finished sign-in saves the account once, and an
+  // unfinished one deletes its folder. The ref keeps the current props.
+  const saveWalletAddRef = useRef(saveWalletAdd);
+  saveWalletAddRef.current = saveWalletAdd;
+  const unmountedRef = useRef(false);
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      if (walletAddRef.current) void saveWalletAddRef.current("closed");
+    };
+  }, []);
 
   // The status bar asks for a sign-in. The install check needs the probe.
   const { walletAddRequest, onWalletAddRequestHandled } = props;
@@ -179,6 +202,8 @@ export function SettingsConnections(props: Props) {
       if (!probeForAgent(probe, provider)?.found && !(await installer.install(provider))) return;
       const pending = await walletStore.startAdd(provider);
       setWalletAdd({ ...pending, provider, target });
+      // Settings closed while the login started: no pane shows it.
+      if (unmountedRef.current) void saveWalletAdd("closed");
     } catch (cause) {
       setWalletAddMessage(String(cause));
     } finally {
@@ -207,7 +232,8 @@ export function SettingsConnections(props: Props) {
     try {
       const result = await walletStore.finishAdd(current.provider, current.pendingId, current.target?.id);
       if (!result.added) {
-        if (trigger === "button") {
+        // After a close of Settings, no pane shows the login any more.
+        if (trigger === "button" && !unmountedRef.current) {
           setWalletAddMessage(t("The {provider} sign-in has not finished yet. Finish it in the terminal, then select Save account.", { provider: name }));
           return;
         }
@@ -340,7 +366,7 @@ export function SettingsConnections(props: Props) {
         <div><h4 className="text-sm font-medium text-content-primary">{t("ChatGPT for Halv chat")}</h4><p className="mt-1 text-xs leading-5 text-content-muted">{t("Connect ChatGPT to use it in Halv's built-in chat.")}</p></div>
         <button type="button" className="settings-secondary-action" disabled={busy} onClick={props.chatGptConnected ? props.onChatGptLogout : props.onChatGptLogin}>{props.chatGptPending ? t("Connecting…") : props.logoutPending ? t("Signing out…") : props.chatGptConnected ? t("Sign out") : t("Connect ChatGPT")}</button>
       </section>
-      {connectLogin.sessionId ? <div className="h-[26rem] overflow-hidden rounded-xl border border-surface-border/30"><TerminalPanel open project={null} workspaceId={null} focusSessionId={connectLogin.sessionId} signInSessionId={connectLogin.sessionId} shortcutOverrides={shortcutOverrides} onClose={connectLogin.end} /></div> : null}
+      {connectLogin.sessionId ? <div className="h-[26rem] overflow-hidden rounded-xl border border-surface-border/30" ref={connectLoginRef}><TerminalPanel open project={null} workspaceId={null} focusSessionId={connectLogin.sessionId} signInSessionId={connectLogin.sessionId} shortcutOverrides={shortcutOverrides} onClose={connectLogin.end} /></div> : null}
     </div>
   );
 }
