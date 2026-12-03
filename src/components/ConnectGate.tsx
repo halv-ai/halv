@@ -32,6 +32,7 @@ import {
 import { useOrcaImportFailure } from "./AccountWallet";
 import { StepIndicator } from "./StepIndicator";
 import { TerminalPanel } from "./TerminalPanel";
+import { useSignInTerminal } from "../signInTerminal";
 
 type ConnectGateProps = {
   anthropic: AnthropicCredentialStatus | null;
@@ -46,6 +47,8 @@ type ConnectGateProps = {
   onLoginChatGpt: () => Promise<void>;
   onSetOpenAiApiKey: (apiKey: string) => Promise<void>;
   onSetAnthropicApiKey: (apiKey: string) => Promise<void>;
+  // A login terminal left the terminal list (the sidebar lists terminals).
+  onTerminalSessionsChanged?: () => void;
   probe: AgentSessionProbe | null;
   shortcutOverrides: KeyboardShortcutOverrides;
   sidecar: SidecarStatus | null;
@@ -112,6 +115,7 @@ export function ConnectGate({
   onLoginChatGpt,
   onSetOpenAiApiKey,
   onSetAnthropicApiKey,
+  onTerminalSessionsChanged,
   probe,
   shortcutOverrides,
   sidecar,
@@ -128,9 +132,12 @@ export function ConnectGate({
   const [cliInstallRow, setCliInstallRow] = useState<AgentKind | null>(null);
   const [oauthPending, setOauthPending] = useState(false);
   const [oauthElapsedSeconds, setOauthElapsedSeconds] = useState(0);
-  const [loginTerminalSessionId, setLoginTerminalSessionId] = useState<
-    string | null
-  >(null);
+  // A login ends on its exit or on a close of its panel. The connection
+  // state can then have changed.
+  const loginTerminal = useSignInTerminal({
+    onEnd: () => void onConnectionsChanged(),
+    onForgotten: onTerminalSessionsChanged,
+  });
   const [apiKeySectionOpen, setApiKeySectionOpen] = useState(false);
   const [otherAgentsOpen, setOtherAgentsOpen] = useState(false);
   const [showZaiKey, setShowZaiKey] = useState(false);
@@ -303,7 +310,7 @@ export function ConnectGate({
     setCliLoginPending(agentKind);
     setError(null);
     try {
-      setLoginTerminalSessionId(await launchAgentLogin(agentKind));
+      loginTerminal.start(await launchAgentLogin(agentKind));
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -329,11 +336,6 @@ export function ConnectGate({
       resetAgentCliInstall();
       setCliInstallRow(null);
     }
-  }
-
-  async function closeLoginTerminal() {
-    setLoginTerminalSessionId(null);
-    await onConnectionsChanged();
   }
 
   async function saveKey(
@@ -825,14 +827,15 @@ export function ConnectGate({
           {t("Your AI provider's plan or API usage limits still apply.")}
         </footer>
 
-        {loginTerminalSessionId ? (
+        {loginTerminal.sessionId ? (
           <div className="flex h-[26rem] min-h-0 overflow-hidden rounded-lg border border-surface-border/30 bg-surface-sunken">
             <TerminalPanel
-              focusSessionId={loginTerminalSessionId}
-              onClose={() => void closeLoginTerminal()}
+              focusSessionId={loginTerminal.sessionId}
+              onClose={loginTerminal.end}
               open
               project={null}
               shortcutOverrides={shortcutOverrides}
+              signInSessionId={loginTerminal.sessionId}
               workspaceId={null}
             />
           </div>

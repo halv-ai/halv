@@ -28,6 +28,7 @@ import {
 } from "./AgentSessionView";
 import { AgentSessionProModeToggle } from "./AgentSessionProModeToggle";
 import { TerminalPanel } from "./TerminalPanel";
+import { useSignInTerminal } from "../signInTerminal";
 
 type AgentSessionsPanelProps = {
   conversationId: string | null;
@@ -39,6 +40,8 @@ type AgentSessionsPanelProps = {
   open: boolean;
   projectId: number | null;
   shortcutOverrides: KeyboardShortcutOverrides;
+  /** A login terminal left the terminal list (the sidebar lists terminals). */
+  onTerminalSessionsChanged?: () => void;
   /** With workspace tabs: an agent of a conversation shows in the tab of
    *  that conversation, never in a second panel here (ADR 0010, P5). */
   onOpenInTab?: (conversationId: string, sessionId: string) => void;
@@ -64,6 +67,7 @@ export function AgentSessionsPanel({
   open,
   projectId,
   shortcutOverrides,
+  onTerminalSessionsChanged,
   onOpenInTab,
 }: AgentSessionsPanelProps) {
   const t = useT();
@@ -88,9 +92,13 @@ export function AgentSessionsPanel({
   const [creating, setCreating] = useState(false);
   const [openingAgentKind, setOpeningAgentKind] = useState<AgentKind | null>(null);
   const [loginPending, setLoginPending] = useState(false);
-  const [loginTerminalSessionId, setLoginTerminalSessionId] = useState<
-    string | null
-  >(null);
+  // A login ends on its exit or on a close of its panel. The login state of
+  // the lanes can then have changed.
+  const loginTerminal = useSignInTerminal({
+    onEnd: () =>
+      void agentSessionStore.refreshLaneOptions().catch(() => undefined),
+    onForgotten: onTerminalSessionsChanged,
+  });
   const [formError, setFormError] = useState<string | null>(null);
   const [killingSessionIds, setKillingSessionIds] = useState<Set<string>>(
     () => new Set(),
@@ -279,17 +287,12 @@ export function AgentSessionsPanel({
     setLoginPending(true);
     setFormError(null);
     try {
-      setLoginTerminalSessionId(await launchAgentLogin(agentKind));
+      loginTerminal.start(await launchAgentLogin(agentKind));
     } catch (error) {
       setFormError(errorMessage(error));
     } finally {
       setLoginPending(false);
     }
-  }
-
-  async function closeLoginTerminal() {
-    setLoginTerminalSessionId(null);
-    await agentSessionStore.refreshLaneOptions().catch(() => undefined);
   }
 
   async function killSession(sessionId: string) {
@@ -687,13 +690,14 @@ export function AgentSessionsPanel({
         </aside>
 
         <main className="agent-sessions-main">
-          {loginTerminalSessionId ? (
+          {loginTerminal.sessionId ? (
             <TerminalPanel
-              focusSessionId={loginTerminalSessionId}
-              onClose={() => void closeLoginTerminal()}
+              focusSessionId={loginTerminal.sessionId}
+              onClose={loginTerminal.end}
               open
               project={null}
               shortcutOverrides={shortcutOverrides}
+              signInSessionId={loginTerminal.sessionId}
               workspaceId={null}
             />
           ) : selectedEntry ? (
