@@ -93,7 +93,9 @@ type TerminalPaneProps = {
   onStartFresh?: () => void;
   onSwap?: () => void;
   onRotate?: () => void;
-  onSplit: (
+  /** Absent in a panel that opens no new pane (a sign-in): the pane then
+   *  shows no split menu, and Cmd+D does nothing. */
+  onSplit?: (
     direction: TerminalPaneSplitDirection,
     choiceId: "duplicate" | string,
   ) => void;
@@ -450,7 +452,7 @@ export function TerminalPane({
         event.key.toLowerCase() === "d"
       ) {
         event.preventDefault();
-        callbacksRef.current.onSplit(
+        callbacksRef.current.onSplit?.(
           event.shiftKey ? "horizontal" : "vertical",
           "duplicate",
         );
@@ -1070,18 +1072,22 @@ export function TerminalPane({
                 ⟳
               </button>
             ) : null}
-            <TerminalSplitMenu
-              choices={splitChoices}
-              direction="vertical"
-              disabled={closing || splitting}
-              onSplit={onSplit}
-            />
-            <TerminalSplitMenu
-              choices={splitChoices}
-              direction="horizontal"
-              disabled={closing || splitting}
-              onSplit={onSplit}
-            />
+            {onSplit ? (
+              <>
+                <TerminalSplitMenu
+                  choices={splitChoices}
+                  direction="vertical"
+                  disabled={closing || splitting}
+                  onSplit={onSplit}
+                />
+                <TerminalSplitMenu
+                  choices={splitChoices}
+                  direction="horizontal"
+                  disabled={closing || splitting}
+                  onSplit={onSplit}
+                />
+              </>
+            ) : null}
             <button
               aria-label={t("Close {title}", { title })}
               disabled={closing || splitting}
@@ -1223,7 +1229,7 @@ function TerminalSplitMenu({
   choices: TerminalPaneSplitChoice[];
   direction: TerminalPaneSplitDirection;
   disabled: boolean;
-  onSplit: TerminalPaneProps["onSplit"];
+  onSplit: NonNullable<TerminalPaneProps["onSplit"]>;
 }) {
   const onMenuToggle = useExclusiveDetailsMenu();
   const t = useT();

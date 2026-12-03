@@ -16,11 +16,13 @@ export type AgentSessionLiveness = {
 
 /** What a panel shows (ADR 0010, P2 and P3). A shell tab panel and a
  *  conversation panel show their owner's sessions. An agent panel shows its
- *  agent and the panes of its saved layout. A classic panel has no owner. */
+ *  agent and the panes of its saved layout. A sign-in panel shows only the
+ *  login terminal that opened it. A classic panel has no owner. */
 export type TerminalPanelBinding =
   | { kind: "shellTab"; shellTabId: string }
   | { kind: "conversation"; conversationId: string }
   | { kind: "agent"; agentSessionId: string }
+  | { kind: "signIn"; sessionId: string }
   | { kind: "classic" };
 
 export type PanelSessionFact = Pick<TerminalSession, "id"> &
@@ -53,6 +55,8 @@ export function panelListsSession(
         !shellTabId &&
         (session.id === panel.agentSessionId || Boolean(options.inLayout))
       );
+    case "signIn":
+      return session.id === panel.sessionId;
     case "classic":
       return (
         !conversationId &&

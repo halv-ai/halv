@@ -99,3 +99,15 @@ test("a 0.7.1 build drops the owner field, and the shell shows in its classic pa
   assert.equal(panelListsSession({ kind: "classic" }, agent, { inLayout: true }), true);
   assert.equal(panelListsSession({ kind: "agent", agentSessionId: "a" }, agent), true);
 });
+
+test("a sign-in panel lists its login terminal only", () => {
+  const panel: TerminalPanelBinding = { kind: "signIn", sessionId: "login-2" };
+  assert.equal(panelListsSession(panel, shell("login-2")), true);
+  // An ended login of an earlier sign-in, a plain shell of the user, and a
+  // conversation pane stay out, also through a stale saved pane.
+  assert.equal(panelListsSession(panel, shell("login-1"), { inLayout: true }), false);
+  assert.equal(panelListsSession(panel, shell("user-shell"), { inLayout: true }), false);
+  assert.equal(panelListsSession(panel, shell("split-in-c1", null, "c1")), false);
+  // The panel without a project still lists the plain shell of the user.
+  assert.equal(panelListsSession({ kind: "classic" }, shell("user-shell")), true);
+});

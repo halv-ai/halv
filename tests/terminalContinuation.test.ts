@@ -262,17 +262,41 @@ test("an orphan shell closes and its row goes after the exit", async () => {
     `forget:${shellId}`,
   ]);
 
-  // A shell that is already gone needs no forget.
-  const gone: string[] = [];
+  // An earlier close removed the shell from the supervisor, but its row
+  // stays in the list. The forget still drops the row.
+  const closedBefore: string[] = [];
+  await closeOrphanTerminalSession(shellId, {
+    closeTerminal: async () => {
+      throw new Error("terminal session `terminal-shell` was not found");
+    },
+    forgetTerminal: async (sessionId: string) => {
+      closedBefore.push(`forget:${sessionId}`);
+    },
+  });
+  assert.deepEqual(closedBefore, [`forget:${shellId}`]);
+
+  // A shell that is already gone everywhere is not an error.
   await closeOrphanTerminalSession(shellId, {
     closeTerminal: async () => {
       throw new Error("terminal session `terminal-shell` was not found");
     },
     forgetTerminal: async () => {
-      gone.push("forget");
+      throw new Error("terminal session `terminal-shell` was not found");
     },
   });
-  assert.deepEqual(gone, []);
+
+  // Another close error stops the cleanup.
+  await assert.rejects(
+    closeOrphanTerminalSession(shellId, {
+      closeTerminal: async () => {
+        throw new Error("failed to close terminal: busy");
+      },
+      forgetTerminal: async () => {
+        throw new Error("the forget must not run");
+      },
+    }),
+    /failed to close terminal: busy/,
+  );
 });
 
 test("closing a continuation shell forgets the ended agent rows", async () => {

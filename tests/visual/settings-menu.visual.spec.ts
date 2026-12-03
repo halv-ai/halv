@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test("settings separates billing and AI connections and preserves provider access", async ({ page }, testInfo) => {
   await page.goto("/ux-audit.html?state=marketing-app-dark");
@@ -244,3 +244,340 @@ test("Add account saves on its own when the login command ends before the panel 
     await expect(addSection).toBeHidden();
   }
 });
+
+async function openConnections(page: Page) {
+  await page.goto("/ux-audit.html?state=marketing-app-dark");
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("button", { name: /^AI connections/ }).click();
+  return dialog;
+}
+
+async function terminalRows(page: Page) {
+  return page.evaluate(async () => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath);
+    const rows = (await ipc.terminal.list()) as Array<{ id: string; projectName: string; status: string }>;
+    return rows.map(({ id, projectName, status }) => ({ id, projectName, status }));
+  });
+}
+
+test("an ended sign-in leaves no login pane, terminal row, or restored shell behind", async ({ page }) => {
+  const dialog = await openConnections(page);
+  // A plain shell of the user, without a conversation. A panel without an
+  // owner lists such shells, so the sign-in panel must not show or touch it.
+  const userShellId = await page.evaluate(async () => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath);
+    const runtime = window as unknown as { __walletCancels: string[] };
+    runtime.__walletCancels = [];
+    const cancel = ipc.wallet.addCancel;
+    ipc.wallet.addCancel = async (args: { provider: string; pendingId: string }) => {
+      runtime.__walletCancels.push(args.pendingId);
+      return cancel(args);
+    };
+    const shell = await ipc.terminal.open({ projectId: 1, workspaceId: null, cols: 80, rows: 24, executionProfile: "full_access" });
+    return shell.id as string;
+  });
+  const before = await terminalRows(page);
+  const rounds = [
+    { card: "Codex", provider: "Codex", end: "save" },
+    { card: "Claude Code", provider: "Claude", end: "cancel" },
+    { card: "Codex", provider: "Codex", end: "exit" },
+    { card: "Claude Code", provider: "Claude", end: "save" },
+  ] as const;
+  for (const round of rounds) {
+    await dialog.getByRole("region", { name: round.card, exact: true }).getByRole("button", { name: "Add account", exact: true }).click();
+    const addSection = dialog.getByRole("region", { name: `Add ${round.provider} account`, exact: true });
+    await expect(addSection.getByRole("button", { name: "Save account", exact: true })).toBeVisible();
+    // The panel shows the new login terminal only: no ended login, no
+    // restored shell, and no shell of the user.
+    const panes = addSection.locator("[data-terminal-session-id]");
+    await expect(panes).toHaveCount(1);
+    const loginId = await panes.getAttribute("data-terminal-session-id");
+    expect(loginId).toMatch(/-wallet-login-\d+$/);
+    // The sign-in panel opens no shell of its own.
+    await expect(addSection.getByRole("button", { name: "New shell", exact: true })).toHaveCount(0);
+    await expect(addSection.locator(".terminal-split-menu")).toHaveCount(0);
+    if (round.end === "save") {
+      await addSection.getByRole("button", { name: "Save account", exact: true }).click();
+    } else if (round.end === "cancel") {
+      await addSection.getByRole("button", { name: "Cancel", exact: true }).click();
+    } else {
+      // The login command exits by itself after the sign-in.
+      await page.evaluate(async (sessionId) => {
+        const modulePath = "/src/harness/mock-ipc.ts";
+        const { exitHarnessTerminal } = await import(modulePath);
+        await exitHarnessTerminal(sessionId, { exitCode: 0 });
+      }, loginId!);
+    }
+    await expect(addSection).toBeHidden();
+    // The login terminal is gone from the backend and from the sidebar.
+    await expect.poll(async () => (await terminalRows(page)).filter((row) => row.id === loginId)).toEqual([]);
+    await expect(page.locator("aside").getByText(/^(codex|claude) login$/)).toHaveCount(0);
+  }
+  const after = await terminalRows(page);
+  // No restored shell started, and every other terminal is as before.
+  expect(after.filter((row) => row.projectName === "Shell")).toEqual([]);
+  expect(after).toEqual(before);
+  expect(after.find((row) => row.id === userShellId)?.status).toBe("running");
+  const storage = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes("sign-in:") || key.endsWith("panel:global")));
+  expect(storage).toEqual([]);
+  // Only the cancelled sign-in lost its folder.
+  expect(await page.evaluate(() => (window as unknown as { __walletCancels: string[] }).__walletCancels)).toEqual(["pending2"]);
+  await expect(dialog.getByRole("region", { name: "Codex", exact: true }).getByRole("radio", { name: /work2@example\.com/ })).toBeChecked();
+});
+
+for (const viewport of [{ width: 1200, height: 800 }, { width: 390, height: 740 }]) {
+  test(`a long account e-mail truncates inside the card at ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
+    const email = "a.very.long.account.name.for.testing.overflow@a-very-long-company-domain.example.com";
+    await page.setViewportSize(viewport);
+    await page.goto("/ux-audit.html?state=marketing-app-dark");
+    await page.evaluate((next) => {
+      (window as unknown as { __harnessWalletAddEmail: string }).__harnessWalletAddEmail = next;
+    }, email);
+    await page.getByLabel("Workspace and application menu", { exact: true }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+    await dialog.getByRole("button", { name: /^AI connections/ }).click();
+    const codexCard = dialog.getByRole("region", { name: "Codex", exact: true });
+    await codexCard.getByRole("button", { name: "Add account", exact: true }).click();
+    await dialog.getByRole("region", { name: "Add Codex account", exact: true }).getByRole("button", { name: "Save account", exact: true }).click();
+    await expect(codexCard.getByRole("radio", { name: /a-very-long-company-domain/ })).toBeChecked();
+    const label = codexCard.getByTitle(email, { exact: true });
+    await expect(label).toHaveText(email);
+    const layout = await codexCard.evaluate((card) => {
+      const cardBox = card.getBoundingClientRect();
+      const scroller = document.querySelector(".settings-content")!;
+      return {
+        cardRight: cardBox.right,
+        rowRights: [...card.querySelectorAll("fieldset > div")].map((row) => row.getBoundingClientRect().right),
+        scrollerOverflow: scroller.scrollWidth - scroller.clientWidth,
+      };
+    });
+    for (const right of layout.rowRights) expect(right).toBeLessThanOrEqual(layout.cardRight);
+    expect(layout.scrollerOverflow).toBe(0);
+    // The text is cut with an ellipsis, and the title holds the full address.
+    expect(await label.evaluate((element) => [element.scrollWidth > element.clientWidth, getComputedStyle(element).textOverflow])).toEqual([true, "ellipsis"]);
+    await codexCard.screenshot({ animations: "disabled", path: testInfo.outputPath(`settings-long-email-${viewport.width}.png`) });
+  });
+}
+
+for (const [language, width] of [["en", 1200], ["en", 640], ["pt-BR", 640]] as const) {
+  test(`account rows and their buttons stay in the card (${language}, ${width} px)`, async ({ page }, testInfo) => {
+    // Orca's accounts after an import: a Claude row needs a new sign-in.
+    await page.goto("/ux-audit.html?state=orca-import");
+    await page.getByLabel("Workspace and application menu", { exact: true }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const dialog = page.getByRole("dialog").first();
+    if (language !== "en") {
+      await dialog.getByRole("button", { name: /^Preferences/ }).click();
+      await dialog.locator("#settings-language").selectOption(language);
+    }
+    await dialog.locator("nav.settings-navigation button").nth(1).click();
+    await dialog.locator("[data-accounts-owner-setting]").getByRole("button").first().click();
+    const signIn = dialog.getByRole("button", { name: language === "en" ? "Sign in as research@lab.example" : "Entrar como research@lab.example", exact: true });
+    await expect(signIn).toBeVisible();
+    await page.setViewportSize({ width, height: 800 });
+    const overflow = await dialog.locator(".settings-provider-card").evaluateAll((cards) => cards.flatMap((card) => {
+      const right = card.getBoundingClientRect().right;
+      return [...card.querySelectorAll("fieldset > div, fieldset button")]
+        .filter((node) => node.getBoundingClientRect().right > right + 0.5)
+        .map((node) => node.textContent);
+    }));
+    expect(overflow).toEqual([]);
+    expect(await dialog.locator(".settings-content").evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    // The e-mail of the row with the sign-in button stays readable.
+    const email = dialog.getByTitle("research@lab.example", { exact: true });
+    expect(await email.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(40);
+    await dialog.locator(".settings-provider-grid").screenshot({ animations: "disabled", path: testInfo.outputPath(`settings-wallet-buttons-${language}-${width}.png`) });
+  });
+}
+
+for (const anchoring of ["auto", "none"]) {
+  test(`the unfinished sign-in message shows when the panel is at the top edge (overflow-anchor ${anchoring})`, async ({ page }, testInfo) => {
+    const dialog = await openConnections(page);
+    await page.evaluate(async () => {
+      const modulePath = "/src/ipc.ts";
+      const { ipc } = await import(modulePath);
+      // The login is not done yet: the save adds no account.
+      ipc.wallet.addFinish = async () => ({ state: await ipc.wallet.list(), added: false });
+    });
+    // WKWebView can keep the view still when content above grows, as
+    // Chromium does with overflow-anchor; check both cases.
+    const scroller = dialog.locator(".settings-content");
+    const add = dialog.getByRole("region", { name: "Codex", exact: true }).getByRole("button", { name: "Add account", exact: true });
+    await scroller.evaluate((element, mode) => {
+      element.style.overflowAnchor = mode;
+      element.scrollTop = element.scrollHeight;
+    }, anchoring);
+    // Come from the bottom: scroll up only until Add account is at the top edge.
+    await add.evaluate((button) => {
+      const element = document.querySelector(".settings-content")!;
+      element.scrollTop -= element.getBoundingClientRect().top - button.getBoundingClientRect().top + 4;
+    });
+    await add.evaluate((button: HTMLButtonElement) => button.click());
+    const addSection = dialog.getByRole("region", { name: "Add Codex account", exact: true });
+    const save = addSection.getByRole("button", { name: "Save account", exact: true });
+    await expect(save).toBeVisible();
+    // The panel opens with its top at the top edge of the view.
+    await expect.poll(() => page.evaluate(() => {
+      const top = document.querySelector(".settings-content")!.getBoundingClientRect().top;
+      const section = document.querySelector("section[aria-label='Add Codex account']")!.getBoundingClientRect().top;
+      return Math.round(section - top);
+    })).toBe(0);
+    const saveBox = await save.boundingBox();
+    await save.evaluate((button: HTMLButtonElement) => button.click());
+    const message = dialog.getByRole("alert").filter({ hasText: "The Codex sign-in has not finished yet." });
+    await expect(message).toHaveCount(1);
+    await expect.poll(async () => {
+      const view = await scroller.boundingBox();
+      const box = await message.boundingBox();
+      return Boolean(view && box && box.y >= view.y && box.y + box.height <= view.y + view.height);
+    }).toBe(true);
+    // The message does not move Save account.
+    expect(await save.boundingBox()).toEqual(saveBox);
+    await dialog.screenshot({ animations: "disabled", path: testInfo.outputPath(`settings-unfinished-${anchoring}.png`) });
+  });
+}
+
+// The test records every finish and cancel of an add, can hold a finish,
+// and records if the generic "Open agent terminal" launcher ever shows in a
+// sign-in panel.
+async function watchWalletAdd(page: Page, options: { added: boolean; supervisedClose: boolean }) {
+  await page.evaluate(async ({ added, supervisedClose }) => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath);
+    const runtime = window as unknown as {
+      __harnessSupervisedClose?: boolean;
+      __walletFinishes: string[];
+      __walletCancels: string[];
+      __holdWalletFinish: Promise<void> | null;
+      __releaseWalletFinish: () => void;
+      __sawLauncherInSignIn: boolean;
+    };
+    runtime.__harnessSupervisedClose = supervisedClose;
+    runtime.__walletFinishes = [];
+    runtime.__walletCancels = [];
+    runtime.__holdWalletFinish = null;
+    runtime.__releaseWalletFinish = () => undefined;
+    runtime.__sawLauncherInSignIn = false;
+    const finish = ipc.wallet.addFinish;
+    ipc.wallet.addFinish = async (args: { provider: string; pendingId: string }) => {
+      runtime.__walletFinishes.push(args.pendingId);
+      await runtime.__holdWalletFinish;
+      return added ? finish(args) : { state: await ipc.wallet.list(), added: false };
+    };
+    const cancel = ipc.wallet.addCancel;
+    ipc.wallet.addCancel = async (args: { provider: string; pendingId: string }) => {
+      runtime.__walletCancels.push(args.pendingId);
+      return cancel(args);
+    };
+    new MutationObserver(() => {
+      for (const section of document.querySelectorAll("section[aria-label^='Add ']")) {
+        if (section.textContent?.includes("Open agent terminal")) runtime.__sawLauncherInSignIn = true;
+      }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  }, options);
+}
+
+async function holdWalletFinish(page: Page) {
+  await page.evaluate(() => {
+    const runtime = window as unknown as { __holdWalletFinish: Promise<void> | null; __releaseWalletFinish: () => void };
+    runtime.__holdWalletFinish = new Promise((resolve) => {
+      runtime.__releaseWalletFinish = resolve;
+    });
+  });
+}
+
+async function walletAddRecord(page: Page) {
+  return page.evaluate(() => {
+    const runtime = window as unknown as { __walletFinishes: string[]; __walletCancels: string[]; __sawLauncherInSignIn: boolean };
+    return { finishes: runtime.__walletFinishes, cancels: runtime.__walletCancels, sawLauncher: runtime.__sawLauncherInSignIn };
+  });
+}
+
+async function exitLogin(page: Page, sessionId: string) {
+  await page.evaluate(async (id) => {
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const { exitHarnessTerminal } = await import(modulePath);
+    await exitHarnessTerminal(id, { exitCode: 0 });
+  }, sessionId);
+}
+
+// The sign-in panel has its own close button. The × of the login pane must
+// end the add in the same way, and leave nothing behind: no launcher in the
+// panel, no terminal row, and no "codex login" row in the sidebar.
+for (const supervisedClose of [true, false]) {
+  for (const added of [true, false]) {
+    test(`the × of the login pane ends the add (${added ? "signed in" : "not signed in"}, ${supervisedClose ? "supervised" : "in-process"} close)`, async ({ page }) => {
+      const dialog = await openConnections(page);
+      await watchWalletAdd(page, { added, supervisedClose });
+      const before = await terminalRows(page);
+      const codexCard = dialog.getByRole("region", { name: "Codex", exact: true });
+      const accounts = codexCard.getByRole("radio");
+      const accountCount = await accounts.count();
+      await codexCard.getByRole("button", { name: "Add account", exact: true }).click();
+      const addSection = dialog.getByRole("region", { name: "Add Codex account", exact: true });
+      const pane = addSection.locator("[data-terminal-session-id]");
+      await expect(pane).toHaveCount(1);
+      const loginId = (await pane.getAttribute("data-terminal-session-id"))!;
+      await addSection.getByRole("button", { name: "Close codex login", exact: true }).click();
+      // As the × of the panel, the × of the pane ends the add at once.
+      await expect(addSection).toBeHidden();
+      await expect(page.getByRole("button", { name: "Confirm", exact: true })).toHaveCount(0);
+      await expect.poll(async () => (await terminalRows(page)).filter((row) => row.id === loginId)).toEqual([]);
+      expect(await terminalRows(page)).toEqual(before);
+      await expect(page.locator("aside").getByText(/^(codex|claude) login$/)).toHaveCount(0);
+      const record = await walletAddRecord(page);
+      expect(record.sawLauncher).toBe(false);
+      expect(record.finishes).toEqual(["pending1"]);
+      if (added) {
+        await expect(accounts).toHaveCount(accountCount + 1);
+        expect(record.cancels).toEqual([]);
+      } else {
+        await expect(accounts).toHaveCount(accountCount);
+        expect(record.cancels).toEqual(["pending1"]);
+        await expect(dialog.getByRole("alert").filter({ hasText: "The Codex sign-in did not finish" })).toHaveCount(1);
+      }
+    });
+  }
+}
+
+// The login can end at about the same time as the × of the pane. The two
+// ends race, but the add finishes once and saves the account once.
+for (const order of ["exit, then ×", "×, then exit"] as const) {
+  test(`a login that ends as its pane closes saves the account once (${order})`, async ({ page }) => {
+    const dialog = await openConnections(page);
+    await watchWalletAdd(page, { added: true, supervisedClose: true });
+    const before = await terminalRows(page);
+    const codexCard = dialog.getByRole("region", { name: "Codex", exact: true });
+    const accounts = codexCard.getByRole("radio");
+    const accountCount = await accounts.count();
+    await codexCard.getByRole("button", { name: "Add account", exact: true }).click();
+    const addSection = dialog.getByRole("region", { name: "Add Codex account", exact: true });
+    const pane = addSection.locator("[data-terminal-session-id]");
+    await expect(pane).toHaveCount(1);
+    const loginId = (await pane.getAttribute("data-terminal-session-id"))!;
+    // The first finish waits, so the second end comes while it runs.
+    await holdWalletFinish(page);
+    const close = addSection.getByRole("button", { name: "Close codex login", exact: true });
+    if (order === "exit, then ×") {
+      await exitLogin(page, loginId);
+      await expect(addSection.getByRole("button", { name: "Saving...", exact: true })).toBeVisible();
+      await close.click();
+    } else {
+      await close.click();
+      await expect(addSection.getByRole("button", { name: "Saving...", exact: true })).toBeVisible();
+      await exitLogin(page, loginId);
+    }
+    await page.evaluate(() => (window as unknown as { __releaseWalletFinish: () => void }).__releaseWalletFinish());
+    await expect(addSection).toBeHidden();
+    await expect(accounts).toHaveCount(accountCount + 1);
+    await expect.poll(async () => (await terminalRows(page)).filter((row) => row.id === loginId)).toEqual([]);
+    expect(await terminalRows(page)).toEqual(before);
+    await expect(page.locator("aside").getByText(/^(codex|claude) login$/)).toHaveCount(0);
+    expect(await walletAddRecord(page)).toEqual({ finishes: ["pending1"], cancels: [], sawLauncher: false });
+  });
+}

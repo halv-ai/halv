@@ -2838,11 +2838,14 @@ export class FixtureTransport implements Transport {
         const provider = stringArg(args, "provider") as WalletProvider;
         this.walletPendingCount += 1;
         const pendingId = `pending${this.walletPendingCount}`;
-        const id = `audit-${provider}-wallet-login`;
-        this.terminalSessions = this.terminalSessions.filter(
-          (session) => session.id !== id,
+        // As in Rust, each sign-in gets a new terminal named "<agent> login".
+        const id = `audit-${provider}-wallet-login-${this.walletPendingCount}`;
+        const session = auditTerminalSession(
+          id,
+          `/tmp/${provider}-wallet-login`,
+          null,
+          `${provider} login`,
         );
-        const session = auditTerminalSession(id, `/tmp/${provider}-wallet-login`);
         // A visual test can make the login command end before the panel
         // listens for its exit, as a test CLI that exits at once does.
         if ((globalThis as { __harnessWalletLoginExitsAtOnce?: boolean }).__harnessWalletLoginExitsAtOnce) {
@@ -2860,7 +2863,9 @@ export class FixtureTransport implements Transport {
         // Esta fixture simula o login com a identidade pedida na lista.
         const targetAccountId = nullableStringArg(args, "targetAccountId");
         const placeholder = accounts.findIndex((account) => account.needsSignIn && account.id === targetAccountId);
-        const email = placeholder < 0 ? `work${accounts.length + 1}@example.com` : accounts[placeholder].email;
+        // A test can set the e-mail of the next new account.
+        const nextEmail = (globalThis as typeof globalThis & { __harnessWalletAddEmail?: string }).__harnessWalletAddEmail;
+        const email = placeholder < 0 ? (nextEmail ?? `work${accounts.length + 1}@example.com`) : accounts[placeholder].email;
         // As in Rust, a sign-in for a listed account keeps its id and place.
         const id = placeholder < 0 ? pendingId : accounts[placeholder].id;
         const signedIn = {
@@ -3333,8 +3338,45 @@ export class FixtureTransport implements Transport {
         this.requireTerminalPty(sessionId);
         return null;
       }
-      case "terminal_close":
-        return null;
+      case "terminal_close": {
+        // As in Rust, the close ends the process, but the row stays in the
+        // list as an ended session until terminal_forget removes it.
+        const sessionId = stringArg(args, "sessionId");
+        this.requireTerminalPty(sessionId);
+        const terminal = this.terminalSessions.find(
+          (candidate) => candidate.id === sessionId,
+        );
+        if (!terminal) return null;
+        // A test can set this to act like a supervised terminal: the close
+        // removes the PTY from the supervisor, and no exit event follows.
+        // A later close then fails with "was not found".
+        const supervisedClose = (
+          window as typeof window & { __harnessSupervisedClose?: boolean }
+        ).__harnessSupervisedClose;
+        if (supervisedClose) {
+          if (terminal.status === "running") {
+            terminal.status = "exited";
+            terminal.exitCode = 1;
+            terminal.exitedAt = new Date().toISOString();
+          }
+          this.droppedTerminalIds.add(sessionId);
+          return clone(terminal);
+        }
+        if (terminal.status === "running") {
+          terminal.status = "exited";
+          terminal.exitCode = 1;
+          terminal.exitedAt = new Date().toISOString();
+          globalThis.setTimeout(() => {
+            void this.emit("terminal_event", {
+              sessionId: terminal.id,
+              sequence: 1_000_000,
+              kind: "exit",
+              exitCode: 1,
+            });
+          }, 0);
+        }
+        return clone(terminal);
+      }
       case "terminal_open_shell":
         return clone(
           this.openShellBeside(
