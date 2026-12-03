@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 #[cfg(not(test))]
 use std::io::Write;
 use std::{
-    collections::{hash_map::DefaultHasher, BTreeSet, HashSet},
+    collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet, HashSet},
     ffi::OsString,
     fs::{self, File},
     hash::{Hash, Hasher},
@@ -372,6 +372,7 @@ enum PatchHelperRequest {
         cwd: String,
         patch: String,
         roots: Vec<String>,
+        staging_paths: BTreeMap<PathBuf, PathBuf>,
     },
     Restore {
         cwd: String,
@@ -1797,6 +1798,7 @@ fn apply_patch_helper_blocking(
     patch: String,
     roots: WorkspaceRoots,
 ) -> Result<ApplyPatchSummary, String> {
+    let staging_paths = patch_helper_staging_paths(&cwd, &patch, &roots)?;
     let helper_request = PatchHelperRequest::Apply {
         cwd: cwd.to_string_lossy().to_string(),
         patch,
@@ -1805,9 +1807,50 @@ fn apply_patch_helper_blocking(
             .iter()
             .map(|path| path.to_string_lossy().to_string())
             .collect(),
+        staging_paths,
     };
     run_patch_helper_blocking(helper_request, roots)?
         .ok_or_else(|| "apply_patch helper returned no summary".to_string())
+}
+
+#[cfg(not(test))]
+fn patch_helper_staging_paths(
+    cwd: &Path,
+    patch: &str,
+    roots: &WorkspaceRoots,
+) -> Result<BTreeMap<PathBuf, PathBuf>, String> {
+    use apply_patch::PatchChangeType;
+
+    let parsed = apply_patch::parse_patch(patch)?;
+    let mut staging_paths = BTreeMap::new();
+    for change in apply_patch::file_changes(&parsed) {
+        if matches!(
+            change.change_type,
+            PatchChangeType::Delete | PatchChangeType::MoveSource
+        ) {
+            continue;
+        }
+        let Ok(target) = resolve_workspace_path(cwd, &change.path)
+            .and_then(|path| roots.resolve_write_path(&path))
+        else {
+            continue;
+        };
+        // A file approval does not allow writes to its parent. Give the helper
+        // one exact sibling path for its atomic replacement, not a new root.
+        let Some(parent) = target.real_path.parent() else {
+            continue;
+        };
+        if target.is_writable
+            && roots.roots().contains(&target.real_path)
+            && !roots.contains_writable_path(parent)
+        {
+            let staging_path = parent.join(apply_patch::new_staging_file_name());
+            staging_paths
+                .entry(target.real_path)
+                .or_insert(staging_path);
+        }
+    }
+    Ok(staging_paths)
 }
 
 #[cfg(not(test))]
@@ -1837,10 +1880,17 @@ fn run_patch_helper_blocking(
         .map_err(|error| format!("failed to serialize apply_patch helper request: {error}"))?;
     let current_exe = std::env::current_exe()
         .map_err(|error| format!("failed to locate Halv executable: {error}"))?;
+    let mut policy = workspace_write_seatbelt_policy(&roots);
+    if let PatchHelperRequest::Apply { staging_paths, .. } = &helper_request {
+        for path in staging_paths.values() {
+            let path = sbpl_escape_path(path);
+            policy.push_str(&format!("\n(allow file-write* (path \"{path}\"))"));
+        }
+    }
     let mut command = Command::new(SANDBOX_EXEC_PATH);
     command
         .arg("-p")
-        .arg(workspace_write_seatbelt_policy(&roots))
+        .arg(policy)
         .arg("--")
         .arg(current_exe)
         .env("HALV_APPLY_PATCH_HELPER", "1")
@@ -1887,11 +1937,21 @@ fn run_patch_helper_request(
     request: PatchHelperRequest,
 ) -> Result<Option<ApplyPatchSummary>, String> {
     match request {
-        PatchHelperRequest::Apply { cwd, patch, roots } => {
+        PatchHelperRequest::Apply {
+            cwd,
+            patch,
+            roots,
+            staging_paths,
+        } => {
             let roots = helper_workspace_roots(roots);
             apply_patch::parse_patch(&patch)
                 .and_then(|parsed| {
-                    apply_patch::apply_parsed_patch(Path::new(&cwd), &parsed, &roots)
+                    apply_patch::apply_parsed_patch_with_staging(
+                        Path::new(&cwd),
+                        &parsed,
+                        &roots,
+                        &staging_paths,
+                    )
                 })
                 .map(Some)
         }
