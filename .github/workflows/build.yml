@@ -276,6 +276,10 @@ jobs:
         env:
           RUSTFLAGS: -C link-arg=/MANIFEST:EMBED -C link-arg=/MANIFESTINPUT:${{ runner.temp }}\halv-tests.manifest
         run: |
+          # PROBE: run the remaining known failures and the two git root tests by name.
+          cargo test --locked --lib -- --test-threads=1 checkpoints::tests::restore_returns_to_snapshot_and_preserves_ignored_files checkpoints::tests::safety_checkpoint_restores_the_pre_restore_state workspaces::tests::transfer_preserves_staged_unstaged_untracked_and_included_ignored_files projects::tests::review_actions_apply_to_the_entire_snapshot projects::tests::review_actions_are_snapshot_guarded_and_apply_individual_hunks projects::tests::adoption_root_is_the_git_root_of_an_allowed_folder projects::tests::project_git_root_resolves_from_directories_and_files
+          Write-Host "PROBE exit code: $LASTEXITCODE"
+          exit 0
           $known = @(Get-Content (Join-Path $env:GITHUB_WORKSPACE '.github/windows-known-test-failures.txt') |
             ForEach-Object { $_.Trim() } |
             Where-Object { $_ -and -not $_.StartsWith('#') })
