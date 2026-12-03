@@ -363,11 +363,10 @@ impl JournalTail {
     /// for the next read.
     pub(crate) fn read_new(&mut self) -> Vec<HookRecord> {
         let path = journal_path(&self.dir, &self.session_id);
-        let Ok(metadata) = fs::metadata(&path) else {
+        let Some((len, identity)) = file_state(&path) else {
             return Vec::new();
         };
-        let identity = file_identity(&metadata);
-        let seen = (metadata.len(), identity);
+        let seen = (len, identity);
         if self.seen == Some(seen) {
             return Vec::new();
         }
@@ -375,33 +374,65 @@ impl JournalTail {
         if self.identity.is_some() && self.identity != identity {
             // The helper moved the journal aside. Finish the old file first.
             let rotated = rotated_journal_path(&self.dir, &self.session_id);
-            if fs::metadata(&rotated).is_ok_and(|old| file_identity(&old) == self.identity) {
+            if file_state(&rotated).is_some_and(|(_, old)| old == self.identity) {
                 records.extend(read_lines(&rotated, &mut self.offset));
             }
             self.offset = 0;
         }
-        if metadata.len() < self.offset {
+        if len < self.offset {
             self.offset = 0;
         }
         self.identity = identity;
         records.extend(read_lines(&path, &mut self.offset));
         // A partial line changes the size later, so keep it unread.
-        if self.offset == metadata.len() {
+        if self.offset == len {
             self.seen = Some(seen);
         }
         records
     }
 }
 
+/// The size and the identity of the file at `path`. The identity tells a
+/// rotated journal from the new one at the same path.
 #[cfg(unix)]
-fn file_identity(metadata: &fs::Metadata) -> Option<(u64, u64)> {
+fn file_state(path: &Path) -> Option<(u64, Option<(u64, u64)>)> {
     use std::os::unix::fs::MetadataExt;
-    Some((metadata.dev(), metadata.ino()))
+    let metadata = fs::metadata(path).ok()?;
+    Some((metadata.len(), Some((metadata.dev(), metadata.ino()))))
 }
 
-#[cfg(not(unix))]
-fn file_identity(_metadata: &fs::Metadata) -> Option<(u64, u64)> {
-    None
+/// The size and the identity of the file at `path`. The identity is the
+/// volume serial number and the file index. Both values come from one
+/// handle, so they belong to the same file. The handle has no read or
+/// write access, and it lets the helper move or replace the journal.
+#[cfg(windows)]
+fn file_state(path: &Path) -> Option<(u64, Option<(u64, u64)>)> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE,
+    };
+    let file = fs::OpenOptions::new()
+        .access_mode(0)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .open(path)
+        .ok()?;
+    // SAFETY: the handle stays open while the call runs, and `info` is a
+    // plain struct that the call fills.
+    let info = unsafe {
+        let mut info = std::mem::zeroed::<BY_HANDLE_FILE_INFORMATION>();
+        (GetFileInformationByHandle(file.as_raw_handle(), &mut info) != 0).then_some(info)
+    }?;
+    let len = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Some((len, Some((u64::from(info.dwVolumeSerialNumber), index))))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_state(path: &Path) -> Option<(u64, Option<(u64, u64)>)> {
+    fs::metadata(path)
+        .ok()
+        .map(|metadata| (metadata.len(), None))
 }
 
 /// The complete lines from `offset` to the end of the file. A partial last
@@ -489,11 +520,21 @@ mod tests {
         records.iter().map(|record| record.event.as_str()).collect()
     }
 
+    /// The Unix path `unix` as an absolute path of this platform. Windows
+    /// gets the drive `C:` and `\` separators.
+    fn absolute(unix: &str) -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(format!("C:{}", unix.replace('/', "\\")))
+        } else {
+            PathBuf::from(unix)
+        }
+    }
+
     #[test]
     fn status_hooks_follow_the_claude_version() {
-        let helper = Path::new("/opt/halv/bin/halv-agent-hook");
+        let helper = absolute("/opt/halv/bin/halv-agent-hook");
         let names = |version: Option<&str>| {
-            ClaudeStatusHooks::new(helper, version)
+            ClaudeStatusHooks::new(&helper, version)
                 .unwrap()
                 .groups()
                 .map(|(event, _)| event)
@@ -529,13 +570,18 @@ mod tests {
     #[test]
     fn status_hook_groups_have_the_claude_shape() {
         let hooks = ClaudeStatusHooks::new(
-            Path::new("/Users/me/Library/Application Support/ai.halv.app/hook's/halv-agent-hook"),
+            &absolute("/Users/me/Library/Application Support/ai.halv.app/hook's/halv-agent-hook"),
             Some("2.1.299"),
         )
         .unwrap();
         let groups = hooks.groups().collect::<HashMap<_, _>>();
-        let helper =
-            "'/Users/me/Library/Application Support/ai.halv.app/hook'\\''s/halv-agent-hook'";
+        // The command is for `/bin/sh`. On Windows the app adds no status
+        // hooks (no helper), but the quote of a Windows path stays safe.
+        let helper = if cfg!(windows) {
+            r"'C:\Users\me\Library\Application Support\ai.halv.app\hook'\''s\halv-agent-hook'"
+        } else {
+            "'/Users/me/Library/Application Support/ai.halv.app/hook'\\''s/halv-agent-hook'"
+        };
         let command = format!("if [ -x {helper} ]; then {helper} agent-hook claude; fi; exit 0");
         assert_eq!(
             groups["PermissionRequest"],
@@ -549,12 +595,16 @@ mod tests {
             json!({ "hooks": [{ "type": "command", "command": command, "timeout": 5 }] })
         );
         assert_eq!(
-            ClaudeStatusHooks::new(Path::new("/opt/bin/halv-agent-hook"), None)
+            ClaudeStatusHooks::new(&absolute("/opt/bin/halv-agent-hook"), None)
                 .unwrap()
                 .command,
-            "if [ -x /opt/bin/halv-agent-hook ]; then /opt/bin/halv-agent-hook agent-hook claude; fi; exit 0"
+            if cfg!(windows) {
+                r"if [ -x 'C:\opt\bin\halv-agent-hook' ]; then 'C:\opt\bin\halv-agent-hook' agent-hook claude; fi; exit 0"
+            } else {
+                "if [ -x /opt/bin/halv-agent-hook ]; then /opt/bin/halv-agent-hook agent-hook claude; fi; exit 0"
+            }
         );
-        assert!(ClaudeStatusHooks::new(Path::new("/bad\npath"), None).is_err());
+        assert!(ClaudeStatusHooks::new(&absolute("/bad\npath"), None).is_err());
         assert!(ClaudeStatusHooks::new(Path::new("bin/halv-agent-hook"), None).is_err());
     }
 
