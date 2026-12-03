@@ -30,6 +30,13 @@ struct TransferFile {
     permissions: fs::Permissions,
 }
 
+/// The exact bytes of a tracked file that the patches change.
+#[derive(Debug, Clone)]
+struct TrackedTransferFile {
+    relative_path: PathBuf,
+    contents: Vec<u8>,
+}
+
 #[derive(Debug, Clone)]
 struct TransferSnapshot {
     base_commit: String,
@@ -37,6 +44,7 @@ struct TransferSnapshot {
     staged_patch: Vec<u8>,
     unstaged_patch: Vec<u8>,
     files: Vec<TransferFile>,
+    tracked_files: Vec<TrackedTransferFile>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -815,13 +823,174 @@ fn capture_transfer(
         });
     }
 
+    let tracked_files = if include_git_changes {
+        capture_tracked_files(&source_root, base_commit, &mut total_bytes)?
+    } else {
+        Vec::new()
+    };
+
     Ok(TransferSnapshot {
         base_commit: base_commit.to_string(),
         source_root,
         staged_patch,
         unstaged_patch,
         files,
+        tracked_files,
     })
+}
+
+/// Reads the exact bytes of each tracked file that the staged or the
+/// unstaged patch changes.
+///
+/// `git apply` writes a file of the destination in its checkout form: git
+/// converts line endings for `core.autocrlf`, `core.eol` and
+/// `.gitattributes`. Thus a file with LF line endings in the source can get
+/// CRLF line endings in the destination. After the patches, the transfer
+/// writes these bytes over the files, so that the destination has the bytes
+/// of the source. A file above the size limits keeps the bytes that git
+/// writes.
+fn capture_tracked_files(
+    source_root: &Path,
+    base_commit: &str,
+    total_bytes: &mut u64,
+) -> WorkspaceResult<Vec<TrackedTransferFile>> {
+    let mut paths = BTreeSet::new();
+    paths.extend(git_paths(
+        source_root,
+        &[
+            "diff",
+            "--cached",
+            "--name-only",
+            "--no-renames",
+            "--no-ext-diff",
+            "--ignore-submodules=dirty",
+            "-z",
+            base_commit,
+            "--",
+        ],
+    )?);
+    paths.extend(git_paths(
+        source_root,
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--no-ext-diff",
+            "--ignore-submodules=dirty",
+            "-z",
+            "--",
+        ],
+    )?);
+    let mut files = Vec::new();
+    for relative_path in paths {
+        validate_transfer_relative_path(&relative_path)?;
+        let source_path = source_root.join(&relative_path);
+        // A removed file, a symbolic link or a submodule has no bytes to
+        // keep. The patches give it.
+        let Ok(metadata) = fs::symlink_metadata(&source_path) else {
+            continue;
+        };
+        if !metadata.file_type().is_file()
+            || metadata.len() > MAX_TRANSFER_FILE_BYTES
+            || total_bytes.saturating_add(metadata.len()) > MAX_TRANSFER_TOTAL_BYTES
+        {
+            continue;
+        }
+        *total_bytes = total_bytes.saturating_add(metadata.len());
+        files.push(TrackedTransferFile {
+            contents: fs::read(&source_path).map_err(|error| {
+                format!(
+                    "failed to read transfer file {}: {error}",
+                    relative_path.display()
+                )
+            })?,
+            relative_path,
+        });
+    }
+    Ok(files)
+}
+
+/// Writes the exact bytes of the source over the tracked files that the
+/// patches wrote in the destination.
+fn write_tracked_transfer_files(
+    target_root: &Path,
+    files: &[TrackedTransferFile],
+) -> WorkspaceResult<()> {
+    let mut written = BTreeSet::new();
+    for file in files {
+        let destination = transfer_target_path(target_root, &file.relative_path)?;
+        let metadata = fs::symlink_metadata(&destination).map_err(|error| {
+            format!(
+                "failed to inspect transferred file {}: {error}",
+                file.relative_path.display()
+            )
+        })?;
+        if !metadata.file_type().is_file() {
+            return Err(format!(
+                "worktree transfer refuses to write non-file {}",
+                file.relative_path.display()
+            ));
+        }
+        let current = fs::read(&destination).map_err(|error| {
+            format!(
+                "failed to read transferred file {}: {error}",
+                file.relative_path.display()
+            )
+        })?;
+        if current != file.contents {
+            fs::write(&destination, &file.contents).map_err(|error| {
+                format!(
+                    "failed to write transferred file {}: {error}",
+                    file.relative_path.display()
+                )
+            })?;
+            written.insert(file.relative_path.to_string_lossy().into_owned());
+        }
+    }
+    forget_index_stat_data(target_root, &written)
+}
+
+/// Makes git compare the contents of these files with the index again.
+///
+/// The index keeps the size of each file. After the transfer writes other
+/// line endings, the size can differ from that of the file that `git apply`
+/// wrote, and then git reports the file as changed without a look at its
+/// contents. The index entries get the same mode and blob without stat data,
+/// so that the next `git status` compares the contents.
+fn forget_index_stat_data(root: &Path, paths: &BTreeSet<String>) -> WorkspaceResult<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let staged = git_bytes(root, ["ls-files", "--stage", "-z"])?;
+    let mut entries = Vec::new();
+    for record in staged.split(|byte| *byte == 0) {
+        // `<mode> <object> <stage>\t<path>`
+        let Some(tab) = record.iter().position(|byte| *byte == b'\t') else {
+            continue;
+        };
+        let path = String::from_utf8_lossy(&record[tab + 1..]);
+        if paths.contains(path.as_ref()) && record[..tab].ends_with(b" 0") {
+            entries.extend_from_slice(record);
+            entries.push(0);
+        }
+    }
+    let mut child = managed_git(root)?
+        .args(["update-index", "-z", "--index-info"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("failed to start git update-index: {error}"))?;
+    child
+        .stdin
+        .take()
+        .ok_or_else(|| "failed to open git update-index input".to_string())?
+        .write_all(&entries)
+        .map_err(|error| format!("failed to send entries to git update-index: {error}"))?;
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("failed to wait for git update-index: {error}"))?;
+    ensure_git_success(output, "git update-index")
 }
 
 fn apply_transfer(snapshot: &TransferSnapshot, target_root: &Path) -> WorkspaceResult<()> {
@@ -851,6 +1020,10 @@ fn apply_transfer(snapshot: &TransferSnapshot, target_root: &Path) -> WorkspaceR
         return Err(error);
     }
     if let Err(error) = apply_git_patch(&target_root, &snapshot.unstaged_patch, false) {
+        rollback_transfer_target(&target_root, &snapshot.base_commit, &[]);
+        return Err(error);
+    }
+    if let Err(error) = write_tracked_transfer_files(&target_root, &snapshot.tracked_files) {
         rollback_transfer_target(&target_root, &snapshot.base_commit, &[]);
         return Err(error);
     }
@@ -1726,9 +1899,11 @@ mod tests {
         );
 
         clear_transfer_source(&snapshot).expect("source should clean after handoff");
+        // `git reset --hard` writes the base in its checkout form. With
+        // core.autocrlf=true (Git for Windows) it has CRLF line endings.
         assert_eq!(
-            fs::read_to_string(source.join("tracked.txt")).unwrap(),
-            "base\n"
+            fs::read(source.join("tracked.txt")).unwrap(),
+            checkout_form(&source, "HEAD:tracked.txt")
         );
         assert!(!source.join("new.txt").exists());
         assert_eq!(
@@ -1741,5 +1916,87 @@ mod tests {
             &["worktree", "remove", "--force", target.to_str().unwrap()],
         );
         let _ = fs::remove_dir_all(base);
+    }
+
+    /// The bytes that git writes for `object` (`<commit>:<path>`) in this
+    /// worktree, after its line-ending conversions.
+    fn checkout_form(root: &Path, object: &str) -> Vec<u8> {
+        let output = Command::new("git")
+            .current_dir(root)
+            .args(["cat-file", "--filters", object])
+            .output()
+            .expect("git should run");
+        assert!(output.status.success(), "git cat-file --filters failed");
+        output.stdout
+    }
+
+    #[test]
+    fn transfer_keeps_the_exact_bytes_with_line_ending_conversions() {
+        for attributes in [false, true] {
+            let base = test_root("transfer-line-endings");
+            let source = base.join("source");
+            let target = base.join("target");
+            fs::create_dir_all(&source).expect("source should create");
+            run_git(&source, &["init", "-q"]);
+            run_git(&source, &["config", "user.email", "halv@example.invalid"]);
+            run_git(&source, &["config", "user.name", "Halv Test"]);
+            if attributes {
+                run_git(&source, &["config", "core.autocrlf", "false"]);
+                fs::write(source.join(".gitattributes"), "* text=auto eol=crlf\n").unwrap();
+            } else {
+                run_git(&source, &["config", "core.autocrlf", "true"]);
+            }
+            fs::write(source.join("staged.txt"), "base\n").unwrap();
+            fs::write(source.join("unstaged.txt"), "base\r\n").unwrap();
+            fs::write(source.join("both.txt"), "base\n").unwrap();
+            run_git(&source, &["add", "-A"]);
+            run_git(&source, &["commit", "-qm", "base"]);
+            let base_commit = run_git(&source, &["rev-parse", "HEAD"]);
+
+            fs::write(source.join("staged.txt"), "staged\nlines\n").unwrap();
+            run_git(&source, &["add", "staged.txt"]);
+            fs::write(source.join("both.txt"), "staged\n").unwrap();
+            run_git(&source, &["add", "both.txt"]);
+            fs::write(source.join("both.txt"), "staged\r\nworking\n").unwrap();
+            fs::write(source.join("unstaged.txt"), "working\nlines\n").unwrap();
+            fs::write(source.join("new.txt"), "untracked\n").unwrap();
+            let names = ["staged.txt", "unstaged.txt", "both.txt", "new.txt"];
+            let expected = names
+                .iter()
+                .map(|name| fs::read(source.join(name)).unwrap())
+                .collect::<Vec<_>>();
+
+            run_git(
+                &source,
+                &[
+                    "worktree",
+                    "add",
+                    "--detach",
+                    target.to_str().unwrap(),
+                    &base_commit,
+                ],
+            );
+            let snapshot = capture_transfer(&source, &base_commit, true)
+                .expect("transfer snapshot should capture");
+            apply_transfer(&snapshot, &target).expect("transfer should apply");
+
+            let transferred = names
+                .iter()
+                .map(|name| fs::read(target.join(name)).unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(transferred, expected, "attributes: {attributes}");
+            assert_eq!(run_git(&target, &["show", ":both.txt"]), "staged");
+            assert_eq!(
+                run_git(&target, &["status", "--porcelain"]),
+                run_git(&source, &["status", "--porcelain"]),
+                "attributes: {attributes}"
+            );
+
+            run_git(
+                &source,
+                &["worktree", "remove", "--force", target.to_str().unwrap()],
+            );
+            let _ = fs::remove_dir_all(base);
+        }
     }
 }
