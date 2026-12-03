@@ -4,10 +4,13 @@ import test from "node:test";
 
 import {
   FAILURE_CODES,
+  HISTORY_NOT_CHECKED_NOTE,
   MIN_ALIVE_AFTER_HOOK_SECONDS,
+  crashReportAppVersion,
   earlierSessionReopened,
   evaluateRun,
   failedOnlyWith,
+  formatVerdict,
   hostsBlockLines,
   newHalvCrashReports,
   parseSha256Sums,
@@ -15,6 +18,7 @@ import {
   revokedAccessLines,
   signedByTeam,
   spctlAcceptsNotarized,
+  updateHistoryCheck,
   verifyUpdaterSignature,
 } from "../scripts/smoke-signed-macos-lib.mjs";
 
@@ -25,9 +29,10 @@ function passingRun() {
     expectedVersion: "1.0.5",
     appVersion: "1.0.5",
     signatureChecks: [
-      { ok: true, details: "codesign" },
-      { ok: true, details: "spctl" },
-      { ok: true, details: "stapler" },
+      { name: "codesign", ok: true, details: "codesign" },
+      { name: "team", ok: true, details: "team" },
+      { name: "spctl", ok: true, details: "spctl" },
+      { name: "stapler", ok: true, details: "stapler" },
     ],
     sendDone: true,
     hookRan: true,
@@ -39,6 +44,28 @@ function passingRun() {
     windowErrorSeen: false,
     historyPresent: null as boolean | null,
   };
+}
+
+// The updated app of an update run, judged like smoke-signed-macos.mjs does:
+// the bundle of the updater archive, and the history check of the sessions
+// that started after the update.
+function updatedRun(
+  sessions: { id: string; mode: string }[],
+  earlierSessionId: string | null,
+  changes: Partial<ReturnType<typeof passingRun>> = {},
+) {
+  return {
+    ...passingRun(),
+    updaterBundle: true,
+    ...updateHistoryCheck(sessions, earlierSessionId),
+    ...changes,
+  };
+}
+
+function failingCheck(name: string) {
+  return passingRun().signatureChecks.map((check) =>
+    check.name === name ? { ...check, ok: false, details: `${name}: failed` } : check,
+  );
 }
 
 function codes(run: ReturnType<typeof passingRun>) {
@@ -115,8 +142,106 @@ test("the window error boundary fails the run", () => {
 
 test("a failed signature check fails the run", () => {
   const run = passingRun();
-  run.signatureChecks[1] = { ok: false, details: "spctl: rejected" };
+  run.signatureChecks[2] = { name: "spctl", ok: false, details: "spctl: rejected" };
   assert.deepEqual(codes(run), [FAILURE_CODES.signature]);
+});
+
+test("update: no agent session of the stable version means the history is not checked", () => {
+  // The stable version crashed or its prompt did not arrive: no session id.
+  const run = updatedRun([{ id: "new", mode: "new" }], null);
+  const verdict = evaluateRun(run);
+  assert.equal(verdict.passed, true);
+  assert.deepEqual(verdict.failures, []);
+  assert.equal(run.historyPresent, null);
+  assert.equal(
+    HISTORY_NOT_CHECKED_NOTE,
+    "history not checked: the stable version did not create an agent session",
+  );
+  assert.deepEqual(verdict.notes, [HISTORY_NOT_CHECKED_NOTE]);
+  assert.match(formatVerdict("update", verdict), /- note: history not checked: the stable version/);
+});
+
+test("update: without a stable session, the updated app still has to pass everything else", () => {
+  const broken: [Partial<ReturnType<typeof passingRun>>, string][] = [
+    [{ appVersion: "1.0.4" }, FAILURE_CODES.version],
+    [{ sendDone: false }, FAILURE_CODES.ui],
+    [{ hookRan: false, aliveAfterHookSeconds: null }, FAILURE_CODES.hook],
+    [{ promptReceived: false }, FAILURE_CODES.prompt],
+    [{ aliveAfterHookSeconds: 1, appExited: true }, FAILURE_CODES.exited],
+    [{ crashReports: ["halv-2026-12-03-101500.ips"] }, FAILURE_CODES.crash],
+    [{ revokedAccessLines: ["kernel (Sandbox) syspolicyd revoked access to x"] }, FAILURE_CODES.revoked],
+    [{ windowErrorSeen: true }, FAILURE_CODES.windowError],
+    [{ signatureChecks: failingCheck("codesign") }, FAILURE_CODES.signature],
+    [{ signatureChecks: failingCheck("team") }, FAILURE_CODES.signature],
+    [{ signatureChecks: failingCheck("spctl") }, FAILURE_CODES.signature],
+  ];
+  for (const [changes, code] of broken) {
+    const verdict = evaluateRun(updatedRun([], null, changes));
+    assert.equal(verdict.notes.includes(HISTORY_NOT_CHECKED_NOTE), true, code);
+    assert.equal(verdict.passed, false, code);
+    assert.ok(verdict.failures.some((failure: { code: string }) => failure.code === code), code);
+  }
+  const noSig = evaluateRun(
+    updatedRun([], null, {
+      signatureChecks: [
+        ...passingRun().signatureChecks,
+        { name: "updater-signature", ok: false, details: "updater signature: file signature does not verify" },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    noSig.failures.map((failure: { code: string }) => failure.code),
+    [FAILURE_CODES.signature],
+  );
+});
+
+test("update: with a stable session, an app that does not reopen it fails", () => {
+  const run = updatedRun([{ id: "def", mode: "new" }], "abc");
+  assert.equal(run.historyPresent, false);
+  const verdict = evaluateRun(run);
+  assert.equal(verdict.passed, false);
+  assert.deepEqual(
+    verdict.failures.map((failure: { code: string }) => failure.code),
+    [FAILURE_CODES.history],
+  );
+  assert.deepEqual(verdict.notes, []);
+  assert.equal(evaluateRun(updatedRun([{ id: "abc", mode: "resume" }], "abc")).passed, true);
+});
+
+test("update: a failed stapler check on the updater bundle is recorded, not gating", () => {
+  const verdict = evaluateRun(
+    updatedRun([{ id: "abc", mode: "resume" }], "abc", { signatureChecks: failingCheck("stapler") }),
+  );
+  assert.equal(verdict.passed, true);
+  assert.deepEqual(verdict.failures, []);
+  assert.deepEqual(verdict.notes, ["recorded, not gating on the updater bundle: stapler: failed"]);
+});
+
+test("fresh: a failed stapler check on the app of the DMG fails the run", () => {
+  const run = { ...passingRun(), signatureChecks: failingCheck("stapler") };
+  assert.deepEqual(codes(run), [FAILURE_CODES.signature]);
+  // Only the updated app of an update run records it.
+  assert.deepEqual(codes({ ...run, updaterBundle: false }), [FAILURE_CODES.signature]);
+});
+
+test("recorded notes never make a failed run pass", () => {
+  const verdict = evaluateRun({
+    ...passingRun(),
+    crashReports: ["halv-2026-12-03-101500.ips"],
+    notes: ["crash reports of the stable version 1.0.4, recorded, not gating: halv-x.ips"],
+  });
+  assert.equal(verdict.passed, false);
+  assert.deepEqual(verdict.notes, [
+    "crash reports of the stable version 1.0.4, recorded, not gating: halv-x.ips",
+  ]);
+});
+
+test("crashReportAppVersion reads the version of the first line of a report", () => {
+  const header =
+    '{"app_name":"halv","timestamp":"2026-11-30 17:40:57.00 -0300","app_version":"1.0.4","build_version":"1.0.4","bug_type":"309","name":"halv"}\n{';
+  assert.equal(crashReportAppVersion(header), "1.0.4");
+  assert.equal(crashReportAppVersion('{"app_name":"halv","bug_type":"309"}'), null);
+  assert.equal(crashReportAppVersion(""), null);
 });
 
 test("a missing earlier conversation after the update fails the run", () => {

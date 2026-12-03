@@ -344,7 +344,23 @@ An update leg makes a profile with the DMG of the latest published release
 replaces the app with the bundle of the updater archive of this run (the file
 that the updater installs, its `.sig` checked with the public key of
 `tauri.conf.json`), opens it on the same profile, and checks the new version,
-the earlier conversation, and one Send under the same rules.
+the earlier conversation, and one Send under the same rules. The leg fails
+when the stable release cannot be downloaded, its tag is not `vX.Y.Z`, or its
+DMG does not match its `SHA256SUMS`. What the stable version does on the
+runner is recorded and never fails the leg, so a broken stable release cannot
+block the release that fixes it:
+
+- When the stable version did not give its prompt to an agent session (it
+  crashed, or the prompt did not arrive), the earlier conversation is not
+  checked. The report has `historyPresent: null` and the note "history not
+  checked: the stable version did not create an agent session". When the
+  stable version made the session, the updated app must reopen it, or the leg
+  fails with `history-missing`.
+- A crash report that names the stable version is recorded and does not
+  count for the updated app.
+- On the updater bundle, `xcrun stapler validate` is recorded and does not
+  fail the leg: the updater installs the bundle without quarantine, so it
+  needs no stapled ticket. `codesign`, the team, and `spctl` still fail it.
 
 During the test, `/etc/hosts` points the production hosts of Halv and the
 GitHub release download hosts to `0.0.0.0`, and the usage events are
@@ -356,10 +372,11 @@ captures) as a workflow artifact.
 The job does not cover these:
 
 - The first-Send crash of 1.0.4 (SIGBUS in SQLite after Gatekeeper revoked
-  access to the profile files). The official 1.0.4 DMG passed this test in 5
-  tries on the GitHub images (macOS 15.8.2, 26.7.2, and 27.0.1). The crash
-  occurred on a Mac with macOS 27.2. So this job does not replace the test of
-  the signed draft on a real Mac before the publication.
+  access to the profile files). The official 1.0.4 DMG passed this test in 7
+  tries on the GitHub images (macOS 15.8.2, 26.7.2, and 27.0.1): 5 in the
+  pilot, and 2 more with the app out of App Translocation. The crash occurred
+  on a Mac with macOS 27.2. So this job does not replace the test of the
+  signed draft on a real Mac before the publication.
 - Windows and Linux packages.
 - The real updater: the app cannot download `latest.json` of a release that
   is not published. The update legs install the updater archive directly.
@@ -371,6 +388,10 @@ and is skipped after a failure or a skipped smoke job. The failing control
 gives the test a wrong expected version and checks that the report names
 only that failure. The unit tests of the pass or fail decision are in
 `tests/smokeSignedMacos.test.ts`.
+
+If GitHub cancels a smoke leg because no runner took it ("The job was not
+acquired by Runner"), re-run only the failed jobs of the run
+(`gh run rerun <run-id> --failed`). The release stays a draft until then.
 
 If the publish job fails after publication, for example because
 `RELEASE_REPO_TOKEN` expired, fix the cause and re-run the failed job. For a

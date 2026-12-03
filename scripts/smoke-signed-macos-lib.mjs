@@ -50,12 +50,32 @@ export const FAILURE_CODES = Object.freeze({
 });
 
 /**
+ * The note of an update run when the stable version did not give its agent
+ * session the prompt (it crashed, or the prompt did not arrive). The update
+ * leg then cannot check the history, and it does not fail for it: a release
+ * that fixes a broken stable version must not be blocked by that version.
+ */
+export const HISTORY_NOT_CHECKED_NOTE =
+  "history not checked: the stable version did not create an agent session";
+
+/**
+ * Signature checks that an update run records but that do not fail it. The
+ * updater installs the bundle of the `.app.tar.gz` without quarantine, so it
+ * needs no stapled ticket (shipped bundles have none). codesign, the team and
+ * spctl still fail the run. The DMG legs keep every check.
+ */
+export const UPDATER_BUNDLE_RECORDED_CHECKS = Object.freeze(["stapler"]);
+
+/**
  * Decides whether one app run passed.
  *
  * @param {object} run
  * @param {string} run.expectedVersion  version from the release tag (X.Y.Z)
  * @param {string|null} run.appVersion  CFBundleShortVersionString
- * @param {{ok: boolean, details: string}[]} [run.signatureChecks]
+ * @param {{name?: string, ok: boolean, details: string}[]} [run.signatureChecks]
+ * @param {boolean} [run.updaterBundle]  the app is the bundle of the updater
+ *   archive: a failed check of UPDATER_BUNDLE_RECORDED_CHECKS is a note, not a
+ *   failure
  * @param {boolean} run.sendDone         the driver pressed Send
  * @param {boolean} run.hookRan          a SessionStart hook command ended
  * @param {boolean} run.promptReceived   the CLI read the smoke prompt
@@ -67,14 +87,23 @@ export const FAILURE_CODES = Object.freeze({
  * @param {boolean} run.windowErrorSeen  the error boundary text was on screen
  * @param {boolean|null} [run.historyPresent]  update run: the app started
  *   the agent session of the earlier version again; null when not checked
- * @returns {{passed: boolean, failures: {code: string, message: string}[]}}
+ * @param {string|null} [run.historyNote]  why the history was not checked
+ * @param {string[]} [run.notes]  other facts to record; they never fail a run
+ * @returns {{passed: boolean, failures: {code: string, message: string}[],
+ *   notes: string[]}}
  */
 export function evaluateRun(run) {
   const failures = [];
+  const notes = [];
   const add = (code, message) => failures.push({ code, message });
 
   for (const check of run.signatureChecks ?? []) {
-    if (!check.ok) {
+    if (check.ok) {
+      continue;
+    }
+    if (run.updaterBundle === true && UPDATER_BUNDLE_RECORDED_CHECKS.includes(check.name)) {
+      notes.push(`recorded, not gating on the updater bundle: ${check.details}`);
+    } else {
       add(FAILURE_CODES.signature, check.details);
     }
   }
@@ -121,7 +150,11 @@ export function evaluateRun(run) {
   if (run.historyPresent === false) {
     add(FAILURE_CODES.history, "The app did not reopen the agent session of the earlier version.");
   }
-  return { passed: failures.length === 0, failures };
+  if (run.historyPresent === null && run.historyNote) {
+    notes.push(run.historyNote);
+  }
+  notes.push(...(run.notes ?? []));
+  return { passed: failures.length === 0, failures, notes };
 }
 
 /**
@@ -182,6 +215,33 @@ export function earlierSessionReopened(sessions, earlierSessionId) {
     return false;
   }
   return sessions.some((session) => session.id === earlierSessionId);
+}
+
+/**
+ * Update run: checks the history only when the stable version gave the
+ * prompt to an agent session. Without that session (the stable version
+ * crashed or the prompt did not arrive), the history is not checked:
+ * historyPresent is null and the note says why. With it, the reopened app
+ * must start that session again, or the run fails with history-missing.
+ *
+ * @param {{id: string, mode: string}[]} sessions  sessions started after the update
+ * @param {string|null} earlierSessionId  session that got the stable prompt
+ * @returns {{historyPresent: boolean|null, historyNote: string|null}}
+ */
+export function updateHistoryCheck(sessions, earlierSessionId) {
+  if (!earlierSessionId) {
+    return { historyPresent: null, historyNote: HISTORY_NOT_CHECKED_NOTE };
+  }
+  return { historyPresent: earlierSessionReopened(sessions, earlierSessionId), historyNote: null };
+}
+
+/**
+ * The app version that a crash report names in its first line, or null.
+ * The update run uses it to tell a late report of the stable version from a
+ * crash of the candidate: the updated bundle has the candidate version.
+ */
+export function crashReportAppVersion(header) {
+  return /"app_version"\s*:\s*"([^"]*)"/.exec(header ?? "")?.[1] ?? null;
 }
 
 /**
@@ -328,7 +388,9 @@ export function failedOnlyWith(verdict, expectedCodes) {
 /** The text of the job summary for one run. */
 export function formatVerdict(label, verdict) {
   const head = `${label}: ${verdict.passed ? "PASS" : "FAIL"}`;
-  return [head, ...verdict.failures.map((failure) => `- ${failure.code}: ${failure.message}`)].join(
-    "\n",
-  );
+  return [
+    head,
+    ...verdict.failures.map((failure) => `- ${failure.code}: ${failure.message}`),
+    ...(verdict.notes ?? []).map((note) => `- note: ${note}`),
+  ].join("\n");
 }

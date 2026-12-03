@@ -1211,8 +1211,9 @@ jobs:
     # scripts/smoke-signed-macos.mjs and RELEASING.md. The publish job needs
     # every leg. This job gets no secrets and no environment.
     # Limit: the first-Send crash of 1.0.4 did not occur on the GitHub macOS
-    # images (5 tries on macOS 15, 26 and 27), so this job does not replace
-    # the test of the signed draft on a real Mac.
+    # images (7 tries on macOS 15, 26 and 27: 5 in the pilot, 2 more with the
+    # app out of App Translocation), so this job does not replace the test of
+    # the signed draft on a real Mac.
     name: Smoke-test signed macOS package (${{ matrix.target }}, ${{ matrix.scenario }} ${{ matrix.profile }})
     if: github.event_name == 'repository_dispatch' && github.actor_id == '34296734' && github.repository == 'halv-ai/halv'
     needs:

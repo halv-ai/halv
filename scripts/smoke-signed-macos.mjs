@@ -23,7 +23,8 @@
 //
 // `update` makes the profile with the stable DMG, then replaces the app with
 // the bundle of the updater archive (the file that the updater installs) and
-// opens it on the same profile.
+// opens it on the same profile. The run of the stable version is recorded
+// and never fails the leg; only the updated app is judged.
 //
 // `expect-failure` checks that a failed run failed with exactly the given
 // failure codes (a control with one known defect).
@@ -64,7 +65,7 @@ import {
   PRODUCTION_HOSTS,
   UPDATE_DOWNLOAD_HOSTS,
   WINDOW_ERROR_TEXT,
-  earlierSessionReopened,
+  crashReportAppVersion,
   evaluateRun,
   formatVerdict,
   hostsBlockLines,
@@ -76,6 +77,7 @@ import {
   sha256Hex,
   signedByTeam,
   spctlAcceptsNotarized,
+  updateHistoryCheck,
   verifyUpdaterSignature,
 } from "./smoke-signed-macos-lib.mjs";
 
@@ -285,9 +287,10 @@ function installFromDmg(report, dmg, home, installDir) {
     if (existsSync(app)) {
       throw new Error(`${app} already exists; the smoke test never replaces an installed app`);
     }
-    // Like a user who drags the app out of the DMG: Finder copies it, which
-    // also keeps the app out of App Translocation. ditto is the fallback
-    // when Finder does not answer.
+    // Like a user who drags the app out of the DMG: Finder copies it with
+    // the quarantine of the image. macOS still runs this first launch from
+    // App Translocation (the CI legs report translocated: true), as it does
+    // for a user. ditto is the fallback when Finder does not answer.
     const finder = run(
       report,
       "osascript",
@@ -641,12 +644,17 @@ function readHeader(path) {
   }
 }
 
-function crashReports(report, sinceMs) {
+// New crash reports of Halv since sinceMs. With earlierVersion (update
+// run), a report that names that version is a late report of the stable
+// version, which the updated app replaced: it is kept in the report folder
+// and returned in `earlier`, but it does not count for the updated app.
+function crashReports(report, sinceMs, earlierVersion = null) {
   const dirs = [
     join(userInfo().homedir, "Library", "Logs", "DiagnosticReports"),
     "/Library/Logs/DiagnosticReports",
   ];
   const found = [];
+  const earlier = [];
   for (const dir of dirs) {
     if (!existsSync(dir)) {
       continue;
@@ -664,10 +672,14 @@ function crashReports(report, sinceMs) {
       const entry = entries.find((item) => item.name === name);
       mkdirSync(join(report.out, "crash"), { recursive: true });
       copyFileSync(entry.path, join(report.out, "crash", name));
-      found.push(name);
+      if (earlierVersion && crashReportAppVersion(entry.header) === earlierVersion) {
+        earlier.push(name);
+      } else {
+        found.push(name);
+      }
     }
   }
-  return found;
+  return { found, earlier };
 }
 
 function collectLogs(report, startStamp, home) {
@@ -698,14 +710,24 @@ function collectLogs(report, startStamp, home) {
   return lines;
 }
 
+// A process can end between alive() and kill(), for example an app that
+// crashes. That must not stop the smoke test.
+function signal(pid, name) {
+  try {
+    process.kill(pid, name);
+  } catch {
+    // Already gone.
+  }
+}
+
 async function stopApp(report, pid, app, home) {
   if (alive(pid)) {
-    process.kill(pid, "SIGTERM");
+    signal(pid, "SIGTERM");
     for (let i = 0; i < 20 && alive(pid); i += 1) {
       await sleep(500);
     }
     if (alive(pid)) {
-      process.kill(pid, "SIGKILL");
+      signal(pid, "SIGKILL");
     }
   }
   // The supervisor and the agent terminals of this profile. pgrep also
@@ -722,11 +744,7 @@ async function stopApp(report, pid, app, home) {
       .map((line) => Number(line.trim()))
       .filter((other) => other > 0 && !own.has(other));
     for (const other of pids) {
-      try {
-        process.kill(other, "SIGKILL");
-      } catch {
-        // Already gone.
-      }
+      signal(other, "SIGKILL");
     }
   }
   await sleep(2000);
@@ -779,9 +797,22 @@ async function runOnce(report, { label, app, home, expectedVersion, prompt, chec
     // ReportCrash writes the report a few seconds after the crash.
     await sleep(15_000);
   }
-  const crashes = crashReports(report, startMs - 1000);
+  // A report of the stable version can only be told apart when the versions
+  // differ; otherwise every report counts.
+  const earlierVersion =
+    afterUpdate?.earlierVersion && afterUpdate.earlierVersion !== expectedVersion
+      ? afterUpdate.earlierVersion
+      : null;
+  const crashes = crashReports(report, startMs - 1000, earlierVersion);
+  const notes = [];
+  if (crashes.earlier.length > 0) {
+    report.facts.earlierVersionCrashReports = crashes.earlier;
+    notes.push(
+      `crash reports of the stable version ${earlierVersion}, recorded, not gating: ${crashes.earlier.join(", ")}`,
+    );
+  }
   const revoked = collectLogs(report, startStamp, home);
-  let historyPresent = null;
+  let history = { historyPresent: null, historyNote: null };
   if (existsSync(cliLog)) {
     copyFileSync(cliLog, join(report.out, "claude-fixture.log"));
   }
@@ -789,9 +820,11 @@ async function runOnce(report, { label, app, home, expectedVersion, prompt, chec
     const logSince = existsSync(cliLog) ? readFileSync(cliLog, "utf8").slice(logOffset) : "";
     const { sessions } = readCliMarkers(logSince, prompt);
     report.facts.sessionsAfterUpdate = sessions;
-    historyPresent = earlierSessionReopened(sessions, afterUpdate.earlierSessionId);
+    history = updateHistoryCheck(sessions, afterUpdate.earlierSessionId);
     report.log(
-      `agent session ${afterUpdate.earlierSessionId} of the earlier version reopened: ${historyPresent} (${JSON.stringify(sessions)})`,
+      history.historyPresent === null
+        ? history.historyNote
+        : `agent session ${afterUpdate.earlierSessionId} of the earlier version reopened: ${history.historyPresent} (${JSON.stringify(sessions)})`,
     );
   }
   if (pid !== null) {
@@ -801,12 +834,15 @@ async function runOnce(report, { label, app, home, expectedVersion, prompt, chec
     expectedVersion,
     appVersion: version,
     signatureChecks: checks,
+    updaterBundle: Boolean(afterUpdate),
     sendDone,
     ...watch,
-    crashReports: crashes,
+    crashReports: crashes.found,
     revokedAccessLines: revoked,
     windowErrorSeen: Boolean(report.facts.windowErrorSeen),
-    historyPresent,
+    historyPresent: history.historyPresent,
+    historyNote: history.historyNote,
+    notes,
   };
   const verdict = evaluateRun(observations);
   report.log(formatVerdict(label, verdict));
@@ -816,6 +852,9 @@ async function runOnce(report, { label, app, home, expectedVersion, prompt, chec
 function summarize(report, result) {
   const summary = process.env.GITHUB_STEP_SUMMARY;
   const lines = [`### ${result.title}`, "", "```text"];
+  if (result.stableRun) {
+    lines.push(formatVerdict(result.stableRun.label, result.stableRun));
+  }
   for (const runResult of result.runs) {
     lines.push(formatVerdict(runResult.label, runResult));
   }
@@ -955,7 +994,10 @@ async function main() {
         expectedVersion: options.version,
         prompt: nextPrompt,
         checks,
-        afterUpdate: { earlierSessionId: stable.observations.promptSessionId },
+        afterUpdate: {
+          earlierSessionId: stable.observations.promptSessionId,
+          earlierVersion: options.fromVersion,
+        },
       }),
     );
   }
