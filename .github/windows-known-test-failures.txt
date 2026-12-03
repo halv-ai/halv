@@ -5,9 +5,9 @@
 #
 # Measured on windows-2025 with `cargo test --locked --lib`: 1594 tests ran,
 # 41 failed. One of them, agent_sessions::claude::tests::
-# gui_and_terminal_use_the_same_permission_arguments, failed only because
-# parallel tests replace the same session file (see the job), so it is not
-# listed.
+# gui_and_terminal_use_the_same_permission_arguments, fails at random when
+# parallel tests replace the same session file. The job runs the
+# agent_sessions tests on one thread instead, so it is not listed.
 
 # Product: WorkspaceRoots::for_cwd adds the Unix root "/tmp". On Windows it
 # becomes "D:/tmp", which does not exist, and validate_roots fails with
