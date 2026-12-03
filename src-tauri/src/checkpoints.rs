@@ -685,7 +685,7 @@ fn validate_checkpoint_repository(checkpoint: &Checkpoint) -> CheckpointResult<R
 fn build_snapshot(storage: &Storage, repository: &Repository) -> CheckpointResult<Snapshot> {
     let temporary_index = TemporaryIndex::new();
     if repository.index_path.exists() {
-        fs::copy(&repository.index_path, &temporary_index.path)?;
+        copy_index(&repository.index_path, &temporary_index.path)?;
     }
     add_worktree(repository, &temporary_index.path)?;
     capture_hook(CapturePoint::Added);
@@ -1207,7 +1207,7 @@ impl RawIndex {
     }
 
     fn write_seed(&self, index: &Path, files: &[FileEntry], seed: &Path) -> CheckpointResult<()> {
-        fs::copy(index, seed)?;
+        copy_index(index, seed)?;
         // The raw index must not name a split-index base in the git
         // directory of the repository.
         run_git(
@@ -1261,6 +1261,21 @@ impl RawIndex {
             Err(error) => Err(error.into()),
         }
     }
+}
+
+/// Copies a git index and keeps its modification time. Git compares the
+/// time of each entry with the time of the index file to find a racily
+/// clean entry: a file that changed in the same second as the index write,
+/// with the same size. A copy with a new time would hide such a change from
+/// `git add`.
+fn copy_index(from: &Path, to: &Path) -> CheckpointResult<()> {
+    fs::copy(from, to)?;
+    let modified = fs::metadata(from)?.modified()?;
+    fs::File::options()
+        .write(true)
+        .open(to)?
+        .set_modified(modified)?;
+    Ok(())
 }
 
 /// Writes a file when its contents differ.
@@ -3592,15 +3607,53 @@ mod tests {
             .expect("checkpoint has a raw tree commit");
         assert_eq!(record.missing, MissingExactBytes::All);
 
+        // The same size as the checkpoint version: git sees the change only
+        // with its racy-git check (see `copy_index`).
         fs::write(root.join("a.txt"), "later\n").expect("change a.txt");
         let preview =
             preview_checkpoint(&storage.storage, &checkpoint.id).expect("preview checkpoint");
+        assert_eq!(preview.modified, vec!["a.txt".to_string()]);
         assert_eq!(preview.exact_bytes, ExactBytes::Partial);
         assert_eq!(preview.checkout_form_files, vec!["a.txt".to_string()]);
         restore_checkpoint(&storage.storage, &checkpoint.id).expect("restore checkpoint");
         assert_eq!(
             fs::read(root.join("a.txt")).expect("read a.txt"),
             b"aaaa\r\n"
+        );
+    }
+
+    /// A file that changes with the same size in the second of the last
+    /// index write. Only the racy-git check of git can see the change, and
+    /// it needs the time of the index file. The CI run of an earlier head
+    /// missed such an edit, because the copy of the index had a new time.
+    #[test]
+    fn a_same_size_edit_in_the_second_of_the_index_write_is_in_the_checkpoint() {
+        let repository = crlf_repository("racy");
+        let storage = TestStorage::new("racy");
+        let root = &repository.root;
+        let path = root.join("a.txt");
+        let set_time = |path: &Path, time: std::time::SystemTime| {
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .and_then(|file| file.set_modified(time))
+                .expect("set file time");
+        };
+        let written = fs::metadata(&path)
+            .expect("a.txt metadata")
+            .modified()
+            .expect("a.txt time");
+        // Same size and same time as the indexed version, and the index
+        // file has that time too: the entry is racily clean.
+        fs::write(&path, "bbbb\r\n").expect("edit a.txt");
+        set_time(&path, written);
+        set_time(&root.join(".git").join("index"), written);
+
+        let checkpoint = checkpoint(&storage.storage, &repository, "session-racy");
+        assert_eq!(git_blob(root, &checkpoint, "a.txt"), b"bbbb\n");
+        assert_eq!(
+            raw_bytes(root, &checkpoint, "a.txt").as_deref(),
+            Some(&b"bbbb\r\n"[..])
         );
     }
 
