@@ -190,25 +190,27 @@ jobs:
           echo "binary: $BIN"; nproc
           ELICIT=extensions::tests::stdio_mcp_tool_call_handles_nested_elicitation
           LIFE=extensions::tests::stdio_mcp_lifecycle_discovers_tools
-          echo "=== control: the two stdio MCP tests alone, 300 runs ==="
-          cfail=0
-          for i in $(seq 1 300); do
-            if ! "$BIN" --exact "$ELICIT" "$LIFE" > control.out 2>&1; then
-              cfail=$((cfail+1)); echo "control run $i failed:"; grep -E "panicked|did not arrive|returned|should connect" -A2 control.out
-            fi
+          STRESS=extensions::tests::throwaway_stress_stdio_mcp_exec
+          for round in 1 2 3; do
+            HALV_STRESS_MODE=direct HALV_STRESS_RUNS=500 "$BIN" --exact "$STRESS" --ignored --nocapture 2>&1 | grep STRESS
+            HALV_STRESS_MODE=sh HALV_STRESS_RUNS=500 "$BIN" --exact "$STRESS" --ignored --nocapture 2>&1 | grep STRESS
           done
-          echo "CONTROL: $cfail failures in 300 runs"
-          echo "=== full lib suite in parallel, 30 runs ==="
+          echo "=== the old test path while the full suite runs (direct, 2000 runs) ==="
+          "$BIN" --skip live_ > suite.out 2>&1 &
+          HALV_STRESS_MODE=direct HALV_STRESS_RUNS=2000 "$BIN" --exact "$STRESS" --ignored --nocapture 2>&1 | grep STRESS
+          wait
+          grep -E "^test result" suite.out
+          echo "=== the fixed tests: 20 full suite runs ==="
           sfail=0
-          for i in $(seq 1 30); do
+          for i in $(seq 1 20); do
             "$BIN" --skip live_ > suite.out 2>&1
             grep -E "^test result" suite.out
             if grep -q -E "^test .* FAILED$" suite.out; then
               sfail=$((sfail+1)); echo "suite run $i failures:"; grep -E "^test .* FAILED$" suite.out
-              grep -E "panicked at|did not arrive|returned Err|Text file busy|timed out" suite.out
+              grep -E "panicked at|did not arrive|Text file busy" -A1 suite.out
             fi
           done
-          echo "SUITE: $sfail failing runs in 30"
+          echo "SUITE: $sfail failing runs in 20"
           exit 0
 
       - name: Check Rust formatting
@@ -314,14 +316,16 @@ jobs:
           cargo test --locked --lib --no-run
           $kimi = 'agent_sessions::kimi::tests::concurrent_agent_file_writes_remain_complete'
           $fail = 0
+          $lost = 0
           for ($i = 1; $i -le 300; $i++) {
-            $out = cargo test --locked --lib -q -- --exact $kimi 2>&1 | Out-String
+            $out = cargo test --locked --lib -q -- --exact $kimi --nocapture 2>&1 | Out-String
+            if ($out -match 'KIMI WRITERS: 1 ok') { $lost++ }
             if ($LASTEXITCODE -ne 0) {
               $fail++
               $out -split "`n" | Where-Object { $_ -match 'panicked|should write|denied|violation' } | Select-Object -First 3 | ForEach-Object { Write-Host "run ${i}: $_" }
             }
           }
-          Write-Host "KIMI ALONE: $fail failures in 300 runs"
+          Write-Host "KIMI ALONE: $fail failures in 300 runs, $lost runs where one writer lost the replace race"
           exit 0
 
   validate-release:

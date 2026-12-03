@@ -1143,6 +1143,7 @@ mod tests {
             );
         }
         assert!(paths.iter().all(|path| path == &paths[0]));
+        println!("KIMI WRITERS: {} ok", paths.len());
         let directory = paths[0].parent().expect("agent file has a folder");
         let leftovers = fs::read_dir(directory)
             .expect("session folder should list")

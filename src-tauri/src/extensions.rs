@@ -6587,6 +6587,98 @@ done
         let _ = fs::remove_dir_all(root);
     }
 
+    /// Throwaway CI probe. HALV_STRESS_MODE=direct runs the freshly written
+    /// script itself (the old tests), `sh` runs it with /bin/sh (the fix).
+    /// Four threads start processes all the time, as the test suite does.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn throwaway_stress_stdio_mcp_exec() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let mode = std::env::var("HALV_STRESS_MODE").unwrap_or_else(|_| "direct".to_string());
+        let runs: usize = std::env::var("HALV_STRESS_RUNS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(500);
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let spawners = (0..4)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = std::process::Command::new("/bin/true").status();
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut errors = BTreeMap::<String, usize>::new();
+        let mut error_millis = Vec::new();
+        let mut ok = 0usize;
+        for _ in 0..runs {
+            let root =
+                std::env::temp_dir().join(format!("halv-mcp-stress-{}", rand::random::<u64>()));
+            fs::create_dir_all(&root).unwrap();
+            let script = root.join("server.sh");
+            fs::write(
+                &script,
+                r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}}}}' ;;
+    *'"method":"tools/call"'*) printf '%s\n' '{"jsonrpc":"2.0","id":"permission","method":"elicitation/create","params":{"message":"Allow access?","requestedSchema":{"type":"object","properties":{}}}}' ;;
+    *'"id":"permission"'*) printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"ready"}]}}' ;;
+  esac
+done
+"#,
+            )
+            .unwrap();
+            let mut permissions = fs::metadata(&script).unwrap().permissions();
+            permissions.set_mode(0o700);
+            fs::set_permissions(&script, permissions).unwrap();
+            let mut server = test_server(McpTransport::Stdio);
+            if mode == "sh" {
+                server.command = Some("/bin/sh".to_string());
+                server.args = vec![script.to_string_lossy().into_owned()];
+            } else {
+                server.command = Some(script.to_string_lossy().into_owned());
+            }
+            server.startup_timeout_ms = 5_000;
+            server.tool_timeout_ms = 5_000;
+            let (sender, mut receiver) = mpsc::channel(1);
+            let started = std::time::Instant::now();
+            let task = tokio::spawn(async move {
+                connect_and_call_tool(&server, "get_app_state", json!({}), Some(sender)).await
+            });
+            let outcome = match receiver.recv().await {
+                Some(request) => {
+                    let _ = request.responder.send(McpElicitationResponse {
+                        action: "accept".to_string(),
+                        content: Some(json!({})),
+                    });
+                    task.await.unwrap()
+                }
+                None => task.await.unwrap(),
+            };
+            match outcome {
+                Ok(_) => ok += 1,
+                Err(error) => {
+                    error_millis.push(started.elapsed().as_millis());
+                    *errors.entry(error).or_default() += 1;
+                }
+            }
+            let _ = fs::remove_dir_all(root);
+        }
+        stop.store(true, Ordering::Relaxed);
+        for spawner in spawners {
+            spawner.join().unwrap();
+        }
+        println!(
+            "STRESS mode={mode}: {runs} runs, {ok} ok, errors {errors:?}, error ms {error_millis:?}"
+        );
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn stdio_mcp_tool_call_handles_nested_elicitation() {
