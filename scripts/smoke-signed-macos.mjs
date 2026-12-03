@@ -467,6 +467,16 @@ async function typeInto(report, pid, role, pattern, text) {
   return true;
 }
 
+// The text box must hold the smoke prompt before Send. Otherwise the run
+// fails with prompt-not-received, because the test CLI looks for this text.
+function checkTypedPrompt(report, nodes, labelRegex, prompt) {
+  const box = nodes.find(
+    (node) => node.role === "AXTextArea" && node.label.split(" | ").some((part) => labelRegex.test(part)),
+  );
+  report.facts.promptTyped = Boolean(box && box.label.includes(prompt));
+  report.log(`smoke prompt in the text box before Send: ${report.facts.promptTyped}`);
+}
+
 // Chooses the project folder in the open panel: Go to Folder, the path,
 // Return, then Open.
 async function chooseFolder(report, pid, folder) {
@@ -526,8 +536,8 @@ async function driveToFirstSend(report, pid, home, prompt) {
       continue;
     }
     if (has(nodes, "*", /^Your first task$/) && has(nodes, "AXButton", /Run my first task/)) {
-      await typeInto(report, pid, "*", "^Your first task$", prompt);
-      readTree(report, pid, "first-task-ready");
+      await typeInto(report, pid, "AXTextArea", "^Your first task$", prompt);
+      checkTypedPrompt(report, readTree(report, pid, "first-task-ready"), /^Your first task$/, prompt);
       if (await press(report, pid, "AXButton", "Run my first task", "Run my first task")) {
         report.facts.sendPath = "guided first task";
         return true;
@@ -538,8 +548,8 @@ async function driveToFirstSend(report, pid, home, prompt) {
       if (has(nodes, "AXRadioButton", /^Agent$/)) {
         await press(report, pid, "AXRadioButton", "^Agent$", "Agent mode");
       }
-      await typeInto(report, pid, "*", "^Message$", prompt);
-      readTree(report, pid, "composer-ready");
+      await typeInto(report, pid, "AXTextArea", "^Message$", prompt);
+      checkTypedPrompt(report, readTree(report, pid, "composer-ready"), /^Message$/, prompt);
       if (await press(report, pid, "AXButton", "^Send message$", "Send message")) {
         report.facts.sendPath = "composer";
         return true;

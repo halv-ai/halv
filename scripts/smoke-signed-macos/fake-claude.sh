@@ -5,8 +5,9 @@
 # Halv (`--version`, `auth status`). For an interactive session it does what
 # the real CLI does before it reads the first prompt: it runs every
 # SessionStart hook command of the `--settings` file in /bin/sh. Then it
-# reads prompt lines from the terminal and runs the UserPromptSubmit and
-# Stop hooks for each line.
+# takes the first prompt from the command line (a positional argument, as
+# Halv passes it) and later prompt lines from the terminal, and runs the
+# UserPromptSubmit and Stop hooks for each one.
 #
 # Each step appends one line to claude-fixture.log in the parent folder of
 # this script. The smoke test reads these markers:
@@ -31,10 +32,18 @@ esac
 
 sid=""
 settings=""
+initial_prompt=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --session-id|--resume) sid="$2"; shift ;;
     --settings) settings="$2"; shift ;;
+    # Options with a value. Halv passes these (agent_sessions/claude.rs).
+    --mcp-config|--permission-mode|--append-system-prompt|--model|--effort|\
+    --input-format|--output-format|--setting-sources|--tools|--add-dir|\
+    --allowedTools|--disallowedTools) shift ;;
+    --*) ;;
+    # Like Claude Code, a positional argument is the first prompt.
+    *) initial_prompt="$1" ;;
   esac
   shift
 done
@@ -61,7 +70,16 @@ run_hooks() {
 }
 
 run_hooks SessionStart
-printf 'Halv smoke fixture ready\n> '
+printf 'Halv smoke fixture ready\n'
+# The first prompt of the command line comes after the SessionStart hooks,
+# like in Claude Code.
+if [ -n "$initial_prompt" ]; then
+  note "prompt $(printf '%s' "$initial_prompt" | tr '\n\r' '  ')"
+  run_hooks UserPromptSubmit
+  printf 'ack: %s\n' "$initial_prompt"
+  run_hooks Stop
+fi
+printf '> '
 while IFS= read -r line; do
   line=$(printf '%s' "$line" | tr -d '\r')
   [ -n "$line" ] || { printf '> '; continue; }
