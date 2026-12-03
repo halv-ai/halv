@@ -147,6 +147,156 @@ test("a focus read with a failed profile read keeps the last profiles", async ({
   expect(await composerCredentialProfiles(page)).toContain("API work key");
 });
 
+for (const trigger of ["window focus", "Orca wallet-changed"] as const) {
+  test(`startup keeps the newer catalog from ${trigger} when preferences arrive last`, async ({ page }) => {
+    const startup = await openStartup(page, { holdPreferences: true });
+    const watch = await watchModelReads(page);
+    const isFocus = trigger === "window focus";
+    if (isFocus) {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    } else {
+      // The native retry notifies the app through the wallet, not through
+      // a focus refresh or an import button in the app.
+      await page.evaluate(async () => {
+        const harness = window as Window & {
+          __TAURI_INTERNALS__?: { invoke: (command: string, args: object) => Promise<unknown> };
+        };
+        await harness.__TAURI_INTERNALS__!.invoke("wallet_orca_import", {});
+      });
+    }
+
+    const readCatalog = async () => {
+      const groups = await composerModelGroups(page);
+      const modelIds = groups.flatMap((group) => group.models);
+      return {
+        refreshed: isFocus
+          ? modelIds.includes(REFRESH_MODEL)
+          : groups.some((group) => group.label === "Claude" && group.models.length > 0),
+        stale: modelIds.includes(STARTUP_ONLY_MODEL),
+      };
+    };
+    const newerCatalog = { refreshed: true, stale: false };
+    await expect(responseOptions(page)).toBeVisible();
+    await expect.poll(readCatalog).toEqual(newerCatalog);
+    expect(await watch.modelReads()).toBeGreaterThan(0);
+    await expect(restoredMessage(page)).toHaveCount(0);
+
+    await startup.releasePreferences();
+    await expectRestoredConversation(page);
+    const catalogAfterRestore = await readCatalog();
+    await expectHydratedDraftDefaults(page);
+    expect(await watch.focusEvents()).toBe(isFocus ? 1 : 0);
+    expect(
+      catalogAfterRestore,
+      "Restoring the chat after preferences arrive must not bring back the startup catalog",
+    ).toEqual(newerCatalog);
+  });
+}
+
+test("startup without a refresh publishes its catalog and restores the saved chat", async ({ page }) => {
+  await openStartup(page, { holdPreferences: false });
+  await expectRestoredConversation(page);
+  expect(await composerModelIds(page)).toContain(STARTUP_ONLY_MODEL);
+  await expectHydratedDraftDefaults(page);
+});
+
+const STARTUP_ONLY_MODEL = "startup-only-model";
+const REFRESH_MODEL = "gpt-5.6-sol";
+
+type StartupWindow = Window & {
+  __installStartupProbe?: () => Promise<void>;
+  __startupProbe?: {
+    catalogRead: boolean;
+    preferencesHeld: boolean;
+    releasePreferences: () => void;
+  };
+};
+
+async function openStartup(page: Page, { holdPreferences }: { holdPreferences: boolean }) {
+  await page.addInitScript(({ holdPreferences, startupOnlyModel, refreshModel }) => {
+    const harness = window as StartupWindow;
+    harness.__installStartupProbe = async () => {
+      const modulePath = "/src/ipc.ts";
+      const { ipc }: typeof import("../../src/ipc") = await import(modulePath);
+      window.localStorage.setItem("halv.workspace.last-active-conversation.v1", "audit-markdown");
+
+      let releasePreferences!: () => void;
+      const released = new Promise<void>((resolve) => { releasePreferences = resolve; });
+      const startup = { catalogRead: false, preferencesHeld: false, releasePreferences };
+      harness.__startupProbe = startup;
+
+      const listModels = ipc.chat.listModels;
+      let modelReads = 0;
+      ipc.chat.listModels = async () => {
+        const call = ++modelReads;
+        const models = await listModels();
+        if (call !== 1) return models;
+        startup.catalogRead = true;
+        // Replace one row so neither a later read nor the fallback catalog
+        // can look like the startup catalog.
+        return models.map((model) => model.id === refreshModel
+          ? { ...model, id: startupOnlyModel, label: startupOnlyModel }
+          : model);
+      };
+
+      const getPreferences = ipc.preferences.get;
+      let firstStartupPreferences = true;
+      ipc.preferences.get = async () => {
+        const startupRead = modelReads === 1 && firstStartupPreferences;
+        if (startupRead) firstStartupPreferences = false;
+        const preferences = await getPreferences();
+        if (!startupRead) return preferences;
+        if (holdPreferences) {
+          startup.preferencesHeld = true;
+          await released;
+        }
+        return { ...preferences, defaultModel: "gpt-5.6-luna", defaultEffort: "high", showDotShortcut: true };
+      };
+    };
+  }, { holdPreferences, startupOnlyModel: STARTUP_ONLY_MODEL, refreshModel: REFRESH_MODEL });
+
+  // The app uses the harness IPC transport, not window.invoke. Install the
+  // wrappers after that transport exists and before the real app mounts.
+  await page.route("**/src/harness/entry.ts", async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    const install = "installUxAuditHarness(selection);";
+    expect(body).toContain(install);
+    await route.fulfill({
+      response,
+      body: body.replace(install, `${install}\n  await window.__installStartupProbe();`),
+    });
+  });
+  await page.goto("/ux-audit.html?state=orca-import-failed");
+  if (holdPreferences) {
+    await page.waitForFunction(() => {
+      const probe = (window as StartupWindow).__startupProbe;
+      return probe?.catalogRead && probe.preferencesHeld;
+    });
+  }
+  return {
+    releasePreferences: () => page.evaluate(() => {
+      (window as StartupWindow).__startupProbe!.releasePreferences();
+    }),
+  };
+}
+
+function restoredMessage(page: Page) {
+  return page.getByText("Show me a concise Vite multi-page entry example.", { exact: true });
+}
+
+async function expectRestoredConversation(page: Page) {
+  // Seeing the saved transcript and the shortcut proves startup did not
+  // skip the rest of hydration when it discarded the old catalog.
+  await expect(restoredMessage(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open Dot", exact: true })).toBeVisible();
+}
+
+async function expectHydratedDraftDefaults(page: Page) {
+  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  await expect(responseOptions(page)).toHaveAccessibleName(/^Response options: gpt-5\.6-luna .*high/i);
+}
+
 async function composerModelIds(page: Page) {
   return (await composerModelGroups(page)).flatMap((group) => group.models);
 }

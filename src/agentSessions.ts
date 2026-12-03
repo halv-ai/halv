@@ -1350,11 +1350,30 @@ const defaultDependencies: AgentSessionStoreDependencies = {
   subscribe: subscribeAgentSessionEvents,
 };
 
+type ConnectionReadField = "models" | "accounts" | "profiles" | "terminalLanes";
+
+/** One clock for reads, with the newest ticket tracked for each output. */
+class ConnectionReadOrder {
+  private generation = 0;
+  private latest = new Map<ConnectionReadField, number>();
+
+  start(...fields: ConnectionReadField[]) {
+    const ticket = ++this.generation;
+    for (const field of fields) this.latest.set(field, ticket);
+    return ticket;
+  }
+
+  isLatest(field: ConnectionReadField, ticket: number) {
+    return this.latest.get(field) === ticket;
+  }
+}
+
 export class AgentSessionStore {
   private state = emptyAgentSessionsState();
   private listeners = new Set<() => void>();
   private unlisten: (() => void) | null = null;
   private connectionGeneration = 0;
+  readonly connectionReads = new ConnectionReadOrder();
   private readonly dependencies: AgentSessionStoreDependencies;
 
   constructor(
@@ -1397,6 +1416,7 @@ export class AgentSessionStore {
       }
     }
 
+    const laneTicket = this.connectionReads.start("terminalLanes");
     const [sessions, probe, laneOptions] = await Promise.allSettled([
       this.dependencies.list(),
       this.dependencies.probe(),
@@ -1419,26 +1439,36 @@ export class AgentSessionStore {
     if (probe.status === "fulfilled") {
       next = { ...next, probe: probe.value };
     }
-    if (laneOptions.status === "fulfilled") {
-      next = { ...next, laneOptions: laneOptions.value };
-    } else if (!next.error) {
-      next = { ...next, error: errorMessage(laneOptions.reason) };
+    if (this.connectionReads.isLatest("terminalLanes", laneTicket)) {
+      if (laneOptions.status === "fulfilled") {
+        next = { ...next, laneOptions: laneOptions.value };
+      } else if (!next.error) {
+        next = { ...next, error: errorMessage(laneOptions.reason) };
+      }
     }
     this.commit(next);
   }
 
   // Other login paths (ConnectGate, window focus) push fresh lanes here.
   // Without this push, launches keep a stale logged-out lane.
-  applyLaneOptions(laneOptions: AgentSessionLaneOptions) {
+  applyLaneOptions(
+    laneOptions: AgentSessionLaneOptions,
+    ticket = this.connectionReads.start("terminalLanes"),
+  ) {
+    if (!this.connectionReads.isLatest("terminalLanes", ticket)) return;
     this.commit({ ...this.state, laneOptions });
   }
 
   async refreshLaneOptions() {
+    const ticket = this.connectionReads.start("terminalLanes");
     try {
       const laneOptions = await this.dependencies.laneOptions();
-      this.applyLaneOptions(laneOptions);
-      return laneOptions;
+      this.applyLaneOptions(laneOptions, ticket);
+      return this.state.laneOptions;
     } catch (error) {
+      if (!this.connectionReads.isLatest("terminalLanes", ticket)) {
+        return this.state.laneOptions;
+      }
       this.commit({ ...this.state, error: errorMessage(error) });
       throw error;
     }

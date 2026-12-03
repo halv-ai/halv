@@ -129,6 +129,16 @@ test("refreshLaneOptions commits fresh lanes into the store", async () => {
   );
 });
 
+test("a slow terminal lane read neither replaces nor returns stale lanes after a push", async () => {
+  let release!: (lanes: AgentSessionLaneOptions) => void;
+  const store = laneStore(() => new Promise((resolve) => { release = resolve; }));
+  const pending = store.refreshLaneOptions();
+  store.applyLaneOptions(claudeLanes(true));
+  release(claudeLanes(false));
+  assert.deepEqual(await pending, claudeLanes(true));
+  assert.deepEqual(store.getSnapshot().laneOptions, claudeLanes(true));
+});
+
 test("a launch re-reads stale logged-out lanes before it refuses", async () => {
   const store = laneStore(async () => claudeLanes(true));
   store.applyLaneOptions(claudeLanes(false));
