@@ -156,10 +156,18 @@ A launch and the agent list then share one run of the CLI.
 An unknown version gets the events up to 1.0.64.
 Halv never registers `Elicitation`, because a hook answer can answer the MCP dialog.
 
-Each hook runs `<app data>/agent-status/hooks/bin/halv-agent-hook agent-hook claude`.
-Debug builds use `hooks-dev`.
-The helper is a stable copy of `halv-supervisor`, so a moved app bundle does not break the hooks of a running pane.
+On macOS each hook runs `halv-supervisor agent-hook claude` from the signed app bundle, next to the app binary.
+The app data folder is `ai.halv.app`, and Gatekeeper takes a folder with the `.app` extension as an app bundle.
+The first run of a new executable below that folder starts a Gatekeeper scan, and the scan revokes the open files of the folder.
+A revoked `halv.sqlite3-shm` stopped the app with SIGBUS (1.0.3 and 1.0.4 ran a helper copy from `<app data>/agent-status/hooks/bin`).
+So on macOS no executable from the data folder runs as a hook.
+On Linux each hook runs `<app data>/agent-status/hooks/bin/halv-agent-hook agent-hook claude`, a stable copy of `halv-supervisor` that survives app updates and AppImage mounts.
 The app replaces the copy at start when its bytes change.
+Debug builds use `hooks-dev`.
+The hook command is `if [ -x <helper> ]; then <helper> agent-hook claude; fi; exit 0`.
+A missing helper (a moved or replaced app) or a failed helper never stops the Claude session.
+Each launch and each resume writes the settings file again with the helper of the running app.
+A pane from 1.0.4 that still runs after an update keeps the old copy, so the app does not remove it.
 The helper does these steps:
 
 1. It prints `{}`, which is hook output with no decision.

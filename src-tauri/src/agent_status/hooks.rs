@@ -3,9 +3,8 @@
 //! The per-session Claude settings file of a pane runs the `agent-hook`
 //! helper for each hook event. The helper appends one line per event to
 //! `<hooks dir>/<session id>.jsonl` and sends the session id to
-//! `<hooks dir>/wake.sock`. This module installs a stable copy of the
-//! helper, builds the hook entries of the settings file, and reads the
-//! journals.
+//! `<hooks dir>/wake.sock`. This module finds the helper, builds the hook
+//! entries of the settings file, and reads the journals.
 
 pub(crate) use halv_supervisor::agent_hook::HookRecord;
 use halv_supervisor::agent_hook::{
@@ -19,9 +18,11 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// The helper copy that hook entries run. A stable path survives app
-/// updates, macOS App Translocation, and AppImage mounts.
+/// The helper copy that hook entries run outside macOS. A stable path
+/// survives app updates and AppImage mounts.
+#[cfg(all(unix, not(target_os = "macos")))]
 const HELPER_DIR: &str = "bin";
+#[cfg(all(unix, not(target_os = "macos")))]
 const HELPER_NAME: &str = "halv-agent-hook";
 /// A journal read takes this much at a time until the end of the file. The
 /// helper keeps each journal below 1 MiB.
@@ -72,8 +73,17 @@ impl ClaudeStatusHooks {
     /// `version` is the text that `claude --version` prints, if known.
     pub(crate) fn new(helper: &Path, version: Option<&str>) -> Result<Self, String> {
         let version = version.and_then(parse_version).unwrap_or(UNKNOWN_VERSION);
+        if !helper.is_absolute() {
+            return Err("the hook helper path must be absolute".to_string());
+        }
+        let helper = shell_quote(helper)?;
         Ok(Self {
-            command: format!("{} {AGENT_HOOK_COMMAND} claude", shell_quote(helper)?),
+            // A missing helper (a moved or replaced app) or a failed helper
+            // must not stop the Claude session: the command always exits
+            // with status 0.
+            command: format!(
+                "if [ -x {helper} ]; then {helper} {AGENT_HOOK_COMMAND} claude; fi; exit 0"
+            ),
             events: CLAUDE_HOOK_EVENTS
                 .iter()
                 .filter(|(_, first)| version >= *first)
@@ -190,9 +200,61 @@ fn claude_version(
     version_from_path(&resolved).or_else(probe_version)
 }
 
+/// The helper that the hook entries run.
+///
+/// On macOS this is `halv-supervisor` in the signed app bundle, next to
+/// the app binary. The app never runs a helper copy from its data folder
+/// there: that folder is `ai.halv.app`, and Gatekeeper takes a folder with
+/// the `.app` extension as an app bundle. The first run of a new
+/// executable below it starts a Gatekeeper scan of that bundle, and the
+/// scan revokes the open files below it. A revoked `-shm` file of the
+/// SQLite database stops the app with SIGBUS.
+#[cfg(target_os = "macos")]
+pub(crate) fn prepare_helper(_hooks_dir: &Path) -> Result<PathBuf, String> {
+    let current_exe = std::env::current_exe()
+        .map_err(|error| format!("could not locate the app binary: {error}"))?;
+    if let Some(helper) = bundled_helper(&current_exe, is_executable_file) {
+        return Ok(helper);
+    }
+    // `cargo run` and test binaries have no supervisor next to them.
+    if cfg!(debug_assertions) {
+        return crate::supervisor_link::locate_supervisor_binary()
+            .and_then(|path| fs::canonicalize(&path).map_err(|error| error.to_string()));
+    }
+    Err(format!(
+        "no halv-supervisor next to {}",
+        current_exe.display()
+    ))
+}
+
+/// The helper that the hook entries run: a stable copy of
+/// `halv-supervisor`. The copy survives app updates and AppImage mounts.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) fn prepare_helper(hooks_dir: &Path) -> Result<PathBuf, String> {
+    install_helper(hooks_dir)
+}
+
+/// `halv-supervisor` next to the app binary `current_exe`, as an absolute
+/// path without links. Only this file is a helper on macOS: it is part of
+/// the signed bundle, and no environment variable or `PATH` entry selects
+/// it.
+#[cfg(any(target_os = "macos", test))]
+fn bundled_helper(current_exe: &Path, is_executable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let app_binary = fs::canonicalize(current_exe).ok()?;
+    let helper = app_binary.parent()?.join("halv-supervisor");
+    is_executable(&helper).then_some(helper)
+}
+
+#[cfg(target_os = "macos")]
+fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+}
+
 /// Copies the hook helper to its stable path when the bytes differ.
-#[cfg(unix)]
-pub(crate) fn install_helper(hooks_dir: &Path) -> Result<PathBuf, String> {
+#[cfg(all(unix, not(target_os = "macos")))]
+fn install_helper(hooks_dir: &Path) -> Result<PathBuf, String> {
     use std::os::unix::fs::PermissionsExt;
     let source = crate::supervisor_link::locate_supervisor_binary()?;
     let target = hooks_dir.join(HELPER_DIR).join(HELPER_NAME);
@@ -472,7 +534,9 @@ mod tests {
         )
         .unwrap();
         let groups = hooks.groups().collect::<HashMap<_, _>>();
-        let command = "'/Users/me/Library/Application Support/ai.halv.app/hook'\\''s/halv-agent-hook' agent-hook claude";
+        let helper =
+            "'/Users/me/Library/Application Support/ai.halv.app/hook'\\''s/halv-agent-hook'";
+        let command = format!("if [ -x {helper} ]; then {helper} agent-hook claude; fi; exit 0");
         assert_eq!(
             groups["PermissionRequest"],
             json!({
@@ -488,9 +552,107 @@ mod tests {
             ClaudeStatusHooks::new(Path::new("/opt/bin/halv-agent-hook"), None)
                 .unwrap()
                 .command,
-            "/opt/bin/halv-agent-hook agent-hook claude"
+            "if [ -x /opt/bin/halv-agent-hook ]; then /opt/bin/halv-agent-hook agent-hook claude; fi; exit 0"
         );
         assert!(ClaudeStatusHooks::new(Path::new("/bad\npath"), None).is_err());
+        assert!(ClaudeStatusHooks::new(Path::new("bin/halv-agent-hook"), None).is_err());
+    }
+
+    /// Runs the hook command of `helper` in `/bin/sh`, as Claude Code does.
+    #[cfg(unix)]
+    fn run_hook_command(helper: &Path) -> std::process::Output {
+        use std::process::{Command, Stdio};
+        let hooks = ClaudeStatusHooks::new(helper, Some("2.1.299")).unwrap();
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(&hooks.command)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // The helper may not read the payload, so a write error is fine.
+        let _ = io::Write::write_all(
+            child.stdin.as_mut().unwrap(),
+            br#"{"hook_event_name":"Stop"}"#,
+        );
+        drop(child.stdin.take());
+        child.wait_with_output().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_hook_command_runs_the_helper_and_always_exits_with_0() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new("command");
+        // The shell must not read any character of the app path.
+        let folder = scratch.0.join("My \"Apps\" $HOME `false`; it's (1) & | *");
+        fs::create_dir_all(&folder).unwrap();
+        let helper = folder.join("halv-supervisor");
+        let write_helper = |body: &str| {
+            fs::write(&helper, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+
+        // The helper gets the arguments and the payload, and its output
+        // goes to Claude Code.
+        write_helper(r#"printf '%s|' "$@"; cat; printf '|{}'"#);
+        let output = run_hook_command(&helper);
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            r#"agent-hook|claude|{"hook_event_name":"Stop"}|{}"#
+        );
+
+        // A failed helper does not fail the hook.
+        write_helper("exit 3");
+        assert!(run_hook_command(&helper).status.success());
+
+        // A helper that is gone (a moved app) is silent.
+        fs::remove_file(&helper).unwrap();
+        let output = run_hook_command(&helper);
+        assert!(output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(output.stderr.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_bundled_helper_is_the_supervisor_next_to_the_app_binary() {
+        let scratch = Scratch::new("bundle");
+        let macos = scratch.0.join("Halv.app/Contents/MacOS");
+        fs::create_dir_all(&macos).unwrap();
+        fs::write(macos.join("halv"), "app").unwrap();
+        let link = scratch.0.join("halv-link");
+        std::os::unix::fs::symlink(macos.join("halv"), &link).unwrap();
+        let expected = fs::canonicalize(&macos).unwrap().join("halv-supervisor");
+
+        // The helper path is absolute and has no links.
+        assert_eq!(
+            bundled_helper(&link, |path| path == expected),
+            Some(expected.clone())
+        );
+        // No supervisor in the bundle: no helper, and no other place.
+        assert_eq!(bundled_helper(&link, |_| false), None);
+        assert_eq!(
+            bundled_helper(&scratch.0.join("missing/halv"), |_| true),
+            None
+        );
+    }
+
+    /// Gatekeeper takes the `ai.halv.app` data folder as an app bundle. A
+    /// new executable below it must never run.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_macos_helper_is_never_a_copy_in_the_data_folder() {
+        let scratch = Scratch::new("no-copy");
+        let hooks_dir = scratch.0.join("ai.halv.app/agent-status/hooks");
+        create_private_dir(&hooks_dir).unwrap();
+        if let Ok(helper) = prepare_helper(&hooks_dir) {
+            assert!(helper.is_absolute());
+            assert!(!helper.starts_with(&scratch.0));
+        }
+        assert_eq!(fs::read_dir(&hooks_dir).unwrap().count(), 0);
     }
 
     #[test]

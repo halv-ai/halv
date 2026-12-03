@@ -1,9 +1,10 @@
 //! The `agent-hook` helper.
 //!
 //! Halv writes a per-session Claude Code settings file. Each hook entry in
-//! that file runs `halv-agent-hook agent-hook claude`, a stable copy of this
-//! binary. The helper keeps a few small fields of the hook payload, appends
-//! them as one line to the journal of the pane, and wakes the app.
+//! that file runs this binary as `<helper> agent-hook claude`: on macOS the
+//! binary in the app bundle, elsewhere a stable copy. The helper keeps a
+//! few small fields of the hook payload, appends them as one line to the
+//! journal of the pane, and wakes the app.
 //!
 //! The helper never decides anything for Claude Code. It prints `{}` (valid
 //! hook output with no decision) and exits with status 0 in every path. It
