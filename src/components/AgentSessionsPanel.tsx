@@ -93,8 +93,9 @@ export function AgentSessionsPanel({
   const [openingAgentKind, setOpeningAgentKind] = useState<AgentKind | null>(null);
   const [loginPending, setLoginPending] = useState(false);
   // A login ends on its exit or on a close of its panel. The login state of
-  // the lanes can then have changed.
+  // the lanes can then have changed. A close of Agent sessions ends it too.
   const loginTerminal = useSignInTerminal({
+    active: open,
     onEnd: () =>
       void agentSessionStore.refreshLaneOptions().catch(() => undefined),
     onForgotten: onTerminalSessionsChanged,

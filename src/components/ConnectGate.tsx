@@ -133,10 +133,21 @@ export function ConnectGate({
   const [oauthPending, setOauthPending] = useState(false);
   const [oauthElapsedSeconds, setOauthElapsedSeconds] = useState(0);
   // A login ends on its exit or on a close of its panel. The connection
-  // state can then have changed.
+  // state can then have changed. The user can leave the screen while a
+  // login runs. When its agent shows as connected, the login is done in the
+  // browser and only its command still runs, so it runs on and Halv forgets
+  // it after it exits. Otherwise the login ends.
+  const loginAgentsRef = useRef(new Map<string, AgentKind>());
+  const connectedByAgentRef = useRef<Record<AgentKind, boolean> | null>(null);
   const loginTerminal = useSignInTerminal({
     onEnd: () => void onConnectionsChanged(),
     onForgotten: onTerminalSessionsChanged,
+    onLeave: (sessionId) => {
+      const agentKind = loginAgentsRef.current.get(sessionId);
+      return agentKind && connectedByAgentRef.current?.[agentKind]
+        ? "detach"
+        : "end";
+    },
   });
   const [apiKeySectionOpen, setApiKeySectionOpen] = useState(false);
   const [otherAgentsOpen, setOtherAgentsOpen] = useState(false);
@@ -186,6 +197,7 @@ export function ConnectGate({
     zai: connections.zai,
     grok: connections.grok,
   };
+  connectedByAgentRef.current = connectedByAgent;
 
   useEffect(() => {
     return () => {
@@ -310,7 +322,9 @@ export function ConnectGate({
     setCliLoginPending(agentKind);
     setError(null);
     try {
-      loginTerminal.start(await launchAgentLogin(agentKind));
+      const sessionId = await launchAgentLogin(agentKind);
+      loginAgentsRef.current.set(sessionId, agentKind);
+      loginTerminal.start(sessionId);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
