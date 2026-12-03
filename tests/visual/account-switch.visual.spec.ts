@@ -35,6 +35,18 @@ function invoke<T>(page: Page, command: string, args: Record<string, unknown> = 
   ) as Promise<T>;
 }
 
+// The count of the resource chip equals the running rows of terminal_list.
+async function expectStatusBarTerminalCount(page: Page) {
+  const running = (await invoke<{ status: string }[]>(page, "terminal_list")).filter(
+    (row) => row.status === "running",
+  ).length;
+  const label = running === 1 ? "1 terminal" : `${running} terminals`;
+  await expect(page.locator("[data-resource-usage-segment]")).toHaveAttribute(
+    "aria-label",
+    new RegExp(`, ${label}$`),
+  );
+}
+
 async function waitForClaudeUsage(page: Page) {
   await expect(page.locator('[data-status-provider="claude"]')).toContainText("% used");
 }
@@ -207,8 +219,12 @@ for (const supervised of [true, false]) {
     await expect(card.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
     await expect(card.getByRole("button", { name: "Start fresh", exact: true })).toBeVisible();
     await expect(card.getByRole("button", { name: "Close pane", exact: true })).toBeVisible();
+    // The status bar counts the same terminals as the backend: the stopped
+    // session has no process, also after a close that sends no exit event.
+    await expectStatusBarTerminalCount(page);
     // The retry is manual: no automatic resume launches the agent again.
     await page.waitForTimeout(1500);
+    await expectStatusBarTerminalCount(page);
     expect(
       await page.evaluate(() => (window as HarnessWindow).__harnessTerminalCreateRequests ?? []),
     ).toEqual(["codex-refresh-api-service"]);
@@ -242,6 +258,7 @@ for (const recovery of ["Resume", "Start fresh"] as const) {
     await chip(page, IDS.done).getByRole("button", { name: "Restart", exact: true }).click();
     const card = pane(page, IDS.done).locator(".terminal-exit-card");
     await expect(card).toContainText("Saved terminal");
+    await expectStatusBarTerminalCount(page);
 
     // The user fixes the cause and recovers the pane from the card.
     await page.evaluate(() => {
@@ -266,6 +283,8 @@ for (const recovery of ["Resume", "Start fresh"] as const) {
         (await invoke<{ id: string }[]>(page, "agent_session_list")).map((entry) => entry.id),
       )
       .not.toContain(IDS.done);
+    // The count follows the new session.
+    await expectStatusBarTerminalCount(page);
     // The status bar no longer asks to restart the stopped session.
     await page.locator('[data-status-provider="codex"]').click();
     const popover = page.getByRole("dialog", { name: "Codex usage and accounts" });
