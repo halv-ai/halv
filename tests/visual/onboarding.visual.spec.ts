@@ -114,6 +114,85 @@ test("a new user can connect, choose a task, edit it, and reach a completed repl
   expect(await page.evaluate(() => (window as any).__taskSendCount)).toBe(2);
 });
 
+// A new user connects Claude Code in the gate. The model list of the
+// launch had no Claude model, so the gate must reload it before the
+// composer opens (the crash "Halv could not open this window").
+async function openOwnQuestionComposer(page: Page, addFolder: boolean) {
+  await page.getByRole("button", { name: /Choose my first task/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Make this useful for you." }),
+  ).toBeVisible();
+  if (addFolder) {
+    await page.getByRole("button", { name: /^Add folder/ }).first().click();
+    await page.locator("#project-path-input").fill("/Users/auditor/Projects/qa-repo");
+    await page.getByRole("button", { name: "Add folder", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Make this useful for you." }),
+    ).toBeVisible();
+  }
+  await page
+    .getByRole("button", { name: "I'll start with my own question", exact: true })
+    .click();
+}
+
+async function expectClaudeComposer(page: Page, pageErrors: string[]) {
+  await expect(
+    page.getByRole("textbox", { name: "Message", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Halv could not open this window.", { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /^Response options: Opus 5\.5/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Connect ChatGPT", exact: true }),
+  ).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+}
+
+function collectPageErrors(page: Page) {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  return errors;
+}
+
+for (const addFolder of [false, true]) {
+  test(`a Claude Code install in the gate opens the composer with Claude (${addFolder ? "after Add folder" : "no folder"})`, async ({
+    page,
+  }, testInfo) => {
+    const pageErrors = collectPageErrors(page);
+    await page.goto(
+      "/ux-audit.html?state=connect-gate-claude-missing&flags=projectTree,workspaceTabs,shellTabs",
+    );
+    await page.getByRole("button", { name: "Install Claude Code" }).click();
+    await openOwnQuestionComposer(page, addFolder);
+    await expectClaudeComposer(page, pageErrors);
+    await page.screenshot({
+      path: testInfo.outputPath(`claude-install-composer-${addFolder ? "folder" : "no-folder"}.png`),
+    });
+  });
+}
+
+test("a Claude Code login in the gate opens the composer with Claude", async ({
+  page,
+}, testInfo) => {
+  const pageErrors = collectPageErrors(page);
+  await page.goto(
+    "/ux-audit.html?state=connect-gate-claude-signed-out&flags=projectTree,workspaceTabs,shellTabs",
+  );
+  await page.getByRole("button", { name: "Log in", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Close terminal panel", exact: true })
+    .first()
+    .click();
+  await openOwnQuestionComposer(page, false);
+  await expectClaudeComposer(page, pageErrors);
+  await page.screenshot({
+    path: testInfo.outputPath("claude-login-composer.png"),
+  });
+});
+
 test("changing folders preserves the edited task and empty tasks cannot run", async ({
   page,
 }) => {

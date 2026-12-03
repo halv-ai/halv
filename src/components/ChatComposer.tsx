@@ -539,14 +539,19 @@ export function ChatComposer({
   const pinnedProfileIsEligible = eligibleProfiles.some(
     (profile) => profile.id === credentialProfileId,
   );
-  const responseOptionsLabel = responseOptionsDisplayLabel(
-    selectedModelInfo.label,
-    selectedEffort,
-    fastMode,
-    credentialProfileId,
-    credentialProfiles,
-    t,
-  );
+  // A new profile can have no model: no API key and no signed-in CLI. The
+  // app then shows its "Not connected" state, and the composer has no model
+  // to show.
+  const responseOptionsLabel = selectedModelInfo
+    ? responseOptionsDisplayLabel(
+        selectedModelInfo.label,
+        selectedEffort,
+        fastMode,
+        credentialProfileId,
+        credentialProfiles,
+        t,
+      )
+    : null;
   const credentialProfileNotice = credentialProfilesLoaded
     ? credentialProfilePinNoticeLabel(
         credentialProfileId,
@@ -2007,7 +2012,7 @@ export function ChatComposer({
                 )
               ) : null}
 
-              {!shellMode ? (
+              {!shellMode && selectedModelInfo && responseOptionsLabel !== null ? (
                 <div className="relative" ref={responseMenuRef}>
                   <button
                     aria-label={t("Response options: {options}", {
@@ -2404,7 +2409,7 @@ function buildPaletteItems(
   slashActive: boolean,
   commands: CommandRegistryEntry[],
   models: ChatModel[],
-  selectedModelInfo: ChatModel,
+  selectedModelInfo: ChatModel | undefined,
   t: Translate,
 ): PaletteItem[] {
   if (!slashDraft || !slashActive) {
@@ -2429,7 +2434,7 @@ function buildPaletteItems(
   );
   if (slashDraft.hasArgs && slashDraft.commandName === "effort" && effortCommand) {
     const query = slashDraft.args.trim().toLowerCase();
-    const efforts = selectedModelInfo.reasoningEfforts.length
+    const efforts = selectedModelInfo?.reasoningEfforts.length
       ? selectedModelInfo.reasoningEfforts
       : defaultEfforts;
     return efforts

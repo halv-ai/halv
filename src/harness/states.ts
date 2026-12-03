@@ -59,6 +59,8 @@ export const FEATURE_STATE_NAMES = [
   "orca-import",
   "orca-import-failed",
   "orca-import-failed-gate",
+  "connect-gate-claude-missing",
+  "connect-gate-claude-signed-out",
   "account-swap-dark",
   "account-swap-light",
   "account-rotation-busy-dark",
@@ -138,6 +140,12 @@ export type HarnessFixtureConfig = {
   // The answer to the task brief question (ADR 0023). Absent: a fresh
   // scenario has no answer, other scenarios allowed briefs.
   briefSharing?: "unset" | "allowed" | "declined";
+  // A new Mac with no API key. The model list has only the catalogs of the
+  // installed CLIs, as `chat_list_models` in Rust. "claude-missing": the
+  // gate installs the Claude Code CLI, and its account is already signed in
+  // (for example an API key in the environment). "claude-signed-out": the
+  // CLI is installed, and the user logs in from the gate.
+  agentClis?: "claude-missing" | "claude-signed-out";
 };
 
 export type HarnessBootstrapAction =
@@ -243,6 +251,13 @@ const CONNECT_FIXTURE = {
   history: "empty",
   sidecar: "off",
   savings: "none",
+} as const satisfies HarnessFixtureConfig;
+
+// A new install with no project.
+const NEW_CONNECT_FIXTURE = {
+  ...CONNECT_FIXTURE,
+  account: "signed-out",
+  projects: "none",
 } as const satisfies HarnessFixtureConfig;
 
 export const HARNESS_STATES = {
@@ -618,6 +633,20 @@ export const HARNESS_STATES = {
     bootstrap: "none",
     readyText: "Bring the account you already use.",
     welcome: "unseen",
+  },
+  // A new user with no project who connects Claude Code from the gate, then
+  // starts the first task (the onboarding specs).
+  "connect-gate-claude-missing": {
+    fixture: { ...NEW_CONNECT_FIXTURE, agentClis: "claude-missing" },
+    onboarding: "available",
+    bootstrap: "none",
+    readyText: "Bring the account you already use.",
+  },
+  "connect-gate-claude-signed-out": {
+    fixture: { ...NEW_CONNECT_FIXTURE, agentClis: "claude-signed-out" },
+    onboarding: "available",
+    bootstrap: "none",
+    readyText: "Bring the account you already use.",
   },
   "account-restart-dark": {
     fixture: { ...AGENT_STATUS_FIXTURE, wallet: "orca-restart" },
