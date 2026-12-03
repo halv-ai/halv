@@ -2,6 +2,7 @@ pub mod apply_patch;
 mod bwrap;
 #[cfg(target_os = "macos")]
 mod process_tree;
+mod protected_names;
 
 use crate::host_env;
 pub use apply_patch::{ApplyPatchSummary, FileSnapshot, ParsedPatch, PatchFileChange};
@@ -184,7 +185,13 @@ impl WorkspaceRoots {
     pub fn is_protected_path(&self, path: &Path) -> bool {
         self.resolve_write_path(path)
             .map(|resolved| resolved.is_protected)
-            .unwrap_or_else(|_| self.is_protected_path_lexically(path))
+            .unwrap_or_else(|_| {
+                self.is_protected_path_lexically(path)
+                    || protected_names::path_is_protected_by_other_name(
+                        &normalize_path_lexically(path),
+                        &self.roots,
+                    )
+            })
     }
 
     pub fn resolve_write_path(&self, path: &Path) -> Result<ResolvedWritePath, String> {
@@ -206,8 +213,13 @@ impl WorkspaceRoots {
 
         let real_path = resolve_real_path_without_symlinks(&absolute_path)?;
         let real_roots = self.real_roots()?;
+        // The name checks compare bytes. The last two checks also find a
+        // protected directory by another name of the same directory. They
+        // only add refusals.
         let is_protected = path_is_protected(&absolute_path, &real_roots)
-            || path_is_protected(&real_path, &real_roots);
+            || path_is_protected(&real_path, &real_roots)
+            || protected_names::path_is_protected_by_other_name(&absolute_path, &real_roots)
+            || protected_names::path_is_protected_by_other_name(&real_path, &real_roots);
         let is_writable = real_roots
             .iter()
             .any(|root| path_is_within(&real_path, root))
