@@ -919,31 +919,14 @@ fn write_tracked_transfer_files(
     let mut written = BTreeSet::new();
     for file in files {
         let destination = transfer_target_path(target_root, &file.relative_path)?;
-        let metadata = fs::symlink_metadata(&destination).map_err(|error| {
-            format!(
-                "failed to inspect transferred file {}: {error}",
-                file.relative_path.display()
-            )
-        })?;
-        if !metadata.file_type().is_file() {
-            return Err(format!(
-                "worktree transfer refuses to write non-file {}",
-                file.relative_path.display()
-            ));
-        }
-        let current = fs::read(&destination).map_err(|error| {
-            format!(
-                "failed to read transferred file {}: {error}",
-                file.relative_path.display()
-            )
-        })?;
-        if current != file.contents {
-            fs::write(&destination, &file.contents).map_err(|error| {
+        let rewritten = crate::checkpoints::rewrite_regular_file(&destination, &file.contents)
+            .map_err(|error| {
                 format!(
                     "failed to write transferred file {}: {error}",
                     file.relative_path.display()
                 )
             })?;
+        if rewritten {
             written.insert(file.relative_path.to_string_lossy().into_owned());
         }
     }

@@ -5,7 +5,7 @@ use crate::{
 use chrono::Utc;
 use serde::Serialize;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::BTreeSet,
     ffi::OsStr,
     fmt, fs,
     io::{BufRead, Write},
@@ -690,20 +690,17 @@ fn is_regular_file_mode(mode: &str) -> bool {
 /// and the tree gets these blobs. All other entries stay the same.
 fn build_raw_tree(root: &Path, index: &Path, tree: &str) -> CheckpointResult<String> {
     let files = index_files(root, index)?;
-    let attributes = file_attributes(
-        root,
-        index,
-        files.iter().map(|file| file.path.as_slice()),
-        &CONVERSION_ATTRIBUTES,
-    )?;
+    let paths = files
+        .iter()
+        .map(|file| file.path.as_slice())
+        .collect::<Vec<_>>();
+    let attributes = file_attributes(root, index, &paths, &CONVERSION_ATTRIBUTES)?;
     let autocrlf = autocrlf_enabled(root)?;
     let converted = files
         .iter()
-        .filter(|file| {
-            attributes
-                .get(&file.path)
-                .is_some_and(|values| git_can_convert(values, autocrlf))
-        })
+        .zip(attributes.chunks(CONVERSION_ATTRIBUTES.len()))
+        .filter(|(_, values)| git_can_convert(values, autocrlf))
+        .map(|(file, _)| file)
         .collect::<Vec<_>>();
     if converted.is_empty() {
         return Ok(tree.to_string());
@@ -767,35 +764,71 @@ const CONVERSION_ATTRIBUTES: [&str; 6] = [
     "filter",
 ];
 
-/// Returns the values of `names` for each path, as `git check-attr` gives
-/// them (`set`, `unset`, `unspecified` or a value).
-fn file_attributes<'a>(
+/// The value of an attribute, as `git check-attr` gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AttributeValue {
+    Unspecified,
+    Unset,
+    Set,
+    /// Any other value, for example `auto`, `lf` or `lfs`.
+    Value,
+}
+
+impl AttributeValue {
+    fn parse(value: &[u8]) -> Self {
+        match value {
+            b"unspecified" => Self::Unspecified,
+            b"unset" => Self::Unset,
+            b"set" => Self::Set,
+            _ => Self::Value,
+        }
+    }
+
+    fn specified(self) -> bool {
+        matches!(self, Self::Set | Self::Value)
+    }
+}
+
+/// Returns the values of `names` for each path: the values of path `i` are
+/// at `i * names.len()`, in the order of `names`.
+fn file_attributes(
     root: &Path,
     index: &Path,
-    paths: impl Iterator<Item = &'a [u8]>,
+    paths: &[&[u8]],
     names: &[&str],
-) -> CheckpointResult<HashMap<Vec<u8>, HashMap<String, String>>> {
+) -> CheckpointResult<Vec<AttributeValue>> {
+    if paths.is_empty() || names.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut input = Vec::new();
     for path in paths {
         input.extend_from_slice(path);
         input.push(0);
     }
-    let mut attributes = HashMap::<Vec<u8>, HashMap<String, String>>::new();
-    if input.is_empty() {
-        return Ok(attributes);
-    }
     let mut arguments = vec!["check-attr", "-z", "--stdin"];
     arguments.extend_from_slice(names);
     let output = run_git_with_input(root, arguments, Some(index), &input)?;
     let fields = output.stdout.split(|byte| *byte == 0).collect::<Vec<_>>();
-    // `<path>\0<attribute>\0<value>\0`, then an empty field at the end.
-    for record in fields.as_chunks::<3>().0 {
-        attributes.entry(record[0].to_vec()).or_default().insert(
-            String::from_utf8_lossy(record[1]).into_owned(),
-            String::from_utf8_lossy(record[2]).into_owned(),
-        );
+    // `<path>\0<attribute>\0<value>\0` for each path and attribute, in
+    // the order of the input, then an empty field at the end.
+    let records = fields.as_chunks::<3>().0;
+    if records.len() != paths.len() * names.len() {
+        return Err(CheckpointError::Invalid(
+            "Git returned an incomplete list of attributes".to_string(),
+        ));
     }
-    Ok(attributes)
+    let mut values = Vec::with_capacity(records.len());
+    for (position, record) in records.iter().enumerate() {
+        if record[0] != paths[position / names.len()]
+            || record[1] != names[position % names.len()].as_bytes()
+        {
+            return Err(CheckpointError::Invalid(
+                "Git returned the attributes in an unexpected order".to_string(),
+            ));
+        }
+        values.push(AttributeValue::parse(record[2]));
+    }
+    Ok(values)
 }
 
 /// Reports whether `core.autocrlf` makes git convert line endings of files
@@ -815,31 +848,29 @@ fn autocrlf_enabled(root: &Path) -> CheckpointResult<bool> {
 }
 
 /// Reports whether git can change the bytes of a file with these
-/// attributes, other than with a filter program. The rule is that of git
-/// `convert.c`, with one difference: when git can convert, this function
-/// says yes, even if git finds later that the file is binary. Then the raw
-/// blob is the same as the git blob.
-fn git_can_convert(attributes: &HashMap<String, String>, autocrlf: bool) -> bool {
-    let value = |name: &str| {
-        attributes
-            .get(name)
-            .map(String::as_str)
-            .unwrap_or("unspecified")
+/// attributes (in the order of `CONVERSION_ATTRIBUTES`), other than with a
+/// filter program. The rule is that of git `convert.c`, with one
+/// difference: when git can convert, this function says yes, even if git
+/// finds later that the file is binary. Then the raw blob is the same as
+/// the git blob.
+fn git_can_convert(attributes: &[AttributeValue], autocrlf: bool) -> bool {
+    use AttributeValue::{Set, Unset, Unspecified};
+    let [text, eol, crlf, ident, encoding, filter] = attributes else {
+        return true;
     };
-    let specified = |name: &str| !matches!(value(name), "unspecified" | "unset");
     // A filter (for example git-lfs) gives its own round trip. The
     // checkpoint keeps the filtered blob, as before.
-    if specified("filter") {
+    if filter.specified() {
         return false;
     }
-    if value("ident") == "set" || specified("working-tree-encoding") {
+    if *ident == Set || encoding.specified() {
         return true;
     }
-    match value("text") {
-        "unset" => false,
-        "unspecified" => match value("crlf") {
-            "unset" => false,
-            "unspecified" => specified("eol") || autocrlf,
+    match text {
+        Unset => false,
+        Unspecified => match crlf {
+            Unset => false,
+            Unspecified => eol.specified() || autocrlf,
             _ => true,
         },
         _ => true,
@@ -1154,20 +1185,16 @@ fn write_raw_files(
     if files.is_empty() {
         return Ok(());
     }
-    let attributes = file_attributes(
-        &repository.root,
-        index,
-        files.iter().map(|file| file.path.as_slice()),
-        &["filter"],
-    )?;
+    let paths = files
+        .iter()
+        .map(|file| file.path.as_slice())
+        .collect::<Vec<_>>();
+    let filters = file_attributes(&repository.root, index, &paths, &["filter"])?;
     let files = files
         .into_iter()
-        .filter(|file| {
-            !attributes
-                .get(&file.path)
-                .and_then(|values| values.get("filter"))
-                .is_some_and(|value| !matches!(value.as_str(), "unspecified" | "unset"))
-        })
+        .zip(filters)
+        .filter(|(_, filter)| !filter.specified())
+        .map(|(file, _)| file)
         .collect::<Vec<_>>();
     if files.is_empty() {
         return Ok(());
@@ -1240,20 +1267,49 @@ fn write_raw_file(
     })?;
     let target = root.join(relative_path(&relative)?);
     validate_target_inside_repository(root, &target)?;
-    let metadata = fs::symlink_metadata(&target)?;
-    if !metadata.file_type().is_file() {
-        return Err(CheckpointError::Invalid(format!(
-            "checkpoint restore refuses to write `{relative}`, which is not a regular file"
-        )));
-    }
-    if fs::read(&target)? != contents {
-        fs::OpenOptions::new()
-            .write(true)
-            .truncate(true)
-            .open(&target)?
-            .write_all(&contents)?;
-    }
+    rewrite_regular_file(&target, &contents).map_err(|error| {
+        CheckpointError::Invalid(format!(
+            "checkpoint restore could not write `{relative}`: {error}"
+        ))
+    })?;
     Ok(())
+}
+
+/// Replaces the bytes of an existing regular file in place when they
+/// differ, and reports whether it wrote. The file keeps its mode, for
+/// example the executable bit. The open does not follow a symbolic link in
+/// the last component, also when the link appears after a check of the
+/// path, and the function refuses anything that is not a regular file.
+pub(crate) fn rewrite_regular_file(path: &Path, contents: &[u8]) -> std::io::Result<bool> {
+    use std::io::{Read, Seek};
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let mut file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let mut current = Vec::new();
+    file.read_to_end(&mut current)?;
+    if current == contents {
+        return Ok(false);
+    }
+    file.rewind()?;
+    file.set_len(0)?;
+    file.write_all(contents)?;
+    Ok(true)
 }
 
 fn preflight_changes(repository: &Repository, changes: &ChangeSet) -> CheckpointResult<()> {
@@ -1987,14 +2043,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn restore_of_an_older_checkpoint_without_a_raw_tree_still_works() {
-        let repository = TestRepository::new("older");
-        let storage = TestStorage::new("older");
-        fs::write(repository.root.join("tracked.txt"), "checkpoint\n").expect("write file");
-        let mut checkpoint = checkpoint(&storage.storage, &repository, "session-older");
-        // An older Halv version made the commit without the raw tree parent.
-        let tree = checkpoint.tree_sha.clone();
+    /// Rewrites a checkpoint like an older Halv version made it: the commit
+    /// has no parent with the raw tree.
+    fn make_older_checkpoint(
+        storage: &Storage,
+        repository: &TestRepository,
+        checkpoint: &mut Checkpoint,
+    ) {
         let head = checkpoint
             .head_sha
             .clone()
@@ -2007,7 +2062,7 @@ mod tests {
                 "-c",
                 "user.email=checkpoint@halv.local",
                 "commit-tree",
-                &tree,
+                &checkpoint.tree_sha,
                 "-p",
                 &head,
                 "-m",
@@ -2020,25 +2075,93 @@ mod tests {
         let checkpoint_ref = checkpoint_ref(&checkpoint.id).expect("valid checkpoint ref");
         git(&repository.root, &["update-ref", &checkpoint_ref, &older]);
         storage
-            .storage
             .delete_session_checkpoint(&checkpoint.id)
             .expect("delete checkpoint row");
         checkpoint.commit_sha = older;
         storage
-            .storage
-            .insert_session_checkpoint(&checkpoint)
+            .insert_session_checkpoint(checkpoint)
             .expect("insert older checkpoint row");
         assert_eq!(
-            checkpoint_raw_tree(&repository.root, &checkpoint).expect("read raw tree"),
+            checkpoint_raw_tree(&repository.root, checkpoint).expect("read raw tree"),
             None
         );
+    }
 
-        fs::write(repository.root.join("tracked.txt"), "later\n").expect("write later state");
-        restore_checkpoint(&storage.storage, &checkpoint.id).expect("restore checkpoint");
+    /// A checkpoint of an older Halv version has no raw tree. It restores
+    /// as before: git writes each changed file in its checkout form. Without
+    /// a line-ending conversion, these are the bytes of the checkpoint. With
+    /// a conversion, only the line endings differ. This is a limit: the
+    /// exact bytes of such a checkpoint were never recorded.
+    #[test]
+    fn restore_of_an_older_checkpoint_without_a_raw_tree_still_works() {
+        for autocrlf in [false, true] {
+            let repository = TestRepository::new("older");
+            let storage = TestStorage::new("older");
+            git(
+                &repository.root,
+                &["config", "core.autocrlf", &autocrlf.to_string()],
+            );
+            fs::write(repository.root.join("tracked.txt"), "checkpoint\nline\n")
+                .expect("write file");
+            let mut checkpoint = checkpoint(&storage.storage, &repository, "session-older");
+            make_older_checkpoint(&storage.storage, &repository, &mut checkpoint);
+
+            fs::write(repository.root.join("tracked.txt"), "later\n").expect("write later state");
+            restore_checkpoint(&storage.storage, &checkpoint.id).expect("restore checkpoint");
+            let restored =
+                fs::read(repository.root.join("tracked.txt")).expect("read tracked file");
+            if autocrlf {
+                // core.autocrlf=true (the default of Git for Windows) gives
+                // CRLF line endings in the checkout form.
+                assert_eq!(restored, b"checkpoint\r\nline\r\n");
+            } else {
+                assert_eq!(restored, b"checkpoint\nline\n");
+            }
+            assert_eq!(
+                restored,
+                git(
+                    &repository.root,
+                    &[
+                        "cat-file",
+                        "--filters",
+                        &format!("{}:tracked.txt", checkpoint.tree_sha)
+                    ],
+                ),
+                "autocrlf: {autocrlf}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn raw_writes_refuse_symbolic_links_and_keep_the_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let base =
+            std::env::temp_dir().join(format!("halv-checkpoint-raw-write-{}", new_uuid_v4()));
+        fs::create_dir_all(&base).expect("create test folder");
+        let outside = base.join("outside.txt");
+        fs::write(&outside, "outside\n").expect("write outside file");
+        let link = base.join("link.txt");
+        std::os::unix::fs::symlink(&outside, &link).expect("create symbolic link");
+        assert!(rewrite_regular_file(&link, b"changed\n").is_err());
+        assert_eq!(fs::read(&outside).expect("read outside file"), b"outside\n");
+        assert!(rewrite_regular_file(&base, b"changed\n").is_err());
+
+        let script = base.join("script.sh");
+        fs::write(&script, "#!/bin/sh\r\n").expect("write script");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("set mode");
+        assert!(rewrite_regular_file(&script, b"#!/bin/sh\n").expect("rewrite script"));
+        assert!(!rewrite_regular_file(&script, b"#!/bin/sh\n").expect("same bytes"));
+        assert_eq!(fs::read(&script).expect("read script"), b"#!/bin/sh\n");
         assert_eq!(
-            fs::read_to_string(repository.root.join("tracked.txt")).expect("read tracked file"),
-            "checkpoint\n"
+            fs::metadata(&script)
+                .expect("script metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755
         );
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]
