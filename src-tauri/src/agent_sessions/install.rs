@@ -8,7 +8,7 @@ use std::{
     collections::HashMap,
     fs,
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         RwLock,
@@ -209,8 +209,7 @@ fn managed_binary_at(agent_root: &Path, agent: ManagedAgent) -> Option<PathBuf> 
     match fs::read_to_string(&current_path) {
         Ok(contents) => {
             if let Ok(current) = serde_json::from_str::<CurrentInstall>(&contents) {
-                let binary = agent_root.join(current.binary);
-                if is_executable(&binary) {
+                if let Some(binary) = recorded_binary(agent_root, &current) {
                     return Some(binary);
                 }
             }
@@ -222,23 +221,67 @@ fn managed_binary_at(agent_root: &Path, agent: ManagedAgent) -> Option<PathBuf> 
     newest_managed_binary(agent_root, agent)
 }
 
+/// Returns the binary that `current.json` records. The record must be
+/// `<version>/<path>`, where the version is a valid version folder name and
+/// the path has only normal components. The binary must also be an
+/// executable file inside that version folder. A different record gives
+/// `None`, and the caller then uses the newest version folder.
+fn recorded_binary(agent_root: &Path, current: &CurrentInstall) -> Option<PathBuf> {
+    if !is_valid_version(&current.version) {
+        return None;
+    }
+    let relative = current
+        .binary
+        .strip_prefix(current.version.as_str())?
+        .strip_prefix('/')?;
+    let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+    let segments_are_normal = relative
+        .split(separators)
+        .all(|segment| !segment.is_empty() && segment != "." && segment != "..");
+    let relative = Path::new(relative);
+    let components_are_normal = relative
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)));
+    if !segments_are_normal || !components_are_normal {
+        return None;
+    }
+    contained_executable(agent_root, &current.version, relative)
+}
+
+/// Returns `<agent_root>/<version>/<relative>` when it is an executable file
+/// and its real path is inside the real path of that version folder. This
+/// refuses a symlink, for the binary or for the version folder, that goes
+/// out of the version folder.
+fn contained_executable(
+    agent_root: &Path,
+    version: impl AsRef<Path>,
+    relative: &Path,
+) -> Option<PathBuf> {
+    let version = version.as_ref();
+    let binary = agent_root.join(version).join(relative);
+    if !is_executable(&binary) {
+        return None;
+    }
+    let version_directory = fs::canonicalize(agent_root).ok()?.join(version);
+    let resolved = fs::canonicalize(&binary).ok()?;
+    resolved.starts_with(&version_directory).then_some(binary)
+}
+
 fn newest_managed_binary(agent_root: &Path, agent: ManagedAgent) -> Option<PathBuf> {
     fs::read_dir(agent_root)
         .ok()?
         .filter_map(Result::ok)
         .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
+            let file_name = entry.file_name();
+            let name = file_name.to_string_lossy().into_owned();
             if name.contains(".tmp-") {
                 return None;
             }
-            let directory = entry.path();
-            if !directory.is_dir() {
+            if !entry.path().is_dir() {
                 return None;
             }
-            let binary = directory.join(agent.binary_relative_path());
-            if !is_executable(&binary) {
-                return None;
-            }
+            let binary =
+                contained_executable(agent_root, &file_name, agent.binary_relative_path())?;
             let modified = entry
                 .metadata()
                 .and_then(|metadata| metadata.modified())
@@ -860,14 +903,17 @@ fn codex_triple(os: &str, arch: &str) -> Option<&'static str> {
     }
 }
 
-fn validate_version(version: &str, agent_kind: AgentKind) -> Result<(), AgentCliInstallError> {
-    let valid = !version.is_empty()
+fn is_valid_version(version: &str) -> bool {
+    !version.is_empty()
         && version != "."
         && version != ".."
         && version
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'));
-    if valid {
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
+fn validate_version(version: &str, agent_kind: AgentKind) -> Result<(), AgentCliInstallError> {
+    if is_valid_version(version) {
         Ok(())
     } else {
         Err(AgentCliInstallError::single(
@@ -1640,6 +1686,203 @@ mod tests {
 
         fs::remove_dir_all(&root)
             .unwrap_or_else(|error| panic!("test directory should be removed: {error}"));
+    }
+
+    /// A managed CLI folder with two versions of one agent, `1.0.0` (older)
+    /// and `2.0.0` (newer), and an executable outside the agent folder.
+    struct RecordFixture {
+        root: PathBuf,
+        agent: ManagedAgent,
+        agent_root: PathBuf,
+        older: PathBuf,
+        newer: PathBuf,
+        outside: PathBuf,
+    }
+
+    impl RecordFixture {
+        fn new(agent: ManagedAgent) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "halv-managed-record-{}-{}",
+                std::process::id(),
+                rand::random::<u64>()
+            ));
+            let agent_root = root.join(agent.directory_name());
+            let binary_in = |directory: &Path| {
+                let binary = directory.join(agent.binary_relative_path());
+                fs::create_dir_all(binary.parent().unwrap()).unwrap();
+                write_test_executable(&binary);
+                binary
+            };
+            let outside = binary_in(&root.join("outside"));
+            let older = binary_in(&agent_root.join("1.0.0"));
+            std::thread::sleep(Duration::from_millis(20));
+            let newer = binary_in(&agent_root.join("2.0.0"));
+            Self {
+                root,
+                agent,
+                agent_root,
+                older,
+                newer,
+                outside,
+            }
+        }
+
+        fn resolve_record(&self, version: &str, binary: &str) -> Option<PathBuf> {
+            let record = serde_json::json!({
+                "version": version,
+                "binary": binary,
+                "installedAt": "2026-12-01T10:00:00+00:00",
+            });
+            self.resolve_json(&record.to_string())
+        }
+
+        fn resolve_json(&self, contents: &str) -> Option<PathBuf> {
+            fs::write(self.agent_root.join("current.json"), contents).unwrap();
+            managed_binary_at(&self.agent_root, self.agent)
+        }
+    }
+
+    impl Drop for RecordFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn current_record_in_the_installed_format_resolves_its_version() {
+        for agent in [ManagedAgent::Claude, ManagedAgent::Codex] {
+            let fixture = RecordFixture::new(agent);
+            let binary = format!("1.0.0/{}", agent.binary_relative_string());
+            // The compact form that Halv 1.0.4 users have on disk.
+            let compact = format!(
+                r#"{{"version":"1.0.0","binary":"{binary}","installedAt":"2026-11-30T10:00:00+00:00"}}"#
+            );
+            assert_eq!(fixture.resolve_json(&compact), Some(fixture.older.clone()));
+            // The form that `record_current` writes.
+            let written = serde_json::to_string_pretty(&CurrentInstall {
+                version: "1.0.0".to_string(),
+                binary: binary.clone(),
+                installed_at: Utc::now().to_rfc3339(),
+            })
+            .unwrap();
+            assert_eq!(fixture.resolve_json(&written), Some(fixture.older.clone()));
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(ManagedAgent::Claude.binary_relative_string(), "claude");
+            assert_eq!(ManagedAgent::Codex.binary_relative_string(), "bin/codex");
+        }
+    }
+
+    #[test]
+    fn current_record_outside_its_version_folder_falls_back_to_the_newest_version() {
+        let fixture = RecordFixture::new(ManagedAgent::Claude);
+        let name = ManagedAgent::Claude.binary_relative_string();
+        let outside = fixture.outside.to_string_lossy().into_owned();
+        let outside_folder = fixture.root.join("outside").to_string_lossy().into_owned();
+        let records = vec![
+            // An absolute path.
+            ("1.0.0".to_string(), outside.clone()),
+            (outside_folder.clone(), outside.clone()),
+            (outside_folder.clone(), format!("{outside_folder}/{name}")),
+            // A `..` component.
+            ("1.0.0".to_string(), format!("1.0.0/../../outside/{name}")),
+            ("1.0.0".to_string(), format!("1.0.0/../1.0.0/{name}")),
+            ("..".to_string(), format!("../outside/{name}")),
+            ("1.0.0".to_string(), format!("../claude/1.0.0/{name}")),
+            // An empty or `.` component.
+            ("1.0.0".to_string(), format!("1.0.0//{name}")),
+            ("1.0.0".to_string(), format!("1.0.0/./{name}")),
+            ("1.0.0".to_string(), format!("./1.0.0/{name}")),
+            (".".to_string(), format!("./{name}")),
+            ("1.0.0".to_string(), "1.0.0/".to_string()),
+            ("1.0.0".to_string(), "1.0.0".to_string()),
+            (String::new(), name.to_string()),
+            // A different version than the record.
+            ("2.0.0".to_string(), format!("1.0.0/{name}")),
+            ("1.0.0".to_string(), format!("2.0.0/{name}")),
+            ("1.0.0".to_string(), format!("1.0.0-other/../1.0.0/{name}")),
+        ];
+        #[cfg(windows)]
+        let records = {
+            let mut records = records;
+            records.extend([
+                (
+                    "1.0.0".to_string(),
+                    format!("1.0.0\\..\\..\\outside\\{name}"),
+                ),
+                ("1.0.0".to_string(), format!("1.0.0\\.\\{name}")),
+                ("1.0.0".to_string(), format!("1.0.0/C:{name}")),
+                ("C:".to_string(), format!("C:/{name}")),
+            ]);
+            records
+        };
+        for (version, binary) in records {
+            let resolved = fixture.resolve_record(&version, &binary);
+            assert_eq!(
+                resolved,
+                Some(fixture.newer.clone()),
+                "record {version:?} / {binary:?}"
+            );
+        }
+        // The record itself stays valid JSON for a newer Halv; only the
+        // resolution refuses it.
+        assert!(fixture.agent_root.join("current.json").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_out_of_the_version_folder_are_not_resolved() {
+        use std::os::unix::fs::symlink;
+
+        let fixture = RecordFixture::new(ManagedAgent::Claude);
+        let name = ManagedAgent::Claude.binary_relative_string();
+        // A newest version whose binary is a symlink to a file outside.
+        std::thread::sleep(Duration::from_millis(20));
+        let newest = fixture.agent_root.join("3.0.0");
+        fs::create_dir_all(&newest).unwrap();
+        symlink(&fixture.outside, newest.join(name)).unwrap();
+        assert_eq!(
+            fixture.resolve_record("3.0.0", &format!("3.0.0/{name}")),
+            Some(fixture.newer.clone())
+        );
+        fs::remove_file(fixture.agent_root.join("current.json")).unwrap();
+        assert_eq!(
+            managed_binary_at(&fixture.agent_root, ManagedAgent::Claude),
+            Some(fixture.newer.clone())
+        );
+
+        // A newest version folder that is a symlink to a folder outside.
+        fs::remove_dir_all(&newest).unwrap();
+        symlink(fixture.root.join("outside"), &newest).unwrap();
+        assert_eq!(
+            fixture.resolve_record("3.0.0", &format!("3.0.0/{name}")),
+            Some(fixture.newer.clone())
+        );
+        fs::remove_file(fixture.agent_root.join("current.json")).unwrap();
+        assert_eq!(
+            managed_binary_at(&fixture.agent_root, ManagedAgent::Claude),
+            Some(fixture.newer.clone())
+        );
+        fs::remove_file(&newest).unwrap();
+
+        // A binary that is a symlink to the binary of another version.
+        fs::remove_file(&fixture.older).unwrap();
+        symlink(&fixture.newer, &fixture.older).unwrap();
+        assert_eq!(
+            fixture.resolve_record("1.0.0", &format!("1.0.0/{name}")),
+            Some(fixture.newer.clone())
+        );
+
+        // A symlink that stays inside its version folder still resolves.
+        fs::remove_file(&fixture.older).unwrap();
+        let real = fixture.agent_root.join("1.0.0/claude-real");
+        write_test_executable(&real);
+        symlink("claude-real", &fixture.older).unwrap();
+        assert_eq!(
+            fixture.resolve_record("1.0.0", &format!("1.0.0/{name}")),
+            Some(fixture.older.clone())
+        );
     }
 
     #[test]
