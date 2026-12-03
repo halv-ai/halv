@@ -253,6 +253,100 @@ test("folds a realistic chat delta stream and preserves effect order", async () 
   assert.equal(emit, null);
 });
 
+test("keeps the outside write flag and the full diff across turn updates", () => {
+  let state = emptyConversationTurnStoreState();
+  const flags = [false, true, false, undefined];
+  const parts = [
+    "internal diff\n",
+    "external diff\n",
+    "another internal diff\n",
+    "final diff\n",
+  ];
+
+  for (const [index, diff] of parts.entries()) {
+    state = reduceChatDelta(
+      state,
+      {
+        conversationId,
+        kind: "turn_diff",
+        turnId: "turn-1",
+        diff,
+        revertible: true,
+        hasOutsideWorkspaceWrites: flags[index],
+      },
+      context(),
+    ).state;
+
+    const turnDiffs = state.turnDiffsByConversation[conversationId];
+    assert.equal(turnDiffs.length, 1);
+    assert.equal(turnDiffs[0].hasOutsideWorkspaceWrites, index > 0);
+    assert.equal(turnDiffs[0].diff, parts.slice(0, index + 1).join(""));
+  }
+});
+
+test("a new diff update retains all loaded parts of a mixed turn", () => {
+  const inside = {
+    turnId: "turn-1",
+    cwd: "/tmp/project",
+    createdAt: context().now,
+    diff: "internal diff\n",
+    revertible: true,
+  };
+  const outside = {
+    ...inside,
+    diff: "external diff\n",
+    hasOutsideWorkspaceWrites: true,
+  };
+  const state = emptyConversationTurnStoreState();
+  state.turnDiffsByConversation[conversationId] = [inside, outside];
+  const { state: next } = reduceChatDelta(
+    state,
+    {
+      conversationId,
+      kind: "turn_diff",
+      turnId: inside.turnId,
+      diff: "final diff\n",
+    },
+    context(),
+  );
+
+  assert.deepEqual(next.turnDiffsByConversation[conversationId], [
+    {
+      ...inside,
+      diff: "internal diff\nexternal diff\nfinal diff\n",
+      hasOutsideWorkspaceWrites: true,
+    },
+  ]);
+});
+
+test("loading persisted diffs cannot clear a known outside write flag", () => {
+  const store = createConversationTurnStore({
+    subscribe: async () => () => undefined,
+    effects: {} as ConversationTurnEffects,
+    context,
+  });
+  const loadedDiff = {
+    turnId: "turn-1",
+    cwd: "/tmp/project",
+    createdAt: context().now,
+    diff: "complete diff\n",
+    revertible: true,
+    hasOutsideWorkspaceWrites: false,
+  };
+  store.setTurnDiffsByConversation({
+    [conversationId]: [
+      { ...loadedDiff, diff: "live diff\n", hasOutsideWorkspaceWrites: true },
+    ],
+  });
+  const otherTurn = { ...loadedDiff, turnId: "turn-2" };
+  store.loadPersistedTurnDiffs(conversationId, [loadedDiff, otherTurn]);
+
+  assert.deepEqual(store.getSnapshot().turnDiffsByConversation[conversationId], [
+    { ...loadedDiff, hasOutsideWorkspaceWrites: true },
+    otherTurn,
+  ]);
+});
+
 test("reduces every chat delta kind", async (t) => {
   await t.test("delta", () => {
     const result = reduceChatDelta(

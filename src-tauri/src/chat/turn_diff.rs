@@ -1094,8 +1094,8 @@ mod tests {
             "turn-1",
             &root,
             turn_diff.snapshots,
-            turn_diff.diff,
-            turn_diff.revertible,
+            &turn_diff.diff,
+            crate::storage::TurnDiffRevertibility::MissingPreimage,
         )
         .expect("turn diff should record");
 

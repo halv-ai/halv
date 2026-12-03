@@ -5168,10 +5168,10 @@ function App() {
         ),
       );
       markMessagesConversation(conversationId);
-      setTurnDiffsByConversation((current) => ({
-        ...current,
-        [conversationId]: persistedTurnDiffs,
-      }));
+      conversationTurnStore.loadPersistedTurnDiffs(
+        conversationId,
+        persistedTurnDiffs,
+      );
       setTaskPlansByConversation((current) => {
         const next = { ...current };
         if (persistedTaskPlan) {

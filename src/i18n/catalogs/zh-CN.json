@@ -1837,6 +1837,7 @@
   "This session has stopped.": "This session has stopped.",
   "This terminal process ended. Resume the saved session or start fresh in the same folder.": "This terminal process ended. Resume the saved session or start fresh in the same folder.",
   "This terminal shows in its tab.": "此终端显示在它自己的标签页中。",
+  "This turn changed files outside the project. Halv cannot undo these changes.": "本轮修改了项目之外的文件。Halv 无法撤销这些更改。",
   "This turn is not revertible because Halv could not safely capture its preimage.": "This turn is not revertible because Halv could not safely capture its preimage.",
   "This update includes reliability improvements, bug fixes, and interface polish.": "This update includes reliability improvements, bug fixes, and interface polish.",
   "This usually takes only a moment. You can leave this screen open.": "This usually takes only a moment. You can leave this screen open.",

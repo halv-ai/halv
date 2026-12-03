@@ -1240,6 +1240,7 @@ export type ChatDeltaPayload = {
   diff?: string;
   turnId?: string;
   revertible?: boolean;
+  hasOutsideWorkspaceWrites?: boolean;
   branch?: string;
   warning?: string;
   elicitationMode?: "form" | "url";
@@ -1257,6 +1258,7 @@ export type TurnDiffSummary = {
   cwd: string;
   createdAt: string;
   revertible: boolean;
+  hasOutsideWorkspaceWrites?: boolean;
 };
 
 export type TerminalSession = {

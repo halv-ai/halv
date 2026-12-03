@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -638,8 +638,17 @@ pub fn apply_parsed_patch(
     parsed: &ParsedPatch,
     roots: &super::WorkspaceRoots,
 ) -> Result<ApplyPatchSummary, String> {
+    apply_parsed_patch_with_staging(cwd, parsed, roots, &BTreeMap::new())
+}
+
+pub(super) fn apply_parsed_patch_with_staging(
+    cwd: &Path,
+    parsed: &ParsedPatch,
+    roots: &super::WorkspaceRoots,
+    staging_paths: &BTreeMap<PathBuf, PathBuf>,
+) -> Result<ApplyPatchSummary, String> {
     for operation in &parsed.operations {
-        apply_operation(cwd, roots, operation)?;
+        apply_operation(cwd, roots, operation, staging_paths)?;
     }
     let count = touched_paths(parsed).len();
     Ok(ApplyPatchSummary {
@@ -678,6 +687,7 @@ fn apply_operation(
     cwd: &Path,
     roots: &super::WorkspaceRoots,
     operation: &PatchOperation,
+    staging_paths: &BTreeMap<PathBuf, PathBuf>,
 ) -> Result<(), String> {
     match operation {
         PatchOperation::Add { path, lines } => {
@@ -686,7 +696,7 @@ fn apply_operation(
             if target.exists() {
                 return Err(format!("cannot add `{path}` because it already exists"));
             }
-            write_text_file(roots, &target, &join_patch_lines(lines))
+            write_text_file(roots, &target, &join_patch_lines(lines), staging_paths)
                 .map(|_| ())
                 .map_err(|error| format!("failed to add `{path}`: {error}"))
         }
@@ -723,7 +733,7 @@ fn apply_operation(
                 .map(|path| super::resolve_workspace_path(cwd, path))
                 .transpose()?
                 .unwrap_or_else(|| source.clone());
-            let target = write_text_file(roots, &target, &updated)
+            let target = write_text_file(roots, &target, &updated, staging_paths)
                 .map_err(|error| format!("failed to write `{}`: {error}", target.display()))?;
             if target != source {
                 fs::remove_file(&source)
@@ -859,13 +869,27 @@ fn write_text_file(
     roots: &super::WorkspaceRoots,
     path: &Path,
     text: &str,
+    staging_paths: &BTreeMap<PathBuf, PathBuf>,
 ) -> Result<PathBuf, String> {
     let target = require_writable_path(roots, path)?;
-    atomic_write_file(&target, text.as_bytes())?;
+    let staging_path = staging_paths.get(&target).map(PathBuf::as_path);
+    atomic_write_file_with_staging(&target, text.as_bytes(), staging_path)?;
     Ok(target)
 }
 
 pub(crate) fn atomic_write_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    atomic_write_file_with_staging(target, bytes, None)
+}
+
+pub(super) fn new_staging_file_name() -> String {
+    format!(".halv-write-{}.tmp", crate::storage::new_uuid_v4())
+}
+
+fn atomic_write_file_with_staging(
+    target: &Path,
+    bytes: &[u8],
+    staging_path: Option<&Path>,
+) -> Result<(), String> {
     let parent = target
         .parent()
         .ok_or_else(|| format!("`{}` has no parent directory", target.display()))?;
@@ -892,9 +916,13 @@ pub(crate) fn atomic_write_file(target: &Path, bytes: &[u8]) -> Result<(), Strin
         }
     };
 
-    let (temporary_path, mut temporary) = (0..8)
+    // The helper only has permission for the one staging path in its profile.
+    let attempts = if staging_path.is_some() { 1 } else { 8 };
+    let (temporary_path, mut temporary) = (0..attempts)
         .find_map(|_| {
-            let path = parent.join(format!(".halv-write-{}.tmp", crate::storage::new_uuid_v4()));
+            let path = staging_path
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| parent.join(new_staging_file_name()));
             match fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -1130,6 +1158,109 @@ mod tests {
 
     fn test_dir(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("halv-patch-{name}-{}", new_uuid_v4()))
+    }
+
+    #[cfg(unix)]
+    struct StagingFixture(PathBuf);
+
+    #[cfg(unix)]
+    impl StagingFixture {
+        fn new() -> Self {
+            let dir = test_dir("staging");
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for StagingFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_patch_staging_refuses_to_replace_a_symlink() {
+        let fixture = StagingFixture::new();
+        let target = fixture.0.join("target.txt");
+        let staging = fixture.0.join("staging.tmp");
+        let sentinel = fixture.0.join("sentinel.txt");
+        fs::write(&target, b"original\n").unwrap();
+        fs::write(&sentinel, b"sentinel\n").unwrap();
+        std::os::unix::fs::symlink(&sentinel, &staging).unwrap();
+
+        let error = atomic_write_file_with_staging(&target, b"replacement\n", Some(&staging))
+            .expect_err("an occupied staging path must block the write");
+
+        assert!(
+            error.starts_with("failed to reserve a temporary file"),
+            "{error}"
+        );
+        assert_eq!(fs::read_link(&staging).unwrap(), sentinel);
+        assert_eq!(fs::read(&sentinel).unwrap(), b"sentinel\n");
+        assert_eq!(fs::read(&target).unwrap(), b"original\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_patch_staging_refuses_to_replace_a_directory() {
+        let fixture = StagingFixture::new();
+        let target = fixture.0.join("target.txt");
+        let staging = fixture.0.join("staging.tmp");
+        let sentinel = staging.join("sentinel.txt");
+        fs::write(&target, b"original\n").unwrap();
+        fs::create_dir(&staging).unwrap();
+        fs::write(&sentinel, b"sentinel\n").unwrap();
+
+        let error = atomic_write_file_with_staging(&target, b"replacement\n", Some(&staging))
+            .expect_err("an occupied staging path must block the write");
+
+        assert!(
+            error.starts_with("failed to reserve a temporary file"),
+            "{error}"
+        );
+        assert!(fs::symlink_metadata(&staging).unwrap().is_dir());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"sentinel\n");
+        assert_eq!(fs::read(&target).unwrap(), b"original\n");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn atomic_patch_staging_removes_temporary_file_after_failed_replacement() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::MetadataExt;
+
+        struct ImmutableFile(fs::File);
+
+        impl Drop for ImmutableFile {
+            fn drop(&mut self) {
+                // SAFETY: The file still owns this descriptor.
+                unsafe { libc::fchflags(self.0.as_raw_fd(), 0) };
+            }
+        }
+
+        let fixture = StagingFixture::new();
+        let target = fixture.0.join("target.txt");
+        let staging = fixture.0.join("staging.tmp");
+        fs::write(&target, b"original\n").unwrap();
+        let original = ImmutableFile(fs::File::open(&target).unwrap());
+        let original_inode = original.0.metadata().unwrap().ino();
+        // The flag blocks replacement without blocking writes to the staging file.
+        // SAFETY: The file owns this descriptor.
+        let status = unsafe { libc::fchflags(original.0.as_raw_fd(), libc::UF_IMMUTABLE) };
+        assert_eq!(status, 0, "{}", io::Error::last_os_error());
+
+        let error = atomic_write_file_with_staging(&target, b"replacement\n", Some(&staging))
+            .expect_err("replacing the immutable destination must fail");
+
+        assert!(error.starts_with("failed to replace "), "{error}");
+        assert_eq!(
+            fs::symlink_metadata(&staging).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(fs::symlink_metadata(&target).unwrap().ino(), original_inode);
+        assert_eq!(fs::read(&target).unwrap(), b"original\n");
     }
 
     #[test]

@@ -1426,6 +1426,27 @@ pub struct TurnDiffSummary {
     pub cwd: String,
     pub created_at: String,
     pub revertible: bool,
+    #[serde(default)]
+    pub has_outside_workspace_writes: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TurnDiffRevertibility {
+    Revertible,
+    MissingPreimage,
+    OutsideWorkspace,
+}
+
+impl TurnDiffRevertibility {
+    fn from_flags(revertible: bool, outside: bool) -> Self {
+        if outside {
+            Self::OutsideWorkspace
+        } else if revertible {
+            Self::Revertible
+        } else {
+            Self::MissingPreimage
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4454,49 +4475,51 @@ impl Storage {
         Ok(())
     }
 
-    pub fn upsert_turn_diff(
+    pub(crate) fn upsert_turn_diff(
         &self,
         conversation_id: &str,
         turn_id: &str,
         cwd: &Path,
         diff: &str,
-        revertible: bool,
-    ) -> StorageResult<()> {
+        revertibility: TurnDiffRevertibility,
+    ) -> StorageResult<TurnDiffRevertibility> {
         let created_at = now_string();
         let cwd = cwd.to_string_lossy().to_string();
-        let revertible = if revertible { 1 } else { 0 };
+        let revertible = revertibility == TurnDiffRevertibility::Revertible;
+        let outside = revertibility == TurnDiffRevertibility::OutsideWorkspace;
         let connection = self.connection.lock().expect("storage lock poisoned");
-        connection.execute(
-            "INSERT INTO turn_diffs (conversation_id, turn_id, diff, cwd, created_at, revertible)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        let status = connection.query_row(
+            "INSERT INTO turn_diffs (
+                conversation_id, turn_id, diff, cwd, created_at, revertible, has_outside_workspace_writes
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(conversation_id, turn_id) DO UPDATE SET
                 diff = turn_diffs.diff || excluded.diff,
-                cwd = turn_diffs.cwd,
-                revertible = CASE
-                    WHEN turn_diffs.revertible = 1 AND excluded.revertible = 1 THEN 1
-                    ELSE 0
-                END",
-            params![conversation_id, turn_id, diff, cwd, created_at, revertible],
+                revertible = turn_diffs.revertible AND excluded.revertible,
+                has_outside_workspace_writes =
+                    turn_diffs.has_outside_workspace_writes OR excluded.has_outside_workspace_writes
+             RETURNING revertible, has_outside_workspace_writes",
+            params![conversation_id, turn_id, diff, cwd, created_at, revertible, outside],
+            |row| Ok(TurnDiffRevertibility::from_flags(row.get(0)?, row.get(1)?)),
         )?;
-        Ok(())
+        Ok(status)
     }
 
     pub fn list_turn_diffs(&self, conversation_id: &str) -> StorageResult<Vec<TurnDiffSummary>> {
         let connection = self.connection.lock().expect("storage lock poisoned");
         let mut statement = connection.prepare(
-            "SELECT turn_id, diff, cwd, created_at, revertible
+            "SELECT turn_id, diff, cwd, created_at, revertible, has_outside_workspace_writes
              FROM turn_diffs
              WHERE conversation_id = ?1
              ORDER BY created_at ASC, turn_id ASC",
         )?;
         let rows = statement.query_map(params![conversation_id], |row| {
-            let revertible: i64 = row.get(4)?;
             Ok(TurnDiffSummary {
                 turn_id: row.get(0)?,
                 diff: row.get(1)?,
                 cwd: row.get(2)?,
                 created_at: row.get(3)?,
-                revertible: revertible != 0,
+                revertible: row.get(4)?,
+                has_outside_workspace_writes: row.get(5)?,
             })
         })?;
 
@@ -5974,6 +5997,12 @@ pub(crate) fn run_migrations(connection: &Connection) -> StorageResult<()> {
         apply_approval_policy_migration(connection)?;
         apply_turn_diffs_migration(connection)?;
         apply_turn_snapshot_postconditions_migration(connection)?;
+        if !column_exists(connection, "turn_diffs", "has_outside_workspace_writes")? {
+            connection.execute(
+                "ALTER TABLE turn_diffs ADD COLUMN has_outside_workspace_writes INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
         apply_message_mentions_migration(connection)?;
         apply_approval_policy_skip_all_migration(connection)?;
         apply_auth_session_migration(connection)?;
@@ -12421,14 +12450,14 @@ mod tests {
         let connection = storage.connection.lock().expect("storage lock poisoned");
         assert!(column_exists(&connection, "turn_diffs", "revertible")
             .expect("revertible column should inspect"));
-        let revertible: i64 = connection
+        let flags: (bool, bool) = connection
             .query_row(
-                "SELECT revertible FROM turn_diffs WHERE turn_id = 'turn'",
+                "SELECT revertible, has_outside_workspace_writes FROM turn_diffs WHERE turn_id = 'turn'",
                 [],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .expect("legacy turn diff should query");
-        assert_eq!(revertible, 0);
+        assert_eq!(flags, (false, false));
 
         drop(connection);
         drop(storage);
@@ -15345,10 +15374,22 @@ mod tests {
             )
             .expect("latest postcondition should update");
         storage
-            .upsert_turn_diff(&conversation_id, turn_id, &cwd, "diff-a\n", true)
+            .upsert_turn_diff(
+                &conversation_id,
+                turn_id,
+                &cwd,
+                "diff-a\n",
+                TurnDiffRevertibility::Revertible,
+            )
             .expect("first diff should insert");
         storage
-            .upsert_turn_diff(&conversation_id, turn_id, &cwd, "diff-b\n", true)
+            .upsert_turn_diff(
+                &conversation_id,
+                turn_id,
+                &cwd,
+                "diff-b\n",
+                TurnDiffRevertibility::Revertible,
+            )
             .expect("second diff should append");
 
         let snapshots = storage
@@ -15513,7 +15554,13 @@ mod tests {
             )
             .expect("turn snapshot should insert");
         storage
-            .upsert_turn_diff(&conversation_id, &second_user.id, &cwd, "diff\n", true)
+            .upsert_turn_diff(
+                &conversation_id,
+                &second_user.id,
+                &cwd,
+                "diff\n",
+                TurnDiffRevertibility::Revertible,
+            )
             .expect("turn diff should insert");
 
         {
@@ -15757,7 +15804,13 @@ mod tests {
             )
             .expect("turn snapshot should insert");
         storage
-            .upsert_turn_diff(&conversation_id, "turn-delete", &cwd, "diff\n", true)
+            .upsert_turn_diff(
+                &conversation_id,
+                "turn-delete",
+                &cwd,
+                "diff\n",
+                TurnDiffRevertibility::Revertible,
+            )
             .expect("turn diff should insert");
 
         storage

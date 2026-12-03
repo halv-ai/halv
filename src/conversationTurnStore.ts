@@ -262,16 +262,21 @@ export function upsertTurnDiff(
     return turnDiffs.filter((turnDiff) => turnDiff.turnId !== payload.turnId);
   }
 
-  const existing = turnDiffs.find(
+  const matching = turnDiffs.filter(
     (turnDiff) => turnDiff.turnId === payload.turnId,
   );
+  const first = matching[0];
   const next: TurnDiffSummary = {
     turnId: payload.turnId,
-    diff: `${existing?.diff ?? ""}${payload.diff}`,
-    cwd: existing?.cwd ?? payload.cwd ?? "",
-    createdAt: existing?.createdAt ?? createdAt,
+    diff: matching.map((turnDiff) => turnDiff.diff).join("") + payload.diff,
+    cwd: first?.cwd ?? payload.cwd ?? "",
+    createdAt: first?.createdAt ?? createdAt,
     revertible:
-      existing?.revertible === false ? false : (payload.revertible ?? true),
+      !matching.some((turnDiff) => turnDiff.revertible === false) &&
+      (payload.revertible ?? true),
+    hasOutsideWorkspaceWrites:
+      matching.some((turnDiff) => turnDiff.hasOutsideWorkspaceWrites) ||
+      (payload.hasOutsideWorkspaceWrites ?? first?.hasOutsideWorkspaceWrites),
   };
   return [
     ...turnDiffs.filter((turnDiff) => turnDiff.turnId !== payload.turnId),
@@ -974,6 +979,28 @@ export function createConversationTurnStore({
           state.reasoningByConversation,
           updater,
         ),
+      });
+    },
+    loadPersistedTurnDiffs(conversationId: string, persisted: TurnDiffSummary[]) {
+      const current = state.turnDiffsByConversation[conversationId] ?? [];
+      // A live update can arrive while the persisted diffs are loading.
+      const outsideWriteTurnIds = new Set(
+        current
+          .filter((turnDiff) => turnDiff.hasOutsideWorkspaceWrites)
+          .map((turnDiff) => turnDiff.turnId),
+      );
+      const turnDiffs = persisted.map((turnDiff) =>
+        outsideWriteTurnIds.has(turnDiff.turnId) &&
+        !turnDiff.hasOutsideWorkspaceWrites
+          ? { ...turnDiff, hasOutsideWorkspaceWrites: true }
+          : turnDiff,
+      );
+      commit({
+        ...state,
+        turnDiffsByConversation: {
+          ...state.turnDiffsByConversation,
+          [conversationId]: turnDiffs,
+        },
       });
     },
     setTurnDiffsByConversation(
