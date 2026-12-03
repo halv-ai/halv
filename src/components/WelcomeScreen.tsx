@@ -65,9 +65,15 @@ export function HalvPlans() {
 export function WelcomeScreen({ onGetStarted, onSkip }: WelcomeScreenProps) {
   const t = useT();
   return (
-    <main className="flex min-h-screen w-full items-center justify-center overflow-y-auto bg-surface-base px-6 py-10 text-content-primary">
-      <section aria-labelledby="welcome-title" className="w-full max-w-[920px]">
-        <div className="mb-10 flex items-center gap-3">
+    <main
+      className="flex h-screen w-full flex-col overflow-y-auto bg-surface-base px-6 py-5 text-content-primary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+      tabIndex={0}
+    >
+      <section
+        aria-labelledby="welcome-title"
+        className="mx-auto my-auto w-full max-w-[920px] shrink-0"
+      >
+        <div className="mb-8 flex items-center gap-3">
           <span
             aria-hidden="true"
             className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-xl font-bold text-accent-contrast"
@@ -172,7 +178,7 @@ export function WelcomeScreen({ onGetStarted, onSkip }: WelcomeScreenProps) {
             </p>
           </div>
         </div>
-        <div className="mt-10 max-w-[580px] border-t border-surface-border/20 pt-5">
+        <div className="mt-6 max-w-[580px] border-t border-surface-border/20 pt-5">
           <ConsentCard variant="ask" />
         </div>
       </section>

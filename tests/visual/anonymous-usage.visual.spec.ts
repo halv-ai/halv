@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openVisualState } from "./capture";
 
 // Usage events are opt-in (ADR 0021). The welcome screen and the first-run
 // card ask with two equal buttons and preselect no answer. After an answer
@@ -24,6 +25,67 @@ async function savedPreference(page: Page) {
 
 function askCard(page: Page) {
   return page.getByRole("region", { name: "Help improve Halv", exact: true });
+}
+
+// Check the viewport before clicking. Locator clicks can scroll on their own.
+for (const [width, height, answer, consent] of [
+  [1200, 800, YES, "on"],
+  [900, 640, NO, "off"],
+] as const) {
+  test(`welcome consent is reachable at ${width}×${height}`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    await openVisualState(page, "welcome", "consent=unset");
+    const card = askCard(page);
+    const buttons = [YES, NO].map((name) =>
+      card.getByRole("button", { name, exact: true }),
+    );
+    await expect(card).toBeVisible();
+
+    if (width === 900) {
+      await page.mouse.move(width / 2, height / 2);
+      await page.mouse.wheel(0, 2000);
+    }
+    await expect(card).toBeInViewport({ ratio: 1 });
+    await testInfo.attach("welcome consent", {
+      body: await page.screenshot(), contentType: "image/png",
+    });
+
+    if (width === 1200) {
+      await card.getByText("What is sent", { exact: true }).click();
+      await expect(buttons[0]).not.toBeInViewport();
+      await page.mouse.move(width / 2, height / 2);
+      await page.mouse.wheel(0, 3000);
+    }
+    for (const button of buttons) {
+      await expect(button).toBeInViewport({ ratio: 1 });
+    }
+    if (width === 1200) {
+      await testInfo.attach("expanded consent after wheel scroll", {
+        body: await page.screenshot(), contentType: "image/png",
+      });
+    }
+    expect(await savedPreference(page)).toEqual({ consent: "unset", enabled: false });
+    for (const button of buttons) {
+      await button.click({ trial: true });
+    }
+    await card.getByRole("button", { name: answer, exact: true }).click();
+    await expect.poll(() => savedPreference(page)).toEqual({ consent, enabled: consent === "on" });
+  });
+}
+
+for (const key of ["PageDown", "Space"]) {
+  test(`${key} scrolls the welcome screen at the minimum size`, async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 640 });
+    await openVisualState(page, "welcome", "consent=unset");
+    const share = askCard(page).getByRole("button", { name: YES, exact: true });
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("main")).toBeFocused();
+    await expect(share).not.toBeInViewport();
+    await page.keyboard.press(key);
+    await expect(share).toBeInViewport({ ratio: 1 });
+  });
 }
 
 // Each save fails with "disk full" until restoreSaves.
