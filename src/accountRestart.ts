@@ -170,7 +170,7 @@ export type PaneRestartSteps<Row, Saved> = {
   // Checks the active account before the stop (wallet_restart_check).
   check: () => Promise<WalletRestartCheck>;
   stop: () => Promise<unknown>;
-  waitForExit: () => Promise<void>;
+  waitForExit: (pane: RestartablePane<Row, Saved>) => Promise<void>;
   // Returns the error of a failed resume, if the panel kept it.
   resume: (row: Row, saved: Saved, resumeMissing: AgentResumeMissing) => Promise<unknown>;
   // The session that the pane shows now.
@@ -215,7 +215,7 @@ export async function restartPaneOnActiveAccount<Row, Saved>(
   if (!pane.cliSessionId) throw new Error(steps.messages.noCliSession);
   if (steps.resumeBusy()) return "later";
   await steps.stop();
-  await steps.waitForExit();
+  await steps.waitForExit(pane);
   // Only a session that ran no turn may start again without a transcript.
   const failure = await steps.resume(
     pane.row,

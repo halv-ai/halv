@@ -174,7 +174,7 @@ type TerminalPanelProps = {
   onPromptSubmitSignalHandled?: (sessionId: string, signal: number) => void;
   onPanesChange?: (panes: DiffRailPaneDescriptor[]) => void;
   onRestoreAvailable?: () => void;
-  onSessionsChanged?: (sessions: TerminalSession[]) => void;
+  onSessionsChanged?: (sessions: TerminalSession[], preserveDetached?: boolean) => void;
   onSessionAttached?: (sessionId: string) => void;
   onSessionAttachError?: (sessionId: string, message: string) => void;
   promptSubmitSignals?: Readonly<Record<string, number>>;
@@ -248,6 +248,10 @@ const autoResumeClaimedPaneIds = new Set<string>();
 // worked. Otherwise the conversation shows them again when its last pane
 // closes. Module scope, so the mark outlives a change of conversation.
 const restartStoppedSessionIds = new Set<string>();
+// One late-exit check per session, even if a retry starts in another panel.
+const restartExitChecks = new Map<string, symbol>();
+const RESTART_EXIT_POLL_MS = 1_000;
+const RESTART_EXIT_MAX_POLL_MS = 5_000;
 // Bounded retry for auto-resume: transient startup failures (the sidecar
 // still booting) release the claim after a delay, capped so a persistent
 // failure never loops create/kill. Manual Resume ignores all of this.
@@ -2276,6 +2280,83 @@ export function TerminalPanel({
     await resumeSession(restoredTerminalSession(pane), startFresh, pane);
   }
 
+  const restartPanelMountedRef = useRef(false);
+  useEffect(() => {
+    restartPanelMountedRef.current = true;
+    return () => {
+      restartPanelMountedRef.current = false;
+    };
+  }, []);
+
+  function restartScopeIsCurrent(scopeKey: string) {
+    return restartPanelMountedRef.current && storageKeyRef.current === scopeKey;
+  }
+
+  function publishRestartSessions(scopeKey: string, rows: TerminalSession[]) {
+    const sameScope = restartScopeIsCurrent(scopeKey);
+    const detached = sameScope
+      ? detachedRestoredSessions(
+          restoredPanesRef.current,
+          paneSessionIdsRef.current,
+          dismissedSessionIdsRef.current,
+        ).filter((pane) => !rows.some((row) => row.id === pane.id))
+      : [];
+    onSessionsChangedRef.current([...rows, ...detached], !sameScope);
+  }
+
+  function saveRestartPaneForRetry(scopeKey: string, saved: TerminalPaneState) {
+    if (
+      !restartScopeIsCurrent(scopeKey) ||
+      paneSessionIdsRef.current[saved.paneId] !== saved.sessionId ||
+      dismissedSessionIdsRef.current.has(saved.sessionId)
+    ) return false;
+    // Only the user retries. Auto-resume can start fresh without a transcript.
+    autoResumeClaimedPaneIds.add(saved.paneId);
+    restartStoppedSessionIds.add(saved.sessionId);
+    restoredPanesRef.current = { ...restoredPanesRef.current, [saved.paneId]: saved };
+    setRestoredPanes((current) => ({ ...current, [saved.paneId]: saved }));
+    return true;
+  }
+
+  async function reconcileLateRestartExit(scopeKey: string, saved: TerminalPaneState) {
+    const sessionId = saved.sessionId;
+    const check = Symbol();
+    restartExitChecks.set(sessionId, check);
+    let first = true;
+    let pollMs = RESTART_EXIT_POLL_MS;
+    try {
+      while (restartExitChecks.get(sessionId) === check) {
+        const rows = await ipc.terminal.list().catch(() => null);
+        if (restartExitChecks.get(sessionId) !== check) return;
+        if (rows) {
+          const source = rows.find((row) => row.id === sessionId);
+          const ended = source?.status !== "running";
+          if (first || ended) {
+            if (restartScopeIsCurrent(scopeKey)) {
+              const replacement = ended
+                ? saveRestartPaneForRetry(scopeKey, saved) && (source ?? restoredTerminalSession(saved))
+                : source;
+              if (replacement) {
+                setSessions((current) =>
+                  current.map((row) => row.id === sessionId ? replacement : row),
+                );
+              }
+              setAllRunningCount(rows.filter((row) => row.status === "running").length);
+            }
+            publishRestartSessions(scopeKey, rows);
+            first = false;
+          }
+          if (ended) return;
+        }
+        // A supervised stop sends no exit event. Check only this pending stop.
+        await new Promise<void>((resolve) => setTimeout(resolve, pollMs));
+        pollMs = Math.min(pollMs * 2, RESTART_EXIT_MAX_POLL_MS);
+      }
+    } finally {
+      if (restartExitChecks.get(sessionId) === check) restartExitChecks.delete(sessionId);
+    }
+  }
+
   // After an account switch, a queued pane restarts on the active account
   // when it rests. The same CLI session resumes in the same pane.
   const resumeSessionRef = useRef(resumeSession);
@@ -2300,27 +2381,30 @@ export function TerminalPanel({
         // The close drops the PTY, but the pane shows the old session until
         // the resume binds the new one. It must not resize or write to it.
         terminalStopping.add(sessionId);
-        return agentSessionStore.kill(sessionId);
+        return agentSessionStore.kill(sessionId).then(() => {
+          restartExitChecks.delete(sessionId);
+        });
       },
-      waitForExit: () => waitForTerminalExit(sessionId, () => ipc.terminal.list()),
+      waitForExit: async ({ saved }) => {
+        try {
+          await waitForTerminalExit(sessionId, () => ipc.terminal.list());
+        } catch (cause) {
+          void reconcileLateRestartExit(scopeKey, saved).catch((error) =>
+            console.error("Terminal session refresh failed", error),
+          );
+          throw cause;
+        }
+      },
       resume: (row, saved, resumeMissing) =>
         resumeSessionRef.current(row, false, saved, resumeMissing),
       boundSessionId: (paneId) => paneSessionIdsRef.current[paneId] ?? null,
-      keepForRetry: (paneId, saved) => {
-        // A supervised close sends no exit event, so the app list (the
-        // terminal count of the status bar) still has the stopped session
-        // as running. The resume failed, so it did not refresh the list.
+      keepForRetry: (_paneId, saved) => {
+        // The failed resume did not refresh the app list after the stop.
         void ipc.terminal
           .list()
-          .then((rows) => onSessionsChangedRef.current(rows))
+          .then((rows) => publishRestartSessions(scopeKey, rows))
           .catch((cause) => console.error("Terminal session refresh failed", cause));
-        if (storageKeyRef.current !== scopeKey) return;
-        // The user retries by hand. The automatic resume of saved panes
-        // would launch again with "startFresh" instead of "fail".
-        autoResumeClaimedPaneIds.add(paneId);
-        // A manual resume forgets the stopped session (see resumeSession).
-        restartStoppedSessionIds.add(sessionId);
-        setRestoredPanes((current) => ({ ...current, [paneId]: saved }));
+        if (!saveRestartPaneForRetry(scopeKey, saved)) return;
         // A supervised close sends no exit event, so the row of the stopped
         // session still says "running". Mark it as ended: the pane then
         // shows the saved terminal card with Resume and Start fresh.

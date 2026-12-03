@@ -3083,33 +3083,40 @@ export class FixtureTransport implements Transport {
           (candidate) => candidate.id === stringArg(args, "sessionId"),
         );
         if (!session) throw new Error("Agent session was not found");
-        session.status = "exited";
-        session.exitCode = 0;
-        session.lastActiveAt = new Date().toISOString();
+        const harness = window as Window & {
+          __harnessSupervisedClose?: boolean;
+          __harnessSupervisedExitDelayMs?: number;
+        };
         const terminal = this.terminalSessions.find(
           (candidate) => candidate.id === session.id,
         );
-        // A test can set this to act like a supervised terminal: the close
-        // drops the PTY in the supervisor, and no exit event follows.
-        const supervisedClose = (
-          window as typeof window & { __harnessSupervisedClose?: boolean }
-        ).__harnessSupervisedClose;
-        if (terminal) {
+        // A supervised close sends no terminal event, even if the process exits later.
+        const supervisedClose = harness.__harnessSupervisedClose;
+        const finish = () => {
+          session.status = "exited";
+          session.exitCode = 0;
+          session.lastActiveAt = new Date().toISOString();
+          if (!terminal) return;
           terminal.status = "exited";
           terminal.exitCode = 0;
           terminal.exitedAt = session.lastActiveAt;
-        }
-        if (terminal && supervisedClose) {
-          this.droppedTerminalIds.add(session.id);
-        } else if (terminal) {
-          globalThis.setTimeout(() => {
-            void this.emit("terminal_event", {
-              sessionId: session.id,
-              sequence: 1,
-              kind: "exit",
-              exitCode: 0,
-            });
-          }, 0);
+          if (supervisedClose) {
+            this.droppedTerminalIds.add(session.id);
+          } else {
+            globalThis.setTimeout(() => {
+              void this.emit("terminal_event", {
+                sessionId: session.id,
+                sequence: 1,
+                kind: "exit",
+                exitCode: 0,
+              });
+            }, 0);
+          }
+        };
+        if (terminal && supervisedClose && harness.__harnessSupervisedExitDelayMs) {
+          globalThis.setTimeout(finish, harness.__harnessSupervisedExitDelayMs);
+        } else {
+          finish();
         }
         return clone(session);
       }
