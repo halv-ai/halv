@@ -184,34 +184,7 @@ jobs:
 
       - name: Run Rust tests
         working-directory: src-tauri
-        run: |
-          set +e
-          BIN=$(cargo test --locked --lib --no-run --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable' | grep halv_lib | head -1)
-          echo "binary: $BIN"; nproc
-          ELICIT=extensions::tests::stdio_mcp_tool_call_handles_nested_elicitation
-          LIFE=extensions::tests::stdio_mcp_lifecycle_discovers_tools
-          STRESS=extensions::tests::throwaway_stress_stdio_mcp_exec
-          for round in 1 2 3; do
-            HALV_STRESS_MODE=direct HALV_STRESS_RUNS=500 "$BIN" --exact "$STRESS" --ignored --nocapture 2>&1 | grep STRESS
-            HALV_STRESS_MODE=sh HALV_STRESS_RUNS=500 "$BIN" --exact "$STRESS" --ignored --nocapture 2>&1 | grep STRESS
-          done
-          echo "=== the old test path while the full suite runs (direct, 2000 runs) ==="
-          "$BIN" --skip live_ > suite.out 2>&1 &
-          HALV_STRESS_MODE=direct HALV_STRESS_RUNS=2000 "$BIN" --exact "$STRESS" --ignored --nocapture 2>&1 | grep STRESS
-          wait
-          grep -E "^test result" suite.out
-          echo "=== the fixed tests: 20 full suite runs ==="
-          sfail=0
-          for i in $(seq 1 20); do
-            "$BIN" --skip live_ > suite.out 2>&1
-            grep -E "^test result" suite.out
-            if grep -q -E "^test .* FAILED$" suite.out; then
-              sfail=$((sfail+1)); echo "suite run $i failures:"; grep -E "^test .* FAILED$" suite.out
-              grep -E "panicked at|did not arrive|Text file busy" -A1 suite.out
-            fi
-          done
-          echo "SUITE: $sfail failing runs in 20"
-          exit 0
+        run: cargo test -- --skip live_
 
       - name: Check Rust formatting
         working-directory: src-tauri
@@ -313,20 +286,29 @@ jobs:
           if ($bad.Count -ne 0) { exit 1 }
           Write-Host "Skipping $($known.Count) known Windows failures, each matches one of $($tests.Count) tests."
           $skips = @($known | ForEach-Object { '--skip'; $_ })
-          cargo test --locked --lib --no-run
+          $json = cargo test --locked --lib --no-run --message-format=json
+          $bin = ($json | ForEach-Object { $_ | ConvertFrom-Json } |
+            Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.executable } |
+            Select-Object -First 1).executable
+          Write-Host "binary: $bin"
           $kimi = 'agent_sessions::kimi::tests::concurrent_agent_file_writes_remain_complete'
-          $fail = 0
-          $lost = 0
-          for ($i = 1; $i -le 300; $i++) {
-            $out = cargo test --locked --lib -q -- --exact $kimi --nocapture 2>&1 | Out-String
-            if ($out -match 'KIMI WRITERS: 1 ok') { $lost++ }
-            if ($LASTEXITCODE -ne 0) {
-              $fail++
-              $out -split "`n" | Where-Object { $_ -match 'panicked|should write|denied|violation' } | Select-Object -First 3 | ForEach-Object { Write-Host "run ${i}: $_" }
+          $runs = 0; $passed = 0; $failed = 0; $won = 0; $lost = 0
+          for ($i = 1; $i -le 1500; $i++) {
+            $out = & $bin --exact $kimi --nocapture 2>&1 | Out-String
+            $runs++
+            if ($out -match 'test result: ok\. 1 passed') { $passed++ } else {
+              $failed++
+              $out -split "`n" | Where-Object { $_ -match 'panicked|should|denied|remain' } | Select-Object -First 3 | ForEach-Object { Write-Host "run ${i}: $_" }
             }
+            if ($out -match 'KIMI WRITERS: 2 ok') { $won++ }
+            if ($out -match 'KIMI WRITERS: 1 ok') { $lost++ }
           }
-          Write-Host "KIMI ALONE: $fail failures in 300 runs, $lost runs where one writer lost the replace race"
-          exit 0
+          Write-Host "KIMI TEST: $runs runs, $passed with '1 passed', $failed failed; both writers ok in $won, one writer lost the replace in $lost"
+          for ($round = 1; $round -le 3; $round++) {
+            & $bin --exact agent_sessions::kimi::tests::throwaway_stress_kimi_writers --ignored --nocapture 2>&1 | Select-String 'KIMI STRESS|test result'
+          }
+          cargo test --locked --lib -- --skip live_ @skips
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   validate-release:
     name: Validate release

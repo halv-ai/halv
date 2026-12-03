@@ -1163,6 +1163,82 @@ mod tests {
         session_files::remove(&session_id);
     }
 
+    /// Throwaway CI probe: the two-writer race of
+    /// concurrent_agent_file_writes_remain_complete, many times in one
+    /// process. It counts each outcome.
+    #[test]
+    #[ignore]
+    fn throwaway_stress_kimi_writers() {
+        let runs: usize = std::env::var("HALV_STRESS_RUNS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(2000);
+        let root = session_files::root().expect("tests have a session root");
+        let mut outcomes = std::collections::BTreeMap::<String, usize>::new();
+        for _ in 0..runs {
+            let session_id = format!("stress-agent-file-{}", crate::storage::new_uuid_v4());
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let writers = (0..2)
+                .map(|_| {
+                    let barrier = barrier.clone();
+                    let session_id = session_id.clone();
+                    let root = root.clone();
+                    std::thread::spawn(move || {
+                        session_files::use_test_root(root);
+                        barrier.wait();
+                        agent_file_args(&session_id)
+                    })
+                })
+                .collect::<Vec<_>>();
+            let results = writers
+                .into_iter()
+                .map(|writer| writer.join().unwrap())
+                .collect::<Vec<_>>();
+            let ok = results.iter().filter(|result| result.is_ok()).count();
+            let mut errors = results
+                .iter()
+                .filter_map(|result| result.as_ref().err())
+                .map(|error| {
+                    error
+                        .rsplit(": ")
+                        .next()
+                        .unwrap_or(error.as_str())
+                        .to_string()
+                })
+                .collect::<Vec<_>>();
+            errors.sort();
+            let complete = results
+                .iter()
+                .find_map(|result| result.as_ref().ok())
+                .map(|args| {
+                    fs::read_to_string(&args[1])
+                        .ok()
+                        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                        .is_some()
+                })
+                .unwrap_or(false);
+            let directory = session_files::directory(&session_id).unwrap();
+            let leftovers = fs::read_dir(&directory)
+                .unwrap()
+                .filter(|entry| {
+                    entry
+                        .as_ref()
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .ends_with(".tmp")
+                })
+                .count();
+            *outcomes
+                .entry(format!(
+                    "{ok} ok, errors {errors:?}, complete {complete}, leftovers {leftovers}"
+                ))
+                .or_default() += 1;
+            session_files::remove(&session_id);
+        }
+        println!("KIMI STRESS: {runs} runs: {outcomes:?}");
+    }
+
     #[test]
     fn crux_gate_matrix_controls_kimi_registration() {
         use crate::extensions::CruxActivation;
