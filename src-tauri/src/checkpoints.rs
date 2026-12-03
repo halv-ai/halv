@@ -838,7 +838,9 @@ fn line_ending_changes(
         .stdout
         .split(|b| *b == 0)
         .collect::<Vec<_>>()
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter(|fields| !matches!(fields[2], b"unspecified" | b"unset"))
         .map(|fields| fields[0])
         .collect::<std::collections::HashSet<_>>();
