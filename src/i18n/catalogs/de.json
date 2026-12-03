@@ -885,6 +885,7 @@
   "Lifetime membership": "Lebenslange Mitgliedschaft",
   "Limited monthly savings": "Limited monthly savings",
   "Limited to 100 lifetime members": "Auf 100 lebenslange Mitgliedschaften begrenzt",
+  "Line endings may change ({count})": "Zeilenenden können sich ändern ({count})",
   "Link accounts saved by Orca. Some accounts may need a new sign-in in Halv.": "Verknüpfen Sie die von Orca gespeicherten Konten. Bei manchen Konten müssen Sie sich in Halv erneut anmelden.",
   "Link copied": "Link kopiert",
   "Linked: {linked} · Need sign-in: {needsSignIn} · Unchanged: {unchanged}": "Verknüpft: {linked} · Anmeldung nötig: {needsSignIn} · Unverändert: {unchanged}",

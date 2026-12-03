@@ -885,6 +885,7 @@
   "Lifetime membership": "终身会员",
   "Limited monthly savings": "Limited monthly savings",
   "Limited to 100 lifetime members": "仅限 100 名终身会员",
+  "Line endings may change ({count})": "换行符可能会改变（{count}）",
   "Link accounts saved by Orca. Some accounts may need a new sign-in in Halv.": "关联 Orca 保存的账户。部分账户可能需要在 Halv 中重新登录。",
   "Link copied": "链接已复制",
   "Linked: {linked} · Need sign-in: {needsSignIn} · Unchanged: {unchanged}": "已关联：{linked} · 需要登录：{needsSignIn} · 无变更：{unchanged}",

@@ -420,6 +420,12 @@ function CheckpointConfirmation({
         files={preview.deleted}
         label={t("Deleted ({count})", { count: preview.deleted.length })}
       />
+      <CheckpointFileGroup
+        files={preview.checkoutFormFiles}
+        label={t("Line endings may change ({count})", {
+          count: preview.checkoutFormFiles.length,
+        })}
+      />
       <div className="agent-session-checkpoint-confirm-actions">
         <button disabled={busy} onClick={onCancel} type="button">
           {t("Cancel")}

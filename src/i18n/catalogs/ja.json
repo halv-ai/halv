@@ -885,6 +885,7 @@
   "Lifetime membership": "永久メンバーシップ",
   "Limited monthly savings": "Limited monthly savings",
   "Limited to 100 lifetime members": "永久メンバー100名限定",
+  "Line endings may change ({count})": "改行コードが変わる可能性があります ({count})",
   "Link accounts saved by Orca. Some accounts may need a new sign-in in Halv.": "Orca に保存されているアカウントをリンクします。アカウントによっては Halv でもう一度サインインする必要があります。",
   "Link copied": "リンクをコピーしました",
   "Linked: {linked} · Need sign-in: {needsSignIn} · Unchanged: {unchanged}": "リンク済み：{linked} · サインインが必要：{needsSignIn} · 変更なし：{unchanged}",

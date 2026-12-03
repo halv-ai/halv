@@ -147,6 +147,13 @@ export type AgentSessionCheckpointPreview = {
   modified: string[];
   created: string[];
   deleted: string[];
+  /** Which exact bytes the checkpoint recorded. */
+  exactBytes: "complete" | "partial" | "unrecorded";
+  /**
+   * Modified and created files that a restore writes in the checkout form of
+   * Git, not from recorded exact bytes. Their line endings can change.
+   */
+  checkoutFormFiles: string[];
 };
 
 export type AgentSessionCheckpointRestoreResult =

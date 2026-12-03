@@ -885,6 +885,7 @@
   "Lifetime membership": "Assinatura vitalícia",
   "Limited monthly savings": "Limited monthly savings",
   "Limited to 100 lifetime members": "Limitado a 100 membros vitalícios",
+  "Line endings may change ({count})": "Os fins de linha podem mudar ({count})",
   "Link accounts saved by Orca. Some accounts may need a new sign-in in Halv.": "Vincule as contas salvas pelo Orca. Talvez seja preciso entrar novamente no Halv para usar algumas delas.",
   "Link copied": "Link copiado",
   "Linked: {linked} · Need sign-in: {needsSignIn} · Unchanged: {unchanged}": "Vinculadas: {linked} · Precisam de login: {needsSignIn} · Sem alterações: {unchanged}",

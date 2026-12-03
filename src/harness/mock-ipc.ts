@@ -2773,6 +2773,8 @@ export class FixtureTransport implements Transport {
           modified: [],
           created: [],
           deleted: [],
+          exactBytes: "complete",
+          checkoutFormFiles: [],
         };
       case "agent_session_checkpoint_restore":
         return {
@@ -2781,6 +2783,8 @@ export class FixtureTransport implements Transport {
           modified: [],
           created: [],
           deleted: [],
+          exactBytes: "complete",
+          checkoutFormFiles: [],
         };
       case "agent_login_launch": {
         const agentKind = stringArg(args, "agentKind");
