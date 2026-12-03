@@ -1087,11 +1087,15 @@ mod tests {
     fn concurrent_agent_file_writes_remain_complete() {
         let session_id = format!("concurrent-agent-file-{}", crate::storage::new_uuid_v4());
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let root = session_files::root().expect("tests have a session root");
         let writers = (0..2)
             .map(|_| {
                 let barrier = barrier.clone();
                 let session_id = session_id.clone();
+                let root = root.clone();
                 std::thread::spawn(move || {
+                    // Both writers use the session folder of this test.
+                    session_files::use_test_root(root);
                     barrier.wait();
                     agent_file_args(&session_id).expect("concurrent agent file should write")
                 })
