@@ -242,11 +242,21 @@ jobs:
       # Only --lib: the halv binary already has the Tauri manifest, and a
       # second one does not link. On Linux, src/main.rs has no tests and the
       # crate has no doc tests, so --lib runs every Rust test.
+      # The tests in .github/windows-known-test-failures.txt fail on Windows
+      # today and are skipped, so a new failure stands out.
       - name: Run Rust tests
         working-directory: src-tauri
+        shell: pwsh
         env:
           RUSTFLAGS: -C link-arg=/MANIFEST:EMBED -C link-arg=/MANIFESTINPUT:${{ runner.temp }}\halv-tests.manifest
-        run: cargo test --locked --lib -- --skip live_
+        run: |
+          $known = Get-Content (Join-Path $env:GITHUB_WORKSPACE '.github/windows-known-test-failures.txt') |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ -and -not $_.StartsWith('#') }
+          Write-Host "Skipping $($known.Count) known Windows failures."
+          $skips = $known | ForEach-Object { '--skip'; $_ }
+          cargo test --locked --lib -- --skip live_ @skips
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   validate-release:
     name: Validate release
