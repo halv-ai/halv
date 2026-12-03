@@ -111,7 +111,8 @@ esac
       },
     });
     assert.ifError(result.error);
-    return { result, dmg, calls: readFileSync(log, "utf8").trim().split("\n") };
+    const calls: string[] = readFileSync(log, "utf8").trim().split("\n");
+    return { result, dmg, calls };
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -131,7 +132,6 @@ for (const arch of ["aarch64", "x86_64"]) {
       `validate: ${dmg}`,
       `spctl: open ${dmg}`,
       `spctl: install ${dmg}`,
-      `distribution: ${dmg}`,
       `attach: ${dmg}`,
       "codesign: Halv.app",
       "validate: Halv.app",
@@ -170,10 +170,10 @@ test("fails the build if Gatekeeper rejects the finished DMG", unix, () => {
   assert.equal(calls.at(-1), `spctl: install ${dmg}`);
 });
 
-test("fails the build if distribution policy rejects the finished DMG", unix, () => {
-  const { result, dmg, calls } = buildDmg({ fail: "policy-Halv_fixture_aarch64.dmg" });
-  assert.equal(result.status, 70, result.stderr);
-  assert.equal(calls.at(-1), `distribution: ${dmg}`);
+test("uses app distribution policy only on the app, not the disk image", unix, () => {
+  const { result, calls } = buildDmg({ fail: "policy-Halv_fixture_aarch64.dmg" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(calls.filter(call => call.startsWith("distribution:")), ["distribution: Halv.app"]);
 });
 
 test("retries a busy detach without repeating submission or stapling", unix, () => {

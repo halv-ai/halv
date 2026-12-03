@@ -526,7 +526,11 @@ Local development builds do not use this release gate.
    | Integrity and signature | `hdiutil verify`, `codesign --verify --strict` | `codesign --verify --deep --strict` |
    | Ticket | `xcrun stapler validate` | `xcrun stapler validate` |
    | Gatekeeper | `spctl -a -t open` and `spctl -a -t install`, both with `--context context:primary-signature` | `spctl -a -t execute` |
-   | Distribution | `syspolicy_check distribution` | `syspolicy_check distribution` |
+   | Distribution | Not applicable; use the disk image checks above | `syspolicy_check distribution` |
+
+   `syspolicy_check distribution` is an app check. On macOS 15 it can report
+   an internal XProtect error on a valid stapled DMG. The DMG must still pass
+   its signature, ticket, and Gatekeeper checks.
 
 5. After the script succeeds, `tauri-action` collects and uploads the final
    files to the draft. Do not sign or rebuild the DMG after stapling. The

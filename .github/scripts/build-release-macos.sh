@@ -44,7 +44,8 @@ codesign --verify --strict --verbose=2 "$dmg"
 xcrun stapler validate "$dmg"
 spctl -a -t open --context context:primary-signature -vv "$dmg"
 spctl -a -t install --context context:primary-signature -vv "$dmg"
-syspolicy_check distribution "$dmg"
+# Use syspolicy_check on the app, not the disk image. On macOS 15 it can
+# report an Internal Xprotect Error on a valid stapled DMG.
 
 # Check the app from the finished image, without changing it or launching it.
 detach_dmg() {
