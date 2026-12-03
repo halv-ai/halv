@@ -12,6 +12,7 @@ import { cloudAccess } from "../halvCloud.ts";
 import { HalvCloudCard } from "./HalvCloudCard";
 import { AccountWalletList, useWalletSnapshot } from "./AccountWallet";
 import { TerminalPanel } from "./TerminalPanel";
+import { closeOrphanTerminalSession } from "../terminalClose";
 
 type ConnectableAgent = "antigravity" | "claude" | "codex" | "gemini";
 
@@ -46,7 +47,8 @@ type PendingWalletAdd = WalletPendingAdd & { provider: WalletProvider; target?: 
 type WalletManagementPending = "owner" | "import" | null;
 
 // How the save of a new wallet account starts. The login terminal is still
-// open after "button"; it is gone after "closed" and "exited".
+// open after "button"; its panel is gone after "closed", and its process
+// after "exited".
 type WalletAddTrigger = "button" | "closed" | "exited";
 
 /** Opens Connections from outside Settings. It can also start an account sign-in. */
@@ -66,6 +68,8 @@ type Props = {
   onChatGptLogin: () => void;
   onChatGptLogout: () => void;
   onConnectionsChanged: () => void;
+  // The terminal list changed (the sidebar lists terminals).
+  onTerminalSessionsChanged?: () => void;
   // A provider whose account sign-in starts when the probe is ready.
   walletAddRequest?: WalletProvider | null;
   onWalletAddRequestHandled?: () => void;
@@ -98,6 +102,7 @@ export function SettingsConnections(props: Props) {
   const walletAddSavingRef = useRef(false);
   const [walletAddMessage, setWalletAddMessage] = useState<string | null>(null);
   const walletAddSectionRef = useRef<HTMLElement>(null);
+  const walletAddMessageRef = useRef<HTMLParagraphElement>(null);
   const walletVersion = useWalletSnapshot().version;
 
   const refresh = useCallback(async () => {
@@ -140,6 +145,10 @@ export function SettingsConnections(props: Props) {
   useEffect(() => {
     if (walletTerminalId) walletAddSectionRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [walletTerminalId]);
+  // The panel can be at the top edge of the view when a message shows.
+  useEffect(() => {
+    if (walletAddMessage) walletAddMessageRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [walletAddMessage]);
   useEffect(() => {
     if (!walletTerminalId) return;
     let disposed = false;
@@ -195,17 +204,24 @@ export function SettingsConnections(props: Props) {
     }
   }
 
+  // An ended sign-in leaves nothing behind: Halv stops the login terminal
+  // and forgets its row, so it leaves the sidebar and no later panel shows
+  // it again. Only the terminal that this sign-in opened goes.
   function dismissWalletTerminal(terminalId: string) {
-    void ipc.terminal.close({ sessionId: terminalId }).catch(() => undefined);
+    void closeOrphanTerminalSession(terminalId, {
+      closeTerminal: (sessionId) => ipc.terminal.close({ sessionId }),
+      forgetTerminal: (sessionId) => ipc.terminal.forget({ sessionId }),
+    })
+      .catch(() => undefined)
+      .finally(() => props.onTerminalSessionsChanged?.());
   }
 
   // After "closed" or "exited", an unfinished sign-in can no longer finish,
-  // so Halv deletes its folder.
+  // so Halv deletes its folder. The folder of a saved account stays.
   async function saveWalletAdd(trigger: WalletAddTrigger) {
     const current = walletAddRef.current;
     if (!current || walletAddSavingRef.current) return;
     walletAddSavingRef.current = true;
-    const terminalClosed = trigger === "closed";
     setWalletAddPending(true);
     setWalletAddMessage(null);
     const name = walletProviderName(current.provider);
@@ -217,16 +233,16 @@ export function SettingsConnections(props: Props) {
           return;
         }
         await walletStore.cancelAdd(current.provider, current.pendingId);
-        if (!terminalClosed) dismissWalletTerminal(current.terminalId);
+        dismissWalletTerminal(current.terminalId);
         setWalletAdd(null);
         setWalletAddMessage(t("The {provider} sign-in did not finish, so Halv did not add the account.", { provider: name }));
         return;
       }
-      if (!terminalClosed) dismissWalletTerminal(current.terminalId);
+      dismissWalletTerminal(current.terminalId);
       setWalletAdd(null);
       props.onConnectionsChanged();
     } catch (cause) {
-      if (!terminalClosed) dismissWalletTerminal(current.terminalId);
+      dismissWalletTerminal(current.terminalId);
       setWalletAdd(null);
       setWalletAddMessage(String(cause) === "wallet-sign-in-mismatch"
         ? t("The sign-in did not match the account you chose. Try again.")
@@ -287,7 +303,7 @@ export function SettingsConnections(props: Props) {
           scroll anchoring. Below the cards, that growth moved
           "Connect ChatGPT" into the place of "Save account". Here, the card
           headers take that place after the save, and they have no action. */}
-      {walletAddMessage ? <p className="text-xs text-danger" role="alert">{walletAddMessage}</p> : null}
+      {walletAddMessage && !walletAdd ? <p className="text-xs text-danger" ref={walletAddMessageRef} role="alert">{walletAddMessage}</p> : null}
       {walletAdd ? (
         <section className="space-y-2" aria-label={t("Add {provider} account", { provider: walletProviderName(walletAdd.provider) })} ref={walletAddSectionRef}>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -301,7 +317,10 @@ export function SettingsConnections(props: Props) {
               <button type="button" className="settings-secondary-action" disabled={walletAddPending} onClick={() => void saveWalletAdd("button")}>{walletAddPending ? t("Saving...") : t("Save account")}</button>
             </div>
           </div>
-          <div className="h-[26rem] overflow-hidden rounded-xl border border-surface-border/30"><TerminalPanel open project={null} workspaceId={null} focusSessionId={walletAdd.terminalId} shortcutOverrides={shortcutOverrides} onClose={() => void saveWalletAdd("closed")} /></div>
+          {/* Under the buttons, so the message does not move them, and in the
+              panel, so it is in view when the panel is at the top edge. */}
+          {walletAddMessage ? <p className="text-xs text-danger" ref={walletAddMessageRef} role="alert">{walletAddMessage}</p> : null}
+          <div className="h-[26rem] overflow-hidden rounded-xl border border-surface-border/30"><TerminalPanel open project={null} workspaceId={null} focusSessionId={walletAdd.terminalId} signInSessionId={walletAdd.terminalId} shortcutOverrides={shortcutOverrides} onClose={() => void saveWalletAdd("closed")} /></div>
         </section>
       ) : null}
       <div className="settings-provider-grid">

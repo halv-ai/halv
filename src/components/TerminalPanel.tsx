@@ -204,6 +204,11 @@ type TerminalPanelProps = {
   onLastPaneClosed?: () => void;
   /** The live title (OSC) of the active pane, for the title of a shell tab. */
   onActiveTitleChange?: (title: string | null) => void;
+  /** The login terminal of a sign-in (Settings › Add account). The panel
+   *  shows only this session, offers no new shell, and never saves or
+   *  restores panes. A saved pane of an ended login would come back on the
+   *  next sign-in and start a shell there. */
+  signInSessionId?: string | null;
   /** A tab body has no header of its own (ADR 0010, S7): its pane title
    *  bars are the only header, as in Orca. The visible body shows its
    *  savings meter in this element of the app header. */
@@ -480,6 +485,7 @@ export function TerminalPanel({
   shellExitRules = false,
   onLastPaneClosed,
   onActiveTitleChange,
+  signInSessionId = null,
   headerSlot = null,
 }: TerminalPanelProps) {
   const t = useT();
@@ -514,9 +520,11 @@ export function TerminalPanel({
     conversationId: boundConversationId,
     shellTabId,
     agentSessionId: agentEntry?.session.id ?? null,
+    signInSessionId,
     workspaceId,
     projectId: project?.id ?? null,
   });
+  const savesPanes = !signInSessionId;
   // Mount registry (ADR 0010, P4): only the panel that holds the scope
   // restores, refreshes, persists and resumes it. A second panel on the
   // same scope waits and shows a short note.
@@ -977,6 +985,12 @@ export function TerminalPanel({
     dismissedSessionIdsRef.current.clear();
     resumeAttemptsRef.current.clear();
     supervisorProtocolMismatchRef.current = false;
+    if (!savesPanes) {
+      // A sign-in panel has nothing saved to read.
+      restoreWriteBlockedKeysRef.current.delete(storageKey);
+      setRestoreReadyKey(storageKey);
+      return undefined;
+    }
     let disposed = false;
     const restoreRequest = ipc.terminal.restoreRead({ scope: storageKey }).then(async (saved) => {
       const status = await ipc.terminal.supervisorStatus().catch(
@@ -1037,10 +1051,10 @@ export function TerminalPanel({
     return () => {
       disposed = true;
     };
-  }, [claimed, storageKey]);
+  }, [claimed, savesPanes, storageKey]);
 
   useEffect(() => {
-    if (!claimed || closingGuardRef.current) return;
+    if (!claimed || closingGuardRef.current || !savesPanes) return;
     if (skipPersistKeyRef.current === storageKey) {
       skipPersistKeyRef.current = null;
       return;
@@ -1048,10 +1062,10 @@ export function TerminalPanel({
     if (loadedStorageKeyRef.current === storageKey) {
       writeStoredLayout(storageKey, layout);
     }
-  }, [claimed, layout, storageKey]);
+  }, [claimed, layout, savesPanes, storageKey]);
 
   useEffect(() => {
-    if (!claimed || closingGuardRef.current) return;
+    if (!claimed || closingGuardRef.current || !savesPanes) return;
     if (restoreReadyKey !== storageKey) return;
     if (restoreWriteBlockedKeysRef.current.has(storageKey)) return;
     if (resumeGuardRef.current.active()) return;
@@ -1082,6 +1096,7 @@ export function TerminalPanel({
     restoreReadyKey,
     restoredPanes,
     resumeFallbackPanes,
+    savesPanes,
     sessions,
     storageKey,
   ]);
@@ -1348,13 +1363,15 @@ export function TerminalPanel({
         listedRows.filter((session) => session.status === "running").length,
       );
       const storedLeafIds = new Set(allLayoutLeafIds(layoutRef.current));
-      const binding: TerminalPanelBinding = shellTabId
-        ? { kind: "shellTab", shellTabId }
-        : boundConversationId
-          ? { kind: "conversation", conversationId: boundConversationId }
-          : agentSessionId
-            ? { kind: "agent", agentSessionId }
-            : { kind: "classic" };
+      const binding: TerminalPanelBinding = signInSessionId
+        ? { kind: "signIn", sessionId: signInSessionId }
+        : shellTabId
+          ? { kind: "shellTab", shellTabId }
+          : boundConversationId
+            ? { kind: "conversation", conversationId: boundConversationId }
+            : agentSessionId
+              ? { kind: "agent", agentSessionId }
+              : { kind: "classic" };
       let rows = listedRows.filter((session) => {
         if (dismissedSessionIdsRef.current.has(session.id)) return false;
         const paneId = paneIdForSession(paneSessionIdsRef.current, session.id);
@@ -1419,7 +1436,7 @@ export function TerminalPanel({
       setRefreshedKey(scopeKey);
       return rows;
     },
-    [agentSessionId, boundConversationId, shellTabId],
+    [agentSessionId, boundConversationId, shellTabId, signInSessionId],
   );
 
   async function retrySupervisorConnection(session: TerminalSession) {
@@ -2708,12 +2725,14 @@ export function TerminalPanel({
       }
 
       try {
-        const payload = await writeClosedTerminalRestore(closeSnapshot, {
-          writeLayout: writeStoredLayout,
-          writeRestore: (value) => ipc.terminal.restoreWrite(value),
-        });
-        if (storageKeyRef.current === closeSnapshot.scope) {
-          lastRestoreWriteRef.current = JSON.stringify(payload);
+        if (savesPanes) {
+          const payload = await writeClosedTerminalRestore(closeSnapshot, {
+            writeLayout: writeStoredLayout,
+            writeRestore: (value) => ipc.terminal.restoreWrite(value),
+          });
+          if (storageKeyRef.current === closeSnapshot.scope) {
+            lastRestoreWriteRef.current = JSON.stringify(payload);
+          }
         }
       } catch (cause) {
         deferredError ??= cause;
@@ -2885,15 +2904,16 @@ export function TerminalPanel({
   const shellRequestRef = useRef<() => void>(NOOP);
   shellRequestRef.current = () => void openShellFromHeader();
   // A shell tab panel answers through the mount registry only. In the
-  // older registry, it would share the "" key with the bottom panel.
+  // older registry, it would share the "" key with the bottom panel. A
+  // sign-in panel opens no shell, so it never takes the command.
   useEffect(
     () =>
-      claimed && !shellTabId
+      claimed && !shellTabId && !signInSessionId
         ? registerTerminalShellRequest(boundConversationId, () =>
             shellRequestRef.current(),
           )
         : undefined,
-    [boundConversationId, claimed, shellTabId],
+    [boundConversationId, claimed, shellTabId, signInSessionId],
   );
 
   // The tab close procedure (ADR 0010): stop every process of the panel,
@@ -3164,21 +3184,23 @@ export function TerminalPanel({
               </span>
             ) : null}
 
-            <button
-              aria-label={t("New shell")}
-              className="terminal-icon-button terminal-new-shell-button"
-              disabled={
-                opening ||
-                (activeSession
-                  ? openingLeafIds.has(activeSession.id)
-                  : Boolean(agentEntry) || !project)
-              }
-              onClick={() => void openShellFromHeader()}
-              title={t("Open a shell beside the active terminal pane.")}
-              type="button"
-            >
-              +
-            </button>
+            {signInSessionId ? null : (
+              <button
+                aria-label={t("New shell")}
+                className="terminal-icon-button terminal-new-shell-button"
+                disabled={
+                  opening ||
+                  (activeSession
+                    ? openingLeafIds.has(activeSession.id)
+                    : Boolean(agentEntry) || !project)
+                }
+                onClick={() => void openShellFromHeader()}
+                title={t("Open a shell beside the active terminal pane.")}
+                type="button"
+              >
+                +
+              </button>
+            )}
             {!agentEntry ? (
               <button
                 aria-label={t("Close terminal panel")}
@@ -3351,8 +3373,11 @@ export function TerminalPanel({
                 ? (leafId, operation) => rearrangePane(leafId, operation)
                 : null
             }
-            onSplit={(session, direction, choiceId) =>
-              void splitPane(session, direction, choiceId)
+            onSplit={
+              signInSessionId
+                ? undefined
+                : (session, direction, choiceId) =>
+                    void splitPane(session, direction, choiceId)
             }
             onTitle={(sessionId, title) =>
               setSessionTitles((current) => ({ ...current, [sessionId]: title }))
@@ -3553,7 +3578,7 @@ type TerminalLayoutRendererProps = {
     pane: TerminalPaneState,
   ) => void;
   onRetrySupervisor: (session: TerminalSession) => void;
-  onSplit: (
+  onSplit?: (
     session: TerminalSession,
     direction: TerminalPaneSplitDirection,
     choiceId: "duplicate" | string,
@@ -3661,8 +3686,11 @@ function TerminalLayoutRenderer(props: TerminalLayoutRendererProps) {
             ? () => props.onResume(session, true, startFreshPane)
             : undefined
         }
-        onSplit={(direction, choiceId) =>
-          props.onSplit(session, direction, choiceId)
+        onSplit={
+          props.onSplit
+            ? (direction, choiceId) =>
+                props.onSplit!(session, direction, choiceId)
+            : undefined
         }
         onSwap={
           props.onRearrange

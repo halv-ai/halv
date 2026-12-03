@@ -72,6 +72,12 @@ test("a shell tab panel has its own scope, and a conversation wins over it", () 
   );
 });
 
+test("a sign-in panel has its own scope, never the panel without a project", () => {
+  const key = terminalPanelStorageKey({ conversationId: null, signInSessionId: "login-1", workspaceId: null, projectId: null });
+  assert.equal(key, "halv.terminal-layout.v1:sign-in:login-1");
+  assert.notEqual(key, terminalPanelStorageKey({ conversationId: null, workspaceId: null, projectId: null }));
+});
+
 test("last-active relaunch selects only an existing conversation", () => {
   const storage = memoryStorage();
   writeLastActiveConversationId("conversation-b", storage);

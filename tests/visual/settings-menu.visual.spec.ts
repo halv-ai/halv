@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test("settings separates billing and AI connections and preserves provider access", async ({ page }, testInfo) => {
   await page.goto("/ux-audit.html?state=marketing-app-dark");
@@ -244,3 +244,169 @@ test("Add account saves on its own when the login command ends before the panel 
     await expect(addSection).toBeHidden();
   }
 });
+
+async function openConnections(page: Page) {
+  await page.goto("/ux-audit.html?state=marketing-app-dark");
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("button", { name: /^AI connections/ }).click();
+  return dialog;
+}
+
+async function terminalRows(page: Page) {
+  return page.evaluate(async () => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath);
+    const rows = (await ipc.terminal.list()) as Array<{ id: string; projectName: string; status: string }>;
+    return rows.map(({ id, projectName, status }) => ({ id, projectName, status }));
+  });
+}
+
+test("an ended sign-in leaves no login pane, terminal row, or restored shell behind", async ({ page }) => {
+  const dialog = await openConnections(page);
+  // A plain shell of the user, without a conversation. A panel without an
+  // owner lists such shells, so the sign-in panel must not show or touch it.
+  const userShellId = await page.evaluate(async () => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath);
+    const runtime = window as unknown as { __walletCancels: string[] };
+    runtime.__walletCancels = [];
+    const cancel = ipc.wallet.addCancel;
+    ipc.wallet.addCancel = async (args: { provider: string; pendingId: string }) => {
+      runtime.__walletCancels.push(args.pendingId);
+      return cancel(args);
+    };
+    const shell = await ipc.terminal.open({ projectId: 1, workspaceId: null, cols: 80, rows: 24, executionProfile: "full_access" });
+    return shell.id as string;
+  });
+  const before = await terminalRows(page);
+  const rounds = [
+    { card: "Codex", provider: "Codex", end: "save" },
+    { card: "Claude Code", provider: "Claude", end: "cancel" },
+    { card: "Codex", provider: "Codex", end: "exit" },
+    { card: "Claude Code", provider: "Claude", end: "save" },
+  ] as const;
+  for (const round of rounds) {
+    await dialog.getByRole("region", { name: round.card, exact: true }).getByRole("button", { name: "Add account", exact: true }).click();
+    const addSection = dialog.getByRole("region", { name: `Add ${round.provider} account`, exact: true });
+    await expect(addSection.getByRole("button", { name: "Save account", exact: true })).toBeVisible();
+    // The panel shows the new login terminal only: no ended login, no
+    // restored shell, and no shell of the user.
+    const panes = addSection.locator("[data-terminal-session-id]");
+    await expect(panes).toHaveCount(1);
+    const loginId = await panes.getAttribute("data-terminal-session-id");
+    expect(loginId).toMatch(/-wallet-login-\d+$/);
+    // The sign-in panel opens no shell of its own.
+    await expect(addSection.getByRole("button", { name: "New shell", exact: true })).toHaveCount(0);
+    await expect(addSection.locator(".terminal-split-menu")).toHaveCount(0);
+    if (round.end === "save") {
+      await addSection.getByRole("button", { name: "Save account", exact: true }).click();
+    } else if (round.end === "cancel") {
+      await addSection.getByRole("button", { name: "Cancel", exact: true }).click();
+    } else {
+      // The login command exits by itself after the sign-in.
+      await page.evaluate(async (sessionId) => {
+        const modulePath = "/src/harness/mock-ipc.ts";
+        const { exitHarnessTerminal } = await import(modulePath);
+        await exitHarnessTerminal(sessionId, { exitCode: 0 });
+      }, loginId!);
+    }
+    await expect(addSection).toBeHidden();
+    // The login terminal is gone from the backend and from the sidebar.
+    await expect.poll(async () => (await terminalRows(page)).filter((row) => row.id === loginId)).toEqual([]);
+    await expect(page.locator("aside").getByText(/^(codex|claude) login$/)).toHaveCount(0);
+  }
+  const after = await terminalRows(page);
+  // No restored shell started, and every other terminal is as before.
+  expect(after.filter((row) => row.projectName === "Shell")).toEqual([]);
+  expect(after).toEqual(before);
+  expect(after.find((row) => row.id === userShellId)?.status).toBe("running");
+  const storage = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes("sign-in:") || key.endsWith("panel:global")));
+  expect(storage).toEqual([]);
+  // Only the cancelled sign-in lost its folder.
+  expect(await page.evaluate(() => (window as unknown as { __walletCancels: string[] }).__walletCancels)).toEqual(["pending2"]);
+  await expect(dialog.getByRole("region", { name: "Codex", exact: true }).getByRole("radio", { name: /work2@example\.com/ })).toBeChecked();
+});
+
+for (const viewport of [{ width: 1200, height: 800 }, { width: 390, height: 740 }]) {
+  test(`a long account e-mail truncates inside the card at ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
+    const email = "a.very.long.account.name.for.testing.overflow@a-very-long-company-domain.example.com";
+    await page.setViewportSize(viewport);
+    await page.goto("/ux-audit.html?state=marketing-app-dark");
+    await page.evaluate((next) => {
+      (window as unknown as { __harnessWalletAddEmail: string }).__harnessWalletAddEmail = next;
+    }, email);
+    await page.getByLabel("Workspace and application menu", { exact: true }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+    await dialog.getByRole("button", { name: /^AI connections/ }).click();
+    const codexCard = dialog.getByRole("region", { name: "Codex", exact: true });
+    await codexCard.getByRole("button", { name: "Add account", exact: true }).click();
+    await dialog.getByRole("region", { name: "Add Codex account", exact: true }).getByRole("button", { name: "Save account", exact: true }).click();
+    await expect(codexCard.getByRole("radio", { name: /a-very-long-company-domain/ })).toBeChecked();
+    const label = codexCard.getByTitle(email, { exact: true });
+    await expect(label).toHaveText(email);
+    const layout = await codexCard.evaluate((card) => {
+      const cardBox = card.getBoundingClientRect();
+      const scroller = document.querySelector(".settings-content")!;
+      return {
+        cardRight: cardBox.right,
+        rowRights: [...card.querySelectorAll("fieldset > div")].map((row) => row.getBoundingClientRect().right),
+        scrollerOverflow: scroller.scrollWidth - scroller.clientWidth,
+      };
+    });
+    for (const right of layout.rowRights) expect(right).toBeLessThanOrEqual(layout.cardRight);
+    expect(layout.scrollerOverflow).toBe(0);
+    // The text is cut with an ellipsis, and the title holds the full address.
+    expect(await label.evaluate((element) => [element.scrollWidth > element.clientWidth, getComputedStyle(element).textOverflow])).toEqual([true, "ellipsis"]);
+    await codexCard.screenshot({ animations: "disabled", path: testInfo.outputPath(`settings-long-email-${viewport.width}.png`) });
+  });
+}
+
+for (const anchoring of ["auto", "none"]) {
+  test(`the unfinished sign-in message shows when the panel is at the top edge (overflow-anchor ${anchoring})`, async ({ page }, testInfo) => {
+    const dialog = await openConnections(page);
+    await page.evaluate(async () => {
+      const modulePath = "/src/ipc.ts";
+      const { ipc } = await import(modulePath);
+      // The login is not done yet: the save adds no account.
+      ipc.wallet.addFinish = async () => ({ state: await ipc.wallet.list(), added: false });
+    });
+    // WKWebView can keep the view still when content above grows, as
+    // Chromium does with overflow-anchor; check both cases.
+    const scroller = dialog.locator(".settings-content");
+    const add = dialog.getByRole("region", { name: "Codex", exact: true }).getByRole("button", { name: "Add account", exact: true });
+    await scroller.evaluate((element, mode) => {
+      element.style.overflowAnchor = mode;
+      element.scrollTop = element.scrollHeight;
+    }, anchoring);
+    // Come from the bottom: scroll up only until Add account is at the top edge.
+    await add.evaluate((button) => {
+      const element = document.querySelector(".settings-content")!;
+      element.scrollTop -= element.getBoundingClientRect().top - button.getBoundingClientRect().top + 4;
+    });
+    await add.evaluate((button: HTMLButtonElement) => button.click());
+    const addSection = dialog.getByRole("region", { name: "Add Codex account", exact: true });
+    const save = addSection.getByRole("button", { name: "Save account", exact: true });
+    await expect(save).toBeVisible();
+    // The panel opens with its top at the top edge of the view.
+    await expect.poll(() => page.evaluate(() => {
+      const top = document.querySelector(".settings-content")!.getBoundingClientRect().top;
+      const section = document.querySelector("section[aria-label='Add Codex account']")!.getBoundingClientRect().top;
+      return Math.round(section - top);
+    })).toBe(0);
+    const saveBox = await save.boundingBox();
+    await save.evaluate((button: HTMLButtonElement) => button.click());
+    const message = dialog.getByRole("alert").filter({ hasText: "The Codex sign-in has not finished yet." });
+    await expect(message).toHaveCount(1);
+    await expect.poll(async () => {
+      const view = await scroller.boundingBox();
+      const box = await message.boundingBox();
+      return Boolean(view && box && box.y >= view.y && box.y + box.height <= view.y + view.height);
+    }).toBe(true);
+    // The message does not move Save account.
+    expect(await save.boundingBox()).toEqual(saveBox);
+    await dialog.screenshot({ animations: "disabled", path: testInfo.outputPath(`settings-unfinished-${anchoring}.png`) });
+  });
+}

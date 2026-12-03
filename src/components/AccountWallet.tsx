@@ -172,9 +172,11 @@ export function AccountWalletList({
           {t("Synced with Orca")}
         </p>
       ) : null}
+      {/* A fieldset is as wide as its content by default, so a long e-mail
+          made the rows wider than the card. */}
       <fieldset
         aria-label={t("{provider} accounts", { provider: name })}
-        className="space-y-1"
+        className="min-w-0 space-y-1"
         disabled={busy}
       >
         <AccountRow

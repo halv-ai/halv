@@ -12034,6 +12034,11 @@ function App() {
         onCredentialProfilesChanged={
           refreshCredentialProfilesAfterSettingsChange
         }
+        onTerminalSessionsChanged={() => {
+          void refreshTerminalSessions().catch((error) =>
+            console.error("Terminal session refresh failed", error),
+          );
+        }}
         credentialProfilesFocusSignal={settingsCredentialProfilesFocusSignal}
         connectionsRequest={settingsConnectionsRequest}
         onLoginChatGpt={handleChatGptLogin}

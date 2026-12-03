@@ -142,6 +142,8 @@ type SettingsPanelProps = {
   onInstallHeadroom: () => Promise<SidecarStatus>;
   onUpdateHeadroom: () => Promise<SidecarStatus>;
   onCredentialProfilesChanged: () => void;
+  // A sign-in in Connections closed its login terminal.
+  onTerminalSessionsChanged?: () => void;
   credentialProfilesFocusSignal?: number;
   memoriesFocusSignal?: number;
   privacyFocusSignal?: number;
@@ -175,6 +177,7 @@ export function SettingsPanel({
   onInstallHeadroom,
   onUpdateHeadroom,
   onCredentialProfilesChanged,
+  onTerminalSessionsChanged,
   credentialProfilesFocusSignal = 0,
   memoriesFocusSignal = 0,
   privacyFocusSignal = 0,
@@ -2279,6 +2282,7 @@ export function SettingsPanel({
               onChatGptLogin={() => void onLoginChatGpt()}
               onChatGptLogout={() => void logout()}
               onConnectionsChanged={onCredentialProfilesChanged}
+              onTerminalSessionsChanged={onTerminalSessionsChanged}
               onWalletAddRequestHandled={() => setPendingWalletAdd(null)}
               walletAddRequest={pendingWalletAdd}
             /> : null}

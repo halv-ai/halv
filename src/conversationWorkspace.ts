@@ -15,25 +15,29 @@ export type TranscriptScrollState = {
 };
 
 // The scope of a panel. A conversation wins over a shell tab, as in the
-// owner rule of a session (ADR 0010, P1).
+// owner rule of a session (ADR 0010, P1). A sign-in panel has its own scope,
+// so it never shares saved panes with the panel without a project.
 export function terminalPanelStorageKey(input: {
   conversationId: string | null;
   shellTabId?: string | null;
   agentSessionId?: string | null;
+  signInSessionId?: string | null;
   workspaceId: string | null;
   projectId: number | null;
 }) {
-  const scope = input.conversationId
-    ? `conversation:${input.conversationId}`
-    : input.shellTabId
-      ? `shell:${input.shellTabId}`
-      : input.agentSessionId
-        ? `agent:${input.agentSessionId}`
-        : input.workspaceId
-          ? `workspace:${input.workspaceId}`
-          : input.projectId !== null
-            ? `project:${input.projectId}`
-            : "panel:global";
+  const scope = input.signInSessionId
+    ? `sign-in:${input.signInSessionId}`
+    : input.conversationId
+      ? `conversation:${input.conversationId}`
+      : input.shellTabId
+        ? `shell:${input.shellTabId}`
+        : input.agentSessionId
+          ? `agent:${input.agentSessionId}`
+          : input.workspaceId
+            ? `workspace:${input.workspaceId}`
+            : input.projectId !== null
+              ? `project:${input.projectId}`
+              : "panel:global";
   return `${TERMINAL_PANEL_STORAGE_PREFIX}${scope}`;
 }
 
