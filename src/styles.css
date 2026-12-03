@@ -3609,17 +3609,9 @@ a.bg-accent:hover {
     box-shadow: -24px 0 50px rgb(var(--shadow-color) / 0.32);
   }
 
-  .diff-rail-collapsed {
-    position: absolute;
-    top: 0.65rem;
-    right: 0.65rem;
-    bottom: 0.65rem;
-    width: 2.35rem;
-    border: 1px solid rgb(var(--surface-border) / 0.3);
-    border-radius: 0.55rem;
-    background: rgb(var(--surface-panel) / 0.88);
-    box-shadow: 0 8px 24px rgb(var(--shadow-color) / 0.18);
-  }
+  /* The collapsed rail stays in the row at this width too. A floating rail
+     covered the right edge of the panes, their headers and the "Account
+     switched" card. */
 }
 
 @media (max-width: 760px) {
