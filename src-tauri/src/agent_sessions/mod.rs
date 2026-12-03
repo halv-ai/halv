@@ -101,19 +101,24 @@ pub enum ResumeMissing {
 }
 
 /// True when the Claude config folder `config_dir` holds the transcript of
-/// the CLI session for `cwd`.
+/// the CLI session for `cwd`, in a folder that a resume of the CLI reads.
 pub(crate) fn claude_transcript_exists(
     config_dir: &Path,
     cwd: &Path,
     cli_session_id: &str,
 ) -> bool {
-    claude_transcript_directory(config_dir, cwd)
-        .join(format!("{cli_session_id}.jsonl"))
-        .is_file()
+    let projects = config_dir.join("projects");
+    let folder = claude_projects::project_folder(cwd);
+    let name = format!("{cli_session_id}.jsonl");
+    folder.directory_in(&projects).join(&name).is_file()
+        || folder
+            .transcript_in_other_folder(&projects, &name)
+            .is_some()
 }
 
 /// The folder in the Claude config folder `config_dir` that holds the
 /// transcripts of `cwd`.
+#[cfg(test)]
 pub(crate) fn claude_transcript_directory(config_dir: &Path, cwd: &Path) -> PathBuf {
     claude::transcript_project_directory_in(&config_dir.join("projects"), cwd)
 }

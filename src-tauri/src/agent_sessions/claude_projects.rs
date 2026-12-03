@@ -16,34 +16,166 @@
 //! The name has only ASCII letters, digits, and `-`. Thus it cannot be `..`,
 //! hold a separator, or start a drive or an absolute path, and the joined
 //! path stays below `projects`.
+//!
+//! On a resume, the CLI also reads a folder that has the same first 200
+//! characters and another hash (function `lAe` of the 2.1.332 bundle). It
+//! uses such a folder only when a transcript in it records a working
+//! directory with the same name before the cut. See
+//! `ProjectFolder::transcript_in_other_folder`.
 
 use std::borrow::Cow;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Component, Path, PathBuf};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
+use serde_json::Value;
 
 /// The largest length of the replaced path in a folder name. Claude Code
 /// cuts a longer name and adds a hash.
 const FOLDER_NAME_LIMIT: usize = 200;
 
+/// The CLI reads this number of bytes at the start and at the end of a
+/// transcript to find its working directory.
+const TRANSCRIPT_PEEK_BYTES: u64 = 64 * 1024;
+
 /// The folder of the transcripts of `cwd` below `projects_directory`.
 pub(super) fn project_directory_in(projects_directory: &Path, cwd: &Path) -> PathBuf {
-    projects_directory.join(folder_name(&cli_working_directory(cwd)))
+    project_folder(cwd).directory_in(projects_directory)
 }
 
-/// The working directory as the Claude Code CLI reads it. The CLI starts in
-/// `cwd` and reads the real path of its working directory, so a link in
-/// `cwd` does not change the folder. A path that does not exist stays as it
-/// is.
-fn cli_working_directory(cwd: &Path) -> String {
-    let real = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+/// The transcript folder of one working directory, as the CLI names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ProjectFolder {
+    /// The folder name.
+    name: String,
+    /// The name before the cut and the hash.
+    replaced: String,
+    /// True when the real path of the working directory was read.
+    resolved: bool,
+}
+
+/// The transcript folder of `cwd`. This reads the real path of `cwd` once.
+pub(super) fn project_folder(cwd: &Path) -> ProjectFolder {
+    let (path, resolved) = cli_working_directory(cwd);
+    let path = nfc(&path);
+    let replaced = replaced_name(&path);
+    let name = cut_name(&replaced, &path);
+    ProjectFolder {
+        name,
+        replaced,
+        resolved,
+    }
+}
+
+impl ProjectFolder {
+    /// The folder name below `projects`.
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// False when the real path of the working directory was not read, for
+    /// example because the directory does not exist. Then the name comes
+    /// from the path as it is.
+    pub(super) fn resolved(&self) -> bool {
+        self.resolved
+    }
+
+    pub(super) fn directory_in(&self, projects_directory: &Path) -> PathBuf {
+        projects_directory.join(&self.name)
+    }
+
+    /// The file `file_name` in another folder below `projects_directory`
+    /// that the CLI reads on a resume, if any.
+    ///
+    /// Only a name above 200 characters has such folders. The CLI uses a
+    /// folder when:
+    ///
+    /// - its name starts with the first 200 characters of the name and `-`,
+    ///   and is not the name itself;
+    /// - it is a directory, not a link;
+    /// - one of its `.jsonl` files records a working directory with the same
+    ///   name before the cut.
+    ///
+    /// Thus an older CLI that put another hash after the cut can still
+    /// resume its sessions. Halv also requires a name of only ASCII letters,
+    /// digits, and `-`, as the CLI makes, and a regular file that is not
+    /// empty, as the CLI reads.
+    pub(super) fn transcript_in_other_folder(
+        &self,
+        projects_directory: &Path,
+        file_name: &str,
+    ) -> Option<PathBuf> {
+        // `file_name` must not lead out of the folder.
+        let mut components = Path::new(file_name).components();
+        if self.replaced.len() <= FOLDER_NAME_LIMIT
+            || !matches!(components.next(), Some(Component::Normal(_)))
+            || components.next().is_some()
+        {
+            return None;
+        }
+        let prefix = format!("{}-", &self.replaced[..FOLDER_NAME_LIMIT]);
+        fs::read_dir(projects_directory)
+            .ok()?
+            .flatten()
+            .filter(|entry| {
+                // `DirEntry::file_type` does not follow a link.
+                entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    && entry.file_name().to_str().is_some_and(|name| {
+                        name != self.name
+                            && name.starts_with(&prefix)
+                            && name
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                    })
+            })
+            .find_map(|entry| {
+                let folder = entry.path();
+                let file = folder.join(file_name);
+                let metadata = fs::symlink_metadata(&file).ok()?;
+                (metadata.is_file() && metadata.len() > 0 && self.owns(&folder, &file))
+                    .then_some(file)
+            })
+    }
+
+    /// True when a `.jsonl` file in `folder` records a working directory
+    /// with the same name before the cut. `first` is read first.
+    fn owns(&self, folder: &Path, first: &Path) -> bool {
+        let records_this_cwd = |path: &Path| {
+            recorded_cwd(path).is_some_and(|cwd| replaced_name(&nfc(&cwd)) == self.replaced)
+        };
+        if records_this_cwd(first) {
+            return true;
+        }
+        let Ok(entries) = fs::read_dir(folder) else {
+            return false;
+        };
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            path != first
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+                && path.extension().and_then(|value| value.to_str()) == Some("jsonl")
+                && records_this_cwd(&path)
+        })
+    }
+}
+
+/// The working directory as the Claude Code CLI reads it, and true when the
+/// real path was read. The CLI starts in `cwd` and reads the real path of
+/// its working directory, so a link in `cwd` does not change the folder. A
+/// path that does not exist stays as it is.
+fn cli_working_directory(cwd: &Path) -> (String, bool) {
+    let (real, resolved) = match fs::canonicalize(cwd) {
+        Ok(real) => (real, true),
+        Err(_) => (cwd.to_path_buf(), false),
+    };
     let text = real.to_string_lossy();
-    if cfg!(windows) {
+    let text = if cfg!(windows) {
         without_verbatim_prefix(&text).into_owned()
     } else {
         text.into_owned()
-    }
+    };
+    (text, resolved)
 }
 
 /// Removes the `\\?\` prefix that `fs::canonicalize` adds on Windows.
@@ -65,8 +197,18 @@ fn is_drive_path(path: &str) -> bool {
 
 /// The name of the transcript folder of the working directory `cwd`. `cwd`
 /// is the path that the CLI reads (see `cli_working_directory`).
+#[cfg(test)]
 pub(super) fn folder_name(cwd: &str) -> String {
-    let cwd = ComposingNormalizerBorrowed::new_nfc().normalize(cwd);
+    let cwd = nfc(cwd);
+    cut_name(&replaced_name(&cwd), &cwd)
+}
+
+fn nfc(text: &str) -> Cow<'_, str> {
+    ComposingNormalizerBorrowed::new_nfc().normalize(text)
+}
+
+/// Steps 1 and 2 of the rule for the NFC path `cwd`.
+fn replaced_name(cwd: &str) -> String {
     let mut name = String::with_capacity(cwd.len());
     for character in cwd.chars() {
         if character.is_ascii_alphanumeric() {
@@ -78,6 +220,13 @@ pub(super) fn folder_name(cwd: &str) -> String {
             }
         }
     }
+    name
+}
+
+/// Step 3 of the rule: `replaced` is the name of the NFC path `cwd` before
+/// the cut.
+fn cut_name(replaced: &str, cwd: &str) -> String {
+    let mut name = replaced.to_string();
     if name.is_empty() {
         // No working directory has an empty path. `-` keeps the folder below
         // `projects`, as the name of `/` does.
@@ -89,8 +238,57 @@ pub(super) fn folder_name(cwd: &str) -> String {
     // The name is ASCII, so the cut is on a character boundary.
     name.truncate(FOLDER_NAME_LIMIT);
     name.push('-');
-    name.push_str(&base36(java_string_hash(&cwd).unsigned_abs()));
+    name.push_str(&base36(java_string_hash(cwd).unsigned_abs()));
     name
+}
+
+/// The working directory that the transcript `path` records, as the CLI
+/// reads it (functions `KSe`, `yZ`, and `zSe` of the 2.1.332 bundle): the
+/// `relocatedCwd` of the last `relocated` record in the last 64 KiB, else
+/// the first `cwd` in the first 64 KiB. The read does not follow a link.
+fn recorded_cwd(path: &Path) -> Option<String> {
+    let (mut file, size) = super::claude::open_transcript(path).ok()?;
+    let head = read_up_to(&mut file, TRANSCRIPT_PEEK_BYTES).ok()?;
+    if head.is_empty() {
+        return None;
+    }
+    let head = String::from_utf8_lossy(&head).into_owned();
+    let tail = if size > TRANSCRIPT_PEEK_BYTES {
+        file.seek(SeekFrom::Start(size - TRANSCRIPT_PEEK_BYTES))
+            .ok()?;
+        String::from_utf8_lossy(&read_up_to(&mut file, TRANSCRIPT_PEEK_BYTES).ok()?).into_owned()
+    } else {
+        head.clone()
+    };
+    let relocated = tail
+        .rsplit('\n')
+        .filter(|line| {
+            line.contains("\"relocatedCwd\":") && line.contains("\"type\":\"relocated\"")
+        })
+        .find_map(|line| {
+            let value = serde_json::from_str::<Value>(line).ok()?;
+            if value.get("type").and_then(Value::as_str) != Some("relocated") {
+                return None;
+            }
+            value.get("relocatedCwd")?.as_str().map(str::to_string)
+        });
+    relocated.or_else(|| {
+        head.split('\n')
+            .filter(|line| line.contains("\"cwd\":"))
+            .find_map(|line| {
+                serde_json::from_str::<Value>(line)
+                    .ok()?
+                    .get("cwd")?
+                    .as_str()
+                    .map(str::to_string)
+            })
+    })
+}
+
+fn read_up_to(file: &mut File, limit: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// `hash = hash * 31 + unit` over the UTF-16 code units, with 32-bit
@@ -269,5 +467,217 @@ mod tests {
         assert_eq!(project_directory_in(projects, &real), expected);
         assert_eq!(project_directory_in(projects, &link), expected);
         let _ = fs::remove_dir_all(root);
+    }
+
+    const ID: &str = "88888888-8888-4888-8888-888888888888";
+
+    struct Projects(PathBuf);
+
+    impl Projects {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "halv-claude-other-hash-{}",
+                crate::storage::new_uuid_v4()
+            ));
+            fs::create_dir_all(&root).unwrap();
+            Self(root)
+        }
+
+        /// Writes `<ID>.jsonl` with `lines` in the folder `name`.
+        fn transcript(&self, name: &str, lines: &[Value]) -> PathBuf {
+            let folder = self.0.join(name);
+            fs::create_dir_all(&folder).unwrap();
+            let file = folder.join(format!("{ID}.jsonl"));
+            let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            fs::write(&file, text).unwrap();
+            file
+        }
+    }
+
+    impl Drop for Projects {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn long_cwd() -> String {
+        format!("{W}/very_long_project_name_{}", "x".repeat(230))
+    }
+
+    fn cwd_line(cwd: &str) -> Value {
+        serde_json::json!({ "type": "user", "cwd": cwd })
+    }
+
+    /// The checks of the CLI 2.1.332 (`lAe`, `s7t`, `oe`). The cases with a
+    /// note match a run of that CLI with a folder renamed by hand.
+    #[test]
+    fn a_long_path_finds_its_transcript_in_a_folder_with_another_hash() {
+        let cwd = long_cwd();
+        let folder = project_folder(Path::new(&cwd));
+        assert!(!folder.resolved());
+        assert_eq!(folder.name(), folder_name(&cwd));
+        let prefix = &folder.name()[..FOLDER_NAME_LIMIT];
+        let other = format!("{prefix}-zzzzzz");
+        let file = format!("{ID}.jsonl");
+
+        // The CLI resumed the session in the renamed folder.
+        let projects = Projects::new();
+        let transcript = projects.transcript(&other, &[cwd_line(&cwd)]);
+        assert_eq!(
+            folder.transcript_in_other_folder(&projects.0, &file),
+            Some(transcript)
+        );
+
+        // The CLI compares the names before the cut, so `-` for `_` is the
+        // same directory for it.
+        let projects = Projects::new();
+        let transcript = projects.transcript(&other, &[cwd_line(&cwd.replace('_', "-"))]);
+        assert_eq!(
+            folder.transcript_in_other_folder(&projects.0, &file),
+            Some(transcript)
+        );
+
+        // "No conversation found": the transcript records another directory.
+        let projects = Projects::new();
+        projects.transcript(&other, &[cwd_line("/Users/me/other")]);
+        assert_eq!(folder.transcript_in_other_folder(&projects.0, &file), None);
+
+        // Another transcript of the folder can record the directory.
+        let projects = Projects::new();
+        let transcript = projects.transcript(&other, &[serde_json::json!({ "type": "summary" })]);
+        fs::write(
+            projects.0.join(&other).join("other.jsonl"),
+            format!("{}\n", cwd_line(&cwd)),
+        )
+        .unwrap();
+        assert_eq!(
+            folder.transcript_in_other_folder(&projects.0, &file),
+            Some(transcript)
+        );
+
+        // The last `relocated` record wins over the first `cwd`.
+        let relocated = |to: &str| serde_json::json!({ "type": "relocated", "relocatedCwd": to });
+        let projects = Projects::new();
+        let transcript = projects.transcript(
+            &other,
+            &[
+                cwd_line("/Users/me/old"),
+                relocated("/Users/me/x"),
+                relocated(&cwd),
+            ],
+        );
+        assert_eq!(
+            folder.transcript_in_other_folder(&projects.0, &file),
+            Some(transcript)
+        );
+        let projects = Projects::new();
+        projects.transcript(&other, &[cwd_line(&cwd), relocated("/Users/me/new")]);
+        assert_eq!(folder.transcript_in_other_folder(&projects.0, &file), None);
+
+        // The CLI reads only the first 64 KiB for `cwd`.
+        let projects = Projects::new();
+        let padding = serde_json::json!({ "type": "user", "text": "p".repeat(70 * 1024) });
+        projects.transcript(&other, &[padding, cwd_line(&cwd)]);
+        assert_eq!(folder.transcript_in_other_folder(&projects.0, &file), None);
+    }
+
+    #[test]
+    fn only_a_folder_that_the_cli_reads_counts() {
+        let cwd = long_cwd();
+        let folder = project_folder(Path::new(&cwd));
+        let prefix = folder.name()[..FOLDER_NAME_LIMIT].to_string();
+        let file = format!("{ID}.jsonl");
+        let line = [cwd_line(&cwd)];
+
+        // The folder of the hash itself is not another folder.
+        let projects = Projects::new();
+        projects.transcript(folder.name(), &line);
+        assert_eq!(folder.transcript_in_other_folder(&projects.0, &file), None);
+
+        // The prefix needs the `-` after the 200 characters, and the name
+        // has only the characters of a CLI folder.
+        for name in [
+            format!("{prefix}zzzzzz"),
+            format!("{prefix}-zz_zz"),
+            format!("{prefix}-zz.zz"),
+            format!("{}-zzzzzz", &prefix[..199]),
+        ] {
+            let projects = Projects::new();
+            projects.transcript(&name, &line);
+            assert_eq!(
+                folder.transcript_in_other_folder(&projects.0, &file),
+                None,
+                "folder {name}"
+            );
+        }
+
+        // An empty transcript does not count, as for the CLI.
+        let projects = Projects::new();
+        let transcript = projects.transcript(&format!("{prefix}-zzzzzz"), &line);
+        fs::write(&transcript, "").unwrap();
+        fs::write(
+            transcript.with_file_name("other.jsonl"),
+            format!("{}\n", cwd_line(&cwd)),
+        )
+        .unwrap();
+        assert_eq!(folder.transcript_in_other_folder(&projects.0, &file), None);
+
+        // A file name must stay in the folder.
+        let projects = Projects::new();
+        projects.transcript(&format!("{prefix}-zzzzzz"), &line);
+        for name in ["../x.jsonl", "", ".", "..", "/etc/passwd", "a/b.jsonl"] {
+            assert_eq!(
+                folder.transcript_in_other_folder(&projects.0, name),
+                None,
+                "file {name:?}"
+            );
+        }
+
+        // A path of 200 characters or less has no other folder.
+        let short = format!("/{}", "a".repeat(FOLDER_NAME_LIMIT - 1));
+        let short_folder = project_folder(Path::new(&short));
+        assert_eq!(short_folder.name().len(), FOLDER_NAME_LIMIT);
+        let projects = Projects::new();
+        projects.transcript(
+            &format!("{}-zzzzzz", short_folder.name()),
+            &[cwd_line(&short)],
+        );
+        assert_eq!(
+            short_folder.transcript_in_other_folder(&projects.0, &file),
+            None
+        );
+    }
+
+    /// The guards of #85: no link is followed, and nothing outside
+    /// `projects` is read.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_another_hash_never_follows_a_link() {
+        use std::os::unix::fs::symlink;
+
+        let cwd = long_cwd();
+        let folder = project_folder(Path::new(&cwd));
+        let other = format!("{}-zzzzzz", &folder.name()[..FOLDER_NAME_LIMIT]);
+        let file = format!("{ID}.jsonl");
+        let outside = Projects::new();
+        let real = outside.transcript("real", &[cwd_line(&cwd)]);
+
+        // A link in the place of the folder.
+        let projects = Projects::new();
+        symlink(real.parent().unwrap(), projects.0.join(&other)).unwrap();
+        assert_eq!(folder.transcript_in_other_folder(&projects.0, &file), None);
+
+        // A link in the place of the transcript.
+        let projects = Projects::new();
+        fs::create_dir_all(projects.0.join(&other)).unwrap();
+        symlink(&real, projects.0.join(&other).join(&file)).unwrap();
+        assert_eq!(folder.transcript_in_other_folder(&projects.0, &file), None);
+
+        // A link to a transcript that records the directory does not make
+        // the folder one of the directory.
+        let projects = Projects::new();
+        projects.transcript(&other, &[cwd_line("/Users/me/other")]);
+        symlink(&real, projects.0.join(&other).join("link.jsonl")).unwrap();
+        assert_eq!(folder.transcript_in_other_folder(&projects.0, &file), None);
     }
 }
