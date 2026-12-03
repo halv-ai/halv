@@ -73,3 +73,104 @@ export async function watchModelReads(page: Page) {
       page.evaluate(() => (window as Window & { __laneReads?: number }).__laneReads ?? 0),
   };
 }
+
+/** The names in the composer credential profile menu, without the no-pin row. */
+export async function composerCredentialProfiles(page: Page) {
+  const button = responseOptions(page);
+  await button.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("dialog", { name: "Response options", exact: true });
+  await expect(menu).toBeVisible();
+  const names = await menu.locator("select").nth(1).evaluate((select) =>
+    [...(select as HTMLSelectElement).options].map((option) => option.text),
+  );
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  return names.filter((name) => name !== "Default (no pin)");
+}
+
+/** True when the app lane store has the Claude subscription signed in. */
+export function claudeLaneSignedIn(page: Page) {
+  return page.evaluate(async () => {
+    const modulePath = "/src/agentSessions.ts";
+    const { agentSessionStore } = await import(modulePath);
+    const claude = (
+      agentSessionStore.getSnapshot().laneOptions as {
+        agentKind: string;
+        lanes: { kind: string; loggedIn: boolean | null }[];
+      }[]
+    ).find((agent) => agent.agentKind === "claude");
+    return claude?.lanes.find((lane) => lane.kind === "claudeSubscription")?.loggedIn ?? null;
+  });
+}
+
+/** The Pro mode tooltip, which tells if the app saw Ghostty in the probe. */
+export function proModeTitle(page: Page) {
+  return page.locator("[data-composer-pro-mode]").first().getAttribute("title");
+}
+
+/**
+ * Holds the next read of the lanes, the CLI probe and the credential
+ * profiles. The held calls give an older state: Claude Code signed out, no
+ * Ghostty, and the OpenAI profile named "Stale work key". Later calls pass.
+ *
+ * Each call keeps its own `held` flag before the first await. Why: a
+ * shared flag read after the await has the value of a later call.
+ */
+export async function holdNextAgentAccountsRead(page: Page) {
+  await page.evaluate(async () => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath);
+    const harness = window as Window & {
+      __heldAgentReads?: number;
+      __releaseAgentReads?: () => void;
+    };
+    harness.__heldAgentReads = 0;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    harness.__releaseAgentReads = release;
+    type Fn = (...args: unknown[]) => Promise<unknown>;
+    function holdOnce(target: Record<string, Fn>, key: string, older: (value: unknown) => unknown) {
+      const original = target[key];
+      let armed = true;
+      target[key] = async (...args: unknown[]) => {
+        const held = armed;
+        armed = false;
+        const value = await original(...args);
+        if (!held) return value;
+        harness.__heldAgentReads = (harness.__heldAgentReads ?? 0) + 1;
+        await released;
+        return older(value);
+      };
+    }
+    holdOnce(ipc.agent, "sessionLaneOptions", (value) =>
+      (value as { agentKind: string; lanes: { kind: string; loggedIn: boolean | null }[] }[]).map(
+        (agent) => ({
+          ...agent,
+          lanes: agent.lanes.map((lane) =>
+            lane.kind === "claudeSubscription" ? { ...lane, loggedIn: false } : lane,
+          ),
+        }),
+      ),
+    );
+    holdOnce(ipc.agent, "sessionProbe", (value) => ({
+      ...(value as object),
+      ghostty: { found: false, version: null, applescriptReady: false },
+    }));
+    holdOnce(ipc.storage, "listCredentialProfiles", (value) =>
+      (value as { name: string }[]).map((profile) =>
+        profile.name === "API work key" ? { ...profile, name: "Stale work key" } : profile,
+      ),
+    );
+  });
+  return {
+    held: () =>
+      page.evaluate(() => (window as Window & { __heldAgentReads?: number }).__heldAgentReads ?? 0),
+    release: () =>
+      page.evaluate(() => {
+        (window as Window & { __releaseAgentReads?: () => void }).__releaseAgentReads?.();
+      }),
+  };
+}

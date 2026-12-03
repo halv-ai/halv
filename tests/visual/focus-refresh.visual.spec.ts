@@ -1,5 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { composerModelGroups, responseOptions } from "./composerModels";
+import {
+  composerCredentialProfiles,
+  composerModelGroups,
+  responseOptions,
+  watchModelReads,
+} from "./composerModels";
 
 // A window focus starts the agent refresh. Before, one focus ran the lane
 // options and the CLI probes twice. These commands blocked the app main
@@ -106,6 +111,40 @@ test("an older model read that ends last does not bring back the old list", asyn
     () => new Promise((resolve) => window.setTimeout(resolve, 300)),
   );
   expect(await composerModelIds(page)).toContain("gpt-5.6-luna");
+});
+
+// A failed profile read is not an empty list. The focus read keeps the
+// last profiles, and the composer keeps its profile menu.
+test("a focus read with a failed profile read keeps the last profiles", async ({ page }) => {
+  await page.goto("/ux-audit.html?state=orca-import-failed");
+  // A cold dev server can take a while to serve the first page.
+  await expect(responseOptions(page)).toBeVisible({ timeout: 30_000 });
+  expect(await composerCredentialProfiles(page)).toContain("API work key");
+  const watch = await watchModelReads(page);
+
+  await page.evaluate(async () => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath);
+    const harness = window as Window & { __profileReadFailed?: boolean };
+    const listCredentialProfiles = ipc.storage.listCredentialProfiles;
+    ipc.storage.listCredentialProfiles = async (...args: unknown[]) => {
+      if (harness.__profileReadFailed) return listCredentialProfiles(...args);
+      harness.__profileReadFailed = true;
+      throw new Error("profile read failed");
+    };
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect.poll(() => watch.modelReads()).toBe(1);
+  // Let the focus read end and React render.
+  await page.evaluate(
+    () => new Promise((resolve) => window.setTimeout(resolve, 300)),
+  );
+  expect(
+    await page.evaluate(
+      () => (window as Window & { __profileReadFailed?: boolean }).__profileReadFailed,
+    ),
+  ).toBe(true);
+  expect(await composerCredentialProfiles(page)).toContain("API work key");
 });
 
 async function composerModelIds(page: Page) {

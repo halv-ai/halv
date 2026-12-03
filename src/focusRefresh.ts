@@ -25,7 +25,8 @@ export type ModelInputsRead = {
   laneOptions: AgentSessionLaneOptions;
   probe: AgentSessionProbe;
   auth: AuthStatus | null;
-  profiles: CredentialProfile[];
+  /** Null when the profile read failed. An empty list is a valid read. */
+  profiles: CredentialProfile[] | null;
 };
 
 /** The reads of one window focus refresh. */
@@ -76,7 +77,7 @@ export async function readModelInputs(
     probe: settledValue(accounts.probe),
     auth,
     profiles:
-      accounts.profiles.status === "fulfilled" ? accounts.profiles.value : [],
+      accounts.profiles.status === "fulfilled" ? accounts.profiles.value : null,
   };
 }
 

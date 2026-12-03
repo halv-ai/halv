@@ -37,9 +37,7 @@ import {
   currentTurnSavingsTokens,
   agentSessionTitle,
   forgetAgentSession,
-  listAgentSessionLaneOptions,
   probeForGhostty,
-  probeAgentSessions,
   restartLaneForAgentSession,
   resolvedAgentSessionModelForConversation,
   type AgentKind,
@@ -403,6 +401,7 @@ import {
   readModelInputs,
   readStatusState,
   type AgentAccountsRead,
+  type FocusRefreshRead,
   type ModelInputsRead,
 } from "./focusRefresh";
 import {
@@ -985,9 +984,19 @@ function App() {
     useState<AgentSessionProbe | null>(null);
   const [connectGateAccountsResolved, setConnectGateAccountsResolved] =
     useState(false);
-  const connectGateRefreshGenerationRef = useRef(0);
+  // The agent lanes, the CLI probes and the credential profiles come from
+  // one read in many paths (start, window focus, wallet, Settings, gate).
+  // Each read takes a number when it starts. Only the read that started
+  // last may write these values, whatever its path. Two consumers of one
+  // read (the gate and the model list) share its number.
+  const agentAccountsReadRef = useRef(0);
+  // Closing Settings can read only profiles. Track these reads without
+  // invalidating an account read's lanes and probe.
+  const credentialProfilesReadRef = useRef(0);
   // Only the newest model list read may write the models. An older read
   // (a window focus, the 5-minute refresh) can end after a newer one.
+  // If the newest read fails, the older reads are dropped too: the
+  // composer keeps its list until the next focus or wallet change.
   const modelsLoadGenerationRef = useRef(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsMemoriesFocusSignal, setSettingsMemoriesFocusSignal] =
@@ -1353,29 +1362,56 @@ function App() {
   >([]);
   const [credentialProfilesLoaded, setCredentialProfilesLoaded] =
     useState(false);
-  const refreshConnectGateAccounts = useCallback(async (
-    read: Promise<AgentAccountsRead> = readAgentAccounts(),
+  // The last credential profiles that a read gave. A failed profile read
+  // keeps them.
+  const credentialProfilesRef = useRef(credentialProfiles);
+  credentialProfilesRef.current = credentialProfiles;
+  const startAgentAccountsRead = useCallback(() => ({
+    accounts: ++agentAccountsReadRef.current,
+    profiles: ++credentialProfilesReadRef.current,
+  }), []);
+  const writeCredentialProfiles = useCallback((
+    generation: number,
+    profiles: CredentialProfile[] | null,
   ) => {
-    const generation = connectGateRefreshGenerationRef.current + 1;
-    connectGateRefreshGenerationRef.current = generation;
-    const { laneOptions, probe, profiles } = await read;
-    if (connectGateRefreshGenerationRef.current !== generation) {
-      return;
-    }
-    setConnectGateLaneOptions(
-      laneOptions.status === "fulfilled" ? laneOptions.value : [],
-    );
-    if (laneOptions.status === "fulfilled") {
-      // Terminal launches read the store copy. Keep it in step after re-login.
-      agentSessionStore.applyLaneOptions(laneOptions.value);
-    }
-    setConnectGateProbe(probe.status === "fulfilled" ? probe.value : null);
-    if (profiles.status === "fulfilled") {
-      setCredentialProfiles(profiles.value);
+    if (credentialProfilesReadRef.current !== generation) return;
+    if (profiles !== null) {
+      credentialProfilesRef.current = profiles;
+      setCredentialProfiles(profiles);
     }
     setCredentialProfilesLoaded(true);
-    setConnectGateAccountsResolved(true);
   }, []);
+  // Writes the lanes, the probe and the profiles of the read with number
+  // `ticket`. Returns false and writes nothing when a newer read started.
+  const writeAgentAccounts = useCallback((
+    ticket: ReturnType<typeof startAgentAccountsRead>,
+    laneOptions: AgentSessionLaneOptions | null,
+    probe: AgentSessionProbe | null,
+    profiles: CredentialProfile[] | null,
+  ) => {
+    if (agentAccountsReadRef.current !== ticket.accounts) return false;
+    setConnectGateLaneOptions(laneOptions ?? []);
+    if (laneOptions) {
+      // Terminal launches read the store copy. Keep it in step after re-login.
+      agentSessionStore.applyLaneOptions(laneOptions);
+    }
+    setConnectGateProbe(probe);
+    writeCredentialProfiles(ticket.profiles, profiles);
+    setConnectGateAccountsResolved(true);
+    return true;
+  }, [writeCredentialProfiles]);
+  const refreshConnectGateAccounts = useCallback(async (
+    read: Promise<AgentAccountsRead> = readAgentAccounts(),
+    ticket = startAgentAccountsRead(),
+  ) => {
+    const { laneOptions, probe, profiles } = await read;
+    writeAgentAccounts(
+      ticket,
+      laneOptions.status === "fulfilled" ? laneOptions.value : null,
+      probe.status === "fulfilled" ? probe.value : null,
+      profiles.status === "fulfilled" ? profiles.value : null,
+    );
+  }, [startAgentAccountsRead, writeAgentAccounts]);
   // A wallet switch changes which login each CLI lane reports.
   const walletSnapshot = useWalletSnapshot();
   const walletVersion = walletSnapshot.version;
@@ -4793,14 +4829,10 @@ function App() {
       // The gate, the status and the model list share one read, so each
       // command runs once. The CLI probes are slow, even off the main thread.
       const read = readFocusRefresh();
-      void refreshConnectGateAccounts(read.agentAccounts);
+      void refreshConnectGateAndModels(read);
       void refreshStatus(read.status);
-      void loadModels(read.modelInputs).catch((error) =>
-        console.error("Model list refresh failed", error),
-      );
     }
 
-    void refreshConnectGateAccounts();
     const refreshTimer = window.setInterval(() => {
       if (document.visibilityState === "visible") refreshGateOnFocus();
     }, 5 * 60 * 1000);
@@ -4879,10 +4911,9 @@ function App() {
   }
 
   async function loadCredentialProfiles() {
+    const generation = ++credentialProfilesReadRef.current;
     const profiles = await ipc.storage.listCredentialProfiles();
-    setCredentialProfiles(profiles);
-    setCredentialProfilesLoaded(true);
-    return profiles;
+    writeCredentialProfiles(generation, profiles);
   }
 
   function handleCredentialProfileChange(
@@ -5272,24 +5303,31 @@ function App() {
 
   async function loadModels(
     read: Promise<ModelInputsRead> = readModelInputs(),
-  ) {
+    ticket = startAgentAccountsRead(),
+  ): Promise<void> {
     const generation = modelsLoadGenerationRef.current + 1;
     modelsLoadGenerationRef.current = generation;
-    const { modelRows, laneOptions, probe, auth, profiles } = await read;
+    const { modelRows, laneOptions, probe, auth, profiles: readProfiles } =
+      await read;
     if (modelsLoadGenerationRef.current !== generation) {
       return;
     }
-    setConnectGateLaneOptions(laneOptions);
-    setConnectGateProbe(probe);
-    setCredentialProfiles(profiles);
-    setCredentialProfilesLoaded(true);
+    // The lanes and the models land in one render, so a gate that the
+    // lanes pass has the models of the new agent.
+    if (!writeAgentAccounts(ticket, laneOptions, probe, readProfiles)) {
+      // A newer read of the lanes started after this read (for example
+      // the switch of an active account), but no newer model read. This
+      // read can have older lanes than the ones on screen, so its models
+      // can disagree with them. Read again: the new read has both.
+      return loadModels();
+    }
     const nativeModels = modelRows.length > 0 ? modelRows : defaultModels;
     const nextModels = composerModelsWithAgentSessions(
       nativeModels,
       laneOptions,
       probe,
     );
-    const nextConnections = connectGateConnections(laneOptions, profiles);
+    const nextConnections = connectGateConnections(laneOptions, credentialProfilesRef.current);
     const nextVisibleModels = visibleComposerModels(nextModels, {
       proMode,
       agentBackend: null,
@@ -5389,22 +5427,20 @@ function App() {
     let cancelled = false;
 
     async function loadInitialData() {
+      const ticket = startAgentAccountsRead();
+      const agentAccounts = readAgentAccounts();
       try {
         const [
           modelRows,
           preferences,
-          laneOptions,
-          probe,
+          accounts,
           auth,
-          profiles,
           conversationRows,
         ] = await Promise.all([
           ipc.chat.listModels(),
           ipc.preferences.get().catch(() => null),
-          listAgentSessionLaneOptions().catch(() => []),
-          probeAgentSessions().catch(() => null),
+          agentAccounts,
           ipc.auth.credentialStatus().catch(() => null),
-          ipc.storage.listCredentialProfiles().catch(() => []),
           loadConversations(),
           loadProjects(),
           refreshSavingsTotals(),
@@ -5414,20 +5450,20 @@ function App() {
         if (cancelled) {
           return;
         }
+        const laneOptions = accounts.laneOptions.status === "fulfilled" ? accounts.laneOptions.value : null;
+        const probe = accounts.probe.status === "fulfilled" ? accounts.probe.value : null;
+        const profiles = accounts.profiles.status === "fulfilled" ? accounts.profiles.value : null;
+        writeAgentAccounts(ticket, laneOptions, probe, profiles);
         const nativeModels = modelRows.length > 0 ? modelRows : defaultModels;
         const nextModels = composerModelsWithAgentSessions(
           nativeModels,
-          laneOptions,
+          laneOptions ?? [],
           probe,
         );
-        setConnectGateLaneOptions(laneOptions);
-        setConnectGateProbe(probe);
-        setCredentialProfiles(profiles);
-        setCredentialProfilesLoaded(true);
         hasExplicitDefaultModelRef.current = preferences?.defaultModel != null;
         const initialConnections = connectGateConnections(
-          laneOptions,
-          profiles,
+          laneOptions ?? [],
+          credentialProfilesRef.current,
         );
         const initialVisibleModels = visibleComposerModels(nextModels, {
           proMode,
@@ -5468,6 +5504,7 @@ function App() {
         }
       } catch (error) {
         if (!cancelled) {
+          void refreshConnectGateAccounts(agentAccounts, ticket);
           setChatError(errorMessage(error));
         }
       } finally {
@@ -6311,12 +6348,19 @@ function App() {
   // or a wallet sign-in. One read feeds the model list and the gate. The
   // models land in the same render as the lanes that pass the gate, so the
   // first composer has the new agent's models.
-  async function refreshConnectGateAndModels() {
-    const agentAccounts = readAgentAccounts();
-    await loadModels(readModelInputs(agentAccounts)).catch((error) =>
-      console.error("Model list refresh failed", error),
-    );
-    await refreshConnectGateAccounts(agentAccounts);
+  async function refreshConnectGateAndModels(
+    read?: Pick<FocusRefreshRead, "agentAccounts" | "modelInputs">,
+  ) {
+    const ticket = startAgentAccountsRead();
+    const agentAccounts = read?.agentAccounts ?? readAgentAccounts();
+    try {
+      await loadModels(read?.modelInputs ?? readModelInputs(agentAccounts), ticket);
+    } catch (error) {
+      console.error("Model list refresh failed", error);
+      // The gate can still use the account data. Use the same ticket as
+      // the model read, not a new one: this data can already be stale.
+      await refreshConnectGateAccounts(agentAccounts, ticket);
+    }
   }
 
   async function handleRestartSidecar() {

@@ -2,8 +2,12 @@ import { expect, test, type Page } from "@playwright/test";
 import { AGENT_STATUS_SESSION_IDS as IDS } from "../../src/harness/agent-status.ts";
 import { openVisualState } from "./capture";
 import {
+  claudeLaneSignedIn,
   claudeModelsInComposer,
+  composerCredentialProfiles,
   composerModelGroups,
+  holdNextAgentAccountsRead,
+  proModeTitle,
   responseOptions,
   watchModelReads,
 } from "./composerModels";
@@ -741,3 +745,46 @@ test("a switch of the active account refreshes the lanes, not the models, and ke
   await expect(responseOptions(page)).toHaveAttribute("aria-label", model);
   expect(await watch.focusEvents()).toBe(0);
 });
+
+// The read that an Orca import starts can end after a newer read of the
+// lanes: the switch of an active account, or a window focus. Only the read
+// that started last may write the lanes, the probe and the profiles. The
+// held read gives an older state, so a write from it shows.
+for (const newer of ["an account switch", "a window focus"] as const) {
+  test(`an Orca import read that ends after ${newer} does not bring back older lanes, probe or profiles`, async ({ page }) => {
+    const model = await openChatWithoutClaude(page);
+    const ghostty = await proModeTitle(page);
+    expect(ghostty).toContain("Ghostty");
+    const watch = await watchModelReads(page);
+    const read = await holdNextAgentAccountsRead(page);
+
+    await invoke(page, "wallet_orca_import");
+    await expect.poll(() => read.held()).toBe(3);
+
+    if (newer === "an account switch") {
+      const lanes = await watch.laneReads();
+      await invoke(page, "wallet_select", { provider: "claude", accountId: null });
+      await expect.poll(() => watch.laneReads()).toBeGreaterThan(lanes);
+    } else {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      // The focus read has the models too.
+      await expect.poll(() => claudeModelsInComposer(page)).toBe(true);
+    }
+    // The newer read wrote its state.
+    await expect.poll(() => claudeLaneSignedIn(page)).toBe(true);
+
+    await read.release();
+    // Let the held read end, and any read after it.
+    await page.evaluate(() => new Promise((resolve) => window.setTimeout(resolve, 500)));
+
+    expect(await claudeLaneSignedIn(page)).toBe(true);
+    expect(await proModeTitle(page)).toBe(ghostty);
+    const profiles = await composerCredentialProfiles(page);
+    expect(profiles).toContain("API work key");
+    expect(profiles).not.toContain("Stale work key");
+    // The models of the import still arrive, and agree with the lanes.
+    await expect.poll(() => claudeModelsInComposer(page)).toBe(true);
+    await expect(responseOptions(page)).toHaveAttribute("aria-label", model);
+    expect(await watch.focusEvents()).toBe(newer === "a window focus" ? 1 : 0);
+  });
+}
