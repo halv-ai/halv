@@ -6068,10 +6068,17 @@ mod tests {
         let crux_dir = std::env::split_paths(&path)
             .next()
             .expect("PATH should start with the crux directory");
-        assert_eq!(
-            fs::canonicalize(crux_dir.join(crux_binary_name())).ok(),
-            fs::canonicalize(&binary).ok()
-        );
+        let launcher = crux_dir.join(crux_binary_name());
+        if cfg!(windows) && binary.file_name() != Some(OsStr::new(crux_binary_name())) {
+            // On Windows the launcher is a copy of the binary, not a link.
+            let launcher_bytes = fs::read(&launcher).expect("the crux launcher should exist");
+            assert!(launcher_bytes == fs::read(&binary).unwrap());
+        } else {
+            assert_eq!(
+                fs::canonicalize(&launcher).ok(),
+                fs::canonicalize(&binary).ok()
+            );
+        }
         assert!(!crux_dir.starts_with(crate::exec::rtk_state_directory()));
         if binary.file_name() != Some(OsStr::new(crux_binary_name())) {
             let launcher_root = crate::exec::launcher_root().expect("tests have a launcher root");

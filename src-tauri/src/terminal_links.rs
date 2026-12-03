@@ -274,8 +274,14 @@ mod tests {
             Self(root)
         }
 
+        /// The path of `relative` (with `/`) in the tree, with the
+        /// separator of this platform.
         fn path(&self, relative: &str) -> String {
-            self.0.join(relative).to_string_lossy().into_owned()
+            relative
+                .split('/')
+                .fold(self.0.clone(), |path, part| path.join(part))
+                .to_string_lossy()
+                .into_owned()
         }
     }
 
