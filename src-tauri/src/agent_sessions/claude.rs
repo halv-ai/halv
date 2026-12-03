@@ -1969,7 +1969,9 @@ fn launch_projects_directory(
 
 // Claude stores sessions as
 // <config dir>/projects/<folder of the cwd>/<session id>.jsonl. See
-// `transcript_project_directory_in` for the folder name.
+// `transcript_project_directory_in` for the folder name. For a long path,
+// a resume of the CLI also reads a folder with another hash (see
+// `ProjectFolder::transcript_in_other_folder`).
 // An unknown config dir returns true so the launch still attempts --resume.
 fn session_file_exists(
     projects_directory: Option<&Path>,
@@ -1979,9 +1981,12 @@ fn session_file_exists(
     let Some(projects_directory) = projects_directory else {
         return true;
     };
-    transcript_project_directory_in(projects_directory, cwd)
-        .join(format!("{cli_session_id}.jsonl"))
-        .exists()
+    let folder = super::claude_projects::project_folder(cwd);
+    let name = format!("{cli_session_id}.jsonl");
+    folder.directory_in(projects_directory).join(&name).exists()
+        || folder
+            .transcript_in_other_folder(projects_directory, &name)
+            .is_some()
 }
 
 /// Indica se outra pasta do Claude contém a transcrição. Um link para o
@@ -2057,10 +2062,15 @@ fn newest_transcript(
         return None;
     }
     let name = format!("{cli_session_id}.jsonl");
+    let project = super::claude_projects::project_folder(cwd);
     sources
         .iter()
         .filter_map(|folder| {
-            let file = transcript_project_directory_in(&folder.join("projects"), cwd).join(&name);
+            let projects = folder.join("projects");
+            let mut file = project.directory_in(&projects).join(&name);
+            if fs::symlink_metadata(&file).is_err() {
+                file = project.transcript_in_other_folder(&projects, &name)?;
+            }
             let metadata = fs::symlink_metadata(&file).ok()?;
             metadata
                 .is_file()
@@ -2109,7 +2119,7 @@ fn transcript_too_large(size: u64, limit: u64) -> io::Error {
 ///
 /// Why: a caller checks the file first, and opens it later. The open does
 /// not follow a link, so a link that replaced the file in between fails.
-fn open_transcript(path: &Path) -> io::Result<(File, u64)> {
+pub(super) fn open_transcript(path: &Path) -> io::Result<(File, u64)> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -3408,6 +3418,78 @@ mod tests {
         }
     }
 
+    /// For a path above 200 characters, a resume of the CLI also reads a
+    /// folder with another hash after the cut, when a transcript in it
+    /// records the same working directory. Without that folder, the pane
+    /// restore launched `--session-id`, and the CLI started an empty
+    /// conversation in the folder of its own hash.
+    #[test]
+    fn a_resume_finds_a_long_path_transcript_in_a_folder_with_another_hash() {
+        let root = std::env::temp_dir().join(format!(
+            "halv-claude-other-hash-{:016x}",
+            rand::random::<u64>()
+        ));
+        let id = "66666666-6666-4666-8666-666666666666";
+        let cwd = PathBuf::from(format!("/Users/me/work/long_{}", "x".repeat(230)));
+        let name = super::super::claude_projects::folder_name(&cwd.to_string_lossy());
+        assert!(name.len() > 200);
+        let other = format!("{}-zzzzzz", &name[..200]);
+        let mut results = Vec::new();
+        for (index, recorded) in [cwd.to_string_lossy().into_owned(), "/Users/me/other".into()]
+            .into_iter()
+            .enumerate()
+        {
+            let account = root.join(format!("account-{index}"));
+            let projects = account.join("projects");
+            let project = projects.join(&other);
+            fs::create_dir_all(&project).unwrap();
+            fs::write(
+                project.join(format!("{id}.jsonl")),
+                format!("{}\n", json!({ "type": "user", "cwd": recorded })),
+            )
+            .unwrap();
+            let args = |mode| {
+                session_id_args(
+                    Some(id),
+                    None,
+                    |cli_session_id| session_file_exists(Some(&projects), &cwd, cli_session_id),
+                    |_| false,
+                    mode,
+                )
+                .map(|args| {
+                    args.iter()
+                        .map(|arg| arg.to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                })
+            };
+            let launch = root.join(format!("launch-{index}/projects"));
+            let copied = adopt_transcript(&launch, std::slice::from_ref(&account), &cwd, id);
+            results.push((
+                args(ResumeMissing::StartFresh),
+                args(ResumeMissing::Fail),
+                super::super::claude_transcript_exists(&account, &cwd, id),
+                copied.ok(),
+                launch.join(&name).join(format!("{id}.jsonl")).is_file(),
+            ));
+        }
+        let _ = fs::remove_dir_all(&root);
+
+        let resume = Ok(vec!["--resume".to_string(), id.to_string()]);
+        assert_eq!(results[0], (resume.clone(), resume, true, Some(true), true));
+        // The CLI does not read a folder whose transcripts record another
+        // working directory ("No conversation found").
+        assert_eq!(
+            results[1],
+            (
+                Ok(vec!["--session-id".to_string(), id.to_string()]),
+                Err(RESUME_TRANSCRIPT_MISSING_ERROR.to_string()),
+                false,
+                Some(false),
+                false
+            )
+        );
+    }
+
     /// Runs the Claude Code CLI at `HALV_LIVE_CLAUDE_CLI` in project folders
     /// with special characters. The CLI uses a fixture API key and a closed
     /// local port, so it saves the prompt and makes no API call. The test
@@ -3540,6 +3622,30 @@ mod tests {
                     .unwrap()
                     .to_string_lossy()
             );
+            let folder = transcript.parent().unwrap().to_path_buf();
+            let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+            if name.len() > 200 {
+                // An older CLI can have put another hash after the cut. A
+                // resume of the CLI still reads that folder.
+                let moved = projects.join(format!("{}-zzzzzz", &name[..200]));
+                fs::rename(&folder, &moved).unwrap();
+                let moved_transcript = moved.join(format!("{id}.jsonl"));
+                let args = resume(ResumeMissing::StartFresh);
+                assert_eq!(args, expected, "pane restore after the move");
+                assert_eq!(resume(ResumeMissing::Fail), expected);
+                assert!(super::super::claude_transcript_exists(&config, &cwd, &id));
+                let third = run(&cwd, "third", &args);
+                wait_for("--resume did not continue the moved transcript", &|| {
+                    fs::read_to_string(&moved_transcript)
+                        .is_ok_and(|text| text.contains("\"third\""))
+                });
+                drop(third);
+                assert!(
+                    !folder.join(format!("{id}.jsonl")).exists(),
+                    "the CLI started a new transcript in the folder of its hash"
+                );
+                println!("{leaf:?} -> moved to {}", moved_transcript.display());
+            }
         }
         let _ = fs::remove_dir_all(&root);
     }

@@ -151,6 +151,11 @@ struct TranscriptWatcherState {
     codex_cursors: HashMap<PathBuf, CodexTranscriptCursor>,
     codex_paths_by_cli_session_id: HashMap<String, PathBuf>,
     tracked_session_ids: HashSet<String>,
+    /// The Claude transcript folder name of each tracked working directory.
+    /// Why: the name needs the real path of the directory. A directory on a
+    /// network mount that does not answer can block that read, so the
+    /// watcher reads it once and not on each discovery.
+    claude_folder_names: HashMap<PathBuf, String>,
 }
 
 impl TranscriptWatcherState {
@@ -189,6 +194,11 @@ impl TranscriptWatcherState {
                 .push(session);
         }
 
+        let claude_cwds = groups
+            .keys()
+            .filter(|group| group.kind == TranscriptKind::Claude)
+            .map(|group| group.cwd.clone())
+            .collect::<HashSet<_>>();
         let mut result = PollResult::default();
         let mut next_modified = HashMap::new();
         let mut next_initialized = HashSet::new();
@@ -203,7 +213,17 @@ impl TranscriptWatcherState {
             else {
                 continue;
             };
-            let Some(transcripts) = scan_group(&group, roots, today, started_at, read_times) else {
+            let claude_folder = (group.kind == TranscriptKind::Claude
+                && roots.claude_projects.is_some())
+            .then(|| self.claude_folder_name(&group.cwd));
+            let Some(transcripts) = scan_group(
+                &group,
+                roots,
+                claude_folder.as_deref(),
+                today,
+                started_at,
+                read_times,
+            ) else {
                 continue;
             };
             let was_initialized = self.initialized_groups.contains(&group);
@@ -355,12 +375,29 @@ impl TranscriptWatcherState {
         }
 
         self.previous_modified = next_modified;
+        self.claude_folder_names
+            .retain(|cwd, _| claude_cwds.contains(cwd));
         self.initialized_groups = next_initialized;
         self.codex_cursors
             .retain(|path, _| active_codex_paths.contains(path));
         self.codex_paths_by_cli_session_id
             .retain(|cli_session_id, _| active_codex_ids.contains(cli_session_id));
         result
+    }
+
+    /// The Claude transcript folder name of `cwd`. The cache keeps only a
+    /// name from the real path, so a directory that is missing now gets
+    /// the name of its real path when it is back.
+    fn claude_folder_name(&mut self, cwd: &Path) -> String {
+        if let Some(name) = self.claude_folder_names.get(cwd) {
+            return name.clone();
+        }
+        let folder = super::claude_projects::project_folder(cwd);
+        if folder.resolved() {
+            self.claude_folder_names
+                .insert(cwd.to_path_buf(), folder.name().to_string());
+        }
+        folder.name().to_string()
     }
 
     fn poll_cached_codex_activity(&mut self, sessions: &[TrackedSession]) -> PollResult {
@@ -855,9 +892,11 @@ fn initial_codex_turn_events(
     }
 }
 
+/// `claude_folder` is the transcript folder name of a Claude group.
 fn scan_group<F>(
     group: &GroupKey,
     roots: &TranscriptRoots,
+    claude_folder: Option<&str>,
     today: NaiveDate,
     started_at: SystemTime,
     read_times: &F,
@@ -866,7 +905,7 @@ where
     F: Fn(&Path) -> Option<TranscriptTimes>,
 {
     match group.kind {
-        TranscriptKind::Claude => scan_claude(group, roots, read_times),
+        TranscriptKind::Claude => scan_claude(roots, claude_folder?, read_times),
         TranscriptKind::Codex => scan_codex(group, roots, today, read_times),
         TranscriptKind::Gemini => scan_gemini(group, started_at),
     }
@@ -898,16 +937,15 @@ fn scan_gemini(group: &GroupKey, started_at: SystemTime) -> Option<Vec<Transcrip
 }
 
 fn scan_claude<F>(
-    group: &GroupKey,
     roots: &TranscriptRoots,
+    folder_name: &str,
     read_times: &F,
 ) -> Option<Vec<Transcript>>
 where
     F: Fn(&Path) -> Option<TranscriptTimes>,
 {
     let projects_directory = roots.claude_projects.as_deref()?;
-    let project_directory = claude::transcript_project_directory_in(projects_directory, &group.cwd);
-    let entries = fs::read_dir(project_directory).ok()?;
+    let entries = fs::read_dir(projects_directory.join(folder_name)).ok()?;
     let mut transcripts = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
@@ -1227,6 +1265,57 @@ mod tests {
                 cli_session_id: cli_session_id.to_string(),
             }]
         );
+    }
+
+    /// The watcher reads the real path of a working directory once while a
+    /// pane in it is tracked, not on each discovery. Why: a network mount
+    /// that does not answer can block that read.
+    #[cfg(unix)]
+    #[test]
+    fn the_claude_folder_of_a_working_directory_is_read_once_per_tracked_directory() {
+        let directory = TestDirectory::new("folder-cache");
+        let roots = roots(&directory);
+        let first = directory.path.join("first");
+        let second = directory.path.join("second");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        let in_first = write_claude_transcript(&roots, &first, "in-first");
+        let in_second = write_claude_transcript(&roots, &second, "in-second");
+        let cwd = directory.path.join("link");
+        std::os::unix::fs::symlink(&first, &cwd).unwrap();
+        let session = |cli_session_id| vec![claude_session("pane-1", &cwd, cli_session_id, 100)];
+        let sources = |result: PollResult| {
+            result
+                .memory_sources
+                .into_iter()
+                .map(|source| source.path)
+                .collect::<Vec<_>>()
+        };
+        let mut watcher = TranscriptWatcherState::default();
+
+        let result = watcher.poll(&session("in-first"), &roots, TODAY, &filesystem_times);
+        assert_eq!(sources(result), vec![in_first]);
+
+        // The link now points to another directory. The pane still runs in
+        // the first one, and the watcher keeps its folder.
+        fs::remove_file(&cwd).unwrap();
+        std::os::unix::fs::symlink(&second, &cwd).unwrap();
+        let result = watcher.poll(&session("in-second"), &roots, TODAY, &filesystem_times);
+        assert!(sources(result).is_empty());
+
+        // A poll without the pane drops the name, so the next pane in that
+        // directory reads the real path again.
+        watcher.poll(&[], &roots, TODAY, &filesystem_times);
+        assert!(watcher.claude_folder_names.is_empty());
+        let result = watcher.poll(&session("in-second"), &roots, TODAY, &filesystem_times);
+        assert_eq!(sources(result), vec![in_second]);
+
+        // A directory that does not exist is not kept, so its real path is
+        // read again when it is back.
+        let missing = directory.path.join("missing");
+        let sessions = vec![claude_session("pane-2", &missing, "none", 100)];
+        watcher.poll(&sessions, &roots, TODAY, &filesystem_times);
+        assert!(!watcher.claude_folder_names.contains_key(&missing));
     }
 
     #[test]
