@@ -3513,6 +3513,11 @@ mod tests {
         run_git(&["init", "-q"]);
         run_git(&["config", "user.email", "halv@example.invalid"]);
         run_git(&["config", "user.name", "Halv Tests"]);
+        // A revert writes the files as git checks them out. Git for Windows
+        // sets core.autocrlf=true, which gives CRLF line endings. The test
+        // compares LF bytes, so it turns the conversion off for this
+        // repository only.
+        run_git(&["config", "core.autocrlf", "false"]);
         let original = (1..=24)
             .map(|line| format!("line {line}\n"))
             .collect::<String>();
@@ -3712,6 +3717,11 @@ mod tests {
         run_git(&["init", "-q"]);
         run_git(&["config", "user.email", "halv@example.invalid"]);
         run_git(&["config", "user.name", "Halv Tests"]);
+        // A revert writes the files as git checks them out. Git for Windows
+        // sets core.autocrlf=true, which gives CRLF line endings. The test
+        // compares LF bytes, so it turns the conversion off for this
+        // repository only.
+        run_git(&["config", "core.autocrlf", "false"]);
         fs::write(root.join("first.txt"), "first\n").expect("first base should write");
         fs::write(root.join("second.txt"), "second\n").expect("second base should write");
         run_git(&["add", "first.txt", "second.txt"]);
