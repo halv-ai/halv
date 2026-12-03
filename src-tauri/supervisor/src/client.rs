@@ -188,10 +188,7 @@ impl SupervisorClient {
             ResponseFrame::Error { message } => return Err(message),
             other => return Err(unexpected_response("attach terminal", &other)),
         };
-        reader
-            .get_mut()
-            .set_read_timeout(None)
-            .map_err(|error| format!("failed to clear terminal attach timeout: {error}"))?;
+        clear_attach_read_timeout(reader.get_ref())?;
         Ok((snapshot, AttachEvents { reader }))
     }
 
@@ -204,6 +201,22 @@ impl SupervisorClient {
             ResponseFrame::Error { message } => Err(message),
             other => Ok(other),
         }
+    }
+}
+
+/// Removes the request timeout, so the attach stream can wait for output.
+///
+/// The supervisor sends the snapshot and the exit of an ended session, and
+/// then closes the stream. macOS refuses socket options on a socket that the
+/// peer closed, with EINVAL. The frames that are still in the stream must stay
+/// readable, so this error keeps the stream. A read on a closed socket returns
+/// the buffered frames and then the end of the stream, so the old timeout
+/// cannot cause a wait.
+fn clear_attach_read_timeout(stream: &UnixStream) -> Result<(), String> {
+    match stream.set_read_timeout(None) {
+        Ok(()) => Ok(()),
+        Err(error) if error.raw_os_error() == Some(libc::EINVAL) => Ok(()),
+        Err(error) => Err(format!("failed to clear terminal attach timeout: {error}")),
     }
 }
 
@@ -674,6 +687,93 @@ mod tests {
         assert_eq!(encode_base64(b"f"), "Zg==");
         assert_eq!(encode_base64(b"fo"), "Zm8=");
         assert_eq!(encode_base64(b"foo"), "Zm9v");
+    }
+
+    fn write_test_frame(stream: &mut UnixStream, frame: &ResponseFrame) {
+        let mut line = serde_json::to_vec(frame).unwrap();
+        line.push(b'\n');
+        stream.write_all(&line).unwrap();
+    }
+
+    #[test]
+    fn an_exit_right_after_the_attach_snapshot_reaches_the_client_once() {
+        // When the session ends just after the snapshot, the supervisor sends
+        // the exit and closes the attach stream at once. macOS then refuses
+        // socket options on the client end with EINVAL. The exit is already
+        // in the stream, so the attach must keep it. The race is short, so
+        // the test repeats it.
+        for attempt in 0..50 {
+            let (client_stream, server_stream) = UnixStream::pair().unwrap();
+            let server = std::thread::spawn(move || {
+                let mut reader = BufReader::new(server_stream.try_clone().unwrap());
+                let mut writer = server_stream;
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                write_test_frame(
+                    &mut writer,
+                    &ResponseFrame::Hello {
+                        proto: PROTOCOL_VERSION,
+                        supervisor_version: "test".to_string(),
+                        supervisor_fingerprint: None,
+                        pid: 42,
+                        max_proto: Some(MAX_PROTOCOL_VERSION),
+                    },
+                );
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                assert!(matches!(
+                    serde_json::from_str::<RequestFrame>(&line).unwrap(),
+                    RequestFrame::Attach { ref id, from_sequence: None } if id == "sign-in"
+                ));
+                let mut frames = serde_json::to_vec(&ResponseFrame::Snapshot {
+                    session: crate::SessionSummary {
+                        id: "sign-in".to_string(),
+                        pid: 7,
+                        cwd: "/tmp".to_string(),
+                        program: "/bin/sh".to_string(),
+                        status: crate::SessionStatus::Running,
+                        cols: 80,
+                        rows: 24,
+                        started_at: "2026-12-02T00:00:00Z".to_string(),
+                        exited_at: None,
+                        exit_code: None,
+                        signal: None,
+                        meta: serde_json::Value::Null,
+                    },
+                    sequence: 1,
+                    scrollback: encode_base64(b"signed in\r\n"),
+                })
+                .unwrap();
+                frames.push(b'\n');
+                frames.extend(
+                    serde_json::to_vec(&ResponseFrame::Exit {
+                        sequence: 2,
+                        exit_code: Some(0),
+                        signal: None,
+                    })
+                    .unwrap(),
+                );
+                frames.push(b'\n');
+                // `handle_attach` writes the exit and then drops the stream.
+                writer.write_all(&frames).unwrap();
+            });
+
+            let (snapshot, events) =
+                SupervisorClient::attach_stream(client_stream, "test", "sign-in", None)
+                    .unwrap_or_else(|error| panic!("attempt {attempt}: {error}"));
+            server.join().unwrap();
+            assert_eq!(snapshot.sequence, 1, "attempt {attempt}");
+            assert_eq!(snapshot.scrollback, "signed in\r\n", "attempt {attempt}");
+            assert_eq!(
+                events.collect::<Vec<_>>(),
+                vec![Ok(Event::Exit {
+                    sequence: 2,
+                    exit_code: Some(0),
+                    signal: None,
+                })],
+                "attempt {attempt}"
+            );
+        }
     }
 
     #[test]

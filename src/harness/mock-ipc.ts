@@ -2842,9 +2842,15 @@ export class FixtureTransport implements Transport {
         this.terminalSessions = this.terminalSessions.filter(
           (session) => session.id !== id,
         );
-        this.terminalSessions.push(
-          auditTerminalSession(id, `/tmp/${provider}-wallet-login`),
-        );
+        const session = auditTerminalSession(id, `/tmp/${provider}-wallet-login`);
+        // A visual test can make the login command end before the panel
+        // listens for its exit, as a test CLI that exits at once does.
+        if ((globalThis as { __harnessWalletLoginExitsAtOnce?: boolean }).__harnessWalletLoginExitsAtOnce) {
+          session.status = "exited";
+          session.exitCode = 0;
+          session.exitedAt = new Date().toISOString();
+        }
+        this.terminalSessions.push(session);
         return { pendingId, terminalId: id };
       }
       case "wallet_add_finish": {

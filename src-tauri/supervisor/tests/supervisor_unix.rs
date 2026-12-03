@@ -257,6 +257,54 @@ fn session_and_output_survive_control_client_disconnect() {
 }
 
 #[test]
+fn an_attach_to_an_ended_session_delivers_its_exit_once() {
+    // A reconnect or a pane restore attaches to a session that already ended.
+    // The supervisor answers with the snapshot and the exit, and then closes
+    // the stream. Each attach must give the exit once.
+    let mut server = TestServer::start();
+    let mut client = server.connect();
+    let session = client
+        .open(OpenRequest {
+            id: "ended".to_string(),
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), "printf 'ENDED\\n'; exit 7".to_string()],
+            cwd: "/tmp".to_string(),
+            env: Vec::new(),
+            env_remove: Vec::new(),
+            cols: 80,
+            rows: 24,
+            meta: json!({"test": "ended"}),
+        })
+        .unwrap();
+    server.session_pids.push(session.pid);
+    let deadline = Instant::now() + TEST_TIMEOUT;
+    while client.list().unwrap()[0].status != SessionStatus::Exited {
+        assert!(Instant::now() < deadline, "the session did not end");
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    for attempt in 0..20 {
+        let (snapshot, events) = server.attach("ended");
+        assert_eq!(
+            snapshot.session.status,
+            SessionStatus::Exited,
+            "attempt {attempt}"
+        );
+        assert!(snapshot.scrollback.contains("ENDED"), "attempt {attempt}");
+        let events = events.collect::<Vec<_>>();
+        assert!(
+            matches!(
+                events.as_slice(),
+                [Ok(Event::Exit { exit_code: Some(7), signal: None, sequence })]
+                    if *sequence == snapshot.sequence
+            ),
+            "attempt {attempt}: {events:?}"
+        );
+    }
+    client.remove("ended").unwrap();
+}
+
+#[test]
 fn hello_protocol_mismatch_returns_an_error_frame() {
     let server = TestServer::start();
     let mut stream = server.raw_connection();

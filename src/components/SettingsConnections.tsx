@@ -147,7 +147,19 @@ export function SettingsConnections(props: Props) {
     void ipc.events.listen<TerminalEvent>("terminal_event", (event) => {
       if (event.sessionId === walletTerminalId && event.kind === "exit") void saveWalletAdd("exited");
     }).then((listener) => {
-      if (disposed) listener(); else unlisten = listener;
+      if (disposed) {
+        listener();
+        return;
+      }
+      unlisten = listener;
+      // A login command that ends at once can exit before this listener
+      // exists, and its exit event is then gone. So read the state once.
+      void ipc.terminal.list().then((sessions) => {
+        if (disposed) return;
+        if (sessions.some((session) => session.id === walletTerminalId && session.status === "exited")) {
+          void saveWalletAdd("exited");
+        }
+      }).catch(() => undefined);
     });
     return () => {
       disposed = true;
