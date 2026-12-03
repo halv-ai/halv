@@ -21,6 +21,22 @@ env:
   LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
+    - macOS: on a new install, Halv could quit at the first message to an agent, or while it installed Claude Code or Codex. This is fixed. The Claude Code and Codex CLIs that Halv installs now have their own folder, and Halv moves them there the first time it opens.
+    - macOS: if you go back to Halv 1.0.4 after this update, install the CLI again in Halv. Your accounts and history stay.
+    - Halv now manages your Claude and Codex accounts by default. If you use Orca, Halv imports your Orca accounts once at startup. It only reads Orca's data and does not change it.
+    - You can add a Claude or Codex account in Halv itself. If the Orca import fails, Settings and the account switcher show why and offer "Import from Orca".
+    - When you sign in again to an account, Halv keeps the same account, and its panes can still resume their conversations.
+    - After a failed account restart, the pane now shows Resume and Start fresh. Before, it stayed empty until Halv opened again.
+    - Settings > AI connections: the sign-in panel for a new account now shows above the provider cards, so a second click no longer hits another button.
+    - If you go back to Halv 1.0.4, it no longer deletes the login and history of an account that you signed in to again in Halv.
+    - When you connect Claude Code on the first screen, Halv no longer shows "Halv could not open this window".
+    - Resume of a Claude conversation now works when the project path has an underscore, a space or an accented letter. Before, it stopped with "Session ID ... is already in use".
+    - The sign-in terminals of Add account, the connection screen, Agent sessions and Settings > AI connections > Connect now close when the login ends, and no longer leave a row in the sidebar. An added account whose login ends at once is now saved. In the connection screen, Agent sessions and Connect, a login that fails stays open with the CLI output.
+    - A long account e-mail no longer pushes the account rows and their buttons out of the card.
+    - At the minimum window width, the collapsed diff rail no longer covers the Restart button. The terminal count in the status bar now updates after you close a pane.
+    - Halv now starts the Claude Code or Codex CLI that it installed only from inside the folder of that CLI version.
+
+    ## 1.0.4
     - Settings > AI connections has a new switch, "Manage accounts in Halv only". With it on, Halv keeps its own list of Claude and Codex accounts and stops syncing them with Orca. The switch shows when Orca manages your accounts.
     - Before Halv restarts a pane on another account, it checks that the account is signed in and can open the conversation. If it cannot, the pane keeps running on the old account and Halv shows the reason.
     - Automatic account rotation checks the Claude panes again right before it switches, so it no longer switches during a turn that just started. At the "Switch by" percent, it still switches at once.
