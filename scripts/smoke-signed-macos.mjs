@@ -64,6 +64,7 @@ import {
   PRODUCTION_HOSTS,
   UPDATE_DOWNLOAD_HOSTS,
   WINDOW_ERROR_TEXT,
+  earlierSessionReopened,
   evaluateRun,
   formatVerdict,
   hostsBlockLines,
@@ -367,37 +368,20 @@ function alive(pid) {
   }
 }
 
-async function launch(report, app, home, diagnosticLaunch) {
+async function launch(report, app, home) {
   const before = new Set(halvPids(report));
-  const envValues = [
+  const env = [
     `HOME=${home}`,
     `CFFIXED_USER_HOME=${home}`,
     `TMPDIR=${join(home, "tmp")}/`,
     `PATH=${join(home, ".smoke", "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`,
     "LANG=en_US.UTF-8",
-  ];
-  if (diagnosticLaunch === "direct") {
-    // DIAGNOSTIC ONLY, never in the release gate: runs the app binary
-    // without LaunchServices, like the QA rig that saw the 1.0.4 crash, so
-    // the app is not translocated.
-    const binary = join(app, "Contents", "MacOS", "halv");
-    report.log(`$ env -i ${envValues.join(" ")} ${binary} (diagnostic launch)`);
-    const env = Object.fromEntries(envValues.map((value) => value.split(/=(.*)/s).slice(0, 2)));
-    const child = spawn(binary, [], {
-      cwd: home,
-      env: { ...env, USER: userInfo().username, LOGNAME: userInfo().username, SHELL: "/bin/zsh" },
-      stdio: ["ignore", "ignore", "ignore"],
-      detached: true,
-    });
-    child.on("exit", (code, signal) => report.log(`app binary exited with ${code ?? signal}`));
-    child.unref();
-  } else {
-    const args = ["-n", "-F", ...envValues.flatMap((value) => ["--env", value]), "-a", app];
-    report.log(`$ open ${args.join(" ")}`);
-    // `open` can wait for the Gatekeeper prompt, so it runs in the background.
-    const opener = spawn("open", args, { stdio: "ignore" });
-    opener.on("exit", (code) => report.log(`open exited with ${code}`));
-  }
+  ].flatMap((value) => ["--env", value]);
+  const args = ["-n", "-F", ...env, "-a", app];
+  report.log(`$ open ${args.join(" ")}`);
+  // `open` can wait for the Gatekeeper prompt, so it runs in the background.
+  const opener = spawn("open", args, { stdio: "ignore" });
+  opener.on("exit", (code) => report.log(`open exited with ${code}`));
   // The app process starts while Gatekeeper still verifies it, and its
   // window shows only after the user answers the prompt. Answer the prompt
   // until the app has a window.
@@ -579,6 +563,21 @@ async function driveToFirstSend(report, pid, home, prompt) {
       }
       continue;
     }
+    // A Pro mode conversation that the app reopened: the agent runs in the
+    // terminal pane, and a prompt line with Return is the Send.
+    if (has(nodes, "*", /^Claude embedded terminal$/) && has(nodes, "AXTextArea", /^Terminal input$/)) {
+      const focus = driver(report, "focus", String(pid), "AXTextArea", "^Terminal input$");
+      report.log(`focus /^Terminal input$/: ${focus.output}`);
+      if (focus.ok) {
+        await sleep(500);
+        driver(report, "type", String(pid), prompt);
+        await sleep(500);
+        driver(report, "key", String(pid), "36");
+        report.log("typed the smoke prompt and Return in the agent terminal");
+        report.facts.sendPath = "agent terminal";
+        return true;
+      }
+    }
     if (done.has("folder") && has(nodes, "AXButton", /I.ll start with my own question/)) {
       await press(report, pid, "AXButton", "I.ll start with my own question", "own question");
       continue;
@@ -623,6 +622,7 @@ async function watchAfterSend(report, pid, home, prompt, logOffset) {
   return {
     hookRan: markers.hookRan,
     promptReceived: markers.promptReceived,
+    promptSessionId: markers.promptSessionId,
     aliveAfterHookSeconds,
     appExited: diedAt !== null,
   };
@@ -733,10 +733,7 @@ async function stopApp(report, pid, app, home) {
 }
 
 // One launch of an installed app on the profile, up to the end of the watch.
-async function runOnce(
-  report,
-  { label, app, home, expectedVersion, prompt, checks, afterUpdate, diagnosticLaunch },
-) {
+async function runOnce(report, { label, app, home, expectedVersion, prompt, checks, afterUpdate }) {
   report.log(`=== ${label}`);
   report.facts = { label };
   const version = appVersion(report, app);
@@ -746,15 +743,18 @@ async function runOnce(
   const logOffset = existsSync(cliLog) ? readFileSync(cliLog, "utf8").length : 0;
   let pid = null;
   let sendDone = false;
-  let watch = { hookRan: false, promptReceived: false, aliveAfterHookSeconds: null, appExited: false };
-  let historyPresent = null;
+  let watch = {
+    hookRan: false,
+    promptReceived: false,
+    promptSessionId: null,
+    aliveAfterHookSeconds: null,
+    appExited: false,
+  };
   try {
-    pid = await launch(report, app, home, diagnosticLaunch);
+    pid = await launch(report, app, home);
     await sleep(5000);
     if (afterUpdate) {
-      const nodes = readTree(report, pid, "reopened");
-      historyPresent = nodes.some((node) => node.label.includes(afterUpdate.earlierPrompt.slice(0, 24)));
-      report.log(`earlier conversation on screen: ${historyPresent}`);
+      readTree(report, pid, "reopened");
     }
     sendDone = await driveToFirstSend(report, pid, home, prompt);
     if (sendDone) {
@@ -781,8 +781,18 @@ async function runOnce(
   }
   const crashes = crashReports(report, startMs - 1000);
   const revoked = collectLogs(report, startStamp, home);
+  let historyPresent = null;
   if (existsSync(cliLog)) {
     copyFileSync(cliLog, join(report.out, "claude-fixture.log"));
+  }
+  if (afterUpdate) {
+    const logSince = existsSync(cliLog) ? readFileSync(cliLog, "utf8").slice(logOffset) : "";
+    const { sessions } = readCliMarkers(logSince, prompt);
+    report.facts.sessionsAfterUpdate = sessions;
+    historyPresent = earlierSessionReopened(sessions, afterUpdate.earlierSessionId);
+    report.log(
+      `agent session ${afterUpdate.earlierSessionId} of the earlier version reopened: ${historyPresent} (${JSON.stringify(sessions)})`,
+    );
   }
   if (pid !== null) {
     await stopApp(report, pid, app, home);
@@ -879,18 +889,6 @@ async function main() {
     result.testedFiles = { [basename(options.dmg)]: sha256Hex(readFileSync(resolve(options.dmg))) };
     const app = installFromDmg(report, resolve(options.dmg), home, installDir);
     const checks = signatureChecks(report, app);
-    const diagnosticLaunch = options.diagnosticLaunch;
-    if (diagnosticLaunch !== undefined) {
-      if (!["direct", "open-unquarantined"].includes(diagnosticLaunch)) {
-        throw new Error("--diagnostic-launch must be direct or open-unquarantined");
-      }
-      // DIAGNOSTIC ONLY, never in the release gate. Both ways keep the app
-      // out of App Translocation; Gatekeeper stays on.
-      result.diagnosticLaunch = diagnosticLaunch;
-      if (diagnosticLaunch === "open-unquarantined") {
-        run(report, "xattr", ["-dr", "com.apple.quarantine", app], { allowFail: false });
-      }
-    }
     result.runs.push(
       await runOnce(report, {
         label: `first launch and first agent Send (${options.version})`,
@@ -899,7 +897,6 @@ async function main() {
         expectedVersion: options.version,
         prompt,
         checks,
-        diagnosticLaunch,
       }),
     );
   } else {
@@ -958,7 +955,7 @@ async function main() {
         expectedVersion: options.version,
         prompt: nextPrompt,
         checks,
-        afterUpdate: { earlierPrompt: prompt },
+        afterUpdate: { earlierSessionId: stable.observations.promptSessionId },
       }),
     );
   }

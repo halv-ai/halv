@@ -65,8 +65,8 @@ export const FAILURE_CODES = Object.freeze({
  * @param {string[]} run.revokedAccessLines  `revoked access` lines about the
  *   profile
  * @param {boolean} run.windowErrorSeen  the error boundary text was on screen
- * @param {boolean|null} [run.historyPresent]  update run: the earlier
- *   conversation is on screen; null when not checked
+ * @param {boolean|null} [run.historyPresent]  update run: the app started
+ *   the agent session of the earlier version again; null when not checked
  * @returns {{passed: boolean, failures: {code: string, message: string}[]}}
  */
 export function evaluateRun(run) {
@@ -119,7 +119,7 @@ export function evaluateRun(run) {
     add(FAILURE_CODES.windowError, `The window showed "${WINDOW_ERROR_TEXT}".`);
   }
   if (run.historyPresent === false) {
-    add(FAILURE_CODES.history, "The conversation of the earlier version is not on screen.");
+    add(FAILURE_CODES.history, "The app did not reopen the agent session of the earlier version.");
   }
   return { passed: failures.length === 0, failures };
 }
@@ -155,14 +155,33 @@ function profileRootVariants(profileRoot) {
 export function readCliMarkers(logText, prompt) {
   const lines = logText.split("\n");
   const hookLine = lines.find((line) => /\bhook SessionStart exit=\d+/.test(line));
-  const promptReceived = lines.some(
-    (line) => /\bprompt /.test(line) && line.includes(prompt),
-  );
+  const promptLine = lines.find((line) => /\bprompt \[/.test(line) && line.includes(prompt));
+  const sessions = lines.flatMap((line) => {
+    const match = /\bsession=(\S+) mode=(new|resume)\b/.exec(line);
+    return match ? [{ id: match[1], mode: match[2] }] : [];
+  });
   return {
     hookRan: Boolean(hookLine),
     hookTime: hookLine ? hookLine.slice(0, 8) : null,
-    promptReceived,
+    promptReceived: Boolean(promptLine),
+    promptSessionId: promptLine ? (/\bprompt \[(\S*)\]/.exec(promptLine)?.[1] ?? "") || null : null,
+    sessions,
   };
+}
+
+/**
+ * Update run: the reopened app must start the agent session that got the
+ * prompt of the earlier version again (`--resume`, or `--session-id` with the
+ * same id).
+ *
+ * @param {{id: string, mode: string}[]} sessions  sessions started after the update
+ * @param {string|null} earlierSessionId
+ */
+export function earlierSessionReopened(sessions, earlierSessionId) {
+  if (!earlierSessionId) {
+    return false;
+  }
+  return sessions.some((session) => session.id === earlierSessionId);
 }
 
 /**

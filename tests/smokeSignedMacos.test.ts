@@ -5,9 +5,10 @@ import test from "node:test";
 import {
   FAILURE_CODES,
   MIN_ALIVE_AFTER_HOOK_SECONDS,
+  earlierSessionReopened,
   evaluateRun,
-  hostsBlockLines,
   failedOnlyWith,
+  hostsBlockLines,
   newHalvCrashReports,
   parseSha256Sums,
   readCliMarkers,
@@ -154,24 +155,37 @@ test("revokedAccessLines keeps kernel and syspolicyd lines about the profile onl
   assert.equal(revokedAccessLines(log, "/var/folders/ab/h-a1").length, 1);
 });
 
-test("readCliMarkers reads the hook and the prompt of the test CLI", () => {
+test("readCliMarkers reads the session, the hook and the prompt of the test CLI", () => {
   const log = [
     "10:00:01 argv=[--session-id abc --settings /x/claude-settings.json] pid=1 pwd=/p",
+    "10:00:01 session=abc mode=new settings=/x/claude-settings.json",
     "10:00:01 hook SessionStart start cmd=/x/halv-agent-hook agent-hook claude",
     "10:00:02 hook SessionStart exit=0",
-    "10:00:03 prompt Halv smoke prompt 1a2b3c4d",
+    "10:00:03 prompt [abc] Halv smoke prompt 1a2b3c4d",
   ].join("\n");
   assert.deepEqual(readCliMarkers(log, "Halv smoke prompt 1a2b3c4d"), {
     hookRan: true,
     hookTime: "10:00:02",
     promptReceived: true,
+    promptSessionId: "abc",
+    sessions: [{ id: "abc", mode: "new" }],
   });
-  assert.deepEqual(readCliMarkers(log.split("\n").slice(0, 2).join("\n"), "Halv smoke prompt 1a2b3c4d"), {
+  assert.deepEqual(readCliMarkers(log.split("\n").slice(0, 3).join("\n"), "Halv smoke prompt 1a2b3c4d"), {
     hookRan: false,
     hookTime: null,
     promptReceived: false,
+    promptSessionId: null,
+    sessions: [{ id: "abc", mode: "new" }],
   });
   assert.equal(readCliMarkers(log, "another prompt").promptReceived, false);
+});
+
+test("earlierSessionReopened needs the session that got the earlier prompt", () => {
+  assert.equal(earlierSessionReopened([{ id: "abc", mode: "resume" }], "abc"), true);
+  assert.equal(earlierSessionReopened([{ id: "abc", mode: "new" }], "abc"), true);
+  assert.equal(earlierSessionReopened([{ id: "def", mode: "resume" }], "abc"), false);
+  assert.equal(earlierSessionReopened([], "abc"), false);
+  assert.equal(earlierSessionReopened([{ id: "abc", mode: "resume" }], null), false);
 });
 
 test("newHalvCrashReports picks new reports of Halv and its helpers", () => {
