@@ -2,9 +2,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // Three panels open a CLI login in a terminal: the connection screen
 // (ConnectGate), Agent sessions, and Connect in Settings › AI connections.
-// Each panel shows only its own login. When the login ends (its exit, the ×
-// of the panel, or the × of the pane), Halv stops the login terminal and
-// forgets its row. So no ended login stays in the sidebar, no later panel
+// Each panel shows only its own login. When the login ends (an exit with
+// code 0, the × of the panel, or the × of the pane), Halv stops the login
+// terminal and forgets its row. A failed login stays until the user closes it. So no ended login stays in the sidebar, no later panel
 // restores it as a new shell, and a plain shell of the user is not touched.
 
 type Row = { id: string; projectName: string; status: string };
@@ -48,12 +48,17 @@ async function keepSignedOut(page: Page, agentKind: string) {
   }, agentKind);
 }
 
-async function exitLogin(page: Page, sessionId: string) {
-  await page.evaluate(async (id) => {
+async function exitLogin(page: Page, sessionId: string, exitCode = 0) {
+  await page.evaluate(async ({ id, code }) => {
     const modulePath = "/src/harness/mock-ipc.ts";
-    const { exitHarnessTerminal } = await import(modulePath);
-    await exitHarnessTerminal(id, { exitCode: 0 });
-  }, sessionId);
+    const { emitHarnessEvent, exitHarnessTerminal } = await import(modulePath);
+    if (code !== 0) {
+      await emitHarnessEvent("terminal_event", {
+        sessionId: id, sequence: 500_000, kind: "data", data: "login failed\r\n",
+      });
+    }
+    await exitHarnessTerminal(id, { exitCode: code });
+  }, { id: sessionId, code: exitCode });
 }
 
 async function supervisedClose(page: Page, on: boolean) {
@@ -62,8 +67,10 @@ async function supervisedClose(page: Page, on: boolean) {
   }, on);
 }
 
-type End = "exit" | "panel ×" | "pane ×";
-const ENDS: End[] = ["exit", "panel ×", "pane ×"];
+// "failed, then …": the login exits with code 1. Its pane stays with the
+// output of the CLI until the user closes it.
+type End = "exit" | "panel ×" | "pane ×" | "failed, then Close pane" | "failed, then panel ×";
+const ENDS: End[] = ["exit", "panel ×", "pane ×", "failed, then Close pane", "failed, then panel ×"];
 
 // One login round: the panel shows the new login only, and the end leaves
 // nothing behind.
@@ -83,8 +90,26 @@ async function loginRound(
     await exitLogin(page, loginId);
   } else if (input.end === "panel ×") {
     await input.panel.getByRole("button", { name: "Close terminal panel", exact: true }).click();
-  } else {
+  } else if (input.end === "pane ×") {
     await input.panel.getByRole("button", { name: `Close ${input.agentKind} login`, exact: true }).click();
+  } else {
+    // The pane must be in view: a terminal out of view does not paint.
+    await input.panel.locator(`[data-terminal-session-id="${loginId}"]`).scrollIntoViewIfNeeded();
+    await exitLogin(page, loginId, 1);
+    // A failed login does not go away on its own: the user can read why.
+    const pane = input.panel.locator(`[data-terminal-session-id="${loginId}"]`);
+    await expect(pane.getByText("Process exited (1)", { exact: true })).toBeVisible();
+    await expect(pane.locator(".xterm-rows")).toContainText("login failed");
+    await page.waitForTimeout(300);
+    await expect(pane).toBeVisible();
+    expect((await terminalRows(page)).find((row) => row.id === loginId)?.status).toBe("exited");
+    // The pane offers only its close: no shell, no restart.
+    await expect(pane.locator(".terminal-exit-actions").getByRole("button")).toHaveText(["Close pane"]);
+    if (input.end === "failed, then Close pane") {
+      await pane.locator(".terminal-exit-actions").getByRole("button", { name: "Close pane", exact: true }).click();
+    } else {
+      await input.panel.getByRole("button", { name: "Close terminal panel", exact: true }).click();
+    }
   }
   // No "Stop … login?" prompt: the close of a login panel ends the login.
   await expect(page.getByRole("button", { name: "Confirm", exact: true })).toHaveCount(0);
@@ -118,6 +143,8 @@ for (const supervised of [false, true]) {
     await dialog.getByRole("button", { name: /^AI connections/ }).click();
     const before = await terminalRows(page);
     const cards = [
+      { card: "Codex", agentKind: "codex" },
+      { card: "Claude Code", agentKind: "claude" },
       { card: "Codex", agentKind: "codex" },
       { card: "Claude Code", agentKind: "claude" },
       { card: "Codex", agentKind: "codex" },

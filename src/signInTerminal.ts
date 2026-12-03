@@ -16,12 +16,13 @@ export async function dismissSignInTerminal(sessionId: string) {
   }).catch(() => undefined);
 }
 
-/** Calls `onExit` when the login terminal `sessionId` exits. A login
- *  command that ends at once can exit before the listener exists, and its
- *  exit event is then gone. So the hook also reads the terminal list once. */
+/** Calls `onExit` with the exit code when the login terminal `sessionId`
+ *  exits. A login command that ends at once can exit before the listener
+ *  exists, and its exit event is then gone. So the hook also reads the
+ *  terminal list once. */
 export function useSignInTerminalExit(
   sessionId: string | null,
-  onExit: () => void,
+  onExit: (exitCode: number | null) => void,
 ) {
   const onExitRef = useRef(onExit);
   onExitRef.current = onExit;
@@ -32,7 +33,7 @@ export function useSignInTerminalExit(
     void ipc.events
       .listen<TerminalEvent>("terminal_event", (event) => {
         if (!disposed && event.sessionId === sessionId && event.kind === "exit") {
-          onExitRef.current();
+          onExitRef.current(event.exitCode ?? null);
         }
       })
       .then((listener) => {
@@ -45,14 +46,11 @@ export function useSignInTerminalExit(
           .list()
           .then((sessions) => {
             if (disposed) return;
-            if (
-              sessions.some(
-                (session) =>
-                  session.id === sessionId && session.status === "exited",
-              )
-            ) {
-              onExitRef.current();
-            }
+            const exited = sessions.find(
+              (session) =>
+                session.id === sessionId && session.status === "exited",
+            );
+            if (exited) onExitRef.current(exited.exitCode ?? null);
           })
           .catch(() => undefined);
       });
@@ -68,7 +66,9 @@ export function useSignInTerminalExit(
  *  `TerminalPanel` as `signInSessionId`, and `end` as its `onClose`.
  *  - `start` shows a new login. A login that it replaces ends.
  *  - `end` ends the login: the panel closes, and Halv stops the terminal and
- *    forgets its row. The exit of the login ends it too.
+ *    forgets its row. A login that exits with code 0 ends too. A login that
+ *    fails stays in its pane with its output, so the user can read why. The
+ *    close of that pane (or of the panel) then ends it.
  *  - `onEnd` runs when the login ends, and `onForgotten` after the forget
  *    (for example, to refresh the terminal list of the sidebar). */
 export function useSignInTerminal(callbacks: {
@@ -101,6 +101,8 @@ export function useSignInTerminal(callbacks: {
     },
     [dismiss],
   );
-  useSignInTerminalExit(sessionId, end);
+  useSignInTerminalExit(sessionId, (exitCode) => {
+    if (exitCode === 0) end();
+  });
   return { sessionId, start, end };
 }
