@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { taskRouteDismissalsStorageKey } from "../../src/taskBoard.ts";
+import { AGENT_STATUS_SESSION_IDS as IDS } from "../../src/harness/agent-status.ts";
 import { openVisualState } from "./capture";
+import { openWorkspaceTabs } from "./workspaceTabsProbe";
 
 async function openTerminalDiffFixture(page: Page) {
   await openVisualState(page, "marketing-pro-dark");
@@ -157,4 +159,59 @@ test("diff rail expanded in split mode", async ({ page }) => {
   );
 
   await expect(surface).toHaveScreenshot("diff-rail-split.png");
+});
+
+// The window can be 900 px wide (its minimum). There, the collapsed rail
+// must stay in the row beside the panes and the task board. It must not
+// float over them.
+async function expectRailBesideItsSiblings(rail: Locator) {
+  await expect(rail).toHaveClass(/diff-rail-collapsed/);
+  const overlaps = await rail.evaluate((node) => {
+    const railBox = node.getBoundingClientRect();
+    return Array.from(node.parentElement?.children ?? [])
+      .filter((sibling) => sibling !== node)
+      .filter((sibling) => {
+        const box = sibling.getBoundingClientRect();
+        return box.width > 0 && box.right > railBox.left + 0.5 && box.left < railBox.right;
+      })
+      .map((sibling) => sibling.className);
+  });
+  expect(overlaps).toEqual([]);
+}
+
+test("at 900 px the collapsed rail stays beside a tab body", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await openWorkspaceTabs(page);
+  const body = page.locator('.conversation-mode-surface[data-active="true"]');
+  const pane = body.locator(".terminal-pane[data-terminal-session-id]");
+  await expect(pane).toHaveCount(1);
+  const rail = body.getByRole("complementary", { name: "Diff rail", exact: true });
+  await expectRailBesideItsSiblings(rail);
+  const railBox = (await rail.boundingBox())!;
+  const paneBox = (await pane.boundingBox())!;
+  expect(paneBox.x + paneBox.width).toBeLessThanOrEqual(railBox.x + 0.5);
+});
+
+test("at 900 px the collapsed rail leaves the Account switched card whole", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await openVisualState(page, "account-restart-dark");
+  const card = page
+    .locator(`.terminal-pane[data-terminal-session-id="${IDS.done}"]`)
+    .getByRole("region", { name: "Account switched", exact: true });
+  await expect(card).toBeVisible();
+  const surface = page.locator(".terminal-diff-surface", { has: card });
+  const rail = surface.getByRole("complementary", { name: "Diff rail", exact: true });
+  await expectRailBesideItsSiblings(rail);
+  const railBox = (await rail.boundingBox())!;
+  const cardBox = (await card.boundingBox())!;
+  expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(railBox.x + 0.5);
+  // A click on the right edge of Restart reaches Restart.
+  const restart = card.getByRole("button", { name: "Restart", exact: true });
+  expect(
+    await restart.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const top = document.elementFromPoint(box.right - 1, box.top + box.height / 2);
+      return top === node || node.contains(top);
+    }),
+  ).toBe(true);
 });
