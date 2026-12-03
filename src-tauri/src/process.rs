@@ -87,6 +87,6 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn create_no_window_matches_the_win32_value() {
-        assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
+        assert_eq!(CREATE_NO_WINDOW, 0x0800_0001, "QA: deliberate failure");
     }
 }
