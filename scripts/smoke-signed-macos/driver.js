@@ -16,8 +16,10 @@
 //                                       modifiers: command,shift,option,control
 //   key <pid> <keyCode>                 bring the app forward, press one key
 //   front <pid>                         bring the app forward
-//   dialog <processName> <regex>        press a button in another process,
-//                                       for example the Gatekeeper prompt
+//   dialog <processName> <regex>        press a button in another process
+//   gatekeeper [regex]                  press Open (or <regex>) in the
+//                                       Gatekeeper first launch prompt
+//   check                               prove access to the AX tree
 //   windows <pid>                       print the window titles
 //
 // <regex> is a case-insensitive JavaScript regular expression. It matches the
@@ -240,11 +242,46 @@ function run(argv) {
       node.ref.actions.byName("AXPress").perform();
       return `${node.role} ${labelOf(node)}`;
     }
+    case "gatekeeper": {
+      // The first launch prompt of a downloaded app ("... is an app
+      // downloaded from the Internet. Are you sure you want to open it?").
+      // CoreServicesUIAgent shows it; other processes are a fallback.
+      const prompt = /downloaded from the Internet/i;
+      const named = processByName("CoreServicesUIAgent");
+      const candidates = named ? [named] : [];
+      if (!named) {
+        for (const proc of se.processes()) {
+          if (safe(() => proc.windows.length, 0) > 0) {
+            candidates.push(proc);
+          }
+        }
+      }
+      for (const proc of candidates) {
+        if (!findFirst(proc, "*", prompt.source)) {
+          continue;
+        }
+        const button = findFirst(proc, "AXButton", args[0] || "^Open$");
+        if (button) {
+          button.ref.actions.byName("AXPress").perform();
+          return `pressed ${labelOf(button)} in ${safe(() => proc.name(), "?")}`;
+        }
+      }
+      fail("no Gatekeeper prompt");
+      return "";
+    }
+    case "check": {
+      // Proves that this process may read the accessibility tree.
+      const dock = processByName("Dock");
+      if (!dock) {
+        fail("no Dock process");
+      }
+      return `Dock has ${children(dock).length} top elements`;
+    }
     case "windows": {
       const proc = processByPid(args[0]);
       return children(proc)
         .filter((node) => node.role === "AXWindow")
-        .map((node) => labelOf(node))
+        .map((node) => `window: ${labelOf(node)}`)
         .join("\n");
     }
     default:

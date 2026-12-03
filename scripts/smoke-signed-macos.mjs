@@ -53,17 +53,21 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { userInfo } from "node:os";
 import {
+  EXPECTED_TEAM_ID,
   MIN_ALIVE_AFTER_HOOK_SECONDS,
   PRODUCTION_HOSTS,
+  UPDATE_DOWNLOAD_HOSTS,
   WINDOW_ERROR_TEXT,
   evaluateRun,
   formatVerdict,
   hostsBlockLines,
+  isFirstSendCrash,
   newHalvCrashReports,
   parseSha256Sums,
   readCliMarkers,
   revokedAccessLines,
   sha256Hex,
+  signedByTeam,
   spctlAcceptsNotarized,
   verifyUpdaterSignature,
 } from "./smoke-signed-macos-lib.mjs";
@@ -125,10 +129,11 @@ class Report {
   }
 }
 
-function run(report, command, args, { input, allowFail = true, quiet = false } = {}) {
+function run(report, command, args, { input, allowFail = true, quiet = false, timeout } = {}) {
   const result = spawnSync(command, args, {
     encoding: "utf8",
     input,
+    timeout,
     maxBuffer: 64 * 1024 * 1024,
   });
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
@@ -141,8 +146,17 @@ function run(report, command, args, { input, allowFail = true, quiet = false } =
   return { ok: result.status === 0, status: result.status, output, stdout: result.stdout ?? "" };
 }
 
+// Failed driver calls go to the log, so a report shows why a step was not
+// taken (no element, no permission, no process).
 function driver(report, ...args) {
-  return run(report, "osascript", ["-l", "JavaScript", DRIVER, ...args], { quiet: true });
+  const result = run(report, "osascript", ["-l", "JavaScript", DRIVER, ...args], {
+    quiet: true,
+    timeout: 120_000,
+  });
+  if (!result.ok && !["gatekeeper", "find"].includes(args[0])) {
+    report.log(`driver ${args.slice(0, 3).join(" ")} failed (${result.status}): ${result.output.slice(0, 500)}`);
+  }
+  return result;
 }
 
 function logTimestamp(date = new Date()) {
@@ -192,7 +206,7 @@ function prepareMachine(report) {
     run(report, "sudo", ["-n", "killall", "-HUP", "mDNSResponder"]);
   }
   report.machine.blockedHosts = {};
-  for (const host of PRODUCTION_HOSTS) {
+  for (const host of [...PRODUCTION_HOSTS, ...UPDATE_DOWNLOAD_HOSTS]) {
     const lookup = run(report, "dscacheutil", ["-q", "host", "-a", "name", host], { quiet: true });
     const addresses = [...lookup.output.matchAll(/address: (\S+)/g)].map((m) => m[1]);
     report.machine.blockedHosts[host] = addresses;
@@ -235,6 +249,10 @@ function prepareHome(report, home) {
   report.log(`profile folder ${home}`);
 }
 
+function appleScriptString(value) {
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
 function quarantineValue() {
   const seconds = Math.floor(Date.now() / 1000).toString(16);
   return `0083;${seconds};Safari;${randomUUID().toUpperCase()}`;
@@ -257,9 +275,25 @@ function installFromDmg(report, dmg, home) {
       throw new Error(`expected one app in the DMG, found ${apps.join(", ") || "none"}`);
     }
     const app = join(home, "Applications", apps[0]);
-    run(report, "ditto", [join(mount, apps[0]), app], { allowFail: false });
+    // Like a user who drags the app out of the DMG: Finder copies it, which
+    // also keeps the app out of App Translocation. ditto is the fallback
+    // when Finder does not answer.
+    const finder = run(
+      report,
+      "osascript",
+      [
+        "-e",
+        `tell application "Finder" to duplicate (POSIX file ${appleScriptString(join(mount, apps[0]))} as alias) to (POSIX file ${appleScriptString(join(home, "Applications"))} as alias)`,
+      ],
+      { timeout: 120_000 },
+    );
+    report.install.copiedBy = finder.ok && existsSync(app) ? "Finder" : "ditto";
+    if (report.install.copiedBy === "ditto") {
+      run(report, "rm", ["-rf", app]);
+      run(report, "ditto", [join(mount, apps[0]), app], { allowFail: false });
+    }
     const quarantine = run(report, "xattr", ["-p", "com.apple.quarantine", app]);
-    report.facts.quarantineFromDmg = quarantine.ok;
+    report.install.quarantineFromDmg = quarantine.ok;
     if (!quarantine.ok) {
       // Finder copies the quarantine of the image to the app. ditto keeps
       // the attributes of the mounted files; set it if the image had none.
@@ -287,8 +321,17 @@ function signatureChecks(report, app) {
   const codesign = run(report, "codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
   const spctl = run(report, "spctl", ["-a", "-vv", "-t", "exec", app]);
   const stapler = run(report, "xcrun", ["stapler", "validate", app]);
+  const identity = run(report, "codesign", ["-dv", "--verbose=2", app]);
   return [
     { name: "codesign", ok: codesign.ok, details: `codesign --verify --deep --strict: ${codesign.output}` },
+    {
+      name: "team",
+      ok: identity.ok && signedByTeam(identity.output),
+      details: `codesign -dv: Developer ID Application of team ${EXPECTED_TEAM_ID} expected: ${identity.output
+        .split("\n")
+        .filter((line) => /^(Authority|TeamIdentifier|Identifier)=/.test(line))
+        .join("; ")}`,
+    },
     {
       name: "spctl",
       ok: spctl.ok && spctlAcceptsNotarized(spctl.output),
@@ -329,26 +372,44 @@ async function launch(report, app, home) {
   // `open` can wait for the Gatekeeper prompt, so it runs in the background.
   const opener = spawn("open", args, { stdio: "ignore" });
   opener.on("exit", (code) => report.log(`open exited with ${code}`));
-  const deadline = Date.now() + 90_000;
+  // The app process starts while Gatekeeper still verifies it, and its
+  // window shows only after the user answers the prompt. Answer the prompt
+  // until the app has a window.
+  const deadline = Date.now() + 180_000;
+  let pid = null;
   while (Date.now() < deadline) {
-    const prompt = driver(report, "dialog", "CoreServicesUIAgent", "^Open$");
+    const prompt = driver(report, "gatekeeper", "^Open$");
     if (prompt.ok) {
       report.facts.gatekeeperPrompt = true;
       report.log(`Gatekeeper prompt answered: ${prompt.output}`);
       capture(report, "gatekeeper-answered");
     }
-    const fresh = halvPids(report).filter((pid) => !before.has(pid));
-    if (fresh.length > 0) {
-      const pid = fresh[0];
-      const path = run(report, "ps", ["-o", "comm=", "-p", String(pid)], { quiet: true }).output;
-      report.log(`app pid ${pid} at ${path}`);
-      report.facts.runningPath = path;
-      return pid;
+    if (pid === null) {
+      const fresh = halvPids(report).filter((other) => !before.has(other));
+      if (fresh.length > 0) {
+        pid = fresh[0];
+        const path = run(report, "ps", ["-o", "comm=", "-p", String(pid)], { quiet: true }).output;
+        report.log(`app pid ${pid} at ${path}`);
+        report.facts.runningPath = path;
+        report.facts.translocated = path.includes("/AppTranslocation/");
+      }
+    }
+    if (pid !== null) {
+      if (!alive(pid)) {
+        throw new Error(`the app process ${pid} ended before its first window`);
+      }
+      const windows = driver(report, "windows", String(pid));
+      if (windows.ok && windows.stdout.trim() !== "") {
+        report.log(`app window: ${windows.stdout.trim()}`);
+        return pid;
+      }
     }
     await sleep(1000);
   }
   capture(report, "launch-timeout");
-  throw new Error("the app did not start within 90 s");
+  throw new Error(
+    pid === null ? "the app did not start within 180 s" : "the app showed no window within 180 s",
+  );
 }
 
 function capture(report, label) {
@@ -711,8 +772,19 @@ function summarize(report, result) {
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
+  if (options.mode === "expect-crash") {
+    // The negative control passes only when the run failed like the crash
+    // of v1.0.4, not for any other reason.
+    if (!options.verdict) {
+      throw new Error("--verdict is required");
+    }
+    const check = isFirstSendCrash(JSON.parse(readFileSync(resolve(options.verdict), "utf8")));
+    console.log(`negative control: ${check.ok ? "reproduced" : "NOT reproduced"} (${check.reason})`);
+    process.exitCode = check.ok ? 0 : 1;
+    return;
+  }
   if (!["fresh", "update"].includes(options.mode)) {
-    throw new Error("usage: smoke-signed-macos.mjs fresh|update ...");
+    throw new Error("usage: smoke-signed-macos.mjs fresh|update|expect-crash ...");
   }
   for (const required of ["version", "home", "out"]) {
     if (!options[required]) {
@@ -722,6 +794,7 @@ async function main() {
   const home = resolve(options.home);
   const report = new Report(resolve(options.out));
   report.machine = {};
+  report.install = {};
   report.facts = {};
   report.log(`mode ${options.mode}, macOS ${run(report, "sw_vers", ["-productVersion"], { quiet: true }).output}, ${process.arch}`);
   if (options.ci) {
@@ -729,9 +802,20 @@ async function main() {
   } else {
     report.machine.gatekeeperAfter = run(report, "spctl", ["--status"]).output;
   }
+  const access = driver(report, "check");
+  report.machine.accessibility = access.ok ? access.output : `denied: ${access.output}`;
+  if (!access.ok) {
+    throw new Error(`osascript cannot read the accessibility tree: ${access.output}`);
+  }
   prepareHome(report, home);
   const prompt = `Halv smoke prompt ${randomUUID().slice(0, 8)}`;
-  const result = { title: "", mode: options.mode, machine: report.machine, runs: [] };
+  const result = {
+    title: "",
+    mode: options.mode,
+    machine: report.machine,
+    install: report.install,
+    runs: [],
+  };
 
   if (options.mode === "fresh") {
     if (!options.dmg) {

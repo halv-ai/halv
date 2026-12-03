@@ -15,6 +15,20 @@ export const PRODUCTION_HOSTS = Object.freeze([
   "relay.halv.ai",
 ]);
 
+/**
+ * Download hosts of GitHub release assets. The app updater reads latest.json
+ * and the update archive there. The smoke test blocks them while the app
+ * runs, so the tested app cannot update itself to another version. The
+ * packages are downloaded before.
+ */
+export const UPDATE_DOWNLOAD_HOSTS = Object.freeze([
+  "release-assets.githubusercontent.com",
+  "objects.githubusercontent.com",
+]);
+
+/** The Apple team that signs Halv (Developer ID Application). */
+export const EXPECTED_TEAM_ID = "5M27ARB5C9";
+
 /** The text of the app error boundary. */
 export const WINDOW_ERROR_TEXT = "Halv could not open this window";
 
@@ -245,9 +259,66 @@ export function verifyUpdaterSignature(fileBytes, signatureBase64, publicKeyBase
   return { ok: true, reason: "signature verifies" };
 }
 
-/** The lines of /etc/hosts that point the production hosts to nowhere. */
+/** The lines of /etc/hosts that point the blocked hosts to nowhere. */
 export function hostsBlockLines() {
-  return PRODUCTION_HOSTS.flatMap((host) => [`0.0.0.0 ${host}`, `:: ${host}`]);
+  return [...PRODUCTION_HOSTS, ...UPDATE_DOWNLOAD_HOSTS].flatMap((host) => [
+    `0.0.0.0 ${host}`,
+    `:: ${host}`,
+  ]);
+}
+
+/**
+ * Reads `codesign -dv --verbose=2` output. A pass needs a Developer ID
+ * Application signature of the expected team.
+ */
+export function signedByTeam(output, teamId = EXPECTED_TEAM_ID) {
+  return (
+    new RegExp(`^TeamIdentifier=${teamId}$`, "m").test(output) &&
+    new RegExp(`^Authority=Developer ID Application: .*\\(${teamId}\\)$`, "m").test(output)
+  );
+}
+
+/** Failure codes that say the test itself did not get to the first Send. */
+const SETUP_FAILURES = new Set([
+  FAILURE_CODES.signature,
+  FAILURE_CODES.version,
+  FAILURE_CODES.ui,
+  FAILURE_CODES.hook,
+  FAILURE_CODES.windowError,
+]);
+
+/**
+ * Checks that a failed run failed like the first-Send crash of v1.0.4: the
+ * driver reached the Send, the hook ran, then the app ended with a crash
+ * report or a `revoked access` line. Any other failure (driver, install,
+ * package identity, runner) does not count as a reproduced crash.
+ *
+ * @returns {{ok: boolean, reason: string}}
+ */
+export function isFirstSendCrash(verdict) {
+  const runs = verdict?.runs ?? [];
+  if (runs.length === 0) {
+    return { ok: false, reason: "the report has no run" };
+  }
+  const run = runs[runs.length - 1];
+  if (run.passed) {
+    return { ok: false, reason: "the run passed" };
+  }
+  const found = new Set(run.failures.map((failure) => failure.code));
+  const setup = [...found].filter((code) => SETUP_FAILURES.has(code));
+  if (setup.length > 0) {
+    return { ok: false, reason: `the run failed before the crash could happen: ${setup.join(", ")}` };
+  }
+  if (!found.has(FAILURE_CODES.exited)) {
+    return { ok: false, reason: "the app did not end after the hook" };
+  }
+  if (!found.has(FAILURE_CODES.crash) && !found.has(FAILURE_CODES.revoked)) {
+    return { ok: false, reason: "no crash report and no revoked access line" };
+  }
+  return {
+    ok: true,
+    reason: `first-Send crash: ${[...found].sort().join(", ")}`,
+  };
 }
 
 /** The text of the job summary for one run. */
