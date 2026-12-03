@@ -2307,6 +2307,13 @@ export function TerminalPanel({
         resumeSessionRef.current(row, false, saved, resumeMissing),
       boundSessionId: (paneId) => paneSessionIdsRef.current[paneId] ?? null,
       keepForRetry: (paneId, saved) => {
+        // A supervised close sends no exit event, so the app list (the
+        // terminal count of the status bar) still has the stopped session
+        // as running. The resume failed, so it did not refresh the list.
+        void ipc.terminal
+          .list()
+          .then((rows) => onSessionsChangedRef.current(rows))
+          .catch((cause) => console.error("Terminal session refresh failed", cause));
         if (storageKeyRef.current !== scopeKey) return;
         // The user retries by hand. The automatic resume of saved panes
         // would launch again with "startFresh" instead of "fail".
