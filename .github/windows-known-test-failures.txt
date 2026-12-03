@@ -4,7 +4,10 @@
 # substring filter for `cargo test -- --skip`.
 #
 # Measured on windows-2025 with `cargo test --locked --lib`: 1594 tests ran,
-# 41 failed.
+# 41 failed. One of them, agent_sessions::claude::tests::
+# gui_and_terminal_use_the_same_permission_arguments, failed only because
+# parallel tests replace the same session file (see the job), so it is not
+# listed.
 
 # Product: WorkspaceRoots::for_cwd adds the Unix root "/tmp". On Windows it
 # becomes "D:/tmp", which does not exist, and validate_roots fails with
@@ -48,11 +51,6 @@ checkpoints::tests::safety_checkpoint_restores_the_pre_restore_state
 workspaces::tests::transfer_preserves_staged_unstaged_untracked_and_included_ignored_files
 projects::tests::review_actions_apply_to_the_entire_snapshot
 projects::tests::review_actions_are_snapshot_guarded_and_apply_individual_hunks
-
-# Unclear: replacing claude-settings.json fails with "Access is denied". The
-# tests share one session folder, so it can be parallel tests (test) or a
-# MoveFileExW replace that Windows refuses (product).
-agent_sessions::claude::tests::gui_and_terminal_use_the_same_permission_arguments
 
 # Test: Unix absolute fixture paths ("/absolute/rtk", "/Users/me/...") are
 # not absolute on Windows.

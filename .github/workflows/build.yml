@@ -244,6 +244,9 @@ jobs:
       # crate has no doc tests, so --lib runs every Rust test.
       # The tests in .github/windows-known-test-failures.txt fail on Windows
       # today and are skipped, so a new failure stands out.
+      # The agent_sessions tests share one session folder and replace the same
+      # files. Windows refuses a replace while another thread replaces the
+      # same file ("Access is denied"), so those tests run on one thread.
       - name: Run Rust tests
         working-directory: src-tauri
         shell: pwsh
@@ -255,7 +258,9 @@ jobs:
             Where-Object { $_ -and -not $_.StartsWith('#') }
           Write-Host "Skipping $($known.Count) known Windows failures."
           $skips = $known | ForEach-Object { '--skip'; $_ }
-          cargo test --locked --lib -- --skip live_ @skips
+          cargo test --locked --lib -- --skip live_ --skip agent_sessions:: @skips
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --lib -- agent_sessions:: --skip live_ @skips --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   validate-release:
