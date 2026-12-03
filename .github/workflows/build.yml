@@ -21,6 +21,13 @@ env:
   LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
+    - When you leave a sign-in panel while its login still runs (close Settings, change the Settings section, or close Agent sessions), Halv now ends that login, and its row no longer stays in the sidebar. On the connection screen, the login of an agent that already shows as connected runs to its end.
+    - Resume of a Claude conversation now works when the project path is very long and Claude Code saved the conversation in a folder with another name. Before, the pane opened an empty conversation.
+    - After a failed account restart, the terminal count in the status bar now updates at once. Before, it counted the stopped pane until you selected Resume.
+    - Windows: file changes from the chat were refused. They now apply, and an approved change stays on the drive that you approved.
+    - Hardened the protection of project configuration folders against file changes from the chat.
+
+    ## 1.0.5
     - macOS: on a new install, Halv could quit at the first message to an agent, or while it installed Claude Code or Codex. This is fixed. The Claude Code and Codex CLIs that Halv installs now have their own folder, and Halv moves them there the first time it opens.
     - macOS: if you go back to Halv 1.0.4 after this update, install the CLI again in Halv. Your accounts and history stay.
     - Halv now manages your Claude and Codex accounts by default. If you use Orca, Halv imports your Orca accounts once at startup. It only reads Orca's data and does not change it.
