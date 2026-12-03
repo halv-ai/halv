@@ -1,5 +1,6 @@
 mod adapter;
 mod claude;
+mod claude_projects;
 mod cli_binary;
 mod codex;
 mod ghostty;
@@ -106,9 +107,15 @@ pub(crate) fn claude_transcript_exists(
     cwd: &Path,
     cli_session_id: &str,
 ) -> bool {
-    claude::transcript_project_directory_in(&config_dir.join("projects"), cwd)
+    claude_transcript_directory(config_dir, cwd)
         .join(format!("{cli_session_id}.jsonl"))
         .is_file()
+}
+
+/// The folder in the Claude config folder `config_dir` that holds the
+/// transcripts of `cwd`.
+pub(crate) fn claude_transcript_directory(config_dir: &Path, cwd: &Path) -> PathBuf {
+    claude::transcript_project_directory_in(&config_dir.join("projects"), cwd)
 }
 
 /// True when the resume can copy the transcript of the CLI session from one
@@ -8322,7 +8329,8 @@ mod tests {
             "halv-claude-lane-config-{:016x}",
             std::process::id() as u64 ^ 0x1a4e
         ));
-        let project_dir = config_dir.join("projects/-tmp");
+        // The CLI reads the real path of `/tmp`, `/private/tmp` on macOS.
+        let project_dir = claude_transcript_directory(&config_dir, Path::new("/tmp"));
         std::fs::create_dir_all(&project_dir).expect("test directory should exist");
         std::fs::write(project_dir.join("resume-123.jsonl"), "{}\n")
             .expect("session fixture should write");

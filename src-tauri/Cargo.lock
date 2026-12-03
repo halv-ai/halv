@@ -1853,6 +1853,7 @@ dependencies = [
  "futures-util",
  "halv-remote",
  "halv-supervisor",
+ "icu_normalizer",
  "keyring",
  "libc",
  "notify-rust",

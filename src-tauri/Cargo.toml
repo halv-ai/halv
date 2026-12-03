@@ -26,6 +26,9 @@ futures-util = "0.3"
 flate2 = "1"
 halv-supervisor = { path = "supervisor" }
 halv-remote = { path = "../crates/halv-remote", features = ["host"] }
+# NFC form of a project path, as Claude Code names its transcript folder.
+# idna already builds it.
+icu_normalizer = { version = "2.2.0", default-features = false, features = ["compiled_data"] }
 keyring = { version = "3.6.3", default-features = false, features = [
     "apple-native",
     "windows-native",
