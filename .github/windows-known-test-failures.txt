@@ -46,3 +46,7 @@ checkpoints::tests::safety_checkpoint_restores_the_pre_restore_state
 workspaces::tests::transfer_preserves_staged_unstaged_untracked_and_included_ignored_files
 projects::tests::review_actions_apply_to_the_entire_snapshot
 projects::tests::review_actions_are_snapshot_guarded_and_apply_individual_hunks
+
+# Negative control, do not merge.
+agent_sessions::no_such_test_name
+agent_status::hooks::tests::the_tail
