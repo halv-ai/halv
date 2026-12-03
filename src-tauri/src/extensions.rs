@@ -6523,34 +6523,44 @@ mod tests {
         assert_eq!(parse_http_rpc_response(sse_response, 3).unwrap()["id"], 3);
     }
 
+    /// A STDIO server config that runs `script` with `/bin/sh` from a new
+    /// folder in `root`.
+    ///
+    /// The test does not run the script file itself. On Linux, `execve`
+    /// fails with ETXTBSY ("Text file busy") while any process has the file
+    /// open for writing. Other tests start processes all the time, and a new
+    /// child keeps a copy of the open file descriptors of this process until
+    /// it runs its own program. A child that starts while `fs::write` has the
+    /// script open keeps the script open for writing, so a direct run of the
+    /// script can fail. `/bin/sh` only reads the script, so a read cannot
+    /// fail that way.
+    #[cfg(unix)]
+    fn stdio_test_server(root: &Path, script: &str) -> McpServerConfig {
+        fs::create_dir_all(root).expect("temp root should create");
+        let path = root.join("server.sh");
+        fs::write(&path, script).expect("script should write");
+        let mut server = test_server(McpTransport::Stdio);
+        server.command = Some("/bin/sh".to_string());
+        server.args = vec![path.to_string_lossy().into_owned()];
+        server
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn stdio_mcp_lifecycle_discovers_tools() {
-        use std::os::unix::fs::PermissionsExt;
-
         let root = std::env::temp_dir().join(format!("halv-mcp-test-{}", rand::random::<u64>()));
-        fs::create_dir_all(&root).expect("temp root should create");
-        let script = root.join("server.sh");
-        fs::write(
-            &script,
-            r#"#!/bin/sh
-while IFS= read -r line; do
+        let mut server = stdio_test_server(
+            &root,
+            r#"while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"instructions":"Use stable repository IDs.","serverInfo":{"name":"test","version":"1"}}}' ;;
     *'"method":"tools/list"'*) printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"lookup","description":"Lookup","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true,"destructiveHint":false}}]}}' ;;
   esac
 done
 "#,
-        )
-        .expect("script should write");
-        let mut permissions = fs::metadata(&script).unwrap().permissions();
-        permissions.set_mode(0o700);
-        fs::set_permissions(&script, permissions).unwrap();
-
-        let mut server = test_server(McpTransport::Stdio);
+        );
         server.id = "stdio-test".to_string();
         server.name = "STDIO test".to_string();
-        server.command = Some(script.to_string_lossy().into_owned());
         server.required = true;
         server.startup_timeout_ms = 5_000;
         server.tool_timeout_ms = 5_000;
@@ -6580,16 +6590,11 @@ done
     #[cfg(unix)]
     #[tokio::test]
     async fn stdio_mcp_tool_call_handles_nested_elicitation() {
-        use std::os::unix::fs::PermissionsExt;
-
         let root =
             std::env::temp_dir().join(format!("halv-mcp-elicit-test-{}", rand::random::<u64>()));
-        fs::create_dir_all(&root).expect("temp root should create");
-        let script = root.join("server.sh");
-        fs::write(
-            &script,
-            r#"#!/bin/sh
-while IFS= read -r line; do
+        let mut server = stdio_test_server(
+            &root,
+            r#"while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}}}}' ;;
     *'"method":"tools/call"'*) printf '%s\n' '{"jsonrpc":"2.0","id":"permission","method":"elicitation/create","params":{"message":"Allow access?","requestedSchema":{"type":"object","properties":{}}}}' ;;
@@ -6597,14 +6602,7 @@ while IFS= read -r line; do
   esac
 done
 "#,
-        )
-        .expect("script should write");
-        let mut permissions = fs::metadata(&script).unwrap().permissions();
-        permissions.set_mode(0o700);
-        fs::set_permissions(&script, permissions).unwrap();
-
-        let mut server = test_server(McpTransport::Stdio);
-        server.command = Some(script.to_string_lossy().into_owned());
+        );
         server.startup_timeout_ms = 5_000;
         server.tool_timeout_ms = 5_000;
         let (sender, mut receiver) = mpsc::channel(1);
