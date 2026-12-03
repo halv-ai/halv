@@ -1083,6 +1083,16 @@ mod tests {
         }
     }
 
+    /// Halv gives each launch a new session id, also for Resume and Restart
+    /// (`new_uuid_v4()` in `spawn_internal` and `SessionLauncher::prepare`),
+    /// so two launches never write the same agent file. This test writes one
+    /// file from two threads to make sure that the file is never partial.
+    ///
+    /// On Windows, MoveFileExW refuses to replace a file while another
+    /// thread replaces the same file ("Access is denied"). Then the writer
+    /// that replaced the file first wins, and the other writer returns the
+    /// error. On other systems, the rename always replaces the file, so both
+    /// writers succeed.
     #[test]
     fn concurrent_agent_file_writes_remain_complete() {
         let session_id = format!("concurrent-agent-file-{}", crate::storage::new_uuid_v4());
@@ -1097,21 +1107,52 @@ mod tests {
                     // Both writers use the session folder of this test.
                     session_files::use_test_root(root);
                     barrier.wait();
-                    agent_file_args(&session_id).expect("concurrent agent file should write")
+                    agent_file_args(&session_id)
                 })
             })
             .collect::<Vec<_>>();
 
         barrier.wait();
-        let paths = writers
+        let results = writers
             .into_iter()
-            .map(|writer| {
-                let args = writer.join().expect("agent file writer should finish");
-                PathBuf::from(args[1].clone())
-            })
+            .map(|writer| writer.join().expect("agent file writer should finish"))
             .collect::<Vec<_>>();
-
-        assert_eq!(paths[0], paths[1]);
+        let paths = results
+            .iter()
+            .filter_map(|result| result.as_ref().ok())
+            .map(|args| PathBuf::from(&args[1]))
+            .collect::<Vec<_>>();
+        if cfg!(windows) {
+            assert!(
+                !paths.is_empty(),
+                "one concurrent agent file writer should win: {results:?}"
+            );
+            // Only the replace conflict may fail: ERROR_ACCESS_DENIED from
+            // MoveFileExW. Any other error is a defect.
+            for error in results.iter().filter_map(|result| result.as_ref().err()) {
+                assert!(
+                    error.contains("failed to replace") && error.ends_with("(os error 5)"),
+                    "only the replace conflict should fail: {error}"
+                );
+            }
+        } else {
+            assert_eq!(
+                paths.len(),
+                2,
+                "both concurrent agent file writers should succeed: {results:?}"
+            );
+        }
+        assert!(paths.iter().all(|path| path == &paths[0]));
+        let directory = paths[0].parent().expect("agent file has a folder");
+        let leftovers = fs::read_dir(directory)
+            .expect("session folder should list")
+            .map(|entry| entry.expect("session entry should read").file_name())
+            .filter(|name| name.to_string_lossy().ends_with(".tmp"))
+            .collect::<Vec<_>>();
+        assert!(
+            leftovers.is_empty(),
+            "temporary files remain: {leftovers:?}"
+        );
         let contents =
             fs::read_to_string(&paths[0]).expect("concurrent Kimi agent file should be readable");
         let agent: Value = serde_json::from_str(&contents)
