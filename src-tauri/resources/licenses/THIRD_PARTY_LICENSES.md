@@ -29,7 +29,7 @@ components.
 
 To make this file again, run `pnpm licenses:collect`.
 
-- Rust crates: 621
+- Rust crates: 622
 - npm packages: 121
 - Entries with a standard SPDX text: 37
 - Entries without license text (exceptions): 0
@@ -1279,43 +1279,43 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/mdsteele/rust-ico
 - License texts: [t-95573f040b56](#t-95573f040b56) (`LICENSE`)
 
-### icu_collections 2.2.0
+### icu_collections 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### icu_locale_core 2.2.0
+### icu_locale_core 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### icu_normalizer 2.2.0
+### icu_normalizer 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### icu_normalizer_data 2.2.0
+### icu_normalizer_data 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### icu_properties 2.2.0
+### icu_properties 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### icu_properties_data 2.2.0
+### icu_properties_data 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### icu_provider 2.2.0
+### icu_provider 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
@@ -2681,6 +2681,12 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/mystor/synstructure
 - License texts: [t-3a036676ec8c](#t-3a036676ec8c) (`LICENSE`)
 
+### synstructure 0.14.0
+
+- License: MIT
+- Source: https://github.com/mystor/synstructure
+- License texts: [t-3a036676ec8c](#t-3a036676ec8c) (`LICENSE`)
+
 ### sysinfo 0.40.4
 
 - License: MIT
@@ -2898,7 +2904,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/debris/tiny-keccak
 - License texts: [t-6d489af62926](#t-6d489af62926) (`LICENSE`)
 
-### tinystr 0.8.3
+### tinystr 0.8.5
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
@@ -3636,7 +3642,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/bytecodealliance/wit-bindgen
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-c97b46182557](#t-c97b46182557) (`LICENSE-Apache-2.0_WITH_LLVM-exception`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### writeable 0.6.3
+### writeable 0.6.4
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
@@ -3672,13 +3678,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/Stebalien/xattr
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-7bdd5c5e8ad0](#t-7bdd5c5e8ad0) (`LICENSE-MIT`)
 
-### yoke 0.8.3
+### yoke 0.8.4
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### yoke-derive 0.8.2
+### yoke-derive 0.8.4
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
@@ -3738,19 +3744,19 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/RustCrypto/utils
 - License texts: [t-43070e2d4e53](#t-43070e2d4e53) (`LICENSE-APACHE`), [t-1038b7737a0a](#t-1038b7737a0a) (`LICENSE-MIT`)
 
-### zerotrie 0.2.4
+### zerotrie 0.2.5
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### zerovec 0.11.6
+### zerovec 0.11.9
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### zerovec-derive 0.11.3
+### zerovec-derive 0.11.7
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
