@@ -1083,9 +1083,10 @@ mod tests {
         }
     }
 
-    /// Halv gives each launch a new session id, so two launches never write
-    /// the same agent file. This test writes one file from two threads to
-    /// make sure that the file is never partial.
+    /// Halv gives each launch a new session id, also for Resume and Restart
+    /// (`new_uuid_v4()` in `spawn_internal` and `SessionLauncher::prepare`),
+    /// so two launches never write the same agent file. This test writes one
+    /// file from two threads to make sure that the file is never partial.
     ///
     /// On Windows, MoveFileExW refuses to replace a file while another
     /// thread replaces the same file ("Access is denied"). Then the writer
@@ -1126,10 +1127,12 @@ mod tests {
                 !paths.is_empty(),
                 "one concurrent agent file writer should win: {results:?}"
             );
+            // Only the replace conflict may fail: ERROR_ACCESS_DENIED from
+            // MoveFileExW. Any other error is a defect.
             for error in results.iter().filter_map(|result| result.as_ref().err()) {
                 assert!(
-                    error.contains("failed to replace"),
-                    "only the replace should fail: {error}"
+                    error.contains("failed to replace") && error.ends_with("(os error 5)"),
+                    "only the replace conflict should fail: {error}"
                 );
             }
         } else {
