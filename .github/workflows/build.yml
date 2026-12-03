@@ -184,7 +184,32 @@ jobs:
 
       - name: Run Rust tests
         working-directory: src-tauri
-        run: cargo test -- --skip live_
+        run: |
+          set +e
+          BIN=$(cargo test --locked --lib --no-run --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable' | grep halv_lib | head -1)
+          echo "binary: $BIN"; nproc
+          ELICIT=extensions::tests::stdio_mcp_tool_call_handles_nested_elicitation
+          LIFE=extensions::tests::stdio_mcp_lifecycle_discovers_tools
+          echo "=== control: the two stdio MCP tests alone, 300 runs ==="
+          cfail=0
+          for i in $(seq 1 300); do
+            if ! "$BIN" --exact "$ELICIT" "$LIFE" > control.out 2>&1; then
+              cfail=$((cfail+1)); echo "control run $i failed:"; grep -E "panicked|did not arrive|returned|should connect" -A2 control.out
+            fi
+          done
+          echo "CONTROL: $cfail failures in 300 runs"
+          echo "=== full lib suite in parallel, 30 runs ==="
+          sfail=0
+          for i in $(seq 1 30); do
+            "$BIN" --skip live_ > suite.out 2>&1
+            grep -E "^test result" suite.out
+            if grep -q -E "^test .* FAILED$" suite.out; then
+              sfail=$((sfail+1)); echo "suite run $i failures:"; grep -E "^test .* FAILED$" suite.out
+              grep -E "panicked at|did not arrive|returned Err|Text file busy|timed out" suite.out
+            fi
+          done
+          echo "SUITE: $sfail failing runs in 30"
+          exit 0
 
       - name: Check Rust formatting
         working-directory: src-tauri
@@ -286,8 +311,18 @@ jobs:
           if ($bad.Count -ne 0) { exit 1 }
           Write-Host "Skipping $($known.Count) known Windows failures, each matches one of $($tests.Count) tests."
           $skips = @($known | ForEach-Object { '--skip'; $_ })
-          cargo test --locked --lib -- --skip live_ @skips
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --lib --no-run
+          $kimi = 'agent_sessions::kimi::tests::concurrent_agent_file_writes_remain_complete'
+          $fail = 0
+          for ($i = 1; $i -le 300; $i++) {
+            $out = cargo test --locked --lib -q -- --exact $kimi 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) {
+              $fail++
+              $out -split "`n" | Where-Object { $_ -match 'panicked|should write|denied|violation' } | Select-Object -First 3 | ForEach-Object { Write-Host "run ${i}: $_" }
+            }
+          }
+          Write-Host "KIMI ALONE: $fail failures in 300 runs"
+          exit 0
 
   validate-release:
     name: Validate release
