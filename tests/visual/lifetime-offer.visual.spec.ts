@@ -93,16 +93,17 @@ test("pending offer does not flash while entitlements are unresolved", async ({
 }, testInfo) => {
   await openVisualState(page, "chat-active");
   await trackLifetimeOfferAppearances(page);
+  // The offer request waits until the test releases it. The refresh then
+  // loses the entitlements, as a sync that has no answer yet.
   await page.evaluate(async () => {
     const { ipc } = await import("/src/ipc.ts");
     const account = await ipc.auth.status();
     const lifetimeOffer = ipc.billing.lifetimeOffer;
-    ipc.billing.lifetimeOffer = () =>
-      new Promise((resolve, reject) => {
-        window.setTimeout(() => {
-          void lifetimeOffer().then(resolve, reject);
-        }, 750);
-      });
+    const held = new Promise<void>((resolve) => {
+      (window as Window & { __releaseLifetimeOffer?: () => void })
+        .__releaseLifetimeOffer = resolve;
+    });
+    ipc.billing.lifetimeOffer = () => held.then(() => lifetimeOffer());
     ipc.auth.refreshEntitlements = async () => ({
       ...account,
       entitlements: null,
@@ -114,9 +115,15 @@ test("pending offer does not flash while entitlements are unresolved", async ({
   await dialog
     .getByRole("button", { name: "Refresh status", exact: true })
     .click();
+  // Without a sync, the plan line has no "synced" date.
+  await expect(dialog.getByText(/^Plan \S+$/)).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Verifying your subscription..." }),
-  ).toBeVisible();
+    dialog.getByRole("button", { name: "Refresh status", exact: true }),
+  ).toBeEnabled();
+  await page.evaluate(() =>
+    (window as Window & { __releaseLifetimeOffer?: () => void })
+      .__releaseLifetimeOffer?.(),
+  );
   await page.waitForTimeout(1_000);
   await expect(page.locator("[data-lifetime-offer]")).toHaveCount(0);
   expect(await page.evaluate(() => window.__lifetimeOfferAppearances)).toBe(0);
