@@ -338,8 +338,21 @@ pub(super) fn delete_keychain_items(home: &Path) {
     }
 }
 
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(all(not(target_os = "macos"), not(test)))]
 pub(super) fn delete_keychain_items(_home: &Path) {}
+
+#[cfg(test)]
+thread_local! {
+    /// The folders whose keychain items a test deleted, in call order.
+    pub(super) static DELETED_KEYCHAIN_HOMES: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Tests touch no keychain. They record the folder instead.
+#[cfg(test)]
+pub(super) fn delete_keychain_items(home: &Path) {
+    DELETED_KEYCHAIN_HOMES.with(|homes| homes.borrow_mut().push(home.to_path_buf()));
+}
 
 /// Prepares or refreshes an account folder. The step is idempotent and safe
 /// to run before every launch.

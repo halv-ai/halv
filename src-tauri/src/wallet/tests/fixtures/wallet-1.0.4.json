@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "claude": {
+    "activeId": "5d3a91c07e2b",
+    "accounts": [
+      {
+        "id": "5d3a91c07e2b",
+        "email": "one@example.com",
+        "organizationId": "org-one",
+        "organizationName": "Org",
+        "plan": "max",
+        "createdAt": "2026-11-20T14:03:11.482913+00:00",
+        "updatedAt": "2026-11-20T14:03:11.482913+00:00"
+      },
+      {
+        "id": "a08f4be61c90",
+        "email": "two@example.com",
+        "organizationId": "org-two",
+        "organizationName": "Org",
+        "plan": null,
+        "createdAt": "2026-11-24T09:41:57.120004+00:00",
+        "updatedAt": "2026-11-24T09:41:57.120004+00:00"
+      }
+    ]
+  },
+  "codex": {
+    "activeId": null,
+    "accounts": [
+      {
+        "id": "e7c2049d18aa",
+        "email": "codex@example.com",
+        "organizationId": "acct-c1",
+        "organizationName": null,
+        "plan": "plus",
+        "createdAt": "2026-11-25T18:12:40.006271+00:00",
+        "updatedAt": "2026-11-25T18:12:40.006271+00:00"
+      }
+    ]
+  }
+}
