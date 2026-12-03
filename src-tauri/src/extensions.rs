@@ -6611,7 +6611,12 @@ done
         let task = tokio::spawn(async move {
             connect_and_call_tool(&server, "get_app_state", json!({}), Some(sender)).await
         });
-        let request = receiver.recv().await.expect("elicitation should arrive");
+        let Some(request) = receiver.recv().await else {
+            // The channel closes when the call stops before the elicitation.
+            // Show the error of the call, not only the closed channel.
+            let outcome = task.await.expect("the MCP call should not panic");
+            panic!("elicitation did not arrive, the MCP call returned {outcome:?}");
+        };
         assert_eq!(request.message, "Allow access?");
         request
             .responder
