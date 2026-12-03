@@ -2905,7 +2905,7 @@ mod tests {
         assert!(!hooks.contains_key("statusLine"));
         assert_eq!(
             settings["hooks"]["Stop"][0]["hooks"][0]["command"],
-            "/opt/halv/bin/halv-agent-hook agent-hook claude"
+            "if [ -x /opt/halv/bin/halv-agent-hook ]; then /opt/halv/bin/halv-agent-hook agent-hook claude; fi; exit 0"
         );
 
         let mut args = Vec::new();

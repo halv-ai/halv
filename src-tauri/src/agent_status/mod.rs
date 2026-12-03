@@ -656,8 +656,8 @@ fn update_badge(app: &AppHandle, count: usize) {
     let _ = (app, count);
 }
 
-/// Prepares the hook folder: a private folder, a stable helper copy, and no
-/// old journals. Returns the folder, or `None` when hooks cannot work.
+/// Prepares the hook folder: a private folder, the hook helper, and no old
+/// journals. Returns the folder, or `None` when hooks cannot work.
 fn prepare_hooks(state_dir: &Path) -> Option<PathBuf> {
     let hooks_dir = state_dir.join(HOOKS_DIR);
     if let Err(error) = hooks::create_private_dir(&hooks_dir) {
@@ -666,7 +666,7 @@ fn prepare_hooks(state_dir: &Path) -> Option<PathBuf> {
     }
     hooks::remove_old_journals(&hooks_dir, SystemTime::now());
     #[cfg(unix)]
-    match hooks::install_helper(&hooks_dir) {
+    match hooks::prepare_helper(&hooks_dir) {
         Ok(helper) => {
             let _ = HELPER_PATH.set(helper);
         }
@@ -736,7 +736,7 @@ pub(crate) fn start(app: &AppHandle, app_data_dir: &Path) {
     }
 }
 
-/// The stable helper copy that the hook entries run.
+/// The helper that the hook entries run.
 fn helper_path() -> Option<&'static Path> {
     HELPER_PATH.get().map(PathBuf::as_path)
 }
