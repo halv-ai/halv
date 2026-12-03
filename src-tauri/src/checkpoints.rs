@@ -706,41 +706,37 @@ fn build_raw_tree(root: &Path, index: &Path, tree: &str) -> CheckpointResult<Str
         return Ok(tree.to_string());
     }
 
-    let mut paths = Vec::new();
-    for file in &converted {
-        paths.extend_from_slice(&quote_stdin_path(&file.path));
-        paths.push(b'\n');
-    }
     // `--no-filters` hashes the bytes of the file: git applies no line-ending
-    // conversion, no `ident`, no encoding and no filter program.
-    let output = run_git_with_input(
-        root,
-        ["hash-object", "-w", "--no-filters", "--stdin-paths"],
-        None,
-        &paths,
-    )?;
-    let object_ids = String::from_utf8(output.stdout).map_err(|_| {
-        CheckpointError::Invalid("Git returned an invalid raw object id".to_string())
-    })?;
-    let object_ids = object_ids.lines().collect::<Vec<_>>();
-    if object_ids.len() != converted.len() {
+    // conversion, no `ident`, no encoding and no filter program. Git first
+    // only hashes. Then it writes the blobs that differ from the git blob.
+    // `-w` also refreshes the time of a blob that the repository has, so
+    // that a concurrent `git gc` does not prune it before the checkpoint ref
+    // points to it.
+    let object_ids = hash_raw_files(root, &converted, false)?;
+    let changed = converted
+        .iter()
+        .zip(&object_ids)
+        .filter(|(file, object_id)| **object_id != file.object_id)
+        .collect::<Vec<_>>();
+    if changed.is_empty() {
+        return Ok(tree.to_string());
+    }
+    let to_write = changed.iter().map(|(file, _)| **file).collect::<Vec<_>>();
+    let written = hash_raw_files(root, &to_write, true)?;
+    if !written
+        .iter()
+        .eq(changed.iter().map(|(_, object_id)| *object_id))
+    {
         return Err(CheckpointError::Invalid(
-            "Git returned an incomplete list of raw object ids".to_string(),
+            "a file changed while Halv recorded its exact bytes".to_string(),
         ));
     }
 
     let mut entries = Vec::new();
-    for (file, object_id) in converted.iter().zip(object_ids) {
-        validate_object_id("raw blob", object_id)?;
-        if object_id == file.object_id {
-            continue;
-        }
+    for (file, object_id) in &changed {
         entries.extend_from_slice(format!("{} {object_id}\t", file.mode).as_bytes());
         entries.extend_from_slice(&file.path);
         entries.push(0);
-    }
-    if entries.is_empty() {
-        return Ok(tree.to_string());
     }
     let raw_index = TemporaryIndex::new();
     fs::copy(index, &raw_index.path)?;
@@ -752,6 +748,35 @@ fn build_raw_tree(root: &Path, index: &Path, tree: &str) -> CheckpointResult<Str
     )?;
     let output = run_git(root, ["write-tree"], Some(&raw_index.path))?;
     stdout_text("write-tree", &output)
+}
+
+/// Hashes the exact bytes of the files with `git hash-object --no-filters`,
+/// and writes the blobs when `write` is true. Gives one object id for each
+/// file, in order.
+fn hash_raw_files(root: &Path, files: &[&FileEntry], write: bool) -> CheckpointResult<Vec<String>> {
+    let mut paths = Vec::new();
+    for file in files {
+        paths.extend_from_slice(&quote_stdin_path(&file.path));
+        paths.push(b'\n');
+    }
+    let mut arguments = vec!["hash-object", "--no-filters", "--stdin-paths"];
+    if write {
+        arguments.push("-w");
+    }
+    let output = run_git_with_input(root, arguments, None, &paths)?;
+    let object_ids = String::from_utf8(output.stdout).map_err(|_| {
+        CheckpointError::Invalid("Git returned an invalid raw object id".to_string())
+    })?;
+    let object_ids = object_ids.lines().map(str::to_string).collect::<Vec<_>>();
+    if object_ids.len() != files.len() {
+        return Err(CheckpointError::Invalid(
+            "Git returned an incomplete list of raw object ids".to_string(),
+        ));
+    }
+    for object_id in &object_ids {
+        validate_object_id("raw blob", object_id)?;
+    }
+    Ok(object_ids)
 }
 
 /// The attributes that make git convert the bytes of a file.
