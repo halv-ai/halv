@@ -181,7 +181,12 @@ import {
   type AttentionQueueRow,
 } from "./useAttentionQueue";
 import type { SettingsConnectionsRequest } from "./components/SettingsConnections";
-import { WALLET_PROVIDERS, type WalletAccount, type WalletProvider } from "./accountWallet";
+import {
+  WALLET_PROVIDERS,
+  walletAccountsKey,
+  type WalletAccount,
+  type WalletProvider,
+} from "./accountWallet";
 import { useWalletSnapshot } from "./components/AccountWallet";
 import { TaskFindBar } from "./components/TaskFindBar";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
@@ -981,6 +986,9 @@ function App() {
   const [connectGateAccountsResolved, setConnectGateAccountsResolved] =
     useState(false);
   const connectGateRefreshGenerationRef = useRef(0);
+  // Only the newest model list read may write the models. An older read
+  // (a window focus, the 5-minute refresh) can end after a newer one.
+  const modelsLoadGenerationRef = useRef(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsMemoriesFocusSignal, setSettingsMemoriesFocusSignal] =
     useState(0);
@@ -1372,11 +1380,24 @@ function App() {
   const walletSnapshot = useWalletSnapshot();
   const walletVersion = walletSnapshot.version;
   const walletVersionSeenRef = useRef(walletVersion);
+  const walletAccounts = walletAccountsKey(walletSnapshot.state);
+  const walletAccountsSeenRef = useRef(walletAccounts);
   useEffect(() => {
+    // The first load of the wallet keeps the version. It sets the accounts
+    // to compare with, so the first switch after it is not a new account.
+    const accountsChanged = walletAccountsSeenRef.current !== walletAccounts;
+    walletAccountsSeenRef.current = walletAccounts;
     if (walletVersionSeenRef.current === walletVersion) return;
     walletVersionSeenRef.current = walletVersion;
-    void refreshConnectGateAccounts();
-  }, [refreshConnectGateAccounts, walletVersion]);
+    // A new account (Add account, an Orca import, also the retry of the
+    // Orca import on a window focus) can connect an agent, so the models
+    // reload too. A switch of the active account changes only the lanes.
+    if (accountsChanged) void refreshConnectGateAndModels();
+    else void refreshConnectGateAccounts();
+    // refreshConnectGateAndModels reads the current models state when it
+    // runs. The effect must run only for a new wallet version.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshConnectGateAccounts, walletAccounts, walletVersion]);
   const [draftCredentialProfileId, setDraftCredentialProfileId] = useState<
     string | null
   >(null);
@@ -4875,8 +4896,10 @@ function App() {
     setDraftCredentialProfileId(credentialProfileId);
   }
 
+  // Settings > AI connections can connect an agent (Connect, Install &
+  // connect, Import from Orca, Add account), so the models reload too.
   function refreshCredentialProfilesAfterSettingsChange() {
-    void Promise.all([loadCredentialProfiles(), loadConversations()]).catch(
+    void Promise.all([refreshConnectGateAndModels(), loadConversations()]).catch(
       () => undefined,
     );
   }
@@ -5250,7 +5273,12 @@ function App() {
   async function loadModels(
     read: Promise<ModelInputsRead> = readModelInputs(),
   ) {
+    const generation = modelsLoadGenerationRef.current + 1;
+    modelsLoadGenerationRef.current = generation;
     const { modelRows, laneOptions, probe, auth, profiles } = await read;
+    if (modelsLoadGenerationRef.current !== generation) {
+      return;
+    }
     setConnectGateLaneOptions(laneOptions);
     setConnectGateProbe(probe);
     setCredentialProfiles(profiles);

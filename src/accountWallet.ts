@@ -324,3 +324,24 @@ export function walletAccountLabel(
 export function hasManagedAccounts(state: WalletState, provider: WalletProvider) {
   return state[provider].accounts.length > 0;
 }
+
+/**
+ * A key of the accounts in the wallet, without the active account.
+ *
+ * The key changes when an account is added, removed or signed in. These
+ * changes can connect an agent, so the composer must reload its models. A
+ * switch of the active account does not change the key: a switch must not
+ * change the model of the composer.
+ */
+export function walletAccountsKey(state: Pick<WalletState, WalletProvider>) {
+  return JSON.stringify(
+    WALLET_PROVIDERS.map((provider) =>
+      state[provider].accounts.map((account) => [
+        account.id,
+        account.folderMissing,
+        account.managed,
+        account.needsSignIn === true,
+      ]),
+    ),
+  );
+}

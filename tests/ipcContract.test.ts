@@ -86,6 +86,21 @@ test("fixture signs in to a retained external account without changing its id or
   assert.equal(account?.managed, true);
 });
 
+test("fixture Add account signs the CLI lane in, as Rust does", async () => {
+  // A profile with ChatGPT only: no Claude login before the first account.
+  const mock = createUxAuditHarnessMock(readHarnessSelection("?state=orca-import-failed"));
+  type Lanes = { agentKind: string; lanes: { kind: string; loggedIn: boolean | null }[] }[];
+  const claudeLogin = async () =>
+    (await mock.invoke<Lanes>("agent_session_lane_options"))
+      .find((agent) => agent.agentKind === "claude")
+      ?.lanes.find((lane) => lane.kind === "claudeSubscription")?.loggedIn;
+  assert.equal(await claudeLogin(), false);
+  const { pendingId } = await mock.invoke<{ pendingId: string }>("wallet_add_launch", { provider: "claude" });
+  const { state } = await mock.invoke<{ state: WalletState }>("wallet_add_finish", { provider: "claude", pendingId });
+  assert.equal(state.claude.activeId, pendingId);
+  assert.equal(await claudeLogin(), true);
+});
+
 test("Rust registers every contract command", async () => {
   const source = await readFile(path.join(root, "src-tauri/src/lib.rs"), "utf8");
   const handler = source.match(/generate_handler!\s*\[([\s\S]*?)\]\s*\)/);

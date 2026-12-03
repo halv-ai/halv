@@ -11,6 +11,7 @@ import {
   formatWalletPlan,
   walletAccountLabel,
   walletAccountProblem,
+  walletAccountsKey,
   walletSwitchNotice,
   type WalletState,
 } from "../src/accountWallet.ts";
@@ -157,6 +158,40 @@ test("wallet rows that cannot be picked tell the user why", () => {
     "Account folder missing. Remove it and add it again.");
   assert.equal(walletAccountProblem({ ...account, folderMissing: true, needsSignIn: true }, t),
     "Sign in to this account in Halv");
+});
+
+test("the accounts key ignores a switch, and changes when an account comes or signs in", () => {
+  const before = stateWithActive(null);
+  const key = walletAccountsKey(before);
+  // A switch of the active account must not reload the composer models.
+  assert.equal(walletAccountsKey(stateWithActive("work")), key);
+  assert.equal(
+    walletAccountsKey({
+      ...before,
+      codex: { ...before.codex, systemDefault: { email: "other@example.com", plan: null } },
+    }),
+    key,
+  );
+  const account = before.codex.accounts[0];
+  // The first Claude account (Add account).
+  assert.notEqual(
+    walletAccountsKey({
+      ...before,
+      claude: { ...before.claude, accounts: [{ ...account, id: "claude-work" }] },
+    }),
+    key,
+  );
+  // An account that must sign in again.
+  const signedOut = {
+    ...before,
+    codex: { ...before.codex, accounts: [{ ...account, needsSignIn: true }] },
+  };
+  assert.notEqual(walletAccountsKey(signedOut), key);
+  // A removed account.
+  assert.notEqual(
+    walletAccountsKey({ ...before, codex: { ...before.codex, accounts: [] } }),
+    key,
+  );
 });
 
 test("the wallet reloads when the window gets the focus", async () => {

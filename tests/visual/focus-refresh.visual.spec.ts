@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { composerModelGroups, responseOptions } from "./composerModels";
 
 // A window focus starts the agent refresh. Before, one focus ran the lane
 // options and the CLI probes twice. These commands blocked the app main
@@ -49,3 +50,64 @@ test("a window focus runs each refresh command once", async ({ page }) => {
     "storage.listCredentialProfiles": 1,
   });
 });
+
+// Two model reads can end out of order: a focus read that started first
+// can end after a newer read. Only the newest read may write the models.
+test("an older model read that ends last does not bring back the old list", async ({ page }) => {
+  await page.goto("/ux-audit.html?state=orca-import-failed");
+  // A cold dev server can take a while to serve the first page.
+  await expect(responseOptions(page)).toBeVisible({ timeout: 30_000 });
+  expect(await composerModelIds(page)).toContain("gpt-5.6-luna");
+
+  await page.evaluate(async () => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath);
+    const listModels = ipc.chat.listModels;
+    const harness = window as Window & {
+      __releaseOldRead?: () => void;
+      __newerReadDone?: boolean;
+    };
+    let calls = 0;
+    ipc.chat.listModels = async (...args: unknown[]) => {
+      calls += 1;
+      const call = calls;
+      const rows: { id: string }[] = await listModels(...args);
+      if (call > 1) {
+        harness.__newerReadDone = true;
+        return rows;
+      }
+      // The first read has the old list, without gpt-5.6-luna, and ends
+      // only when the test lets it.
+      await new Promise<void>((resolve) => {
+        harness.__releaseOldRead = resolve;
+      });
+      return rows.filter((row) => row.id !== "gpt-5.6-luna");
+    };
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  // The newer read ends first and writes the list.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as Window & { __newerReadDone?: boolean }).__newerReadDone,
+      ),
+    )
+    .toBe(true);
+  await expect.poll(() => composerModelIds(page)).toContain("gpt-5.6-luna");
+  const released = await page.evaluate(() => {
+    const release = (window as Window & { __releaseOldRead?: () => void }).__releaseOldRead;
+    release?.();
+    return Boolean(release);
+  });
+  expect(released).toBe(true);
+  // Let the old read end and React render.
+  await page.evaluate(
+    () => new Promise((resolve) => window.setTimeout(resolve, 300)),
+  );
+  expect(await composerModelIds(page)).toContain("gpt-5.6-luna");
+});
+
+async function composerModelIds(page: Page) {
+  return (await composerModelGroups(page)).flatMap((group) => group.models);
+}

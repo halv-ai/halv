@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { AGENT_STATUS_SESSION_IDS as IDS } from "../../src/harness/agent-status.ts";
 import { openVisualState } from "./capture";
+import {
+  claudeModelsInComposer,
+  composerModelGroups,
+  responseOptions,
+  watchModelReads,
+} from "./composerModels";
 
 // The restart states reuse the agent status panes: the Codex pane rests
 // after a finished turn, and the Claude pane works.
@@ -627,4 +633,111 @@ test("a wallet row shows its full text in a tooltip, and its sign-in link is a 2
   await dialog.getByRole("button", { name: "Save account" }).click();
   await expect(signIn).toHaveCount(0);
   expect(await emails()).toEqual(before);
+});
+
+// A connected agent shows in the composer without a window focus. The
+// profile has ChatGPT only: Claude Code has no login and no wallet account.
+async function openChatWithoutClaude(page: Page) {
+  await page.goto("/ux-audit.html?state=orca-import-failed");
+  // A cold dev server can take a while to serve the first page.
+  await expect(responseOptions(page)).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Audit agent refactor/ }).first().click();
+  await expect(responseOptions(page)).toBeVisible();
+  expect(await claudeModelsInComposer(page)).toBe(false);
+  return (await responseOptions(page).getAttribute("aria-label"))!;
+}
+
+async function openConnectionsFromChat(page: Page) {
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("button", { name: /^AI connections/ }).click();
+  return dialog;
+}
+
+async function closeSettings(page: Page) {
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+test("Add account of the first Claude account adds the Claude models, and the open chat keeps its model", async ({ page }) => {
+  const model = await openChatWithoutClaude(page);
+  const watch = await watchModelReads(page);
+  const dialog = await openConnectionsFromChat(page);
+  const claude = dialog.getByRole("region", { name: "Claude Code", exact: true });
+  await claude.getByRole("button", { name: "Add account", exact: true }).click();
+  const add = dialog.getByRole("region", { name: "Add Claude account" });
+  await add.getByRole("button", { name: "Save account" }).click();
+  await expect(add).toHaveCount(0);
+  await closeSettings(page);
+
+  // Back to the chat, with no window change.
+  await expect.poll(() => claudeModelsInComposer(page)).toBe(true);
+  await expect(responseOptions(page)).toHaveAttribute("aria-label", model);
+  expect(await watch.focusEvents()).toBe(0);
+
+  // A switch of the active account does not reload the models, and does
+  // not change the model.
+  const reads = await watch.modelReads();
+  const again = await openConnectionsFromChat(page);
+  const systemDefault = again
+    .getByRole("group", { name: "Claude accounts" })
+    .getByRole("radio", { name: /^System default/ });
+  await systemDefault.check();
+  await expect(systemDefault).toBeChecked();
+  await closeSettings(page);
+  await expect(responseOptions(page)).toHaveAttribute("aria-label", model);
+  expect(await watch.modelReads()).toBe(reads);
+  expect(await watch.focusEvents()).toBe(0);
+});
+
+// Rust retries a failed startup import of Orca on a window focus, on a
+// blocking thread. Only its wallet-changed event tells the frontend.
+test("an Orca import that only sends wallet-changed adds the Claude models, and a chosen draft model stays", async ({ page }) => {
+  await openChatWithoutClaude(page);
+  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  // The user chooses a model for the draft.
+  await responseOptions(page).focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("dialog", { name: "Response options", exact: true });
+  await menu.locator("select").first().selectOption("gpt-5.6-luna");
+  await page.keyboard.press("Escape");
+  await expect(responseOptions(page)).toHaveAttribute("aria-label", /^Response options: gpt-5\.6-luna/);
+  const model = (await responseOptions(page).getAttribute("aria-label"))!;
+  const watch = await watchModelReads(page);
+
+  await invoke(page, "wallet_orca_import");
+
+  await expect.poll(() => claudeModelsInComposer(page)).toBe(true);
+  await expect(responseOptions(page)).toHaveAttribute("aria-label", model);
+  expect(await watch.focusEvents()).toBe(0);
+  expect(await watch.modelReads()).toBeGreaterThan(0);
+  const groups = await composerModelGroups(page);
+  expect(groups.find((group) => group.label === "Claude")?.models.length).toBeGreaterThan(0);
+});
+
+// A switch is the first wallet change after the start: the wallet already
+// had accounts when it loaded. The switch refreshes the lanes only.
+test("a switch of the active account refreshes the lanes, not the models, and keeps the model", async ({ page }) => {
+  await page.goto("/ux-audit.html?state=status-bar-orca");
+  const claude = page.getByRole("dialog", { name: "Claude usage and accounts" });
+  await expect(claude.getByRole("button", { name: /^dev@acme\.example active/ })).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press("Escape");
+  await expect(claude).toBeHidden();
+  await page.getByRole("button", { name: /^Audit agent refactor/ }).first().click();
+  await expect(responseOptions(page)).toBeVisible();
+  const model = (await responseOptions(page).getAttribute("aria-label"))!;
+  const watch = await watchModelReads(page);
+
+  await page.locator('[data-status-provider="claude"]').click();
+  await claude.getByRole("button", { name: /^auditor\.personal@example\.com/ }).click();
+  await expect(
+    claude.getByRole("button", { name: /^auditor\.personal@example\.com active/ }),
+  ).toBeVisible();
+  await expect.poll(() => watch.laneReads()).toBeGreaterThan(0);
+  expect(await watch.modelReads()).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(responseOptions(page)).toHaveAttribute("aria-label", model);
+  expect(await watch.focusEvents()).toBe(0);
 });
