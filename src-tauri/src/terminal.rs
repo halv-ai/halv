@@ -6905,6 +6905,110 @@ mod tests {
         }
 
         #[test]
+        fn a_session_that_ends_before_the_attach_finishes_once_without_a_reconnect() {
+            // A sign-in command can end before the pane attaches. The
+            // supervisor then sends the snapshot and the exit, and closes the
+            // attach stream. The pane must finish once, and must not
+            // reconnect.
+            let supervisor = Arc::new(InProcessSupervisor::new());
+            for attempt in 0..5 {
+                let id = format!("ended-before-attach-{attempt}");
+                let mut client = supervisor
+                    .connect(TEST_APP_VERSION)
+                    .expect("the in-process supervisor should connect");
+                client
+                    .open(OpenRequest {
+                        id: id.clone(),
+                        program: "/bin/sh".to_string(),
+                        args: vec![
+                            "-c".to_string(),
+                            "printf 'signed in\\n'; exit 7".to_string(),
+                        ],
+                        cwd: "/tmp".to_string(),
+                        env: Vec::new(),
+                        env_remove: Vec::new(),
+                        cols: 80,
+                        rows: 24,
+                        meta: serde_json::Value::Null,
+                    })
+                    .expect("the session should open");
+                let deadline = Instant::now() + TEST_TIMEOUT;
+                while client
+                    .list()
+                    .expect("the supervisor should list its sessions")
+                    .iter()
+                    .any(|session| session.id == id && session.status == SessionStatus::Running)
+                {
+                    assert!(Instant::now() < deadline, "the session did not end");
+                    thread::sleep(Duration::from_millis(20));
+                }
+
+                let manager = TerminalManager::default();
+                let session = insert_supervised_session(&manager, &id, "running");
+                let terminal_events = Arc::new(Mutex::new(Vec::new()));
+                let recorded_terminal_events = terminal_events.clone();
+                let connection_events = Arc::new(Mutex::new(0_u32));
+                let recorded_connection_events = connection_events.clone();
+                let attach_supervisor = supervisor.clone();
+                spawn_supervisor_attach_with(
+                    manager,
+                    session.clone(),
+                    SupervisorAttachSinks {
+                        terminal: Arc::new(move |event| {
+                            recorded_terminal_events
+                                .lock()
+                                .expect("terminal events lock poisoned")
+                                .push(event);
+                        }),
+                        connection: Arc::new(move |_| {
+                            *recorded_connection_events
+                                .lock()
+                                .expect("connection events lock poisoned") += 1;
+                        }),
+                    },
+                    false,
+                    SupervisorAttachHooks {
+                        ensure: || Ok(()),
+                        attach: move |id: &str, _from_sequence: Option<u64>| {
+                            attach_supervisor.attach(TEST_APP_VERSION, id)
+                        },
+                        wait: |_| {},
+                    },
+                )
+                .unwrap_or_else(|error| panic!("attempt {attempt}: {error}"));
+
+                let deadline = Instant::now() + TEST_TIMEOUT;
+                while session.snapshot().status == "running" {
+                    assert!(
+                        Instant::now() < deadline,
+                        "attempt {attempt}: the pane did not finish"
+                    );
+                    thread::sleep(Duration::from_millis(10));
+                }
+                // A second exit or a reconnect would come right after the first.
+                thread::sleep(Duration::from_millis(100));
+                let record = session.snapshot();
+                assert_eq!(record.status, "exited", "attempt {attempt}");
+                assert_eq!(record.exit_code, Some(7), "attempt {attempt}");
+                let exits = terminal_events
+                    .lock()
+                    .expect("terminal events lock poisoned")
+                    .iter()
+                    .filter(|event| event.kind == "exit")
+                    .count();
+                assert_eq!(exits, 1, "attempt {attempt}");
+                assert_eq!(
+                    *connection_events
+                        .lock()
+                        .expect("connection events lock poisoned"),
+                    0,
+                    "attempt {attempt}: the pane must not reconnect"
+                );
+                client.remove(&id).expect("the ended session should go");
+            }
+        }
+
+        #[test]
         fn input_for_a_stopped_or_missing_session_fails_at_once() {
             let manager = TerminalManager::default();
             insert_supervised_session(&manager, "input-exited", "exited");
