@@ -22,15 +22,16 @@ concurrency:
 
 jobs:
   negative-control:
-    name: Negative control (v1.0.4 must fail, ${{ matrix.platform }})
+    name: Negative control (v1.0.4 must fail, ${{ matrix.platform }} try ${{ matrix.attempt }})
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        # macOS 15 is the image of the release build. macOS 26 is the newest
-        # GitHub image; the crash was seen on macOS 27.
-        platform: [macos-15, macos-26]
+        # macOS 15 and 26 did not show the crash. The crash was seen on
+        # macOS 27, and the xcode-27 image runs macOS 27.
+        platform: [xcode-27]
+        attempt: [1, 2]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,7 +73,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: smoke-negative-v1.0.4-${{ matrix.platform }}
+          name: smoke-negative-v1.0.4-${{ matrix.platform }}-${{ matrix.attempt }}
           path: ${{ runner.temp }}/smoke-n1
           if-no-files-found: error
           retention-days: 14
