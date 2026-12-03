@@ -696,7 +696,7 @@ fn build_snapshot(storage: &Storage, repository: &Repository) -> CheckpointResul
     )?;
     let tree = stdout_text("write-tree", &output)?;
     let (raw_tree, missing_raw) = match RawIndex::open(storage, repository) {
-        Ok(raw_index) => record_raw_tree(repository, &temporary_index.path, &raw_index)?,
+        Ok(raw_index) => record_raw_tree(repository, &temporary_index.path, &tree, &raw_index)?,
         Err(error) => {
             eprintln!("failed to open the raw index of a checkpoint: {error}");
             (None, Vec::new())
@@ -716,10 +716,11 @@ fn build_snapshot(storage: &Storage, repository: &Repository) -> CheckpointResul
 fn record_raw_tree(
     repository: &Repository,
     index: &Path,
+    tree: &str,
     raw_index: &RawIndex,
 ) -> CheckpointResult<(Option<String>, Vec<Vec<u8>>)> {
     for pass in 0..2 {
-        let record = match record_worktree(index, raw_index) {
+        let record = match record_worktree(index, tree, raw_index) {
             Ok(Some(record)) => record,
             Ok(None) => return Ok((None, Vec::new())),
             Err(error) => {
@@ -758,11 +759,16 @@ const CAPTURE_ATTEMPTS: usize = 3;
 /// the raw index. The temporary index does not change: a file that changed
 /// after `git add` read it stays out of the record. Halv reads a file again
 /// only when its raw bytes changed and the file is again the version that
-/// `git add` read. Gives `None` when the record failed.
-fn record_worktree(index: &Path, raw_index: &RawIndex) -> CheckpointResult<Option<RawRecord>> {
+/// `git add` read. `tree` is the tree of the temporary index. Gives `None`
+/// when the record failed.
+fn record_worktree(
+    index: &Path,
+    tree: &str,
+    raw_index: &RawIndex,
+) -> CheckpointResult<Option<RawRecord>> {
     let mut seed = true;
     for attempt in 1..=CAPTURE_ATTEMPTS {
-        let record = raw_index.record(index, seed)?;
+        let record = raw_index.record(index, tree, seed)?;
         if record.unstable.is_empty() {
             return Ok(Some(record));
         }
@@ -1079,7 +1085,14 @@ impl RawIndex {
     /// out. The temporary index never changes here, thus the git blob of an
     /// unstable file stays the version that `git add` read. With `seed`, a
     /// missing raw index starts from the temporary index (see `seed`).
-    fn record(&self, index: &Path, seed: bool) -> CheckpointResult<RawRecord> {
+    ///
+    /// The check of the temporary index reads the `.gitattributes` files
+    /// from `tree`, the tree of the temporary index, when git can do this.
+    /// Thus a `.gitattributes` file that changed after `git add` does not
+    /// change the clean form that git compares. With an older git, such a
+    /// change can make a file look changed; the record then leaves the file
+    /// out, which is safe.
+    fn record(&self, index: &Path, tree: &str, seed: bool) -> CheckpointResult<RawRecord> {
         capture_hook(CapturePoint::Recording);
         let (files, sparse) = snapshot_files(&self.root, index)?;
         let seeded = seed && !sparse && !self.index_path().exists();
@@ -1141,11 +1154,14 @@ impl RawIndex {
         } else {
             self.entries()?
         };
-        let changed = run_git(
-            &self.root,
-            ["ls-files", "--modified", "--deleted", "-z"],
-            Some(index),
-        )?;
+        validate_object_id("snapshot tree", tree)?;
+        let mut arguments = Vec::new();
+        let attribute_source = format!("--attr-source={tree}");
+        if git_reads_attributes_from_a_tree(&self.root) {
+            arguments.push(attribute_source.as_str());
+        }
+        arguments.extend(["ls-files", "--modified", "--deleted", "-z"]);
+        let changed = run_git(&self.root, arguments, Some(index))?;
         // A file that changed after `git add` read it: its git blob is the
         // older version, which the raw index cannot read again.
         let changed_after_add = null_separated_paths(&changed.stdout);
@@ -1287,15 +1303,17 @@ fn write_if_changed(path: &Path, contents: &[u8]) -> CheckpointResult<()> {
     Ok(())
 }
 
-/// Reports whether `git update-index --stdin` puts the blobs of a large
-/// `core.bigFileThreshold` into one pack. Git does this from version 2.37.
-/// An older git writes one pack for each blob.
-fn git_adds_blobs_to_one_pack(root: &Path) -> bool {
-    static ONE_PACK: OnceLock<bool> = OnceLock::new();
-    *ONE_PACK.get_or_init(|| {
+/// Gives the major and minor version of git, or `(0, 0)` when git does not
+/// give a version.
+fn git_version(root: &Path) -> (u32, u32) {
+    static VERSION: OnceLock<(u32, u32)> = OnceLock::new();
+    *VERSION.get_or_init(|| {
         let Ok(output) = git_output(root, ["version"], None) else {
-            return false;
+            return (0, 0);
         };
+        if !output.status.success() {
+            return (0, 0);
+        }
         let text = String::from_utf8_lossy(&output.stdout);
         let mut numbers = text
             .trim()
@@ -1305,8 +1323,22 @@ fn git_adds_blobs_to_one_pack(root: &Path) -> bool {
             .map(|part| part.parse::<u32>().unwrap_or(0));
         let major = numbers.next().unwrap_or(0);
         let minor = numbers.next().unwrap_or(0);
-        output.status.success() && (major, minor) >= (2, 37)
+        (major, minor)
     })
+}
+
+/// Reports whether `git update-index --stdin` puts the blobs of a large
+/// `core.bigFileThreshold` into one pack. Git does this from version 2.37.
+/// An older git writes one pack for each blob.
+fn git_adds_blobs_to_one_pack(root: &Path) -> bool {
+    git_version(root) >= (2, 37)
+}
+
+/// Reports whether git knows the option `--attr-source`, which reads the
+/// `.gitattributes` files from a tree and not from the worktree. Git has
+/// this option from version 2.40.
+fn git_reads_attributes_from_a_tree(root: &Path) -> bool {
+    git_version(root) >= (2, 40)
 }
 
 /// Splits NUL-terminated paths into a set.
@@ -3504,7 +3536,9 @@ mod tests {
     }
 
     /// A `.gitattributes` file that appears after `git add` must not make
-    /// the first record copy a converted git blob as the exact bytes.
+    /// the first record copy a converted git blob as the exact bytes. It
+    /// must also not make the check of the temporary index see a change:
+    /// the check uses the attributes of the snapshot tree.
     #[test]
     fn attributes_that_appear_after_git_add_do_not_change_the_first_record() {
         let repository = crlf_repository("attributes-race");
@@ -3515,16 +3549,34 @@ mod tests {
             move |point| {
                 if point == CapturePoint::Added {
                     fs::write(root.join(".gitattributes"), "* -text\n").expect("write attributes");
+                    // A new time without a new size makes git compare the
+                    // contents of the file in the check, on each platform.
+                    for name in ["a.txt", "b.txt"] {
+                        fs::File::options()
+                            .write(true)
+                            .open(root.join(name))
+                            .and_then(|file| {
+                                file.set_modified(
+                                    std::time::SystemTime::now()
+                                        + std::time::Duration::from_secs(10),
+                                )
+                            })
+                            .expect("set the time of the file");
+                    }
                 }
             }
         });
         let checkpoint = checkpoint(&storage.storage, &repository, "session-attributes-race");
         drop(hook);
         assert_eq!(git_blob(&root, &checkpoint, "a.txt"), b"aaaa\n");
-        assert_eq!(
-            raw_bytes(&root, &checkpoint, "a.txt").as_deref(),
-            Some(&b"aaaa\r\n"[..])
-        );
+        let raw = raw_bytes(&root, &checkpoint, "a.txt");
+        if git_reads_attributes_from_a_tree(&root) {
+            assert_eq!(raw.as_deref(), Some(&b"aaaa\r\n"[..]));
+        } else {
+            // An older git reads the new attributes in the check. Then the
+            // record leaves the file out, but never keeps the git blob.
+            assert_ne!(raw.as_deref(), Some(&b"aaaa\n"[..]));
+        }
     }
 
     /// The record of the files without exact bytes survives names with
