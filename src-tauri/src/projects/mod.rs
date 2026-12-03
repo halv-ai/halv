@@ -3470,7 +3470,13 @@ mod tests {
             .expect("conversation should insert");
         let diff = "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n";
         storage
-            .upsert_turn_diff(&conversation_id, "turn-a", &worktree, diff, true)
+            .upsert_turn_diff(
+                &conversation_id,
+                "turn-a",
+                &worktree,
+                diff,
+                crate::storage::TurnDiffRevertibility::Revertible,
+            )
             .expect("turn diff should insert");
 
         let review = last_turn_review_diff(&storage, project.id, &worktree, Some(&conversation_id))
@@ -3479,7 +3485,13 @@ mod tests {
         assert_eq!(review.diff, diff.as_bytes());
 
         storage
-            .upsert_turn_diff(&conversation_id, "turn-z", &primary, diff, true)
+            .upsert_turn_diff(
+                &conversation_id,
+                "turn-z",
+                &primary,
+                diff,
+                crate::storage::TurnDiffRevertibility::Revertible,
+            )
             .expect("outside turn diff should insert");
         let error = last_turn_review_diff(&storage, project.id, &worktree, Some(&conversation_id))
             .expect_err("a turn from another root must be rejected");

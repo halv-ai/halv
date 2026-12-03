@@ -2166,6 +2166,12 @@ fn resolve_real_path_without_symlinks(path: &Path) -> Result<PathBuf, String> {
     Ok(normalize_path_lexically(&real))
 }
 
+/// Classify a patch path (including a deleted file) for turn diff display.
+/// The result is not a write authorization.
+pub(crate) fn patch_path_in_project(path: &Path, project_root: &Path) -> bool {
+    resolve_real_path_without_symlinks(path).is_ok_and(|real| path_is_within(&real, project_root))
+}
+
 #[cfg(not(windows))]
 fn path_is_within(path: &Path, root: &Path) -> bool {
     path == root || path.starts_with(root)

@@ -1003,6 +1003,8 @@ struct ChatDeltaPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     revertible: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    has_outside_workspace_writes: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     branch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     warning: Option<String>,
@@ -1045,6 +1047,7 @@ impl ChatDeltaPayload {
             diff: None,
             turn_id: None,
             revertible: None,
+            has_outside_workspace_writes: None,
             branch: None,
             warning: None,
             elicitation_mode: None,
@@ -4443,6 +4446,12 @@ async fn chat_revert_turn_inner(
     let Some(turn_diff) = turn_diff else {
         return Ok(TurnRevertResult::default());
     };
+    if turn_diff.has_outside_workspace_writes {
+        return Err(
+            "This turn changed files outside the project. Halv cannot undo these changes."
+                .to_string(),
+        );
+    }
     if !turn_diff.revertible {
         return Err(
             "This turn is not revertible because Halv could not safely capture its preimage"
@@ -10269,46 +10278,68 @@ fn finalize_patch_turn_diff(
     snapshots: Vec<FileSnapshot>,
     changed_paths: &[String],
 ) -> ChatResult<()> {
+    use storage::TurnDiffRevertibility;
+
+    let project_root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let outside_paths: BTreeSet<_> = snapshots
+        .iter()
+        .filter(|snapshot| !exec::patch_path_in_project(&snapshot.absolute_path, &project_root))
+        .map(|snapshot| snapshot.absolute_path.clone())
+        .collect();
     let mut snapshots = match changed_file_snapshots(snapshots) {
         Ok(snapshots) => snapshots,
         Err(error) => {
             let diff = bounded_nonrevertible_diff(changed_paths, &error);
-            record_turn_diff(
+            // If postimages cannot be read, a partial patch may still have written outside.
+            let status = if outside_paths.is_empty() {
+                TurnDiffRevertibility::MissingPreimage
+            } else {
+                TurnDiffRevertibility::OutsideWorkspace
+            };
+            let status = record_turn_diff(
                 storage,
                 conversation_id,
                 turn_id,
                 cwd,
                 Vec::new(),
-                diff.clone(),
-                false,
+                &diff,
+                status,
             )
             .map_err(ChatError::new)?;
-            return emit_turn_diff(emitter, conversation_id, turn_id, &diff, false)
+            return emit_turn_diff(emitter, conversation_id, turn_id, &diff, status)
                 .map_err(ChatError::new);
         }
     };
     if snapshots.is_empty() {
         return Ok(());
     }
-    let (snapshots, diff, revertible) = match exec::patch_diff(cwd, &mut snapshots) {
-        Ok(diff) => (snapshots, diff, true),
+    let outside = snapshots
+        .iter()
+        .any(|snapshot| outside_paths.contains(&snapshot.absolute_path));
+    let (snapshots, diff, status) = match exec::patch_diff(cwd, &mut snapshots) {
+        Ok(diff) => (snapshots, diff, TurnDiffRevertibility::Revertible),
         Err(error) => (
             Vec::new(),
             bounded_nonrevertible_diff(changed_paths, &error),
-            false,
+            TurnDiffRevertibility::MissingPreimage,
         ),
     };
-    record_turn_diff(
+    let status = if outside {
+        TurnDiffRevertibility::OutsideWorkspace
+    } else {
+        status
+    };
+    let status = record_turn_diff(
         storage,
         conversation_id,
         turn_id,
         cwd,
         snapshots,
-        diff.clone(),
-        revertible,
+        &diff,
+        status,
     )
     .map_err(ChatError::new)?;
-    emit_turn_diff(emitter, conversation_id, turn_id, &diff, revertible).map_err(ChatError::new)
+    emit_turn_diff(emitter, conversation_id, turn_id, &diff, status).map_err(ChatError::new)
 }
 
 async fn finalize_shell_turn_diff(
@@ -10328,24 +10359,23 @@ async fn finalize_shell_turn_diff(
     let Some(turn_diff) = turn_diff else {
         return Ok(());
     };
-    record_turn_diff(
+    let status = if turn_diff.revertible {
+        storage::TurnDiffRevertibility::Revertible
+    } else {
+        storage::TurnDiffRevertibility::MissingPreimage
+    };
+    let status = record_turn_diff(
         storage,
         conversation_id,
         turn_id,
         Path::new(default_cwd),
         turn_diff.snapshots,
-        turn_diff.diff.clone(),
-        turn_diff.revertible,
+        &turn_diff.diff,
+        status,
     )
     .map_err(ChatError::new)?;
-    emit_turn_diff(
-        emitter,
-        conversation_id,
-        turn_id,
-        &turn_diff.diff,
-        turn_diff.revertible,
-    )
-    .map_err(ChatError::new)
+    emit_turn_diff(emitter, conversation_id, turn_id, &turn_diff.diff, status)
+        .map_err(ChatError::new)
 }
 
 fn record_turn_diff(
@@ -10354,9 +10384,9 @@ fn record_turn_diff(
     turn_id: &str,
     cwd: &Path,
     snapshots: Vec<FileSnapshot>,
-    diff: String,
-    revertible: bool,
-) -> Result<(), String> {
+    diff: &str,
+    status: storage::TurnDiffRevertibility,
+) -> Result<storage::TurnDiffRevertibility, String> {
     let mut seen_paths = BTreeSet::new();
     for snapshot in snapshots {
         if !seen_paths.insert(snapshot.absolute_path.clone()) {
@@ -10375,7 +10405,7 @@ fn record_turn_diff(
             .map_err(|error| error.to_string())?;
     }
     storage
-        .upsert_turn_diff(conversation_id, turn_id, cwd, &diff, revertible)
+        .upsert_turn_diff(conversation_id, turn_id, cwd, diff, status)
         .map_err(|error| error.to_string())
 }
 
@@ -10695,7 +10725,7 @@ fn emit_turn_diff(
     conversation_id: &str,
     turn_id: &str,
     diff: &str,
-    revertible: bool,
+    status: storage::TurnDiffRevertibility,
 ) -> Result<(), String> {
     if diff.trim().is_empty() {
         return Ok(());
@@ -10705,7 +10735,10 @@ fn emit_turn_diff(
         ChatDeltaPayload {
             diff: Some(diff.to_string()),
             turn_id: Some(turn_id.to_string()),
-            revertible: Some(revertible),
+            revertible: Some(status == storage::TurnDiffRevertibility::Revertible),
+            has_outside_workspace_writes: (status
+                == storage::TurnDiffRevertibility::OutsideWorkspace)
+                .then_some(true),
             ..ChatDeltaPayload::new(conversation_id, ChatDeltaKind::TurnDiff)
         },
     )
@@ -18130,6 +18163,92 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn patch_turn_with_external_changes_keeps_the_diff_but_refuses_revert() {
+        let fixture =
+            std::env::temp_dir().join(format!("halv-patch-revert-{}", storage::new_uuid_v4()));
+        let root = fixture.join("project");
+        init_git_repo(&root);
+        let root = root.canonicalize().unwrap();
+        let storage = Storage::open(&fixture.join("chat.sqlite")).unwrap();
+        let project = storage
+            .upsert_project("Patch revert", root.to_str().unwrap())
+            .unwrap();
+        let conversation = storage
+            .ensure_conversation(None, "Patch revert", DEFAULT_MODEL, Some(project.id))
+            .unwrap();
+        let emitter = RecordingEmitter::default();
+        let internal = root.join("inside.txt");
+        let external = root.with_file_name("outside.txt");
+        let run_patch = |turn_id: &str, path: &Path, text: &str| {
+            let display = path.to_string_lossy().into_owned();
+            let patch = exec::parse_apply_patch(&format!(
+                "*** Begin Patch\n*** Add File: {display}\n+{text}\n*** End Patch\n"
+            ))
+            .unwrap();
+            let snapshots = exec::snapshot_patch_paths(&root, &patch).unwrap();
+            let roots = WorkspaceRoots::new(vec![root.clone()]);
+            let roots = if path == external.as_path() {
+                roots
+                    .approved_patch_roots(&root, std::slice::from_ref(&display))
+                    .unwrap()
+            } else {
+                roots
+            };
+            exec::apply_parsed_patch_in_process(&root, &patch, &roots).unwrap();
+            finalize_patch_turn_diff(
+                &emitter,
+                &storage,
+                &conversation,
+                turn_id,
+                &root,
+                snapshots,
+                &[display],
+            )
+            .unwrap();
+        };
+
+        run_patch("internal", &internal, "internal change");
+        let diffs = storage.list_turn_diffs(&conversation).unwrap();
+        assert!(diffs[0].revertible);
+        assert!(!diffs[0].has_outside_workspace_writes);
+        chat_revert_turn_inner(&emitter, &storage, &conversation, "internal")
+            .await
+            .unwrap();
+        assert!(!internal.exists());
+
+        run_patch("mixed", &external, "external change");
+        run_patch("mixed", &internal, "internal change");
+        let diffs = storage.list_turn_diffs(&conversation).unwrap();
+        assert_eq!(diffs.len(), 1);
+        assert!(!diffs[0].revertible);
+        assert!(diffs[0].has_outside_workspace_writes);
+        assert!(diffs[0].diff.contains("+external change"));
+        assert!(diffs[0].diff.contains("+internal change"));
+        assert!(emitter
+            .payloads
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|payload| payload.turn_id.as_deref() == Some("mixed")
+                && payload.has_outside_workspace_writes == Some(true)
+                && payload.revertible == Some(false)));
+        let error = chat_revert_turn_inner(&emitter, &storage, &conversation, "mixed")
+            .await
+            .unwrap_err();
+        assert!(error.contains("outside the project"));
+        assert_eq!(
+            std::fs::read_to_string(&external).unwrap(),
+            "external change\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&internal).unwrap(),
+            "internal change\n"
+        );
+        drop(storage);
+        let _ = std::fs::remove_dir_all(fixture);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn cancelled_turn_with_writes_becomes_revertible_and_revert_restores_content() {
         let root = std::env::temp_dir().join(format!(
             "halv-cancel-revert-write-{}",
@@ -18281,7 +18400,7 @@ mod tests {
                 historical_turn_id,
                 Path::new("/historical/project"),
                 "historical diff\n",
-                true,
+                storage::TurnDiffRevertibility::Revertible,
             )
             .expect("historical diff should insert");
         let chat = ChatManager::new();
@@ -18327,7 +18446,7 @@ mod tests {
                 turn_id,
                 Path::new("/historical/project"),
                 "recorded diff\n",
-                true,
+                storage::TurnDiffRevertibility::Revertible,
             )
             .expect("recorded diff should insert");
         let chat = ChatManager::new();
@@ -18540,7 +18659,13 @@ mod tests {
             )
             .expect("old turn snapshot should insert");
         storage
-            .upsert_turn_diff(&conversation_id, "turn-1", &cwd, "old diff\n", true)
+            .upsert_turn_diff(
+                &conversation_id,
+                "turn-1",
+                &cwd,
+                "old diff\n",
+                storage::TurnDiffRevertibility::Revertible,
+            )
             .expect("old turn diff should insert");
         storage
             .insert_turn_snapshot(
@@ -18552,7 +18677,13 @@ mod tests {
             )
             .expect("new turn snapshot should insert");
         storage
-            .upsert_turn_diff(&conversation_id, "turn-2", &cwd, "new diff\n", true)
+            .upsert_turn_diff(
+                &conversation_id,
+                "turn-2",
+                &cwd,
+                "new diff\n",
+                storage::TurnDiffRevertibility::Revertible,
+            )
             .expect("new turn diff should insert");
 
         let old_snapshots = storage

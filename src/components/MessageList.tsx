@@ -1494,6 +1494,7 @@ type GroupedTurnDiff = {
   cwd: string;
   createdAt: string;
   revertible: boolean;
+  hasOutsideWorkspaceWrites: boolean;
   diffs: string[];
 };
 
@@ -1507,10 +1508,12 @@ function groupTurnDiffs(turnDiffs: TurnDiffSummary[]) {
   const grouped: GroupedTurnDiff[] = [];
   const byTurnId = new Map<string, GroupedTurnDiff>();
   for (const turnDiff of turnDiffs) {
+    const hasOutsideWorkspaceWrites = turnDiff.hasOutsideWorkspaceWrites === true;
     const existing = byTurnId.get(turnDiff.turnId);
     if (existing) {
       existing.diffs.push(turnDiff.diff);
       existing.revertible = existing.revertible && turnDiff.revertible;
+      existing.hasOutsideWorkspaceWrites ||= hasOutsideWorkspaceWrites;
       continue;
     }
     const next: GroupedTurnDiff = {
@@ -1518,6 +1521,7 @@ function groupTurnDiffs(turnDiffs: TurnDiffSummary[]) {
       cwd: turnDiff.cwd,
       createdAt: turnDiff.createdAt,
       revertible: turnDiff.revertible,
+      hasOutsideWorkspaceWrites,
       diffs: [turnDiff.diff],
     };
     byTurnId.set(turnDiff.turnId, next);
@@ -1539,20 +1543,22 @@ function TurnDiffGroup({
   const fileDiffs = turnDiff.diffs.flatMap((diff, index) =>
     splitDiffPayload(diff, index, t),
   );
-  const nonRevertibleReason = turnDiff.revertible
-    ? null
-    : findNonRevertibleReason(turnDiff.diffs, t);
-
   return (
     <details
       className="group/turn-diff overflow-hidden rounded-md border border-accent/25 bg-surface-panel/70 text-sm shadow-sm shadow-[rgb(var(--shadow-color)/0.08)]"
-      open={turnDiff.revertible}
+      open={turnDiff.hasOutsideWorkspaceWrites || turnDiff.revertible}
     >
       <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 border-b border-surface-border/20 px-3 py-2 text-content-secondary transition-colors duration-150 hover:bg-surface-raised/45">
         <span className="font-medium text-content-primary">
           {t("Turn Diff")}
         </span>
-        {turnDiff.revertible ? (
+        {turnDiff.hasOutsideWorkspaceWrites ? (
+          <span className="min-w-0 max-w-2xl text-xs text-content-secondary">
+            {t(
+              "This turn changed files outside the project. Halv cannot undo these changes.",
+            )}
+          </span>
+        ) : turnDiff.revertible ? (
           <button
             className="rounded-md border border-danger/35 bg-danger/10 px-2 py-1 text-xs font-medium text-danger transition-colors duration-150 hover:bg-danger/15 focus:outline-none focus:ring-2 focus:ring-danger/30 disabled:cursor-not-allowed disabled:opacity-45"
             disabled={disabled}
@@ -1567,7 +1573,7 @@ function TurnDiffGroup({
           </button>
         ) : (
           <span className="max-w-2xl truncate text-right font-mono text-[10px] leading-4 text-content-muted">
-            {nonRevertibleReason}
+            {findNonRevertibleReason(turnDiff.diffs, t)}
           </span>
         )}
       </summary>

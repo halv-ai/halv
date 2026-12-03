@@ -1160,6 +1160,109 @@ mod tests {
         std::env::temp_dir().join(format!("halv-patch-{name}-{}", new_uuid_v4()))
     }
 
+    #[cfg(unix)]
+    struct StagingFixture(PathBuf);
+
+    #[cfg(unix)]
+    impl StagingFixture {
+        fn new() -> Self {
+            let dir = test_dir("staging");
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for StagingFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_patch_staging_refuses_to_replace_a_symlink() {
+        let fixture = StagingFixture::new();
+        let target = fixture.0.join("target.txt");
+        let staging = fixture.0.join("staging.tmp");
+        let sentinel = fixture.0.join("sentinel.txt");
+        fs::write(&target, b"original\n").unwrap();
+        fs::write(&sentinel, b"sentinel\n").unwrap();
+        std::os::unix::fs::symlink(&sentinel, &staging).unwrap();
+
+        let error = atomic_write_file_with_staging(&target, b"replacement\n", Some(&staging))
+            .expect_err("an occupied staging path must block the write");
+
+        assert!(
+            error.starts_with("failed to reserve a temporary file"),
+            "{error}"
+        );
+        assert_eq!(fs::read_link(&staging).unwrap(), sentinel);
+        assert_eq!(fs::read(&sentinel).unwrap(), b"sentinel\n");
+        assert_eq!(fs::read(&target).unwrap(), b"original\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_patch_staging_refuses_to_replace_a_directory() {
+        let fixture = StagingFixture::new();
+        let target = fixture.0.join("target.txt");
+        let staging = fixture.0.join("staging.tmp");
+        let sentinel = staging.join("sentinel.txt");
+        fs::write(&target, b"original\n").unwrap();
+        fs::create_dir(&staging).unwrap();
+        fs::write(&sentinel, b"sentinel\n").unwrap();
+
+        let error = atomic_write_file_with_staging(&target, b"replacement\n", Some(&staging))
+            .expect_err("an occupied staging path must block the write");
+
+        assert!(
+            error.starts_with("failed to reserve a temporary file"),
+            "{error}"
+        );
+        assert!(fs::symlink_metadata(&staging).unwrap().is_dir());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"sentinel\n");
+        assert_eq!(fs::read(&target).unwrap(), b"original\n");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn atomic_patch_staging_removes_temporary_file_after_failed_replacement() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::MetadataExt;
+
+        struct ImmutableFile(fs::File);
+
+        impl Drop for ImmutableFile {
+            fn drop(&mut self) {
+                // SAFETY: The file still owns this descriptor.
+                unsafe { libc::fchflags(self.0.as_raw_fd(), 0) };
+            }
+        }
+
+        let fixture = StagingFixture::new();
+        let target = fixture.0.join("target.txt");
+        let staging = fixture.0.join("staging.tmp");
+        fs::write(&target, b"original\n").unwrap();
+        let original = ImmutableFile(fs::File::open(&target).unwrap());
+        let original_inode = original.0.metadata().unwrap().ino();
+        // The flag blocks replacement without blocking writes to the staging file.
+        // SAFETY: The file owns this descriptor.
+        let status = unsafe { libc::fchflags(original.0.as_raw_fd(), libc::UF_IMMUTABLE) };
+        assert_eq!(status, 0, "{}", io::Error::last_os_error());
+
+        let error = atomic_write_file_with_staging(&target, b"replacement\n", Some(&staging))
+            .expect_err("replacing the immutable destination must fail");
+
+        assert!(error.starts_with("failed to replace "), "{error}");
+        assert_eq!(
+            fs::symlink_metadata(&staging).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(fs::symlink_metadata(&target).unwrap().ino(), original_inode);
+        assert_eq!(fs::read(&target).unwrap(), b"original\n");
+    }
+
     #[test]
     fn tool_schema_grammar_uses_real_rule_separators() {
         let schema = apply_patch_tool_schema();
