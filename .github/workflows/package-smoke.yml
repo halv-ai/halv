@@ -1,10 +1,11 @@
 name: Package smoke
 
 # Runs the smoke test of the release gate (scripts/smoke-signed-macos.mjs
-# through .github/scripts/smoke-signed-macos-leg.sh) on signed packages that
-# are already published, and shows how the gate of build.yml acts: a job
-# that needs the smoke test runs only when every smoke leg passed, and is
-# skipped when a leg failed or was skipped.
+# through .github/scripts/smoke-signed-macos-leg.sh) on published packages.
+# Pull requests check the sentinels after a passing and a skipped smoke.
+# The negative job passes only when the real smoke fails with version-mismatch.
+# Manual dispatch keeps the negative job red to check that a dependent job
+# is skipped after a failure. Use a separate ref with its own commit for this.
 #
 # Every job gets only read access, no secrets and no environment. This
 # workflow never runs for a release and never writes a release, a tag or a
@@ -174,7 +175,7 @@ jobs:
   smoke-fail:
     # The same leg with one known defect: the app version is not the
     # expected version, as when a package does not match its tag.
-    name: Smoke fresh aarch64 with a wrong expected version (must fail)
+    name: Smoke fresh aarch64 with a wrong expected version (negative control)
     needs: releases
     runs-on: macos-15
     timeout-minutes: 60
@@ -195,6 +196,10 @@ jobs:
           (cd "$RUNNER_TEMP/latest" && grep -E " [ *]?Halv_${LATEST#v}_aarch64\.dmg$" SHA256SUMS | shasum -a 256 -c -)
 
       - name: Smoke-test the package
+        id: negative-smoke
+        # Only the PR may turn this step's failure into a success. The next
+        # step still requires the original outcome and the exact failure code.
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         env:
           LATEST: ${{ needs.releases.outputs.latest }}
         run: |
@@ -202,6 +207,19 @@ jobs:
           export ARCH=aarch64 PROFILE=f1 SCENARIO=fresh EXPECTED_VERSION=0.0.1
           export DMG="$RUNNER_TEMP/latest/Halv_${LATEST#v}_aarch64.dmg"
           bash .github/scripts/smoke-signed-macos-leg.sh
+
+      - name: Verify the expected smoke failure
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          SMOKE_OUTCOME: ${{ steps.negative-smoke.outcome }}
+        run: |
+          set -euo pipefail
+          if [[ "$SMOKE_OUTCOME" != failure ]]; then
+            echo "The smoke step must fail; its outcome was '$SMOKE_OUTCOME'."
+            exit 1
+          fi
+          node scripts/smoke-signed-macos.mjs expect-failure --codes version-mismatch \
+            --verdict "$RUNNER_TEMP/smoke-f1/verdict.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the smoke report
         if: always()
@@ -214,6 +232,8 @@ jobs:
 
   sentinel-fail:
     name: Sentinel after the failing smoke (must be skipped)
+    # Keep the implicit success() check on the dependency.
+    if: github.event_name == 'workflow_dispatch'
     needs: smoke-fail
     runs-on: ubuntu-22.04
     permissions: {}
@@ -238,9 +258,9 @@ jobs:
       - run: echo "The smoke test passed, so a publish job would run now."
 
   controls:
-    # Checks the result of each job above. For the failing smoke, it reads
-    # the report: only the known defect may fail the run, not the driver,
-    # the install or the package.
+    # Check each job result and recheck the published negative report.
+    # In manual runs, the report distinguishes the expected red job from
+    # a driver, install or package failure.
     name: Check the controls
     if: always()
     needs:
@@ -273,6 +293,7 @@ jobs:
           SENTINEL_FAIL: ${{ needs.sentinel-fail.result }}
           SMOKE_SKIPPED: ${{ needs.smoke-skipped.result }}
           SENTINEL_SKIPPED: ${{ needs.sentinel-skipped.result }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -uo pipefail
           failed=0
@@ -288,8 +309,19 @@ jobs:
           expect "find the published releases" "$RELEASES" success
           expect "smoke legs of the latest release" "$SMOKE_PASS" success
           expect "sentinel after the passing smoke" "$SENTINEL_PASS" success
-          expect "smoke with a wrong expected version" "$SMOKE_FAIL" failure
-          expect "sentinel after the failing smoke" "$SENTINEL_FAIL" skipped
+          case "$EVENT_NAME" in
+            pull_request)
+              expect "smoke with a wrong expected version" "$SMOKE_FAIL" success
+              ;;
+            workflow_dispatch)
+              expect "smoke with a wrong expected version" "$SMOKE_FAIL" failure
+              expect "sentinel after the failing smoke" "$SENTINEL_FAIL" skipped
+              ;;
+            *)
+              echo "Unexpected event: $EVENT_NAME"
+              exit 1
+              ;;
+          esac
           expect "smoke with the release condition" "$SMOKE_SKIPPED" skipped
           expect "sentinel after the skipped smoke" "$SENTINEL_SKIPPED" skipped
           if node scripts/smoke-signed-macos.mjs expect-failure --codes version-mismatch \

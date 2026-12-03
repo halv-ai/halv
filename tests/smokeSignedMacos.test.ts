@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 
 import {
@@ -427,6 +431,48 @@ test("failedOnlyWith accepts only the expected failure codes", () => {
   assert.equal(failedOnlyWith(verdictWith([]), version).ok, false);
   assert.equal(failedOnlyWith({ runs: [] }, version).ok, false);
   assert.equal(failedOnlyWith({ passed: true, runs: [{ passed: true, failures: [] }] }, version).ok, false);
+});
+
+test("the PR negative control requires a failed step and the exact report", {
+  skip: process.platform === "win32" ? "The workflow step uses Bash on macOS" : false,
+}, (t) => {
+  const workflow = readFileSync(new URL("../.github/workflows/package-smoke.yml", import.meta.url), "utf8");
+  // Execute the actual CI step, with fixtures at the paths used by the runner.
+  const block = /^      - name: Verify the expected smoke failure\r?\n(?:^        .*\r?\n)*?^        run: \|\r?\n((?:^          .*\r?\n)+)/m.exec(workflow);
+  assert.ok(block, "the negative control must verify the smoke step");
+  const script = block[1].replace(/^ {10}/gm, "");
+  const runnerTemp = mkdtempSync(join(tmpdir(), "halv-smoke-control-"));
+  t.after(() => rmSync(runnerTemp, { recursive: true, force: true }));
+  const reportDir = join(runnerTemp, "smoke-f1");
+  mkdirSync(reportDir);
+  const report = join(reportDir, "verdict.json");
+  const mismatch = JSON.stringify(verdictWith([FAILURE_CODES.version]));
+  const cases = [
+    { name: "version mismatch", outcome: "failure", verdict: mismatch, exit: 0 },
+    { name: "unexpected pass", outcome: "success", verdict: mismatch, exit: 1 },
+    { name: "skipped smoke", outcome: "skipped", verdict: mismatch, exit: 1 },
+    { name: "wrong reason", outcome: "failure", verdict: JSON.stringify(verdictWith([FAILURE_CODES.crash])), exit: 1 },
+    { name: "extra reason", outcome: "failure", verdict: JSON.stringify(verdictWith([FAILURE_CODES.version, FAILURE_CODES.crash])), exit: 1 },
+    { name: "passing report", outcome: "failure", verdict: JSON.stringify(verdictWith([])), exit: 1 },
+    { name: "missing report", outcome: "failure", verdict: null, exit: 2 },
+    { name: "invalid JSON", outcome: "failure", verdict: "{", exit: 2 },
+  ];
+  for (const { name, outcome, verdict, exit } of cases) {
+    rmSync(report, { force: true });
+    if (verdict !== null) writeFileSync(report, verdict);
+    const result = spawnSync("bash", ["-c", script], {
+      cwd: new URL("../", import.meta.url),
+      encoding: "utf8",
+      env: {
+        PATH: [dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter),
+        RUNNER_TEMP: runnerTemp,
+        GITHUB_STEP_SUMMARY: join(runnerTemp, "summary"),
+        SMOKE_OUTCOME: outcome,
+      },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, exit, `${name}: ${result.stdout}${result.stderr}`);
+  }
 });
 
 test("signedByTeam needs the Developer ID Application of the Halv team", () => {

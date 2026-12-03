@@ -381,13 +381,18 @@ The job does not cover these:
 - The real updater: the app cannot download `latest.json` of a release that
   is not published. The update legs install the updater archive directly.
 
-The `Package smoke` workflow (`.github/workflows/package-smoke.yml`) runs the
-same legs on the latest published release when a pull request changes the
-smoke test. It shows that a job that needs the smoke test runs after a pass,
-and is skipped after a failure or a skipped smoke job. The failing control
-gives the test a wrong expected version and checks that the report names
-only that failure. The unit tests of the pass or fail decision are in
-`tests/smokeSignedMacos.test.ts`.
+The `Package smoke` workflow (`.github/workflows/package-smoke.yml`) tests
+published packages. On pull requests that change the smoke test, it checks
+that a dependent job runs after a passing smoke and is skipped after a
+skipped smoke. The negative control gives the real smoke a wrong expected
+version. The job passes only when the smoke fails and its report names
+`version-mismatch` as the only failure.
+
+A manual run (`workflow_dispatch`) also checks that a dependent job is
+skipped after a failed smoke. The negative job stays red in this mode.
+Dispatch from a separate branch with a different commit SHA, not the head
+of a pull request. `tests/smokeSignedMacos.test.ts` covers the PR check with
+test reports.
 
 If GitHub cancels a smoke leg because no runner took it ("The job was not
 acquired by Runner"), re-run only the failed jobs of the run
