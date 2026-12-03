@@ -378,15 +378,21 @@ when Tauri changed other files. The copy of `runtime-files.signed.sha256.json`
 inside the MSI is from before the build and keeps `"signing": "none"`. Without
 Windows Artifact Signing, Tauri does not sign the runtime files.
 
-Known gap: when the AppImage tool assembles the AppImage, it can rewrite the
-run path of ELF files under `usr/lib`. Then files in the AppImage differ from
-the signed manifest. No such change is known for the DMG, DEB, RPM, or MSI.
+Known Linux packaging differences:
+
+- DEB and RPM: Tauri copies the files that runtime symbolic links point to.
+  The copy has the target's bytes, but the manifest records the link text.
+  In v1.0.5 and v1.0.6 this affected three NumPy library links in `_internal`.
+- AppImage: the same three links become files. The AppImage tool also rewrites
+  ELF library search paths under `usr/lib`. In both releases this affected 230
+  runtime entries, including the three copies.
 
 The build step "Compare bundled Headroom runtimes with the release manifest"
-checks these claims for each release. It extracts each bundle and compares its
-runtime with the signed manifest. It writes the result to the job summary and
-does not stop the release. Read the result before you tell users that a bundle
-matches its manifest.
+extracts each bundle and compares its runtime with the signed manifest. It
+reports these transformations as content differences. It does not normalize
+these Linux changes. Read the log to check for missing files, unexpected
+files, or other changes. This step writes a report and does not stop the
+release. It is separate from the release asset checksum and attestation checks.
 
 ## 4. macOS signing and notarization
 
