@@ -448,6 +448,25 @@ function writeStoredLayout(key: string, layout: TerminalPanelLayoutSnapshot) {
   }
 }
 
+// Restored panes without a backend row, as sessions for the owner list.
+function detachedRestoredSessions(
+  restoredPanes: Record<string, TerminalPaneState>,
+  paneSessionIds: Record<string, string>,
+  dismissedSessionIds: ReadonlySet<string>,
+) {
+  return Object.entries(restoredPanes)
+    .filter(
+      ([paneId, pane]) =>
+        !dismissedSessionIds.has(paneSessionIds[paneId] ?? pane.sessionId),
+    )
+    .map(([paneId, pane]) =>
+      restoredTerminalSession({
+        ...pane,
+        sessionId: paneSessionIds[paneId] ?? pane.sessionId,
+      }),
+    );
+}
+
 function allLayoutLeafIds(layout: TerminalPanelLayoutSnapshot) {
   return layout.tabs.flatMap((tab) => collectTerminalLeafIds(tab.root));
 }
@@ -1346,18 +1365,11 @@ export function TerminalPanel({
         for (const paneId of stalePaneIds) delete next[paneId];
         return next;
       });
-      const detachedRows = Object.entries(restoredPanesRef.current)
-        .filter(([paneId, pane]) =>
-          !dismissedSessionIdsRef.current.has(
-            paneSessionIdsRef.current[paneId] ?? pane.sessionId,
-          ),
-        )
-        .map(([paneId, pane]) =>
-          restoredTerminalSession({
-            ...pane,
-            sessionId: paneSessionIdsRef.current[paneId] ?? pane.sessionId,
-          }),
-        );
+      const detachedRows = detachedRestoredSessions(
+        restoredPanesRef.current,
+        paneSessionIdsRef.current,
+        dismissedSessionIdsRef.current,
+      );
       onSessionsChangedRef.current([...listedRows, ...detachedRows]);
       setAllRunningCount(
         listedRows.filter((session) => session.status === "running").length,
@@ -2777,6 +2789,22 @@ export function TerminalPanel({
       layoutRef.current = nextLayout;
       setLayout(nextLayout);
       if (deferredError) setError(errorMessage(deferredError));
+      // A supervised close sends no exit event. Without a new list, the
+      // owner (the status bar count) keeps the closed session as running.
+      void ipc.terminal
+        .list()
+        .then((rows) => {
+          if (storageKeyRef.current !== closeSnapshot.scope) return;
+          onSessionsChangedRef.current([
+            ...rows,
+            ...detachedRestoredSessions(
+              restoredPanesRef.current,
+              paneSessionIdsRef.current,
+              dismissedSessionIdsRef.current,
+            ),
+          ]);
+        })
+        .catch(() => undefined);
       // The last closed pane of a tab closes the tab (ADR 0010, 9.4).
       if (
         shellExitRulesRef.current &&

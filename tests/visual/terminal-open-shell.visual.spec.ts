@@ -214,3 +214,37 @@ test("a plain shell command skips the trial gate", async ({ page }) => {
   await expect.poll(gateCalls).toBe(1);
   await expect(page.locator('[aria-labelledby="trial-prompt-title"]')).toHaveCount(0);
 });
+
+// A supervised close sends no exit event. The status bar count must still
+// drop the closed pane, the same as the backend list.
+for (const closed of ["shell", "agent"] as const) {
+  test(`the status bar counts one terminal after a supervised close of the ${closed} pane`, async ({
+    page,
+  }) => {
+    const { agentId } = await openAgentPane(page, `count ${closed} check`);
+    await page.getByRole("button", { name: "New shell", exact: true }).click();
+    const { shellPane } = await expectShellBeside(page, agentId);
+    const count = page.locator("[data-resource-usage-segment]");
+    await expect(count).toHaveAttribute("aria-label", /, 2 terminals$/);
+    await page.evaluate(() => {
+      (window as Window & { __harnessSupervisedClose?: boolean }).__harnessSupervisedClose = true;
+    });
+
+    const pane =
+      closed === "shell"
+        ? shellPane
+        : page.locator(`.terminal-pane[data-terminal-session-id="${agentId}"]`);
+    await pane.getByRole("button", { name: /^Close / }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(page.locator(".terminal-pane")).toHaveCount(1);
+
+    await expect(count).toHaveAttribute("aria-label", /, 1 terminal$/);
+    const running = await page.evaluate(async () => {
+      // @ts-expect-error Served by the harness dev server.
+      const { ipc } = await import("/src/ipc.ts");
+      const rows = (await ipc.terminal.list()) as Array<{ status: string }>;
+      return rows.filter((row) => row.status === "running").length;
+    });
+    expect(running).toBe(1);
+  });
+}
