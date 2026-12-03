@@ -949,7 +949,7 @@ async function main() {
     const nextPrompt = `Halv smoke prompt after update ${randomUUID().slice(0, 8)}`;
     result.runs.push(
       await runOnce(report, {
-        label: `update to ${options.version}: same profile, earlier conversation, agent Send`,
+        label: `update to ${options.version}: same profile, earlier agent session, agent Send`,
         app,
         home,
         expectedVersion: options.version,
