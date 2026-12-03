@@ -6,6 +6,7 @@ mod ghostty;
 mod google;
 pub mod install;
 mod kimi;
+pub(crate) mod managed_root;
 pub(crate) mod memories;
 pub(crate) mod model_catalog;
 mod probe_cache;

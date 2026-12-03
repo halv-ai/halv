@@ -109,6 +109,9 @@ pub fn run() {
         .setup(|app| {
             let app_data_dir =
                 app_data::resolved_app_data_dir(app.handle()).map_err(std::io::Error::other)?;
+            // Before any probe or launch of an agent CLI. On macOS this
+            // moves the CLIs of Halv 1.0.4 out of the app data directory.
+            agent_sessions::install::prepare_managed_root(&app_data_dir);
             exec::initialize_rtk_state_directory(&app_data_dir);
             agent_sessions::session_files::initialize_root(&app_data_dir);
             wallet::init(&app_data_dir);
@@ -198,7 +201,6 @@ pub fn run() {
                 .map_err(std::io::Error::other)?;
             automations::spawn_scheduler(app.handle().clone(), automation_manager);
 
-            agent_sessions::install::set_managed_root(app_data_dir.join("bin"));
             sidecar_manager.set_resource_dir(app.path().resource_dir()?);
             auth::spawn_savings_reporter(app.handle().clone());
             let analytics_app = app.handle().clone();
