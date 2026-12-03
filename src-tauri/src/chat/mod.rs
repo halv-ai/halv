@@ -18169,7 +18169,7 @@ mod tests {
         let root = fixture.join("project");
         init_git_repo(&root);
         let root = root.canonicalize().unwrap();
-        let storage = Storage::open(&fixture.join("chat.sqlite")).unwrap();
+        let storage = Storage::open(fixture.join("chat.sqlite")).unwrap();
         let project = storage
             .upsert_project("Patch revert", root.to_str().unwrap())
             .unwrap();
