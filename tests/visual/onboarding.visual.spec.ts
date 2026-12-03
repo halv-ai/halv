@@ -193,6 +193,32 @@ test("a Claude Code login in the gate opens the composer with Claude", async ({
   });
 });
 
+// The login ends on its own (exit 0): the gate closes the login panel
+// and reloads the models, so the composer opens with Claude.
+test("a Claude Code login in the gate that exits closes the panel and opens the composer with Claude", async ({
+  page,
+}) => {
+  const pageErrors = collectPageErrors(page);
+  await page.goto(
+    "/ux-audit.html?state=connect-gate-claude-signed-out&flags=projectTree,workspaceTabs,shellTabs",
+  );
+  await page.getByRole("button", { name: "Log in", exact: true }).click();
+  const pane = page.locator('[data-terminal-session-id^="audit-claude-login-"]');
+  await expect(pane).toHaveCount(1);
+  const loginId = (await pane.getAttribute("data-terminal-session-id"))!;
+  await page.evaluate(async (id) => {
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const { exitHarnessTerminal } = await import(modulePath);
+    await exitHarnessTerminal(id, { exitCode: 0 });
+  }, loginId);
+  await expect(pane).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Close terminal panel", exact: true }),
+  ).toHaveCount(0);
+  await openOwnQuestionComposer(page, false);
+  await expectClaudeComposer(page, pageErrors);
+});
+
 test("changing folders preserves the edited task and empty tasks cannot run", async ({
   page,
 }) => {

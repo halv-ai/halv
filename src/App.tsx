@@ -3456,6 +3456,12 @@ function App() {
     setTerminalSessions(sessions);
     return sessions;
   }, []);
+  // A login panel forgot its login terminal, so the sidebar list is old.
+  const refreshTerminalSessionsAfterLogin = useCallback(() => {
+    void refreshTerminalSessions().catch((error) =>
+      console.error("Terminal session refresh failed", error),
+    );
+  }, [refreshTerminalSessions]);
   useEffect(() => {
     void refreshTerminalSessions().catch((error) =>
       console.error("Terminal session refresh failed", error),
@@ -10630,6 +10636,7 @@ function App() {
         onAddGrokApiKey={addGrokApiKey}
         onAddZaiApiKey={addZaiApiKey}
         onConnectionsChanged={refreshConnectGateAndModels}
+        onTerminalSessionsChanged={refreshTerminalSessionsAfterLogin}
         onContinue={() => {
           if (onboardingPreference === "available" && !hasAnyConversationMessages) {
             const model = firstRunComposerModel(models, null, composerConnections, status.auth);
@@ -12046,11 +12053,7 @@ function App() {
         onCredentialProfilesChanged={
           refreshCredentialProfilesAfterSettingsChange
         }
-        onTerminalSessionsChanged={() => {
-          void refreshTerminalSessions().catch((error) =>
-            console.error("Terminal session refresh failed", error),
-          );
-        }}
+        onTerminalSessionsChanged={refreshTerminalSessionsAfterLogin}
         credentialProfilesFocusSignal={settingsCredentialProfilesFocusSignal}
         connectionsRequest={settingsConnectionsRequest}
         onLoginChatGpt={handleChatGptLogin}
@@ -12156,6 +12159,7 @@ function App() {
             : undefined
         }
         open={agentSessionsOpen}
+        onTerminalSessionsChanged={refreshTerminalSessionsAfterLogin}
         projectId={composerProject?.id ?? null}
         shortcutOverrides={shortcutOverrides}
       />

@@ -647,6 +647,7 @@ export class FixtureTransport implements Transport {
   // as the native command does. Null when the fixture has no Orca.
   private otherWallet: WalletState | null = null;
   private walletPendingCount = 0;
+  private agentLoginCount = 0;
   // Agent panes that still run an old account (wallet_stale_sessions).
   private walletStale: WalletStaleSession[] = [];
   private agentSessions: AgentSession[] = [];
@@ -2790,12 +2791,16 @@ export class FixtureTransport implements Transport {
           throw new Error(`${agentKind} connection was not completed`);
         }
         this.agentLogins.add(agentKind as AgentKind);
-        const id = `audit-${agentKind}-login`;
-        this.terminalSessions = this.terminalSessions.filter(
-          (session) => session.id !== id,
-        );
+        // As in Rust, each login gets a new terminal named "<agent> login".
+        this.agentLoginCount += 1;
+        const id = `audit-${agentKind}-login-${this.agentLoginCount}`;
         this.terminalSessions.push(
-          auditTerminalSession(id, `/tmp/${agentKind}-login`),
+          auditTerminalSession(
+            id,
+            `/tmp/${agentKind}-login`,
+            null,
+            `${agentKind} login`,
+          ),
         );
         return id;
       }

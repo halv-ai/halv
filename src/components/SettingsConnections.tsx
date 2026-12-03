@@ -1,6 +1,6 @@
 import { ipc } from "../ipc";
 import type { KeyboardShortcutOverrides } from "../shortcuts";
-import type { AccountAuthStatus, AccountsOwner, TerminalEvent } from "../types";
+import type { AccountAuthStatus, AccountsOwner } from "../types";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { launchAgentLogin, listAgentSessionLaneOptions, probeAgentSessions, probeForAgent, type AgentSessionProbe, type AgentSessionLaneOptions } from "../agentSessions";
 import { useT } from "../i18n/runtime";
@@ -12,7 +12,7 @@ import { cloudAccess } from "../halvCloud.ts";
 import { HalvCloudCard } from "./HalvCloudCard";
 import { AccountWalletList, useWalletSnapshot } from "./AccountWallet";
 import { TerminalPanel } from "./TerminalPanel";
-import { closeOrphanTerminalSession } from "../terminalClose";
+import { dismissSignInTerminal, useSignInTerminal, useSignInTerminalExit } from "../signInTerminal";
 
 type ConnectableAgent = "antigravity" | "claude" | "codex" | "gemini";
 
@@ -90,7 +90,6 @@ export function SettingsConnections(props: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<ConnectableAgent | null>(null);
-  const [terminal, setTerminal] = useState<string | null>(null);
   const installer = useAgentCliInstall();
   const [shortcutOverrides, setShortcutOverrides] = useState<KeyboardShortcutOverrides>({});
   const [walletAdd, setWalletAddState] = useState<PendingWalletAdd | null>(null);
@@ -119,6 +118,16 @@ export function SettingsConnections(props: Props) {
       setLoading(false);
     }
   }, []);
+
+  // The login terminal of Connect. When it ends, the connection state can
+  // have changed.
+  const connectLogin = useSignInTerminal({
+    onEnd: () => {
+      void refresh();
+      props.onConnectionsChanged();
+    },
+    onForgotten: () => props.onTerminalSessionsChanged?.(),
+  });
 
   useEffect(() => {
     void refresh();
@@ -149,34 +158,7 @@ export function SettingsConnections(props: Props) {
   useEffect(() => {
     if (walletAddMessage) walletAddMessageRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [walletAddMessage]);
-  useEffect(() => {
-    if (!walletTerminalId) return;
-    let disposed = false;
-    let unlisten: (() => void) | null = null;
-    void ipc.events.listen<TerminalEvent>("terminal_event", (event) => {
-      if (event.sessionId === walletTerminalId && event.kind === "exit") void saveWalletAdd("exited");
-    }).then((listener) => {
-      if (disposed) {
-        listener();
-        return;
-      }
-      unlisten = listener;
-      // A login command that ends at once can exit before this listener
-      // exists, and its exit event is then gone. So read the state once.
-      void ipc.terminal.list().then((sessions) => {
-        if (disposed) return;
-        if (sessions.some((session) => session.id === walletTerminalId && session.status === "exited")) {
-          void saveWalletAdd("exited");
-        }
-      }).catch(() => undefined);
-    });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-    // saveWalletAdd reads refs, so the listener needs no other inputs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [walletTerminalId]);
+  useSignInTerminalExit(walletTerminalId, () => void saveWalletAdd("exited"));
 
   // The status bar asks for a sign-in. The install check needs the probe.
   const { walletAddRequest, onWalletAddRequestHandled } = props;
@@ -206,14 +188,11 @@ export function SettingsConnections(props: Props) {
 
   // An ended sign-in leaves nothing behind: Halv stops the login terminal
   // and forgets its row, so it leaves the sidebar and no later panel shows
-  // it again. Only the terminal that this sign-in opened goes.
-  function dismissWalletTerminal(terminalId: string) {
-    void closeOrphanTerminalSession(terminalId, {
-      closeTerminal: (sessionId) => ipc.terminal.close({ sessionId }),
-      forgetTerminal: (sessionId) => ipc.terminal.forget({ sessionId }),
-    })
-      .catch(() => undefined)
-      .finally(() => props.onTerminalSessionsChanged?.());
+  // it again. Only the terminal that this sign-in opened goes. The promise
+  // ends after the login process exits.
+  async function dismissLoginTerminal(terminalId: string) {
+    await dismissSignInTerminal(terminalId);
+    props.onTerminalSessionsChanged?.();
   }
 
   // After "closed" or "exited", an unfinished sign-in can no longer finish,
@@ -232,17 +211,18 @@ export function SettingsConnections(props: Props) {
           setWalletAddMessage(t("The {provider} sign-in has not finished yet. Finish it in the terminal, then select Save account.", { provider: name }));
           return;
         }
+        // The login must not write into the folder that the cancel deletes.
+        await dismissLoginTerminal(current.terminalId);
         await walletStore.cancelAdd(current.provider, current.pendingId);
-        dismissWalletTerminal(current.terminalId);
         setWalletAdd(null);
         setWalletAddMessage(t("The {provider} sign-in did not finish, so Halv did not add the account.", { provider: name }));
         return;
       }
-      dismissWalletTerminal(current.terminalId);
+      void dismissLoginTerminal(current.terminalId);
       setWalletAdd(null);
       props.onConnectionsChanged();
     } catch (cause) {
-      dismissWalletTerminal(current.terminalId);
+      void dismissLoginTerminal(current.terminalId);
       setWalletAdd(null);
       setWalletAddMessage(String(cause) === "wallet-sign-in-mismatch"
         ? t("The sign-in did not match the account you chose. Try again.")
@@ -257,9 +237,10 @@ export function SettingsConnections(props: Props) {
     const current = walletAddRef.current;
     if (walletAddSavingRef.current) return;
     if (!current) return;
-    dismissWalletTerminal(current.terminalId);
     setWalletAdd(null);
     setWalletAddMessage(null);
+    // The login must not write into the folder that the cancel deletes.
+    await dismissLoginTerminal(current.terminalId);
     await walletStore.cancelAdd(current.provider, current.pendingId).catch(() => undefined);
   }
 
@@ -277,7 +258,7 @@ export function SettingsConnections(props: Props) {
         }
       }
       const result = await launchAgentLogin(agent);
-      if (result) setTerminal(result);
+      if (result) connectLogin.start(result);
       await refresh();
       props.onConnectionsChanged();
     } catch (cause) {
@@ -359,7 +340,7 @@ export function SettingsConnections(props: Props) {
         <div><h4 className="text-sm font-medium text-content-primary">{t("ChatGPT for Halv chat")}</h4><p className="mt-1 text-xs leading-5 text-content-muted">{t("Connect ChatGPT to use it in Halv's built-in chat.")}</p></div>
         <button type="button" className="settings-secondary-action" disabled={busy} onClick={props.chatGptConnected ? props.onChatGptLogout : props.onChatGptLogin}>{props.chatGptPending ? t("Connecting…") : props.logoutPending ? t("Signing out…") : props.chatGptConnected ? t("Sign out") : t("Connect ChatGPT")}</button>
       </section>
-      {terminal ? <div className="h-[26rem] overflow-hidden rounded-xl border border-surface-border/30"><TerminalPanel open project={null} workspaceId={null} focusSessionId={terminal} shortcutOverrides={shortcutOverrides} onClose={() => { setTerminal(null); void refresh(); props.onConnectionsChanged(); }} /></div> : null}
+      {connectLogin.sessionId ? <div className="h-[26rem] overflow-hidden rounded-xl border border-surface-border/30"><TerminalPanel open project={null} workspaceId={null} focusSessionId={connectLogin.sessionId} signInSessionId={connectLogin.sessionId} shortcutOverrides={shortcutOverrides} onClose={connectLogin.end} /></div> : null}
     </div>
   );
 }
