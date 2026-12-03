@@ -449,7 +449,11 @@ fn git_root_for_path(path: &Path) -> Option<String> {
     if root.is_empty() || root.chars().any(char::is_control) {
         return None;
     }
-    Some(root.to_string())
+    // Git gives the root in its own form (`C:/Users/...` on Windows). The
+    // projects and the workspaces store canonical paths (`\\?\C:\Users\...`
+    // on Windows), so the root gets the same form for a comparison.
+    let root = Path::new(root).canonicalize().ok()?;
+    Some(root.to_string_lossy().into_owned())
 }
 
 /// Terminal adoption (ADR 0020): the git root of a terminal folder, when

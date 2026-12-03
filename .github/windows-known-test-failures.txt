@@ -9,11 +9,6 @@
 # parallel tests replaced the same session file. Each test now has its own
 # session folder, so it is not listed.
 
-# Product, probable: project_git_root_for_path returns the path from
-# `git rev-parse --show-toplevel` ("C:/Users/..."), not the native form.
-projects::tests::adoption_root_is_the_git_root_of_an_allowed_folder
-projects::tests::project_git_root_resolves_from_directories_and_files
-
 # Line endings: Git for Windows sets core.autocrlf=true, so files that come
 # back from git have CRLF. For checkpoints and workspace transfer this
 # probably means a restore does not give back the same bytes (product). For
