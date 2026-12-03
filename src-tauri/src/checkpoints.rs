@@ -1336,9 +1336,9 @@ fn git_adds_blobs_to_one_pack(root: &Path) -> bool {
 
 /// Reports whether git knows the option `--attr-source`, which reads the
 /// `.gitattributes` files from a tree and not from the worktree. Git has
-/// this option from version 2.40.
+/// this global option from version 2.41 (`check-attr --source` is older).
 fn git_reads_attributes_from_a_tree(root: &Path) -> bool {
-    git_version(root) >= (2, 40)
+    git_version(root) >= (2, 41)
 }
 
 /// Splits NUL-terminated paths into a set.
