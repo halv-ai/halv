@@ -501,7 +501,42 @@ release. It is separate from the release asset checksum and attestation checks.
 
 ## 4. macOS signing and notarization
 
-macOS builds stay unsigned when any Apple secret is missing. To enable signed and notarized builds, export a Developer ID Application certificate as a password-protected `.p12`, base64-encode it into `APPLE_CERTIFICATE`, and set the matching password and signing identity. `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID` must be valid for notarization.
+Both macOS release builds stop if any required Apple secret is missing.
+Export a Developer ID Application certificate as a password-protected `.p12`.
+Set `APPLE_CERTIFICATE` to the base64-encoded file.
+Set its password and the matching signing identity.
+Use the Apple ID, app-specific password, and team ID for notarization.
+Local development builds do not use this release gate.
+
+### Order for each macOS release build
+
+1. Sign the nested Headroom code. Tauri then signs the `.app` with Developer ID,
+   notarizes it, and staples its ticket. The app also ships in the updater archive.
+2. Tauri puts the stapled app in the DMG and signs the DMG with Developer ID.
+3. The macOS `tauriScript` in `build.yml` submits that signed DMG with
+   `notarytool`. It requires `Accepted` before it staples the DMG ticket.
+   The app ticket alone does not cover the outer container.
+4. The script checks the finished DMG and the app inside it separately. It
+   mounts the image read-only and does not start the app. Each check must pass.
+
+   | Check | Finished DMG | `Halv.app` in the DMG |
+   | --- | --- | --- |
+   | Integrity and signature | `hdiutil verify`, `codesign --verify --strict` | `codesign --verify --deep --strict` |
+   | Ticket | `xcrun stapler validate` | `xcrun stapler validate` |
+   | Gatekeeper | `spctl -a -t open` and `spctl -a -t install`, both with `--context context:primary-signature` | `spctl -a -t execute` |
+   | Distribution | `syspolicy_check distribution` | `syspolicy_check distribution` |
+
+5. After the script succeeds, `tauri-action` collects and uploads the final
+   files to the draft. Do not sign or rebuild the DMG after stapling. The
+   release checksums describe the uploaded bytes. The updater archive and its
+   Tauri signature do not change in the DMG step.
+
+If notarization fails, use the submission ID in the build log to retrieve the
+Apple `notarytool log`. A successful mount is not a check for a DMG ticket.
+These checks do not replace the functional smoke test or signed-draft QA.
+For signed-draft QA, record the asset ID, size, and SHA-256 of each DMG before
+checking the container and its app. Check first launch from a quarantined copy
+as a separate test.
 
 ## 5. Windows signing
 

@@ -611,15 +611,12 @@ jobs:
         run: |
           set -euo pipefail
           args="$MATRIX_TAURI_ARGS"
-          sign_headroom=0
           if [[ "$MATRIX_PLATFORM" == macos-* ]]; then
-            if [[ -n "$APPLE_CERTIFICATE" && -n "$APPLE_CERTIFICATE_PASSWORD" && -n "$APPLE_SIGNING_IDENTITY" && -n "$APPLE_ID" && -n "$APPLE_PASSWORD" && -n "$APPLE_TEAM_ID" ]]; then
-              echo "macOS signing and notarization secrets present."
-              sign_headroom=1
-            else
-              echo "macOS signing and notarization secrets missing; building unsigned macOS artifacts."
-              args="--no-sign $MATRIX_TAURI_ARGS"
+            if [[ -z "$APPLE_CERTIFICATE" || -z "$APPLE_CERTIFICATE_PASSWORD" || -z "$APPLE_SIGNING_IDENTITY" || -z "$APPLE_ID" || -z "$APPLE_PASSWORD" || -z "$APPLE_TEAM_ID" ]]; then
+              echo "::error::macOS distribution requires the Apple signing and notarization secrets."
+              exit 1
             fi
+            echo "macOS signing and notarization secrets present."
           elif [[ "$MATRIX_PLATFORM" == windows-* ]]; then
             case "$USE_AZURE_SIGNING" in
               true)
@@ -636,7 +633,6 @@ jobs:
             esac
           fi
           echo "args=$args" >> "$GITHUB_OUTPUT"
-          echo "sign_headroom=$sign_headroom" >> "$GITHUB_OUTPUT"
 
       - name: Import Apple certificate and sign nested Headroom code
         if: startsWith(matrix.platform, 'macos')
@@ -645,16 +641,8 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          HALV_SIGN_HEADROOM: ${{ steps.build_args.outputs.sign_headroom }}
         run: |
           set -euo pipefail
-          if [[ "$HALV_SIGN_HEADROOM" != "1" ]]; then
-            echo "Unsigned macOS build; nested Headroom signing skipped."
-            # The script still writes both runtime file manifests, with
-            # signing "none".
-            node scripts/sign-headroom-runtime.mjs
-            exit 0
-          fi
           certificate_path="$RUNNER_TEMP/halv-apple-certificate.p12"
           keychain_path="$RUNNER_TEMP/halv-signing.keychain-db"
           keychain_password="$(openssl rand -base64 32)"
@@ -830,7 +818,7 @@ jobs:
           APPLE_ID: ${{ startsWith(matrix.platform, 'macos') && secrets.APPLE_ID || '' }}
           APPLE_PASSWORD: ${{ startsWith(matrix.platform, 'macos') && secrets.APPLE_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ startsWith(matrix.platform, 'macos') && secrets.APPLE_TEAM_ID || '' }}
-          HALV_SIGN_HEADROOM: ${{ steps.build_args.outputs.sign_headroom }}
+          HALV_RELEASE_TARGET: ${{ matrix.target }}
           AZURE_CLIENT_ID: ${{ matrix.platform == 'windows-2025' && vars.USE_AZURE_SIGNING == 'true' && secrets.AZURE_CLIENT_ID || '' }}
           AZURE_CLIENT_SECRET: ${{ matrix.platform == 'windows-2025' && vars.USE_AZURE_SIGNING == 'true' && secrets.AZURE_CLIENT_SECRET || '' }}
           AZURE_TENANT_ID: ${{ matrix.platform == 'windows-2025' && vars.USE_AZURE_SIGNING == 'true' && secrets.AZURE_TENANT_ID || '' }}
@@ -844,6 +832,8 @@ jobs:
           uploadUpdaterJson: false
           uploadUpdaterSignatures: true
           retryAttempts: 2
+          # The action collects and uploads files only after this command succeeds.
+          tauriScript: ${{ startsWith(matrix.platform, 'macos') && 'bash .github/scripts/build-release-macos.sh' || '' }}
           args: ${{ steps.build_args.outputs.args }}
 
       - name: Verify updater artifacts and signatures
@@ -947,20 +937,10 @@ jobs:
         if: startsWith(matrix.platform, 'macos')
         shell: bash
         env:
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          HALV_SIGN_HEADROOM: ${{ steps.build_args.outputs.sign_headroom }}
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          if [[ "$HALV_SIGN_HEADROOM" != "1" ]]; then
-            echo "Unsigned macOS build; nested signature verification skipped."
-            exit 0
-          fi
-          app_path="$(find src-tauri/target -path '*/bundle/macos/Halv.app' -print -quit)"
-          if [[ -z "$app_path" ]]; then
-            echo "Built Halv.app was not found."
-            exit 1
-          fi
-          codesign --verify --deep --strict --verbose=2 "$app_path"
+          codesign --verify --deep --strict --verbose=2 "src-tauri/target/$TARGET/release/bundle/macos/Halv.app"
 
       - name: Write the signed Windows runtime manifest after Tauri signing
         # With Windows Artifact Signing on, Tauri signs each unsigned .exe and
