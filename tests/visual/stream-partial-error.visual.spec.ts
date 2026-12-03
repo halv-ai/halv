@@ -13,6 +13,8 @@ const ERROR_TEXT =
 const ERROR_NOTICE = "This response ended with an error.";
 const NEXT_REPLY_TAIL =
   "usage footer all use the production rendering path.";
+// ChatComposer ignores a submit for 300 ms after a turn ends; a margin is added.
+const STOP_CLICK_GRACE_MS = 400;
 
 function sidebarConversation(page: Page, title: string) {
   return page.locator(".group button", { hasText: title }).first();
@@ -73,8 +75,12 @@ test("a stream that fails after deltas keeps one intact reply marked as error", 
   await assertSingleFailedReply(page);
   await expect(messagesWith(page, "Diga olá")).toHaveCount(1);
 
-  // A new submission streams into a separate reply.
+  // A new submission streams into a separate reply. For 300 ms after a
+  // turn ends, the composer ignores a submit: it takes it for a click aimed
+  // at Stop (ChatComposer handleSubmit). The steps above can take less, so
+  // wait out that window first.
   await failNextStreams(page, null);
+  await page.waitForTimeout(STOP_CLICK_GRACE_MS);
   await send(page, "De novo");
   const nextReply = messagesWith(page, NEXT_REPLY_TAIL);
   await expect(nextReply).toHaveCount(1, { timeout: 15_000 });

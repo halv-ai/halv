@@ -64,6 +64,15 @@ for (const theme of ["dark", "light"] as const) {
     ).toContain("Fix the login redirect");
     await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
     expectStableLayout(await stopLayoutProbe(page));
+    // The memory total polls every 5 s, so the shot could show the total
+    // from before the new agent started. A visibility event polls at once:
+    // the total then counts all 6 running terminals.
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(
+      page.getByRole("button", { name: "Memory 1.7 GB, 6 terminals" }),
+    ).toBeVisible();
     await expect(page).toHaveScreenshot(`workspace-flow-first-send-running-${theme}.png`, {
       mask: [page.locator(".xterm-cursor-layer")],
     });
