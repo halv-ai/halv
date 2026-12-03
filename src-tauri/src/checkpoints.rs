@@ -144,6 +144,7 @@ struct ChangeSet {
     modified: Vec<String>,
     created: Vec<String>,
     deleted: Vec<String>,
+    modified_blobs: std::collections::BTreeMap<String, String>,
 }
 
 impl ChangeSet {
@@ -601,11 +602,13 @@ fn diff_trees(root: &Path, current_tree: &str, target_tree: &str) -> CheckpointR
             "--no-textconv",
             "--no-commit-id",
             "--no-renames",
-            "--name-status",
+            "--raw",
+            "--no-abbrev",
             "-r",
             "-z",
             current_tree,
             target_tree,
+            "--",
         ],
         None,
     )?;
@@ -626,11 +629,16 @@ fn parse_changes(output: &[u8]) -> CheckpointResult<ChangeSet> {
         modified: Vec::new(),
         created: Vec::new(),
         deleted: Vec::new(),
+        modified_blobs: std::collections::BTreeMap::new(),
     };
     for pair in fields.as_chunks::<2>().0 {
-        let status = std::str::from_utf8(pair[0]).map_err(|error| {
-            CheckpointError::Invalid(format!("Git returned an invalid change status: {error}"))
-        })?;
+        let metadata = std::str::from_utf8(pair[0]).unwrap_or_default();
+        let fields = metadata.split_ascii_whitespace().collect::<Vec<_>>();
+        let [old_mode, new_mode, _, new_oid, status] = fields.as_slice() else {
+            return Err(CheckpointError::Invalid(
+                "Git returned invalid checkpoint diff metadata".to_string(),
+            ));
+        };
         let path = String::from_utf8(pair[1].to_vec()).map_err(|_| {
             CheckpointError::Invalid(
                 "checkpoint paths must use valid UTF-8 before restore".to_string(),
@@ -640,7 +648,17 @@ fn parse_changes(output: &[u8]) -> CheckpointResult<ChangeSet> {
         match status.as_bytes().first().copied() {
             Some(b'A') => changes.created.push(path),
             Some(b'D') => changes.deleted.push(path),
-            Some(b'M' | b'T' | b'U' | b'X' | b'B') => changes.modified.push(path),
+            Some(b'M' | b'T' | b'U' | b'X' | b'B') => {
+                if matches!(*old_mode, ":100644" | ":100755")
+                    && matches!(*new_mode, "100644" | "100755")
+                {
+                    validate_object_id("checkpoint blob", new_oid)?;
+                    changes
+                        .modified_blobs
+                        .insert(path.clone(), new_oid.to_string());
+                }
+                changes.modified.push(path);
+            }
             _ => {
                 return Err(CheckpointError::Invalid(format!(
                     "Git returned unsupported checkpoint status `{status}`"
@@ -661,7 +679,7 @@ fn line_ending_changes(
     target_tree: &str,
     changes: &ChangeSet,
 ) -> CheckpointResult<Vec<String>> {
-    if changes.modified.is_empty()
+    if changes.modified_blobs.is_empty()
         || [&changes.modified, &changes.created, &changes.deleted]
             .into_iter()
             .flatten()
@@ -679,7 +697,7 @@ fn line_ending_changes(
             "--type=bool-or-str",
             "--get-regexp",
             "--",
-            r"^core\.(autocrlf|eol|sparsecheckout)$",
+            r"^(core\.(autocrlf|eol|sparsecheckout)|extensions\.partialclone|remote\..*\.promisor)$",
         ],
         None,
     )?;
@@ -693,7 +711,15 @@ fn line_ending_changes(
             .rev()
             .find_map(|entry| entry.strip_prefix(key)?.strip_prefix(b"\n"))
     };
-    if value(b"core.sparsecheckout") == Some(b"true") {
+    // A partial clone can fetch missing blobs and write them to the object
+    // store. The notice must not cause a fetch.
+    if value(b"core.sparsecheckout") == Some(b"true")
+        || value(b"extensions.partialclone").is_some()
+        || config
+            .stdout
+            .split(|b| *b == 0)
+            .any(|record| record.starts_with(b"remote.") && record.ends_with(b".promisor\ntrue"))
+    {
         return Ok(Vec::new());
     }
     let autocrlf = value(b"core.autocrlf").unwrap_or_default();
@@ -706,30 +732,19 @@ fn line_ending_changes(
                 _ => cfg!(windows),
             });
 
-    // The real index may not contain the checkpoint blobs. Let Git read
-    // those blobs through a disposable index, without checking anything out.
-    let index = TemporaryIndex::new();
-    run_git(
-        root,
-        [
-            "-c",
-            "core.splitIndex=false",
-            "read-tree",
-            "--no-sparse-checkout",
-            "--no-recurse-submodules",
-            target_tree,
-            "--",
-        ],
-        Some(&index.path),
-    )?;
-    let modified = &changes.modified;
-    let mut warnings = Vec::new();
+    let paths = changes
+        .modified_blobs
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let with_tree = format!("--with-tree={target_tree}");
+    let mut candidates = std::collections::BTreeMap::new();
     let mut start = 0;
-    while start < modified.len() {
+    while start < paths.len() {
         // Keep pathspecs below Windows' command-line length limit, even with
         // quoting. Each chunk still uses literal, repository-relative paths.
         let mut bytes = 0;
-        let count = modified[start..]
+        let count = paths[start..]
             .iter()
             .take_while(|path| {
                 bytes += 2 * path.len() + 3;
@@ -737,65 +752,67 @@ fn line_ending_changes(
             })
             .count()
             .max(1);
-        let paths = &modified[start..start + count];
+        let batch = &paths[start..start + count];
         start += count;
+        // --with-tree supplies paths that are not in the real index, such
+        // as files the checkpoint captured before the user staged them.
         let output = run_git(
             root,
             [
                 "--literal-pathspecs",
                 "ls-files",
-                "--stage",
+                &with_tree,
                 "--eol",
                 "-z",
                 "--",
             ]
             .into_iter()
-            .chain(paths.iter().map(String::as_str)),
-            Some(&index.path),
+            .chain(batch.iter().copied()),
+            None,
         )?;
         for record in output.stdout.split(|b| *b == 0) {
             let Ok(record) = std::str::from_utf8(record) else {
                 continue;
             };
-            let Some((entry, rest)) = record.split_once('\t') else {
+            let Some((info, path)) = record.split_once('\t') else {
                 continue;
             };
-            if !(entry.starts_with("100644 ") || entry.starts_with("100755 ")) {
+            if batch.binary_search(&path).is_err() {
                 continue;
             }
-            let Some((info, path)) = rest.split_once('\t') else {
-                continue;
-            };
             let Some((ends, attr)) = info.split_once("attr/") else {
                 continue;
             };
-            let mut ends = ends.split_ascii_whitespace();
-            let (Some(blob), Some(disk)) = (ends.next(), ends.next()) else {
+            let Some(disk @ ("lf" | "crlf" | "mixed")) = ends
+                .split_ascii_whitespace()
+                .nth(1)
+                .and_then(|field| field.strip_prefix("w/"))
+            else {
                 continue;
             };
-            let blob = blob.strip_prefix("i/").unwrap_or_default();
-            let disk = disk.strip_prefix("w/").unwrap_or_default();
-            if !matches!(blob, "lf" | "crlf" | "mixed")
-                || !matches!(disk, "lf" | "crlf" | "mixed")
-                || paths.binary_search_by(|p| p.as_str().cmp(path)).is_err()
-            {
-                continue;
-            }
-            // In auto mode Git keeps an existing CRLF or mixed blob as is.
-            let add_cr = match attr.trim_end() {
-                "" => blob == "lf" && automatic_crlf,
-                "text" => text_crlf,
-                "text=auto" => blob == "lf" && text_crlf,
-                "text eol=crlf" => true,
-                "text=auto eol=crlf" => blob == "lf",
-                _ => false,
+            let mode = match attr.trim_end() {
+                "" if automatic_crlf => CheckoutEol::AutoCrlf,
+                "text" if text_crlf => CheckoutEol::Crlf,
+                "text=auto" if text_crlf => CheckoutEol::AutoCrlf,
+                "text eol=crlf" => CheckoutEol::Crlf,
+                "text=auto eol=crlf" => CheckoutEol::AutoCrlf,
+                _ => CheckoutEol::AsStored,
             };
-            let checkout = if add_cr { "crlf" } else { blob };
-            if checkout != disk {
-                warnings.push(path.to_string());
-            }
+            candidates.insert(path.to_string(), (disk.to_string(), mode));
         }
     }
+    let forms = checkpoint_blob_line_endings(root, &candidates, &changes.modified_blobs)?;
+    let mut warnings = candidates
+        .into_iter()
+        .filter_map(|(path, (disk, mode))| {
+            let blob = *forms.get(changes.modified_blobs[&path].as_str())?;
+            let checkout = match (mode, blob) {
+                (CheckoutEol::Crlf, _) | (CheckoutEol::AutoCrlf, "lf") => "crlf",
+                _ => blob,
+            };
+            (checkout != disk).then_some(path)
+        })
+        .collect::<Vec<_>>();
     if warnings.is_empty() {
         return Ok(warnings);
     }
@@ -814,7 +831,7 @@ fn line_ending_changes(
             "filter",
             "working-tree-encoding",
         ],
-        Some(&index.path),
+        None,
         &input,
     )?;
     let unsupported = attrs
@@ -827,6 +844,105 @@ fn line_ending_changes(
         .collect::<std::collections::HashSet<_>>();
     warnings.retain(|path| !unsupported.contains(path.as_bytes()));
     Ok(warnings)
+}
+
+#[derive(Clone, Copy)]
+enum CheckoutEol {
+    AsStored,
+    Crlf,
+    AutoCrlf,
+}
+
+fn checkpoint_blob_line_endings<'a>(
+    root: &Path,
+    candidates: &std::collections::BTreeMap<String, (String, CheckoutEol)>,
+    blobs: &'a std::collections::BTreeMap<String, String>,
+) -> CheckpointResult<std::collections::BTreeMap<&'a str, &'static str>> {
+    let object_ids = candidates
+        .keys()
+        .map(|path| blobs[path].as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    if object_ids.is_empty() {
+        return Ok(Default::default());
+    }
+    let input = object_ids
+        .iter()
+        .flat_map(|oid| oid.bytes().chain([0]))
+        .collect::<Vec<_>>();
+    let sizes = run_git_with_input(root, ["cat-file", "--batch-check", "-z"], None, &input)?;
+    // Keep the pipe output bounded. These are existing Git blobs, never new
+    // objects, and no checkout filters are run to inspect them.
+    let mut remaining = 8 * 1024 * 1024;
+    let mut wanted = Vec::new();
+    for line in sizes.stdout.split(|byte| *byte == b'\n') {
+        let Some((oid, size)) = parse_blob_header(line) else {
+            continue;
+        };
+        if object_ids.contains(oid) && size <= remaining {
+            wanted.extend_from_slice(oid.as_bytes());
+            wanted.push(0);
+            remaining -= size;
+        }
+    }
+    if wanted.is_empty() {
+        return Ok(Default::default());
+    }
+    let output = run_git_with_input(root, ["cat-file", "--batch", "-z"], None, &wanted)?;
+    let mut bytes = output.stdout.as_slice();
+    let mut forms = std::collections::BTreeMap::new();
+    while let Some(end) = bytes.iter().position(|byte| *byte == b'\n') {
+        let rest = &bytes[end + 1..];
+        let Some((oid, size)) = parse_blob_header(&bytes[..end]) else {
+            break;
+        };
+        let Some((blob, rest)) = rest.split_at_checked(size) else {
+            break;
+        };
+        let Some(tail) = rest.strip_prefix(b"\n") else {
+            break;
+        };
+        if let (Some(oid), Some(form)) = (object_ids.get(oid), blob_line_endings(blob)) {
+            forms.insert(*oid, form);
+        }
+        bytes = tail;
+    }
+    Ok(forms)
+}
+
+fn parse_blob_header(header: &[u8]) -> Option<(&str, usize)> {
+    let mut fields = std::str::from_utf8(header).ok()?.split_ascii_whitespace();
+    let oid = fields.next()?;
+    if fields.next()? != "blob" {
+        return None;
+    }
+    Some((oid, fields.next()?.parse().ok()?))
+}
+
+// Match Git's text heuristic before predicting what checkout will do.
+fn blob_line_endings(blob: &[u8]) -> Option<&'static str> {
+    let (mut lf, mut crlf, mut printable, mut control) = (false, false, 0, 0);
+    let mut bytes = blob.iter().copied();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'\r' if bytes.next() == Some(b'\n') => crlf = true,
+            b'\r' | 0 => return None,
+            b'\n' => lf = true,
+            8 | 9 | 12 | 27 | 32..=126 | 128..=255 => printable += 1,
+            _ => control += 1,
+        }
+    }
+    if blob.last() == Some(&26) {
+        control -= 1;
+    }
+    if printable / 128 < control {
+        return None;
+    }
+    match (lf, crlf) {
+        (true, false) => Some("lf"),
+        (false, true) => Some("crlf"),
+        (true, true) => Some("mixed"),
+        (false, false) => None,
+    }
 }
 
 fn apply_tree(
