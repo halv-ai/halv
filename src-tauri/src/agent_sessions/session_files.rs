@@ -52,12 +52,28 @@ pub(super) fn root() -> Result<PathBuf, String> {
     Err("the agent session directory is not ready".to_string())
 }
 
+#[cfg(test)]
+thread_local! {
+    static SHARED_TEST_ROOT: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Makes the current thread use `root`. A test calls it in the threads that
+/// it starts, so they use the root of the test.
+#[cfg(test)]
+pub(super) fn use_test_root(root: PathBuf) {
+    SHARED_TEST_ROOT.with(|shared| *shared.borrow_mut() = Some(root));
+}
+
 /// The root of the current test. Tests use the same session ids, such as
 /// `session-123`, and Windows refuses to replace a file while another
 /// thread replaces the same file. The test harness runs each test on its
 /// own thread, so each test gets its own root.
 #[cfg(test)]
 fn test_root() -> PathBuf {
+    if let Some(root) = SHARED_TEST_ROOT.with(|shared| shared.borrow().clone()) {
+        return root;
+    }
     let thread = format!("{:?}", thread::current().id())
         .chars()
         .filter(char::is_ascii_digit)
