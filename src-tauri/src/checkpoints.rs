@@ -653,19 +653,31 @@ fn record_worktree(
     index: &Path,
     raw_index: Option<&RawIndex>,
 ) -> CheckpointResult<Option<RawRecord>> {
+    let mut seed = true;
     for attempt in 1..=CAPTURE_ATTEMPTS {
         add_worktree(repository, index)?;
         capture_hook(CapturePoint::Added);
         let Some(raw_index) = raw_index else {
             return Ok(None);
         };
-        let record = match raw_index.record(index) {
+        let record = match raw_index.record(index, seed) {
             Ok(record) => record,
             Err(error) => {
                 eprintln!("failed to record the exact bytes of a checkpoint: {error}");
                 return Ok(None);
             }
         };
+        if record.unstable > 0 && record.seeded {
+            // A file (for example `.gitattributes`) changed while Halv
+            // started the raw index. Do not keep the entries that it copied,
+            // and read each file in the next attempt.
+            raw_index.discard()?;
+            seed = false;
+            if attempt == CAPTURE_ATTEMPTS {
+                return Ok(None);
+            }
+            continue;
+        }
         if record.unstable == 0 {
             return Ok(Some(record));
         }
@@ -770,6 +782,8 @@ struct RawRecord {
     /// The count of files that changed while Halv read them. The raw
     /// record does not have these files.
     unstable: usize,
+    /// Whether this record started the raw index from the temporary index.
+    seeded: bool,
 }
 
 /// The file in the app data directory that keeps the raw indexes.
@@ -962,9 +976,14 @@ impl RawIndex {
     /// form, for the raw index the exact bytes. When neither index reports
     /// a file, the file has one version F, the git blob is clean(F), and the
     /// raw blob is F. Each other file is unstable, and the record leaves it
-    /// out.
-    fn record(&self, index: &Path) -> CheckpointResult<RawRecord> {
-        let files = snapshot_files(&self.root, index)?;
+    /// out. With `seed`, a missing raw index starts from the temporary index
+    /// (see `seed`).
+    fn record(&self, index: &Path, seed: bool) -> CheckpointResult<RawRecord> {
+        let (files, sparse) = snapshot_files(&self.root, index)?;
+        let seeded = seed && !sparse && !self.index_path().exists();
+        if seeded {
+            self.seed(index, &files)?;
+        }
         let existing = self.entries()?;
         let dirty = self.changed_paths()?;
         let candidates = files
@@ -1050,7 +1069,63 @@ impl RawIndex {
         Ok(RawRecord {
             files: raw_files,
             unstable: unstable_count,
+            seeded,
         })
+    }
+
+    /// Starts the raw index from the temporary index.
+    ///
+    /// For a file that git does not convert, the git blob is the exact
+    /// bytes, thus the entry of the temporary index, with its stat data, is
+    /// also the raw entry of the file. The seed keeps only these entries, so
+    /// that the first record reads only the files that git can convert or
+    /// filter. The seed becomes the raw index in one rename.
+    fn seed(&self, index: &Path, files: &[FileEntry]) -> CheckpointResult<()> {
+        let seed = self.git_dir.join("index.seed");
+        let result = self.write_seed(index, files, &seed);
+        if result.is_err() {
+            let _ = fs::remove_file(&seed);
+        }
+        result
+    }
+
+    fn write_seed(&self, index: &Path, files: &[FileEntry], seed: &Path) -> CheckpointResult<()> {
+        fs::copy(index, seed)?;
+        // The raw index must not name a split-index base in the git
+        // directory of the repository.
+        run_git(
+            &self.root,
+            [
+                "-c",
+                "core.splitIndex=false",
+                "update-index",
+                "--no-split-index",
+            ],
+            Some(seed),
+        )?;
+        let paths = files
+            .iter()
+            .map(|file| file.path.as_slice())
+            .collect::<Vec<_>>();
+        let attributes = file_attributes(&self.root, index, &paths, &CONVERSION_ATTRIBUTES)?;
+        let autocrlf = autocrlf_enabled(&self.root)?;
+        let converted = paths
+            .iter()
+            .zip(attributes.chunks(CONVERSION_ATTRIBUTES.len()))
+            .filter(|(_, values)| git_can_convert(values, autocrlf))
+            .map(|(path, _)| *path)
+            .collect::<Vec<_>>();
+        if !converted.is_empty() {
+            let mut command = self.command(["update-index", "--force-remove", "-z", "--stdin"])?;
+            command.env("GIT_INDEX_FILE", seed);
+            let input = converted
+                .iter()
+                .flat_map(|path| path.iter().copied().chain([0]))
+                .collect::<Vec<u8>>();
+            run_command(command, "update-index --force-remove", Some(&input))?;
+        }
+        fs::rename(seed, self.index_path())?;
+        Ok(())
     }
 
     /// Removes the raw index, so that the next record reads each file.
@@ -1106,10 +1181,12 @@ fn null_separated_paths(output: &[u8]) -> BTreeSet<Vec<u8>> {
 /// Returns the regular files of the temporary index that git keeps up to
 /// date: stage 0, without the `assume-unchanged` or `skip-worktree` bit. Git
 /// does not read the other files, thus their git blob can be older than
-/// the file, and the raw record must not have them.
-fn snapshot_files(root: &Path, index: &Path) -> CheckpointResult<Vec<FileEntry>> {
+/// the file, and the raw record must not have them. Also reports whether
+/// the index has `skip-worktree` entries (a sparse checkout).
+fn snapshot_files(root: &Path, index: &Path) -> CheckpointResult<(Vec<FileEntry>, bool)> {
     let output = run_git(root, ["ls-files", "--stage", "-v", "-z"], Some(index))?;
     let mut files = Vec::new();
+    let mut sparse = false;
     for record in output.stdout.split(|byte| *byte == 0) {
         // `<tag> <mode> <object> <stage>\t<path>`
         let Some(tab) = record.iter().position(|byte| *byte == b'\t') else {
@@ -1117,8 +1194,10 @@ fn snapshot_files(root: &Path, index: &Path) -> CheckpointResult<Vec<FileEntry>>
         };
         let metadata = String::from_utf8_lossy(&record[..tab]);
         let mut fields = metadata.split(' ');
+        let tag = fields.next();
+        sparse |= matches!(tag, Some("S" | "s"));
         let (Some("H"), Some(mode), Some(object_id), Some("0")) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
+            (tag, fields.next(), fields.next(), fields.next())
         else {
             continue;
         };
@@ -1130,7 +1209,56 @@ fn snapshot_files(root: &Path, index: &Path) -> CheckpointResult<Vec<FileEntry>>
             });
         }
     }
-    Ok(files)
+    Ok((files, sparse))
+}
+
+/// The attributes that make git convert the bytes of a file.
+const CONVERSION_ATTRIBUTES: [&str; 6] = [
+    "text",
+    "eol",
+    "crlf",
+    "ident",
+    "working-tree-encoding",
+    "filter",
+];
+
+/// Reports whether `core.autocrlf` makes git convert line endings of files
+/// without a `text` or `eol` attribute (`true` or `input`).
+fn autocrlf_enabled(root: &Path) -> CheckpointResult<bool> {
+    let output = git_output(root, ["config", "--get", "core.autocrlf"], None)?;
+    match output.status.code() {
+        Some(0) => {
+            let value = String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .to_ascii_lowercase();
+            Ok(!matches!(value.as_str(), "" | "false" | "no" | "off" | "0"))
+        }
+        Some(1) => Ok(false),
+        _ => Err(git_failure("config --get core.autocrlf", &output)),
+    }
+}
+
+/// Reports whether git can change the bytes of a file with these
+/// attributes (in the order of `CONVERSION_ATTRIBUTES`). The rule is that
+/// of git `convert.c`, with one difference: when git can convert, this
+/// function says yes, even if git finds later that the file is binary.
+fn git_can_convert(attributes: &[AttributeValue], autocrlf: bool) -> bool {
+    use AttributeValue::{Unset, Unspecified};
+    let [text, eol, crlf, ident, encoding, filter] = attributes else {
+        return true;
+    };
+    if filter.specified() || ident.specified() || encoding.specified() {
+        return true;
+    }
+    match text {
+        Unset => false,
+        Unspecified => match crlf {
+            Unset => false,
+            Unspecified => eol.specified() || autocrlf,
+            _ => true,
+        },
+        _ => true,
+    }
 }
 
 /// Returns the paths of these files that have a `filter` attribute.
@@ -2774,6 +2902,53 @@ mod tests {
             raw_bytes(root, &changed, "b.txt").as_deref(),
             Some(&b"bbbb\r\n"[..])
         );
+    }
+
+    /// A file that git does not convert has the same git blob and raw blob,
+    /// so the first record reads only the files that git can convert.
+    #[test]
+    fn the_first_record_reads_only_the_files_that_git_can_convert() {
+        let repository = TestRepository::new("seed");
+        let storage = TestStorage::new("seed");
+        let root = &repository.root;
+        git(root, &["config", "core.autocrlf", "false"]);
+        fs::write(root.join(".gitattributes"), "*.txt text\n").expect("write attributes");
+        fs::write(root.join("a.txt"), "one\r\ntwo\r\n").expect("write a.txt");
+        fs::write(root.join("data.bin"), b"\0\r\n").expect("write data.bin");
+        fs::write(root.join("plain.md"), "plain\r\n").expect("write plain.md");
+        git(root, &["add", "-A"]);
+        git(
+            root,
+            &["-c", "core.safecrlf=false", "commit", "-m", "attributes"],
+        );
+        fs::write(root.join("a.txt"), "one\r\nthree\r\n").expect("change a.txt");
+        let reads = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let _hook = CaptureHook::set({
+            let reads = reads.clone();
+            move |point| {
+                if let CapturePoint::Recorded { read } = point {
+                    reads.borrow_mut().push(read);
+                }
+            }
+        });
+
+        // Only tracked.txt and a.txt have the text attribute.
+        let checkpoint = checkpoint(&storage.storage, &repository, "session-seed");
+        assert_eq!(reads.take(), vec![2]);
+        for (name, bytes) in [
+            ("a.txt", &b"one\r\nthree\r\n"[..]),
+            ("tracked.txt", b"initial\n"),
+            ("data.bin", b"\0\r\n"),
+            ("plain.md", b"plain\r\n"),
+            (".gitattributes", b"*.txt text\n"),
+        ] {
+            assert_eq!(
+                raw_bytes(root, &checkpoint, name).as_deref(),
+                Some(bytes),
+                "{name}"
+            );
+        }
+        assert_eq!(git_blob(root, &checkpoint, "a.txt"), b"one\nthree\n");
     }
 
     /// The case of the review: an agent writes a file after `git add` read
