@@ -58,10 +58,75 @@ pub(crate) fn resolved_app_data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<Pa
                         decision.path.display()
                     )
                 })?;
+                #[cfg(target_os = "macos")]
+                if let Some(runtime_dir) = runtime_dir_for(&decision.path) {
+                    remove_fresh_dir(&runtime_dir).map_err(|error| {
+                        format!(
+                            "Halv could not reset the fresh runtime directory at {}: {error}",
+                            runtime_dir.display()
+                        )
+                    })?;
+                }
             }
             Ok(decision.path)
         })
         .clone()
+}
+
+/// The bundle extensions of macOS. Gatekeeper takes a folder with one of
+/// these extensions as a bundle.
+#[cfg(test)]
+pub(crate) const BUNDLE_EXTENSIONS: [&str; 7] = [
+    ".app",
+    ".bundle",
+    ".framework",
+    ".plugin",
+    ".appex",
+    ".xpc",
+    ".kext",
+];
+
+/// The folder for the executables that Halv installs on macOS. It is next
+/// to the app data directory: `ai.halv.app` gives `ai.halv.runtime`, and
+/// the fresh debug folder `ai.halv.app-fresh` gives `ai.halv.runtime-fresh`.
+///
+/// The app data directory has the `.app` extension, so Gatekeeper takes it
+/// as an app bundle. The first run of a new executable below it starts a
+/// Gatekeeper scan, and the scan revokes the open files of that folder. A
+/// revoked `-shm` file of the SQLite database stops the app with SIGBUS.
+/// The runtime folder has no bundle extension.
+///
+/// The path comes only from the resolved app data directory.
+pub(crate) fn runtime_dir_for(app_data_dir: &Path) -> Option<PathBuf> {
+    let name = app_data_dir.file_name()?.to_str()?;
+    let (stem, fresh) = match name.strip_suffix("-fresh") {
+        Some(stem) => (stem, true),
+        None => (name, false),
+    };
+    let stem = stem.strip_suffix(".app").unwrap_or(stem);
+    if stem.is_empty() {
+        return None;
+    }
+    let suffix = if fresh { "-fresh" } else { "" };
+    Some(app_data_dir.with_file_name(format!("{stem}.runtime{suffix}")))
+}
+
+/// Removes a fresh debug folder. The function refuses a path without the
+/// `-fresh` suffix, and does not follow a symbolic link.
+#[cfg(any(target_os = "macos", test))]
+fn remove_fresh_dir(path: &Path) -> io::Result<()> {
+    if !wipe_allowed(path) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Halv refused to wipe a directory without the -fresh suffix.",
+        ));
+    }
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Returns the app data directory after `resolved_app_data_dir` resolved it.
@@ -210,6 +275,59 @@ mod tests {
 
         assert_eq!(decision.path, Path::new("/tmp/com.halv.app-fresh"));
         assert!(decision.wipe);
+    }
+
+    #[test]
+    fn the_runtime_folder_is_a_sibling_without_a_bundle_extension() {
+        let support = Path::new("/Users/me/Library/Application Support");
+        assert_eq!(
+            runtime_dir_for(&support.join("ai.halv.app")),
+            Some(support.join("ai.halv.runtime"))
+        );
+        let fresh = app_data_dir_decision(&support.join("ai.halv.app"), Some("1"), true)
+            .expect("path should resolve")
+            .path;
+        assert_eq!(
+            runtime_dir_for(&fresh),
+            Some(support.join("ai.halv.runtime-fresh"))
+        );
+        assert_eq!(runtime_dir_for(Path::new("/")), None);
+
+        for app_data_dir in [support.join("ai.halv.app"), fresh] {
+            let runtime_dir = runtime_dir_for(&app_data_dir).expect("runtime folder");
+            assert_eq!(runtime_dir.parent(), app_data_dir.parent());
+            assert!(!runtime_dir.starts_with(&app_data_dir));
+            let name = runtime_dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .expect("runtime folder name")
+                .to_ascii_lowercase();
+            for extension in BUNDLE_EXTENSIONS {
+                assert!(
+                    !name.ends_with(extension),
+                    "`{name}` ends with the bundle extension `{extension}`"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_fresh_runtime_folder_is_wiped_but_a_normal_one_is_refused() {
+        let root =
+            std::env::temp_dir().join(format!("halv-runtime-wipe-{}", rand::random::<u64>()));
+        let normal = root.join("ai.halv.runtime");
+        let fresh = root.join("ai.halv.runtime-fresh");
+        for folder in [&normal, &fresh] {
+            fs::create_dir_all(folder.join("bin/claude/1.0.0")).expect("folder should exist");
+        }
+
+        let error = remove_fresh_dir(&normal).expect_err("a normal folder should be refused");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(normal.join("bin/claude/1.0.0").is_dir());
+        remove_fresh_dir(&fresh).expect("the fresh folder should be removed");
+        assert!(!fresh.exists());
+        remove_fresh_dir(&fresh).expect("a missing fresh folder is not an error");
+        fs::remove_dir_all(root).expect("test directory should be removable");
     }
 
     #[test]

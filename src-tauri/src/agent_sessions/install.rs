@@ -165,6 +165,33 @@ pub fn set_managed_root(root: PathBuf) {
     }
 }
 
+/// Prepares the managed CLI folder at startup, before any probe or launch
+/// of an agent CLI. On macOS the folder is outside the app data directory,
+/// and this call moves the CLIs of Halv 1.0.4 there. When the folder is not
+/// usable, Halv uses no managed CLI, and a new install reports the error.
+pub(crate) fn prepare_managed_root(app_data_dir: &Path) {
+    match super::managed_root::prepare(app_data_dir) {
+        Ok((root, migration)) => {
+            for path in &migration.moved {
+                eprintln!("managed CLI: moved to {}", path.display());
+            }
+            for path in &migration.removed {
+                eprintln!("managed CLI: removed the old copy {}", path.display());
+            }
+            for path in &migration.skipped {
+                eprintln!("managed CLI: did not move {}", path.display());
+            }
+            for error in &migration.errors {
+                eprintln!(
+                    "managed CLI: the move failed, Halv will not run the CLI from the old folder: {error}"
+                );
+            }
+            set_managed_root(root);
+        }
+        Err(error) => eprintln!("managed CLI: the CLI folder is not usable: {error}"),
+    }
+}
+
 pub fn managed_root() -> Option<PathBuf> {
     match MANAGED_ROOT.read() {
         Ok(managed_root) => managed_root.clone(),
@@ -351,7 +378,14 @@ async fn agent_cli_install_inner(
             error,
         )
     })?;
-    let managed_root = app_data_dir.join("bin");
+    let managed_root = super::managed_root::ensure(&app_data_dir).map_err(|error| {
+        AgentCliInstallError::single(
+            agent_kind,
+            AgentCliInstallErrorCode::AppDataUnavailable,
+            "Halv could not prepare its CLI folder.",
+            error,
+        )
+    })?;
     set_managed_root(managed_root.clone());
     let client = reqwest::Client::builder()
         .user_agent(format!("halv/{}", env!("CARGO_PKG_VERSION")))
@@ -1502,6 +1536,52 @@ mod tests {
         assert_eq!(entry.binary, "claude");
         assert_eq!(entry.size, 294720528);
         assert!(claude_manifest_entry(manifest, "linux-x64").is_err());
+    }
+
+    /// On macOS the CLIs resolve only from the runtime folder. The old folder
+    /// in the app data directory is never a fallback, because a run from it
+    /// stops the app.
+    #[cfg(unix)]
+    #[test]
+    fn the_cli_resolves_from_the_runtime_folder_and_never_from_the_old_folder() {
+        let support = std::env::temp_dir().join(format!(
+            "halv-install-resolve-{}/Application Support",
+            rand::random::<u64>()
+        ));
+        let app_data_dir = support.join("ai.halv.app");
+        let legacy_binary = app_data_dir.join("bin/claude/2.1.332/claude");
+        fs::create_dir_all(legacy_binary.parent().unwrap()).unwrap();
+        fs::write(&legacy_binary, "#!/bin/sh\n").unwrap();
+        force_executable_now(&legacy_binary);
+        fs::write(
+            app_data_dir.join("bin/claude/current.json"),
+            r#"{"version":"2.1.332","binary":"2.1.332/claude","installedAt":"2026-11-30T10:00:00+00:00"}"#,
+        )
+        .unwrap();
+
+        let root = super::super::managed_root::managed_root_for(&app_data_dir, true).unwrap();
+        assert_eq!(root, support.join("ai.halv.runtime/bin"));
+        assert!(!root.starts_with(&app_data_dir));
+        assert_eq!(
+            managed_binary_at(&root.join("claude"), ManagedAgent::Claude),
+            None
+        );
+
+        fs::create_dir_all(&root).unwrap();
+        let migration = super::super::managed_root::migrate(&app_data_dir.join("bin"), &root);
+        assert!(migration.errors.is_empty(), "{:?}", migration.errors);
+        assert_eq!(
+            managed_binary_at(&root.join("claude"), ManagedAgent::Claude),
+            Some(root.join("claude/2.1.332/claude"))
+        );
+        assert!(!legacy_binary.exists());
+        let _ = fs::remove_dir_all(support.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    fn force_executable_now(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[test]

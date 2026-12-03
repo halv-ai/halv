@@ -4943,17 +4943,29 @@ mod tests {
                 .join("0123456789abcdef")
                 .join(rtk_binary_name()),
         );
-
-        assert!(!launcher.starts_with(&state_dir));
-        // A resolve error is not a refusal, so the path must resolve.
-        let resolved = roots
-            .resolve_write_path(&launcher)
-            .unwrap_or_else(|error| panic!("`{}` should resolve: {error}", launcher.display()));
-        assert!(
-            !resolved.is_writable,
-            "the workspace roots must not write `{}`",
-            launcher.display()
+        // The agent CLIs that Halv installs. Processes outside the sandbox
+        // run them too, so the sandbox must not write them.
+        let managed_cli = canonical_path(
+            &crate::agent_sessions::managed_root::managed_root_for(
+                &app_data_dir,
+                cfg!(target_os = "macos"),
+            )
+            .expect("managed CLI folder")
+            .join("claude/2.1.332/claude"),
         );
+
+        for protected in [&launcher, &managed_cli] {
+            assert!(!protected.starts_with(&state_dir));
+            // A resolve error is not a refusal, so the path must resolve.
+            let resolved = roots.resolve_write_path(protected).unwrap_or_else(|error| {
+                panic!("`{}` should resolve: {error}", protected.display())
+            });
+            assert!(
+                !resolved.is_writable,
+                "the workspace roots must not write `{}`",
+                protected.display()
+            );
+        }
 
         for policy in [
             read_only_seatbelt_policy_with_rtk(Some(&state_dir)),
@@ -4969,11 +4981,13 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             assert!(writable.contains(&state_dir));
-            assert!(
-                writable.iter().all(|path| !launcher.starts_with(path)),
-                "the Seatbelt policy must not write `{}`",
-                launcher.display()
-            );
+            for protected in [&launcher, &managed_cli] {
+                assert!(
+                    writable.iter().all(|path| !protected.starts_with(path)),
+                    "the Seatbelt policy must not write `{}`",
+                    protected.display()
+                );
+            }
         }
 
         // bubblewrap binds the RTK state directory only when it exists.
@@ -4987,11 +5001,13 @@ mod tests {
                 .map(|window| PathBuf::from(&window[2]))
                 .collect::<Vec<_>>();
             assert!(writable.contains(&bound_state_dir));
-            assert!(
-                writable.iter().all(|path| !launcher.starts_with(path)),
-                "bubblewrap must not write `{}`",
-                launcher.display()
-            );
+            for protected in [&launcher, &managed_cli] {
+                assert!(
+                    writable.iter().all(|path| !protected.starts_with(path)),
+                    "bubblewrap must not write `{}`",
+                    protected.display()
+                );
+            }
         }
         let _ = std::fs::remove_dir_all(bound_state_dir);
         let _ = std::fs::remove_dir_all(project);

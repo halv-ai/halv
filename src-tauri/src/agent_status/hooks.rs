@@ -679,6 +679,14 @@ mod tests {
             .as_deref(),
             Some("2.1.200")
         );
+        // The managed CLI folder of macOS keeps the same layout.
+        assert_eq!(
+            version_from_path(Path::new(
+                "/Users/me/Library/Application Support/ai.halv.runtime/bin/claude/2.1.332/claude"
+            ))
+            .as_deref(),
+            Some("2.1.332")
+        );
         // Versions of Node, of a version manager, or of Homebrew itself.
         for path in [
             "/Users/me/.nvm/versions/node/v20.11.0/lib/node_modules/@anthropic-ai/claude-code/cli.js",
