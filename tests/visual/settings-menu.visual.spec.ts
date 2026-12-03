@@ -223,3 +223,24 @@ test("the account wallet adds, switches, and removes a Codex account", async ({ 
   await page.getByRole("dialog", { name: "Remove account", exact: true }).getByRole("button", { name: "Remove", exact: true }).click();
   await expect(added).toBeHidden();
 });
+
+test("Add account saves on its own when the login command ends before the panel listens", async ({ page }) => {
+  await page.goto("/ux-audit.html?state=marketing-app-dark");
+  // A test CLI ends at once, so its exit comes before the panel listens.
+  await page.evaluate(() => {
+    (window as Window & { __harnessWalletLoginExitsAtOnce?: boolean }).__harnessWalletLoginExitsAtOnce = true;
+  });
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("button", { name: /^AI connections/ }).click();
+  const codexCard = dialog.getByRole("region", { name: "Codex", exact: true });
+  const addSection = dialog.getByRole("region", { name: "Add Codex account", exact: true });
+
+  for (const number of [1, 2, 3]) {
+    await codexCard.getByRole("button", { name: "Add account", exact: true }).click();
+    // No click on Save account: the ended login saves the account.
+    await expect(codexCard.getByRole("radio", { name: new RegExp(`work${number}@example\\.com`) })).toBeChecked();
+    await expect(addSection).toBeHidden();
+  }
+});
