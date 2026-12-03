@@ -265,14 +265,16 @@ function AccountRow({
   signIn?: { label: string; accessibleLabel: string; onClick: () => void };
 }) {
   return (
+    // In a narrow card, the buttons wrap to a second line under the e-mail,
+    // so the row stays in the card and the e-mail stays readable.
     <div
-      className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 transition-colors ${
+      className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-1.5 transition-colors ${
         checked
           ? "border-accent/50 bg-accent/[0.08]"
           : "border-surface-border/35 hover:bg-surface-raised/60"
       } ${pending ? "opacity-60" : ""}`}
     >
-      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+      <label className="flex min-w-0 flex-1 basis-24 cursor-pointer items-center gap-2">
         <input
           checked={checked}
           className="accent-accent"
