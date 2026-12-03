@@ -53,6 +53,17 @@ test("fixture transport handles every contract command", () => {
   );
 });
 
+test("checkpoint preview and restore fixtures return the line-ending changes list", async () => {
+  const mock = createUxAuditHarnessMock(readHarnessSelection(""));
+  const args = { checkpointId: "test-checkpoint" };
+  const preview = { ...args, modified: [], created: [], deleted: [], lineEndingChanges: [] };
+  assert.deepEqual(await mock.invoke("agent_session_checkpoint_preview", args), preview);
+  assert.deepEqual(await mock.invoke("agent_session_checkpoint_restore", args), {
+    ...preview,
+    safetyCheckpointId: "harness-safety-checkpoint",
+  });
+});
+
 test("fixture imports saved Orca data without Orca installed and emits the changed wallet", async () => {
   const mock = createUxAuditHarnessMock(readHarnessSelection("?state=orca-import"));
   const before = await mock.invoke<WalletState>("wallet_list");

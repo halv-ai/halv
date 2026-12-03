@@ -420,6 +420,15 @@ function CheckpointConfirmation({
         files={preview.deleted}
         label={t("Deleted ({count})", { count: preview.deleted.length })}
       />
+      <CheckpointFileGroup
+        files={preview.lineEndingChanges}
+        label={t("Line endings may change ({count})", {
+          count: preview.lineEndingChanges.length,
+        })}
+        note={t(
+          "Git will restore these files with line endings that differ from those on disk now.",
+        )}
+      />
       <div className="agent-session-checkpoint-confirm-actions">
         <button disabled={busy} onClick={onCancel} type="button">
           {t("Cancel")}
@@ -432,13 +441,22 @@ function CheckpointConfirmation({
   );
 }
 
-function CheckpointFileGroup({ files, label }: { files: string[]; label: string }) {
+function CheckpointFileGroup({
+  files,
+  label,
+  note,
+}: {
+  files: string[];
+  label: string;
+  note?: string;
+}) {
   if (files.length === 0) {
     return null;
   }
   return (
     <div className="agent-session-checkpoint-file-group">
       <strong>{label}</strong>
+      {note ? <span>{note}</span> : null}
       <ul>
         {files.map((file) => (
           <li key={file}>

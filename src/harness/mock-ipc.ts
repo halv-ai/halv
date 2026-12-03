@@ -2773,6 +2773,7 @@ export class FixtureTransport implements Transport {
           modified: [],
           created: [],
           deleted: [],
+          lineEndingChanges: [],
         };
       case "agent_session_checkpoint_restore":
         return {
@@ -2781,6 +2782,7 @@ export class FixtureTransport implements Transport {
           modified: [],
           created: [],
           deleted: [],
+          lineEndingChanges: [],
         };
       case "agent_login_launch": {
         const agentKind = stringArg(args, "agentKind");

@@ -147,6 +147,8 @@ export type AgentSessionCheckpointPreview = {
   modified: string[];
   created: string[];
   deleted: string[];
+  /** Files whose Git checkout line endings differ from those on disk before restore. */
+  lineEndingChanges: string[];
 };
 
 export type AgentSessionCheckpointRestoreResult =

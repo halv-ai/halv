@@ -8,13 +8,3 @@
 # gui_and_terminal_use_the_same_permission_arguments, failed at random when
 # parallel tests replaced the same session file. Each test now has its own
 # session folder, so it is not listed.
-
-# Line endings: Git for Windows sets core.autocrlf=true, so files that come
-# back from git have CRLF. For checkpoints and workspace transfer this
-# probably means a restore does not give back the same bytes (product). For
-# the review actions it can be the test.
-checkpoints::tests::restore_returns_to_snapshot_and_preserves_ignored_files
-checkpoints::tests::safety_checkpoint_restores_the_pre_restore_state
-workspaces::tests::transfer_preserves_staged_unstaged_untracked_and_included_ignored_files
-projects::tests::review_actions_apply_to_the_entire_snapshot
-projects::tests::review_actions_are_snapshot_guarded_and_apply_individual_hunks

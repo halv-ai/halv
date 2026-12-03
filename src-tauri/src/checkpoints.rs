@@ -41,6 +41,9 @@ pub struct CheckpointPreview {
     pub modified: Vec<String>,
     pub created: Vec<String>,
     pub deleted: Vec<String>,
+    /// Modified files that the restore writes with other line endings than
+    /// the file on disk has now. See `line_ending_changes`.
+    pub line_ending_changes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,6 +54,9 @@ pub struct CheckpointRestoreResult {
     pub modified: Vec<String>,
     pub created: Vec<String>,
     pub deleted: Vec<String>,
+    /// Modified files that the restore wrote with other line endings than
+    /// the file on disk had before the restore.
+    pub line_ending_changes: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -141,12 +147,17 @@ struct ChangeSet {
 }
 
 impl ChangeSet {
-    fn preview(&self, checkpoint_id: String) -> CheckpointPreview {
+    fn preview(
+        &self,
+        checkpoint_id: String,
+        line_ending_changes: Vec<String>,
+    ) -> CheckpointPreview {
         CheckpointPreview {
             checkpoint_id,
             modified: self.modified.clone(),
             created: self.created.clone(),
             deleted: self.deleted.clone(),
+            line_ending_changes,
         }
     }
 }
@@ -328,7 +339,9 @@ fn preview_checkpoint(
     let repository = validate_checkpoint_repository(&checkpoint)?;
     let current_tree = build_tree(&repository)?;
     let changes = diff_trees(&repository.root, &current_tree, &checkpoint.tree_sha)?;
-    Ok(changes.preview(checkpoint.id))
+    let line_ending_changes =
+        line_ending_changes(&repository.root, &checkpoint.tree_sha, &changes).unwrap_or_default();
+    Ok(changes.preview(checkpoint.id, line_ending_changes))
 }
 
 fn restore_checkpoint(
@@ -358,6 +371,9 @@ fn restore_checkpoint(
         &[checkpoint.id.as_str(), safety.id.as_str()],
     )?;
     let changes = diff_trees(&repository.root, &safety.tree_sha, &checkpoint.tree_sha)?;
+    // Read the line endings on disk before the restore writes the files.
+    let line_ending_changes =
+        line_ending_changes(&repository.root, &checkpoint.tree_sha, &changes).unwrap_or_default();
 
     if let Err(error) = apply_tree(&repository, &checkpoint.tree_sha, &changes) {
         let rollback = rollback_to_safety(&repository, &safety.tree_sha);
@@ -375,6 +391,7 @@ fn restore_checkpoint(
         modified: changes.modified,
         created: changes.created,
         deleted: changes.deleted,
+        line_ending_changes,
     })
 }
 
@@ -635,6 +652,181 @@ fn parse_changes(output: &[u8]) -> CheckpointResult<ChangeSet> {
     changes.created.sort();
     changes.deleted.sort();
     Ok(changes)
+}
+
+/// A best-effort comparison of the checkout form with the worktree now.
+/// Only modified files can have both an old and a new line-ending form.
+fn line_ending_changes(
+    root: &Path,
+    target_tree: &str,
+    changes: &ChangeSet,
+) -> CheckpointResult<Vec<String>> {
+    if changes.modified.is_empty()
+        || [&changes.modified, &changes.created, &changes.deleted]
+            .into_iter()
+            .flatten()
+            .any(|path| path.rsplit('/').next() == Some(".gitattributes"))
+    {
+        // Checkout uses the target index's attributes first. Do not predict
+        // from the current worktree rules if the restore changes those rules.
+        return Ok(Vec::new());
+    }
+    let config = git_output(
+        root,
+        [
+            "config",
+            "--null",
+            "--type=bool-or-str",
+            "--get-regexp",
+            "--",
+            r"^core\.(autocrlf|eol|sparsecheckout)$",
+        ],
+        None,
+    )?;
+    if !matches!(config.status.code(), Some(0 | 1)) {
+        return Err(git_failure("read checkout config", &config));
+    }
+    let value = |key: &[u8]| {
+        config
+            .stdout
+            .split(|b| *b == 0)
+            .rev()
+            .find_map(|entry| entry.strip_prefix(key)?.strip_prefix(b"\n"))
+    };
+    if value(b"core.sparsecheckout") == Some(b"true") {
+        return Ok(Vec::new());
+    }
+    let autocrlf = value(b"core.autocrlf").unwrap_or_default();
+    let automatic_crlf = autocrlf == b"true";
+    let text_crlf = automatic_crlf
+        || (!autocrlf.eq_ignore_ascii_case(b"input")
+            && match value(b"core.eol") {
+                Some(v) if v.eq_ignore_ascii_case(b"crlf") => true,
+                Some(v) if v.eq_ignore_ascii_case(b"lf") => false,
+                _ => cfg!(windows),
+            });
+
+    // The real index may not contain the checkpoint blobs. Let Git read
+    // those blobs through a disposable index, without checking anything out.
+    let index = TemporaryIndex::new();
+    run_git(
+        root,
+        [
+            "-c",
+            "core.splitIndex=false",
+            "read-tree",
+            "--no-sparse-checkout",
+            "--no-recurse-submodules",
+            target_tree,
+            "--",
+        ],
+        Some(&index.path),
+    )?;
+    let modified = &changes.modified;
+    let mut warnings = Vec::new();
+    let mut start = 0;
+    while start < modified.len() {
+        // Keep pathspecs below Windows' command-line length limit, even with
+        // quoting. Each chunk still uses literal, repository-relative paths.
+        let mut bytes = 0;
+        let count = modified[start..]
+            .iter()
+            .take_while(|path| {
+                bytes += 2 * path.len() + 3;
+                bytes < 24_000
+            })
+            .count()
+            .max(1);
+        let paths = &modified[start..start + count];
+        start += count;
+        let output = run_git(
+            root,
+            [
+                "--literal-pathspecs",
+                "ls-files",
+                "--stage",
+                "--eol",
+                "-z",
+                "--",
+            ]
+            .into_iter()
+            .chain(paths.iter().map(String::as_str)),
+            Some(&index.path),
+        )?;
+        for record in output.stdout.split(|b| *b == 0) {
+            let Ok(record) = std::str::from_utf8(record) else {
+                continue;
+            };
+            let Some((entry, rest)) = record.split_once('\t') else {
+                continue;
+            };
+            if !(entry.starts_with("100644 ") || entry.starts_with("100755 ")) {
+                continue;
+            }
+            let Some((info, path)) = rest.split_once('\t') else {
+                continue;
+            };
+            let Some((ends, attr)) = info.split_once("attr/") else {
+                continue;
+            };
+            let mut ends = ends.split_ascii_whitespace();
+            let (Some(blob), Some(disk)) = (ends.next(), ends.next()) else {
+                continue;
+            };
+            let blob = blob.strip_prefix("i/").unwrap_or_default();
+            let disk = disk.strip_prefix("w/").unwrap_or_default();
+            if !matches!(blob, "lf" | "crlf" | "mixed")
+                || !matches!(disk, "lf" | "crlf" | "mixed")
+                || paths.binary_search_by(|p| p.as_str().cmp(path)).is_err()
+            {
+                continue;
+            }
+            // In auto mode Git keeps an existing CRLF or mixed blob as is.
+            let add_cr = match attr.trim_end() {
+                "" => blob == "lf" && automatic_crlf,
+                "text" => text_crlf,
+                "text=auto" => blob == "lf" && text_crlf,
+                "text eol=crlf" => true,
+                "text=auto eol=crlf" => blob == "lf",
+                _ => false,
+            };
+            let checkout = if add_cr { "crlf" } else { blob };
+            if checkout != disk {
+                warnings.push(path.to_string());
+            }
+        }
+    }
+    if warnings.is_empty() {
+        return Ok(warnings);
+    }
+    // Neither ls-files nor check-attr runs a filter. Do not guess what a
+    // smudge filter or a working-tree encoding would write.
+    let input = warnings
+        .iter()
+        .flat_map(|path| path.bytes().chain([0]))
+        .collect::<Vec<_>>();
+    let attrs = run_git_with_input(
+        root,
+        [
+            "check-attr",
+            "-z",
+            "--stdin",
+            "filter",
+            "working-tree-encoding",
+        ],
+        Some(&index.path),
+        &input,
+    )?;
+    let unsupported = attrs
+        .stdout
+        .split(|b| *b == 0)
+        .collect::<Vec<_>>()
+        .chunks_exact(3)
+        .filter(|fields| !matches!(fields[2], b"unspecified" | b"unset"))
+        .map(|fields| fields[0])
+        .collect::<std::collections::HashSet<_>>();
+    warnings.retain(|path| !unsupported.contains(path.as_bytes()));
+    Ok(warnings)
 }
 
 fn apply_tree(
@@ -1215,8 +1407,52 @@ mod tests {
     }
 
     #[test]
+    fn preview_and_restore_report_git_checkout_line_endings() {
+        let repository = TestRepository::new("restore-eol");
+        let storage = TestStorage::new("restore-eol");
+        let root = &repository.root;
+        git(root, &["config", "--local", "core.autocrlf", "true"]);
+        fs::write(root.join(".gitattributes"), "stay-lf.txt text eol=lf\n").unwrap();
+        for path in [
+            "tracked.txt",
+            "-mixed [file].txt",
+            "stay-lf.txt",
+            "gone.txt",
+            "untouched.txt",
+        ] {
+            fs::write(root.join(path), "saved\nstate\n").unwrap();
+        }
+        let saved = checkpoint(&storage.storage, &repository, "session-eol");
+        fs::write(root.join("tracked.txt"), "new content\n").unwrap();
+        fs::write(root.join("-mixed [file].txt"), "another\r\nchange\n").unwrap();
+        fs::write(root.join("stay-lf.txt"), "still LF\n").unwrap();
+        fs::remove_file(root.join("gone.txt")).unwrap();
+        let expected = ["-mixed [file].txt", "tracked.txt"];
+        let preview =
+            preview_checkpoint(&storage.storage, &saved.id).expect("preview checkout form");
+        assert_eq!(preview.line_ending_changes, expected);
+        assert_eq!(preview.created, ["gone.txt"]);
+        let restored =
+            restore_checkpoint(&storage.storage, &saved.id).expect("restore checkout form");
+        assert_eq!(restored.line_ending_changes, expected);
+        for path in ["tracked.txt", "-mixed [file].txt", "gone.txt"] {
+            assert_eq!(fs::read(root.join(path)).unwrap(), b"saved\r\nstate\r\n");
+        }
+        assert_eq!(
+            fs::read(root.join("stay-lf.txt")).unwrap(),
+            b"saved\nstate\n"
+        );
+    }
+
+    #[test]
     fn restore_returns_to_snapshot_and_preserves_ignored_files() {
         let repository = TestRepository::new("restore");
+        // Git for Windows normally checks out text as CRLF. Test that
+        // checkout form on every platform, not the bytes passed to git add.
+        git(
+            &repository.root,
+            &["config", "--local", "core.autocrlf", "true"],
+        );
         let storage = TestStorage::new("restore");
         fs::write(repository.root.join("tracked.txt"), "checkpoint\n")
             .expect("write checkpoint state");
@@ -1233,13 +1469,14 @@ mod tests {
         assert!(result.modified.contains(&"tracked.txt".to_string()));
         assert!(result.created.contains(&"included.txt".to_string()));
         assert!(result.deleted.contains(&"created-later.txt".to_string()));
+        assert_eq!(result.line_ending_changes, ["tracked.txt"]);
         assert_eq!(
             fs::read_to_string(repository.root.join("tracked.txt")).expect("read tracked file"),
-            "checkpoint\n"
+            "checkpoint\r\n"
         );
         assert_eq!(
             fs::read_to_string(repository.root.join("included.txt")).expect("read included file"),
-            "included\n"
+            "included\r\n"
         );
         assert!(!repository.root.join("created-later.txt").exists());
         assert_eq!(
@@ -1251,6 +1488,12 @@ mod tests {
     #[test]
     fn safety_checkpoint_restores_the_pre_restore_state() {
         let repository = TestRepository::new("safety");
+        // The safety checkpoint restores the same Git checkout form as any
+        // other checkpoint, including the usual Git for Windows CRLF mode.
+        git(
+            &repository.root,
+            &["config", "--local", "core.autocrlf", "true"],
+        );
         let storage = TestStorage::new("safety");
         fs::write(repository.root.join("tracked.txt"), "checkpoint\n")
             .expect("write checkpoint state");
@@ -1269,17 +1512,19 @@ mod tests {
             .expect("safety checkpoint should exist");
         assert_eq!(safety.kind, "safety");
         assert!(safety.label.contains(&checkpoint.id));
-        restore_checkpoint(&storage.storage, &restored.safety_checkpoint_id)
+        let undone = restore_checkpoint(&storage.storage, &restored.safety_checkpoint_id)
             .expect("restore safety checkpoint");
+        assert_eq!(restored.line_ending_changes, ["tracked.txt"]);
+        assert!(undone.line_ending_changes.is_empty());
 
         assert_eq!(
             fs::read_to_string(repository.root.join("tracked.txt")).expect("read tracked file"),
-            "before restore\n"
+            "before restore\r\n"
         );
         assert_eq!(
             fs::read_to_string(repository.root.join("pre-restore.txt"))
                 .expect("read pre-restore file"),
-            "recover me\n"
+            "recover me\r\n"
         );
     }
 
