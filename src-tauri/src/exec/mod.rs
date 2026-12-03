@@ -121,11 +121,7 @@ pub struct ResolvedWritePath {
 impl WorkspaceRoots {
     pub fn for_cwd(cwd: impl AsRef<Path>) -> Self {
         let mut roots = vec![normalize_path_lexically(cwd.as_ref())];
-        let system_tmp = PathBuf::from("/tmp");
-        roots.push(system_tmp.canonicalize().unwrap_or(system_tmp));
-        if let Some(tmpdir) = std::env::var_os("TMPDIR").map(PathBuf::from) {
-            roots.push(tmpdir.canonicalize().unwrap_or(tmpdir));
-        }
+        roots.extend(scratch_roots());
         Self::new(roots)
     }
 
@@ -263,7 +259,7 @@ impl WorkspaceRoots {
                             root.display()
                         )
                     })?;
-                    if normalize_path_lexically(&canonical) != *root {
+                    if !same_path(&normalize_path_lexically(&canonical), root) {
                         return Err(format!(
                             "workspace root identity changed: {}",
                             root.display()
@@ -272,7 +268,7 @@ impl WorkspaceRoots {
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     let resolved = resolve_real_path_without_symlinks(root)?;
-                    if resolved != *root {
+                    if !same_path(&resolved, root) {
                         return Err(format!(
                             "workspace root resolves through a symbolic link: {}",
                             root.display()
@@ -296,9 +292,41 @@ impl WorkspaceRoots {
             PROTECTED_ROOT_NAMES
                 .iter()
                 .map(|name| normalize_path_lexically(&root.join(name)))
-                .any(|protected| path_is_within(&path, &protected))
+                .any(|protected| path_is_within_protected(&path, &protected))
         })
     }
+}
+
+/// Scratch roots that a workspace-write turn can write in addition to the
+/// project.
+#[cfg(not(windows))]
+fn scratch_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let system_tmp = PathBuf::from("/tmp");
+    roots.push(system_tmp.canonicalize().unwrap_or(system_tmp));
+    if let Some(tmpdir) = std::env::var_os("TMPDIR").map(PathBuf::from) {
+        roots.push(tmpdir.canonicalize().unwrap_or(tmpdir));
+    }
+    roots
+}
+
+/// Scratch roots that a workspace-write turn can write in addition to the
+/// project. On Windows this is only the temp directory of the user (`%TMP%`
+/// or `%TEMP%`), which the product also uses for the RTK state. Windows has
+/// no "/tmp" (it becomes "<drive>:\tmp"), and TMPDIR is not used because Git
+/// Bash sets it to the Unix path "/tmp".
+#[cfg(windows)]
+fn scratch_roots() -> Vec<PathBuf> {
+    // Without TMP and TEMP, temp_dir() gives the user profile or the Windows
+    // directory. These are not scratch directories.
+    if std::env::var_os("TMP").is_none() && std::env::var_os("TEMP").is_none() {
+        return Vec::new();
+    }
+    let temp_dir = canonical_temp_directory();
+    if !temp_dir.is_absolute() || temp_dir.parent().is_none() {
+        return Vec::new();
+    }
+    vec![temp_dir]
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1997,14 +2025,21 @@ fn resolve_real_path_without_symlinks(path: &Path) -> Result<PathBuf, String> {
         ));
     }
 
-    let parts = normalized
-        .components()
-        .filter_map(|component| match component {
-            Component::Normal(part) => Some(part.to_os_string()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let mut current = PathBuf::from("/");
+    // Start at the prefix and the root of the path itself. On Windows "/" is
+    // the root of the drive of the current directory, which can be another
+    // drive than the one of the path.
+    let mut anchor = PathBuf::new();
+    let mut parts = Vec::new();
+    for component in normalized.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => anchor.push(component.as_os_str()),
+            Component::Normal(part) => parts.push(part.to_os_string()),
+            Component::CurDir | Component::ParentDir => {}
+        }
+    }
+    #[cfg(windows)]
+    windows_paths::check_write_path(&normalized, &parts)?;
+    let mut current = anchor;
     let mut existing = current.clone();
     let mut remaining_start = parts.len();
     let mut last_existing_is_dir = true;
@@ -2059,8 +2094,40 @@ fn resolve_real_path_without_symlinks(path: &Path) -> Result<PathBuf, String> {
     Ok(normalize_path_lexically(&real))
 }
 
+#[cfg(not(windows))]
 fn path_is_within(path: &Path, root: &Path) -> bool {
     path == root || path.starts_with(root)
+}
+
+/// Like `path_is_within`, for a check against a protected path. On Windows
+/// the names are compared without case, because NTFS opens `.GIT` as `.git`.
+/// This finds more protected paths, never fewer.
+#[cfg(not(windows))]
+fn path_is_within_protected(path: &Path, protected: &Path) -> bool {
+    path_is_within(path, protected)
+}
+
+#[cfg(not(windows))]
+fn same_path(left: &Path, right: &Path) -> bool {
+    left == right
+}
+
+/// On Windows a path can come in two forms: `C:\x` from the user or the
+/// model, and `\\?\C:\x` from `canonicalize`. Compare both forms as one
+/// path. The names compare exactly, the drive letter without case.
+#[cfg(windows)]
+fn path_is_within(path: &Path, root: &Path) -> bool {
+    windows_paths::key_starts_with(path, root, false)
+}
+
+#[cfg(windows)]
+fn path_is_within_protected(path: &Path, protected: &Path) -> bool {
+    windows_paths::key_starts_with(path, protected, true)
+}
+
+#[cfg(windows)]
+fn same_path(left: &Path, right: &Path) -> bool {
+    windows_paths::path_key(left, false) == windows_paths::path_key(right, false)
 }
 
 fn path_is_protected(path: &Path, roots: &[PathBuf]) -> bool {
@@ -2068,8 +2135,131 @@ fn path_is_protected(path: &Path, roots: &[PathBuf]) -> bool {
         PROTECTED_ROOT_NAMES
             .iter()
             .map(|name| normalize_path_lexically(&root.join(name)))
-            .any(|protected| path_is_within(path, &protected))
+            .any(|protected| path_is_within_protected(path, &protected))
     })
+}
+
+/// Path rules that only apply on Windows.
+#[cfg(windows)]
+mod windows_paths {
+    use std::{
+        ffi::{OsStr, OsString},
+        path::{Component, Path, Prefix},
+    };
+
+    /// Refuses a path that the write checks cannot treat as a plain file
+    /// path on Windows:
+    /// - a device path (`\\.\…`, `\\?\GLOBALROOT\…`, `\\?\Volume{…}\…`);
+    /// - a name with "/" (possible only in a verbatim path);
+    /// - a name with ":" (an NTFS stream: `.git::$INDEX_ALLOCATION` opens
+    ///   the `.git` directory);
+    /// - a name that ends in "." or " " (Windows removes these, so `.git.`
+    ///   opens `.git`).
+    pub(super) fn check_write_path(path: &Path, parts: &[OsString]) -> Result<(), String> {
+        match path.components().next() {
+            Some(Component::Prefix(prefix)) => match prefix.kind() {
+                Prefix::Disk(_)
+                | Prefix::VerbatimDisk(_)
+                | Prefix::UNC(_, _)
+                | Prefix::VerbatimUNC(_, _) => {}
+                Prefix::Verbatim(_) | Prefix::DeviceNS(_) => {
+                    return Err(format!(
+                        "`{}` is a device path; only drive and network share paths are supported",
+                        path.display()
+                    ));
+                }
+            },
+            _ => {
+                return Err(format!(
+                    "`{}` has no drive or network share",
+                    path.display()
+                ));
+            }
+        }
+        for part in parts {
+            let name = part.to_string_lossy();
+            // A verbatim path (`\\?\…`) does not split at "/", so a name
+            // can hold one. Each name must be one directory level, because
+            // the walk checks each level for a link.
+            if name.contains('/') {
+                return Err(format!(
+                    "`{}` has a path component with \"/\"",
+                    path.display()
+                ));
+            }
+            if name.contains(':') {
+                return Err(format!(
+                    "`{}` has a path component with \":\" (an NTFS stream)",
+                    path.display()
+                ));
+            }
+            if name.ends_with('.') || name.ends_with(' ') {
+                return Err(format!(
+                    "`{}` has a path component that ends in a dot or a space",
+                    path.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// A comparison key for a path. `C:\x` and `\\?\C:\x` give the same key,
+    /// and so do `\\server\share\x` and `\\?\UNC\server\share\x`. The drive
+    /// letter, the server, and the share have no case. With `fold_case`, the
+    /// names below them are compared without ASCII case too.
+    pub(super) fn path_key(path: &Path, fold_case: bool) -> Vec<OsString> {
+        let fold = |name: &OsStr| {
+            if fold_case {
+                name.to_ascii_lowercase()
+            } else {
+                name.to_os_string()
+            }
+        };
+        let mut key = Vec::new();
+        for component in path.components() {
+            match component {
+                Component::Prefix(prefix) => {
+                    let mut text = OsString::new();
+                    match prefix.kind() {
+                        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                            text.push("disk:");
+                            text.push(char::from(letter).to_ascii_uppercase().to_string());
+                            if path.has_root() {
+                                text.push(":\\");
+                            } else {
+                                text.push(":");
+                            }
+                        }
+                        // Server and share names have no case on Windows.
+                        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                            text.push("unc:");
+                            text.push(server.to_ascii_lowercase());
+                            text.push("\\");
+                            text.push(share.to_ascii_lowercase());
+                        }
+                        Prefix::Verbatim(_) | Prefix::DeviceNS(_) => {
+                            text.push("device:");
+                            text.push(prefix.as_os_str());
+                        }
+                    }
+                    key.push(text);
+                }
+                // The prefix key already says if the path has a root.
+                Component::RootDir if key.is_empty() => key.push(OsString::from("\\")),
+                Component::RootDir => {}
+                Component::CurDir => key.push(OsString::from(".")),
+                Component::ParentDir => key.push(OsString::from("..")),
+                Component::Normal(name) => key.push(fold(name)),
+            }
+        }
+        key
+    }
+
+    pub(super) fn key_starts_with(path: &Path, root: &Path, fold_case: bool) -> bool {
+        let path = path_key(path, fold_case);
+        let root = path_key(root, fold_case);
+        path.len() >= root.len() && path[..root.len()] == root[..]
+    }
 }
 
 fn sbpl_escape_path(path: impl AsRef<Path>) -> String {
@@ -5832,6 +6022,32 @@ mod tests {
             assert!(!escape.exists());
         }
 
+        // The CI runner has the current directory on D: and the temp
+        // directory on C:. The write must stay on the drive of the approved
+        // path, and no folder may appear on the drive of the process.
+        #[cfg(windows)]
+        {
+            let process_drive = windows_test_paths::drive_letter(
+                &std::env::current_dir().unwrap().canonicalize().unwrap(),
+            );
+            let approved_drive = windows_test_paths::drive_letter(&approved_path);
+            if process_drive != approved_drive {
+                let other_drive_outside = windows_test_paths::on_drive(
+                    &outside.canonicalize().unwrap(),
+                    process_drive.unwrap(),
+                );
+                println!(
+                    "DRIVE_PROOF approved={} other_drive={} exists={}",
+                    approved_path.display(),
+                    other_drive_outside.display(),
+                    other_drive_outside.exists()
+                );
+                assert!(!other_drive_outside.exists());
+            } else {
+                println!("DRIVE_PROOF skipped: the process and the temp directory share one drive");
+            }
+        }
+
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(outside);
     }
@@ -8004,5 +8220,331 @@ mod tests {
         }
         assert_eq!(result.exit_code, 0, "{}", result.captured_output);
         assert_daemon_gone(&directory);
+    }
+}
+
+/// Helpers for the Windows path tests.
+#[cfg(all(test, windows))]
+mod windows_test_paths {
+    use std::{
+        ffi::OsString,
+        os::windows::ffi::{OsStrExt, OsStringExt},
+        path::{Component, Path, PathBuf, Prefix},
+    };
+
+    pub(super) fn drive_letter(path: &Path) -> Option<u8> {
+        match path.components().next() {
+            Some(Component::Prefix(prefix)) => match prefix.kind() {
+                Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                    Some(letter.to_ascii_uppercase())
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The same path on another drive.
+    pub(super) fn on_drive(path: &Path, letter: u8) -> PathBuf {
+        let mut moved = PathBuf::from(format!("{}:\\", char::from(letter)));
+        for component in path.components() {
+            if let Component::Normal(name) = component {
+                moved.push(name);
+            }
+        }
+        moved
+    }
+
+    /// The 8.3 short name of an existing file, or None when the volume has
+    /// no short names.
+    pub(super) fn short_name(path: &Path) -> Option<OsString> {
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut buffer = vec![0u16; 4096];
+        // SAFETY: `wide` ends in a NUL, and the length is the buffer length.
+        let length =
+            unsafe { GetShortPathNameW(wide.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32) }
+                as usize;
+        if length == 0 || length >= buffer.len() {
+            return None;
+        }
+        let short = PathBuf::from(OsString::from_wide(&buffer[..length]));
+        let name = short.file_name()?.to_os_string();
+        (Some(name.as_os_str()) != path.file_name()).then_some(name)
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_path_tests {
+    use super::*;
+    use crate::storage::new_uuid_v4;
+    use std::process::Command;
+
+    fn temp_root(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("halv-{label}-{}", new_uuid_v4()));
+        std::fs::create_dir_all(&root).expect("test root should create");
+        root
+    }
+
+    fn add_file_patch(path: &str) -> ParsedPatch {
+        apply_patch::parse_patch(&format!(
+            "*** Begin Patch\n*** Add File: {path}\n+nope\n*** End Patch\n"
+        ))
+        .unwrap()
+    }
+
+    fn junction(link: &Path, target: &Path) {
+        let status = Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(link)
+            .arg(target)
+            .status()
+            .expect("mklink should run");
+        assert!(status.success(), "mklink /J should create the junction");
+    }
+
+    #[test]
+    fn verbatim_and_plain_forms_compare_as_one_path() {
+        assert!(same_path(Path::new(r"\\?\C:\a\b"), Path::new(r"C:\a\b")));
+        assert!(same_path(Path::new(r"\\?\C:\a\b"), Path::new(r"c:/a/b")));
+        assert!(!same_path(Path::new(r"C:\a\b"), Path::new(r"D:\a\b")));
+        assert!(path_is_within(
+            Path::new(r"C:\proj\x.txt"),
+            Path::new(r"\\?\C:\proj")
+        ));
+        assert!(!path_is_within(
+            Path::new(r"D:\proj\x.txt"),
+            Path::new(r"\\?\C:\proj")
+        ));
+        assert!(!path_is_within(
+            Path::new(r"C:\project\x"),
+            Path::new(r"C:\proj")
+        ));
+        // Writable roots compare names exactly; protected paths without case.
+        assert!(!path_is_within(
+            Path::new(r"C:\PROJ\x"),
+            Path::new(r"C:\proj")
+        ));
+        assert!(path_is_within_protected(
+            Path::new(r"\\?\C:\proj\.GIT\config"),
+            Path::new(r"C:\proj\.git")
+        ));
+    }
+
+    #[test]
+    fn unc_paths_keep_the_server_and_share() {
+        assert!(path_is_within(
+            Path::new(r"\\server\share\proj\x.txt"),
+            Path::new(r"\\?\UNC\server\share\proj")
+        ));
+        assert!(!path_is_within(
+            Path::new(r"\\server\other\proj\x.txt"),
+            Path::new(r"\\?\UNC\server\share\proj")
+        ));
+        assert!(!path_is_within(
+            Path::new(r"\\other\share\proj\x.txt"),
+            Path::new(r"\\server\share\proj")
+        ));
+        assert!(!path_is_within(
+            Path::new(r"C:\share\proj\x.txt"),
+            Path::new(r"\\server\share\proj")
+        ));
+
+        // A real share, when the runner has the administrative share.
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        let Some(letter) = windows_test_paths::drive_letter(&temp) else {
+            return;
+        };
+        let mut share = PathBuf::from(format!(r"\\localhost\{}$\", char::from(letter)));
+        if !share.exists() {
+            println!("UNC_PROOF skipped: {} is not reachable", share.display());
+            return;
+        }
+        for component in temp.components() {
+            if let Component::Normal(name) = component {
+                share.push(name);
+            }
+        }
+        let target = share.join(format!("halv-unc-{}.txt", new_uuid_v4()));
+        let real = resolve_real_path_without_symlinks(&target).expect("UNC path should resolve");
+        println!(
+            "UNC_PROOF input={} real={}",
+            target.display(),
+            real.display()
+        );
+        assert!(windows_test_paths::drive_letter(&real).is_none());
+        assert!(same_path(&real, &target));
+    }
+
+    #[test]
+    fn device_paths_are_refused() {
+        for path in [
+            r"\\.\C:\halv-device.txt",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\halv-device.txt",
+            r"\\.\PhysicalDrive0",
+        ] {
+            let error = resolve_real_path_without_symlinks(Path::new(path))
+                .expect_err("a device path should be refused");
+            assert!(error.contains("device path"), "{path}: {error}");
+        }
+    }
+
+    #[test]
+    fn real_path_keeps_the_drive_of_the_path() {
+        let root = temp_root("drive");
+        let target = root.join("new-dir").join("file.txt");
+        let real = resolve_real_path_without_symlinks(&target).expect("path should resolve");
+        println!(
+            "DRIVE_PROOF input={} real={} cwd={}",
+            target.display(),
+            real.display(),
+            std::env::current_dir().unwrap().display()
+        );
+        assert_eq!(
+            windows_test_paths::drive_letter(&real),
+            windows_test_paths::drive_letter(&target)
+        );
+        assert!(path_is_within(&real, &root.canonicalize().unwrap()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn workspace_roots_use_the_temp_directory_not_tmp() {
+        let root = temp_root("scratch-roots");
+        let roots = WorkspaceRoots::for_cwd(&root);
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        println!("ROOTS {:?}", roots.roots());
+        assert!(roots
+            .roots()
+            .iter()
+            .any(|candidate| same_path(candidate, &temp)));
+        assert!(!roots.roots().iter().any(|candidate| candidate
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("tmp"))
+            && candidate
+                .parent()
+                .is_some_and(|parent| parent.parent().is_none())));
+        assert_eq!(roots.roots().len(), 2);
+        roots.validate_roots().expect("roots should validate");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn protected_names_are_refused_in_every_windows_spelling() {
+        let root = temp_root("protected-spellings");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let bare = temp_root("protected-bare");
+        for (cwd, path, reason) in [
+            (&root, ".git/config", "protected"),
+            (&root, ".GIT/config", "protected"),
+            (&bare, ".GIT/config", "protected"),
+            (&bare, ".Codex/config.toml", "protected"),
+            (&root, ".git::$INDEX_ALLOCATION/config", "NTFS stream"),
+            (&root, ".git:stream", "NTFS stream"),
+            (&root, ".git./config", "dot or a space"),
+            (&root, ".git /config", "dot or a space"),
+        ] {
+            let roots = WorkspaceRoots::for_cwd(cwd);
+            let parsed = add_file_patch(path);
+            let decision = assess_patch_safety(&parsed, cwd, &roots, ApprovalPolicy::OnRequest);
+            assert!(
+                matches!(&decision, PatchSafety::Denied(message) if message.contains(reason)),
+                "{path}: {decision:?}"
+            );
+            assert!(apply_parsed_patch_in_process(cwd, &parsed, &roots).is_err());
+        }
+        assert!(!root.join(".git").join("config").exists());
+        assert!(!bare.join(".GIT").exists());
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(bare);
+    }
+
+    #[test]
+    fn short_names_resolve_to_the_protected_long_name() {
+        let root = temp_root("short-name");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let Some(short) = windows_test_paths::short_name(&root.join(".git")) else {
+            println!("SHORT_NAME_PROOF skipped: the volume has no 8.3 names");
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        };
+        let short = short.to_string_lossy().to_string();
+        let roots = WorkspaceRoots::for_cwd(&root);
+        let resolved = roots
+            .resolve_write_path(&root.join(&short).join("config"))
+            .expect("short name should resolve");
+        println!(
+            "SHORT_NAME_PROOF short={short} real={} protected={}",
+            resolved.real_path.display(),
+            resolved.is_protected
+        );
+        assert!(resolved.real_path.ends_with(r".git\config"));
+        assert!(resolved.is_protected);
+        assert!(!resolved.is_writable);
+        let parsed = add_file_patch(&format!("{short}/config"));
+        assert!(matches!(
+            assess_patch_safety(&parsed, &root, &roots, ApprovalPolicy::OnRequest),
+            PatchSafety::Denied(reason) if reason.contains("protected")
+        ));
+        assert!(apply_parsed_patch_in_process(&root, &parsed, &roots).is_err());
+        assert!(!root.join(".git").join("config").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn junction_escape_is_refused() {
+        let root = temp_root("junction-root");
+        let outside = temp_root("junction-outside");
+        junction(&root.join("link"), &outside);
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        junction(&root.join("g"), &root.join(".git"));
+        let roots = WorkspaceRoots::for_cwd(&root);
+
+        for path in ["link/escape.txt", "g/config"] {
+            let parsed = add_file_patch(path);
+            let decision = assess_patch_safety(&parsed, &root, &roots, ApprovalPolicy::OnRequest);
+            assert!(
+                matches!(&decision, PatchSafety::Denied(reason) if reason.contains("symbolic link")),
+                "{path}: {decision:?}"
+            );
+            assert!(apply_parsed_patch_in_process(&root, &parsed, &roots)
+                .unwrap_err()
+                .contains("symbolic link path component"));
+        }
+        assert!(!outside.join("escape.txt").exists());
+        assert!(!root.join(".git").join("config").exists());
+
+        // An approval of the path behind the junction does not open it.
+        let approved = roots.approved_patch_roots(&root, &["link/escape.txt".to_string()]);
+        assert!(approved.is_err());
+
+        let _ = std::fs::remove_dir(root.join("link"));
+        let _ = std::fs::remove_dir(root.join("g"));
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn workspace_root_replaced_by_a_junction_is_refused() {
+        let base = temp_root("junction-swap");
+        let root = base.join("project");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let roots = WorkspaceRoots::new(vec![root.canonicalize().unwrap()]);
+        std::fs::remove_dir(&root).unwrap();
+        junction(&root, &outside);
+
+        assert!(roots.validate_roots().is_err());
+        assert!(roots.resolve_write_path(&root.join("escape.txt")).is_err());
+        assert!(!WorkspaceRoots::new(vec![root.clone()])
+            .roots()
+            .iter()
+            .any(|candidate| same_path(candidate, &outside.canonicalize().unwrap())));
+
+        let _ = std::fs::remove_dir(&root);
+        let _ = std::fs::remove_dir_all(base);
     }
 }

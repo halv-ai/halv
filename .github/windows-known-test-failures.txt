@@ -9,29 +9,6 @@
 # parallel tests replace the same session file. The job runs the
 # agent_sessions tests on one thread instead, so it is not listed.
 
-# Product: WorkspaceRoots::for_cwd adds the Unix root "/tmp". On Windows it
-# becomes "D:/tmp", which does not exist, and validate_roots fails with
-# "workspace root resolves through a symbolic link: D:/tmp".
-chat::tests::ask_patch_session_approval_is_cached_for_only_that_conversation
-chat::tests::cancel_and_revert_deletes_oversized_file_created_by_turn
-chat::tests::cancelled_turn_with_writes_becomes_revertible_and_revert_restores_content
-chat::turn_diff::tests::shell_turn_diff_deletes_file_created_by_turn
-chat::turn_diff::tests::shell_turn_diff_recovers_clean_preimage_when_head_moves
-chat::turn_diff::tests::shell_turn_diff_recovers_clean_tracked_preimage_from_git
-chat::turn_diff::tests::shell_turn_diff_restores_dirty_oversized_preimage_below_ceiling
-chat::turn_diff::tests::shell_turn_diff_restores_dirty_untracked_preimage
-exec::apply_patch::tests::parses_and_applies_add_update_delete_and_move_round_trip
-exec::tests::patch_approval_cache_is_scoped_to_conversation_and_resolved_project_path
-exec::tests::restore_preserves_a_created_file_edited_after_the_turn
-exec::tests::restore_refuses_stale_files_before_changing_any_path
-
-# Product, needs a closer look: patch paths and workspace roots on Windows
-# (canonical roots carry the \\?\ prefix). A new file inside the root needs
-# approval, and an approved write to a \\?\ path is not found after the
-# apply reports success.
-exec::tests::patch_safety_decision_table_respects_roots_policy_and_protected_paths
-exec::tests::approved_out_of_root_patch_uses_explicit_real_roots_and_rejects_symlink_escape
-
 # Product: file_identity() returns None on Windows, so JournalTail does not
 # see a rotation, and the events in the rotated journal are lost.
 agent_status::hooks::tests::the_tail_follows_a_rotation
