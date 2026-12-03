@@ -518,6 +518,8 @@ Local development builds do not use this release gate.
    The app ticket alone does not cover the outer container.
 4. The script checks the finished DMG and the app inside it separately. It
    mounts the image read-only and does not start the app. Each check must pass.
+   If the detach fails, the script retries twice, then forces detach on its own
+   mount point. If that fails, the build fails.
 
    | Check | Finished DMG | `Halv.app` in the DMG |
    | --- | --- | --- |
@@ -531,7 +533,8 @@ Local development builds do not use this release gate.
    release checksums describe the uploaded bytes. The updater archive and its
    Tauri signature do not change in the DMG step.
 
-If notarization fails, use the submission ID in the build log to retrieve the
+If `notarytool` returns a JSON object, the build logs only its submission ID and
+status, even if the command fails. If there is an ID, use it to retrieve the
 Apple `notarytool log`. A successful mount is not a check for a DMG ticket.
 These checks do not replace the functional smoke test or signed-draft QA.
 For signed-draft QA, record the asset ID, size, and SHA-256 of each DMG before

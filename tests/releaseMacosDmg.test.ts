@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 const script = fileURLToPath(new URL("../.github/scripts/build-release-macos.sh", import.meta.url));
 const unix = { skip: process.platform === "win32" };
 
-function buildDmg({ arch = "aarch64", status = "Accepted", fail = "" } = {}) {
+function buildDmg({ arch = "aarch64", status = "Accepted", fail = "", notaryExit = 0,
+  detachFailures = 0, forceFails = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), "halv-dmg-test-"));
   const target = `${arch}-apple-darwin`;
   const bundle = join(root, "src-tauri", "target", target, "release", "bundle", "dmg");
@@ -19,7 +20,7 @@ function buildDmg({ arch = "aarch64", status = "Accepted", fail = "" } = {}) {
 set -eu
 command="\${0##*/}"
 last="\${!#}"
-case "$command:$1:$2" in
+case "$command:$1:\${2:-}" in
   pnpm:tauri:build)
     printf 'tauri: %s\\n' "$*" >> "$LOG"
     printf 'signed image\\n' > "$DMG"
@@ -27,7 +28,8 @@ case "$command:$1:$2" in
   xcrun:notarytool:submit)
     [[ "$3" -ef "$DMG" && -s "$DMG" && " $* " == *' --wait '* ]]
     printf 'submit: %s\\n' "\${3##*/}" >> "$LOG"
-    printf '{"status":"%s","id":"fixture-submission"}\\n' "$NOTARY_STATUS"
+    printf '{"status":"%s","id":"fixture-submission","message":"fixture-detail"}\\n' "$NOTARY_STATUS"
+    exit "$NOTARY_EXIT"
     ;;
   xcrun:stapler:staple)
     printf 'staple: %s\\n' "\${last##*/}" >> "$LOG"
@@ -58,9 +60,21 @@ case "$command:$1:$2" in
     mkdir "$2/Halv.app"
     ;;
   hdiutil:detach:*)
-    printf 'detach\\n' >> "$LOG"
+    [[ "$2" == "$RUNNER_TEMP"/halv-release-dmg.* ]]
+    if [[ "\${3:-}" == "-force" ]]; then
+      printf 'detach -force\\n' >> "$LOG"
+      [[ "$FORCE_FAILS" != true ]] || exit 16
+    else
+      printf 'detach\\n' >> "$LOG"
+      attempts=$(grep -cx detach "$LOG")
+      if (( attempts <= DETACH_FAILURES )); then
+        printf 'hdiutil: detach failed - Resource busy\\n' >&2
+        exit 16
+      fi
+    fi
     rmdir "$2/Halv.app"
     ;;
+  sleep:1:*) ;;
   hdiutil:verify:*|codesign:--verify:*)
     printf '%s: %s\\n' "$command" "\${last##*/}" >> "$LOG"
     ;;
@@ -71,7 +85,7 @@ esac
     mkdirSync(bundle, { recursive: true });
     mkdirSync(bin);
     writeFileSync(log, "");
-    for (const tool of ["pnpm", "xcrun", "spctl", "syspolicy_check", "hdiutil", "codesign"]) {
+    for (const tool of ["pnpm", "xcrun", "spctl", "syspolicy_check", "hdiutil", "codesign", "sleep"]) {
       writeFileSync(join(bin, tool), stub, { mode: 0o755 });
     }
     const dmg = `Halv_fixture_${arch === "aarch64" ? "aarch64" : "x64"}.dmg`;
@@ -90,6 +104,9 @@ esac
         DMG: join(bundle, dmg),
         LOG: log,
         NOTARY_STATUS: status,
+        NOTARY_EXIT: String(notaryExit),
+        DETACH_FAILURES: String(detachFailures),
+        FORCE_FAILS: String(forceFails),
         FAIL: fail,
       },
     });
@@ -132,6 +149,15 @@ test("rejects a non-Accepted submission even if notarytool exits zero", unix, ()
   assert.equal(calls.at(-1), `submit: ${dmg}`);
 });
 
+test("logs only the submission ID and status when notarytool exits nonzero", unix, () => {
+  // Even an Accepted response cannot override a failed submit command.
+  const { result, dmg, calls } = buildDmg({ notaryExit: 75 });
+  assert.equal(result.status, 75);
+  assert.match(result.stdout, /^\{"id":"fixture-submission","status":"Accepted"\}$/m);
+  assert.doesNotMatch(`${result.stdout}${result.stderr}`, /fixture-detail/);
+  assert.equal(calls.at(-1), `submit: ${dmg}`);
+});
+
 test("fails the build if no ticket is present after stapling", unix, () => {
   const { result, dmg, calls } = buildDmg({ fail: "missing-ticket" });
   assert.equal(result.status, 65, result.stderr);
@@ -150,8 +176,25 @@ test("fails the build if distribution policy rejects the finished DMG", unix, ()
   assert.equal(calls.at(-1), `distribution: ${dmg}`);
 });
 
-test("detaches the image and fails the build if the app inside fails", unix, () => {
-  const { result, calls } = buildDmg({ fail: "policy-Halv.app" });
+test("retries a busy detach without repeating submission or stapling", unix, () => {
+  const { result, dmg, calls } = buildDmg({ detachFailures: 2 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(calls.slice(-3), ["detach", "detach", "detach"]);
+  assert.equal((result.stderr.match(/Retrying DMG detach/g) ?? []).length, 2);
+  assert.deepEqual(calls.filter(call => call.startsWith("submit:")), [`submit: ${dmg}`]);
+  assert.deepEqual(calls.filter(call => call.startsWith("staple:")), [`staple: ${dmg}`]);
+});
+
+for (const forceFails of [false, true]) {
+  test(`forces detach after normal attempts fail (force ${forceFails ? "fails" : "succeeds"})`, unix, () => {
+    const { result, calls } = buildDmg({ detachFailures: 99, forceFails });
+    assert.deepEqual(calls.slice(-5), ["distribution: Halv.app", "detach", "detach", "detach", "detach -force"]);
+    assert.equal(result.status, forceFails ? 16 : 0, result.stderr);
+  });
+}
+
+test("retries detach during cleanup without masking the app validation failure", unix, () => {
+  const { result, calls } = buildDmg({ fail: "policy-Halv.app", detachFailures: 99, forceFails: true });
   assert.equal(result.status, 70, result.stderr);
-  assert.deepEqual(calls.slice(-2), ["distribution: Halv.app", "detach"]);
+  assert.deepEqual(calls.slice(-5), ["distribution: Halv.app", "detach", "detach", "detach", "detach -force"]);
 });
