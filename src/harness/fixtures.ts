@@ -172,6 +172,28 @@ export const CHAT_MODELS: ChatModel[] = [
   },
 ];
 
+// The Claude Code catalog that Rust reads from the installed CLI
+// (agent_sessions/model_catalog.rs). `chat_list_models` lists it with no
+// API key.
+export const CLAUDE_CLI_CATALOG: ChatModel[] = [
+  {
+    id: "claude-opus-5-5",
+    label: "Opus 5.5",
+    provider: "claude_cli",
+    reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+    defaultEffort: "high",
+    supportsFastMode: false,
+  },
+  {
+    id: "claude-sonnet-5",
+    label: "Sonnet 5",
+    provider: "claude_cli",
+    reasoningEfforts: ["low", "medium", "high"],
+    defaultEffort: "medium",
+    supportsFastMode: false,
+  },
+];
+
 export const AGENT_CAPABILITIES: AgentCapabilities = {
   platform: "macos",
   sandboxAvailable: true,

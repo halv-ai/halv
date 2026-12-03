@@ -258,11 +258,13 @@ export function visibleComposerModels(
   );
 }
 
+// Undefined when both lists are empty: a new profile with no API key and
+// no signed-in CLI.
 export function resolveComposerModel(
   visibleModels: ChatModel[],
   models: ChatModel[],
   selectedModel: string,
-) {
+): ChatModel | undefined {
   return (
     visibleModels.find((model) => model.id === selectedModel) ??
     visibleModels.find(

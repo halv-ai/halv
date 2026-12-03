@@ -69,6 +69,7 @@ import {
   AGENT_SESSION_CREDENTIAL_PROFILES,
   AGENT_SESSION_LANE_OPTIONS,
   AGENT_SESSION_PROBE,
+  CLAUDE_CLI_CATALOG,
   CHAT_MODELS,
   DAILY_TOKEN_ACTIVITY,
   HISTORICAL_AGENT_CONVERSATION_ID,
@@ -639,6 +640,8 @@ export class FixtureTransport implements Transport {
   private readonly compactions = new Map<string, ConversationCompaction>();
   private credentialProfiles: CredentialProfile[];
   private readonly agentLogins = new Set<AgentKind>();
+  // False until agent_cli_install in the "claude-missing" fixture.
+  private claudeCliInstalled = true;
   private wallet: WalletState = halvWalletState();
   // The wallet that the other owner shows. `accounts.owner` swaps the two,
   // as the native command does. Null when the fixture has no Orca.
@@ -786,6 +789,9 @@ export class FixtureTransport implements Transport {
         : new URLSearchParams(window.location.search).get("remote"),
     );
     if (state.fixture.wallet === "orca-import") this.wallet.orcaImport = true;
+    if (state.fixture.agentClis === "claude-missing") {
+      this.claudeCliInstalled = false;
+    }
     if (state.fixture.wallet === "orca-import-failed") {
       // As in Rust: the startup import could not read Orca's store.
       this.wallet.orcaImport = true;
@@ -2036,6 +2042,11 @@ export class FixtureTransport implements Transport {
         return true;
 
       case "chat_list_models":
+        if (this.state.fixture.agentClis) {
+          // As in Rust with no API key: the catalogs of the installed CLIs,
+          // or the fallback models when no CLI is installed.
+          return clone(this.claudeCliInstalled ? CLAUDE_CLI_CATALOG : CHAT_MODELS);
+        }
         return clone(CHAT_MODELS);
       case "chat_agent_capabilities":
         return clone(AGENT_CAPABILITIES);
@@ -2594,6 +2605,20 @@ export class FixtureTransport implements Transport {
       }
 
       case "agent_session_probe":
+        if (this.state.fixture.agentClis) {
+          // A new Mac: only the Claude Code CLI, once it is installed.
+          const missing = { found: false, version: null };
+          return clone({
+            ...AGENT_SESSION_PROBE,
+            claude: this.claudeCliInstalled
+              ? { found: true, version: "2.1.0" }
+              : missing,
+            codex: missing,
+            kimi: missing,
+            zai: missing,
+            grok: missing,
+          });
+        }
         // ?ghostty=off forces Pro mode onto the embedded terminal so the
         // terminal-first flows are testable in a browser.
         return clone(
@@ -2634,6 +2659,14 @@ export class FixtureTransport implements Transport {
         };
       case "agent_cli_install": {
         const agentKind = stringArg(args, "agentKind");
+        if (agentKind === "claude" && this.state.fixture.agentClis) {
+          this.claudeCliInstalled = true;
+          if (this.state.fixture.agentClis === "claude-missing") {
+            // The account is already signed in (an API key in the
+            // environment), so the new CLI reports a login at once.
+            this.agentLogins.add("claude");
+          }
+        }
         return {
           agentKind,
           version: "fixture-1.0.0",

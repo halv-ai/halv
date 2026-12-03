@@ -6259,6 +6259,18 @@ function App() {
     );
   }
 
+  // The gate connects an agent in this session: a CLI install, a CLI login
+  // or an Orca import. One read feeds the model list and the gate. The
+  // models land in the same render as the lanes that pass the gate, so the
+  // first composer has the new agent's models.
+  async function refreshConnectGateAndModels() {
+    const agentAccounts = readAgentAccounts();
+    await loadModels(readModelInputs(agentAccounts)).catch((error) =>
+      console.error("Model list refresh failed", error),
+    );
+    await refreshConnectGateAccounts(agentAccounts);
+  }
+
   async function handleRestartSidecar() {
     if (sidecarRestartPendingRef.current) {
       return;
@@ -10617,7 +10629,7 @@ function App() {
         laneOptions={connectGateLaneOptions}
         onAddGrokApiKey={addGrokApiKey}
         onAddZaiApiKey={addZaiApiKey}
-        onConnectionsChanged={refreshConnectGateAccounts}
+        onConnectionsChanged={refreshConnectGateAndModels}
         onContinue={() => {
           if (onboardingPreference === "available" && !hasAnyConversationMessages) {
             const model = firstRunComposerModel(models, null, composerConnections, status.auth);
