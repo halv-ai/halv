@@ -587,11 +587,13 @@ export const HARNESS_STATES = {
     bootstrap: "open-savings",
     readyText: "2.8M",
   },
+  // An account that must choose a plan reads the app like any other
+  // account: no state opens the plans page alone (ADR 0021).
   paywall: {
     fixture: { ...RUNNING_FIXTURE, scenario: "paywall", account: "paywall" },
     onboarding: "dismissed",
     bootstrap: "none",
-    readyText: "audit.trial@example.com",
+    readyText: "Start a conversation",
   },
   // A signed-out user who comes back reads the app, not a wall (ADR 0018).
   "returning-signed-out": {
