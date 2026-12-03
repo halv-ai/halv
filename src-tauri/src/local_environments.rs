@@ -698,19 +698,36 @@ fn truncate_output(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    const REPOSITORY_ENVIRONMENT: &str = r#"version = 1
+    /// A script that writes `text` to `file` with no line end. Windows runs
+    /// the scripts in powershell.exe. There `>` writes UTF-16, and `printf`
+    /// exists only when the Git tools are on PATH.
+    fn write_text_script(text: &str, file: &str) -> String {
+        if cfg!(windows) {
+            format!("Set-Content -NoNewline -Encoding ascii -Path {file} -Value {text}")
+        } else {
+            format!("printf {text} > {file}")
+        }
+    }
+
+    fn repository_environment() -> String {
+        format!(
+            r#"version = 1
 name = "Repository"
 
 [setup]
-script = "printf setup > setup.txt"
+script = "{}"
 
 [cleanup]
-script = "printf cleanup > cleanup.txt"
+script = "{}"
 
 [[actions]]
 name = "Run"
 command = "npm run dev"
-"#;
+"#,
+            write_text_script("setup", "setup.txt"),
+            write_text_script("cleanup", "cleanup.txt"),
+        )
+    }
 
     fn test_root(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
@@ -766,14 +783,14 @@ command = "npm run dev"
             version: 1,
             name: "Local dev".to_string(),
             setup: LocalEnvironmentLifecycle {
-                script: "printf default > default.txt".to_string(),
+                script: write_text_script("default", "default.txt"),
                 darwin: Some(LocalEnvironmentPlatformScript {
                     script: "printf darwin > platform.txt".to_string(),
                 }),
                 ..Default::default()
             },
             cleanup: Some(LocalEnvironmentLifecycle {
-                script: "printf cleanup > cleanup.txt".to_string(),
+                script: write_text_script("cleanup", "cleanup.txt"),
                 ..Default::default()
             }),
             actions: vec![LocalEnvironmentAction {
@@ -853,7 +870,7 @@ command = "npm run dev"
     #[test]
     fn repository_scripts_do_not_run_without_an_approval() {
         let (base, root, storage, project_id) = test_project("unapproved");
-        let config_path = write_environment(&root, REPOSITORY_ENVIRONMENT);
+        let config_path = write_environment(&root, &repository_environment());
         let worktree = base.join("worktree");
         fs::create_dir_all(&worktree).expect("worktree should create");
         let (listed_hash, approved) = listed_sha256(&storage, project_id, &root);
@@ -887,7 +904,7 @@ command = "npm run dev"
     #[test]
     fn an_approval_lets_the_approved_scripts_and_actions_run() {
         let (base, root, storage, project_id) = test_project("approved");
-        let config_path = write_environment(&root, REPOSITORY_ENVIRONMENT);
+        let config_path = write_environment(&root, &repository_environment());
         let worktree = base.join("worktree");
         fs::create_dir_all(&worktree).expect("worktree should create");
         let (listed_hash, _) = listed_sha256(&storage, project_id, &root);
@@ -924,7 +941,7 @@ command = "npm run dev"
     #[test]
     fn a_content_change_needs_a_new_approval() {
         let (base, root, storage, project_id) = test_project("changed");
-        let config_path = write_environment(&root, REPOSITORY_ENVIRONMENT);
+        let config_path = write_environment(&root, &repository_environment());
         let worktree = base.join("worktree");
         fs::create_dir_all(&worktree).expect("worktree should create");
         let (approved_hash, _) = listed_sha256(&storage, project_id, &root);
@@ -934,8 +951,10 @@ command = "npm run dev"
         // An upstream change replaces the approved script.
         write_environment(
             &root,
-            &REPOSITORY_ENVIRONMENT
-                .replace("printf setup > setup.txt", "printf changed > changed.txt"),
+            &repository_environment().replace(
+                &write_text_script("setup", "setup.txt"),
+                &write_text_script("changed", "changed.txt"),
+            ),
         );
         let (changed_hash, approved) = listed_sha256(&storage, project_id, &root);
         assert_ne!(changed_hash, approved_hash);
@@ -997,7 +1016,7 @@ command = "npm run dev"
         let (base, first_root, storage, first_id) = test_project("project-scope");
         let (second_root, second_id) = register_project(&storage, &base.join("second"));
         // Both projects inherit the same file from their parent directory.
-        let config_path = write_environment(&base, REPOSITORY_ENVIRONMENT);
+        let config_path = write_environment(&base, &repository_environment());
         let (listed_hash, _) = listed_sha256(&storage, first_id, &first_root);
         approve_environment(&storage, first_id, &first_root, &config_path, &listed_hash)
             .expect("approval should save");

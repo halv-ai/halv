@@ -47,9 +47,40 @@ pub(super) fn root() -> Result<PathBuf, String> {
     // Unit tests run without the app setup. Other builds never use the temp
     // directory, because a sandboxed command can write there.
     #[cfg(test)]
-    return Ok(std::env::temp_dir().join(format!("halv-session-files-test-{}", std::process::id())));
+    return Ok(test_root());
     #[cfg(not(test))]
     Err("the agent session directory is not ready".to_string())
+}
+
+#[cfg(test)]
+thread_local! {
+    static SHARED_TEST_ROOT: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Makes the current thread use `root`. A test calls it in the threads that
+/// it starts, so they use the root of the test.
+#[cfg(test)]
+pub(super) fn use_test_root(root: PathBuf) {
+    SHARED_TEST_ROOT.with(|shared| *shared.borrow_mut() = Some(root));
+}
+
+/// The root of the current test. Tests use the same session ids, such as
+/// `session-123`, and Windows refuses to replace a file while another
+/// thread replaces the same file. The test harness runs each test on its
+/// own thread, so each test gets its own root.
+#[cfg(test)]
+fn test_root() -> PathBuf {
+    if let Some(root) = SHARED_TEST_ROOT.with(|shared| shared.borrow().clone()) {
+        return root;
+    }
+    let thread = format!("{:?}", thread::current().id())
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect::<String>();
+    std::env::temp_dir()
+        .join(format!("halv-session-files-test-{}", std::process::id()))
+        .join(format!("thread-{thread}"))
 }
 
 /// Returns the private directory of one session. The function creates the

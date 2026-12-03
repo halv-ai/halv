@@ -5119,6 +5119,9 @@ mod tests {
         assert!(args.iter().any(|arg| arg == "--new-session"));
     }
 
+    // Bubblewrap runs only on Linux. On Windows "/workspace" is not an
+    // absolute path, so WorkspaceRoots puts it below the current drive.
+    #[cfg(unix)]
     #[test]
     fn bubblewrap_workspace_write_keeps_host_scratch_roots_private() {
         let roots = WorkspaceRoots::new(vec![
@@ -5261,6 +5264,9 @@ mod tests {
         }
     }
 
+    // Bubblewrap runs only on Linux. On Windows "/workspace" is not an
+    // absolute path, so WorkspaceRoots puts it below the current drive.
+    #[cfg(unix)]
     #[test]
     fn bubblewrap_workspace_write_rebinds_protected_paths_after_rw_roots() {
         let roots = WorkspaceRoots::new(vec![

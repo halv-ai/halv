@@ -152,7 +152,8 @@ fn an_orca_import_links_folders_and_asks_for_a_sign_in_without_one() {
     // variables, and Halv adds nothing to the folder.
     let one = account(&state.claude, "one@example.com").id.clone();
     wallet.select(WalletProvider::Claude, Some(&one)).unwrap();
-    let home = root.join("claude-profiles/a1/home");
+    // The variables hold the path with the separator of this platform.
+    let home = root.join("claude-profiles").join("a1").join("home");
     let active = wallet.active_home(WalletProvider::Claude);
     assert_eq!(active, ActiveHome::Linked(home.clone()));
     let environment = environment_for_active(WalletProvider::Claude, &active).unwrap();

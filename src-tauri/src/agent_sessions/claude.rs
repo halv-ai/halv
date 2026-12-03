@@ -2552,6 +2552,10 @@ mod tests {
         let _ = fs::remove_dir_all(home);
     }
 
+    /// `Claude.app` is the desktop bundle of macOS. The search takes only
+    /// the names `claude` and `claude-code`, and Windows runs no file
+    /// without an executable extension, so it finds nothing on Windows.
+    #[cfg(unix)]
     #[test]
     fn desktop_bundle_search_is_bounded_and_accepts_supported_names() {
         let root = test_directory("desktop-bundle");
@@ -2601,6 +2605,16 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system time should follow the Unix epoch")
             .as_millis() as u64
+    }
+
+    /// The Unix path `unix` as an absolute path of this platform. Windows
+    /// gets the drive `C:` and `\` separators.
+    fn absolute(unix: &str) -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(format!("C:{}", unix.replace('/', "\\")))
+        } else {
+            PathBuf::from(unix)
+        }
     }
 
     fn test_directory(name: &str) -> PathBuf {
@@ -2846,7 +2860,7 @@ mod tests {
                 &mut args,
                 &lane,
                 "session-123",
-                Some(Path::new("/absolute/rtk")),
+                Some(&absolute("/absolute/rtk")),
                 None,
                 false,
             )
@@ -2876,7 +2890,7 @@ mod tests {
     #[test]
     fn interactive_settings_carry_status_hooks_with_or_without_rtk() {
         let status_hooks = crate::agent_status::ClaudeStatusHooks::new(
-            Path::new("/opt/halv/bin/halv-agent-hook"),
+            &absolute("/opt/halv/bin/halv-agent-hook"),
             Some("2.1.299"),
         )
         .expect("status hooks should build");
@@ -2907,7 +2921,11 @@ mod tests {
         assert!(!hooks.contains_key("statusLine"));
         assert_eq!(
             settings["hooks"]["Stop"][0]["hooks"][0]["command"],
-            "if [ -x /opt/halv/bin/halv-agent-hook ]; then /opt/halv/bin/halv-agent-hook agent-hook claude; fi; exit 0"
+            if cfg!(windows) {
+                r"if [ -x 'C:\opt\halv\bin\halv-agent-hook' ]; then 'C:\opt\halv\bin\halv-agent-hook' agent-hook claude; fi; exit 0"
+            } else {
+                "if [ -x /opt/halv/bin/halv-agent-hook ]; then /opt/halv/bin/halv-agent-hook agent-hook claude; fi; exit 0"
+            }
         );
 
         let mut args = Vec::new();
@@ -2920,7 +2938,7 @@ mod tests {
                 model_overrides: None,
             },
             "session-status-rtk",
-            Some(Path::new("/absolute/rtk")),
+            Some(&absolute("/absolute/rtk")),
             Some(&status_hooks),
             false,
         )
@@ -2931,9 +2949,14 @@ mod tests {
             .expect("PreToolUse groups");
         assert_eq!(pre_tool_use.len(), 2);
         assert_eq!(pre_tool_use[0]["matcher"], "Bash");
+        // On Windows the path has a drive and backslashes, so it is quoted.
         assert_eq!(
             pre_tool_use[0]["hooks"][0]["command"],
-            "/absolute/rtk hook claude"
+            if cfg!(windows) {
+                r#""C:\absolute\rtk" hook claude"#
+            } else {
+                "/absolute/rtk hook claude"
+            }
         );
         assert_eq!(pre_tool_use[1]["matcher"], "*");
 

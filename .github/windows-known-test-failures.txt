@@ -5,9 +5,9 @@
 #
 # Measured on windows-2025 with `cargo test --locked --lib`: 1594 tests ran,
 # 41 failed. One of them, agent_sessions::claude::tests::
-# gui_and_terminal_use_the_same_permission_arguments, fails at random when
-# parallel tests replace the same session file. The job runs the
-# agent_sessions tests on one thread instead, so it is not listed.
+# gui_and_terminal_use_the_same_permission_arguments, failed at random when
+# parallel tests replaced the same session file. Each test now has its own
+# session folder, so it is not listed.
 
 # Product: WorkspaceRoots::for_cwd adds the Unix root "/tmp". On Windows it
 # becomes "D:/tmp", which does not exist, and validate_roots fails with
@@ -32,11 +32,6 @@ exec::tests::restore_refuses_stale_files_before_changing_any_path
 exec::tests::patch_safety_decision_table_respects_roots_policy_and_protected_paths
 exec::tests::approved_out_of_root_patch_uses_explicit_real_roots_and_rejects_symlink_escape
 
-# Product: file_identity() returns None on Windows, so JournalTail does not
-# see a rotation, and the events in the rotated journal are lost.
-agent_status::hooks::tests::the_tail_follows_a_rotation
-agent_status::hooks::tests::the_tail_drains_a_long_journal_and_a_long_rotated_one
-
 # Product, probable: project_git_root_for_path returns the path from
 # `git rev-parse --show-toplevel` ("C:/Users/..."), not the native form.
 projects::tests::adoption_root_is_the_git_root_of_an_allowed_folder
@@ -51,34 +46,3 @@ checkpoints::tests::safety_checkpoint_restores_the_pre_restore_state
 workspaces::tests::transfer_preserves_staged_unstaged_untracked_and_included_ignored_files
 projects::tests::review_actions_apply_to_the_entire_snapshot
 projects::tests::review_actions_are_snapshot_guarded_and_apply_individual_hunks
-
-# Test: Unix absolute fixture paths ("/absolute/rtk", "/Users/me/...") are
-# not absolute on Windows.
-agent_sessions::claude::tests::interactive_claude_adapter_lanes_add_rtk_settings
-agent_sessions::claude::tests::interactive_settings_carry_status_hooks_with_or_without_rtk
-agent_status::hooks::tests::status_hook_groups_have_the_claude_shape
-agent_status::hooks::tests::status_hooks_follow_the_claude_version
-
-# Test: the expected path joins with "/", and the product uses "\".
-agent_sessions::cli_binary::tests::a_cmd_shim_launches_node_on_the_script
-sidecar::tests::managed_proxy_command_sets_managed_sidecar_marker
-terminal_links::tests::absolute_and_home_candidates_resolve_without_a_base
-terminal_links::tests::relative_candidates_resolve_against_the_base_directory
-wallet::tests::an_orca_codex_account_points_the_cli_at_orca_folder
-wallet::tests::orca_import_tests::an_orca_import_links_folders_and_asks_for_a_sign_in_without_one
-
-# Test: macOS or Linux behavior without a cfg gate (Claude.app files without
-# .exe, bubblewrap).
-agent_sessions::claude::tests::desktop_bundle_search_is_bounded_and_accepts_supported_names
-exec::tests::bubblewrap_workspace_write_keeps_host_scratch_roots_private
-exec::tests::bubblewrap_workspace_write_rebinds_protected_paths_after_rw_roots
-
-# Test: on Windows the crux launcher is a copy, not a symlink, so the
-# canonical paths differ.
-extensions::tests::crux_launcher_stays_out_of_the_rtk_state_directory
-
-# Test: the fixture script "printf default > default.txt" runs in
-# powershell.exe on Windows, and its redirection writes UTF-16.
-local_environments::tests::a_content_change_needs_a_new_approval
-local_environments::tests::an_approval_lets_the_approved_scripts_and_actions_run
-local_environments::tests::lifecycle_prefers_platform_override_and_runs_cleanup
