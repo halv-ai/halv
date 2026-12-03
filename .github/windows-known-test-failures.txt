@@ -1,0 +1,84 @@
+# Rust tests that fail on Windows today. The Test (Windows) job in
+# .github/workflows/build.yml skips each name below, so the job stays useful
+# for every other test. Remove a name when its fix lands. Each name is a
+# substring filter for `cargo test -- --skip`.
+#
+# Measured on windows-2025 with `cargo test --locked --lib`: 1594 tests ran,
+# 41 failed. One of them, agent_sessions::claude::tests::
+# gui_and_terminal_use_the_same_permission_arguments, fails at random when
+# parallel tests replace the same session file. The job runs the
+# agent_sessions tests on one thread instead, so it is not listed.
+
+# Product: WorkspaceRoots::for_cwd adds the Unix root "/tmp". On Windows it
+# becomes "D:/tmp", which does not exist, and validate_roots fails with
+# "workspace root resolves through a symbolic link: D:/tmp".
+chat::tests::ask_patch_session_approval_is_cached_for_only_that_conversation
+chat::tests::cancel_and_revert_deletes_oversized_file_created_by_turn
+chat::tests::cancelled_turn_with_writes_becomes_revertible_and_revert_restores_content
+chat::turn_diff::tests::shell_turn_diff_deletes_file_created_by_turn
+chat::turn_diff::tests::shell_turn_diff_recovers_clean_preimage_when_head_moves
+chat::turn_diff::tests::shell_turn_diff_recovers_clean_tracked_preimage_from_git
+chat::turn_diff::tests::shell_turn_diff_restores_dirty_oversized_preimage_below_ceiling
+chat::turn_diff::tests::shell_turn_diff_restores_dirty_untracked_preimage
+exec::apply_patch::tests::parses_and_applies_add_update_delete_and_move_round_trip
+exec::tests::patch_approval_cache_is_scoped_to_conversation_and_resolved_project_path
+exec::tests::restore_preserves_a_created_file_edited_after_the_turn
+exec::tests::restore_refuses_stale_files_before_changing_any_path
+
+# Product, needs a closer look: patch paths and workspace roots on Windows
+# (canonical roots carry the \\?\ prefix). A new file inside the root needs
+# approval, and an approved write to a \\?\ path is not found after the
+# apply reports success.
+exec::tests::patch_safety_decision_table_respects_roots_policy_and_protected_paths
+exec::tests::approved_out_of_root_patch_uses_explicit_real_roots_and_rejects_symlink_escape
+
+# Product: file_identity() returns None on Windows, so JournalTail does not
+# see a rotation, and the events in the rotated journal are lost.
+agent_status::hooks::tests::the_tail_follows_a_rotation
+agent_status::hooks::tests::the_tail_drains_a_long_journal_and_a_long_rotated_one
+
+# Product, probable: project_git_root_for_path returns the path from
+# `git rev-parse --show-toplevel` ("C:/Users/..."), not the native form.
+projects::tests::adoption_root_is_the_git_root_of_an_allowed_folder
+projects::tests::project_git_root_resolves_from_directories_and_files
+
+# Line endings: Git for Windows sets core.autocrlf=true, so files that come
+# back from git have CRLF. For checkpoints and workspace transfer this
+# probably means a restore does not give back the same bytes (product). For
+# the review actions it can be the test.
+checkpoints::tests::restore_returns_to_snapshot_and_preserves_ignored_files
+checkpoints::tests::safety_checkpoint_restores_the_pre_restore_state
+workspaces::tests::transfer_preserves_staged_unstaged_untracked_and_included_ignored_files
+projects::tests::review_actions_apply_to_the_entire_snapshot
+projects::tests::review_actions_are_snapshot_guarded_and_apply_individual_hunks
+
+# Test: Unix absolute fixture paths ("/absolute/rtk", "/Users/me/...") are
+# not absolute on Windows.
+agent_sessions::claude::tests::interactive_claude_adapter_lanes_add_rtk_settings
+agent_sessions::claude::tests::interactive_settings_carry_status_hooks_with_or_without_rtk
+agent_status::hooks::tests::status_hook_groups_have_the_claude_shape
+agent_status::hooks::tests::status_hooks_follow_the_claude_version
+
+# Test: the expected path joins with "/", and the product uses "\".
+agent_sessions::cli_binary::tests::a_cmd_shim_launches_node_on_the_script
+sidecar::tests::managed_proxy_command_sets_managed_sidecar_marker
+terminal_links::tests::absolute_and_home_candidates_resolve_without_a_base
+terminal_links::tests::relative_candidates_resolve_against_the_base_directory
+wallet::tests::an_orca_codex_account_points_the_cli_at_orca_folder
+wallet::tests::orca_import_tests::an_orca_import_links_folders_and_asks_for_a_sign_in_without_one
+
+# Test: macOS or Linux behavior without a cfg gate (Claude.app files without
+# .exe, bubblewrap).
+agent_sessions::claude::tests::desktop_bundle_search_is_bounded_and_accepts_supported_names
+exec::tests::bubblewrap_workspace_write_keeps_host_scratch_roots_private
+exec::tests::bubblewrap_workspace_write_rebinds_protected_paths_after_rw_roots
+
+# Test: on Windows the crux launcher is a copy, not a symlink, so the
+# canonical paths differ.
+extensions::tests::crux_launcher_stays_out_of_the_rtk_state_directory
+
+# Test: the fixture script "printf default > default.txt" runs in
+# powershell.exe on Windows, and its redirection writes UTF-16.
+local_environments::tests::a_content_change_needs_a_new_approval
+local_environments::tests::an_approval_lets_the_approved_scripts_and_actions_run
+local_environments::tests::lifecycle_prefers_platform_override_and_runs_cleanup

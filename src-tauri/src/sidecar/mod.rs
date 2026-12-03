@@ -4517,6 +4517,8 @@ mod tests {
 
         assert_eq!(arguments.first().map(String::as_str), Some("proxy"));
         assert_eq!(arguments.get(1).map(String::as_str), Some("--no-optimize"));
+        // The process-list shape check exists only on Unix.
+        #[cfg(unix)]
         assert!(has_exact_headroom_proxy_command_shape(&format!(
             "headroom {}",
             arguments.join(" ")

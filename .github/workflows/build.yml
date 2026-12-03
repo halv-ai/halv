@@ -197,6 +197,88 @@ jobs:
       - name: Build frontend
         run: pnpm build
 
+  test-windows:
+    # Runs the Rust tests on Windows, so the cfg(windows) tests run somewhere.
+    # This check is not required. It gets no secrets and never runs for
+    # releases.
+    name: Test (Windows)
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    # Same runner image as the Windows release build.
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      # Tauri needs the externalBin sidecars to exist before it compiles the
+      # app crate. These scripts use only Node built-ins.
+      - name: Fetch pinned RTK binary
+        run: node scripts/fetch-rtk.mjs
+
+      - name: Fetch pinned Crux binary
+        run: node scripts/fetch-crux.mjs
+
+      - name: Build the halv-supervisor sidecar
+        run: node scripts/build-supervisor.mjs
+
+      # tauri-build embeds the app manifest only in the halv binary. Without a
+      # manifest, Windows loads Common Controls 5, and the lib test binary
+      # stops at start with STATUS_ENTRYPOINT_NOT_FOUND. The linker embeds
+      # this manifest in the test binary. Only this job uses it, so the
+      # release build does not change.
+      - name: Write the Common Controls 6 manifest for the test binary
+        shell: pwsh
+        run: |
+          Set-Content -Encoding utf8 -Path (Join-Path $env:RUNNER_TEMP 'halv-tests.manifest') -Value @'
+          <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+            <dependency>
+              <dependentAssembly>
+                <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*" />
+              </dependentAssembly>
+            </dependency>
+          </assembly>
+          '@
+
+      # Only --lib: the halv binary already has the Tauri manifest, and a
+      # second one does not link. On Linux, src/main.rs has no tests and the
+      # crate has no doc tests, so --lib runs every Rust test.
+      # The tests in .github/windows-known-test-failures.txt fail on Windows
+      # today and are skipped, so a new failure stands out.
+      # The agent_sessions tests share one session folder and replace the same
+      # files. Windows refuses a replace while another thread replaces the
+      # same file ("Access is denied"), so those tests run on one thread.
+      - name: Run Rust tests
+        working-directory: src-tauri
+        shell: pwsh
+        env:
+          RUSTFLAGS: -C link-arg=/MANIFEST:EMBED -C link-arg=/MANIFESTINPUT:${{ runner.temp }}\halv-tests.manifest
+        run: |
+          $known = Get-Content (Join-Path $env:GITHUB_WORKSPACE '.github/windows-known-test-failures.txt') |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ -and -not $_.StartsWith('#') }
+          Write-Host "Skipping $($known.Count) known Windows failures."
+          $skips = $known | ForEach-Object { '--skip'; $_ }
+          cargo test --locked --lib -- --skip live_ --skip agent_sessions:: @skips
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --lib -- agent_sessions:: --skip live_ @skips --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   validate-release:
     name: Validate release
     # Only the public repository publishes releases, so each release comes
