@@ -90,6 +90,25 @@ pub(crate) fn prepare(app_data_dir: &Path) -> Result<(PathBuf, Migration), Strin
 /// removes the old copy.
 pub(crate) fn migrate(legacy_root: &Path, root: &Path) -> Migration {
     let mut migration = Migration::default();
+    // A link as the old `bin` folder would lead the move outside the app
+    // data directory, so Halv leaves it as it is.
+    match fs::symlink_metadata(legacy_root) {
+        Ok(metadata) => {
+            if let Err(error) = check_owned_dir(&metadata) {
+                migration
+                    .errors
+                    .push(format!("{}: {error}", legacy_root.display()));
+                return migration;
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return migration,
+        Err(error) => {
+            migration
+                .errors
+                .push(format!("{}: {error}", legacy_root.display()));
+            return migration;
+        }
+    }
     for name in AGENT_DIRECTORY_NAMES {
         let legacy = legacy_root.join(name);
         if let Err(error) = migrate_agent(&legacy, &root.join(name), &mut migration) {
@@ -581,6 +600,29 @@ mod tests {
         assert!(!root.join("claude/9.9.9").exists());
         assert!(outside.join("9.9.9/claude").is_file());
         assert!(outside.join("codex/1.0.0/bin/codex").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_bin_folder_that_is_a_link_is_not_moved() {
+        use std::os::unix::fs::symlink;
+        let scratch = Scratch::new("bin-link");
+        let app_data_dir = scratch.app_data_dir();
+        let outside = scratch.0.join("outside");
+        write_legacy_install(&outside);
+        symlink(outside.join("bin"), app_data_dir.join("bin")).expect("bin link");
+        let root = ensure_for(&app_data_dir, true).expect("root");
+
+        let migration = migrate(&app_data_dir.join("bin"), &root);
+        assert_eq!(migration.errors.len(), 1, "{:?}", migration.errors);
+        assert!(migration.moved.is_empty());
+        assert!(outside.join("bin/claude/2.1.332/claude").is_file());
+        assert!(outside.join("bin/codex/0.172.0/bin/codex").is_file());
+        assert!(!root.join("claude").exists());
+        assert!(fs::symlink_metadata(app_data_dir.join("bin"))
+            .expect("bin link")
+            .file_type()
+            .is_symlink());
     }
 
     #[cfg(unix)]
