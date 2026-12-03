@@ -7,7 +7,7 @@ import {
   MIN_ALIVE_AFTER_HOOK_SECONDS,
   evaluateRun,
   hostsBlockLines,
-  isFirstSendCrash,
+  failedOnlyWith,
   newHalvCrashReports,
   parseSha256Sums,
   readCliMarkers,
@@ -277,25 +277,17 @@ function verdictWith(codes: string[]) {
   };
 }
 
-test("isFirstSendCrash accepts only the crash after the hook", () => {
-  assert.equal(
-    isFirstSendCrash(
-      verdictWith([FAILURE_CODES.prompt, FAILURE_CODES.exited, FAILURE_CODES.crash, FAILURE_CODES.revoked]),
-    ).ok,
-    true,
-  );
-  assert.equal(isFirstSendCrash(verdictWith([FAILURE_CODES.exited, FAILURE_CODES.revoked])).ok, true);
-  // A driver, install or package failure is not a reproduced crash.
-  for (const setup of [FAILURE_CODES.ui, FAILURE_CODES.hook, FAILURE_CODES.signature, FAILURE_CODES.version]) {
-    assert.equal(
-      isFirstSendCrash(verdictWith([setup, FAILURE_CODES.exited, FAILURE_CODES.crash])).ok,
-      false,
-    );
+test("failedOnlyWith accepts only the expected failure codes", () => {
+  const version = [FAILURE_CODES.version];
+  assert.equal(failedOnlyWith(verdictWith(version), version).ok, true);
+  // A driver, install or package failure next to the expected one does not count.
+  for (const other of [FAILURE_CODES.ui, FAILURE_CODES.hook, FAILURE_CODES.signature, FAILURE_CODES.crash]) {
+    assert.equal(failedOnlyWith(verdictWith([FAILURE_CODES.version, other]), version).ok, false);
   }
-  assert.equal(isFirstSendCrash(verdictWith([FAILURE_CODES.crash])).ok, false);
-  assert.equal(isFirstSendCrash(verdictWith([FAILURE_CODES.exited])).ok, false);
-  assert.equal(isFirstSendCrash(verdictWith([])).ok, false);
-  assert.equal(isFirstSendCrash({ runs: [] }).ok, false);
+  assert.equal(failedOnlyWith(verdictWith([FAILURE_CODES.prompt]), version).ok, false);
+  assert.equal(failedOnlyWith(verdictWith([]), version).ok, false);
+  assert.equal(failedOnlyWith({ runs: [] }, version).ok, false);
+  assert.equal(failedOnlyWith({ passed: true, runs: [{ passed: true, failures: [] }] }, version).ok, false);
 });
 
 test("signedByTeam needs the Developer ID Application of the Halv team", () => {

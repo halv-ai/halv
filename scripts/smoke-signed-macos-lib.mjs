@@ -278,47 +278,32 @@ export function signedByTeam(output, teamId = EXPECTED_TEAM_ID) {
   );
 }
 
-/** Failure codes that say the test itself did not get to the first Send. */
-const SETUP_FAILURES = new Set([
-  FAILURE_CODES.signature,
-  FAILURE_CODES.version,
-  FAILURE_CODES.ui,
-  FAILURE_CODES.hook,
-  FAILURE_CODES.windowError,
-]);
-
 /**
- * Checks that a failed run failed like the first-Send crash of v1.0.4: the
- * driver reached the Send, the hook ran, then the app ended with a crash
- * report or a `revoked access` line. Any other failure (driver, install,
- * package identity, runner) does not count as a reproduced crash.
+ * Checks that a failed run failed for exactly the expected reasons. A
+ * control that feeds the smoke test one known defect uses it: any other
+ * failure (driver, install, package identity, runner) does not count.
  *
+ * @param {object} verdict          verdict.json of the smoke test
+ * @param {string[]} expectedCodes  the failure codes that must be found
  * @returns {{ok: boolean, reason: string}}
  */
-export function isFirstSendCrash(verdict) {
+export function failedOnlyWith(verdict, expectedCodes) {
   const runs = verdict?.runs ?? [];
   if (runs.length === 0) {
     return { ok: false, reason: "the report has no run" };
   }
-  const run = runs[runs.length - 1];
-  if (run.passed) {
-    return { ok: false, reason: "the run passed" };
+  if (verdict.passed || runs.every((run) => run.passed)) {
+    return { ok: false, reason: "the smoke test passed" };
   }
-  const found = new Set(run.failures.map((failure) => failure.code));
-  const setup = [...found].filter((code) => SETUP_FAILURES.has(code));
-  if (setup.length > 0) {
-    return { ok: false, reason: `the run failed before the crash could happen: ${setup.join(", ")}` };
+  const expected = [...new Set(expectedCodes)].sort();
+  const found = [...new Set(runs.flatMap((run) => run.failures.map((failure) => failure.code)))].sort();
+  if (found.join(",") !== expected.join(",")) {
+    return {
+      ok: false,
+      reason: `failure codes are ${found.join(", ") || "none"}, expected ${expected.join(", ")}`,
+    };
   }
-  if (!found.has(FAILURE_CODES.exited)) {
-    return { ok: false, reason: "the app did not end after the hook" };
-  }
-  if (!found.has(FAILURE_CODES.crash) && !found.has(FAILURE_CODES.revoked)) {
-    return { ok: false, reason: "no crash report and no revoked access line" };
-  }
-  return {
-    ok: true,
-    reason: `first-Send crash: ${[...found].sort().join(", ")}`,
-  };
+  return { ok: true, reason: `failed only with ${expected.join(", ")}` };
 }
 
 /** The text of the job summary for one run. */

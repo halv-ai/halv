@@ -8,8 +8,11 @@
 //       [--ci]
 //   node scripts/smoke-signed-macos.mjs update --from-dmg <stable.dmg>
 //       --from-version A.B.C --tarball <Halv.app.tar.gz> --version X.Y.Z
-//       --home <new folder> --out <report folder> [--sha256sums <file>]...
-//       [--ci]
+//       --home <new folder> --out <report folder>
+//       [--from-sha256sums <SHA256SUMS of the stable release>]
+//       [--sha256sums <SHA256SUMS of the tarball>] [--ci]
+//   node scripts/smoke-signed-macos.mjs expect-failure --verdict <verdict.json>
+//       --codes <code,...>
 //
 // `fresh` installs the DMG like a user: the DMG gets the quarantine
 // attribute, the app is copied out of the mounted image and LaunchServices
@@ -21,6 +24,9 @@
 // `update` makes the profile with the stable DMG, then replaces the app with
 // the bundle of the updater archive (the file that the updater installs) and
 // opens it on the same profile.
+//
+// `expect-failure` checks that a failed run failed with exactly the given
+// failure codes (a control with one known defect).
 //
 // --ci also enables Gatekeeper and points the production hosts of Halv to
 // 0.0.0.0 in /etc/hosts. It needs passwordless sudo (GitHub runners).
@@ -61,7 +67,7 @@ import {
   evaluateRun,
   formatVerdict,
   hostsBlockLines,
-  isFirstSendCrash,
+  failedOnlyWith,
   newHalvCrashReports,
   parseSha256Sums,
   readCliMarkers,
@@ -361,20 +367,37 @@ function alive(pid) {
   }
 }
 
-async function launch(report, app, home) {
+async function launch(report, app, home, diagnosticLaunch) {
   const before = new Set(halvPids(report));
-  const env = [
+  const envValues = [
     `HOME=${home}`,
     `CFFIXED_USER_HOME=${home}`,
     `TMPDIR=${join(home, "tmp")}/`,
     `PATH=${join(home, ".smoke", "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`,
     "LANG=en_US.UTF-8",
-  ].flatMap((value) => ["--env", value]);
-  const args = ["-n", "-F", ...env, "-a", app];
-  report.log(`$ open ${args.join(" ")}`);
-  // `open` can wait for the Gatekeeper prompt, so it runs in the background.
-  const opener = spawn("open", args, { stdio: "ignore" });
-  opener.on("exit", (code) => report.log(`open exited with ${code}`));
+  ];
+  if (diagnosticLaunch === "direct") {
+    // DIAGNOSTIC ONLY, never in the release gate: runs the app binary
+    // without LaunchServices, like the QA rig that saw the 1.0.4 crash, so
+    // the app is not translocated.
+    const binary = join(app, "Contents", "MacOS", "halv");
+    report.log(`$ env -i ${envValues.join(" ")} ${binary} (diagnostic launch)`);
+    const env = Object.fromEntries(envValues.map((value) => value.split(/=(.*)/s).slice(0, 2)));
+    const child = spawn(binary, [], {
+      cwd: home,
+      env: { ...env, USER: userInfo().username, LOGNAME: userInfo().username, SHELL: "/bin/zsh" },
+      stdio: ["ignore", "ignore", "ignore"],
+      detached: true,
+    });
+    child.on("exit", (code, signal) => report.log(`app binary exited with ${code ?? signal}`));
+    child.unref();
+  } else {
+    const args = ["-n", "-F", ...envValues.flatMap((value) => ["--env", value]), "-a", app];
+    report.log(`$ open ${args.join(" ")}`);
+    // `open` can wait for the Gatekeeper prompt, so it runs in the background.
+    const opener = spawn("open", args, { stdio: "ignore" });
+    opener.on("exit", (code) => report.log(`open exited with ${code}`));
+  }
   // The app process starts while Gatekeeper still verifies it, and its
   // window shows only after the user answers the prompt. Answer the prompt
   // until the app has a window.
@@ -710,7 +733,10 @@ async function stopApp(report, pid, app, home) {
 }
 
 // One launch of an installed app on the profile, up to the end of the watch.
-async function runOnce(report, { label, app, home, expectedVersion, prompt, checks, afterUpdate }) {
+async function runOnce(
+  report,
+  { label, app, home, expectedVersion, prompt, checks, afterUpdate, diagnosticLaunch },
+) {
   report.log(`=== ${label}`);
   report.facts = { label };
   const version = appVersion(report, app);
@@ -723,7 +749,7 @@ async function runOnce(report, { label, app, home, expectedVersion, prompt, chec
   let watch = { hookRan: false, promptReceived: false, aliveAfterHookSeconds: null, appExited: false };
   let historyPresent = null;
   try {
-    pid = await launch(report, app, home);
+    pid = await launch(report, app, home, diagnosticLaunch);
     await sleep(5000);
     if (afterUpdate) {
       const nodes = readTree(report, pid, "reopened");
@@ -792,19 +818,22 @@ function summarize(report, result) {
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  if (options.mode === "expect-crash") {
-    // The negative control passes only when the run failed like the crash
-    // of v1.0.4, not for any other reason.
-    if (!options.verdict) {
-      throw new Error("--verdict is required");
+  if (options.mode === "expect-failure") {
+    // A control that gives the smoke test one known defect passes only when
+    // the run failed for that reason, not for any other.
+    if (!options.verdict || !options.codes) {
+      throw new Error("--verdict and --codes are required");
     }
-    const check = isFirstSendCrash(JSON.parse(readFileSync(resolve(options.verdict), "utf8")));
-    console.log(`negative control: ${check.ok ? "reproduced" : "NOT reproduced"} (${check.reason})`);
+    const check = failedOnlyWith(
+      JSON.parse(readFileSync(resolve(options.verdict), "utf8")),
+      options.codes.split(","),
+    );
+    console.log(`expected failure: ${check.ok ? "yes" : "NO"} (${check.reason})`);
     process.exitCode = check.ok ? 0 : 1;
     return;
   }
   if (!["fresh", "update"].includes(options.mode)) {
-    throw new Error("usage: smoke-signed-macos.mjs fresh|update|expect-crash ...");
+    throw new Error("usage: smoke-signed-macos.mjs fresh|update|expect-failure ...");
   }
   for (const required of ["version", "home", "out"]) {
     if (!options[required]) {
@@ -850,6 +879,18 @@ async function main() {
     result.testedFiles = { [basename(options.dmg)]: sha256Hex(readFileSync(resolve(options.dmg))) };
     const app = installFromDmg(report, resolve(options.dmg), home, installDir);
     const checks = signatureChecks(report, app);
+    const diagnosticLaunch = options.diagnosticLaunch;
+    if (diagnosticLaunch !== undefined) {
+      if (!["direct", "open-unquarantined"].includes(diagnosticLaunch)) {
+        throw new Error("--diagnostic-launch must be direct or open-unquarantined");
+      }
+      // DIAGNOSTIC ONLY, never in the release gate. Both ways keep the app
+      // out of App Translocation; Gatekeeper stays on.
+      result.diagnosticLaunch = diagnosticLaunch;
+      if (diagnosticLaunch === "open-unquarantined") {
+        run(report, "xattr", ["-dr", "com.apple.quarantine", app], { allowFail: false });
+      }
+    }
     result.runs.push(
       await runOnce(report, {
         label: `first launch and first agent Send (${options.version})`,
@@ -858,6 +899,7 @@ async function main() {
         expectedVersion: options.version,
         prompt,
         checks,
+        diagnosticLaunch,
       }),
     );
   } else {
@@ -868,7 +910,7 @@ async function main() {
     }
     const fromDmg = resolve(options.fromDmg);
     const tarball = resolve(options.tarball);
-    checkSha256(report, fromDmg, options.sha256sums);
+    checkSha256(report, fromDmg, options.fromSha256sums ? [options.fromSha256sums] : []);
     checkSha256(report, tarball, options.sha256sums);
     result.title = `Update ${options.fromVersion} -> ${options.version} on one profile`;
     result.testedFiles = { [basename(tarball)]: sha256Hex(readFileSync(tarball)) };
