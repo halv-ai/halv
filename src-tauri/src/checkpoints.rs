@@ -50,6 +50,22 @@ pub struct Checkpoint {
     pub created_at: String,
 }
 
+/// Which exact bytes a checkpoint recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExactBytes {
+    /// The checkpoint has the exact bytes of each regular file. A file
+    /// with a `filter` attribute (for example git-lfs) comes back through
+    /// its filter, as before.
+    Complete,
+    /// The checkpoint does not have the exact bytes of some files, for
+    /// example of a file that changed while Halv recorded the checkpoint.
+    Partial,
+    /// The checkpoint has no record of exact bytes. An older Halv version
+    /// made it, or Halv could not write the record.
+    Unrecorded,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointPreview {
@@ -57,6 +73,12 @@ pub struct CheckpointPreview {
     pub modified: Vec<String>,
     pub created: Vec<String>,
     pub deleted: Vec<String>,
+    pub exact_bytes: ExactBytes,
+    /// The modified and created files that a restore writes in the
+    /// checkout form of git, and not from recorded exact bytes, and whose
+    /// bytes git can convert. Their line endings can differ from the
+    /// checkpoint.
+    pub checkout_form_files: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -67,6 +89,9 @@ pub struct CheckpointRestoreResult {
     pub modified: Vec<String>,
     pub created: Vec<String>,
     pub deleted: Vec<String>,
+    pub exact_bytes: ExactBytes,
+    /// See `CheckpointPreview::checkout_form_files`.
+    pub checkout_form_files: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -163,6 +188,10 @@ impl Drop for TemporaryIndex {
 struct Snapshot {
     tree: String,
     raw_tree: Option<String>,
+    /// The regular files without a filter that `raw_tree` does not have,
+    /// because they changed while Halv read them. Empty when `raw_tree` is
+    /// `None`.
+    missing_raw: Vec<Vec<u8>>,
     /// The index that `git add` filled. Its stat data match the worktree.
     index: TemporaryIndex,
 }
@@ -183,6 +212,34 @@ impl Snapshot {
     }
 }
 
+/// The raw tree of a stored checkpoint, and the files that it does not
+/// have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RawTreeRecord {
+    tree: String,
+    missing: MissingExactBytes,
+}
+
+/// The regular files without a filter whose exact bytes a checkpoint did
+/// not record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MissingExactBytes {
+    /// These files. An empty set means that the record is complete.
+    Paths(BTreeSet<String>),
+    /// Each file: Halv could not record the exact bytes.
+    All,
+}
+
+impl RawTreeRecord {
+    fn exact_bytes(record: Option<&Self>) -> ExactBytes {
+        match record.map(|record| &record.missing) {
+            Some(MissingExactBytes::Paths(paths)) if paths.is_empty() => ExactBytes::Complete,
+            Some(_) => ExactBytes::Partial,
+            None => ExactBytes::Unrecorded,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct ChangeSet {
     modified: Vec<String>,
@@ -190,13 +247,21 @@ struct ChangeSet {
     deleted: Vec<String>,
 }
 
+/// What a restore writes in the checkout form of git.
+struct CheckoutForm {
+    exact_bytes: ExactBytes,
+    files: Vec<String>,
+}
+
 impl ChangeSet {
-    fn preview(&self, checkpoint_id: String) -> CheckpointPreview {
+    fn preview(&self, checkpoint_id: String, checkout_form: CheckoutForm) -> CheckpointPreview {
         CheckpointPreview {
             checkpoint_id,
             modified: self.modified.clone(),
             created: self.created.clone(),
             deleted: self.deleted.clone(),
+            exact_bytes: checkout_form.exact_bytes,
+            checkout_form_files: checkout_form.files,
         }
     }
 }
@@ -299,7 +364,12 @@ fn record_checkpoint(
 ) -> CheckpointResult<(Checkpoint, Snapshot)> {
     let snapshot = build_snapshot(storage, repository)?;
     let tree_sha = snapshot.tree.clone();
-    let commit_sha = commit_tree(repository, &tree_sha, snapshot.raw_tree.as_deref())?;
+    let commit_sha = commit_tree(
+        repository,
+        &tree_sha,
+        snapshot.raw_tree.as_deref(),
+        &snapshot.missing_raw,
+    )?;
     let id = new_uuid_v4();
     let checkpoint_ref = checkpoint_ref(&id)?;
     run_git(
@@ -404,14 +474,21 @@ fn preview_checkpoint(
     let repository = validate_checkpoint_repository(&checkpoint)?;
     let lock = repository_lock(&repository.root);
     let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
-    let raw_tree = checkpoint_raw_tree(&repository.root, &checkpoint)?;
+    let raw_record = checkpoint_raw_tree(&repository.root, &checkpoint)?;
     let current = build_snapshot(storage, &repository)?;
     let target = SnapshotTrees {
         tree: &checkpoint.tree_sha,
-        raw: raw_tree.as_deref(),
+        raw: raw_record.as_ref().map(|record| record.tree.as_str()),
     };
     let changes = snapshot_changes(&repository.root, &current.trees(), &target)?;
-    Ok(changes.preview(checkpoint.id))
+    let checkout_form = checkout_form(
+        &repository.root,
+        &current,
+        &target,
+        raw_record.as_ref(),
+        &changes,
+    )?;
+    Ok(changes.preview(checkpoint.id, checkout_form))
 }
 
 fn restore_checkpoint(
@@ -425,7 +502,7 @@ fn restore_checkpoint(
     let repository = validate_checkpoint_repository(&checkpoint)?;
     let lock = repository_lock(&repository.root);
     let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
-    let raw_tree = checkpoint_raw_tree(&repository.root, &checkpoint)?;
+    let raw_record = checkpoint_raw_tree(&repository.root, &checkpoint)?;
     let (safety, safety_snapshot) = record_checkpoint(
         storage,
         &repository,
@@ -442,9 +519,16 @@ fn restore_checkpoint(
     )?;
     let target = SnapshotTrees {
         tree: &checkpoint.tree_sha,
-        raw: raw_tree.as_deref(),
+        raw: raw_record.as_ref().map(|record| record.tree.as_str()),
     };
     let changes = snapshot_changes(&repository.root, &safety_snapshot.trees(), &target)?;
+    let checkout_form = checkout_form(
+        &repository.root,
+        &safety_snapshot,
+        &target,
+        raw_record.as_ref(),
+        &changes,
+    )?;
 
     if let Err(error) = apply_snapshot(&repository, &safety_snapshot, &target, &changes) {
         let rollback = rollback_to_safety(storage, &repository, &safety_snapshot.trees());
@@ -462,6 +546,8 @@ fn restore_checkpoint(
         modified: changes.modified,
         created: changes.created,
         deleted: changes.deleted,
+        exact_bytes: checkout_form.exact_bytes,
+        checkout_form_files: checkout_form.files,
     })
 }
 
@@ -587,90 +673,103 @@ fn validate_checkpoint_repository(checkpoint: &Checkpoint) -> CheckpointResult<R
 /// Reads the worktree into a snapshot.
 ///
 /// The temporary index starts as a copy of the index of the user. `git add`
-/// then hashes only the files whose stat data changed. The raw index of the
-/// repository (see `RawIndex`) gives the exact bytes of each regular file in
-/// the same way. Both records must come from the same version of each file:
-/// when a file changes while Halv reads it, Halv reads the worktree again.
-/// When a file keeps changing, the raw tree does not record it, and a
-/// restore gives it back in the checkout form of git.
+/// then hashes only the files whose stat data changed. This one `git add`
+/// gives the tree of the snapshot: a later record never moves the tree
+/// forward, so that an edit after the start of the snapshot (for example by
+/// the agent of the turn) is not in it. The raw index of the repository
+/// (see `RawIndex`) gives the exact bytes of each regular file in the same
+/// way. Both records must come from the same version of each file. When a
+/// file changed after `git add` read it, the raw tree does not record it:
+/// the snapshot lists it in `missing_raw`, and a restore gives it back in
+/// the checkout form of its git blob.
 fn build_snapshot(storage: &Storage, repository: &Repository) -> CheckpointResult<Snapshot> {
     let temporary_index = TemporaryIndex::new();
     if repository.index_path.exists() {
         fs::copy(&repository.index_path, &temporary_index.path)?;
     }
-    let raw_index = match RawIndex::open(storage, repository) {
-        Ok(raw_index) => Some(raw_index),
-        Err(error) => {
-            eprintln!("failed to open the raw index of a checkpoint: {error}");
-            None
-        }
-    };
-    let mut raw_tree = None;
-    for pass in 0..2 {
-        let Some(record) = record_worktree(repository, &temporary_index.path, raw_index.as_ref())?
-        else {
-            break;
-        };
-        match write_raw_tree(&repository.root, &record.files) {
-            Ok(tree) => {
-                raw_tree = Some(tree);
-                break;
-            }
-            Err(error) => {
-                eprintln!("failed to write the raw tree of a checkpoint: {error}");
-                // For example, `git gc` removed a raw blob that the raw
-                // index still names. Then Halv reads each file again.
-                if pass == 0 {
-                    if let Some(raw_index) = &raw_index {
-                        raw_index.discard()?;
-                    }
-                }
-            }
-        }
-    }
+    add_worktree(repository, &temporary_index.path)?;
+    capture_hook(CapturePoint::Added);
     let output = run_git(
         &repository.root,
         ["write-tree"],
         Some(&temporary_index.path),
     )?;
     let tree = stdout_text("write-tree", &output)?;
+    let (raw_tree, missing_raw) = match RawIndex::open(storage, repository) {
+        Ok(raw_index) => record_raw_tree(repository, &temporary_index.path, &raw_index)?,
+        Err(error) => {
+            eprintln!("failed to open the raw index of a checkpoint: {error}");
+            (None, Vec::new())
+        }
+    };
     Ok(Snapshot {
         tree,
         raw_tree,
+        missing_raw,
         index: temporary_index,
     })
 }
 
-/// How many times a snapshot reads the worktree when files change while
-/// Halv reads them.
-const CAPTURE_ATTEMPTS: usize = 3;
-
-/// Adds the worktree to the temporary index, and records the exact bytes of
-/// its regular files in the raw index. Gives `None` when the raw index is
-/// not available. Then the snapshot has only the git blobs.
-fn record_worktree(
+/// Records the exact bytes of the files of the temporary index, and writes
+/// the raw tree. Gives the raw tree, or `None` when Halv could not record
+/// the exact bytes, and the files that the raw tree does not have.
+fn record_raw_tree(
     repository: &Repository,
     index: &Path,
-    raw_index: Option<&RawIndex>,
-) -> CheckpointResult<Option<RawRecord>> {
-    let mut seed = true;
-    for attempt in 1..=CAPTURE_ATTEMPTS {
-        add_worktree(repository, index)?;
-        capture_hook(CapturePoint::Added);
-        let Some(raw_index) = raw_index else {
-            return Ok(None);
-        };
-        let record = match raw_index.record(index, seed) {
-            Ok(record) => record,
+    raw_index: &RawIndex,
+) -> CheckpointResult<(Option<String>, Vec<Vec<u8>>)> {
+    for pass in 0..2 {
+        let record = match record_worktree(index, raw_index) {
+            Ok(Some(record)) => record,
+            Ok(None) => return Ok((None, Vec::new())),
             Err(error) => {
                 eprintln!("failed to record the exact bytes of a checkpoint: {error}");
-                return Ok(None);
+                return Ok((None, Vec::new()));
             }
         };
-        if record.unstable > 0 && record.seeded {
-            // A file (for example `.gitattributes`) changed while Halv
-            // started the raw index. Do not keep the entries that it copied,
-            // and read each file in the next attempt.
+        match write_raw_tree(&repository.root, &record.files) {
+            Ok(tree) => {
+                if !record.unstable.is_empty() {
+                    eprintln!(
+                        "{} files changed while Halv recorded a checkpoint; the checkpoint keeps only their git blobs",
+                        record.unstable.len()
+                    );
+                }
+                return Ok((Some(tree), record.unstable));
+            }
+            Err(error) => {
+                eprintln!("failed to write the raw tree of a checkpoint: {error}");
+                // For example, `git gc` removed a raw blob that the raw
+                // index still names. Then Halv reads each file again.
+                if pass == 0 {
+                    raw_index.discard()?;
+                }
+            }
+        }
+    }
+    Ok((None, Vec::new()))
+}
+
+/// How many times a snapshot records the exact bytes when files change
+/// while Halv reads them.
+const CAPTURE_ATTEMPTS: usize = 3;
+
+/// Records the exact bytes of the regular files of the temporary index in
+/// the raw index. The temporary index does not change: a file that changed
+/// after `git add` read it stays out of the record. Halv reads a file again
+/// only when its raw bytes changed and the file is again the version that
+/// `git add` read. Gives `None` when the record failed.
+fn record_worktree(index: &Path, raw_index: &RawIndex) -> CheckpointResult<Option<RawRecord>> {
+    let mut seed = true;
+    for attempt in 1..=CAPTURE_ATTEMPTS {
+        let record = raw_index.record(index, seed)?;
+        if record.unstable.is_empty() {
+            return Ok(Some(record));
+        }
+        if record.seeded && record.attributes_unstable {
+            // A `.gitattributes` file changed while Halv started the raw
+            // index. Do not keep the entries that it copied, and read each
+            // file in the next attempt.
             raw_index.discard()?;
             seed = false;
             if attempt == CAPTURE_ATTEMPTS {
@@ -678,14 +777,7 @@ fn record_worktree(
             }
             continue;
         }
-        if record.unstable == 0 {
-            return Ok(Some(record));
-        }
-        if attempt == CAPTURE_ATTEMPTS {
-            eprintln!(
-                "{} files changed while Halv recorded a checkpoint; the checkpoint keeps only their git blobs",
-                record.unstable
-            );
+        if !record.retryable || attempt == CAPTURE_ATTEMPTS {
             return Ok(Some(record));
         }
     }
@@ -739,8 +831,10 @@ fn add_worktree(repository: &Repository, index: &Path) -> CheckpointResult<()> {
 /// The points of a snapshot where a test can change the worktree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CapturePoint {
-    /// After `git add`, before the raw record.
+    /// After `git add`, before the raw records.
     Added,
+    /// At the start of each raw record.
+    Recording,
     /// After the raw record, before the checks. `read` is the count of files
     /// that git read for the raw record.
     Recorded { read: usize },
@@ -779,9 +873,15 @@ struct RawRecord {
     /// The files with their raw blobs, in index order. The mode is the
     /// mode in the snapshot tree.
     files: Vec<FileEntry>,
-    /// The count of files that changed while Halv read them. The raw
+    /// The files that changed while Halv read them, in index order. The raw
     /// record does not have these files.
-    unstable: usize,
+    unstable: Vec<Vec<u8>>,
+    /// Whether another record can give the exact bytes of an unstable
+    /// file: the file is again the version that `git add` read, but the
+    /// raw index read another version.
+    retryable: bool,
+    /// Whether an unstable file is a `.gitattributes` file.
+    attributes_unstable: bool,
     /// Whether this record started the raw index from the temporary index.
     seeded: bool,
 }
@@ -976,9 +1076,11 @@ impl RawIndex {
     /// form, for the raw index the exact bytes. When neither index reports
     /// a file, the file has one version F, the git blob is clean(F), and the
     /// raw blob is F. Each other file is unstable, and the record leaves it
-    /// out. With `seed`, a missing raw index starts from the temporary index
-    /// (see `seed`).
+    /// out. The temporary index never changes here, thus the git blob of an
+    /// unstable file stays the version that `git add` read. With `seed`, a
+    /// missing raw index starts from the temporary index (see `seed`).
     fn record(&self, index: &Path, seed: bool) -> CheckpointResult<RawRecord> {
+        capture_hook(CapturePoint::Recording);
         let (files, sparse) = snapshot_files(&self.root, index)?;
         let seeded = seed && !sparse && !self.index_path().exists();
         if seeded {
@@ -1044,10 +1146,14 @@ impl RawIndex {
             ["ls-files", "--modified", "--deleted", "-z"],
             Some(index),
         )?;
-        let mut unstable = null_separated_paths(&changed.stdout);
-        unstable.extend(self.changed_paths()?);
+        // A file that changed after `git add` read it: its git blob is the
+        // older version, which the raw index cannot read again.
+        let changed_after_add = null_separated_paths(&changed.stdout);
+        let changed_raw = self.changed_paths()?;
         let mut raw_files = Vec::new();
-        let mut unstable_count = 0;
+        let mut unstable = Vec::new();
+        let mut retryable = false;
+        let mut attributes_unstable = false;
         for file in files {
             if filtered.contains(&file.path) {
                 continue;
@@ -1055,20 +1161,31 @@ impl RawIndex {
             let raw = recorded
                 .get(&file.path)
                 .filter(|(mode, _)| is_regular_file_mode(mode));
+            let after_add = changed_after_add.contains(&file.path);
             match raw {
-                Some((_, object_id)) if !unstable.contains(&file.path) => {
+                Some((_, object_id)) if !after_add && !changed_raw.contains(&file.path) => {
                     raw_files.push(FileEntry {
                         mode: file.mode,
                         object_id: object_id.clone(),
                         path: file.path,
                     });
                 }
-                _ => unstable_count += 1,
+                _ => {
+                    retryable |= !after_add;
+                    attributes_unstable |= file
+                        .path
+                        .rsplit(|byte| *byte == b'/')
+                        .next()
+                        .is_some_and(|name| name == b".gitattributes");
+                    unstable.push(file.path);
+                }
             }
         }
         Ok(RawRecord {
             files: raw_files,
-            unstable: unstable_count,
+            unstable,
+            retryable,
+            attributes_unstable,
             seeded,
         })
     }
@@ -1107,13 +1224,21 @@ impl RawIndex {
             .iter()
             .map(|file| file.path.as_slice())
             .collect::<Vec<_>>();
-        let attributes = file_attributes(&self.root, index, &paths, &CONVERSION_ATTRIBUTES)?;
+        // `git add` read the `.gitattributes` files of the worktree. One
+        // can change after it, and the temporary index has the version that
+        // `git add` read. A file is converted when the attributes of either
+        // version say so, so that the seed keeps no converted entry.
+        let worktree = file_attributes(&self.root, index, &paths, &CONVERSION_ATTRIBUTES, false)?;
+        let cached = file_attributes(&self.root, index, &paths, &CONVERSION_ATTRIBUTES, true)?;
         let autocrlf = autocrlf_enabled(&self.root)?;
         let converted = paths
             .iter()
-            .zip(attributes.chunks(CONVERSION_ATTRIBUTES.len()))
-            .filter(|(_, values)| git_can_convert(values, autocrlf))
-            .map(|(path, _)| *path)
+            .zip(worktree.chunks(CONVERSION_ATTRIBUTES.len()))
+            .zip(cached.chunks(CONVERSION_ATTRIBUTES.len()))
+            .filter(|((_, worktree), cached)| {
+                git_can_convert(worktree, autocrlf) || git_can_convert(cached, autocrlf)
+            })
+            .map(|((path, _), _)| *path)
             .collect::<Vec<_>>();
         if !converted.is_empty() {
             let mut command = self.command(["update-index", "--force-remove", "-z", "--stdin"])?;
@@ -1271,7 +1396,7 @@ fn filtered_paths(
         .iter()
         .map(|file| file.path.as_slice())
         .collect::<Vec<_>>();
-    let filters = file_attributes(root, index, &paths, &["filter"])?;
+    let filters = file_attributes(root, index, &paths, &["filter"], false)?;
     Ok(paths
         .into_iter()
         .zip(filters)
@@ -1359,12 +1484,14 @@ impl AttributeValue {
 }
 
 /// Returns the values of `names` for each path: the values of path `i` are
-/// at `i * names.len()`, in the order of `names`.
+/// at `i * names.len()`, in the order of `names`. With `cached`, git reads
+/// only the `.gitattributes` files of the index.
 fn file_attributes(
     root: &Path,
     index: &Path,
     paths: &[&[u8]],
     names: &[&str],
+    cached: bool,
 ) -> CheckpointResult<Vec<AttributeValue>> {
     if paths.is_empty() || names.is_empty() {
         return Ok(Vec::new());
@@ -1375,6 +1502,9 @@ fn file_attributes(
         input.push(0);
     }
     let mut arguments = vec!["check-attr", "-z", "--stdin"];
+    if cached {
+        arguments.push("--cached");
+    }
     arguments.extend_from_slice(names);
     let output = run_git_with_input(root, arguments, Some(index), &input)?;
     let fields = output.stdout.split(|byte| *byte == 0).collect::<Vec<_>>();
@@ -1420,27 +1550,91 @@ fn gitlink_paths(root: &Path, index: &Path) -> CheckpointResult<Vec<Vec<u8>>> {
 /// The message of the commit that holds the raw tree of a checkpoint.
 const RAW_TREE_MESSAGE: &str = "halv checkpoint raw tree";
 
+/// The line of the raw tree commit message that lists the files without
+/// exact bytes: `all`, or a JSON array of paths.
+const MISSING_EXACT_BYTES: &str = "Missing exact bytes: ";
+
+/// The message of the raw tree commit: the first line, then the files
+/// without exact bytes, when there are any.
+fn raw_tree_message(missing: Option<&[Vec<u8>]>) -> String {
+    let mut message = RAW_TREE_MESSAGE.to_string();
+    match missing {
+        None => {
+            message.push_str("\n\n");
+            message.push_str(MISSING_EXACT_BYTES);
+            message.push_str("all");
+        }
+        Some([]) => {}
+        Some(paths) => {
+            let paths = paths
+                .iter()
+                .map(|path| String::from_utf8_lossy(path).into_owned())
+                .collect::<Vec<_>>();
+            // JSON escapes each line break and control character, so the
+            // list is one line.
+            let list = serde_json::to_string(&paths).unwrap_or_else(|_| "all".to_string());
+            message.push_str("\n\n");
+            message.push_str(MISSING_EXACT_BYTES);
+            message.push_str(&list);
+        }
+    }
+    message.push('\n');
+    message
+}
+
+/// Reads the files without exact bytes from the message of a raw tree
+/// commit. A list that Halv cannot read counts as each file.
+fn parse_missing_exact_bytes(message: &[u8]) -> MissingExactBytes {
+    let Some(value) = message
+        .split(|byte| *byte == b'\n')
+        .find_map(|line| line.strip_prefix(MISSING_EXACT_BYTES.as_bytes()))
+    else {
+        return MissingExactBytes::Paths(BTreeSet::new());
+    };
+    match serde_json::from_slice::<Vec<String>>(value) {
+        Ok(paths) => MissingExactBytes::Paths(paths.into_iter().collect()),
+        Err(_) => MissingExactBytes::All,
+    }
+}
+
 /// Creates the checkpoint commit. Its tree is the tree of git blobs. Its
 /// parents are the HEAD commit (if any), then a commit of the raw tree, so
-/// that the checkpoint ref keeps the raw blobs too.
+/// that the checkpoint ref keeps the raw blobs too. The message of the raw
+/// tree commit lists the files without exact bytes. When Halv could not
+/// record the exact bytes (`raw_tree` is `None`), the raw tree commit has
+/// an empty tree and says so, thus a restore does not take the checkpoint
+/// for one of an older Halv version.
 fn commit_tree(
     repository: &Repository,
     tree_sha: &str,
     raw_tree: Option<&str>,
+    missing_raw: &[Vec<u8>],
 ) -> CheckpointResult<String> {
-    let raw_commit = raw_tree
-        .map(|raw_tree| {
+    let raw = match raw_tree {
+        Some(raw_tree) => Some((raw_tree.to_string(), raw_tree_message(Some(missing_raw)))),
+        None => match write_raw_tree(&repository.root, &[]) {
+            Ok(empty) => Some((empty, raw_tree_message(None))),
+            Err(error) => {
+                eprintln!("failed to write the empty raw tree of a checkpoint: {error}");
+                None
+            }
+        },
+    };
+    let raw_commit = raw
+        .map(|(raw_tree, message)| {
+            // Only Halv reads this commit. A signature could ask the user
+            // for a key at each checkpoint. The message, which can name
+            // paths, goes on the standard input.
             halv_commit(
                 repository,
                 &[
                     "commit-tree".to_string(),
-                    // Only Halv reads this commit. A signature could ask
-                    // the user for a key at each checkpoint.
                     "--no-gpg-sign".to_string(),
-                    raw_tree.to_string(),
-                    "-m".to_string(),
-                    RAW_TREE_MESSAGE.to_string(),
+                    raw_tree,
+                    "-F".to_string(),
+                    "-".to_string(),
                 ],
+                Some(message.as_bytes()),
             )
         })
         .transpose()?;
@@ -1455,26 +1649,30 @@ fn commit_tree(
     }
     arguments.push("-m".to_string());
     arguments.push("halv checkpoint".to_string());
-    halv_commit(repository, &arguments)
+    halv_commit(repository, &arguments, None)
 }
 
-fn halv_commit(repository: &Repository, arguments: &[String]) -> CheckpointResult<String> {
+fn halv_commit(
+    repository: &Repository,
+    arguments: &[String],
+    input: Option<&[u8]>,
+) -> CheckpointResult<String> {
     let mut command = checkpoint_git_command(&repository.root, arguments, None)?;
     command
         .env("GIT_AUTHOR_NAME", "Halv")
         .env("GIT_AUTHOR_EMAIL", "checkpoint@halv.local")
         .env("GIT_COMMITTER_NAME", "Halv")
         .env("GIT_COMMITTER_EMAIL", "checkpoint@halv.local");
-    let output = command.output()?;
-    if !output.status.success() {
-        return Err(git_failure("commit-tree", &output));
-    }
+    let output = run_command(command, "commit-tree", input)?;
     stdout_text("commit-tree", &output)
 }
 
-/// Returns the raw tree of a checkpoint, or `None` for a checkpoint of an
-/// older Halv version.
-fn checkpoint_raw_tree(root: &Path, checkpoint: &Checkpoint) -> CheckpointResult<Option<String>> {
+/// Returns the raw tree of a checkpoint and the files that it does not
+/// have, or `None` for a checkpoint of an older Halv version.
+fn checkpoint_raw_tree(
+    root: &Path,
+    checkpoint: &Checkpoint,
+) -> CheckpointResult<Option<RawTreeRecord>> {
     let output = run_git(root, ["cat-file", "commit", &checkpoint.commit_sha], None)?;
     let parents = output
         .stdout
@@ -1503,19 +1701,113 @@ fn checkpoint_raw_tree(root: &Path, checkpoint: &Checkpoint) -> CheckpointResult
         .stdout
         .split(|byte| *byte == b'\n')
         .skip_while(|line| !line.is_empty())
-        .nth(1)
-        .unwrap_or_default();
-    if message != RAW_TREE_MESSAGE.as_bytes() {
+        .skip(1)
+        .collect::<Vec<_>>();
+    if message.first().copied().unwrap_or_default() != RAW_TREE_MESSAGE.as_bytes() {
         return Err(CheckpointError::Invalid(format!(
             "checkpoint `{}` has no raw tree commit",
             checkpoint.id
         )));
     }
+    let missing = parse_missing_exact_bytes(&message[1..].join(&b'\n'));
     let tree_expression = format!("{raw_commit}^{{tree}}");
     let output = run_git(root, ["rev-parse", "--verify", &tree_expression], None)?;
     let raw_tree = stdout_text("verify checkpoint raw tree", &output)?;
     validate_object_id("raw tree", &raw_tree)?;
-    Ok(Some(raw_tree))
+    Ok(Some(RawTreeRecord {
+        tree: raw_tree,
+        missing,
+    }))
+}
+
+/// Finds the modified and created files that a restore to `target` writes
+/// in the checkout form of git, and not from recorded exact bytes, and
+/// whose bytes git can convert (see `git_can_convert`). A file with a
+/// `filter` attribute is not in the list: it comes back through its
+/// filter, as in a checkpoint with complete exact bytes.
+fn checkout_form(
+    root: &Path,
+    current: &Snapshot,
+    target: &SnapshotTrees<'_>,
+    raw_record: Option<&RawTreeRecord>,
+    changes: &ChangeSet,
+) -> CheckpointResult<CheckoutForm> {
+    let exact_bytes = RawTreeRecord::exact_bytes(raw_record);
+    let written = changes
+        .modified
+        .iter()
+        .chain(&changes.created)
+        .collect::<BTreeSet<_>>();
+    let candidates = match raw_record.map(|record| &record.missing) {
+        Some(MissingExactBytes::Paths(paths)) => written
+            .into_iter()
+            .filter(|path| paths.contains(*path))
+            .cloned()
+            .collect::<Vec<_>>(),
+        // The regular files of the target that the raw tree does not have.
+        Some(MissingExactBytes::All) | None => {
+            let mut without_raw = tree_files(root, target.tree)?
+                .into_iter()
+                .map(|file| file.path)
+                .collect::<BTreeSet<_>>();
+            if let Some(raw_tree) = target.raw {
+                for file in tree_files(root, raw_tree)? {
+                    without_raw.remove(&file.path);
+                }
+            }
+            written
+                .into_iter()
+                .filter(|path| without_raw.contains(path.as_bytes()))
+                .cloned()
+                .collect()
+        }
+    };
+    if candidates.is_empty() {
+        return Ok(CheckoutForm {
+            exact_bytes,
+            files: candidates,
+        });
+    }
+    // The restore can change the attributes. Then Halv does not know the
+    // attributes of the checkout, and lists each file.
+    let attributes_change = changes
+        .modified
+        .iter()
+        .chain(&changes.created)
+        .chain(&changes.deleted)
+        .any(|path| path.rsplit('/').next() == Some(".gitattributes"));
+    if attributes_change {
+        return Ok(CheckoutForm {
+            exact_bytes,
+            files: candidates,
+        });
+    }
+    let paths = candidates
+        .iter()
+        .map(|path| path.as_bytes())
+        .collect::<Vec<_>>();
+    let attributes = file_attributes(
+        root,
+        &current.index.path,
+        &paths,
+        &CONVERSION_ATTRIBUTES,
+        false,
+    )?;
+    let autocrlf = autocrlf_enabled(root)?;
+    let filter = CONVERSION_ATTRIBUTES
+        .iter()
+        .position(|name| *name == "filter")
+        .unwrap_or(CONVERSION_ATTRIBUTES.len() - 1);
+    let files = candidates
+        .into_iter()
+        .zip(attributes.chunks(CONVERSION_ATTRIBUTES.len()))
+        .filter(|(_, values)| {
+            git_can_convert(values, autocrlf)
+                && !values.get(filter).is_some_and(|value| value.specified())
+        })
+        .map(|(path, _)| path)
+        .collect();
+    Ok(CheckoutForm { exact_bytes, files })
 }
 
 /// The changes from the `current` snapshot to the `target` snapshot. A
@@ -1701,7 +1993,7 @@ fn write_raw_files(
         .iter()
         .map(|file| file.path.as_slice())
         .collect::<Vec<_>>();
-    let filters = file_attributes(&repository.root, index, &paths, &["filter"])?;
+    let filters = file_attributes(&repository.root, index, &paths, &["filter"], false)?;
     let files = files
         .into_iter()
         .zip(filters)
@@ -2168,7 +2460,8 @@ mod tests {
     fn raw_bytes(root: &Path, checkpoint: &Checkpoint, path: &str) -> Option<Vec<u8>> {
         let raw_tree = checkpoint_raw_tree(root, checkpoint)
             .expect("read raw tree")
-            .expect("checkpoint has a raw tree");
+            .expect("checkpoint has a raw tree")
+            .tree;
         let output = Command::new("git")
             .current_dir(root)
             .args(["cat-file", "blob", &format!("{raw_tree}:{path}")])
@@ -2574,6 +2867,11 @@ mod tests {
                 result.modified.contains(&"eol-only.txt".to_string()),
                 "{setup:?}: a change of line endings alone must be restored: {result:?}"
             );
+            assert_eq!(result.exact_bytes, ExactBytes::Complete, "{setup:?}");
+            assert!(
+                result.checkout_form_files.is_empty(),
+                "{setup:?}: {result:?}"
+            );
             assert_eq!(read_all(), before, "{setup:?}: restored bytes differ");
             assert!(!root.join("later.txt").exists());
             // The index gets the git blobs, so git sees no change in the
@@ -2679,7 +2977,23 @@ mod tests {
             make_older_checkpoint(&storage.storage, &repository, &mut checkpoint);
 
             fs::write(repository.root.join("tracked.txt"), "later\n").expect("write later state");
-            restore_checkpoint(&storage.storage, &checkpoint.id).expect("restore checkpoint");
+            let preview =
+                preview_checkpoint(&storage.storage, &checkpoint.id).expect("preview checkpoint");
+            assert_eq!(preview.exact_bytes, ExactBytes::Unrecorded);
+            // Without a conversion, the checkout form is the exact bytes.
+            let expected = if autocrlf {
+                vec!["tracked.txt".to_string()]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(
+                preview.checkout_form_files, expected,
+                "autocrlf: {autocrlf}"
+            );
+            let result =
+                restore_checkpoint(&storage.storage, &checkpoint.id).expect("restore checkpoint");
+            assert_eq!(result.exact_bytes, ExactBytes::Unrecorded);
+            assert_eq!(result.checkout_form_files, expected, "autocrlf: {autocrlf}");
             let restored =
                 fs::read(repository.root.join("tracked.txt")).expect("read tracked file");
             if autocrlf {
@@ -2952,29 +3266,108 @@ mod tests {
     }
 
     /// The case of the review: an agent writes a file after `git add` read
-    /// it. The raw tree must not get the new bytes while the git tree keeps
-    /// the old blob.
+    /// it, while the raw index is cold. The checkpoint must keep the version
+    /// that `git add` read, in both trees or only in the git tree, and must
+    /// not move forward to the edit. The file loses only its exact bytes,
+    /// and the checkpoint records that.
     #[test]
-    fn a_file_that_changes_after_git_add_is_read_again() {
+    fn a_file_that_changes_after_git_add_keeps_its_version_from_before_the_edit() {
         let repository = crlf_repository("race");
         let storage = TestStorage::new("race");
         let root = repository.root.clone();
-        let mut edited = false;
-        let _hook = CaptureHook::set({
+        let records = std::rc::Rc::new(std::cell::Cell::new(0));
+        let hook = CaptureHook::set({
             let root = root.clone();
-            move |point| {
-                if point == CapturePoint::Added && !edited {
-                    edited = true;
+            let records = records.clone();
+            move |point| match point {
+                CapturePoint::Added => {
                     fs::write(root.join("a.txt"), "agent edit\r\n").expect("edit a.txt");
                 }
+                CapturePoint::Recording => records.set(records.get() + 1),
+                CapturePoint::Recorded { .. } => {}
             }
         });
 
         let checkpoint = checkpoint(&storage.storage, &repository, "session-race");
-        assert_eq!(git_blob(&root, &checkpoint, "a.txt"), b"agent edit\n");
+        drop(hook);
+        // Another record cannot give the bytes that `git add` read.
+        assert_eq!(records.get(), 1);
+        assert_eq!(git_blob(&root, &checkpoint, "a.txt"), b"aaaa\n");
+        assert_eq!(raw_bytes(&root, &checkpoint, "a.txt"), None);
         assert_eq!(
-            raw_bytes(&root, &checkpoint, "a.txt").as_deref(),
-            Some(&b"agent edit\r\n"[..])
+            raw_bytes(&root, &checkpoint, "b.txt").as_deref(),
+            Some(&b"bbbb\r\n"[..])
+        );
+        let record = checkpoint_raw_tree(&root, &checkpoint)
+            .expect("read raw tree")
+            .expect("checkpoint has a raw tree");
+        assert_eq!(
+            record.missing,
+            MissingExactBytes::Paths(BTreeSet::from(["a.txt".to_string()]))
+        );
+
+        // The preview and the restore say that a.txt comes back in the
+        // checkout form, and the restore undoes the edit.
+        let preview =
+            preview_checkpoint(&storage.storage, &checkpoint.id).expect("preview checkpoint");
+        assert_eq!(preview.modified, vec!["a.txt".to_string()]);
+        assert_eq!(preview.exact_bytes, ExactBytes::Partial);
+        assert_eq!(preview.checkout_form_files, vec!["a.txt".to_string()]);
+        let result =
+            restore_checkpoint(&storage.storage, &checkpoint.id).expect("restore checkpoint");
+        assert_eq!(result.exact_bytes, ExactBytes::Partial);
+        assert_eq!(result.checkout_form_files, vec!["a.txt".to_string()]);
+        assert_eq!(
+            fs::read(root.join("a.txt")).expect("read a.txt"),
+            git(
+                &root,
+                &[
+                    "cat-file",
+                    "--filters",
+                    &format!("{}:a.txt", checkpoint.tree_sha)
+                ],
+            )
+        );
+        assert_eq!(
+            fs::read(root.join("a.txt")).expect("read a.txt"),
+            b"aaaa\r\n"
+        );
+
+        // The safety checkpoint has the edit.
+        restore_checkpoint(&storage.storage, &result.safety_checkpoint_id)
+            .expect("restore safety checkpoint");
+        assert_eq!(
+            fs::read(root.join("a.txt")).expect("read a.txt"),
+            b"agent edit\r\n"
+        );
+    }
+
+    /// The same edit after a warm record: a hot snapshot reads only the
+    /// edited file, and it also keeps the version from before the edit.
+    #[test]
+    fn an_edit_after_git_add_of_a_hot_snapshot_is_not_in_the_checkpoint() {
+        let repository = crlf_repository("race-hot");
+        let storage = TestStorage::new("race-hot");
+        let root = repository.root.clone();
+        checkpoint(&storage.storage, &repository, "session-race-hot");
+        fs::write(root.join("a.txt"), "before turn\r\n").expect("write a.txt");
+        let hook = CaptureHook::set({
+            let root = root.clone();
+            move |point| {
+                if point == CapturePoint::Added {
+                    fs::write(root.join("a.txt"), "agent edit\r\n").expect("edit a.txt");
+                }
+            }
+        });
+        let checkpoint = checkpoint(&storage.storage, &repository, "session-race-hot");
+        drop(hook);
+        assert_eq!(git_blob(&root, &checkpoint, "a.txt"), b"before turn\n");
+        assert_eq!(raw_bytes(&root, &checkpoint, "a.txt"), None);
+
+        restore_checkpoint(&storage.storage, &checkpoint.id).expect("restore checkpoint");
+        assert_eq!(
+            fs::read(root.join("a.txt")).expect("read a.txt"),
+            b"before turn\r\n"
         );
     }
 
@@ -3025,6 +3418,9 @@ mod tests {
         );
     }
 
+    /// A file that the raw index reads in another version each time, and
+    /// that is again the version of `git add` at each check. Halv reads it
+    /// again, and after the last attempt the raw tree leaves it out.
     #[test]
     fn a_file_that_keeps_changing_is_left_out_of_the_raw_tree() {
         let repository = crlf_repository("unstable");
@@ -3035,16 +3431,33 @@ mod tests {
             let root = root.clone();
             let attempts = attempts.clone();
             move |point| {
-                if point == CapturePoint::Added {
-                    attempts.set(attempts.get() + 1);
-                    fs::write(root.join("a.txt"), format!("edit {}\r\n", attempts.get()))
-                        .expect("edit a.txt");
+                let path = root.join("a.txt");
+                match point {
+                    CapturePoint::Added => {}
+                    CapturePoint::Recording => {
+                        attempts.set(attempts.get() + 1);
+                        fs::write(&path, format!("edi{}\r\n", attempts.get())).expect("edit a.txt");
+                    }
+                    CapturePoint::Recorded { .. } => {
+                        fs::write(&path, "aaaa\r\n").expect("restore a.txt");
+                        fs::File::options()
+                            .write(true)
+                            .open(&path)
+                            .and_then(|file| {
+                                file.set_modified(
+                                    std::time::SystemTime::now()
+                                        + std::time::Duration::from_secs(10 * attempts.get()),
+                                )
+                            })
+                            .expect("set the time of a.txt");
+                    }
                 }
             }
         });
         let checkpoint = checkpoint(&storage.storage, &repository, "session-unstable");
         drop(hook);
-        assert_eq!(attempts.get(), CAPTURE_ATTEMPTS);
+        assert_eq!(attempts.get(), CAPTURE_ATTEMPTS as u64);
+        assert_eq!(git_blob(&root, &checkpoint, "a.txt"), b"aaaa\n");
         assert_eq!(raw_bytes(&root, &checkpoint, "a.txt"), None);
         assert_eq!(
             raw_bytes(&root, &checkpoint, "b.txt").as_deref(),
@@ -3054,7 +3467,10 @@ mod tests {
         // The restore gives the file back like git checks it out.
         fs::write(root.join("a.txt"), "later\r\n").expect("change a.txt");
         fs::write(root.join("b.txt"), "later\n").expect("change b.txt");
-        restore_checkpoint(&storage.storage, &checkpoint.id).expect("restore checkpoint");
+        let result =
+            restore_checkpoint(&storage.storage, &checkpoint.id).expect("restore checkpoint");
+        assert_eq!(result.exact_bytes, ExactBytes::Partial);
+        assert_eq!(result.checkout_form_files, vec!["a.txt".to_string()]);
         assert_eq!(
             fs::read(root.join("a.txt")).expect("read a.txt"),
             git(
@@ -3069,6 +3485,122 @@ mod tests {
         assert_eq!(
             fs::read(root.join("b.txt")).expect("read b.txt"),
             b"bbbb\r\n"
+        );
+    }
+
+    /// A `.gitattributes` file that appears after `git add` must not make
+    /// the first record copy a converted git blob as the exact bytes.
+    #[test]
+    fn attributes_that_appear_after_git_add_do_not_change_the_first_record() {
+        let repository = crlf_repository("attributes-race");
+        let storage = TestStorage::new("attributes-race");
+        let root = repository.root.clone();
+        let hook = CaptureHook::set({
+            let root = root.clone();
+            move |point| {
+                if point == CapturePoint::Added {
+                    fs::write(root.join(".gitattributes"), "* -text\n").expect("write attributes");
+                }
+            }
+        });
+        let checkpoint = checkpoint(&storage.storage, &repository, "session-attributes-race");
+        drop(hook);
+        assert_eq!(git_blob(&root, &checkpoint, "a.txt"), b"aaaa\n");
+        assert_eq!(
+            raw_bytes(&root, &checkpoint, "a.txt").as_deref(),
+            Some(&b"aaaa\r\n"[..])
+        );
+    }
+
+    /// The record of the files without exact bytes survives names with
+    /// line breaks and quotes, and a checkpoint without a raw record says
+    /// so.
+    #[test]
+    fn the_raw_tree_commit_records_the_files_without_exact_bytes() {
+        let names = [
+            b"plain.txt".to_vec(),
+            b"line\nbreak \"quoted\".txt".to_vec(),
+            "dir/\u{e9}t\u{e9}.txt".as_bytes().to_vec(),
+        ];
+        let message = raw_tree_message(Some(&names[..]));
+        assert_eq!(message.lines().count(), 3, "{message:?}");
+        let body = message
+            .split_once("\n\n")
+            .map(|(_, body)| body)
+            .expect("message has a body");
+        assert_eq!(
+            parse_missing_exact_bytes(body.as_bytes()),
+            MissingExactBytes::Paths(
+                names
+                    .iter()
+                    .map(|name| String::from_utf8(name.clone()).expect("UTF-8 name"))
+                    .collect()
+            )
+        );
+        assert_eq!(
+            raw_tree_message(Some(&[][..])),
+            format!("{RAW_TREE_MESSAGE}\n")
+        );
+        assert_eq!(
+            parse_missing_exact_bytes(b""),
+            MissingExactBytes::Paths(BTreeSet::new())
+        );
+        assert_eq!(
+            parse_missing_exact_bytes(b"Missing exact bytes: all"),
+            MissingExactBytes::All
+        );
+
+        // A checkpoint without a raw record.
+        let repository = crlf_repository("no-raw");
+        let storage = TestStorage::new("no-raw");
+        let root = &repository.root;
+        let resolved = resolve_repository(root)
+            .expect("resolve repository")
+            .expect("Git repository");
+        let tree = String::from_utf8(git(root, &["rev-parse", "HEAD^{tree}"]))
+            .expect("tree id uses UTF-8")
+            .trim()
+            .to_string();
+        let commit = commit_tree(&resolved, &tree, None, &[]).expect("commit checkpoint");
+        let checkpoint = Checkpoint {
+            id: new_uuid_v4(),
+            session_id: "session-no-raw".to_string(),
+            turn_id: None,
+            repo_root: root.to_string_lossy().into_owned(),
+            commit_sha: commit.clone(),
+            tree_sha: tree,
+            head_sha: resolved.head_sha.clone(),
+            branch: resolved.branch.clone(),
+            kind: "turn".to_string(),
+            label: "Before turn".to_string(),
+            created_at: Utc::now().to_rfc3339(),
+        };
+        git(
+            root,
+            &[
+                "update-ref",
+                &checkpoint_ref(&checkpoint.id).expect("valid ref"),
+                &commit,
+            ],
+        );
+        storage
+            .storage
+            .insert_session_checkpoint(&checkpoint)
+            .expect("insert checkpoint");
+        let record = checkpoint_raw_tree(root, &checkpoint)
+            .expect("read raw tree")
+            .expect("checkpoint has a raw tree commit");
+        assert_eq!(record.missing, MissingExactBytes::All);
+
+        fs::write(root.join("a.txt"), "later\n").expect("change a.txt");
+        let preview =
+            preview_checkpoint(&storage.storage, &checkpoint.id).expect("preview checkpoint");
+        assert_eq!(preview.exact_bytes, ExactBytes::Partial);
+        assert_eq!(preview.checkout_form_files, vec!["a.txt".to_string()]);
+        restore_checkpoint(&storage.storage, &checkpoint.id).expect("restore checkpoint");
+        assert_eq!(
+            fs::read(root.join("a.txt")).expect("read a.txt"),
+            b"aaaa\r\n"
         );
     }
 
@@ -3096,6 +3628,7 @@ mod tests {
                             CapturePoint::Recorded { .. } => {
                                 active.fetch_sub(1, Ordering::SeqCst);
                             }
+                            CapturePoint::Recording => {}
                         }
                     });
                     barrier.wait();
@@ -3119,7 +3652,8 @@ mod tests {
         let first = checkpoint(&storage.storage, &repository, "session-gc");
         let raw_tree = checkpoint_raw_tree(root, &first)
             .expect("read raw tree")
-            .expect("checkpoint has a raw tree");
+            .expect("checkpoint has a raw tree")
+            .tree;
         let raw_blob = String::from_utf8(git(root, &["rev-parse", &format!("{raw_tree}:a.txt")]))
             .expect("object id uses UTF-8")
             .trim()
