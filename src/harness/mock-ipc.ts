@@ -3341,10 +3341,27 @@ export class FixtureTransport implements Transport {
       case "terminal_close": {
         // As in Rust, the close ends the process, but the row stays in the
         // list as an ended session until terminal_forget removes it.
+        const sessionId = stringArg(args, "sessionId");
+        this.requireTerminalPty(sessionId);
         const terminal = this.terminalSessions.find(
-          (candidate) => candidate.id === stringArg(args, "sessionId"),
+          (candidate) => candidate.id === sessionId,
         );
         if (!terminal) return null;
+        // A test can set this to act like a supervised terminal: the close
+        // removes the PTY from the supervisor, and no exit event follows.
+        // A later close then fails with "was not found".
+        const supervisedClose = (
+          window as typeof window & { __harnessSupervisedClose?: boolean }
+        ).__harnessSupervisedClose;
+        if (supervisedClose) {
+          if (terminal.status === "running") {
+            terminal.status = "exited";
+            terminal.exitCode = 1;
+            terminal.exitedAt = new Date().toISOString();
+          }
+          this.droppedTerminalIds.add(sessionId);
+          return clone(terminal);
+        }
         if (terminal.status === "running") {
           terminal.status = "exited";
           terminal.exitCode = 1;

@@ -441,3 +441,143 @@ for (const anchoring of ["auto", "none"]) {
     await dialog.screenshot({ animations: "disabled", path: testInfo.outputPath(`settings-unfinished-${anchoring}.png`) });
   });
 }
+
+// The test records every finish and cancel of an add, can hold a finish,
+// and records if the generic "Open agent terminal" launcher ever shows in a
+// sign-in panel.
+async function watchWalletAdd(page: Page, options: { added: boolean; supervisedClose: boolean }) {
+  await page.evaluate(async ({ added, supervisedClose }) => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath);
+    const runtime = window as unknown as {
+      __harnessSupervisedClose?: boolean;
+      __walletFinishes: string[];
+      __walletCancels: string[];
+      __holdWalletFinish: Promise<void> | null;
+      __releaseWalletFinish: () => void;
+      __sawLauncherInSignIn: boolean;
+    };
+    runtime.__harnessSupervisedClose = supervisedClose;
+    runtime.__walletFinishes = [];
+    runtime.__walletCancels = [];
+    runtime.__holdWalletFinish = null;
+    runtime.__releaseWalletFinish = () => undefined;
+    runtime.__sawLauncherInSignIn = false;
+    const finish = ipc.wallet.addFinish;
+    ipc.wallet.addFinish = async (args: { provider: string; pendingId: string }) => {
+      runtime.__walletFinishes.push(args.pendingId);
+      await runtime.__holdWalletFinish;
+      return added ? finish(args) : { state: await ipc.wallet.list(), added: false };
+    };
+    const cancel = ipc.wallet.addCancel;
+    ipc.wallet.addCancel = async (args: { provider: string; pendingId: string }) => {
+      runtime.__walletCancels.push(args.pendingId);
+      return cancel(args);
+    };
+    new MutationObserver(() => {
+      for (const section of document.querySelectorAll("section[aria-label^='Add ']")) {
+        if (section.textContent?.includes("Open agent terminal")) runtime.__sawLauncherInSignIn = true;
+      }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  }, options);
+}
+
+async function holdWalletFinish(page: Page) {
+  await page.evaluate(() => {
+    const runtime = window as unknown as { __holdWalletFinish: Promise<void> | null; __releaseWalletFinish: () => void };
+    runtime.__holdWalletFinish = new Promise((resolve) => {
+      runtime.__releaseWalletFinish = resolve;
+    });
+  });
+}
+
+async function walletAddRecord(page: Page) {
+  return page.evaluate(() => {
+    const runtime = window as unknown as { __walletFinishes: string[]; __walletCancels: string[]; __sawLauncherInSignIn: boolean };
+    return { finishes: runtime.__walletFinishes, cancels: runtime.__walletCancels, sawLauncher: runtime.__sawLauncherInSignIn };
+  });
+}
+
+async function exitLogin(page: Page, sessionId: string) {
+  await page.evaluate(async (id) => {
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const { exitHarnessTerminal } = await import(modulePath);
+    await exitHarnessTerminal(id, { exitCode: 0 });
+  }, sessionId);
+}
+
+// The sign-in panel has its own close button. The × of the login pane must
+// end the add in the same way, and leave nothing behind: no launcher in the
+// panel, no terminal row, and no "codex login" row in the sidebar.
+for (const supervisedClose of [true, false]) {
+  for (const added of [true, false]) {
+    test(`the × of the login pane ends the add (${added ? "signed in" : "not signed in"}, ${supervisedClose ? "supervised" : "in-process"} close)`, async ({ page }) => {
+      const dialog = await openConnections(page);
+      await watchWalletAdd(page, { added, supervisedClose });
+      const before = await terminalRows(page);
+      const codexCard = dialog.getByRole("region", { name: "Codex", exact: true });
+      const accounts = codexCard.getByRole("radio");
+      const accountCount = await accounts.count();
+      await codexCard.getByRole("button", { name: "Add account", exact: true }).click();
+      const addSection = dialog.getByRole("region", { name: "Add Codex account", exact: true });
+      const pane = addSection.locator("[data-terminal-session-id]");
+      await expect(pane).toHaveCount(1);
+      const loginId = (await pane.getAttribute("data-terminal-session-id"))!;
+      await addSection.getByRole("button", { name: "Close codex login", exact: true }).click();
+      // As the × of the panel, the × of the pane ends the add at once.
+      await expect(addSection).toBeHidden();
+      await expect(page.getByRole("button", { name: "Confirm", exact: true })).toHaveCount(0);
+      await expect.poll(async () => (await terminalRows(page)).filter((row) => row.id === loginId)).toEqual([]);
+      expect(await terminalRows(page)).toEqual(before);
+      await expect(page.locator("aside").getByText(/^(codex|claude) login$/)).toHaveCount(0);
+      const record = await walletAddRecord(page);
+      expect(record.sawLauncher).toBe(false);
+      expect(record.finishes).toEqual(["pending1"]);
+      if (added) {
+        await expect(accounts).toHaveCount(accountCount + 1);
+        expect(record.cancels).toEqual([]);
+      } else {
+        await expect(accounts).toHaveCount(accountCount);
+        expect(record.cancels).toEqual(["pending1"]);
+        await expect(dialog.getByRole("alert").filter({ hasText: "The Codex sign-in did not finish" })).toHaveCount(1);
+      }
+    });
+  }
+}
+
+// The login can end at about the same time as the × of the pane. The two
+// ends race, but the add finishes once and saves the account once.
+for (const order of ["exit, then ×", "×, then exit"] as const) {
+  test(`a login that ends as its pane closes saves the account once (${order})`, async ({ page }) => {
+    const dialog = await openConnections(page);
+    await watchWalletAdd(page, { added: true, supervisedClose: true });
+    const before = await terminalRows(page);
+    const codexCard = dialog.getByRole("region", { name: "Codex", exact: true });
+    const accounts = codexCard.getByRole("radio");
+    const accountCount = await accounts.count();
+    await codexCard.getByRole("button", { name: "Add account", exact: true }).click();
+    const addSection = dialog.getByRole("region", { name: "Add Codex account", exact: true });
+    const pane = addSection.locator("[data-terminal-session-id]");
+    await expect(pane).toHaveCount(1);
+    const loginId = (await pane.getAttribute("data-terminal-session-id"))!;
+    // The first finish waits, so the second end comes while it runs.
+    await holdWalletFinish(page);
+    const close = addSection.getByRole("button", { name: "Close codex login", exact: true });
+    if (order === "exit, then ×") {
+      await exitLogin(page, loginId);
+      await expect(addSection.getByRole("button", { name: "Saving...", exact: true })).toBeVisible();
+      await close.click();
+    } else {
+      await close.click();
+      await expect(addSection.getByRole("button", { name: "Saving...", exact: true })).toBeVisible();
+      await exitLogin(page, loginId);
+    }
+    await page.evaluate(() => (window as unknown as { __releaseWalletFinish: () => void }).__releaseWalletFinish());
+    await expect(addSection).toBeHidden();
+    await expect(accounts).toHaveCount(accountCount + 1);
+    await expect.poll(async () => (await terminalRows(page)).filter((row) => row.id === loginId)).toEqual([]);
+    expect(await terminalRows(page)).toEqual(before);
+    await expect(page.locator("aside").getByText(/^(codex|claude) login$/)).toHaveCount(0);
+    expect(await walletAddRecord(page)).toEqual({ finishes: ["pending1"], cancels: [], sawLauncher: false });
+  });
+}

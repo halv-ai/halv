@@ -2597,6 +2597,14 @@ export function TerminalPanel({
     session: TerminalSession,
     options: { prompt?: boolean } = {},
   ) {
+    // A sign-in panel shows its login terminal only, and its owner ends
+    // the sign-in. So a pane close (the × of the pane, a shortcut, or the
+    // end of the login) ends the sign-in as the × of the panel does. The
+    // owner then stops and forgets the login terminal and closes the panel.
+    if (signInSessionId) {
+      onClose();
+      return;
+    }
     const paneId = paneIdForSession(paneSessionIdsRef.current, session.id);
     if (!paneId) {
       setError(t("The terminal pane is unavailable."));
@@ -3401,6 +3409,9 @@ export function TerminalPanel({
             visible={visible}
           />
         ) : startingLabel ||
+          // A sign-in panel shows its login terminal or nothing. The
+          // launcher of the empty state has no use there.
+          signInSessionId ||
           (fill && refreshedKey !== storageKey) ||
           (shellTabId && (opening || firstShellPending)) ||
           (agentEntry &&

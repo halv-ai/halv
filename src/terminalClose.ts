@@ -289,6 +289,9 @@ function isTerminalStillRunning(error: unknown) {
 // A continuation shell whose source pane is gone has no pane of its own.
 // Close the shell and drop its row. An in-process shell can need a moment
 // to exit after the close, so the forget retries a few times.
+// A supervised terminal that an earlier close ended is gone from the
+// supervisor, so a second close fails with "was not found". Its row stays
+// in the list until a forget, so the forget runs in that case too.
 export async function closeOrphanTerminalSession(
   sessionId: string,
   dependencies: {
@@ -300,8 +303,7 @@ export async function closeOrphanTerminalSession(
   try {
     await dependencies.closeTerminal(sessionId);
   } catch (cause) {
-    if (isTerminalSessionNotFound(cause)) return;
-    throw cause;
+    if (!isTerminalSessionNotFound(cause)) throw cause;
   }
   for (let attempt = 0; attempt < 10; attempt += 1) {
     try {
