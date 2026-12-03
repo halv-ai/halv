@@ -31,14 +31,17 @@ mod macos {
             std::process::exit(exec::run_apply_patch_helper_from_stdin());
         }
         assert!(std::path::Path::new("/usr/bin/sandbox-exec").is_file());
-        let fixture_path = std::env::current_dir()
-            .unwrap()
+        // The fixture must be outside "/tmp" and the temp directory, which
+        // are scratch roots. It is in the ignored `target` folder, so an
+        // aborted run leaves nothing in the source tree.
+        let fixture_parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("halv-test-fixtures");
+        fs::create_dir_all(&fixture_parent).unwrap();
+        let fixture_path = fixture_parent
             .canonicalize()
             .unwrap()
-            .join(format!(
-                ".halv-patch-helper-{:032x}",
-                rand::random::<u128>()
-            ));
+            .join(format!("halv-patch-helper-{:032x}", rand::random::<u128>()));
         fs::create_dir(&fixture_path).unwrap();
         let fixture = Fixture(fixture_path);
         let cwd = fixture.0.join("project");

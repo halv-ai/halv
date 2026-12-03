@@ -1119,11 +1119,18 @@ pub async fn apply_patch_sandboxed(
     }
 }
 
+/// The roots that a turn revert uses to restore patch snapshots. The turn
+/// diff uses the same roots to find writes that the revert cannot undo, so
+/// the two decisions cannot diverge.
+pub(crate) fn patch_restore_roots(cwd: &Path) -> WorkspaceRoots {
+    WorkspaceRoots::for_cwd(cwd)
+}
+
 pub async fn restore_patch_snapshots_sandboxed(
     cwd: PathBuf,
     snapshots: Vec<FileSnapshot>,
 ) -> Result<(), String> {
-    let roots = WorkspaceRoots::for_cwd(&cwd);
+    let roots = patch_restore_roots(&cwd);
     if !matches!(sandbox_platform(), SandboxPlatform::MacosSeatbelt) {
         return apply_patch::restore_snapshots(&cwd, &snapshots, &roots);
     }
@@ -2164,12 +2171,6 @@ fn resolve_real_path_without_symlinks(path: &Path) -> Result<PathBuf, String> {
         real.push(part);
     }
     Ok(normalize_path_lexically(&real))
-}
-
-/// Classify a patch path (including a deleted file) for turn diff display.
-/// The result is not a write authorization.
-pub(crate) fn patch_path_in_project(path: &Path, project_root: &Path) -> bool {
-    resolve_real_path_without_symlinks(path).is_ok_and(|real| path_is_within(&real, project_root))
 }
 
 #[cfg(not(windows))]

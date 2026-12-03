@@ -10280,10 +10280,12 @@ fn finalize_patch_turn_diff(
 ) -> ChatResult<()> {
     use storage::TurnDiffRevertibility;
 
-    let project_root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    // A path is outside when the revert cannot restore it: the project and
+    // the scratch roots are inside. An approved write elsewhere is outside.
+    let restore_roots = exec::patch_restore_roots(cwd);
     let outside_paths: BTreeSet<_> = snapshots
         .iter()
-        .filter(|snapshot| !exec::patch_path_in_project(&snapshot.absolute_path, &project_root))
+        .filter(|snapshot| !restore_roots.contains_writable_path(&snapshot.absolute_path))
         .map(|snapshot| snapshot.absolute_path.clone())
         .collect();
     let mut snapshots = match changed_file_snapshots(snapshots) {
@@ -18162,10 +18164,66 @@ mod tests {
         let _ = std::fs::remove_file(db_path);
     }
 
+    /// A fixture folder outside "/tmp" and the temp directory, which are
+    /// scratch roots. A write there needs a real approval. The folder is in
+    /// the ignored `target` folder, so an aborted run leaves nothing in the
+    /// source tree.
+    fn non_scratch_fixture(prefix: &str) -> PathBuf {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("halv-test-fixtures");
+        std::fs::create_dir_all(&parent).unwrap();
+        let fixture = parent
+            .canonicalize()
+            .unwrap()
+            .join(format!("{prefix}-{}", storage::new_uuid_v4()));
+        std::fs::create_dir(&fixture).unwrap();
+        fixture
+    }
+
+    fn run_patch_turn(
+        emitter: &RecordingEmitter,
+        storage: &Storage,
+        conversation: &str,
+        turn_id: &str,
+        root: &Path,
+        path: &Path,
+        text: &str,
+    ) -> exec::PatchSafety {
+        let display = path.to_string_lossy().into_owned();
+        let patch = exec::parse_apply_patch(&format!(
+            "*** Begin Patch\n*** Add File: {display}\n+{text}\n*** End Patch\n"
+        ))
+        .unwrap();
+        let roots = WorkspaceRoots::for_cwd(root);
+        let safety =
+            exec::assess_patch_safety(&patch, root, &roots, exec::ApprovalPolicy::OnRequest);
+        let roots = match &safety {
+            exec::PatchSafety::AutoApproved => roots,
+            // The user clicks Allow for the paths in the request.
+            exec::PatchSafety::RequiresApproval(paths) => {
+                roots.approved_patch_roots(root, paths).unwrap()
+            }
+            exec::PatchSafety::Denied(reason) => panic!("patch was denied: {reason}"),
+        };
+        let snapshots = exec::snapshot_patch_paths(root, &patch).unwrap();
+        exec::apply_parsed_patch_in_process(root, &patch, &roots).unwrap();
+        finalize_patch_turn_diff(
+            emitter,
+            storage,
+            conversation,
+            turn_id,
+            root,
+            snapshots,
+            &[display],
+        )
+        .unwrap();
+        safety
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn patch_turn_with_external_changes_keeps_the_diff_but_refuses_revert() {
-        let fixture =
-            std::env::temp_dir().join(format!("halv-patch-revert-{}", storage::new_uuid_v4()));
+        let fixture = non_scratch_fixture("halv-patch-revert");
         let root = fixture.join("project");
         init_git_repo(&root);
         let root = root.canonicalize().unwrap();
@@ -18179,35 +18237,18 @@ mod tests {
         let emitter = RecordingEmitter::default();
         let internal = root.join("inside.txt");
         let external = root.with_file_name("outside.txt");
-        let run_patch = |turn_id: &str, path: &Path, text: &str| {
-            let display = path.to_string_lossy().into_owned();
-            let patch = exec::parse_apply_patch(&format!(
-                "*** Begin Patch\n*** Add File: {display}\n+{text}\n*** End Patch\n"
-            ))
-            .unwrap();
-            let snapshots = exec::snapshot_patch_paths(&root, &patch).unwrap();
-            let roots = WorkspaceRoots::new(vec![root.clone()]);
-            let roots = if path == external.as_path() {
-                roots
-                    .approved_patch_roots(&root, std::slice::from_ref(&display))
-                    .unwrap()
-            } else {
-                roots
-            };
-            exec::apply_parsed_patch_in_process(&root, &patch, &roots).unwrap();
-            finalize_patch_turn_diff(
-                &emitter,
-                &storage,
-                &conversation,
-                turn_id,
-                &root,
-                snapshots,
-                &[display],
-            )
-            .unwrap();
-        };
+        assert!(!WorkspaceRoots::for_cwd(&root).contains_writable_path(&external));
 
-        run_patch("internal", &internal, "internal change");
+        let safety = run_patch_turn(
+            &emitter,
+            &storage,
+            &conversation,
+            "internal",
+            &root,
+            &internal,
+            "internal change",
+        );
+        assert_eq!(safety, exec::PatchSafety::AutoApproved);
         let diffs = storage.list_turn_diffs(&conversation).unwrap();
         assert!(diffs[0].revertible);
         assert!(!diffs[0].has_outside_workspace_writes);
@@ -18216,8 +18257,28 @@ mod tests {
             .unwrap();
         assert!(!internal.exists());
 
-        run_patch("mixed", &external, "external change");
-        run_patch("mixed", &internal, "internal change");
+        let safety = run_patch_turn(
+            &emitter,
+            &storage,
+            &conversation,
+            "mixed",
+            &root,
+            &external,
+            "external change",
+        );
+        assert!(
+            matches!(safety, exec::PatchSafety::RequiresApproval(_)),
+            "the external write must need an approval: {safety:?}"
+        );
+        run_patch_turn(
+            &emitter,
+            &storage,
+            &conversation,
+            "mixed",
+            &root,
+            &internal,
+            "internal change",
+        );
         let diffs = storage.list_turn_diffs(&conversation).unwrap();
         assert_eq!(diffs.len(), 1);
         assert!(!diffs[0].revertible);
@@ -18245,6 +18306,61 @@ mod tests {
             "internal change\n"
         );
         drop(storage);
+        let _ = std::fs::remove_dir_all(fixture);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn patch_turn_in_a_scratch_root_stays_revertible() {
+        let fixture = non_scratch_fixture("halv-patch-scratch");
+        let root = fixture.join("project");
+        init_git_repo(&root);
+        let root = root.canonicalize().unwrap();
+        let storage = Storage::open(fixture.join("chat.sqlite")).unwrap();
+        let project = storage
+            .upsert_project("Patch scratch", root.to_str().unwrap())
+            .unwrap();
+        let conversation = storage
+            .ensure_conversation(None, "Patch scratch", DEFAULT_MODEL, Some(project.id))
+            .unwrap();
+        let emitter = RecordingEmitter::default();
+        // The temp directory is a scratch root: the write needs no approval,
+        // and the revert can restore it.
+        let scratch = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("halv-patch-scratch-{}.txt", storage::new_uuid_v4()));
+        assert!(!scratch.starts_with(&root));
+        assert!(WorkspaceRoots::for_cwd(&root).contains_writable_path(&scratch));
+
+        let safety = run_patch_turn(
+            &emitter,
+            &storage,
+            &conversation,
+            "scratch",
+            &root,
+            &scratch,
+            "scratch change",
+        );
+        assert_eq!(safety, exec::PatchSafety::AutoApproved);
+        let diffs = storage.list_turn_diffs(&conversation).unwrap();
+        assert_eq!(diffs.len(), 1);
+        assert!(diffs[0].revertible);
+        assert!(!diffs[0].has_outside_workspace_writes);
+        assert!(diffs[0].diff.contains("+scratch change"));
+        assert!(emitter
+            .payloads
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|payload| payload.turn_id.as_deref() == Some("scratch")
+                && payload.has_outside_workspace_writes.is_none()
+                && payload.revertible == Some(true)));
+        chat_revert_turn_inner(&emitter, &storage, &conversation, "scratch")
+            .await
+            .unwrap();
+        assert!(!scratch.exists());
+        drop(storage);
+        let _ = std::fs::remove_file(&scratch);
         let _ = std::fs::remove_dir_all(fixture);
     }
 
