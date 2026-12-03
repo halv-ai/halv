@@ -5836,6 +5836,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(outside);
     }
 
+    // Temporary probe for the Windows CI job. It is not for merge.
+    #[cfg(windows)]
+    #[test]
+    fn windows_probe_where_an_approved_patch_lands() {
+        let mut report = Vec::new();
+        report.push(format!("current_dir={:?}", std::env::current_dir()));
+        report.push(format!("temp_dir={:?}", std::env::temp_dir()));
+        report.push(format!(
+            "slash_canonical={:?}",
+            Path::new("/").canonicalize()
+        ));
+        let for_cwd = WorkspaceRoots::for_cwd(std::env::temp_dir());
+        report.push(format!("for_cwd_roots={:?}", for_cwd.roots()));
+        report.push(format!("for_cwd_validate={:?}", for_cwd.validate_roots()));
+
+        let root = std::env::temp_dir().join(format!("halv-probe-root-{}", new_uuid_v4()));
+        let outside = std::env::temp_dir().join(format!("halv-probe-outside-{}", new_uuid_v4()));
+        std::fs::create_dir_all(&root).expect("workspace should create");
+        std::fs::create_dir_all(&outside).expect("outside dir should create");
+        let roots = WorkspaceRoots::new(vec![root.clone()]);
+        report.push(format!("new_roots={:?}", roots.roots()));
+        let inside = root.join("safe.txt");
+        report.push(format!(
+            "inside_raw={:?} resolved={:?}",
+            inside,
+            roots.resolve_write_path(&inside)
+        ));
+
+        let approved_path = outside
+            .canonicalize()
+            .expect("outside dir should canonicalize")
+            .join("approved.txt");
+        let approved_display = approved_path.to_string_lossy().to_string();
+        report.push(format!(
+            "approved_path={:?} real={:?}",
+            approved_path,
+            resolve_real_path_without_symlinks(&approved_path)
+        ));
+        let parsed = apply_patch::parse_patch(&format!(
+            "*** Begin Patch\n*** Add File: {approved_display}\n+approved\n*** End Patch\n"
+        ))
+        .unwrap();
+        report.push(format!(
+            "safety={:?}",
+            assess_patch_safety(&parsed, &root, &roots, ApprovalPolicy::Ask)
+        ));
+        match roots.approved_patch_roots(&root, std::slice::from_ref(&approved_display)) {
+            Ok(approved_roots) => {
+                report.push(format!("approved_roots={:?}", approved_roots.roots()));
+                report.push(format!(
+                    "apply={:?}",
+                    apply_parsed_patch_in_process(&root, &parsed, &approved_roots)
+                ));
+            }
+            Err(error) => report.push(format!("approved_roots_error={error}")),
+        }
+        report.push(format!(
+            "exists_at_approved_path={}",
+            approved_path.exists()
+        ));
+        if let Ok(real) = resolve_real_path_without_symlinks(&approved_path) {
+            report.push(format!("exists_at_real={} real={:?}", real.exists(), real));
+            if real != approved_path && real.exists() {
+                let _ = std::fs::remove_file(&real);
+            }
+        }
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(outside);
+        panic!("WINDOWS_PROBE\n{}", report.join("\n"));
+    }
+
     #[test]
     fn skip_all_patch_roots_allow_protected_paths() {
         let root = std::env::temp_dir().join(format!("halv-skip-all-root-{}", new_uuid_v4()));

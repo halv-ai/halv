@@ -258,9 +258,7 @@ jobs:
             Where-Object { $_ -and -not $_.StartsWith('#') }
           Write-Host "Skipping $($known.Count) known Windows failures."
           $skips = $known | ForEach-Object { '--skip'; $_ }
-          cargo test --locked --lib -- --skip live_ --skip agent_sessions:: @skips
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked --lib -- agent_sessions:: --skip live_ @skips --test-threads=1
+          cargo test --locked --lib -- windows_probe --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   validate-release:
