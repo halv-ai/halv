@@ -1968,7 +1968,8 @@ fn launch_projects_directory(
 }
 
 // Claude stores sessions as
-// <config dir>/projects/<cwd with '/' and '.' as '-'>/<session id>.jsonl.
+// <config dir>/projects/<folder of the cwd>/<session id>.jsonl. See
+// `transcript_project_directory_in` for the folder name.
 // An unknown config dir returns true so the launch still attempts --resume.
 fn session_file_exists(
     projects_directory: Option<&Path>,
@@ -2196,19 +2197,10 @@ pub(super) fn transcript_projects_directory() -> Option<PathBuf> {
         .map(|config_dir| config_dir.join("projects"))
 }
 
+/// The folder below `projects_directory` in which Claude Code keeps the
+/// transcripts of `cwd`. See `claude_projects` for the rule.
 pub(super) fn transcript_project_directory_in(projects_directory: &Path, cwd: &Path) -> PathBuf {
-    let slug: String = cwd
-        .to_string_lossy()
-        .chars()
-        .map(|character| {
-            if character == '/' || character == '\\' || character == '.' {
-                '-'
-            } else {
-                character
-            }
-        })
-        .collect();
-    projects_directory.join(slug)
+    super::claude_projects::project_directory_in(projects_directory, cwd)
 }
 
 fn home_directory() -> Option<PathBuf> {
@@ -3191,7 +3183,9 @@ mod tests {
             "halv-claude-config-{:016x}",
             std::process::id() as u64 ^ 0xc1a0
         ));
-        let project_dir = config_dir.join("projects/-tmp");
+        // The CLI reads the real path of `/tmp`, `/private/tmp` on macOS.
+        let project_dir =
+            transcript_project_directory_in(&config_dir.join("projects"), Path::new("/tmp"));
         fs::create_dir_all(&project_dir).expect("test directory should exist");
         fs::write(
             project_dir.join("22222222-2222-4222-8222-222222222222.jsonl"),
@@ -3331,6 +3325,223 @@ mod tests {
             session_file_exists(None, Path::new("/tmp"), "any"),
             "an unknown folder still attempts --resume"
         );
+    }
+
+    /// Claude Code 2.1.332 and 2.1.335 keep the transcripts of these working
+    /// directories in these folders (see `claude_projects`). A pane restore
+    /// and an account restart resume the session, the restart check finds
+    /// the transcript, and the copy from a removed account writes it into
+    /// the same folder of the launch.
+    #[test]
+    fn a_resume_finds_the_transcript_in_the_folder_of_the_cli() {
+        let root = std::env::temp_dir().join(format!(
+            "halv-claude-cli-folder-{:016x}",
+            rand::random::<u64>()
+        ));
+        let id = "77777777-7777-4777-8777-777777777777";
+        let cases = [
+            ("/Users/me/work/my_proj", "-Users-me-work-my-proj"),
+            ("/Users/me/work/with space", "-Users-me-work-with-space"),
+            ("/Users/me/work/at@sign+(x)", "-Users-me-work-at-sign--x-"),
+            (
+                "/Users/me/work/acentua\u{e7}\u{e3}o",
+                "-Users-me-work-acentua--o",
+            ),
+            ("/Users/me/work/\u{65e5}\u{672c}", "-Users-me-work---"),
+        ];
+        let mut results = Vec::new();
+        for (index, (cwd, folder)) in cases.into_iter().enumerate() {
+            let cwd = Path::new(cwd);
+            let account = root.join(format!("account-{index}"));
+            let project = account.join("projects").join(folder);
+            fs::create_dir_all(&project).unwrap();
+            fs::write(project.join(format!("{id}.jsonl")), "{}\n").unwrap();
+            let projects = account.join("projects");
+            let args = |mode| {
+                session_id_args(
+                    Some(id),
+                    None,
+                    |cli_session_id| session_file_exists(Some(&projects), cwd, cli_session_id),
+                    |_| false,
+                    mode,
+                )
+                .map(|args| {
+                    args.iter()
+                        .map(|arg| arg.to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                })
+            };
+            let restore = args(ResumeMissing::StartFresh);
+            let restart = args(ResumeMissing::Fail);
+            let checked = super::super::claude_transcript_exists(&account, cwd, id);
+            let launch = root.join(format!("launch-{index}/projects"));
+            let copied = adopt_transcript(&launch, std::slice::from_ref(&account), cwd, id);
+            let launch_entries = fs::read_dir(&launch)
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let copy_exists = launch.join(folder).join(format!("{id}.jsonl")).is_file();
+            results.push((
+                folder,
+                restore,
+                restart,
+                checked,
+                copied.ok(),
+                launch_entries,
+                copy_exists,
+            ));
+        }
+        let _ = fs::remove_dir_all(&root);
+
+        let resume = Ok(vec!["--resume".to_string(), id.to_string()]);
+        for (folder, restore, restart, checked, copied, launch_entries, copy_exists) in results {
+            assert_eq!(restore, resume, "pane restore in {folder}");
+            assert_eq!(restart, resume, "account restart in {folder}");
+            assert!(checked, "restart check in {folder}");
+            assert_eq!(copied, Some(true), "copy in {folder}");
+            assert_eq!(launch_entries, vec![folder.to_string()], "copy in {folder}");
+            assert!(copy_exists, "copy in {folder}");
+        }
+    }
+
+    /// Runs the Claude Code CLI at `HALV_LIVE_CLAUDE_CLI` in project folders
+    /// with special characters. The CLI uses a fixture API key and a closed
+    /// local port, so it saves the prompt and makes no API call. The test
+    /// checks that Halv finds the transcript, and that `--resume` adds the
+    /// next prompt to the same transcript.
+    #[test]
+    #[ignore = "runs the Claude Code CLI at HALV_LIVE_CLAUDE_CLI"]
+    fn live_claude_cli_resumes_sessions_in_folders_with_special_characters() {
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+
+        let cli = PathBuf::from(
+            env::var_os("HALV_LIVE_CLAUDE_CLI").expect("set HALV_LIVE_CLAUDE_CLI to a Claude CLI"),
+        );
+        let root = env::var_os("HALV_LIVE_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(env::temp_dir)
+            .join(format!("halv-live-claude-{:016x}", rand::random::<u64>()));
+        let config = root.join("config");
+        let projects = config.join("projects");
+        fs::create_dir_all(root.join("home")).unwrap();
+        /// Stops the CLI also when an assertion fails.
+        struct Cli(std::process::Child);
+        impl Drop for Cli {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let run = |cwd: &Path, prompt: &str, session: &[OsString]| {
+            Cli(Command::new(&cli)
+                .arg("-p")
+                .arg(prompt)
+                .args(session)
+                .current_dir(cwd)
+                .env_clear()
+                .env("HOME", root.join("home"))
+                .env("CLAUDE_CONFIG_DIR", &config)
+                .env("PATH", "/usr/bin:/bin")
+                .env("ANTHROPIC_API_KEY", "sk-ant-api03-fixture-not-a-real-key")
+                .env("ANTHROPIC_BASE_URL", "http://127.0.0.1:9")
+                .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+                .env("DISABLE_AUTOUPDATER", "1")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("the Claude CLI should start"))
+        };
+        let wait_for = |what: &str, done: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !done() {
+                assert!(
+                    Instant::now() < deadline,
+                    "{what}; projects: {:?}",
+                    fs::read_dir(&projects).map(|entries| entries
+                        .flatten()
+                        .map(|entry| entry.file_name())
+                        .collect::<Vec<_>>())
+                );
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            // The CLI writes the prompt before it calls the API.
+            std::thread::sleep(Duration::from_millis(500));
+        };
+        let leaves = [
+            "my_proj".to_string(),
+            "with space".to_string(),
+            "at@sign+(x)".to_string(),
+            "MixedCase".to_string(),
+            // NFD: macOS keeps this form in the folder name.
+            "acentuaca\u{303}o".to_string(),
+            "\u{65e5}\u{672c}\u{8a9e}".to_string(),
+            "rocket\u{1f680}".to_string(),
+            format!("long_{}", "x".repeat(230)),
+        ];
+        for leaf in leaves {
+            let cwd = root.join("work").join(&leaf);
+            fs::create_dir_all(&cwd).unwrap();
+            let id = crate::storage::new_uuid_v4();
+            let transcript =
+                transcript_project_directory_in(&projects, &cwd).join(format!("{id}.jsonl"));
+            let first = run(
+                &cwd,
+                "first",
+                &[OsString::from("--session-id"), OsString::from(&id)],
+            );
+            wait_for(
+                &format!("no transcript for {leaf:?} at {}", transcript.display()),
+                &|| transcript.is_file(),
+            );
+            drop(first);
+
+            let resume = |mode| {
+                session_id_args(
+                    Some(&id),
+                    None,
+                    |cli_session_id| session_file_exists(Some(&projects), &cwd, cli_session_id),
+                    |_| false,
+                    mode,
+                )
+                .unwrap()
+            };
+            let expected = vec![OsString::from("--resume"), OsString::from(&id)];
+            assert_eq!(
+                resume(ResumeMissing::StartFresh),
+                expected,
+                "pane restore in {leaf:?}"
+            );
+            assert_eq!(
+                resume(ResumeMissing::Fail),
+                expected,
+                "account restart in {leaf:?}"
+            );
+            assert!(super::super::claude_transcript_exists(&config, &cwd, &id));
+
+            let second = run(&cwd, "second", &resume(ResumeMissing::StartFresh));
+            wait_for(&format!("--resume did not continue {leaf:?}"), &|| {
+                fs::read_to_string(&transcript).is_ok_and(|text| text.contains("\"second\""))
+            });
+            drop(second);
+            let text = fs::read_to_string(&transcript).unwrap();
+            assert!(text.contains("\"first\"") && text.contains("\"second\""));
+            println!(
+                "{leaf:?} -> {}",
+                transcript
+                    .parent()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+            );
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// Na pasta do Orca sem o link de `projects`, a restauração retorna
@@ -3715,7 +3926,9 @@ mod tests {
             .expect("Claude config test lock poisoned");
         let config_dir =
             std::env::temp_dir().join(format!("halv-claude-strict-{:016x}", rand::random::<u64>()));
-        let project_dir = config_dir.join("projects/-tmp");
+        // The CLI reads the real path of `/tmp`, `/private/tmp` on macOS.
+        let project_dir =
+            transcript_project_directory_in(&config_dir.join("projects"), Path::new("/tmp"));
         fs::create_dir_all(&project_dir).expect("test directory should exist");
         fs::write(
             project_dir.join("22222222-2222-4222-8222-222222222222.jsonl"),

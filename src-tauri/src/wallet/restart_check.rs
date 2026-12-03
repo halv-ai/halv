@@ -236,9 +236,7 @@ mod tests {
     }
 
     fn write_claude_transcript(config_dir: &Path, cwd: &Path) {
-        let project = config_dir
-            .join("projects")
-            .join(cwd.to_string_lossy().replace(['/', '\\', '.'], "-"));
+        let project = crate::agent_sessions::claude_transcript_directory(config_dir, cwd);
         fs::create_dir_all(&project).unwrap();
         fs::write(project.join(format!("{SESSION}.jsonl")), "{}\n").unwrap();
     }

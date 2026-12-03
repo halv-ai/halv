@@ -571,8 +571,7 @@ fn pane_of_the_first_claude_account(
     );
     let cwd = scratch.0.join("project");
     fs::create_dir_all(&cwd).unwrap();
-    let slug = cwd.to_string_lossy().replace(['/', '\\', '.'], "-");
-    let project = home.join("projects").join(slug);
+    let project = crate::agent_sessions::claude_transcript_directory(&home, &cwd);
     fs::create_dir_all(&project).unwrap();
     fs::write(
         project.join(format!("{ORCA_SESSION}.jsonl")),
@@ -972,8 +971,7 @@ fn only_an_orca_folder_with_the_projects_link_sees_the_user_transcripts() {
     let cwd = scratch.0.join("project");
     fs::create_dir_all(&cwd).unwrap();
     let system = scratch.0.join("system/.claude");
-    let slug = cwd.to_string_lossy().replace(['/', '\\', '.'], "-");
-    let project = system.join("projects").join(slug);
+    let project = crate::agent_sessions::claude_transcript_directory(&system, &cwd);
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join(format!("{ORCA_SESSION}.jsonl")), "{}\n").unwrap();
 
