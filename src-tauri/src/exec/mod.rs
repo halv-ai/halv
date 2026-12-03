@@ -4953,8 +4953,11 @@ mod tests {
             .expect("managed CLI folder")
             .join("claude/2.1.332/claude"),
         );
+        // The managed CLI folder of Halv 1.0.4. On macOS the move to the
+        // folder above reads it at every startup.
+        let legacy_cli = canonical_path(&app_data_dir.join("bin/claude/2.1.332/claude"));
 
-        for protected in [&launcher, &managed_cli] {
+        for protected in [&launcher, &managed_cli, &legacy_cli] {
             assert!(!protected.starts_with(&state_dir));
             // A resolve error is not a refusal, so the path must resolve.
             let resolved = roots.resolve_write_path(protected).unwrap_or_else(|error| {
@@ -4981,7 +4984,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             assert!(writable.contains(&state_dir));
-            for protected in [&launcher, &managed_cli] {
+            for protected in [&launcher, &managed_cli, &legacy_cli] {
                 assert!(
                     writable.iter().all(|path| !protected.starts_with(path)),
                     "the Seatbelt policy must not write `{}`",
@@ -5001,7 +5004,7 @@ mod tests {
                 .map(|window| PathBuf::from(&window[2]))
                 .collect::<Vec<_>>();
             assert!(writable.contains(&bound_state_dir));
-            for protected in [&launcher, &managed_cli] {
+            for protected in [&launcher, &managed_cli, &legacy_cli] {
                 assert!(
                     writable.iter().all(|path| !protected.starts_with(path)),
                     "bubblewrap must not write `{}`",
