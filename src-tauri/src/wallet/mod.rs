@@ -3014,7 +3014,12 @@ mod tests {
     fn an_orca_codex_account_points_the_cli_at_orca_folder() {
         let scratch = Scratch::new("orca-codex");
         let wallet = orca_wallet(&scratch, true);
-        let home = scratch.0.join("orca/codex-accounts/c1/home");
+        let home = scratch
+            .0
+            .join("orca")
+            .join("codex-accounts")
+            .join("c1")
+            .join("home");
         let active = wallet.active_home(WalletProvider::Codex);
         assert_eq!(active, ActiveHome::Linked(home.clone()));
         let environment = environment_for_active(WalletProvider::Codex, &active).unwrap();

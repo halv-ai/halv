@@ -411,7 +411,13 @@ mod tests {
     fn a_cmd_shim_launches_node_on_the_script() {
         let prefix = npm_prefix("npm-shim-node");
         let launch = launch_for(&prefix.join("codex.cmd"));
-        let script = prefix.join("node_modules/@openai/codex/bin/codex.js");
+        // The script path takes the separator of this platform.
+        let script = prefix
+            .join("node_modules")
+            .join("@openai")
+            .join("codex")
+            .join("bin")
+            .join("codex.js");
         assert_eq!(launch.args, vec![script.clone().into_os_string()]);
         assert_eq!(
             launch.program.file_stem().and_then(|stem| stem.to_str()),

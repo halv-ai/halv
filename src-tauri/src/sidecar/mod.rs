@@ -4431,11 +4431,16 @@ mod tests {
         assert_eq!(supervised_value, Some(OsStr::new("1")));
         assert_eq!(
             workspace_value,
-            Some(app_data_dir.join("headroom/workspace").as_os_str())
+            Some(app_data_dir.join("headroom").join("workspace").as_os_str())
         );
         assert_eq!(
             hf_home_value,
-            Some(app_data_dir.join("headroom/huggingface").as_os_str())
+            Some(
+                app_data_dir
+                    .join("headroom")
+                    .join("huggingface")
+                    .as_os_str()
+            )
         );
         assert_eq!(
             rtk_db_value,
