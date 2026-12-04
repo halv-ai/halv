@@ -30,12 +30,14 @@ export function AccountRestartChip({ sessionId }: { sessionId: string }) {
   const previous = walletAccountLabel(providerState, entry.previousAccountId, t);
   const next = walletAccountLabel(providerState, entry.nextAccountId, t);
   // The same account signed in again: the pane runs its old sign-in, so
-  // "switched from X to X" would make no sense.
+  // "switched from X to X" would make no sense. The old sign-in folder can
+  // be an Orca folder, and the new one may not have the conversation: the
+  // restart check then refuses and leaves the pane as it is.
   const again = isAccountSignedInAgain(entry);
   const body =
     entry.phase === "queued"
       ? again
-        ? t("Restarts with the new sign-in when the current turn ends.")
+        ? t("When the current turn ends, Halv tries to resume this conversation with the new sign-in.")
         : t("Restarts on {account} when the current turn ends.", { account: next })
       : entry.phase === "restarting"
         ? again
@@ -44,7 +46,9 @@ export function AccountRestartChip({ sessionId }: { sessionId: string }) {
         : entry.phase === "failed" && entry.error
           ? entry.error
           : again
-            ? t("Restart this session to use the new sign-in. It resumes the same conversation.")
+            ? t(
+                "Until this session ends, it keeps its old sign-in folder, which can be from Orca. Restart tries to resume the conversation with the new sign-in. If it cannot, this session stays as it is.",
+              )
             : t("Restart this session to use {account}. It resumes the same conversation.", {
                 account: next,
               });
@@ -112,25 +116,32 @@ export function AccountRestartPrompt({ provider }: { provider: WalletProvider })
     () => accountRestartStore.getSnapshot().entries,
   );
   useEffect(() => accountRestartStore.ensureStarted(), []);
-  const { askIds, pendingCount } = accountRestartSummary(entries, provider);
+  const { askIds, pendingCount, signedInAgain } = accountRestartSummary(entries, provider);
   const count = askIds.length + pendingCount;
   if (count === 0) return null;
   const name = walletProviderName(provider);
+  // A sign-in again keeps the account: the panes run an old sign-in of it.
+  const summary = signedInAgain
+    ? count === 1
+      ? t("1 {provider} session still uses the old sign-in.", { provider: name })
+      : t("{count} {provider} sessions still use the old sign-in.", { count, provider: name })
+    : count === 1
+      ? t("1 {provider} session is still on the old account.", { provider: name })
+      : t("{count} {provider} sessions are still on the old account.", {
+          count,
+          provider: name,
+        });
   return (
     <div
       className="border-t border-surface-border/25 px-3 py-2.5"
       data-account-restart-prompt={provider}
+      data-account-signed-in-again={signedInAgain ? "" : undefined}
     >
-      <p className="text-[11px] leading-4 text-content-secondary">
-        {count === 1
-          ? t("1 {provider} session is still on the old account.", { provider: name })
-          : t("{count} {provider} sessions are still on the old account.", {
-              count,
-              provider: name,
-            })}
-      </p>
+      <p className="text-[11px] leading-4 text-content-secondary">{summary}</p>
       <p className="mt-0.5 text-[10px] leading-4 text-content-muted">
-        {t("Each session restarts when its current turn ends.")}
+        {signedInAgain
+          ? t("When its current turn ends, each session tries to resume with the new sign-in. A session that cannot resume stays as it is.")
+          : t("Each session restarts when its current turn ends.")}
       </p>
       {askIds.length > 0 ? (
         <button
