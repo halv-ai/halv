@@ -687,7 +687,7 @@ impl RtkRoute {
 /// RTK hook, at most once a day. The sandbox prevents RTK from updating the
 /// marker file of that limit, so a sandboxed RTK writes the notice on each
 /// run. Halv does not install the hook, and the notice is not output of the
-/// command. Update these lines when the pinned RTK version changes.
+/// command. See `rtk_hook_notices_match_reviewed_pin` before updating RTK.
 const RTK_HOOK_NOTICES: [&[u8]; 2] = [
     "[rtk] /!\\ No hook installed — run `rtk init -g` for automatic token savings\n".as_bytes(),
     "[rtk] /!\\ Hook outdated — run `rtk init -g` to update\n".as_bytes(),
@@ -743,13 +743,14 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Sets the test `HOME` of this thread on `command`. Outside tests, the
-/// function does nothing.
+/// Sets the test `HOME` and clears any Claude config override on `command`.
+/// Outside tests, the function does nothing.
 fn apply_test_child_home(command: &mut Command) {
     #[cfg(test)]
     TEST_CHILD_HOME.with(|home| {
         if let Some(home) = home.borrow().as_ref() {
-            command.env("HOME", home);
+            // RTK checks CLAUDE_CONFIG_DIR before falling back to HOME/.claude.
+            command.env("HOME", home).env_remove("CLAUDE_CONFIG_DIR");
         }
     });
     #[cfg(not(test))]
@@ -7759,6 +7760,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rtk_hook_notices_match_reviewed_pin() {
+        // This pin controls the binary that the build stages on all platforms.
+        let fetch_script = include_str!("../../../scripts/fetch-rtk.mjs");
+        let bundled_version = fetch_script
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("const RTK_VERSION = "))
+            .and_then(|value| value.strip_prefix('"')?.strip_suffix("\";"))
+            .expect("read the authoritative RTK pin from scripts/fetch-rtk.mjs");
+        let reviewed_version = "0.42.4";
+        assert_eq!(
+            bundled_version, reviewed_version,
+            "Review both RTK_HOOK_NOTICES against the new RTK version before updating the reviewed version"
+        );
+    }
+
     fn filter_rtk_hook_notices(chunks: &[&[u8]]) -> Vec<u8> {
         let mut filter = RtkHookNoticeFilter::default();
         let mut output = Vec::new();
@@ -7875,14 +7892,17 @@ mod tests {
         /// `HOME`. Thus a test that uses this `HOME` cannot pass only because
         /// RTK found no reason for a notice.
         fn assert_rtk_writes_the_hook_notice(&self, rtk: &Path) {
-            let output = Command::new(rtk)
+            let mut command = Command::new(rtk);
+            command
                 .args(["proxy", "--", "/usr/bin/true"])
-                .env("HOME", &self.root)
                 .env(RTK_DB_PATH_ENV, self.root.join("probe-history.db"))
                 .env(RTK_TELEMETRY_DISABLED_ENV, "1")
-                .stdin(Stdio::null())
-                .output()
-                .expect("RTK probe should run");
+                .stdin(Stdio::null());
+            // This path would suppress the notice if it reached RTK.
+            command.env("CLAUDE_CONFIG_DIR", self.root.join("missing-claude-config"));
+            apply_test_child_home(&mut command);
+            let output = command.output().expect("RTK probe should run");
+            assert!(output.status.success());
             assert_eq!(
                 output.stderr, RTK_HOOK_NOTICES[0],
                 "the pinned RTK must write its hook notice in the synthetic HOME"
@@ -7915,9 +7935,9 @@ mod tests {
             let before = rtk_command_count();
             let result = run_shell_command_blocking(
                 ExecPlan {
-                    // `printf` has no lossy RTK rewrite, so this exercises the
-                    // lossless tracked-proxy route used from the first prompt.
-                    command: "printf FIRST_PROMPT_RTK".to_string(),
+                    // `printf` uses the tracked proxy. Its output also proves
+                    // the execution child did not inherit CLAUDE_CONFIG_DIR.
+                    command: r#"printf '%s' "${CLAUDE_CONFIG_DIR-FIRST_PROMPT_RTK}""#.to_string(),
                     cwd: cwd.clone(),
                     timeout_ms: 10_000,
                     login: false,
@@ -7950,6 +7970,39 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn rtk_hook_notice_text_stays_in_stderr_without_rtk() {
+        let notice = std::str::from_utf8(RTK_HOOK_NOTICES[0]).expect("notice should use UTF-8");
+        let cwd = std::env::current_dir().expect("current dir should resolve");
+        let streamed = Arc::new(Mutex::new(Vec::new()));
+        let streamed_for_callback = streamed.clone();
+        let result = run_shell_command_blocking(
+            ExecPlan {
+                command: format!("printf '%s' {} >&2", shell_single_quote(notice)),
+                cwd: cwd.clone(),
+                timeout_ms: 10_000,
+                login: false,
+                rtk_binary: None,
+                rtk_database_path: rtk_database_path(),
+            },
+            SandboxMode::DangerFullAccess,
+            WorkspaceRoots::for_cwd(&cwd),
+            Arc::new(AtomicBool::new(false)),
+            OutputCallback::new(move |chunk| {
+                streamed_for_callback
+                    .lock()
+                    .unwrap()
+                    .extend_from_slice(chunk);
+            }),
+        )
+        .expect("command without RTK should execute");
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(result.rtk_route, None);
+        assert_eq!(result.captured_output, notice);
+        assert_eq!(streamed.lock().unwrap().as_slice(), notice.as_bytes());
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn bundled_rtk_keeps_its_hook_notice_out_of_rewritten_command_output() {
@@ -7958,7 +8011,11 @@ mod tests {
         };
         let home = SyntheticRtkHome::with_claude_folder_and_stale_notice_marker();
         home.assert_rtk_writes_the_hook_notice(&rtk);
-        let cwd = std::env::current_dir().expect("current dir should resolve");
+        let cwd = home.root.join("repo");
+        std::fs::create_dir(&cwd).expect("fixture repo folder should create");
+        run_fixture_git(&cwd, &["init", "-q", "--template="]);
+        std::fs::write(cwd.join("rtk-visible.txt"), "fixture\n")
+            .expect("fixture file should write");
         let streamed = Arc::new(Mutex::new(Vec::new()));
         let streamed_for_callback = streamed.clone();
         let result = run_shell_command_blocking(
@@ -7993,17 +8050,9 @@ mod tests {
         }
         assert_eq!(result.exit_code, 0, "output={:?}", result.captured_output);
         assert_eq!(result.rtk_route, Some(RtkRouteKind::Rewritten));
-        assert!(
-            !result.captured_output.contains("[rtk] /!\\"),
-            "output={:?}",
-            result.captured_output
-        );
-        let streamed = streamed.lock().expect("stream lock poisoned");
-        assert!(
-            !String::from_utf8_lossy(&streamed).contains("[rtk] /!\\"),
-            "streamed={:?}",
-            String::from_utf8_lossy(&streamed)
-        );
+        let expected = "?? rtk-visible.txt";
+        assert_eq!(result.captured_output, expected);
+        assert_eq!(streamed.lock().unwrap().as_slice(), expected.as_bytes());
     }
 
     #[cfg(target_os = "macos")]
