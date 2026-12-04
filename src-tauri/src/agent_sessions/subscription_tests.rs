@@ -153,10 +153,10 @@ impl Connection {
                             }))
                             .unwrap();
                     }
-                    ConversationEventMapping::Error(message) => {
-                        if !session.finish_codex_pre_submit_rejection() {
-                            session.cancel_conversation_turn(&message);
-                        }
+                    ConversationEventMapping::Error(message)
+                        if !session.finish_codex_pre_submit_rejection() =>
+                    {
+                        session.cancel_conversation_turn(&message);
                     }
                     _ => {}
                 }
