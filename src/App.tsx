@@ -1698,6 +1698,7 @@ function App() {
   const {
     compactionsByConversation,
     conversationTurnStates,
+    nativeContextResetConversationIds,
     pendingApprovals,
     reasoningByConversation,
     runningConversationIds,
@@ -8634,6 +8635,7 @@ function App() {
         draftSaveTimersRef.current.delete(conversationId);
       }
       await ipc.storage.deleteConversation({ conversationId });
+      conversationTurnStore.forgetNativeContextReset(conversationId);
       if (tabsOn) {
         const wasVisible = conversationId === currentConversationIdRef.current;
         workspaceTabsStore.close(conversationTabKey(conversationId));
@@ -10856,7 +10858,10 @@ function App() {
             }
             setTurnStops((current) => ({ ...current, [payload.conversationId]: stop }));
           }
-        } else if (payload.kind === "delta" || payload.kind === "done") {
+        } else if (
+          (payload.kind === "delta" && payload.nativeContextReset !== true) ||
+          payload.kind === "done"
+        ) {
           clearTurnStop(payload.conversationId);
         }
       })
@@ -12593,6 +12598,14 @@ function App() {
                       ) : null
                     }
                   />
+                  <div className="flex-none" role="status">
+                    {currentConversationId &&
+                    nativeContextResetConversationIds.has(currentConversationId) ? (
+                      <p className="mx-auto max-w-3xl px-6 py-2 text-xs text-content-muted">
+                        {t("The agent could not restore the previous context after restart. Your chat history is still here.")}
+                      </p>
+                    ) : null}
+                  </div>
                   {status.sidecar?.state === "error" && messages.length === 0 ? (
                     <details className="mx-auto mb-3 w-[calc(100%-2rem)] max-w-md flex-none rounded-lg border border-surface-border/25 bg-surface-raised/35 px-3 py-2 text-xs text-content-muted">
                       <summary className="cursor-pointer list-none font-medium text-content-secondary focus:outline-none focus:ring-2 focus:ring-accent/30">

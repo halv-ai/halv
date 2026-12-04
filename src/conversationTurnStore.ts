@@ -40,6 +40,7 @@ export type ConversationTurnStoreState = {
   turnDiffsByConversation: Record<string, TurnDiffSummary[]>;
   taskPlansByConversation: Record<string, TaskPlan>;
   compactionsByConversation: Record<string, ConversationCompaction>;
+  nativeContextResetConversationIds: ReadonlySet<string>;
   unviewedConversationIds: Set<string>;
   pendingApprovals: Record<string, ToolCallUi>;
   streamBuffersByConversation: Map<string, string>;
@@ -152,6 +153,7 @@ export function emptyConversationTurnStoreState(): ConversationTurnStoreState {
     turnDiffsByConversation: {},
     taskPlansByConversation: {},
     compactionsByConversation: {},
+    nativeContextResetConversationIds: new Set(),
     unviewedConversationIds: new Set(),
     pendingApprovals: {},
     streamBuffersByConversation: new Map(),
@@ -394,6 +396,27 @@ export function reduceChatDelta(
           running: false,
         },
       ],
+    };
+  }
+
+  if (delta.kind === "delta" && delta.nativeContextReset === true) {
+    // A notice does not start, adopt, or finish a turn.
+    if (
+      !delta.conversationId ||
+      delta.conversationId === NEW_THREAD ||
+      state.nativeContextResetConversationIds.has(delta.conversationId)
+    ) {
+      return { state, effects };
+    }
+    return {
+      state: {
+        ...state,
+        nativeContextResetConversationIds: new Set([
+          ...state.nativeContextResetConversationIds,
+          delta.conversationId,
+        ]),
+      },
+      effects,
     };
   }
 
@@ -930,6 +953,16 @@ export function createConversationTurnStore({
       const conversationTurnStates = new Map(state.conversationTurnStates);
       conversationTurnStates.delete(key);
       commit({ ...state, conversationTurnStates });
+    },
+    forgetNativeContextReset(conversationId: string) {
+      if (!state.nativeContextResetConversationIds.has(conversationId)) {
+        return;
+      }
+      const nativeContextResetConversationIds = new Set(
+        state.nativeContextResetConversationIds,
+      );
+      nativeContextResetConversationIds.delete(conversationId);
+      commit({ ...state, nativeContextResetConversationIds });
     },
     runningTurnKeyForView(conversationId: string | null) {
       const viewedKey = conversationId ?? NEW_THREAD;

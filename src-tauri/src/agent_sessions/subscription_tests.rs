@@ -26,6 +26,38 @@ struct Connection {
 }
 
 impl FakeTransport {
+    pub(super) fn restart_startup_lines(&self, cwd: &Path) -> Vec<String> {
+        let connections = self.connections.lock().unwrap();
+        assert_eq!(connections.len(), 1, "expected one restart launch");
+        let connection = &connections[0];
+        let session = &connection.session;
+        let snapshot = session.snapshot();
+        if snapshot.agent_kind == AgentKind::Codex {
+            return connection.wire.try_iter().collect();
+        }
+        // Inspect the real argv builder with the ID supplied by the manager.
+        // Never spawn the program or read its config.
+        let command = claude::gui_command_with_program(
+            "fixture-claude".into(),
+            cwd,
+            &session.lane,
+            &session.permission_mode,
+            connection.resumed.as_deref(),
+            None,
+            "fixture-chat",
+            Path::new("fixture.sqlite3"),
+            snapshot.model.as_deref(),
+            None,
+            None,
+            snapshot.ponytail_mode.unwrap_or_default(),
+        )
+        .expect("build Claude startup argv");
+        command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
     pub(super) fn verify_claude(&self) -> AgentSessionResult<[u8; 32]> {
         self.claude_token
             .lock()

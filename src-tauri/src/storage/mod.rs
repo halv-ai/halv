@@ -749,6 +749,18 @@ pub(crate) struct AgentSessionRecord<'a> {
     pub exit_code: Option<i32>,
 }
 
+#[derive(Debug)]
+pub(crate) struct ChatSessionResumeRow {
+    pub agent_kind: String,
+    pub lane: String,
+    pub cwd: String,
+    pub account_id: Option<String>,
+    pub cli_session_id: Option<String>,
+    pub ponytail_mode: Option<String>,
+    pub model: Option<String>,
+    pub launch_options: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgentSessionRow {
     pub id: String,
@@ -1675,6 +1687,16 @@ impl Storage {
         session: &AgentSessionRecord<'_>,
         account_id: Option<&str>,
     ) -> StorageResult<()> {
+        self.upsert_agent_session_with_chat_launch(session, account_id, None)
+    }
+
+    pub(crate) fn upsert_agent_session_with_chat_launch(
+        &self,
+        session: &AgentSessionRecord<'_>,
+        account_id: Option<&str>,
+        chat_launch: Option<(&str, &str)>,
+    ) -> StorageResult<()> {
+        let (chat_model, chat_options) = chat_launch.unzip();
         let mut connection = self.connection.lock().expect("storage lock poisoned");
         let transaction = connection.transaction()?;
         transaction.execute(
@@ -1682,9 +1704,9 @@ impl Storage {
                id, agent_kind, lane, mode, ponytail_mode, project_id, conversation_id, cwd,
                  cli_session_id, custom_title, status, created_at, last_active_at, exit_code,
                  default_title, generated_title, ai_vault_title, ai_vault_session_id, generation,
-                 account_id
+                 account_id, chat_model, chat_launch_options
                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                         ?15, ?16, ?17, ?18, ?19, ?20)
+                         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
              ON CONFLICT(id) DO UPDATE SET
                 agent_kind = excluded.agent_kind,
                lane = excluded.lane,
@@ -1704,7 +1726,9 @@ impl Storage {
                  ai_vault_title = excluded.ai_vault_title,
                  ai_vault_session_id = excluded.ai_vault_session_id,
                  generation = excluded.generation,
-                 account_id = COALESCE(excluded.account_id, agent_sessions.account_id)",
+                 account_id = COALESCE(excluded.account_id, agent_sessions.account_id),
+                 chat_model = COALESCE(excluded.chat_model, agent_sessions.chat_model),
+                 chat_launch_options = COALESCE(excluded.chat_launch_options, agent_sessions.chat_launch_options)",
             params![
                 session.id,
                 session.agent_kind,
@@ -1726,6 +1750,8 @@ impl Storage {
                 session.ai_vault_session_id,
                 i64::try_from(session.generation).unwrap_or(i64::MAX),
                 account_id,
+                chat_model,
+                chat_options,
             ],
         )?;
         if matches!(session.status, "exited" | "failed") {
@@ -1733,6 +1759,56 @@ impl Storage {
         }
         transaction.commit()?;
         Ok(())
+    }
+
+    /// Select first, then check the launch. A newer row with no native ID
+    /// must prevent a resume of an older account, lane, or session.
+    pub(crate) fn latest_gui_chat_session(
+        &self,
+        conversation_id: &str,
+    ) -> StorageResult<Option<ChatSessionResumeRow>> {
+        self.connection
+            .lock()
+            .expect("storage lock poisoned")
+            .query_row(
+                "SELECT s.agent_kind, s.lane, s.cwd, s.account_id,
+                        CASE WHEN NOT EXISTS (
+                            SELECT 1 FROM agent_sessions other
+                            WHERE other.cli_session_id = s.cli_session_id
+                              AND other.agent_kind = s.agent_kind
+                              AND other.conversation_id <> s.conversation_id
+                        ) THEN s.cli_session_id END,
+                        s.ponytail_mode,
+                        COALESCE(s.chat_model, (
+                            SELECT m.model FROM messages m
+                            WHERE m.conversation_id = s.conversation_id
+                              AND m.role = 'assistant' AND m.error = 0
+                              AND julianday(m.created_at) >= julianday(s.created_at)
+                              AND julianday(m.created_at) <= (
+                                  SELECT MAX(julianday(t.created_at)) FROM agent_session_turns t
+                                  WHERE t.session_id = s.id
+                              )
+                            ORDER BY m.created_at DESC, m.id DESC LIMIT 1
+                        )), s.chat_launch_options
+                 FROM agent_sessions s
+                 WHERE s.conversation_id = ?1 AND s.mode = 'gui'
+                 ORDER BY s.created_at DESC, s.rowid DESC LIMIT 1",
+                [conversation_id],
+                |row| {
+                    Ok(ChatSessionResumeRow {
+                        agent_kind: row.get(0)?,
+                        lane: row.get(1)?,
+                        cwd: row.get(2)?,
+                        account_id: row.get(3)?,
+                        cli_session_id: row.get(4)?,
+                        ponytail_mode: row.get(5)?,
+                        model: row.get(6)?,
+                        launch_options: row.get(7)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(StorageError::from)
     }
 
     pub(crate) fn get_agent_session(&self, id: &str) -> StorageResult<Option<AgentSessionRow>> {
@@ -6215,6 +6291,7 @@ pub(crate) fn run_migrations(connection: &Connection) -> StorageResult<()> {
         apply_agent_session_headroom_route_migration(connection)?;
         apply_agent_session_account_migration(connection)?;
         apply_conversation_subscription_migration(connection)?;
+        apply_gui_chat_launch_migration(connection)?;
         savings_dollars::apply_savings_dollars_migration(connection)?;
         routing_savings::apply_routing_savings_migration(connection)?;
         session_token::apply_auth_session_token_account_migration(connection)?;
@@ -6975,6 +7052,20 @@ fn apply_agent_session_account_migration(connection: &Connection) -> StorageResu
     connection.execute(
         "INSERT OR IGNORE INTO migrations (version, applied_at) VALUES (?1, ?2)",
         params![MIGRATION_AGENT_SESSION_ACCOUNT, now_string()],
+    )?;
+    Ok(())
+}
+
+fn apply_gui_chat_launch_migration(connection: &Connection) -> StorageResult<()> {
+    if !column_exists(connection, "agent_sessions", "chat_model")? {
+        connection.execute_batch(
+            "ALTER TABLE agent_sessions ADD COLUMN chat_model TEXT;
+             ALTER TABLE agent_sessions ADD COLUMN chat_launch_options TEXT;",
+        )?;
+    }
+    connection.execute(
+        "INSERT OR IGNORE INTO migrations (version, applied_at) VALUES (?1, ?2)",
+        params!["agent_session_gui_chat_launch_v1", now_string()],
     )?;
     Ok(())
 }
@@ -12205,7 +12296,7 @@ mod tests {
         let migration_count: i64 = connection
             .query_row("SELECT COUNT(*) FROM migrations", [], |row| row.get(0))
             .expect("migration count should query");
-        assert_eq!(migration_count, 62);
+        assert_eq!(migration_count, 63);
         assert!(column_exists(&connection, "agent_sessions", "account_id").unwrap());
         assert!(
             table_exists(&connection, "task_hierarchies").expect("hierarchy table should exist")

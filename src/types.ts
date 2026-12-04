@@ -1207,6 +1207,8 @@ export type ChatDeltaPayload = {
     | "conversation_updated"
     | "context_compacted"
     | "task_list";
+  // A notice-only `delta`. It does not carry assistant output.
+  nativeContextReset?: boolean;
   text?: string;
   usage?: TokenUsage;
   goalSignal?: "done" | "continue";

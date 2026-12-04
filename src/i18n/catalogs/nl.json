@@ -1782,6 +1782,7 @@
   "The agent and how you signed in (app, API key, or CLI)": "De agent en hoe je bent ingelogd (app, API-sleutel of CLI)",
   "The agent process stopped. Check the terminal output, then retry in the same folder and lane.": "Het agentproces is gestopt. Controleer de terminaluitvoer en probeer het opnieuw in dezelfde map en met dezelfde verbinding.",
   "The agent ran on {models}, not on the routed model.": "De agent draaide op {models}, niet op het gerouteerde model.",
+  "The agent could not restore the previous context after restart. Your chat history is still here.": "De agent kon de vorige context niet herstellen na het opnieuw opstarten. Je chatgeschiedenis is er nog.",
   "The agent terminal did not become ready to receive the message.": "De agentterminal was niet klaar om het bericht te ontvangen.",
   "The agent terminal exited before the message could be delivered.": "The agent terminal exited before the message could be delivered.",
   "The agent terminal exited while opening.": "The agent terminal exited while opening.",

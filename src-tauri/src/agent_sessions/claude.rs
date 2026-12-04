@@ -1018,7 +1018,7 @@ fn gui_command_with_program_and_crux(
 
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-fn gui_command_with_program(
+pub(super) fn gui_command_with_program(
     binary: PathBuf,
     cwd: &Path,
     lane: &SessionLane,
@@ -2146,6 +2146,22 @@ fn session_id_args(
             ]
         })
         .unwrap_or_default())
+}
+
+pub(super) fn gui_resume_transcript_exists(
+    environment: Option<&crate::wallet::AccountEnvironment>,
+    cwd: &Path,
+    id: &str,
+) -> bool {
+    // Native Claude IDs are UUIDs. Never use an invalid ID as a file path.
+    if !super::codex::is_uuid(id) {
+        return false;
+    }
+    let projects = match environment {
+        Some(env) => launch_projects_directory(&env.set, &env.remove),
+        None => transcript_projects_directory(),
+    };
+    session_file_exists(projects.as_deref(), cwd, id)
 }
 
 /// The `projects` folder that a CLI with this launch environment reads: the
