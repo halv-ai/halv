@@ -17,6 +17,7 @@ mod launches;
 mod restart_check;
 
 pub(crate) use claude::read_keychain;
+pub(crate) use codex::eligible_subscription_plan;
 
 use crate::agent_sessions::{AgentKind, AgentSessionManager, SessionLaneKind, SessionMode};
 use serde::{Deserialize, Serialize};
@@ -296,6 +297,9 @@ pub struct WalletProviderState {
     pub active_id: Option<String>,
     pub system_default: SystemDefaultAccount,
     pub accounts: Vec<WalletAccount>,
+    /// The active Codex home has a supported ChatGPT subscription.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub handoff_eligible: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -649,6 +653,13 @@ impl Wallet {
         let registry = self.provider(provider);
         WalletProviderState {
             active_id: registry.active_id.clone(),
+            handoff_eligible: provider == WalletProvider::Codex
+                && match self.active_home(provider) {
+                    ActiveHome::System => self.system_folders().codex,
+                    ActiveHome::Managed(home) => Some(home),
+                    _ => None,
+                }
+                .is_some_and(|home| codex::handoff_eligible(&home)),
             system_default: system_default_account(provider, &self.system_folders()),
             accounts: registry
                 .accounts

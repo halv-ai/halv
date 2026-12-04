@@ -33,6 +33,9 @@ const EXECUTION_DEVELOPER_INSTRUCTIONS: &str = include_str!("execution_instructi
 const HALV_PROVIDER_NAME: &str = "halv_headroom";
 const INITIALIZE_REQUEST_ID: u64 = 1;
 const THREAD_REQUEST_ID: u64 = 2;
+const ACCOUNT_REQUEST_ID: u64 = 0;
+const SUBSCRIPTION_REQUIRED: &str =
+    "Continuing with Codex requires a supported ChatGPT subscription.";
 pub(super) const FIRST_TURN_REQUEST_ID: usize = 3;
 
 /// `port` is `None` when the Halv Engine is off. The home then gets no Halv
@@ -334,21 +337,52 @@ fn rollout_usage(path: &Path) -> Option<TurnUsage> {
 type CodexParseResult = ParsedTurn;
 type CodexPermissionRequest = PendingPermission;
 
+struct PendingTurnStart {
+    request_id: u64,
+    thread_id: String,
+    notifications: Vec<Value>,
+}
+
+struct CodexTurn {
+    thread_id: String,
+    turn_id: String,
+    error_reported: bool,
+    usage: Option<TurnUsage>,
+}
+
+#[derive(Default)]
+enum SubscriptionCheck {
+    #[default]
+    NotRequired,
+    Pending(Option<Value>),
+    Rejected,
+}
+
 #[derive(Default)]
 struct CodexEventParser {
+    subscription_check: SubscriptionCheck,
     session_init_emitted: bool,
     tool_names: HashMap<String, String>,
-    turn_usage: HashMap<String, TurnUsage>,
+    pending_turn: Option<PendingTurnStart>,
+    active_turn: Option<CodexTurn>,
     hold_permission_requests: bool,
     /// The last `account/rateLimits/updated` snapshot of this app-server
     /// process. The process runs one account, so the snapshot is of the
     /// account of the turn.
     rate_limits: Option<Value>,
-    /// The current turn already reported its terminal error.
-    turn_error_reported: bool,
 }
 
 impl CodexEventParser {
+    fn start_turn(&mut self, request_id: u64, thread_id: &str) {
+        self.active_turn = None;
+        self.tool_names.clear();
+        self.pending_turn = Some(PendingTurnStart {
+            request_id,
+            thread_id: thread_id.to_string(),
+            notifications: Vec::new(),
+        });
+    }
+
     pub(super) fn with_permission_mode(permission_mode: &str) -> Self {
         Self {
             hold_permission_requests: approval_settings(permission_mode).approval_policy != "never",
@@ -375,7 +409,7 @@ impl CodexEventParser {
                 return self.parse_server_request(&value);
             }
             return CodexParseResult {
-                events: self.parse_notification(&value),
+                events: self.parse_notification(value),
                 responses: Vec::new(),
                 pending_permissions: Vec::new(),
             };
@@ -389,46 +423,157 @@ impl CodexEventParser {
     }
 
     fn parse_response(&mut self, value: &Value) -> Vec<AgentEvent> {
-        if let Some(error) = value.get("error") {
-            let message = error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("Codex app-server returned a JSON-RPC error");
-            return vec![AgentEvent::ProtocolError {
-                message: message.to_string(),
-            }];
-        }
-
-        if request_id(value.get("id")) != Some(THREAD_REQUEST_ID) {
-            return Vec::new();
-        }
-        let Some(result) = value.get("result") else {
+        let Some(id) = request_id(value.get("id")) else {
             return Vec::new();
         };
-        self.session_init(result).into_iter().collect()
+        if self
+            .pending_turn
+            .as_ref()
+            .is_some_and(|pending| pending.request_id == id)
+        {
+            let pending = self
+                .pending_turn
+                .take()
+                .expect("matched turn/start request");
+            if let Some(error) = value.get("error") {
+                return vec![Self::rpc_error(error)];
+            }
+            let Some(turn_id) = value.pointer("/result/turn/id").and_then(Value::as_str) else {
+                return vec![AgentEvent::ProtocolError {
+                    message: "Codex turn/start response omitted the turn ID".to_string(),
+                }];
+            };
+            self.active_turn = Some(CodexTurn {
+                thread_id: pending.thread_id,
+                turn_id: turn_id.to_string(),
+                error_reported: false,
+                usage: None,
+            });
+            let mut events = vec![AgentEvent::TurnStarted {
+                turn_id: Some(turn_id.to_string()),
+            }];
+            for notification in pending.notifications {
+                events.extend(self.parse_notification(notification));
+            }
+            return events;
+        }
+        // Errors from old requests must not stop the current turn.
+        match id {
+            INITIALIZE_REQUEST_ID | THREAD_REQUEST_ID if value.get("error").is_some() => {
+                vec![Self::rpc_error(&value["error"])]
+            }
+            ACCOUNT_REQUEST_ID => self.confirm_subscription(value),
+            THREAD_REQUEST_ID => {
+                let Some(result) = value.get("result") else {
+                    return Vec::new();
+                };
+                match &mut self.subscription_check {
+                    SubscriptionCheck::Pending(thread) => {
+                        *thread = Some(result.clone());
+                        Vec::new()
+                    }
+                    SubscriptionCheck::NotRequired => {
+                        self.session_init(result).into_iter().collect()
+                    }
+                    SubscriptionCheck::Rejected => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
+        }
     }
 
-    fn parse_notification(&mut self, value: &Value) -> Vec<AgentEvent> {
-        let method = value.get("method").and_then(Value::as_str);
+    fn confirm_subscription(&mut self, value: &Value) -> Vec<AgentEvent> {
+        let SubscriptionCheck::Pending(thread) = &mut self.subscription_check else {
+            return Vec::new();
+        };
+        let account = &value["result"]["account"];
+        if value
+            .pointer("/result/requiresOpenaiAuth")
+            .and_then(Value::as_bool)
+            != Some(true)
+            || account.get("type").and_then(Value::as_str) != Some("chatgpt")
+            || !account
+                .get("planType")
+                .and_then(Value::as_str)
+                .is_some_and(crate::wallet::eligible_subscription_plan)
+        {
+            self.subscription_check = SubscriptionCheck::Rejected;
+            return vec![AgentEvent::ProtocolError {
+                message: SUBSCRIPTION_REQUIRED.to_string(),
+            }];
+        }
+        let thread = thread.take();
+        self.subscription_check = SubscriptionCheck::NotRequired;
+        thread
+            .as_ref()
+            .and_then(|thread| self.session_init(thread))
+            .into_iter()
+            .collect()
+    }
+
+    fn rpc_error(error: &Value) -> AgentEvent {
+        AgentEvent::ProtocolError {
+            message: error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("Codex app-server returned a JSON-RPC error")
+                .to_string(),
+        }
+    }
+
+    fn parse_notification(&mut self, value: Value) -> Vec<AgentEvent> {
+        let method = value
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let params = value.get("params").unwrap_or(&Value::Null);
+        if method == "account/rateLimits/updated" {
+            if let Some(snapshot) = params.get("rateLimits") {
+                self.rate_limits = Some(snapshot.clone());
+            }
+            return Vec::new();
+        }
+        let turn_id = match method {
+            "turn/completed" => params.pointer("/turn/id"),
+            "error"
+            | "item/agentMessage/delta"
+            | "item/started"
+            | "item/completed"
+            | "thread/tokenUsage/updated" => params.get("turnId"),
+            // The turn/start response, not turn/started, identifies our turn.
+            _ => return Vec::new(),
+        }
+        .and_then(Value::as_str);
+        let (Some(thread_id), Some(turn_id)) =
+            (params.get("threadId").and_then(Value::as_str), turn_id)
+        else {
+            return Vec::new();
+        };
+        if let Some(pending) = &mut self.pending_turn {
+            if pending.thread_id == thread_id {
+                pending.notifications.push(value);
+            }
+            return Vec::new();
+        }
+        if !self
+            .active_turn
+            .as_ref()
+            .is_some_and(|turn| turn.thread_id == thread_id && turn.turn_id == turn_id)
+        {
+            return Vec::new();
+        }
+        self.parse_turn_notification(method, params)
+            .into_iter()
+            .map(|event| AgentEvent::CodexTurn {
+                turn_id: turn_id.to_string(),
+                event: Box::new(event),
+            })
+            .collect()
+    }
+
+    fn parse_turn_notification(&mut self, method: &str, params: &Value) -> Vec<AgentEvent> {
         match method {
-            Some("turn/started") => {
-                self.turn_error_reported = false;
-                vec![AgentEvent::TurnStarted {
-                    turn_id: params
-                        .get("turn")
-                        .and_then(|turn| turn.get("id"))
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                }]
-            }
-            Some("account/rateLimits/updated") => {
-                if let Some(snapshot) = params.get("rateLimits") {
-                    self.rate_limits = Some(snapshot.clone());
-                }
-                Vec::new()
-            }
-            Some("item/agentMessage/delta") => params
+            "item/agentMessage/delta" => params
                 .get("delta")
                 .and_then(Value::as_str)
                 .map(|text| {
@@ -437,26 +582,33 @@ impl CodexEventParser {
                     }]
                 })
                 .unwrap_or_default(),
-            Some("item/started") => self.parse_item_started(params).into_iter().collect(),
-            Some("item/completed") => self.parse_item_completed(params).into_iter().collect(),
-            Some("thread/tokenUsage/updated") => {
-                self.remember_turn_usage(params);
+            "item/started" => self.parse_item_started(params).into_iter().collect(),
+            "item/completed" => self.parse_item_completed(params).into_iter().collect(),
+            "thread/tokenUsage/updated" => {
+                if let Some(usage) = params.pointer("/tokenUsage/last") {
+                    self.active_turn.as_mut().expect("matched turn").usage =
+                        Some(parse_usage(usage));
+                }
                 Vec::new()
             }
-            Some("turn/completed") => {
-                let turn = params.get("turn").unwrap_or(params);
+            "turn/completed" => {
+                let turn = &params["turn"];
                 let mut events = Vec::new();
-                // A failed turn that sent no `error` notification still ends
-                // with an error, not with an empty answer.
+                // A failed turn can omit the separate error notification.
                 if turn.get("status").and_then(Value::as_str) == Some("failed") {
-                    if let Some(error) = turn.get("error") {
-                        events.extend(self.turn_error_events(error));
-                    }
+                    events.extend(self.turn_error_events(&turn["error"]));
                 }
-                events.push(self.parse_turn_completed(params));
+                let active = self.active_turn.take().expect("matched turn");
+                let usage = turn
+                    .get("usage")
+                    .or_else(|| params.get("usage"))
+                    .map(parse_usage)
+                    .or(active.usage)
+                    .unwrap_or_default();
+                events.push(AgentEvent::TurnCompleted { usage });
                 events
             }
-            Some("error") => {
+            "error" => {
                 // The app-server retries a transient error itself, and the
                 // turn goes on.
                 if params.get("willRetry").and_then(Value::as_bool) == Some(true) {
@@ -477,7 +629,8 @@ impl CodexEventParser {
         let Some(message) = error.get("message").and_then(Value::as_str) else {
             return Vec::new();
         };
-        if std::mem::replace(&mut self.turn_error_reported, true) {
+        let active = self.active_turn.as_mut().expect("matched turn");
+        if std::mem::replace(&mut active.error_reported, true) {
             return Vec::new();
         }
         let mut events = Vec::new();
@@ -531,29 +684,6 @@ impl CodexEventParser {
             .remove(id)
             .or_else(|| tool_item(item).map(|(_, name)| name))?;
         Some(AgentEvent::ToolCallCompleted { name })
-    }
-
-    fn remember_turn_usage(&mut self, params: &Value) {
-        let Some(turn_id) = params.get("turnId").and_then(Value::as_str) else {
-            return;
-        };
-        let Some(usage) = params.get("tokenUsage").and_then(|usage| usage.get("last")) else {
-            return;
-        };
-        self.turn_usage
-            .insert(turn_id.to_string(), parse_usage(usage));
-    }
-
-    fn parse_turn_completed(&mut self, params: &Value) -> AgentEvent {
-        let turn = params.get("turn").unwrap_or(params);
-        let turn_id = turn.get("id").and_then(Value::as_str).unwrap_or_default();
-        let usage = turn
-            .get("usage")
-            .or_else(|| params.get("usage"))
-            .map(parse_usage)
-            .or_else(|| self.turn_usage.remove(turn_id))
-            .unwrap_or_default();
-        AgentEvent::TurnCompleted { usage }
     }
 
     fn parse_server_request(&self, value: &Value) -> CodexParseResult {
@@ -735,6 +865,14 @@ impl CodexAdapterState {
         self.init.as_mut().and_then(|init| init.timeout(now))
     }
 
+    fn encode_turn_start(&mut self, text: &str, thread_id: &str) -> Result<Option<String>, String> {
+        let request_id = self.next_request_id();
+        let line = user_message_line(text, thread_id, request_id)?;
+        self.active_turn_id = None;
+        self.parser.start_turn(request_id as u64, thread_id);
+        Ok(Some(line))
+    }
+
     fn next_request_id(&mut self) -> usize {
         let request_id = self.next_request_id;
         self.next_request_id = self.next_request_id.saturating_add(1);
@@ -857,8 +995,17 @@ impl AgentAdapter for CodexAdapter {
     fn start(
         &self,
         ctx: &LaunchContext<'_>,
-        _state: &mut AdapterState,
+        state: &mut AdapterState,
     ) -> Result<AdapterProcess, String> {
+        if ctx.require_codex_subscription {
+            if !matches!(ctx.lane, SessionLane::CodexChatGpt { .. }) {
+                return Err(SUBSCRIPTION_REQUIRED.to_string());
+            }
+            let AdapterState::Codex(state) = state else {
+                return Err("Codex adapter received incompatible parser state".to_string());
+            };
+            state.parser.subscription_check = SubscriptionCheck::Pending(None);
+        }
         let child = spawn(
             ctx.cwd,
             ctx.lane,
@@ -873,6 +1020,7 @@ impl AgentAdapter for CodexAdapter {
             },
             ctx.extension_manager,
             ctx.account_environment,
+            ctx.require_codex_subscription,
         )?;
         let mut process = AdapterProcess::persistent(child, "Codex")?;
         if let Err(error) = write_startup(
@@ -884,6 +1032,7 @@ impl AgentAdapter for CodexAdapter {
             ctx.permission_mode.as_str(),
             ctx.resume_cli_session_id,
             ctx.model,
+            ctx.require_codex_subscription,
         ) {
             process.stop();
             return Err(error);
@@ -938,7 +1087,7 @@ impl AgentAdapter for CodexAdapter {
                 let cli_session_id = cli_session_id.ok_or_else(|| {
                     "Codex app-server has not initialized its thread yet".to_string()
                 })?;
-                user_message_line(text, cli_session_id, state.next_request_id()).map(Some)
+                state.encode_turn_start(text, cli_session_id)
             }
             TurnKind::Steer {
                 cli_session_id,
@@ -948,9 +1097,7 @@ impl AgentAdapter for CodexAdapter {
                     .ok_or_else(|| "Codex has not started a steerable turn yet".to_string())?;
                 steer_message_line(text, cli_session_id, turn_id, state.next_request_id()).map(Some)
             }
-            TurnKind::Queued { cli_session_id } => {
-                user_message_line(text, cli_session_id, state.next_request_id()).map(Some)
-            }
+            TurnKind::Queued { cli_session_id } => state.encode_turn_start(text, cli_session_id),
         }
     }
 
@@ -1000,6 +1147,7 @@ fn spawn(
     routing: TaskRoutingContext<'_>,
     extension_manager: &crate::extensions::ExtensionManager,
     account_environment: Option<&crate::wallet::AccountEnvironment>,
+    require_subscription: bool,
 ) -> Result<Child, String> {
     let binary = find_binary().ok_or_else(|| {
         "Codex CLI was not found in PATH or a supported install location".to_string()
@@ -1016,6 +1164,7 @@ fn spawn(
         routing,
         crate::extensions::crux_enabled_for_project(Some(extension_manager), Some(cwd)),
         account_environment,
+        require_subscription,
     )?;
     command
         .spawn()
@@ -1035,8 +1184,9 @@ fn gui_command_with_program_and_crux(
     routing: TaskRoutingContext<'_>,
     crux_enabled: bool,
     account_environment: Option<&crate::wallet::AccountEnvironment>,
+    require_subscription: bool,
 ) -> Result<Command, String> {
-    let args = invocation_args(
+    let mut args = invocation_args(
         lane,
         permission_mode,
         headroom_port,
@@ -1046,6 +1196,19 @@ fn gui_command_with_program_and_crux(
         routing,
         crux_enabled,
     )?;
+    if require_subscription {
+        // Set these before `app-server --stdio`, after the lane's overrides.
+        args.splice(
+            args.len() - 2..args.len() - 2,
+            [
+                "-c",
+                r#"model_provider="openai""#,
+                "-c",
+                r#"forced_login_method="chatgpt""#,
+            ]
+            .map(OsString::from),
+        );
+    }
     let mut command = cli_binary::command_for(&binary);
     command
         .args(args)
@@ -1057,6 +1220,16 @@ fn gui_command_with_program_and_crux(
     command.env("HEADROOM_PROJECT", headroom_project);
     apply_savings_stack_environment(&mut command, headroom_project);
     host_env::apply_to_command(&mut command);
+    if require_subscription {
+        for name in [
+            "OPENAI_API_KEY",
+            "CODEX_API_KEY",
+            "CODEX_ACCESS_TOKEN",
+            "CODEX_EXTERNAL_AUTH_TOKEN",
+        ] {
+            command.env_remove(name);
+        }
+    }
     Ok(command)
 }
 
@@ -1084,6 +1257,7 @@ fn gui_command_with_program(
         TaskRoutingContext::default(),
         false,
         None,
+        false,
     )
 }
 
@@ -1218,14 +1392,25 @@ pub(super) fn interactive_launch_spec_with_program(
     )
 }
 
+// The account/read result is required before the bridge can emit turn/start.
+fn account_read_line() -> String {
+    json!({"id": ACCOUNT_REQUEST_ID, "method": "account/read", "params": {"refreshToken": false}})
+        .to_string()
+}
+
 fn write_startup(
     writer: &mut ChildStdin,
     cwd: &Path,
     permission_mode: &str,
     resume_cli_session_id: Option<&str>,
     model: Option<&str>,
+    require_subscription: bool,
 ) -> Result<(), String> {
-    for line in startup_lines(cwd, permission_mode, resume_cli_session_id, model) {
+    let mut lines = startup_lines(cwd, permission_mode, resume_cli_session_id, model);
+    if require_subscription {
+        lines.insert(2, account_read_line());
+    }
+    for line in lines {
         writeln!(writer, "{line}")
             .map_err(|error| format!("failed to initialize Codex app-server: {error}"))?;
     }
@@ -2597,6 +2782,75 @@ mod tests {
         assert!(parsed.responses.is_empty());
     }
 
+    #[test]
+    fn codex_turn_correlation_replays_only_the_acknowledged_turn() {
+        let mut state =
+            CODEX_ADAPTER.new_state(false, CanonicalMode::Ask, std::time::Instant::now(), false);
+        let request = CODEX_ADAPTER
+            .encode_user_message(
+                &mut state,
+                "First question",
+                TurnKind::Start {
+                    cli_session_id: Some("thread-1"),
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let request: Value = serde_json::from_str(&request).unwrap();
+        assert_eq!(request["method"], "turn/start");
+        assert_eq!(request["params"]["threadId"], "thread-1");
+        for line in [
+            r#"{"id":99,"error":{"code":-32602,"message":"Old request failed"}}"#,
+            r#"{"id":99,"result":{"turn":{"id":"turn-9","items":[],"status":"inProgress","error":null}}}"#,
+            r#"{"method":"turn/started","params":{"threadId":"other-thread","turn":{"id":"turn-1","items":[],"status":"inProgress","error":null}}}"#,
+            r#"{"method":"error","params":{"threadId":"other-thread","turnId":"turn-1","willRetry":false,"error":{"message":"Wrong thread","codexErrorInfo":"usageLimitExceeded"}}}"#,
+            r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","items":[],"status":"inProgress","error":null}}}"#,
+            &usage_limit_error_line(false),
+        ] {
+            assert!(
+                CODEX_ADAPTER.parse_line(&mut state, line).events.is_empty(),
+                "before turn/start response: {line}"
+            );
+        }
+        let response = json!({"id":request["id"],"result":{"turn":{"id":"turn-1","items":[],"status":"inProgress","error":null}}});
+        let started = AgentEvent::TurnStarted {
+            turn_id: Some("turn-1".to_string()),
+        };
+        let mut events = CODEX_ADAPTER
+            .parse_line(&mut state, &response.to_string())
+            .events
+            .into_iter();
+        assert_eq!(events.next(), Some(started));
+        assert!(matches!(
+            events.next(),
+            Some(AgentEvent::CodexTurn { turn_id, event })
+                if turn_id == "turn-1" && matches!(*event, AgentEvent::UsageLimit { .. })
+        ));
+        assert!(matches!(
+            events.next(),
+            Some(AgentEvent::CodexTurn { turn_id, event })
+                if turn_id == "turn-1" && matches!(event.as_ref(), AgentEvent::ProtocolError { message } if message == "You've hit your usage limit.")
+        ));
+        assert_eq!(events.next(), None);
+    }
+
+    fn acknowledge_fixture_turn(parser: &mut CodexEventParser, turn_id: &str) -> Vec<AgentEvent> {
+        parser.start_turn(3, "thread-1");
+        parser.parse_line(&json!({"id":3,"result":{"turn":{"id":turn_id,"items":[],"status":"inProgress","error":null}}}).to_string()).events
+    }
+
+    fn scoped_fixture_events(parsed: ParsedTurn, expected_turn: &str) -> Vec<AgentEvent> {
+        parsed
+            .events
+            .into_iter()
+            .map(|event| {
+                let (event, turn_id) = super::super::split_codex_turn_event(event);
+                assert_eq!(turn_id.as_deref(), Some(expected_turn));
+                event
+            })
+            .collect()
+    }
+
     fn usage_limit_error_line(will_retry: bool) -> String {
         format!(
             r#"{{"method":"error","params":{{"threadId":"thread-1","turnId":"turn-1","willRetry":{will_retry},"error":{{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}}}}"#
@@ -2606,6 +2860,7 @@ mod tests {
     #[test]
     fn a_retried_error_does_not_end_the_turn() {
         let mut parser = CodexEventParser::default();
+        acknowledge_fixture_turn(&mut parser, "turn-1");
         assert!(parser
             .parse_line(&usage_limit_error_line(true))
             .events
@@ -2617,16 +2872,14 @@ mod tests {
         use turn_stop::{UsageLimitSignal, UsageLimitWindow};
         let mut parser = CodexEventParser::default();
         let reset = chrono::Utc::now().timestamp() + 7200;
-        parser.parse_line(
-            r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1"}}}"#,
-        );
+        acknowledge_fixture_turn(&mut parser, "turn-1");
         let snapshot = parser.parse_line(&format!(
             r#"{{"method":"account/rateLimits/updated","params":{{"rateLimits":{{"primary":{{"usedPercent":40,"windowDurationMins":300,"resetsAt":{reset}}},"secondary":{{"usedPercent":100,"windowDurationMins":10080,"resetsAt":{reset}}}}}}}}}"#
         ));
         assert!(snapshot.events.is_empty());
         let error = parser.parse_line(&usage_limit_error_line(false));
         assert_eq!(
-            error.events,
+            scoped_fixture_events(error, "turn-1"),
             vec![
                 AgentEvent::UsageLimit {
                     signal: UsageLimitSignal::Reached {
@@ -2644,7 +2897,7 @@ mod tests {
             r#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","items":[],"status":"failed","error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}}"#,
         );
         assert!(matches!(
-            completed.events.as_slice(),
+            scoped_fixture_events(completed, "turn-1").as_slice(),
             [AgentEvent::TurnCompleted { .. }]
         ));
     }
@@ -2652,14 +2905,12 @@ mod tests {
     #[test]
     fn a_failed_turn_without_an_error_notification_ends_with_an_error() {
         let mut parser = CodexEventParser::default();
-        parser.parse_line(
-            r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-2"}}}"#,
-        );
+        acknowledge_fixture_turn(&mut parser, "turn-2");
         let completed = parser.parse_line(
             r#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-2","items":[],"status":"failed","error":{"message":"Upstream failed","codexErrorInfo":"internalServerError"}}}}"#,
         );
         assert!(matches!(
-            completed.events.as_slice(),
+            scoped_fixture_events(completed, "turn-2").as_slice(),
             [
                 AgentEvent::ProtocolError { message },
                 AgentEvent::TurnCompleted { .. }
@@ -2670,9 +2921,10 @@ mod tests {
     #[test]
     fn a_usage_limit_without_a_snapshot_has_an_unknown_window() {
         let mut parser = CodexEventParser::default();
+        acknowledge_fixture_turn(&mut parser, "turn-1");
         let error = parser.parse_line(&usage_limit_error_line(false));
         assert_eq!(
-            error.events.first(),
+            scoped_fixture_events(error, "turn-1").first(),
             Some(&AgentEvent::UsageLimit {
                 signal: turn_stop::UsageLimitSignal::Reached {
                     window: turn_stop::UsageLimitWindow::Unknown,
@@ -2685,11 +2937,12 @@ mod tests {
     #[test]
     fn a_rate_limit_text_without_the_error_code_is_an_ordinary_error() {
         let mut parser = CodexEventParser::default();
+        acknowledge_fixture_turn(&mut parser, "turn-1");
         let error = parser.parse_line(
             r#"{"method":"error","params":{"threadId":"thread-1","turnId":"turn-1","willRetry":false,"error":{"message":"You've hit your usage limit.","codexErrorInfo":null}}}"#,
         );
         assert_eq!(
-            error.events,
+            scoped_fixture_events(error, "turn-1"),
             vec![AgentEvent::ProtocolError {
                 message: "You've hit your usage limit.".to_string(),
             }]
@@ -2697,23 +2950,21 @@ mod tests {
     }
 
     #[test]
-    fn maps_turn_started_and_agent_message_delta_notifications() {
+    fn maps_turn_start_response_and_agent_message_delta() {
         let mut parser = CodexEventParser::default();
-        let started = parser.parse_line(
-            r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1"}}}"#,
-        );
+        let started = acknowledge_fixture_turn(&mut parser, "turn-1");
         let delta = parser.parse_line(
             r#"{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"item-1","delta":"Hello"}}"#,
         );
 
         assert_eq!(
-            started.events,
+            started,
             vec![AgentEvent::TurnStarted {
                 turn_id: Some("turn-1".to_string()),
             }]
         );
         assert_eq!(
-            delta.events,
+            scoped_fixture_events(delta, "turn-1"),
             vec![AgentEvent::TextDelta {
                 text: "Hello".to_string(),
             }]
@@ -2723,6 +2974,7 @@ mod tests {
     #[test]
     fn maps_completed_turn_usage_from_token_notification() {
         let mut parser = CodexEventParser::default();
+        acknowledge_fixture_turn(&mut parser, "turn-1");
         let usage = parser.parse_line(
             r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":11,"cachedInputTokens":33,"cacheWriteInputTokens":44,"outputTokens":22,"reasoningOutputTokens":5,"totalTokens":66},"total":{"inputTokens":11,"cachedInputTokens":33,"cacheWriteInputTokens":44,"outputTokens":22,"reasoningOutputTokens":5,"totalTokens":66}}}}"#,
         );
@@ -2732,7 +2984,7 @@ mod tests {
 
         assert!(usage.events.is_empty());
         assert_eq!(
-            completed.events,
+            scoped_fixture_events(completed, "turn-1"),
             vec![AgentEvent::TurnCompleted {
                 usage: TurnUsage {
                     input_tokens: 11,
@@ -2748,6 +3000,7 @@ mod tests {
     #[test]
     fn maps_command_items_and_approval_requests() {
         let mut parser = CodexEventParser::with_permission_mode("never");
+        acknowledge_fixture_turn(&mut parser, "turn-1");
         let started = parser.parse_line(
             r#"{"method":"item/started","params":{"item":{"type":"commandExecution","id":"item-1","command":"rg TODO","cwd":"/tmp","status":"inProgress"},"threadId":"thread-1","turnId":"turn-1","startedAtMs":1}}"#,
         );
@@ -2759,11 +3012,11 @@ mod tests {
         );
 
         assert!(matches!(
-            started.events.as_slice(),
+            scoped_fixture_events(started, "turn-1").as_slice(),
             [AgentEvent::ToolCallStarted { name, .. }] if name == "commandExecution"
         ));
         assert_eq!(
-            completed.events,
+            scoped_fixture_events(completed, "turn-1"),
             vec![AgentEvent::ToolCallCompleted {
                 name: "commandExecution".to_string(),
             }]
@@ -3592,6 +3845,50 @@ mod tests {
                 model: "gpt-5.6".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn handoff_cannot_submit_a_turn_until_the_app_server_confirms_subscription() {
+        let thread = r#"{"id":2,"result":{"thread":{"id":"fixture-thread"}}}"#;
+        for account in [
+            Value::Null,
+            json!({"type": "apiKey"}),
+            json!({"type": "chatgpt", "planType": "unknown"}),
+            json!({"type": "chatgpt", "planType": "plus"}),
+        ] {
+            for account_first in [false, true] {
+                let mut parser = CodexEventParser {
+                    subscription_check: SubscriptionCheck::Pending(None),
+                    ..CodexEventParser::default()
+                };
+                let auth = json!({"id": ACCOUNT_REQUEST_ID, "result": {
+                    "requiresOpenaiAuth": true, "account": account,
+                }})
+                .to_string();
+                let mut events = Vec::new();
+                if account_first {
+                    events.extend(parser.parse_line(&auth).events);
+                    assert!(!events
+                        .iter()
+                        .any(|event| matches!(event, AgentEvent::SessionInit { .. })));
+                    events.extend(parser.parse_line(thread).events);
+                } else {
+                    assert!(parser.parse_line(thread).events.is_empty());
+                    events.extend(parser.parse_line(&auth).events);
+                }
+                if account["planType"] == "plus" {
+                    assert!(
+                        matches!(events.as_slice(), [AgentEvent::SessionInit { cli_session_id, .. }] if cli_session_id == "fixture-thread")
+                    );
+                } else {
+                    assert!(matches!(
+                        events.as_slice(),
+                        [AgentEvent::ProtocolError { .. }]
+                    ));
+                    assert!(parser.parse_line(thread).events.is_empty());
+                }
+            }
+        }
     }
 
     #[test]

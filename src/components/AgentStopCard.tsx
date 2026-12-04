@@ -195,9 +195,11 @@ export function AgentStopCard({
               <span className="min-w-0 truncate text-right text-[11px] text-content-muted">
                 {targets.codex.blocker === "codexMissing"
                   ? t("Codex is not installed")
-                  : chosen === "codex"
-                    ? t("Starting…")
-                    : (targets.codex.email ?? t("New session"))}
+                  : targets.codex.blocker === "codexSubscriptionRequired"
+                    ? t("ChatGPT subscription required")
+                    : chosen === "codex"
+                      ? t("Starting…")
+                      : (targets.codex.email ?? t("New session"))}
               </span>
             </button>
           </div>

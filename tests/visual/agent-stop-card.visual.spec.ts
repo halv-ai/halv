@@ -55,6 +55,7 @@ const WALLET: WalletState = {
   codex: {
     activeId: null,
     systemDefault: { email: "auditor@example.com", plan: "pro" },
+    handoffEligible: true,
     accounts: [],
   },
   recovered: false,
@@ -281,7 +282,7 @@ test("Continue with Codex sends one new message on a new Codex session", async (
   expect(sends[1]).toMatchObject({
     conversationId,
     agentBackend: "codex_session",
-    accountId: null,
+    accountId: "system",
     freshSession: true,
   });
   expect(sends[1].text).toBe(context);

@@ -54,6 +54,7 @@ function wallet(overrides: Partial<WalletState> = {}): WalletState {
     },
     codex: {
       activeId: "codex-1",
+      handoffEligible: true,
       systemDefault: { email: null, plan: null },
       accounts: [account("codex-1", "codex@example.com", { plan: "Plus" })],
     },
@@ -61,6 +62,18 @@ function wallet(overrides: Partial<WalletState> = {}): WalletState {
     ...overrides,
   };
 }
+
+test("a cached Codex model cannot authorize a handoff without an eligible wallet login", () => {
+  for (const state of [null, wallet({ codex: {
+    activeId: null, systemDefault: { email: null, plan: null }, accounts: [],
+  } }), wallet({ codex: {
+    ...wallet().codex, handoffEligible: false,
+  } })]) {
+    const targets = handoffTargets({ stop: weeklyStop(), wallet: state, models: MODELS });
+    assert.equal(targets?.codex.blocker, "codexSubscriptionRequired");
+    assert.equal(handoffLaunch(targets!.codex, "opus"), null);
+  }
+});
 
 const MODELS: ChatModel[] = [
   {
@@ -175,6 +188,7 @@ test("the card offers other Claude accounts of the Halv wallet and Codex", () =>
     kind: "codex",
     model: "gpt-5.4",
     label: "GPT-5.4",
+    accountId: "codex-1",
     email: "codex@example.com",
     plan: "Plus",
     blocker: null,
@@ -291,7 +305,7 @@ test("only a usage limit of Claude Code offers targets", () => {
   }
 });
 
-test("each launch starts a fresh native session; only Claude picks an account", () => {
+test("each launch starts a fresh session pinned to the chosen account", () => {
   const targets = handoffTargets({
     stop: weeklyStop(),
     wallet: wallet(),
@@ -306,6 +320,7 @@ test("each launch starts a fresh native session; only Claude picks an account", 
   assert.deepEqual(handoffLaunch(targets.codex, "opus"), {
     agentBackend: "codex_session",
     model: "gpt-5.4",
+    accountId: "codex-1",
     freshSession: true,
   });
 });

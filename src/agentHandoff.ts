@@ -90,10 +90,11 @@ export type CodexTarget = {
   // The Codex model of the new session. Null when no Codex model exists.
   model: string | null;
   label: string | null;
+  accountId: string;
   // The active Codex login of the wallet, for the card. Null is unknown.
   email: string | null;
   plan: string | null;
-  blocker: "codexMissing" | null;
+  blocker: "codexMissing" | "codexSubscriptionRequired" | null;
 };
 
 export type HandoffTargets = {
@@ -146,9 +147,14 @@ export function handoffTargets({
     kind: "codex",
     model: codexModel ? (codexModel.agentSessionModel ?? codexModel.id) : null,
     label: codexModel?.label ?? null,
-    email: codexAccount?.email ?? wallet?.codex.systemDefault.email ?? null,
-    plan: codexAccount?.plan ?? wallet?.codex.systemDefault.plan ?? null,
-    blocker: codexModel ? null : "codexMissing",
+    accountId: wallet?.codex.activeId ?? SYSTEM_ACCOUNT_ID,
+    email: wallet?.codex.activeId ? (codexAccount?.email ?? null) : (wallet?.codex.systemDefault.email ?? null),
+    plan: wallet?.codex.activeId ? (codexAccount?.plan ?? null) : (wallet?.codex.systemDefault.plan ?? null),
+    blocker: !codexModel
+      ? "codexMissing"
+      : wallet?.codex.handoffEligible === true
+        ? null
+        : "codexSubscriptionRequired",
   };
   if (!wallet) {
     return { claudeAccounts: [], claudeBlocker: "walletLoading", codex };
@@ -207,7 +213,7 @@ export function handoffLaunch(
     };
   }
   if (target.blocker !== null || !target.model) return null;
-  return { agentBackend: "codex_session", model: target.model, freshSession: true };
+  return { agentBackend: "codex_session", model: target.model, accountId: target.accountId, freshSession: true };
 }
 
 export const HANDOFF_LIMITS = Object.freeze({

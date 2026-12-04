@@ -98,6 +98,46 @@ pub(super) fn identity_from_auth(contents: &str) -> Option<AccountIdentity> {
     })
 }
 
+pub(super) fn handoff_eligible(home: &Path) -> bool {
+    let Ok(contents) = fs::read_to_string(home.join("auth.json")) else {
+        return false;
+    };
+    handoff_eligible_auth(&contents)
+}
+
+fn handoff_eligible_auth(contents: &str) -> bool {
+    let Some(plan) = identity_from_auth(contents).and_then(|identity| identity.plan) else {
+        return false;
+    };
+    let Ok(auth) = serde_json::from_str::<Value>(contents) else {
+        return false;
+    };
+    auth.get("auth_mode")
+        .is_none_or(|mode| mode.as_str() == Some("chatgpt"))
+        && auth
+            .pointer("/tokens/access_token")
+            .and_then(Value::as_str)
+            .is_some_and(|token| !token.trim().is_empty())
+        && eligible_subscription_plan(&plan)
+}
+
+/// Fail closed for unknown and explicitly usage-based plans. The app-server
+/// checks the account again before the first turn; the wallet only gates UI.
+pub(crate) fn eligible_subscription_plan(plan: &str) -> bool {
+    matches!(
+        plan.to_ascii_lowercase().as_str(),
+        "plus"
+            | "pro"
+            | "prolite"
+            | "team"
+            | "business"
+            | "enterprise"
+            | "edu"
+            | "edu_plus"
+            | "edu_pro"
+    )
+}
+
 fn jwt_payload(token: &str) -> Option<Value> {
     let segment = token.split('.').nth(1)?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -243,6 +283,26 @@ mod tests {
     use super::*;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use serde_json::json;
+
+    #[test]
+    fn handoff_requires_a_live_credential_shape_and_supported_plan() {
+        assert!(!handoff_eligible_auth("{}"));
+        let fixture = |plan: &str| {
+            json!({
+                "auth_mode": "chatgpt",
+                "tokens": {"id_token": jwt(json!({"email": "codex@fixture.test",
+                    (OPENAI_AUTH_CLAIM): {"chatgpt_plan_type": plan}})), "access_token": "fixture"},
+            })
+        };
+        let mut signed_in = fixture("plus");
+        assert!(handoff_eligible_auth(&signed_in.to_string()));
+        signed_in["OPENAI_API_KEY"] = json!("api-key-fixture");
+        assert!(!handoff_eligible_auth(&signed_in.to_string()));
+        assert!(!handoff_eligible_auth(&fixture("unknown").to_string()));
+        assert!(!handoff_eligible_auth(
+            &fixture("enterprise_cbp_usage_based").to_string()
+        ));
+    }
 
     fn jwt(payload: Value) -> String {
         format!(

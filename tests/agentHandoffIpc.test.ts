@@ -69,7 +69,12 @@ const WALLET: WalletState = {
       },
     ],
   },
-  codex: { activeId: null, systemDefault: { email: null, plan: null }, accounts: [] },
+  codex: {
+    activeId: null,
+    handoffEligible: true,
+    systemDefault: { email: "codex@example.com", plan: "plus" },
+    accounts: [],
+  },
   recovered: false,
 };
 
@@ -262,12 +267,13 @@ for (const scenario of SCENARIOS) {
       assert.deepEqual(codex, {
         agentBackend: "codex_session",
         model: "gpt-5.4",
+        accountId: "system",
         freshSession: true,
       });
       // A control stop ends the destination turn without a fixture reply.
       win.__harnessChatStreamFailure = { deltas: [], error: "Fixture destination stopped" };
       await assert.rejects(
-        send({ text, model: codex.model, agentBackend: codex.agentBackend, freshSession: true }),
+        send({ text, ...codex }),
         (error) => error === "Fixture destination stopped",
       );
       const after = await messages();
@@ -284,7 +290,7 @@ for (const scenario of SCENARIOS) {
           conversationId,
           agentBackend: "codex_session",
           model: "gpt-5.4",
-          accountId: null,
+          accountId: "system",
           freshSession: true,
           text: undefined,
         },

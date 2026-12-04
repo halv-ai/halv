@@ -1266,6 +1266,12 @@ pub enum AgentEvent {
     UsageLimit {
         signal: turn_stop::UsageLimitSignal,
     },
+    /// Internal metadata. The bridge checks it before the session emits the event.
+    #[serde(skip)]
+    CodexTurn {
+        turn_id: String,
+        event: Box<AgentEvent>,
+    },
 }
 
 #[derive(Clone, Serialize)]
@@ -1568,12 +1574,16 @@ pub(crate) struct ConversationLaunch {
     /// A wallet account for this conversation only. It never changes the
     /// active account or the account of other sessions.
     pub account_id: Option<String>,
-    /// Start a new native session: no reuse and no resume of an earlier
-    /// session of the conversation.
+    /// Start the manual handoff in a new native session. Do not reuse or
+    /// resume an earlier session, or add implicit memories to this session.
     pub fresh_session: bool,
 }
 
 impl ConversationLaunch {
+    fn memory_prefix_pending(&self) -> AtomicBool {
+        AtomicBool::new(!self.fresh_session)
+    }
+
     /// True when `session` runs the account that this launch asks for.
     fn runs_account_of(&self, session: &ManagedAgentSession) -> bool {
         self.runs_account(
@@ -1602,6 +1612,7 @@ struct ConversationTurnBridge {
     conversation_id: String,
     model: String,
     assistant_message: String,
+    provider_turn_id: Option<String>,
     /// Text, tool activity and limit signals of this turn only.
     activity: turn_stop::TurnActivity,
     completion: Option<oneshot::Sender<AgentSessionResult<ConversationAgentTurnResult>>>,
@@ -1686,6 +1697,13 @@ fn tool_call_detail(summary_json: &str) -> Option<String> {
     None
 }
 
+fn split_codex_turn_event(event: AgentEvent) -> (AgentEvent, Option<String>) {
+    match event {
+        AgentEvent::CodexTurn { turn_id, event } => (*event, Some(turn_id)),
+        event => (event, None),
+    }
+}
+
 fn map_agent_event_to_conversation(
     agent_kind: AgentKind,
     event: &AgentEvent,
@@ -1763,7 +1781,7 @@ struct ManagedAgentSession {
     proxy_source: bool,
     rtk_instruction: bool,
     memory_generation_effort: String,
-    memories_injected: AtomicBool,
+    memory_prefix_pending: AtomicBool,
     conversation_turn: Mutex<Option<ConversationTurnBridge>>,
     nested_codex_usage_before: Mutex<Option<TurnUsage>>,
     nested_codex_home: Option<PathBuf>,
@@ -1791,17 +1809,17 @@ fn latest_user_message_for_memory(
 }
 
 fn prefix_memories_for_first_turn(
-    memories_injected: &AtomicBool,
+    memory_prefix_pending: &AtomicBool,
     original_text: &str,
     memory_instructions: impl FnOnce() -> Option<String>,
 ) -> String {
-    if memories_injected.load(Ordering::SeqCst) {
+    if !memory_prefix_pending.load(Ordering::SeqCst) {
         return original_text.to_string();
     }
     let Some(memory_instructions) = memory_instructions() else {
         return original_text.to_string();
     };
-    memories_injected.store(true, Ordering::SeqCst);
+    memory_prefix_pending.store(false, Ordering::SeqCst);
     format!("<halv-memories>\n{memory_instructions}\n</halv-memories>\n\n{original_text}")
 }
 
@@ -2028,6 +2046,7 @@ impl ManagedAgentSession {
             conversation_id: conversation_id.to_string(),
             model: model.to_string(),
             assistant_message: String::new(),
+            provider_turn_id: None,
             activity: turn_stop::TurnActivity::default(),
             completion: Some(completion),
         });
@@ -2058,11 +2077,11 @@ impl ManagedAgentSession {
         &self,
         app: &AppHandle,
         event: &AgentEvent,
+        provider_turn_id: Option<&str>,
         savings: Option<MeasuredSavings>,
         crux_tokens_saved: u64,
     ) -> bool {
-        self.note_turn_activity(event);
-        match map_agent_event_to_conversation(self.snapshot().agent_kind, event) {
+        match self.match_conversation_event(event, provider_turn_id) {
             ConversationEventMapping::Delta(text) => {
                 let conversation_id = {
                     let mut bridge = self
@@ -2167,17 +2186,32 @@ impl ManagedAgentSession {
         }
     }
 
-    /// Records what the active turn did. Only events of the adapter count,
-    /// never terminal text.
-    fn note_turn_activity(&self, event: &AgentEvent) {
-        if let Some(turn) = self
-            .conversation_turn
-            .lock()
-            .expect("conversation turn lock poisoned")
-            .as_mut()
+    /// Rejects events of a different Codex turn before they can change the bridge.
+    fn match_conversation_event(
+        &self,
+        event: &AgentEvent,
+        provider_turn_id: Option<&str>,
+    ) -> ConversationEventMapping {
         {
+            let mut bridge = self
+                .conversation_turn
+                .lock()
+                .expect("conversation turn lock poisoned");
+            let Some(turn) = bridge.as_mut() else {
+                return ConversationEventMapping::Ignore;
+            };
+            if let AgentEvent::TurnStarted {
+                turn_id: Some(turn_id),
+            } = event
+            {
+                turn.provider_turn_id = Some(turn_id.clone());
+            }
+            if provider_turn_id.is_some() && provider_turn_id != turn.provider_turn_id.as_deref() {
+                return ConversationEventMapping::Ignore;
+            }
             turn.activity.note(event);
         }
+        map_agent_event_to_conversation(self.snapshot().agent_kind, event)
     }
 
     /// Ends the active turn with an error and gives its typed stop.
@@ -2190,7 +2224,7 @@ impl ManagedAgentSession {
             .lock()
             .expect("conversation turn lock poisoned")
             .take()?;
-        let stop = self.turn_stop(&turn.activity, cause);
+        let stop = self.turn_stop(&turn.activity, cause, turn.provider_turn_id.clone());
         Some((turn, stop))
     }
 
@@ -2200,15 +2234,10 @@ impl ManagedAgentSession {
         &self,
         activity: &turn_stop::TurnActivity,
         cause: turn_stop::StopCause,
+        turn_id: Option<String>,
     ) -> turn_stop::TurnStop {
         let snapshot = self.snapshot();
         let (reason, window, resets_at) = activity.classify(cause);
-        let turn_id = self
-            .adapter_state
-            .lock()
-            .expect("agent adapter state lock poisoned")
-            .active_turn_id()
-            .map(str::to_string);
         turn_stop::TurnStop {
             reason,
             window,
@@ -2343,7 +2372,8 @@ impl ManagedAgentSession {
         }
     }
 
-    fn handle_event(&self, app: &AppHandle, mut event: AgentEvent) {
+    fn handle_event(&self, app: &AppHandle, event: AgentEvent) {
+        let (mut event, provider_turn_id) = split_codex_turn_event(event);
         let session_init_id = match &event {
             AgentEvent::SessionInit { cli_session_id, .. } => {
                 if !self.begin_codex_init_flush() {
@@ -2423,8 +2453,13 @@ impl ManagedAgentSession {
             self.persist(app);
         }
         self.refresh_savings_sources(app);
-        let has_message_snapshot =
-            self.handle_conversation_event(app, &event, savings, crux_tokens_saved);
+        let has_message_snapshot = self.handle_conversation_event(
+            app,
+            &event,
+            provider_turn_id.as_deref(),
+            savings,
+            crux_tokens_saved,
+        );
         if let Some(usage) = completed_usage {
             self.persist_turn(
                 app,
@@ -3314,7 +3349,7 @@ fn build_rehydrated_managed_session(
         proxy_source,
         rtk_instruction,
         memory_generation_effort: chat::DEFAULT_EFFORT.to_string(),
-        memories_injected: AtomicBool::new(false),
+        memory_prefix_pending: AtomicBool::new(true),
         conversation_turn: Mutex::new(None),
         nested_codex_usage_before: Mutex::new(None),
         nested_codex_home: None,
@@ -3796,7 +3831,7 @@ impl AgentSessionManager {
                     resume_cli_session_id,
                     Some(model.to_string()),
                     effort.map(str::to_string),
-                    launch.account_id.clone(),
+                    launch,
                 )
                 .map_err(|error| actionable_agent_error(agent_kind, error))?;
             let managed = self.get(&session.id)?;
@@ -3808,7 +3843,7 @@ impl AgentSessionManager {
         self.set_generated_title(storage, &managed.snapshot().id, text)?;
         managed.tag_conversation(conversation_id, conversation_title, model);
         let completion = managed.begin_conversation_turn(conversation_id, model)?;
-        let cli_text = prefix_memories_for_first_turn(&managed.memories_injected, text, || {
+        let cli_text = prefix_memories_for_first_turn(&managed.memory_prefix_pending, text, || {
             chat::memory_instructions_for_conversation(&app, storage, conversation_id)
         });
         if let Err(error) = managed.send_user_message(&app, &cli_text).await {
@@ -3872,7 +3907,10 @@ impl AgentSessionManager {
             None,
             model,
             effort,
-            account_id,
+            &ConversationLaunch {
+                account_id,
+                ..ConversationLaunch::default()
+            },
         )
     }
 
@@ -3909,7 +3947,10 @@ impl AgentSessionManager {
             Some(cli_session_id),
             model,
             effort,
-            account_id,
+            &ConversationLaunch {
+                account_id,
+                ..ConversationLaunch::default()
+            },
         )
     }
 
@@ -3928,7 +3969,7 @@ impl AgentSessionManager {
         resume_cli_session_id: Option<String>,
         model: Option<String>,
         effort: Option<String>,
-        account_id: Option<String>,
+        launch: &ConversationLaunch,
     ) -> AgentSessionResult<AgentSession> {
         reserve_session_slot(&self.active_sessions)?;
         let session_id = new_uuid_v4();
@@ -3952,7 +3993,7 @@ impl AgentSessionManager {
             model,
             effort,
             session_id,
-            account_id,
+            launch,
         );
         if result.is_err() {
             self.active_sessions.fetch_sub(1, Ordering::SeqCst);
@@ -3977,7 +4018,7 @@ impl AgentSessionManager {
         model: Option<String>,
         effort: Option<String>,
         session_id: String,
-        account_id: Option<String>,
+        launch: &ConversationLaunch,
     ) -> AgentSessionResult<AgentSession> {
         let cwd_path = PathBuf::from(&cwd);
         if !cwd_path.is_dir() {
@@ -3995,7 +4036,7 @@ impl AgentSessionManager {
         let launch_account = crate::wallet::session_account(
             agent_kind,
             lane.kind(),
-            account_id.as_deref(),
+            launch.account_id.as_deref(),
             nested_codex_home,
         )?;
         let spawn_started_at = Instant::now();
@@ -4022,6 +4063,7 @@ impl AgentSessionManager {
                 ponytail_mode,
                 extension_manager: &extension_manager,
                 account_environment: launch_account.as_ref().map(|account| &account.environment),
+                require_codex_subscription: launch.fresh_session && agent_kind == AgentKind::Codex,
             },
             &mut adapter_state,
         )?;
@@ -4109,7 +4151,7 @@ impl AgentSessionManager {
             proxy_source,
             rtk_instruction,
             memory_generation_effort: effort.unwrap_or_else(|| chat::DEFAULT_EFFORT.to_string()),
-            memories_injected: AtomicBool::new(false),
+            memory_prefix_pending: launch.memory_prefix_pending(),
             conversation_turn: Mutex::new(None),
             nested_codex_usage_before: Mutex::new(None),
             nested_codex_home,
@@ -4253,7 +4295,7 @@ impl AgentSessionManager {
             proxy_source,
             rtk_instruction,
             memory_generation_effort: chat::DEFAULT_EFFORT.to_string(),
-            memories_injected: AtomicBool::new(false),
+            memory_prefix_pending: AtomicBool::new(true),
             conversation_turn: Mutex::new(None),
             nested_codex_usage_before: Mutex::new(None),
             nested_codex_home,
@@ -6812,8 +6854,8 @@ mod tests {
                 line,
             );
             for event in events.events {
-                session.note_turn_activity(&event);
-                match map_agent_event_to_conversation(session.snapshot().agent_kind, &event) {
+                let (event, provider_turn_id) = split_codex_turn_event(event);
+                match session.match_conversation_event(&event, provider_turn_id.as_deref()) {
                     ConversationEventMapping::Delta(text) => session
                         .conversation_turn
                         .lock()
@@ -6926,28 +6968,101 @@ mod tests {
         }
     }
 
+    fn codex_fixture_dispatch(session: &ManagedAgentSession, turn_id: &str) -> String {
+        let mut state = session.adapter_state.lock().unwrap();
+        let line = session
+            .adapter
+            .encode_user_message(
+                &mut state,
+                "fixture prompt",
+                TurnKind::Start {
+                    cli_session_id: Some("native-1"),
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["method"], "turn/start");
+        assert_eq!(request["params"]["threadId"], "native-1");
+        serde_json::json!({"id":request["id"],"result":{"turn":{"id":turn_id,"items":[],"status":"inProgress","error":null}}}).to_string()
+    }
+
+    fn codex_fixture_line(
+        session: &ManagedAgentSession,
+        line: &str,
+    ) -> Vec<ConversationEventMapping> {
+        let parsed = session
+            .adapter
+            .parse_line(&mut session.adapter_state.lock().unwrap(), line);
+        parsed
+            .events
+            .into_iter()
+            .map(|event| {
+                let (event, turn_id) = split_codex_turn_event(event);
+                session.match_conversation_event(&event, turn_id.as_deref())
+            })
+            .collect()
+    }
+
     #[test]
-    fn a_stopped_codex_gui_turn_carries_the_provider_turn_id() {
+    fn late_codex_events_cannot_stop_or_complete_the_next_gui_turn() {
         let session = gui_session_for_stop_tests(
             AgentKind::Codex,
             SessionLane::CodexChatGpt { proxied: false },
             None,
         );
-        session
-            .adapter_state
-            .lock()
-            .expect("agent adapter state lock poisoned")
-            .set_active_turn(Some("turn-9".to_string()));
-        let (stop, stored, message) = stop_after_lines(
-            &session,
-            &[r#"{"method":"error","params":{"threadId":"t","turnId":"turn-9","willRetry":false,"error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}"#.to_string()],
-        )
-        .expect("the error should stop the turn");
+        let error = r#"{"method":"error","params":{"threadId":"native-1","turnId":"turn-1","willRetry":false,"error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}"#;
+        let old_completion = r#"{"method":"turn/completed","params":{"threadId":"native-1","turn":{"id":"turn-1","items":[],"status":"failed","error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}}"#;
+        let first_ack = codex_fixture_dispatch(&session, "turn-1");
+        // The first error can reach Halv before the start response.
+        let (stop, stored, message) = stop_after_lines(&session, &[error.to_string(), first_ack])
+            .expect("the first error should stop the first turn");
         assert_eq!(stop.reason, turn_stop::TurnStopReason::UsageLimit);
         assert_eq!(stop.window, Some(turn_stop::UsageLimitWindow::Unknown));
-        assert_eq!(stop.turn_id.as_deref(), Some("turn-9"));
+        assert_eq!(stop.turn_id.as_deref(), Some("turn-1"));
         assert_eq!(stop.account_id, None);
         assert_eq!(stored, message);
+
+        let _second_completion = session
+            .begin_conversation_turn("conversation-stop", "model-1")
+            .unwrap();
+        // The old completion is still useful for session accounting, but it
+        // must not consume the second bridge before the new request is sent.
+        assert_eq!(
+            codex_fixture_line(&session, old_completion),
+            vec![ConversationEventMapping::Ignore]
+        );
+
+        let second_ack = codex_fixture_dispatch(&session, "turn-2");
+        for line in [error, old_completion] {
+            assert!(codex_fixture_line(&session, line).is_empty());
+        }
+        assert_eq!(
+            codex_fixture_line(&session, &second_ack),
+            vec![ConversationEventMapping::Ignore]
+        );
+        for line in [
+            r#"{"method":"turn/started","params":{"threadId":"native-1","turn":{"id":"turn-1","items":[],"status":"inProgress","error":null}}}"#,
+            error,
+            old_completion,
+            r#"{"method":"turn/completed","params":{"threadId":"other-thread","turn":{"id":"turn-2","items":[],"status":"completed","error":null}}}"#,
+            r#"{"method":"error","params":{"threadId":"other-thread","turnId":"turn-2","willRetry":false,"error":{"message":"Unrelated quota","codexErrorInfo":"usageLimitExceeded"}}}"#,
+        ] {
+            assert!(
+                codex_fixture_line(&session, line).is_empty(),
+                "stale event: {line}"
+            );
+        }
+        let done = r#"{"method":"turn/completed","params":{"threadId":"native-1","turn":{"id":"turn-2","items":[],"status":"completed","error":null}}}"#;
+        assert_eq!(
+            codex_fixture_line(&session, done),
+            vec![ConversationEventMapping::Completed(TurnUsage::default())]
+        );
+        let (_, stop) = session
+            .take_stopped_turn(turn_stop::StopCause::ProviderError)
+            .unwrap();
+        assert_eq!(stop.reason, turn_stop::TurnStopReason::Error);
+        assert_eq!(stop.turn_id.as_deref(), Some("turn-2"));
     }
 
     #[test]
@@ -6983,7 +7098,7 @@ mod tests {
         let _completion = session
             .begin_conversation_turn("conversation-stop", "model-1")
             .expect("turn should begin");
-        session.note_turn_activity(&AgentEvent::SessionExited { code: Some(1) });
+        session.match_conversation_event(&AgentEvent::SessionExited { code: Some(1) }, None);
         let (_, stop) = session
             .take_stopped_turn(turn_stop::StopCause::Exited)
             .expect("the turn should stop");
@@ -7472,12 +7587,12 @@ mod tests {
 
     #[test]
     fn memory_prefix_is_added_only_to_the_first_session_turn() {
-        let memories_injected = AtomicBool::new(false);
+        let memory_prefix_pending = ConversationLaunch::default().memory_prefix_pending();
         let original_text = "Implement the change.";
-        let first = prefix_memories_for_first_turn(&memories_injected, original_text, || {
+        let first = prefix_memories_for_first_turn(&memory_prefix_pending, original_text, || {
             Some("## Memories\n\n- Use pnpm.".to_string())
         });
-        let second = prefix_memories_for_first_turn(&memories_injected, original_text, || {
+        let second = prefix_memories_for_first_turn(&memory_prefix_pending, original_text, || {
             panic!("the second turn must not load memories")
         });
 
@@ -7486,22 +7601,22 @@ mod tests {
             "<halv-memories>\n## Memories\n\n- Use pnpm.\n</halv-memories>\n\nImplement the change."
         );
         assert_eq!(second, original_text);
-        assert!(memories_injected.load(Ordering::SeqCst));
+        assert!(!memory_prefix_pending.load(Ordering::SeqCst));
     }
 
     #[test]
     fn memory_prefix_waits_until_memories_exist() {
-        let memories_injected = AtomicBool::new(false);
+        let memory_prefix_pending = ConversationLaunch::default().memory_prefix_pending();
         let original_text = "Implement the change.";
-        let first = prefix_memories_for_first_turn(&memories_injected, original_text, || None);
+        let first = prefix_memories_for_first_turn(&memory_prefix_pending, original_text, || None);
 
         assert_eq!(first, original_text);
-        assert!(!memories_injected.load(Ordering::SeqCst));
+        assert!(memory_prefix_pending.load(Ordering::SeqCst));
 
-        let second = prefix_memories_for_first_turn(&memories_injected, original_text, || {
+        let second = prefix_memories_for_first_turn(&memory_prefix_pending, original_text, || {
             Some("## Memories\n\n- Use pnpm.".to_string())
         });
-        let third = prefix_memories_for_first_turn(&memories_injected, original_text, || {
+        let third = prefix_memories_for_first_turn(&memory_prefix_pending, original_text, || {
             panic!("the third turn must not load memories")
         });
 
@@ -7510,6 +7625,81 @@ mod tests {
             "<halv-memories>\n## Memories\n\n- Use pnpm.\n</halv-memories>\n\nImplement the change."
         );
         assert_eq!(third, original_text);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_receives_exact_handoff_text_without_memories_on_any_turn() {
+        use std::process::Stdio;
+
+        let approved_text = "  Approved: \"café\"\n\nKeep this line.\t\n";
+        let follow_up_text = "Follow up.";
+        let memories = "## Memories\n\n- Global fixture.\n- Project fixture.";
+        let adapter = adapter_for(AgentKind::Codex);
+
+        for fresh_session in [false, true] {
+            let launch = ConversationLaunch {
+                fresh_session,
+                ..ConversationLaunch::default()
+            };
+            let memory_prefix_pending = launch.memory_prefix_pending();
+            let mut adapter_state =
+                adapter.new_state(false, CanonicalMode::Ask, Instant::now(), false);
+            // The simulated CLI echoes the JSON-RPC requests it reads from stdin.
+            let mut child = Command::new("/bin/cat")
+                .env_clear()
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("CLI fixture should start");
+            let writer = ProtocolWriter::spawn(child.stdin.take().expect("fixture stdin"));
+            let mut memory_loads = 0;
+            for text in [approved_text, follow_up_text] {
+                let text = prefix_memories_for_first_turn(&memory_prefix_pending, text, || {
+                    memory_loads += 1;
+                    Some(memories.to_string())
+                });
+                let line = adapter
+                    .encode_user_message(
+                        &mut adapter_state,
+                        &text,
+                        TurnKind::Start {
+                            cli_session_id: Some("fixture-thread"),
+                        },
+                    )
+                    .expect("turn should encode")
+                    .expect("turn should write to the CLI");
+                writer.enqueue_line(&line).expect("turn should enqueue");
+            }
+            drop(writer);
+            let output = child.wait_with_output().expect("CLI fixture should exit");
+            assert!(output.status.success());
+            let stdout = String::from_utf8(output.stdout).expect("CLI input should be UTF-8");
+            let requests = stdout
+                .lines()
+                .map(|line| {
+                    serde_json::from_str::<serde_json::Value>(line).expect("valid JSON-RPC")
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(requests.len(), 2);
+            let received = |index: usize| {
+                assert_eq!(requests[index]["method"], "turn/start");
+                requests[index]["params"]["input"][0]["text"]
+                    .as_str()
+                    .expect("CLI should receive a text input")
+                    .as_bytes()
+            };
+            if fresh_session {
+                assert_eq!(received(0), approved_text.as_bytes());
+                assert_eq!(memory_loads, 0);
+            } else {
+                let prefixed =
+                    format!("<halv-memories>\n{memories}\n</halv-memories>\n\n{approved_text}");
+                assert_eq!(received(0), prefixed.as_bytes());
+                assert_eq!(memory_loads, 1);
+            }
+            assert_eq!(received(1), follow_up_text.as_bytes());
+        }
     }
 
     #[test]
