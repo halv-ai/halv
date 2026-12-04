@@ -547,30 +547,61 @@ enum Backend {
     Supervised,
 }
 
-/// Marks a supervised close that has not returned yet. The close can fail
-/// and clear `closing` again, so the attach thread waits for the result
-/// before it stops.
+/// The longest time that the attach thread holds an event for a supervised
+/// close. The supervisor waits up to 4 s for the exit, and the client stops
+/// each connect and read after 5 s, so a close returns well before this.
+#[cfg(unix)]
+const CLOSE_GATE_WAIT_LIMIT: Duration = Duration::from_secs(30);
+
+/// Counts the supervised closes of a session that have not returned yet. A
+/// close can fail and clear `closing` again, so the attach thread waits for
+/// the result before it stops.
 #[cfg(unix)]
 #[derive(Default)]
 struct CloseGate {
-    pending: Mutex<bool>,
+    state: Mutex<CloseGateState>,
     settled: Condvar,
+}
+
+#[cfg(unix)]
+#[derive(Default)]
+struct CloseGateState {
+    pending: u32,
+    // Set when a wait reached its limit. Later waits for the same closes
+    // then return at once, so a stuck close cannot hold each event.
+    waited_out: bool,
 }
 
 #[cfg(unix)]
 impl CloseGate {
     /// Marks a close as pending until the returned guard drops.
     fn begin(&self) -> CloseGuard<'_> {
-        *self.pending.lock().expect("terminal close lock poisoned") = true;
+        let mut state = self.state.lock().expect("terminal close lock poisoned");
+        state.pending += 1;
+        state.waited_out = false;
         CloseGuard { gate: self }
     }
 
-    fn wait_until_settled(&self) {
-        let pending = self.pending.lock().expect("terminal close lock poisoned");
-        let _settled = self
+    /// Waits until no close is pending, for at most `limit`. Returns false
+    /// if a close is still pending.
+    fn wait_until_settled(&self, limit: Duration) -> bool {
+        let state = self.state.lock().expect("terminal close lock poisoned");
+        if state.waited_out {
+            return state.pending == 0;
+        }
+        let (mut state, _) = self
             .settled
-            .wait_while(pending, |pending| *pending)
+            .wait_timeout_while(state, limit, |state| state.pending > 0)
             .expect("terminal close lock poisoned");
+        if state.pending == 0 {
+            return true;
+        }
+        state.waited_out = true;
+        eprintln!(
+            "terminal supervisor: a pane close did not return in {} s; the pane reads its events again",
+            limit.as_secs()
+        );
+        false
     }
 }
 
@@ -583,12 +614,14 @@ struct CloseGuard<'a> {
 impl Drop for CloseGuard<'_> {
     fn drop(&mut self) {
         // A panic in the close must not leave the attach thread waiting.
-        let mut pending = match self.gate.pending.lock() {
-            Ok(pending) => pending,
+        let mut state = match self.gate.state.lock() {
+            Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
-        *pending = false;
-        self.gate.settled.notify_all();
+        state.pending = state.pending.saturating_sub(1);
+        if state.pending == 0 {
+            self.gate.settled.notify_all();
+        }
     }
 }
 
@@ -612,14 +645,17 @@ struct ManagedTerminal {
 impl ManagedTerminal {
     /// True when the supervisor attach thread must stop because Halv closed
     /// the session. A supervised close that has not returned yet can still
-    /// fail and keep the session open, so the thread waits for its result.
+    /// fail and keep the session open, so the thread waits for its result,
+    /// for at most `CLOSE_GATE_WAIT_LIMIT`.
     #[cfg(unix)]
     fn attach_stopped_by_close(&self) -> bool {
         if !self.closing.load(Ordering::SeqCst) {
             return false;
         }
-        self.close_gate.wait_until_settled();
-        self.closing.load(Ordering::SeqCst)
+        // Without a result in time, the session counts as open. The pane
+        // then shows its output and a later exit, instead of hanging.
+        self.close_gate.wait_until_settled(CLOSE_GATE_WAIT_LIMIT)
+            && self.closing.load(Ordering::SeqCst)
     }
 
     fn snapshot(&self) -> TerminalSession {
@@ -6209,6 +6245,34 @@ mod tests {
         }
 
         #[test]
+        fn a_close_gate_waits_for_every_pending_close() {
+            let gate = CloseGate::default();
+            let first = gate.begin();
+            let second = gate.begin();
+            drop(first);
+            assert!(!gate.wait_until_settled(Duration::from_millis(20)));
+            drop(second);
+            assert!(gate.wait_until_settled(Duration::from_secs(5)));
+        }
+
+        #[test]
+        fn a_stuck_close_holds_the_attach_thread_only_once() {
+            let gate = CloseGate::default();
+            let stuck = gate.begin();
+            assert!(!gate.wait_until_settled(Duration::from_millis(20)));
+            // Later events of the same close do not wait again.
+            let started = Instant::now();
+            assert!(!gate.wait_until_settled(Duration::from_secs(30)));
+            assert!(started.elapsed() < Duration::from_secs(5));
+            drop(stuck);
+            assert!(gate.wait_until_settled(Duration::from_secs(30)));
+            // A new close waits again.
+            let next = gate.begin();
+            assert!(!gate.wait_until_settled(Duration::from_millis(20)));
+            drop(next);
+        }
+
+        #[test]
         fn events_during_a_failed_close_apply_after_the_close_returns() {
             let manager = TerminalManager::default();
             let summary = running_supervisor_summary("terminal-failed-close");
@@ -7383,13 +7447,14 @@ mod tests {
             // The CLI prints a line when it gets SIGHUP, and exits only after
             // the 4 s close timeout of the supervisor. The close fails, so
             // the pane must stay attached: it shows the line, and the late
-            // exit ends the record once.
+            // exit ends the record once. The exit comes 3 s after the
+            // timeout, so a slow CI host cannot make the close succeed.
             let supervisor = Arc::new(InProcessSupervisor::new());
             let id = "late-exit-after-failed-close";
             open_script_session(
                 &supervisor,
                 id,
-                "trap 'echo got-hup; sleep 5; exit 3' HUP; echo ready; \
+                "trap 'echo got-hup; sleep 7; exit 3' HUP; echo ready; \
                  while :; do sleep 0.1; done",
             );
             let manager = TerminalManager::default();
