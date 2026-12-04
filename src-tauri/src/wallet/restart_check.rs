@@ -406,7 +406,8 @@ mod tests {
             result,
             WalletRestartCheck {
                 blocker: None,
-                fresh: true
+                fresh: true,
+                terminal_limit_eligible: false,
             }
         );
     }
