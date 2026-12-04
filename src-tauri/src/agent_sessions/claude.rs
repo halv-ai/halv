@@ -3552,7 +3552,7 @@ mod tests {
                 .env("HOME", root.join("home"))
                 .env("CLAUDE_CONFIG_DIR", &config)
                 .env("PATH", "/usr/bin:/bin")
-                .env("ANTHROPIC_API_KEY", "sk-ant-api03-fixture-not-a-real-key")
+                .env("ANTHROPIC_API_KEY", "fake-key-for-local-test")
                 .env("ANTHROPIC_BASE_URL", "http://127.0.0.1:9")
                 .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
                 .env("DISABLE_AUTOUPDATER", "1")
