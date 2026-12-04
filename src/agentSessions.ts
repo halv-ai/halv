@@ -235,7 +235,10 @@ export type AgentSessionEvent =
       savingsSources: AgentSessionSavingsSources;
     }
   | { type: "sessionExited"; code: number | null }
-  | { type: "protocolError"; message: string };
+  | { type: "protocolError"; message: string }
+  // A structured usage limit signal (#126). The chat reads the typed stop
+  // of the `error` chat delta instead; the session view ignores it.
+  | { type: "usageLimit"; signal: { state: "reached" | "ambiguous" | "cleared" } };
 
 export type AgentSessionEventPayload = {
   sessionId: string;

@@ -13,6 +13,7 @@ pub(crate) mod model_catalog;
 mod probe_cache;
 pub(crate) mod session_files;
 mod transcript_watcher;
+pub(crate) mod turn_stop;
 pub(crate) mod usage_meter;
 
 pub(crate) use transcript_watcher::spawn_transcript_watcher;
@@ -1260,6 +1261,17 @@ pub enum AgentEvent {
     ProtocolError {
         message: String,
     },
+    /// A structured usage limit signal of the provider (#126). The bridge
+    /// ties it to the active conversation turn.
+    UsageLimit {
+        signal: turn_stop::UsageLimitSignal,
+    },
+    /// Internal metadata. The bridge checks it before the session emits the event.
+    #[serde(skip)]
+    CodexTurn {
+        turn_id: String,
+        event: Box<AgentEvent>,
+    },
 }
 
 #[derive(Clone, Serialize)]
@@ -1555,6 +1567,72 @@ struct TurnPriceContext {
     cache_write_1h_tokens: u64,
 }
 
+/// How a GUI conversation turn picks its agent session (#126). The default
+/// keeps the session of the conversation on the active account.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ConversationLaunch {
+    /// A wallet account for this conversation only. It never changes the
+    /// active account or the account of other sessions.
+    pub account_id: Option<String>,
+    /// Start the manual handoff in a new native session. Do not reuse or
+    /// resume an earlier session, or add implicit memories to this session.
+    pub fresh_session: bool,
+}
+
+impl ConversationLaunch {
+    fn memory_prefix_pending(&self) -> AtomicBool {
+        AtomicBool::new(!self.fresh_session)
+    }
+
+    /// Without a chosen account, only a session on the active account
+    /// matches. With one, only a session pinned to that account matches.
+    fn runs_account(&self, pinned: bool, session_account_id: Option<&str>) -> bool {
+        match self.account_id.as_deref() {
+            None => !pinned,
+            Some(account_id) => pinned && session_account_id == Some(account_id),
+        }
+    }
+
+    /// True when this turn ends a live session of its conversation before
+    /// it starts: the session runs another account, or it cannot take the
+    /// turn. A conversation keeps one live session, so a pinned session
+    /// (for example the Codex app-server of a continue) does not stay alive
+    /// after the conversation moves to another account or agent.
+    fn displaces(&self, session: ConversationSessionFacts<'_>) -> bool {
+        session.live
+            && (!self.runs_account(session.pinned, session.account_id)
+                || self.fresh_session
+                || !session.same_launch)
+    }
+
+    /// True when this turn uses `session`, live or by a resume of its
+    /// native session. A fresh session never reuses or resumes one.
+    fn reuses(&self, session: ConversationSessionFacts<'_>) -> bool {
+        !self.fresh_session
+            && session.same_launch
+            && self.runs_account(session.pinned, session.account_id)
+    }
+
+    /// A Codex launch on a chosen account must confirm a ChatGPT
+    /// subscription on its app-server, also when a later turn resumes the
+    /// session that a continue pinned. A chosen account never falls back to
+    /// an API key.
+    fn requires_codex_subscription(&self, agent_kind: AgentKind) -> bool {
+        agent_kind == AgentKind::Codex && (self.fresh_session || self.account_id.is_some())
+    }
+}
+
+/// The facts of one session of the conversation that decide if a GUI turn
+/// reuses it or ends it.
+#[derive(Debug, Clone, Copy)]
+struct ConversationSessionFacts<'a> {
+    pinned: bool,
+    account_id: Option<&'a str>,
+    live: bool,
+    /// Same agent, lane, permission mode, Ponytail mode and model.
+    same_launch: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct ConversationAgentTurnResult {
     pub assistant_message: String,
@@ -1564,8 +1642,40 @@ pub(crate) struct ConversationAgentTurnResult {
 struct ConversationTurnBridge {
     conversation_id: String,
     model: String,
+    preview_only: bool,
+    handoff: Option<PendingHandoff>,
     assistant_message: String,
+    provider_turn_id: Option<String>,
+    /// Text, tool activity and limit signals of this turn only.
+    activity: turn_stop::TurnActivity,
     completion: Option<oneshot::Sender<AgentSessionResult<ConversationAgentTurnResult>>>,
+}
+
+struct PendingHandoff {
+    backend: &'static str,
+    prompt: String,
+}
+
+fn finish_conversation_reply(
+    storage: &Storage,
+    turn: &ConversationTurnBridge,
+    reply: NewMessage<'_>,
+    ponytail_mode: Option<PonytailMode>,
+    stopped_progress: Option<turn_stop::TurnProgress>,
+) -> AgentSessionResult<Option<String>> {
+    match &turn.handoff {
+        // No accepted handoff means Retry still sees the original prompt,
+        // route, and reply. Do not write even an error row with the target model.
+        Some(_) if stopped_progress == Some(turn_stop::TurnProgress::None) => Ok(None),
+        Some(handoff) => storage
+            .insert_agent_handoff_reply(handoff.backend, &handoff.prompt, reply, ponytail_mode)
+            .map(Some)
+            .map_err(|error| error.to_string()),
+        None => storage
+            .insert_message_with_ponytail(reply, ponytail_mode)
+            .map(|message| Some(message.id))
+            .map_err(|error| error.to_string()),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1647,6 +1757,13 @@ fn tool_call_detail(summary_json: &str) -> Option<String> {
     None
 }
 
+fn split_codex_turn_event(event: AgentEvent) -> (AgentEvent, Option<String>) {
+    match event {
+        AgentEvent::CodexTurn { turn_id, event } => (*event, Some(turn_id)),
+        event => (event, None),
+    }
+}
+
 fn map_agent_event_to_conversation(
     agent_kind: AgentKind,
     event: &AgentEvent,
@@ -1669,6 +1786,16 @@ fn map_agent_event_to_conversation(
                 .unwrap_or_default()
         )),
         _ => ConversationEventMapping::Ignore,
+    }
+}
+
+/// The content of the error row of a stopped turn. It keeps the partial
+/// answer, as the native chat path does; the `error` delta tells the error.
+fn stopped_turn_content<'a>(assistant_message: &'a str, message: &'a str) -> &'a str {
+    if assistant_message.trim().is_empty() {
+        message
+    } else {
+        assistant_message
     }
 }
 
@@ -1714,7 +1841,7 @@ struct ManagedAgentSession {
     proxy_source: bool,
     rtk_instruction: bool,
     memory_generation_effort: String,
-    memories_injected: AtomicBool,
+    memory_prefix_pending: AtomicBool,
     conversation_turn: Mutex<Option<ConversationTurnBridge>>,
     nested_codex_usage_before: Mutex<Option<TurnUsage>>,
     nested_codex_home: Option<PathBuf>,
@@ -1727,32 +1854,40 @@ struct ManagedAgentSession {
 fn latest_user_message_for_memory(
     storage: &Storage,
     conversation_id: &str,
-) -> AgentSessionResult<String> {
+) -> AgentSessionResult<Option<String>> {
     storage
         .get_messages(conversation_id)
         .map_err(|error| error.to_string())
-        .map(|messages| {
-            messages
-                .into_iter()
-                .rev()
-                .find(|message| message.role == "user" && !message.error)
-                .map(|message| message.content)
-                .unwrap_or_default()
-        })
+        .map(|messages| chat::background_recent_user_message(&messages).map(str::to_string))
+}
+
+pub(crate) fn maybe_schedule_conversation_memories(
+    preview_only: bool,
+    assistant_message: &str,
+    recent_user_message: impl FnOnce() -> AgentSessionResult<Option<String>>,
+    schedule: impl FnOnce(&str),
+) -> AgentSessionResult<()> {
+    if preview_only || assistant_message.trim().is_empty() {
+        return Ok(());
+    }
+    if let Some(user_message) = recent_user_message()? {
+        schedule(&user_message);
+    }
+    Ok(())
 }
 
 fn prefix_memories_for_first_turn(
-    memories_injected: &AtomicBool,
+    memory_prefix_pending: &AtomicBool,
     original_text: &str,
     memory_instructions: impl FnOnce() -> Option<String>,
 ) -> String {
-    if memories_injected.load(Ordering::SeqCst) {
+    if !memory_prefix_pending.load(Ordering::SeqCst) {
         return original_text.to_string();
     }
     let Some(memory_instructions) = memory_instructions() else {
         return original_text.to_string();
     };
-    memories_injected.store(true, Ordering::SeqCst);
+    memory_prefix_pending.store(false, Ordering::SeqCst);
     format!("<halv-memories>\n{memory_instructions}\n</halv-memories>\n\n{original_text}")
 }
 
@@ -1962,6 +2097,8 @@ impl ManagedAgentSession {
         &self,
         conversation_id: &str,
         model: &str,
+        preview_only: bool,
+        handoff: Option<PendingHandoff>,
     ) -> AgentSessionResult<oneshot::Receiver<AgentSessionResult<ConversationAgentTurnResult>>>
     {
         let mut bridge = self
@@ -1978,7 +2115,11 @@ impl ManagedAgentSession {
         *bridge = Some(ConversationTurnBridge {
             conversation_id: conversation_id.to_string(),
             model: model.to_string(),
+            preview_only,
+            handoff,
             assistant_message: String::new(),
+            provider_turn_id: None,
+            activity: turn_stop::TurnActivity::default(),
             completion: Some(completion),
         });
         Ok(receiver)
@@ -2008,10 +2149,11 @@ impl ManagedAgentSession {
         &self,
         app: &AppHandle,
         event: &AgentEvent,
+        provider_turn_id: Option<&str>,
         savings: Option<MeasuredSavings>,
         crux_tokens_saved: u64,
     ) -> bool {
-        match map_agent_event_to_conversation(self.snapshot().agent_kind, event) {
+        match self.match_conversation_event(event, provider_turn_id) {
             ConversationEventMapping::Delta(text) => {
                 let conversation_id = {
                     let mut bridge = self
@@ -2060,32 +2202,33 @@ impl ManagedAgentSession {
                                 "usage": conversation_token_usage(&usage),
                             }),
                         );
-                        if !turn.assistant_message.trim().is_empty() {
-                            match app.try_state::<Storage>() {
-                                Some(storage) => match latest_user_message_for_memory(
+                        if let Err(error) = maybe_schedule_conversation_memories(
+                            turn.preview_only,
+                            &turn.assistant_message,
+                            || {
+                                let storage = app.try_state::<Storage>().ok_or_else(|| {
+                                    "conversation storage is unavailable".to_string()
+                                })?;
+                                latest_user_message_for_memory(
                                     storage.inner(),
                                     &turn.conversation_id,
-                                ) {
-                                    Ok(recent_user_message) => {
-                                        chat::schedule_agent_memory_generation_for_turn(
-                                            app,
-                                            &turn.conversation_id,
-                                            &turn.model,
-                                            &self.memory_generation_effort,
-                                            &recent_user_message,
-                                            &turn.assistant_message,
-                                        );
-                                    }
-                                    Err(error) => eprintln!(
-                                        "Automatic memory generation failed for {}: could not load the recent user message: {error}",
-                                        turn.conversation_id
-                                    ),
-                                },
-                                None => eprintln!(
-                                    "Automatic memory generation failed for {}: conversation storage is unavailable",
-                                    turn.conversation_id
-                                ),
-                            }
+                                )
+                            },
+                            |recent_user_message| {
+                                chat::schedule_agent_memory_generation_for_turn(
+                                    app,
+                                    &turn.conversation_id,
+                                    &turn.model,
+                                    &self.memory_generation_effort,
+                                    recent_user_message,
+                                    &turn.assistant_message,
+                                );
+                            },
+                        ) {
+                            eprintln!(
+                                "Automatic memory generation failed for {}: could not load the recent user message: {error}",
+                                turn.conversation_id
+                            );
                         }
                         if let Some(completion) = turn.completion.take() {
                             let _ = completion.send(Ok(ConversationAgentTurnResult {
@@ -2104,10 +2247,84 @@ impl ManagedAgentSession {
                 }
             }
             ConversationEventMapping::Error(message) => {
-                self.finish_conversation_error(app, &message);
+                let cause = if matches!(event, AgentEvent::SessionExited { .. }) {
+                    turn_stop::StopCause::Exited
+                } else {
+                    turn_stop::StopCause::ProviderError
+                };
+                self.finish_conversation_error(app, &message, cause);
                 false
             }
             ConversationEventMapping::Ignore => false,
+        }
+    }
+
+    /// Rejects events of a different Codex turn before they can change the bridge.
+    fn match_conversation_event(
+        &self,
+        event: &AgentEvent,
+        provider_turn_id: Option<&str>,
+    ) -> ConversationEventMapping {
+        {
+            let mut bridge = self
+                .conversation_turn
+                .lock()
+                .expect("conversation turn lock poisoned");
+            let Some(turn) = bridge.as_mut() else {
+                return ConversationEventMapping::Ignore;
+            };
+            if let AgentEvent::TurnStarted {
+                turn_id: Some(turn_id),
+            } = event
+            {
+                turn.provider_turn_id = Some(turn_id.clone());
+            }
+            if provider_turn_id.is_some() && provider_turn_id != turn.provider_turn_id.as_deref() {
+                return ConversationEventMapping::Ignore;
+            }
+            turn.activity.note(event);
+        }
+        map_agent_event_to_conversation(self.snapshot().agent_kind, event)
+    }
+
+    /// Ends the active turn with an error and gives its typed stop.
+    fn take_stopped_turn(
+        &self,
+        cause: turn_stop::StopCause,
+    ) -> Option<(ConversationTurnBridge, turn_stop::TurnStop)> {
+        let turn = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned")
+            .take()?;
+        let stop = self.turn_stop(&turn.activity, cause, turn.provider_turn_id.clone());
+        Some((turn, stop))
+    }
+
+    /// The typed stop of the active turn, tied to this session, its launch
+    /// account and the provider turn.
+    fn turn_stop(
+        &self,
+        activity: &turn_stop::TurnActivity,
+        cause: turn_stop::StopCause,
+        turn_id: Option<String>,
+    ) -> turn_stop::TurnStop {
+        let snapshot = self.snapshot();
+        let (reason, window, resets_at) = activity.classify(cause);
+        turn_stop::TurnStop {
+            reason,
+            window,
+            resets_at,
+            progress: activity.progress(),
+            agent_kind: snapshot.agent_kind,
+            lane_kind: snapshot.lane_kind,
+            // One contract for the card: System default is `None`, never
+            // the wallet id `"system"` of the snapshot.
+            account_id: snapshot
+                .account_id
+                .filter(|id| id != crate::wallet::SYSTEM_ACCOUNT_ID),
+            agent_session_id: snapshot.id,
+            turn_id,
         }
     }
 
@@ -2122,25 +2339,19 @@ impl ManagedAgentSession {
         let storage = app
             .try_state::<Storage>()
             .ok_or_else(|| "conversation storage is unavailable".to_string())?;
-        let ponytail_mode = self.snapshot().ponytail_mode;
-        let assistant = storage
-            .insert_message_with_ponytail(
-                NewMessage {
-                    conversation_id: &turn.conversation_id,
-                    role: "assistant",
-                    content: &turn.assistant_message,
-                    model: Some(&turn.model),
-                    input_tokens: Some(u64_to_i64(usage.input_tokens)),
-                    output_tokens: Some(u64_to_i64(usage.output_tokens)),
-                    error: false,
-                    mentions: None,
-                },
-                ponytail_mode,
-            )
-            .map_err(|error| error.to_string())?;
+        let assistant_id = self
+            .persist_conversation_reply(
+                app,
+                &storage,
+                turn,
+                &turn.assistant_message,
+                Some(usage),
+                None,
+            )?
+            .expect("a completed turn always stores a reply");
         storage
             .upsert_agent_message_usage(
-                &assistant.id,
+                &assistant_id,
                 u64_to_i64(usage.cache_read_tokens),
                 if savings.is_some() {
                     "measured"
@@ -2171,7 +2382,7 @@ impl ManagedAgentSession {
                 let non_crux_savings = measured_savings_without_crux(savings, crux_tokens_saved);
                 storage
                     .insert_priced_savings_snapshot(
-                        &assistant.id,
+                        &assistant_id,
                         u64_to_i64(non_crux_savings.tokens_saved),
                         u64_to_i64(crux_tokens_saved),
                         &SnapshotDollars {
@@ -2189,29 +2400,63 @@ impl ManagedAgentSession {
         Ok(has_message_snapshot)
     }
 
-    fn finish_conversation_error(&self, app: &AppHandle, message: &str) {
-        let turn = self
-            .conversation_turn
-            .lock()
-            .expect("conversation turn lock poisoned")
-            .take();
-        let Some(mut turn) = turn else {
+    fn persist_conversation_reply(
+        &self,
+        app: &AppHandle,
+        storage: &Storage,
+        turn: &ConversationTurnBridge,
+        content: &str,
+        usage: Option<&TurnUsage>,
+        stopped_progress: Option<turn_stop::TurnProgress>,
+    ) -> AgentSessionResult<Option<String>> {
+        let reply = NewMessage {
+            conversation_id: &turn.conversation_id,
+            role: "assistant",
+            content,
+            model: Some(&turn.model),
+            input_tokens: usage.map(|usage| u64_to_i64(usage.input_tokens)),
+            output_tokens: usage.map(|usage| u64_to_i64(usage.output_tokens)),
+            error: usage.is_none(),
+            mentions: None,
+        };
+        let ponytail_mode = self.snapshot().ponytail_mode;
+        let id = finish_conversation_reply(storage, turn, reply, ponytail_mode, stopped_progress)?;
+        if id.is_some() && turn.handoff.is_some() {
+            let _ = app.emit(
+                "chat_delta",
+                serde_json::json!({
+                    "conversationId": turn.conversation_id,
+                    "kind": "conversation_updated",
+                }),
+            );
+        }
+        Ok(id)
+    }
+
+    fn finish_conversation_error(
+        &self,
+        app: &AppHandle,
+        message: &str,
+        cause: turn_stop::StopCause,
+    ) {
+        let Some((mut turn, stop)) = self.take_stopped_turn(cause) else {
             return;
         };
+        let content = stopped_turn_content(&turn.assistant_message, message);
         if let Some(storage) = app.try_state::<Storage>() {
-            let _ = storage.insert_message_with_ponytail(
-                NewMessage {
-                    conversation_id: &turn.conversation_id,
-                    role: "assistant",
-                    content: message,
-                    model: Some(&turn.model),
-                    input_tokens: None,
-                    output_tokens: None,
-                    error: true,
-                    mentions: None,
-                },
-                self.snapshot().ponytail_mode,
-            );
+            if let Err(error) = self.persist_conversation_reply(
+                app,
+                &storage,
+                &turn,
+                content,
+                None,
+                Some(stop.progress),
+            ) {
+                eprintln!(
+                    "Cannot save stopped agent reply for {}: {error}",
+                    turn.conversation_id
+                );
+            }
         }
         let _ = app.emit(
             "chat_delta",
@@ -2219,6 +2464,7 @@ impl ManagedAgentSession {
                 "conversationId": turn.conversation_id,
                 "kind": "error",
                 "text": message,
+                "turnStop": stop,
             }),
         );
         if let Some(completion) = turn.completion.take() {
@@ -2226,7 +2472,8 @@ impl ManagedAgentSession {
         }
     }
 
-    fn handle_event(&self, app: &AppHandle, mut event: AgentEvent) {
+    fn handle_event(&self, app: &AppHandle, event: AgentEvent) {
+        let (mut event, provider_turn_id) = split_codex_turn_event(event);
         let session_init_id = match &event {
             AgentEvent::SessionInit { cli_session_id, .. } => {
                 if !self.begin_codex_init_flush() {
@@ -2306,8 +2553,13 @@ impl ManagedAgentSession {
             self.persist(app);
         }
         self.refresh_savings_sources(app);
-        let has_message_snapshot =
-            self.handle_conversation_event(app, &event, savings, crux_tokens_saved);
+        let has_message_snapshot = self.handle_conversation_event(
+            app,
+            &event,
+            provider_turn_id.as_deref(),
+            savings,
+            crux_tokens_saved,
+        );
         if let Some(usage) = completed_usage {
             self.persist_turn(
                 app,
@@ -3197,7 +3449,7 @@ fn build_rehydrated_managed_session(
         proxy_source,
         rtk_instruction,
         memory_generation_effort: chat::DEFAULT_EFFORT.to_string(),
-        memories_injected: AtomicBool::new(false),
+        memory_prefix_pending: AtomicBool::new(true),
         conversation_turn: Mutex::new(None),
         nested_codex_usage_before: Mutex::new(None),
         nested_codex_home: None,
@@ -3585,63 +3837,64 @@ impl AgentSessionManager {
         permission_mode: &str,
         ponytail_mode: PonytailMode,
         text: &str,
+        launch: &ConversationLaunch,
+        preview_only: bool,
+        handoff_backend: Option<&'static str>,
     ) -> AgentSessionResult<ConversationAgentTurnResult> {
         validate_conversation_agent(agent_kind, &lane, model)?;
         let permission_mode = canonical_permission_mode(permission_mode)?.to_string();
         let lane = resolve_lane_credentials(storage, lane)?;
         let lane_kind = lane.kind();
+        crate::wallet::check_launch_account(agent_kind, lane_kind, launch.account_id.as_deref())?;
+        let is_live = |session: &ManagedAgentSession| {
+            matches!(
+                session.snapshot().status.as_str(),
+                "starting" | "running" | "waiting_input"
+            )
+        };
 
-        let candidates = self
+        let conversation_sessions = self
             .sessions
             .lock()
             .expect("agent sessions lock poisoned")
             .values()
             .filter(|session| {
                 let snapshot = session.snapshot();
-                !session.account_pinned
-                    && snapshot.mode == SessionMode::Gui
+                snapshot.mode == SessionMode::Gui
                     && snapshot.conversation_id.as_deref() == Some(conversation_id)
             })
             .cloned()
             .collect::<Vec<_>>();
-
-        for session in &candidates {
+        let mut matching: Option<Arc<ManagedAgentSession>> = None;
+        for session in conversation_sessions {
             let snapshot = session.snapshot();
-            if (snapshot.agent_kind != agent_kind
-                || snapshot.lane_kind != lane_kind
-                || session.lane != lane
-                || session.permission_mode != permission_mode
-                || snapshot.ponytail_mode != Some(ponytail_mode)
-                || snapshot.model.as_deref() != Some(model))
-                && matches!(
-                    snapshot.status.as_str(),
-                    "starting" | "running" | "waiting_input"
-                )
-            {
-                let _ = session.kill(&app);
-            }
-        }
-
-        let matching = candidates
-            .into_iter()
-            .filter(|session| {
-                let snapshot = session.snapshot();
-                snapshot.agent_kind == agent_kind
+            let facts = ConversationSessionFacts {
+                pinned: session.account_pinned,
+                account_id: snapshot.account_id.as_deref(),
+                live: is_live(&session),
+                same_launch: snapshot.agent_kind == agent_kind
                     && snapshot.lane_kind == lane_kind
                     && session.lane == lane
                     && session.permission_mode == permission_mode
                     && snapshot.ponytail_mode == Some(ponytail_mode)
-                    && snapshot.model.as_deref() == Some(model)
-            })
-            .max_by_key(|session| session.snapshot().created_at);
+                    && snapshot.model.as_deref() == Some(model),
+            };
+            // Only sessions of this conversation end here. Sessions of
+            // other conversations keep their account.
+            if launch.displaces(facts) {
+                let _ = session.kill(&app);
+            }
+            if launch.reuses(facts)
+                && matching
+                    .as_ref()
+                    .is_none_or(|current| current.snapshot().created_at <= snapshot.created_at)
+            {
+                matching = Some(session.clone());
+            }
+        }
         let managed = if let Some(session) = matching
             .as_ref()
-            .filter(|session| {
-                matches!(
-                    session.snapshot().status.as_str(),
-                    "starting" | "running" | "waiting_input"
-                )
-            })
+            .filter(|session| is_live(session))
             .cloned()
         {
             session
@@ -3664,7 +3917,7 @@ impl AgentSessionManager {
                     resume_cli_session_id,
                     Some(model.to_string()),
                     effort.map(str::to_string),
-                    None,
+                    launch,
                 )
                 .map_err(|error| actionable_agent_error(agent_kind, error))?;
             let managed = self.get(&session.id)?;
@@ -3675,10 +3928,19 @@ impl AgentSessionManager {
 
         self.set_generated_title(storage, &managed.snapshot().id, text)?;
         managed.tag_conversation(conversation_id, conversation_title, model);
-        let completion = managed.begin_conversation_turn(conversation_id, model)?;
-        let cli_text = prefix_memories_for_first_turn(&managed.memories_injected, text, || {
-            chat::memory_instructions_for_conversation(&app, storage, conversation_id)
+        let handoff = handoff_backend.map(|backend| PendingHandoff {
+            backend,
+            prompt: text.to_string(),
         });
+        let completion =
+            managed.begin_conversation_turn(conversation_id, model, preview_only, handoff)?;
+        let cli_text = if preview_only {
+            text.to_string()
+        } else {
+            prefix_memories_for_first_turn(&managed.memory_prefix_pending, text, || {
+                chat::memory_instructions_for_conversation(&app, storage, conversation_id)
+            })
+        };
         if let Err(error) = managed.send_user_message(&app, &cli_text).await {
             let message = actionable_agent_error(agent_kind, error);
             managed.cancel_conversation_turn(&message);
@@ -3740,7 +4002,10 @@ impl AgentSessionManager {
             None,
             model,
             effort,
-            account_id,
+            &ConversationLaunch {
+                account_id,
+                ..ConversationLaunch::default()
+            },
         )
     }
 
@@ -3777,7 +4042,10 @@ impl AgentSessionManager {
             Some(cli_session_id),
             model,
             effort,
-            account_id,
+            &ConversationLaunch {
+                account_id,
+                ..ConversationLaunch::default()
+            },
         )
     }
 
@@ -3796,7 +4064,7 @@ impl AgentSessionManager {
         resume_cli_session_id: Option<String>,
         model: Option<String>,
         effort: Option<String>,
-        account_id: Option<String>,
+        launch: &ConversationLaunch,
     ) -> AgentSessionResult<AgentSession> {
         reserve_session_slot(&self.active_sessions)?;
         let session_id = new_uuid_v4();
@@ -3820,7 +4088,7 @@ impl AgentSessionManager {
             model,
             effort,
             session_id,
-            account_id,
+            launch,
         );
         if result.is_err() {
             self.active_sessions.fetch_sub(1, Ordering::SeqCst);
@@ -3845,7 +4113,7 @@ impl AgentSessionManager {
         model: Option<String>,
         effort: Option<String>,
         session_id: String,
-        account_id: Option<String>,
+        launch: &ConversationLaunch,
     ) -> AgentSessionResult<AgentSession> {
         let cwd_path = PathBuf::from(&cwd);
         if !cwd_path.is_dir() {
@@ -3863,7 +4131,7 @@ impl AgentSessionManager {
         let launch_account = crate::wallet::session_account(
             agent_kind,
             lane.kind(),
-            account_id.as_deref(),
+            launch.account_id.as_deref(),
             nested_codex_home,
         )?;
         let spawn_started_at = Instant::now();
@@ -3890,6 +4158,7 @@ impl AgentSessionManager {
                 ponytail_mode,
                 extension_manager: &extension_manager,
                 account_environment: launch_account.as_ref().map(|account| &account.environment),
+                require_codex_subscription: launch.requires_codex_subscription(agent_kind),
             },
             &mut adapter_state,
         )?;
@@ -3977,7 +4246,7 @@ impl AgentSessionManager {
             proxy_source,
             rtk_instruction,
             memory_generation_effort: effort.unwrap_or_else(|| chat::DEFAULT_EFFORT.to_string()),
-            memories_injected: AtomicBool::new(false),
+            memory_prefix_pending: launch.memory_prefix_pending(),
             conversation_turn: Mutex::new(None),
             nested_codex_usage_before: Mutex::new(None),
             nested_codex_home,
@@ -4121,7 +4390,7 @@ impl AgentSessionManager {
             proxy_source,
             rtk_instruction,
             memory_generation_effort: chat::DEFAULT_EFFORT.to_string(),
-            memories_injected: AtomicBool::new(false),
+            memory_prefix_pending: AtomicBool::new(true),
             conversation_turn: Mutex::new(None),
             nested_codex_usage_before: Mutex::new(None),
             nested_codex_home,
@@ -6619,6 +6888,522 @@ mod tests {
     struct FakeAdapter;
     static FAKE_ADAPTER: FakeAdapter = FakeAdapter;
 
+    fn gui_session_for_stop_tests(
+        agent_kind: AgentKind,
+        lane: SessionLane,
+        account_id: Option<&str>,
+    ) -> Arc<ManagedAgentSession> {
+        let record = AgentSession {
+            id: "gui-stop".to_string(),
+            agent_kind,
+            lane_kind: lane.kind(),
+            mode: SessionMode::Gui,
+            ponytail_mode: None,
+            project_id: Some(1),
+            conversation_id: Some("conversation-stop".to_string()),
+            conversation_title: None,
+            default_title: "Agent 1".to_string(),
+            generated_title: None,
+            ai_vault_title: None,
+            custom_title: None,
+            generation: 0,
+            model: Some("model-1".to_string()),
+            cwd: "/tmp/project".to_string(),
+            pid: 123,
+            status: "running".to_string(),
+            cli_session_id: Some("native-1".to_string()),
+            account_id: account_id.map(str::to_string),
+            created_at: "2026-12-03T12:00:00Z".to_string(),
+            last_active_at: "2026-12-03T12:00:00Z".to_string(),
+            exit_code: None,
+            savings_sources: SavingsSources {
+                rtk: SavingsSourceState::Missing,
+                crux: SavingsSourceState::Missing,
+                proxy: false,
+            },
+        };
+        build_rehydrated_managed_session(
+            record,
+            lane,
+            SessionSavingsPaths::from_paths("gui-stop", None, None),
+            Arc::new(AtomicUsize::new(0)),
+            None,
+        )
+    }
+
+    /// Feeds adapter lines to the bridge of one GUI turn, as `handle_event`
+    /// does, and returns the stop and the stored content of the error row.
+    fn stop_after_lines(
+        session: &ManagedAgentSession,
+        lines: &[String],
+    ) -> Option<(turn_stop::TurnStop, String, String)> {
+        let _completion = session
+            .begin_conversation_turn("conversation-stop", "model-1", false, None)
+            .expect("turn should begin");
+        for line in lines {
+            let events = session.adapter.parse_line(
+                &mut session
+                    .adapter_state
+                    .lock()
+                    .expect("agent adapter state lock poisoned"),
+                line,
+            );
+            for event in events.events {
+                let (event, provider_turn_id) = split_codex_turn_event(event);
+                match session.match_conversation_event(&event, provider_turn_id.as_deref()) {
+                    ConversationEventMapping::Delta(text) => session
+                        .conversation_turn
+                        .lock()
+                        .expect("conversation turn lock poisoned")
+                        .as_mut()
+                        .expect("turn should be active")
+                        .assistant_message
+                        .push_str(&text),
+                    ConversationEventMapping::Error(message) => {
+                        let cause = if matches!(event, AgentEvent::SessionExited { .. }) {
+                            turn_stop::StopCause::Exited
+                        } else {
+                            turn_stop::StopCause::ProviderError
+                        };
+                        let (turn, stop) = session.take_stopped_turn(cause)?;
+                        let content =
+                            stopped_turn_content(&turn.assistant_message, &message).to_string();
+                        return Some((stop, content, message));
+                    }
+                    ConversationEventMapping::Completed(_) | ConversationEventMapping::Ignore => {}
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn handoff_route_and_messages_commit_only_on_success_or_progress() {
+        use turn_stop::TurnProgress;
+        for stopped_progress in [
+            Some(TurnProgress::None),
+            Some(TurnProgress::PartialText),
+            Some(TurnProgress::ToolActivity),
+            None,
+        ] {
+            let path = std::env::temp_dir().join(format!("halv-handoff-{}.sqlite3", new_uuid_v4()));
+            let storage = Storage::open(&path).unwrap();
+            let original = "Original Claude request";
+            let conversation_id = storage
+                .ensure_conversation(None, original, "opus", None)
+                .unwrap();
+            storage
+                .set_conversation_agent_backend(
+                    &conversation_id,
+                    Some("claude_session"),
+                    Some("opus"),
+                )
+                .unwrap();
+            for (role, content, error) in [
+                ("user", original, false),
+                ("assistant", "Usage limit", true),
+            ] {
+                storage
+                    .insert_message(NewMessage {
+                        conversation_id: &conversation_id,
+                        role,
+                        content,
+                        model: Some("opus"),
+                        input_tokens: None,
+                        output_tokens: None,
+                        error,
+                        mentions: None,
+                    })
+                    .unwrap();
+            }
+            storage
+                .set_conversation_draft(&conversation_id, "Keep my draft", false)
+                .unwrap();
+            let session = gui_session_for_stop_tests(
+                AgentKind::Claude,
+                SessionLane::ClaudeSubscription,
+                None,
+            );
+            let _completion = session
+                .begin_conversation_turn(
+                    &conversation_id,
+                    "gpt-5.5",
+                    true,
+                    Some(PendingHandoff {
+                        backend: "codex_session",
+                        prompt: "Approved preview".to_string(),
+                    }),
+                )
+                .unwrap();
+            let turn = session.conversation_turn.lock().unwrap().take().unwrap();
+            let reply = NewMessage {
+                conversation_id: &conversation_id,
+                role: "assistant",
+                content: "Target reply",
+                model: Some(&turn.model),
+                input_tokens: None,
+                output_tokens: None,
+                error: stopped_progress.is_some(),
+                mentions: None,
+            };
+            let reply_id =
+                finish_conversation_reply(&storage, &turn, reply, None, stopped_progress).unwrap();
+            drop(storage);
+
+            let storage = Storage::open(&path).unwrap();
+            let summary = storage.conversation_summary(&conversation_id).unwrap();
+            let messages = storage.get_messages(&conversation_id).unwrap();
+            assert_eq!(summary.draft, "Keep my draft");
+            assert_eq!(messages[0].content, original);
+            assert_eq!(messages[1].content, "Usage limit");
+            if stopped_progress == Some(TurnProgress::None) {
+                assert_eq!(summary.agent_backend.as_deref(), Some("claude_session"));
+                assert_eq!(summary.agent_session_model.as_deref(), Some("opus"));
+                assert_eq!(summary.model, "opus");
+                assert!(reply_id.is_none());
+                assert_eq!(messages.len(), 2);
+                let retry_user = storage
+                    .delete_trailing_assistant(&conversation_id)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(retry_user, original);
+            } else {
+                assert_eq!(summary.agent_backend.as_deref(), Some("codex_session"));
+                assert_eq!(summary.agent_session_model.as_deref(), Some("gpt-5.5"));
+                assert_eq!(summary.model, "gpt-5.5");
+                assert_eq!(messages.len(), 4);
+                assert_eq!(messages[2].content, "Approved preview");
+                assert_eq!(messages[3].id, reply_id.unwrap());
+                assert_eq!(messages[3].content, "Target reply");
+                assert_eq!(messages[3].error, stopped_progress.is_some());
+                assert_eq!(
+                    storage
+                        .delete_trailing_assistant(&conversation_id)
+                        .unwrap()
+                        .as_deref(),
+                    Some("Approved preview")
+                );
+            }
+            drop(storage);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_stopped_claude_gui_turn_reports_each_failure_class() {
+        use turn_stop::{TurnProgress, TurnStopReason, UsageLimitWindow};
+        let reset = chrono::Utc::now().timestamp() + 3600;
+        let weekly = format!(
+            r#"{{"type":"rate_limit_event","rate_limit_info":{{"status":"rejected","rateLimitType":"seven_day","resetsAt":{reset}}},"uuid":"u","session_id":"s"}}"#
+        );
+        let failed =
+            r#"{"type":"result","subtype":"success","is_error":true,"result":"Weekly limit reached"}"#
+                .to_string();
+        let partial = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Partial answer"}]}}"#.to_string();
+        let tool_use = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tool-1","name":"Write","input":{"file_path":"notes.md"}}]}}"#.to_string();
+        let tool_result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-1"}]}}"#.to_string();
+        let notice = r#"{"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"You've hit your limit"}]}}"#.to_string();
+        let ordinary =
+            r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom"}"#
+                .to_string();
+        let cases = [
+            (
+                "limit before any output",
+                vec![weekly.clone(), failed.clone()],
+                TurnStopReason::UsageLimit,
+                Some(UsageLimitWindow::Weekly),
+                TurnProgress::None,
+                "Claude Code turn failed: Weekly limit reached",
+            ),
+            (
+                "ordinary error",
+                vec![ordinary],
+                TurnStopReason::Error,
+                None,
+                TurnProgress::None,
+                "Claude Code turn failed: boom",
+            ),
+            (
+                "limit after partial text",
+                vec![partial, weekly.clone(), failed.clone()],
+                TurnStopReason::UsageLimit,
+                Some(UsageLimitWindow::Weekly),
+                TurnProgress::PartialText,
+                "Partial answer",
+            ),
+            (
+                "limit after a tool effect",
+                vec![tool_use, tool_result, weekly, failed.clone()],
+                TurnStopReason::UsageLimit,
+                Some(UsageLimitWindow::Weekly),
+                TurnProgress::ToolActivity,
+                "\n\n_Write: notes.md._\n\n",
+            ),
+            (
+                "unknown signal",
+                vec![notice, failed],
+                TurnStopReason::Unavailable,
+                None,
+                TurnProgress::None,
+                "Claude Code turn failed: Weekly limit reached",
+            ),
+        ];
+        for (name, lines, reason, window, progress, content) in cases {
+            let session = gui_session_for_stop_tests(
+                AgentKind::Claude,
+                SessionLane::ClaudeSubscription,
+                Some("account-a"),
+            );
+            let (stop, stored, _message) =
+                stop_after_lines(&session, &lines).unwrap_or_else(|| panic!("{name}: no stop"));
+            assert_eq!(stop.reason, reason, "{name}");
+            assert_eq!(stop.window, window, "{name}");
+            assert_eq!(stop.progress, progress, "{name}");
+            assert_eq!(stored, content, "{name}");
+            assert_eq!(
+                stop.resets_at,
+                (reason == TurnStopReason::UsageLimit).then_some(reset * 1000),
+                "{name}"
+            );
+            assert_eq!(stop.agent_kind, AgentKind::Claude, "{name}");
+            assert_eq!(stop.account_id.as_deref(), Some("account-a"), "{name}");
+            assert_eq!(stop.agent_session_id, "gui-stop", "{name}");
+            // The turn is over: a late event cannot end it a second time.
+            assert!(session
+                .take_stopped_turn(turn_stop::StopCause::ProviderError)
+                .is_none());
+        }
+    }
+
+    fn codex_fixture_dispatch(session: &ManagedAgentSession, turn_id: &str) -> String {
+        let mut state = session.adapter_state.lock().unwrap();
+        let line = session
+            .adapter
+            .encode_user_message(
+                &mut state,
+                "fixture prompt",
+                TurnKind::Start {
+                    cli_session_id: Some("native-1"),
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["method"], "turn/start");
+        assert_eq!(request["params"]["threadId"], "native-1");
+        serde_json::json!({"id":request["id"],"result":{"turn":{"id":turn_id,"items":[],"status":"inProgress","error":null}}}).to_string()
+    }
+
+    fn codex_fixture_line(
+        session: &ManagedAgentSession,
+        line: &str,
+    ) -> Vec<ConversationEventMapping> {
+        let parsed = session
+            .adapter
+            .parse_line(&mut session.adapter_state.lock().unwrap(), line);
+        parsed
+            .events
+            .into_iter()
+            .map(|event| {
+                let (event, turn_id) = split_codex_turn_event(event);
+                session.match_conversation_event(&event, turn_id.as_deref())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn late_codex_events_cannot_stop_or_complete_the_next_gui_turn() {
+        let session = gui_session_for_stop_tests(
+            AgentKind::Codex,
+            SessionLane::CodexChatGpt { proxied: false },
+            None,
+        );
+        let error = r#"{"method":"error","params":{"threadId":"native-1","turnId":"turn-1","willRetry":false,"error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}"#;
+        let old_completion = r#"{"method":"turn/completed","params":{"threadId":"native-1","turn":{"id":"turn-1","items":[],"status":"failed","error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}}"#;
+        let first_ack = codex_fixture_dispatch(&session, "turn-1");
+        // The first error can reach Halv before the start response.
+        let (stop, stored, message) = stop_after_lines(&session, &[error.to_string(), first_ack])
+            .expect("the first error should stop the first turn");
+        assert_eq!(stop.reason, turn_stop::TurnStopReason::UsageLimit);
+        assert_eq!(stop.window, Some(turn_stop::UsageLimitWindow::Unknown));
+        assert_eq!(stop.turn_id.as_deref(), Some("turn-1"));
+        assert_eq!(stop.account_id, None);
+        assert_eq!(stored, message);
+
+        let _second_completion = session
+            .begin_conversation_turn("conversation-stop", "model-1", false, None)
+            .unwrap();
+        // The old completion is still useful for session accounting, but it
+        // must not consume the second bridge before the new request is sent.
+        assert_eq!(
+            codex_fixture_line(&session, old_completion),
+            vec![ConversationEventMapping::Ignore]
+        );
+
+        let second_ack = codex_fixture_dispatch(&session, "turn-2");
+        for line in [error, old_completion] {
+            assert!(codex_fixture_line(&session, line).is_empty());
+        }
+        assert_eq!(
+            codex_fixture_line(&session, &second_ack),
+            vec![ConversationEventMapping::Ignore]
+        );
+        for line in [
+            r#"{"method":"turn/started","params":{"threadId":"native-1","turn":{"id":"turn-1","items":[],"status":"inProgress","error":null}}}"#,
+            error,
+            old_completion,
+            r#"{"method":"turn/completed","params":{"threadId":"other-thread","turn":{"id":"turn-2","items":[],"status":"completed","error":null}}}"#,
+            r#"{"method":"error","params":{"threadId":"other-thread","turnId":"turn-2","willRetry":false,"error":{"message":"Unrelated quota","codexErrorInfo":"usageLimitExceeded"}}}"#,
+        ] {
+            assert!(
+                codex_fixture_line(&session, line).is_empty(),
+                "stale event: {line}"
+            );
+        }
+        let done = r#"{"method":"turn/completed","params":{"threadId":"native-1","turn":{"id":"turn-2","items":[],"status":"completed","error":null}}}"#;
+        assert_eq!(
+            codex_fixture_line(&session, done),
+            vec![ConversationEventMapping::Completed(TurnUsage::default())]
+        );
+        let (_, stop) = session
+            .take_stopped_turn(turn_stop::StopCause::ProviderError)
+            .unwrap();
+        assert_eq!(stop.reason, turn_stop::TurnStopReason::Error);
+        assert_eq!(stop.turn_id.as_deref(), Some("turn-2"));
+    }
+
+    #[test]
+    fn a_system_default_stop_has_no_account_id() {
+        // An unpinned launch with the wallet loaded stores the id of System
+        // default in the snapshot (`wallet::active_launch`). The card reads
+        // `None` as System default, so the stop must not carry that id.
+        let session = gui_session_for_stop_tests(
+            AgentKind::Claude,
+            SessionLane::ClaudeSubscription,
+            Some(crate::wallet::SYSTEM_ACCOUNT_ID),
+        );
+        assert_eq!(
+            session.snapshot().account_id.as_deref(),
+            Some(crate::wallet::SYSTEM_ACCOUNT_ID)
+        );
+        let weekly = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day"},"uuid":"u","session_id":"s"}"#.to_string();
+        let failed =
+            r#"{"type":"result","subtype":"success","is_error":true,"result":"Weekly limit reached"}"#
+                .to_string();
+        let (stop, _, _) =
+            stop_after_lines(&session, &[weekly, failed]).expect("the limit should stop the turn");
+        assert_eq!(stop.reason, turn_stop::TurnStopReason::UsageLimit);
+        assert_eq!(stop.account_id, None);
+        let payload = serde_json::to_value(&stop).expect("the stop should serialize");
+        assert_eq!(payload["accountId"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn a_stopped_turn_after_the_cli_exits_has_no_known_reason() {
+        let session =
+            gui_session_for_stop_tests(AgentKind::Claude, SessionLane::ClaudeSubscription, None);
+        let _completion = session
+            .begin_conversation_turn("conversation-stop", "model-1", false, None)
+            .expect("turn should begin");
+        session.match_conversation_event(&AgentEvent::SessionExited { code: Some(1) }, None);
+        let (_, stop) = session
+            .take_stopped_turn(turn_stop::StopCause::Exited)
+            .expect("the turn should stop");
+        assert_eq!(stop.reason, turn_stop::TurnStopReason::Unavailable);
+        assert_eq!(stop.progress, turn_stop::TurnProgress::None);
+    }
+
+    #[test]
+    fn a_chosen_account_matches_only_a_session_pinned_to_it() {
+        let active = ConversationLaunch::default();
+        assert!(active.runs_account(false, Some("account-a")));
+        assert!(active.runs_account(false, None));
+        assert!(!active.runs_account(true, Some("account-b")));
+        let chosen = ConversationLaunch {
+            account_id: Some("account-b".to_string()),
+            fresh_session: true,
+        };
+        assert!(chosen.runs_account(true, Some("account-b")));
+        // The session of the active account is never reused for the
+        // chosen account, even when it runs the same account id.
+        assert!(!chosen.runs_account(false, Some("account-b")));
+        assert!(!chosen.runs_account(true, Some("account-a")));
+    }
+
+    #[test]
+    fn a_codex_follow_up_on_the_account_of_the_continue_reuses_the_handoff_session() {
+        // The session that Continue with Codex started: pinned to the active
+        // Codex account of the card, here a wallet account and System default.
+        for account in ["codex-1", crate::wallet::SYSTEM_ACCOUNT_ID] {
+            let handoff = ConversationSessionFacts {
+                pinned: true,
+                account_id: Some(account),
+                live: true,
+                same_launch: true,
+            };
+            // The frontend sends the account of the continue again.
+            let follow_up = ConversationLaunch {
+                account_id: Some(account.to_string()),
+                fresh_session: false,
+            };
+            assert!(follow_up.reuses(handoff));
+            assert!(!follow_up.displaces(handoff));
+            // After the app-server exits, the follow-up resumes its thread,
+            // and the resumed app-server confirms the subscription again.
+            let exited = ConversationSessionFacts {
+                live: false,
+                ..handoff
+            };
+            assert!(follow_up.reuses(exited));
+            assert!(follow_up.requires_codex_subscription(AgentKind::Codex));
+
+            // Without the account, a send cannot reach the handoff session.
+            // It ends it, so the pinned app-server does not stay alive.
+            let active = ConversationLaunch::default();
+            assert!(!active.reuses(handoff));
+            assert!(active.displaces(handoff));
+            assert!(!active.requires_codex_subscription(AgentKind::Codex));
+        }
+    }
+
+    #[test]
+    fn a_claude_turn_after_a_codex_continue_ends_the_pinned_codex_session() {
+        let codex = ConversationSessionFacts {
+            pinned: true,
+            account_id: Some("codex-1"),
+            live: true,
+            same_launch: false,
+        };
+        for claude in [
+            ConversationLaunch::default(),
+            ConversationLaunch {
+                account_id: Some("claude-b".to_string()),
+                fresh_session: false,
+            },
+        ] {
+            assert!(claude.displaces(codex));
+            assert!(!claude.reuses(codex));
+            assert!(!claude.requires_codex_subscription(AgentKind::Claude));
+            // A session that already exited is not stopped again.
+            assert!(!claude.displaces(ConversationSessionFacts {
+                live: false,
+                ..codex
+            }));
+        }
+        // A fresh continue never reuses a session, even on the same account.
+        let same = ConversationSessionFacts {
+            same_launch: true,
+            ..codex
+        };
+        let fresh = ConversationLaunch {
+            account_id: Some("codex-1".to_string()),
+            fresh_session: true,
+        };
+        assert!(!fresh.reuses(same));
+        assert!(fresh.displaces(same));
+        assert!(fresh.requires_codex_subscription(AgentKind::Codex));
+    }
+
     #[test]
     fn a_launch_asks_the_brief_question_only_while_the_answer_is_unset() {
         let preferences = |task_routing, brief_sharing| AgentPreferences {
@@ -7083,12 +7868,12 @@ mod tests {
 
     #[test]
     fn memory_prefix_is_added_only_to_the_first_session_turn() {
-        let memories_injected = AtomicBool::new(false);
+        let memory_prefix_pending = ConversationLaunch::default().memory_prefix_pending();
         let original_text = "Implement the change.";
-        let first = prefix_memories_for_first_turn(&memories_injected, original_text, || {
+        let first = prefix_memories_for_first_turn(&memory_prefix_pending, original_text, || {
             Some("## Memories\n\n- Use pnpm.".to_string())
         });
-        let second = prefix_memories_for_first_turn(&memories_injected, original_text, || {
+        let second = prefix_memories_for_first_turn(&memory_prefix_pending, original_text, || {
             panic!("the second turn must not load memories")
         });
 
@@ -7097,22 +7882,22 @@ mod tests {
             "<halv-memories>\n## Memories\n\n- Use pnpm.\n</halv-memories>\n\nImplement the change."
         );
         assert_eq!(second, original_text);
-        assert!(memories_injected.load(Ordering::SeqCst));
+        assert!(!memory_prefix_pending.load(Ordering::SeqCst));
     }
 
     #[test]
     fn memory_prefix_waits_until_memories_exist() {
-        let memories_injected = AtomicBool::new(false);
+        let memory_prefix_pending = ConversationLaunch::default().memory_prefix_pending();
         let original_text = "Implement the change.";
-        let first = prefix_memories_for_first_turn(&memories_injected, original_text, || None);
+        let first = prefix_memories_for_first_turn(&memory_prefix_pending, original_text, || None);
 
         assert_eq!(first, original_text);
-        assert!(!memories_injected.load(Ordering::SeqCst));
+        assert!(memory_prefix_pending.load(Ordering::SeqCst));
 
-        let second = prefix_memories_for_first_turn(&memories_injected, original_text, || {
+        let second = prefix_memories_for_first_turn(&memory_prefix_pending, original_text, || {
             Some("## Memories\n\n- Use pnpm.".to_string())
         });
-        let third = prefix_memories_for_first_turn(&memories_injected, original_text, || {
+        let third = prefix_memories_for_first_turn(&memory_prefix_pending, original_text, || {
             panic!("the third turn must not load memories")
         });
 
@@ -7121,6 +7906,101 @@ mod tests {
             "<halv-memories>\n## Memories\n\n- Use pnpm.\n</halv-memories>\n\nImplement the change."
         );
         assert_eq!(third, original_text);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_receives_exact_handoff_text_without_memories_on_any_turn() {
+        use std::process::Stdio;
+
+        let approved_text = "  Approved: \"café\"\n\nKeep this line.\t\n";
+        let follow_up_text = "Follow up.";
+        let memories = "## Memories\n\n- Global fixture.\n- Project fixture.";
+        let adapter = adapter_for(AgentKind::Codex);
+
+        for fresh_session in [false, true] {
+            let launch = ConversationLaunch {
+                fresh_session,
+                ..ConversationLaunch::default()
+            };
+            let memory_prefix_pending = launch.memory_prefix_pending();
+            let mut adapter_state =
+                adapter.new_state(false, CanonicalMode::Ask, Instant::now(), false);
+            // The simulated CLI echoes the JSON-RPC requests it reads from stdin.
+            let mut child = Command::new("/bin/cat")
+                .env_clear()
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("CLI fixture should start");
+            let writer = ProtocolWriter::spawn(child.stdin.take().expect("fixture stdin"));
+            let mut memory_loads = 0;
+            for text in [approved_text, follow_up_text] {
+                let text = prefix_memories_for_first_turn(&memory_prefix_pending, text, || {
+                    memory_loads += 1;
+                    Some(memories.to_string())
+                });
+                let line = adapter
+                    .encode_user_message(
+                        &mut adapter_state,
+                        &text,
+                        TurnKind::Start {
+                            cli_session_id: Some("fixture-thread"),
+                        },
+                    )
+                    .expect("turn should encode")
+                    .expect("turn should write to the CLI");
+                writer.enqueue_line(&line).expect("turn should enqueue");
+            }
+            drop(writer);
+            let output = child.wait_with_output().expect("CLI fixture should exit");
+            assert!(output.status.success());
+            let stdout = String::from_utf8(output.stdout).expect("CLI input should be UTF-8");
+            let requests = stdout
+                .lines()
+                .map(|line| {
+                    serde_json::from_str::<serde_json::Value>(line).expect("valid JSON-RPC")
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(requests.len(), 2);
+            let received = |index: usize| {
+                assert_eq!(requests[index]["method"], "turn/start");
+                requests[index]["params"]["input"][0]["text"]
+                    .as_str()
+                    .expect("CLI should receive a text input")
+                    .as_bytes()
+            };
+            if fresh_session {
+                assert_eq!(received(0), approved_text.as_bytes());
+                assert_eq!(memory_loads, 0);
+            } else {
+                let prefixed =
+                    format!("<halv-memories>\n{memories}\n</halv-memories>\n\n{approved_text}");
+                assert_eq!(received(0), prefixed.as_bytes());
+                assert_eq!(memory_loads, 1);
+            }
+            assert_eq!(received(1), follow_up_text.as_bytes());
+
+            // The completion policy is per turn, even when the CLI session
+            // that handled the handoff also handles the ordinary follow-up.
+            let mut background_requests = Vec::new();
+            for (index, preview_only) in [fresh_session, false].into_iter().enumerate() {
+                maybe_schedule_conversation_memories(
+                    preview_only,
+                    "Fixture assistant reply",
+                    || Ok(Some(String::from_utf8(received(index).to_vec()).unwrap())),
+                    |user| background_requests.push(user.to_string()),
+                )
+                .unwrap();
+            }
+            if fresh_session {
+                assert_eq!(background_requests, [follow_up_text]);
+            } else {
+                assert_eq!(background_requests.len(), 2);
+                assert_eq!(background_requests[0].as_bytes(), received(0));
+                assert_eq!(background_requests[1], follow_up_text);
+            }
+        }
     }
 
     #[test]
@@ -7154,8 +8034,9 @@ mod tests {
 
         assert_eq!(
             latest_user_message_for_memory(&storage, &conversation_id)
-                .expect("latest user message should load"),
-            "Newest successful user message"
+                .expect("latest user message should load")
+                .as_deref(),
+            Some("Newest successful user message")
         );
         drop(storage);
         let _ = std::fs::remove_file(path);

@@ -1790,9 +1790,17 @@ pub async fn chat_send(
     attachments: Option<Vec<ImageAttachmentInput>>,
     agent_backend: Option<String>,
     conversation_mode: Option<String>,
+    account_id: Option<String>,
+    fresh_session: Option<bool>,
 ) -> Result<ChatSendResponse, String> {
     // Keep the IPC field for compatibility. Sends no longer use a local counter.
     let _ = user_initiated;
+    // The manual continue of a stopped turn (#126). The account is for this
+    // conversation only, and the session starts without a resume.
+    let launch = agent_sessions::ConversationLaunch {
+        account_id: account_id.filter(|id| !id.trim().is_empty()),
+        fresh_session: fresh_session.unwrap_or(false),
+    };
     let text = text.trim().to_string();
     let attachments = normalize_image_attachments(attachments.unwrap_or_default())?;
     if text.is_empty() && attachments.is_empty() {
@@ -1856,17 +1864,19 @@ pub async fn chat_send(
         ConversationBackendRoute::ClaudeSession {
             model: claude_model,
         } => {
-            storage
-                .set_conversation_agent_backend(
-                    &conversation_id,
-                    Some("claude_session"),
-                    Some(&claude_model),
-                )
-                .map_err(|error| error.to_string())?;
-            let _ = emit_delta(
-                &app,
-                ChatDeltaPayload::new(&conversation_id, ChatDeltaKind::ConversationUpdated),
-            );
+            if !launch.fresh_session {
+                storage
+                    .set_conversation_agent_backend(
+                        &conversation_id,
+                        Some("claude_session"),
+                        Some(&claude_model),
+                    )
+                    .map_err(|error| error.to_string())?;
+                let _ = emit_delta(
+                    &app,
+                    ChatDeltaPayload::new(&conversation_id, ChatDeltaKind::ConversationUpdated),
+                );
+            }
             return run_agent_session_chat_turn(
                 &app,
                 chat.inner(),
@@ -1878,29 +1888,33 @@ pub async fn chat_send(
                 &conversation_id,
                 &text,
                 &claude_model,
+                launch.fresh_session.then_some("claude_session"),
                 agent_session_effort.as_deref(),
                 runtime.effective_policy,
                 true,
                 &mentions,
                 !attachments.is_empty(),
                 runtime.project.as_ref(),
+                &launch,
             )
             .await;
         }
         ConversationBackendRoute::AgentSession { backend, model } => {
             let (agent_kind, lane) =
                 conversation_agent_lane(storage.inner(), &conversation_id, backend)?;
-            storage
-                .set_conversation_agent_backend(
-                    &conversation_id,
-                    Some(backend.storage_name()),
-                    Some(&model),
-                )
-                .map_err(|error| error.to_string())?;
-            let _ = emit_delta(
-                &app,
-                ChatDeltaPayload::new(&conversation_id, ChatDeltaKind::ConversationUpdated),
-            );
+            if !launch.fresh_session {
+                storage
+                    .set_conversation_agent_backend(
+                        &conversation_id,
+                        Some(backend.storage_name()),
+                        Some(&model),
+                    )
+                    .map_err(|error| error.to_string())?;
+                let _ = emit_delta(
+                    &app,
+                    ChatDeltaPayload::new(&conversation_id, ChatDeltaKind::ConversationUpdated),
+                );
+            }
             return run_agent_session_chat_turn(
                 &app,
                 chat.inner(),
@@ -1912,6 +1926,7 @@ pub async fn chat_send(
                 &conversation_id,
                 &text,
                 &model,
+                launch.fresh_session.then_some(backend.storage_name()),
                 match agent_kind {
                     AgentKind::Claude => agent_session_effort.as_deref(),
                     AgentKind::Antigravity
@@ -1926,8 +1941,14 @@ pub async fn chat_send(
                 &mentions,
                 !attachments.is_empty(),
                 runtime.project.as_ref(),
+                &launch,
             )
             .await;
+        }
+        _ if launch != agent_sessions::ConversationLaunch::default() => {
+            return Err(
+                "A chosen account or a new session needs an agent session model.".to_string(),
+            );
         }
         ConversationBackendRoute::Native if stored_backend.is_some() => {
             storage
@@ -2155,12 +2176,14 @@ async fn run_agent_session_chat_turn(
     conversation_id: &str,
     text: &str,
     model: &str,
+    handoff_backend: Option<&'static str>,
     effort: Option<&str>,
     permission_mode: exec::ApprovalPolicy,
     persist_user_message: bool,
     mentions: &[String],
     has_attachments: bool,
     project: Option<&storage::Project>,
+    launch: &agent_sessions::ConversationLaunch,
 ) -> Result<ChatSendResponse, String> {
     if has_attachments {
         return Err(
@@ -2174,7 +2197,8 @@ async fn run_agent_session_chat_turn(
         .conversation_summary(conversation_id)
         .map_err(|error| error.to_string())?;
     let ponytail_mode = app.state::<PreferencesManager>().ponytail()?;
-    if persist_user_message {
+    let preview_only = preview_only_agent_turn(launch.fresh_session, text);
+    if persist_user_message && handoff_backend.is_none() {
         storage
             .insert_message(NewMessage {
                 conversation_id,
@@ -2205,12 +2229,17 @@ async fn run_agent_session_chat_turn(
             approval_policy_storage_name(permission_mode),
             ponytail_mode,
             text,
+            launch,
+            preview_only,
+            handoff_backend,
         )
         .await;
     let result = match result {
         Ok(result) => result,
         Err(error) => {
-            persist_agent_backend_error(storage, conversation_id, model, &error);
+            if handoff_backend.is_none() {
+                persist_agent_backend_error(storage, conversation_id, model, &error);
+            }
             let mut payload = ChatDeltaPayload::new(conversation_id, ChatDeltaKind::Error);
             payload.text = Some(error.clone());
             let _ = emit_delta(app, payload);
@@ -2238,6 +2267,7 @@ async fn run_agent_session_chat_turn(
         model,
         text,
         Some(agent_sessions),
+        preview_only,
     );
     Ok(ChatSendResponse {
         conversation_id: conversation_id.to_string(),
@@ -2261,13 +2291,14 @@ fn approval_policy_storage_name(policy: exec::ApprovalPolicy) -> &'static str {
 }
 
 fn persist_agent_backend_error(storage: &Storage, conversation_id: &str, model: &str, error: &str) {
+    // The turn stored the user message first. An assistant error row after
+    // it is the row of this turn; it can hold the partial answer instead of
+    // the error text.
     let already_persisted = storage
         .get_messages(conversation_id)
         .ok()
         .and_then(|messages| messages.last().cloned())
-        .is_some_and(|message| {
-            message.role == "assistant" && message.error && message.content == error
-        });
+        .is_some_and(|message| message.role == "assistant" && message.error);
     if already_persisted {
         return;
     }
@@ -2613,7 +2644,14 @@ pub async fn chat_regenerate(
     model: String,
     effort: String,
     agent_session_effort: Option<String>,
+    account_id: Option<String>,
 ) -> Result<ChatSendResponse, String> {
+    // The account that a manual continue chose for this conversation (#126).
+    // A regenerate keeps it and never starts a new native session.
+    let launch = agent_sessions::ConversationLaunch {
+        account_id: account_id.filter(|id| !id.trim().is_empty()),
+        fresh_session: false,
+    };
     let model = normalize_model(&model);
     let model_reasoning = chat.reasoning_for_model(&model);
     let effort = normalize_effort(&effort, model_reasoning.as_ref())?;
@@ -2672,6 +2710,7 @@ pub async fn chat_regenerate(
             &conversation_id,
             &last_user_message.content,
             session_model,
+            None,
             match agent_kind {
                 AgentKind::Claude => agent_session_effort.as_deref(),
                 AgentKind::Antigravity
@@ -2686,6 +2725,7 @@ pub async fn chat_regenerate(
             last_user_message.mentions.as_deref().unwrap_or(&[]),
             false,
             runtime.project.as_ref(),
+            &launch,
         )
         .await;
     }
@@ -3232,7 +3272,23 @@ fn schedule_title_generation_if_needed(
         &turn.model,
         &first_user_message,
         None,
+        false,
     );
+}
+
+// Do not claim the title or resolve a transport for a preview-only turn.
+// An ordinary send can still give an untitled conversation a title later.
+fn claim_title_generation_credential(
+    storage: &Storage,
+    conversation_id: &str,
+    preview_only: bool,
+) -> Option<Option<String>> {
+    if preview_only || !storage.claim_title_generation(conversation_id).ok()? {
+        return None;
+    }
+    storage
+        .conversation_credential_profile(conversation_id)
+        .ok()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3245,11 +3301,11 @@ fn schedule_title_generation(
     model: &str,
     first_user_message: &str,
     agent_sessions: Option<&AgentSessionManager>,
+    preview_only: bool,
 ) {
-    let Ok(true) = storage.claim_title_generation(conversation_id) else {
-        return;
-    };
-    let Ok(credential_profile_id) = storage.conversation_credential_profile(conversation_id) else {
+    let Some(credential_profile_id) =
+        claim_title_generation_credential(storage, conversation_id, preview_only)
+    else {
         return;
     };
 
@@ -3293,16 +3349,60 @@ fn schedule_title_generation(
     });
 }
 
-fn title_generation_user_message(messages: &[StoredMessage]) -> Option<String> {
-    if messages
+fn preview_only_agent_turn(fresh_session: bool, text: &str) -> bool {
+    fresh_session || is_handoff_history_message(text)
+}
+
+// The current send carries `fresh_session`. Retry and title selection can
+// read the renderer's handoff from history, where that launch flag is gone.
+// Keep the envelope in sync with buildHandoffMessage in src/agentHandoff.ts.
+fn is_handoff_history_message(text: &str) -> bool {
+    let Some(body) = text
+        .trim_start()
+        .strip_prefix("Halv continues this task in a new session. ")
+    else {
+        return false;
+    };
+    let Some((heading, body)) = body.split_once("\n\n") else {
+        return false;
+    };
+    matches!(
+        heading,
+        "Claude Code stopped at a usage limit."
+            | "Codex stopped at a usage limit."
+            | "Claude Code stopped before it finished."
+            | "Codex stopped before it finished."
+    ) && body
+        .strip_prefix("Continue this request:\n")
+        .or_else(|| {
+            body.split_once("\n\nContinue this request:\n")
+                .map(|(_, request)| request)
+        })
+        .is_some_and(|request| !request.trim().is_empty())
+}
+
+pub(crate) fn background_recent_user_message(messages: &[StoredMessage]) -> Option<&str> {
+    let message = messages
         .iter()
-        .any(|message| message.role == "assistant" && !message.error)
+        .rev()
+        .find(|message| message.role == "user" && !message.error)
+        .map(|message| message.content.as_str())
+        .unwrap_or_default();
+    (!is_handoff_history_message(message)).then_some(message)
+}
+
+fn title_generation_user_message(messages: &[StoredMessage]) -> Option<String> {
+    if background_recent_user_message(messages).is_none()
+        || messages
+            .iter()
+            .any(|message| message.role == "assistant" && !message.error)
     {
         return None;
     }
     messages
         .iter()
         .find(|message| message.role == "user" && !message.error)
+        .filter(|message| !is_handoff_history_message(&message.content))
         .map(|message| truncate_title_generation_input(&message.content))
         .filter(|message| !message.trim().is_empty())
 }
@@ -3312,19 +3412,15 @@ fn schedule_agent_memory_generation(
     turn: &PreparedChatTurn,
     assistant_message: &str,
 ) {
-    let recent_user_message = turn
-        .messages
-        .iter()
-        .rev()
-        .find(|message| message.role == "user" && !message.error)
-        .map(|message| message.content.clone())
-        .unwrap_or_default();
+    let Some(recent_user_message) = background_recent_user_message(&turn.messages) else {
+        return;
+    };
     schedule_agent_memory_generation_for_turn(
         app,
         &turn.conversation_id,
         &turn.model,
         &turn.effort,
-        &recent_user_message,
+        recent_user_message,
         assistant_message,
     );
 }
@@ -16518,6 +16614,96 @@ mod tests {
         );
     }
 
+    const HANDOFF_HISTORY_FIXTURE: &str = "Halv continues this task in a new session. Claude Code stopped at a usage limit.\n\nEarlier requests in this conversation (shortened):\n- Fixture request\n\nContinue this request:\nApproved handoff";
+
+    #[test]
+    fn handoff_background_title_leaves_an_untitled_chat_available_for_an_ordinary_send() {
+        let fixture = TestPreferences::new("handoff-background-title");
+        let storage = Storage::open(fixture.directory.join("chat.sqlite3")).unwrap();
+        let model = "gpt-5.5";
+        let conversation_id = storage.ensure_conversation(None, "", model, None).unwrap();
+        let default_title = storage
+            .conversation_summary(&conversation_id)
+            .unwrap()
+            .title;
+        let profile = storage::CredentialProfile {
+            id: "fixture-title-profile".to_string(),
+            provider: "openai".to_string(),
+            name: "Fixture profile".to_string(),
+            kind: "api_key".to_string(),
+            priority: 0,
+            status: "active".to_string(),
+            last_validated_at: None,
+            metadata_json: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        storage.insert_credential_profile(&profile).unwrap();
+        storage
+            .set_conversation_credential_profile(&conversation_id, Some(profile.id.clone()))
+            .unwrap();
+
+        let mut requests = Vec::new();
+        let mut fake_transport = |profile_id: Option<String>, text: &str| {
+            assert_eq!(profile_id.as_deref(), Some(profile.id.as_str()));
+            requests.push((
+                "Bearer dummy-title-credential",
+                build_title_generation_request_body(&conversation_id, model, text),
+            ));
+            storage
+                .set_generated_conversation_title(&conversation_id, "Fixture title")
+                .unwrap()
+                .expect("title claim should allow the response to be stored");
+        };
+        for (fresh_session, text) in [
+            (true, "Approved preview bytes"),
+            (false, HANDOFF_HISTORY_FIXTURE),
+            (false, "New ordinary question"),
+        ] {
+            let preview_only = preview_only_agent_turn(fresh_session, text);
+            if let Some(profile_id) =
+                claim_title_generation_credential(&storage, &conversation_id, preview_only)
+            {
+                fake_transport(profile_id, text);
+            }
+            assert_eq!(
+                storage
+                    .conversation_summary(&conversation_id)
+                    .unwrap()
+                    .title,
+                if text == "New ordinary question" {
+                    "Fixture title"
+                } else {
+                    &default_title
+                },
+            );
+        }
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].0, "Bearer dummy-title-credential");
+        assert_eq!(
+            requests[0].1.pointer("/input/0/content/0/text"),
+            Some(&json!("New ordinary question")),
+        );
+    }
+
+    #[test]
+    fn handoff_background_title_does_not_use_a_handoff_reloaded_from_history() {
+        let handoff = || stored_message("user", HANDOFF_HISTORY_FIXTURE);
+        let ordinary = || stored_message("user", "Ordinary prompt");
+        assert_eq!(
+            title_generation_user_message(&[handoff(), ordinary()]),
+            None
+        );
+        assert_eq!(
+            title_generation_user_message(&[ordinary(), handoff()]),
+            None
+        );
+        assert_eq!(
+            title_generation_user_message(&[ordinary()]).as_deref(),
+            Some("Ordinary prompt"),
+        );
+    }
+
     #[test]
     fn title_sanitization_strips_quotes_newlines_and_caps_length() {
         assert_eq!(
@@ -16898,6 +17084,92 @@ mod tests {
         assert!(context.is_none());
         drop(storage);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn handoff_background_memory_never_loads_or_sends_the_exchange() {
+        let fixture = TestPreferences::new("handoff-background-memory");
+        fixture.set_memories_enabled(true).unwrap();
+        let storage = Storage::open(fixture.directory.join("chat.sqlite3")).unwrap();
+        let project = storage
+            .upsert_project("Fixture", &fixture.directory.to_string_lossy())
+            .unwrap();
+        let conversation_id = storage
+            .ensure_conversation(None, "", "gpt-5.5", Some(project.id))
+            .unwrap();
+        for (scope, content) in [
+            (None, "Dummy global memory"),
+            (Some(project.id), "Dummy project memory"),
+        ] {
+            storage
+                .insert_agent_memories(scope, &[content.to_string()], None)
+                .unwrap();
+        }
+        let profile_id = "fixture-memory-profile";
+        storage
+            .insert_credential_profile(&storage::CredentialProfile {
+                id: profile_id.to_string(),
+                provider: "openai".to_string(),
+                name: "Fixture profile".to_string(),
+                kind: "api_key".to_string(),
+                priority: 0,
+                status: "active".to_string(),
+                last_validated_at: None,
+                metadata_json: None,
+                created_at: String::new(),
+                updated_at: String::new(),
+            })
+            .unwrap();
+        storage
+            .set_conversation_credential_profile(&conversation_id, Some(profile_id.to_string()))
+            .unwrap();
+
+        let mut requests = Vec::new();
+        let mut history_loads = 0;
+        for (fresh_session, user, assistant) in [
+            (true, "Approved preview bytes", "Handoff reply"),
+            (false, HANDOFF_HISTORY_FIXTURE, "Retry reply"),
+            (false, "New ordinary question", "Ordinary reply"),
+        ] {
+            let preview_only = preview_only_agent_turn(fresh_session, user);
+            agent_sessions::maybe_schedule_conversation_memories(
+                preview_only,
+                assistant,
+                || {
+                    history_loads += 1;
+                    Ok(Some(user.to_string()))
+                },
+                |recent_user_message| {
+                    let context =
+                        agent_memory_generation_context(&fixture, &storage, &conversation_id)
+                            .unwrap()
+                            .expect("memory is enabled");
+                    assert_eq!(context.credential_profile_id.as_deref(), Some(profile_id));
+                    let payload = memory_generation_request(
+                        &context.current_memories,
+                        recent_user_message,
+                        assistant,
+                    );
+                    requests.push((
+                        "Bearer dummy-memory-credential",
+                        serde_json::from_str::<Value>(&payload).unwrap(),
+                    ));
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(history_loads, 1);
+        assert_eq!(requests.len(), 1);
+        let (credential, payload) = &requests[0];
+        assert_eq!(*credential, "Bearer dummy-memory-credential");
+        let memories = payload["current_memories"].as_array().unwrap();
+        assert_eq!(memories.len(), 2);
+        assert!(memories.contains(&json!("Dummy global memory")));
+        assert!(memories.contains(&json!("Dummy project memory")));
+        assert_eq!(
+            payload["recent_turn"],
+            json!({"user": "New ordinary question", "assistant": "Ordinary reply"})
+        );
     }
 
     #[test]

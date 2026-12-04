@@ -1190,6 +1190,9 @@ export type SubagentThread = {
 
 export type ChatDeltaPayload = {
   conversationId: string;
+  // The typed stop of a GUI agent turn, on an `error` delta (#126). Read it
+  // with `parseTurnStop`.
+  turnStop?: unknown;
   kind:
     | "delta"
     | "reasoning"

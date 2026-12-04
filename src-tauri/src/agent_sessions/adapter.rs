@@ -155,6 +155,7 @@ pub(super) struct LaunchContext<'a> {
     pub extension_manager: &'a extensions::ExtensionManager,
     /// Ambiente da conta da carteira já resolvida para este launch.
     pub account_environment: Option<&'a crate::wallet::AccountEnvironment>,
+    pub require_codex_subscription: bool,
 }
 
 pub(super) struct InteractiveLaunchContext<'a> {

@@ -235,6 +235,8 @@ export type ChatRegenerateArgs = ConversationIdArgs & {
   model: string;
   effort: string;
   agentSessionEffort?: string;
+  // A wallet account that a continue chose for this conversation (#126).
+  accountId?: string;
 };
 export type ChatRunShellArgs = {
   conversationId: string | null;
@@ -264,6 +266,10 @@ export type ChatSendArgs = {
   attachments?: ImageAttachment[];
   agentBackend?: AgentBackend | null;
   conversationMode?: ConversationSummary["mode"];
+  // The manual continue of a stopped turn (#126): a wallet account for this
+  // conversation only, and a new native session without a resume.
+  accountId?: string;
+  freshSession?: boolean;
 };
 export type ChatSubagentArgs = ConversationIdArgs & { agentId: string };
 export type ChatSubagentMessageArgs = ChatSubagentArgs & { message: string };

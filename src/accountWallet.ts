@@ -30,6 +30,8 @@ export type WalletProviderState = {
   activeId: string | null;
   systemDefault: WalletSystemDefault;
   accounts: WalletAccount[];
+  // Codex only: the active home has a supported ChatGPT subscription.
+  handoffEligible?: boolean;
 };
 
 export type WalletState = {
