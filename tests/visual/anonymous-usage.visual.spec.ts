@@ -27,6 +27,74 @@ function askCard(page: Page) {
   return page.getByRole("region", { name: "Help improve Halv", exact: true });
 }
 
+// The window has an Overlay title bar (tauri.conf.json), so macOS draws the
+// window controls over the web view. They sit at the top left of a 28 px
+// title bar. The main window keeps an h-9 strip for them (App.tsx), and the
+// welcome screen keeps the same strip.
+const WINDOW_CONTROLS = { left: 0, top: 0, right: 80, bottom: 28 };
+
+function welcomeLogo(page: Page) {
+  return page.getByRole("main").locator("section > div").first().locator("span").first();
+}
+
+// The logo is out of the window controls, and only the title bar strip is
+// below them: no content of the page shows there at this scroll position.
+async function expectWindowControlsClear(page: Page) {
+  const logo = await welcomeLogo(page).boundingBox();
+  expect(logo).not.toBeNull();
+  const overlaps =
+    logo!.x < WINDOW_CONTROLS.right &&
+    logo!.x + logo!.width > WINDOW_CONTROLS.left &&
+    logo!.y < WINDOW_CONTROLS.bottom &&
+    logo!.y + logo!.height > WINDOW_CONTROLS.top;
+  expect(overlaps, `logo at ${JSON.stringify(logo)}`).toBe(false);
+  const hits = await page.evaluate(({ right, bottom }) => {
+    const hits: string[] = [];
+    for (let x = 1; x < right; x += 8) {
+      for (let y = 1; y < bottom; y += 4) {
+        const element = document.elementFromPoint(x, y);
+        hits.push(element?.hasAttribute("data-welcome-titlebar") ? "strip" : element?.outerHTML.slice(0, 60) ?? "none");
+      }
+    }
+    return [...new Set(hits)];
+  }, WINDOW_CONTROLS);
+  expect(hits).toEqual(["strip"]);
+  await expect(page.locator("[data-welcome-titlebar]")).toHaveAttribute("data-tauri-drag-region");
+}
+
+async function setLocale(page: Page, locale: string) {
+  await page.evaluate(async (locale) => {
+    const { setActiveLocale } = await import("/src/i18n/runtime.tsx");
+    setActiveLocale(locale as Parameters<typeof setActiveLocale>[0]);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, locale);
+}
+
+// At the default window size the whole card shows without a scroll, also in
+// the locales with longer text. pt-BR and de are the tightest of the three.
+for (const locale of ["en", "pt-BR", "de"]) {
+  test(`the whole welcome consent card fits at 1200×800 (${locale})`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await openVisualState(page, "welcome", "consent=unset");
+    await setLocale(page, locale);
+    const card = page.getByRole("main").locator("section.consent-card");
+    await expect(card).toBeInViewport({ ratio: 1 });
+    for (const button of await card.getByRole("button").all()) {
+      await expect(button).toBeInViewport({ ratio: 1 });
+    }
+    const layout = await page.getByRole("main").evaluate((main) => ({
+      overflow: main.scrollHeight - main.clientHeight,
+      gapBelowCard: window.innerHeight - main.querySelector("section.consent-card")!.getBoundingClientRect().bottom,
+    }));
+    expect(layout.overflow).toBe(0);
+    testInfo.annotations.push({ type: "gap below card", description: `${locale}: ${Math.round(layout.gapBelowCard)} px` });
+    await expectWindowControlsClear(page);
+    await testInfo.attach(`welcome ${locale} 1200x800`, {
+      body: await page.screenshot(), contentType: "image/png",
+    });
+  });
+}
+
 // Check the viewport before clicking. Locator clicks can scroll on their own.
 for (const [width, height, answer, consent] of [
   [1200, 800, YES, "on"],
@@ -42,30 +110,29 @@ for (const [width, height, answer, consent] of [
       card.getByRole("button", { name, exact: true }),
     );
     await expect(card).toBeVisible();
+    await expectWindowControlsClear(page);
 
     if (width === 900) {
       await page.mouse.move(width / 2, height / 2);
       await page.mouse.wheel(0, 2000);
     }
     await expect(card).toBeInViewport({ ratio: 1 });
+    await expectWindowControlsClear(page);
     await testInfo.attach("welcome consent", {
       body: await page.screenshot(), contentType: "image/png",
     });
 
-    if (width === 1200) {
-      await card.getByText("What is sent", { exact: true }).click();
-      await expect(buttons[0]).not.toBeInViewport();
-      await page.mouse.move(width / 2, height / 2);
-      await page.mouse.wheel(0, 3000);
-    }
+    await card.getByText("What is sent", { exact: true }).click();
+    await expect(buttons[0]).not.toBeInViewport();
+    await page.mouse.move(width / 2, height / 2);
+    await page.mouse.wheel(0, 3000);
     for (const button of buttons) {
       await expect(button).toBeInViewport({ ratio: 1 });
     }
-    if (width === 1200) {
-      await testInfo.attach("expanded consent after wheel scroll", {
-        body: await page.screenshot(), contentType: "image/png",
-      });
-    }
+    await expectWindowControlsClear(page);
+    await testInfo.attach("expanded consent after wheel scroll", {
+      body: await page.screenshot(), contentType: "image/png",
+    });
     expect(await savedPreference(page)).toEqual({ consent: "unset", enabled: false });
     for (const button of buttons) {
       await button.click({ trial: true });
@@ -79,12 +146,19 @@ for (const key of ["PageDown", "Space"]) {
   test(`${key} scrolls the welcome screen at the minimum size`, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 640 });
     await openVisualState(page, "welcome", "consent=unset");
+    const main = page.getByRole("main");
     const share = askCard(page).getByRole("button", { name: YES, exact: true });
     await page.keyboard.press("Tab");
-    await expect(page.getByRole("main")).toBeFocused();
+    await expect(main).toBeFocused();
+    // The focus ring of the scroller shows.
+    expect(await main.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [style.outlineStyle, style.outlineWidth];
+    })).toEqual(["solid", "2px"]);
     await expect(share).not.toBeInViewport();
     await page.keyboard.press(key);
     await expect(share).toBeInViewport({ ratio: 1 });
+    await expectWindowControlsClear(page);
   });
 }
 
