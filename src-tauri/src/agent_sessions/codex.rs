@@ -827,7 +827,8 @@ fn probe() -> AgentProbe {
 }
 
 pub(super) struct CodexAdapterState {
-    parser: CodexEventParser,
+    // Keep the protocol buffers out of the shared AdapterState enum.
+    parser: Box<CodexEventParser>,
     pub(super) pending_permissions: HashMap<String, PendingPermission>,
     pub(super) init: Option<CodexInitState>,
     next_request_id: usize,
@@ -1048,7 +1049,9 @@ impl AgentAdapter for CodexAdapter {
         initializing: bool,
     ) -> AdapterState {
         AdapterState::Codex(CodexAdapterState {
-            parser: CodexEventParser::with_permission_mode(permission_mode.as_str()),
+            parser: Box::new(CodexEventParser::with_permission_mode(
+                permission_mode.as_str(),
+            )),
             pending_permissions: HashMap::new(),
             init: initializing.then(|| CodexInitState::new(started_at)),
             next_request_id: FIRST_TURN_REQUEST_ID,
