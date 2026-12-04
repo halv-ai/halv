@@ -265,6 +265,7 @@ test("with the flag off, New agent here still opens the official terminal", asyn
     )
     .toBe("terminal_embedded");
   await expect(card(page)).toHaveCount(0);
+  await expect(page.locator("[data-agent-auto-continue-offer]")).toHaveCount(0);
 });
 
 test("with the flag on, New agent here opens a Halv chat in the worktree", async ({ page }) => {

@@ -565,6 +565,10 @@ export function emitHarnessEvent(event: string, payload: unknown) {
 export const HARNESS_HANDOFF_IN_PROGRESS =
   "This conversation is still continuing in another session. Wait for its reply, then send or retry.";
 
+// Mirrors chat::SUBSCRIPTION_ROUTE_CHANGED.
+export const HARNESS_SUBSCRIPTION_ROUTE_CHANGED =
+  "The saved subscription route does not match the requested agent or account.";
+
 export type HarnessPendingHandoff = {
   prompt: string;
   agentBackend: NonNullable<ConversationSummary["agentBackend"]>;
@@ -3850,6 +3854,21 @@ export class FixtureTransport implements Transport {
     const isHandoff = freshSession && !regenerate;
     const requestedModel = stringArg(args, "model");
     const storedModel = conversation.agentSessionModel ?? requestedModel;
+    // Mirrors Rust `apply_subscription_pin`: a pinned route rejects another
+    // backend or account before the CLI transport. A handoff sets its own.
+    const pinnedAccount = requestedConversationId ? (conversation.subscriptionAccountId ?? null) : null;
+    if (pinnedAccount && !isHandoff && (
+      (!regenerate && requestedBackend !== null && requestedBackend !== conversation.agentBackend) ||
+      (accountId !== null && accountId !== pinnedAccount))) {
+      return Promise.reject(HARNESS_SUBSCRIPTION_ROUTE_CHANGED);
+    }
+    // Mirrors Rust `conversation_backend_route`: Codex accepts only GPT models.
+    const codexModel = regenerate
+      ? (conversation.agentBackend === "codex_session" ? storedModel : null)
+      : (requestedBackend === "codex_session" ? requestedModel : null);
+    if (codexModel !== null && !codexModel.slice(codexModel.lastIndexOf("/") + 1).startsWith("gpt-")) {
+      return Promise.reject(`unsupported Codex CLI model \`${codexModel}\``);
+    }
     const model = regenerate && conversation.agentBackend
       ? storedModel.slice(storedModel.lastIndexOf("/") + 1)
       : requestedModel;

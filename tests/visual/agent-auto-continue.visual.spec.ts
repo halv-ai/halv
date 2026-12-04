@@ -52,9 +52,11 @@ type Setting = typeof ENABLED;
 type Send = {
   conversationId: string;
   agentBackend: string | null;
+  model: string;
   accountId: string | null;
   freshSession: boolean;
   automaticContinuation: boolean;
+  subscriptionOnly: boolean;
   text: string;
 };
 
@@ -118,12 +120,12 @@ async function storedUserTexts(page: Page, conversationId: string) {
     .map((message) => message.content);
 }
 
-async function openHarness(page: Page, theme: Theme, seed: Setting | null = null) {
+async function openHarness(page: Page, theme: Theme, seed: Setting | null = null, wallet = WALLET) {
   await page.emulateMedia({ colorScheme: theme });
   await page.addInitScript(({ wallet, key, seed }) => {
     (window as typeof window & { __harnessWalletState?: WalletState }).__harnessWalletState = wallet;
     if (seed) localStorage.setItem(key, JSON.stringify(seed));
-  }, { wallet: WALLET, key: SETTING, seed });
+  }, { wallet, key: SETTING, seed });
   await page.goto(
     `/ux-audit.html?state=workspace-tabs-${theme}&flags=projectTree,workspaceTabs,shellTabs,agentChat&sidebar=projects&ghostty=off`,
   );
@@ -581,6 +583,109 @@ test("a reload during a handoff holds Send, Retry and Edit until the native repl
   ]);
   expect(await sends(page)).toEqual([]);
 });
+
+// A second Codex account becomes the global choice after the handoff. The
+// conversation must stay on the account that the handoff pinned.
+const CODEX_OTHER = "codex-personal";
+const TWO_CODEX_WALLET: WalletState = {
+  ...WALLET,
+  codex: {
+    ...WALLET.codex,
+    accounts: [...WALLET.codex.accounts, account(CODEX_OTHER, "codex.personal@example.com", "pro")],
+  },
+};
+// The first Codex session model of the fixture catalog.
+const CODEX_MODEL = /gpt-5\.6-sol$/;
+const CODEX_COMPOSER = /^Response options:.*gpt-5\.6-sol/;
+const NEXT_PROMPT = "Check the fixture notes";
+
+async function chooseComposerModel(page: Page, label: RegExp) {
+  const options = page.getByRole("button", { name: /^Response options/ }).first();
+  const dialog = page.getByRole("dialog", { name: "Response options" });
+  await expect(async () => {
+    await options.focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
+  const select = dialog.locator("select").first();
+  const option = select.locator("option").filter({ hasText: label });
+  await select.selectOption(await option.getAttribute("value") ?? "");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+}
+
+// Claude stops on its weekly limit and the handoff reaches Codex, either in
+// this page (live) or in a native turn that outlives a webview reload. The
+// user then sends or retries without touching the model selector.
+async function continueClaudeOnCodex(page: Page, reload: boolean) {
+  if (!reload) {
+    await openHarness(page, "dark", ENABLED, TWO_CODEX_WALLET);
+    await openClaudeChat(page);
+    await scriptTurns(page, limit("claude", CLAUDE_WORK, "cross-first"),
+      limit("claude", CLAUDE_PERSONAL, "cross-second"), null);
+    await sendPrompt(page);
+    await waitForReply(page);
+    const [original, ...automatic] = await sends(page);
+    expect(automatic).toMatchObject([
+      automaticRoute(original.conversationId, "claude", CLAUDE_PERSONAL),
+      automaticRoute(original.conversationId, "codex", CODEX),
+    ]);
+    expect(automatic[1].model).toMatch(CODEX_MODEL);
+    await page.evaluate(() => Reflect.set(window, "__harnessChatSends", []));
+    return { conversationId: original.conversationId, handoffText: automatic[1].text };
+  }
+  await openHarness(page, "dark", REFUSED, TWO_CODEX_WALLET);
+  await openClaudeChat(page);
+  await scriptTurns(page, limit("claude", CLAUDE_WORK, "cross-reload"));
+  await sendPrompt(page);
+  await expect(card(page)).toBeVisible();
+  const [{ conversationId }] = await sends(page);
+  await reopenSavedChat(page, conversationId, PROMPT, {
+    prompt: HANDOFF_TEXT,
+    agentBackend: "codex_session",
+    model: "gpt-5.6-sol",
+    accountId: CODEX,
+  });
+  const reattached = page.locator("[data-agent-reattached-handoff]");
+  await expect(reattached).toContainText(HANDOFF_TEXT);
+  await expect(page.getByRole("button", { name: /^Response options:.*Opus/ })).toBeVisible();
+  await releaseHandoff(page, conversationId, 300);
+  await expect(reattached).toHaveCount(0, { timeout: 5_000 });
+  await expect(page.getByText(HANDOFF_REPLY, { exact: true })).toBeVisible();
+  return { conversationId, handoffText: HANDOFF_TEXT };
+}
+
+for (const reload of [false, true]) {
+  for (const action of ["Send", "Retry", "provider change"] as const) {
+    test(`Claude to Codex handoff${reload ? " after a reload" : ""}: next ${action}`, async ({ page }) => {
+      const { conversationId, handoffText } = await continueClaudeOnCodex(page, reload);
+      // The composer follows the committed destination route.
+      await expect(page.getByRole("button", { name: CODEX_COMPOSER })).toBeVisible();
+      await invoke(page, "wallet_select", { provider: "codex", accountId: CODEX_OTHER });
+      // Wait out the composer's submit guard after the last turn.
+      await page.waitForTimeout(350);
+      if (action === "Retry") {
+        await page.getByRole("button", { name: /^(Retry|Regenerate)$/ }).last().click();
+        await expect.poll(() => regenerates(page)).toMatchObject([
+          { conversationId, agentBackend: "codex_session", accountId: CODEX, subscriptionOnly: true, text: handoffText },
+        ]);
+        await expect(page.getByRole("heading", { name: "Browser audit response", exact: true }).last()).toBeVisible();
+        expect(await sends(page)).toEqual([]);
+        return;
+      }
+      if (action === "provider change") await chooseComposerModel(page, /^Opus/);
+      await sendPrompt(page, NEXT_PROMPT);
+      await expect.poll(() => sends(page)).toMatchObject([action === "Send"
+        ? { conversationId, agentBackend: "codex_session", model: expect.stringMatching(CODEX_MODEL),
+          accountId: CODEX, subscriptionOnly: true, freshSession: false, automaticContinuation: false, text: NEXT_PROMPT }
+        : { conversationId, agentBackend: "claude_session", model: expect.stringMatching(/opus/),
+          accountId: null, subscriptionOnly: false, freshSession: false, automaticContinuation: false, text: NEXT_PROMPT }]);
+      await expect(page.getByText("saved subscription route", { exact: false })).toHaveCount(0);
+      await expect(page.getByText("unsupported Codex CLI model", { exact: false })).toHaveCount(0);
+      expect((await storedUserTexts(page, conversationId)).at(-1)).toBe(NEXT_PROMPT);
+    });
+  }
+}
 
 for (const theme of ["dark", "light"] as const) {
   for (const [width, height] of [[1200, 800], [900, 640]] as const) {

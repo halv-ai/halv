@@ -1566,12 +1566,18 @@ function App() {
       setReattachedHandoff(null);
       const error = handoffErrors.current.get(conversationId) ?? null;
       handoffErrors.current.delete(conversationId);
-      // The commit can pin the destination route. Retry reads it from here.
-      void loadConversations().catch(() => undefined);
-      if (currentConversationIdRef.current !== conversationId) return;
+      // The commit can pin the destination route. The saved route, not the
+      // selection that the load before the commit stored, gives the model,
+      // backend and account of the next Send or Retry. That selection was
+      // not a choice of the user.
+      conversationRequestSettingsRef.current.delete(conversationId);
       const generation = navigationGenerationRef.current;
-      void loadMessages(conversationId, { navigationGeneration: generation }).then(() => {
-        if (error && navigationIsCurrent(generation)) setChatError(error);
+      void loadConversations().catch(() => undefined).then(() => {
+        if (currentConversationIdRef.current !== conversationId ||
+            !navigationIsCurrent(generation)) return;
+        return loadMessages(conversationId, { navigationGeneration: generation }).then(() => {
+          if (error && navigationIsCurrent(generation)) setChatError(error);
+        });
       }).catch(() => undefined);
     },
   );
@@ -3562,6 +3568,9 @@ function App() {
   }
 
   function setSelectedModel(next: SetStateAction<string>) {
+    // React can run the updater only at the next render. A send that starts
+    // before it must read the new value (a handoff sets it, then sends).
+    if (typeof next !== "function") selectedModelRef.current = next;
     setSelectedModelState((current) => {
       const resolved = typeof next === "function" ? next(current) : next;
       selectedModelRef.current = resolved;
@@ -3570,6 +3579,7 @@ function App() {
   }
 
   function setSelectedEffort(next: SetStateAction<string>) {
+    if (typeof next !== "function") selectedEffortRef.current = next;
     setSelectedEffortState((current) => {
       const resolved = typeof next === "function" ? next(current) : next;
       selectedEffortRef.current = resolved;
@@ -3634,7 +3644,7 @@ function App() {
       effort,
       agentBackend: backend,
       agentSessionModel:
-        isSessionBackend(backend) ? preferredModel : null,
+        isSessionBackend(backend) ? (stored?.agentSessionModel ?? preferredModel) : null,
     };
   }
 
@@ -7719,6 +7729,9 @@ function App() {
       );
     const provider = requestAgentBackend === "claude_session" ? "claude" : requestAgentBackend === "codex_session" ? "codex" : null;
     let subscriptionOnly = handoff ? handoff.returning === true : Boolean(savedSubscriptionAccount);
+    // A handoff, or a first send that skips a limited account, runs on
+    // another route than the composer. Later turns must follow that route.
+    let rerouted = handoff !== null;
     if (!handoff && !subscriptionOnly && provider && (!startingConversation || startingConversation.messageCount === 0) &&
         !draftCredentialProfileId && resolveInputRoute(trimmedText, requestProjectId).kind === "chat" &&
         featureFlagStore.getSnapshot().agentChat && autoContinueSetting.getSnapshot().enabled) {
@@ -7742,6 +7755,7 @@ function App() {
         requestEffort = model.defaultEffort;
         requestAccountId = launch.accountId;
         subscriptionOnly = true;
+        rerouted = true;
       }
     }
     const requestAgentSessionEffort =
@@ -7861,7 +7875,14 @@ function App() {
     });
     conversationRequestSettingsRef.current.set(
       startingTurnKey,
-      requestSettings,
+      rerouted
+        ? {
+            model: requestModelSelection,
+            effort: requestEffort,
+            agentBackend: requestAgentBackend,
+            agentSessionModel: requestModel,
+          }
+        : requestSettings,
     );
     setConversationRunning(startingConversationId, true);
     if (opensTerminalForSend) {
