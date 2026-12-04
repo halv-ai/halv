@@ -11613,7 +11613,6 @@ mod tests {
         assert_eq!(event["summaryJson"], "{}");
 
         let event = serde_json::to_value(AgentEvent::SavingsSourcesChanged {
-            terminal_limit_refusal: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Present,
                 crux: SavingsSourceState::Present,
