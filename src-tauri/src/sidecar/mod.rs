@@ -5802,9 +5802,7 @@ exit 23
 
     #[test]
     fn occupied_requested_port_selects_a_different_port_and_updates_manager() {
-        let Some(fake) = FakeStatsServer::start(None) else {
-            return;
-        };
+        let fake = FakeStatsServer::start(None).expect("failed to start the fake stats server");
         let manager = SidecarManager::new(fake.port);
 
         let selected = manager
