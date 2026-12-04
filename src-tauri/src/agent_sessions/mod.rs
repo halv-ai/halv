@@ -1,5 +1,6 @@
 mod adapter;
 mod claude;
+pub(crate) mod claude_limit;
 mod claude_projects;
 mod cli_binary;
 mod codex;
@@ -888,6 +889,157 @@ pub(super) fn initial_prompt_arg(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(OsString::from)
+}
+
+/// A terminal launch that continues a pane after a usage limit (#126).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LimitContinuation {
+    /// Resume the same Claude session on another wallet account.
+    Resume,
+    /// Resume as `Resume` does, with `LIMIT_CONTINUE_PROMPT` as the prompt.
+    /// Only the automatic continuation uses it.
+    ResumeAndContinue,
+    /// Start Codex with the continuation context as its first prompt.
+    Codex,
+}
+
+/// The prompt that rides with the resume of an automatic continuation. It
+/// is fixed text, so the webview cannot add a prompt to a resume.
+pub(crate) const LIMIT_CONTINUE_PROMPT: &str =
+    "Continue the last request; it stopped at a usage limit.";
+
+/// The variables that select a paid API route. A continuation after a usage
+/// limit removes them, so it can only use a subscription login.
+const CLAUDE_PAID_API_VARIABLES: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+const CODEX_PAID_API_VARIABLES: &[&str] = &[
+    "OPENAI_API_KEY",
+    "CODEX_API_KEY",
+    "CODEX_ACCESS_TOKEN",
+    "CODEX_EXTERNAL_AUTH_TOKEN",
+    "OPENAI_BASE_URL",
+    "CODEX_OPENAI_BASE_URL",
+];
+
+/// Checks the request of a usage limit continuation before the launch.
+/// `codex_subscription` tells if the Codex account (`None` is the active
+/// one) has a ChatGPT subscription login.
+fn check_limit_continuation(
+    continuation: LimitContinuation,
+    agent_kind: AgentKind,
+    lane: &SessionLane,
+    resume_cli_session_id: Option<&str>,
+    account_id: Option<&str>,
+    initial_prompt: Option<&str>,
+    codex_subscription: impl FnOnce(Option<&str>) -> bool,
+) -> AgentSessionResult<()> {
+    match continuation {
+        LimitContinuation::Resume | LimitContinuation::ResumeAndContinue => {
+            if agent_kind != AgentKind::Claude
+                || !matches!(lane, SessionLane::ClaudeSubscription)
+                || resume_cli_session_id.is_none()
+                || account_id.is_none()
+                || initial_prompt.is_some_and(|prompt| !prompt.trim().is_empty())
+            {
+                return Err(
+                    "A usage limit continuation resumes a Claude subscription session on a named account."
+                        .to_string(),
+                );
+            }
+        }
+        LimitContinuation::Codex => {
+            if agent_kind != AgentKind::Codex
+                || !matches!(lane, SessionLane::CodexChatGpt { proxied: false })
+                || resume_cli_session_id.is_some()
+                || initial_prompt.is_none_or(|prompt| prompt.trim().is_empty())
+            {
+                return Err(
+                    "A usage limit continuation in Codex starts a new direct ChatGPT session with a prompt."
+                        .to_string(),
+                );
+            }
+            if !codex_subscription(account_id) {
+                return Err(
+                    "Codex is not signed in with a ChatGPT subscription. Halv does not continue on a paid API."
+                        .to_string(),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Adds the continue prompt to an automatic resume, and removes the paid API
+/// variables from the launch.
+fn apply_limit_continuation(
+    spec: &mut LaunchSpec,
+    continuation: LimitContinuation,
+    agent_kind: AgentKind,
+) {
+    if continuation == LimitContinuation::ResumeAndContinue {
+        spec.args
+            .extend(adapter_for(agent_kind).initial_prompt_args(LIMIT_CONTINUE_PROMPT));
+    }
+    let names = match continuation {
+        LimitContinuation::Codex => CODEX_PAID_API_VARIABLES,
+        LimitContinuation::Resume | LimitContinuation::ResumeAndContinue => {
+            CLAUDE_PAID_API_VARIABLES
+        }
+    };
+    spec.env
+        .retain(|(name, _)| !names.iter().any(|removed| name == removed));
+    for name in names {
+        if !spec.env_remove.iter().any(|removed| removed == name) {
+            spec.env_remove.push(OsString::from(name));
+        }
+    }
+}
+
+/// The transcript of a Claude CLI session in the projects folder that Halv
+/// reads. The id must be a plain file name.
+fn claude_limit_transcript(cwd: &Path, cli_session_id: &str) -> Option<PathBuf> {
+    if cli_session_id.is_empty()
+        || !cli_session_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
+        return None;
+    }
+    let projects = claude::transcript_projects_directory()?;
+    let folder = claude_projects::project_folder(cwd);
+    let name = format!("{cli_session_id}.jsonl");
+    let path = folder.directory_in(&projects).join(&name);
+    if path.is_file() {
+        return Some(path);
+    }
+    folder.transcript_in_other_folder(&projects, &name)
+}
+
+/// The continuation context of a Claude terminal pane at a usage limit: the
+/// user prompts and the assistant text at the end of its transcript. The
+/// path comes from the session record, never from the webview. Halv reads
+/// at most the last 2 MB of the transcript.
+#[tauri::command]
+pub fn agent_terminal_limit_context(
+    manager: tauri::State<'_, AgentSessionManager>,
+    session_id: String,
+) -> AgentSessionResult<claude_limit::TerminalLimitContext> {
+    let session = manager
+        .list()
+        .into_iter()
+        .find(|session| session.id == session_id)
+        .ok_or_else(|| "The agent session is gone.".to_string())?;
+    if session.agent_kind != AgentKind::Claude || session.mode != SessionMode::TerminalEmbedded {
+        return Err("Only a Claude terminal pane has a usage limit context.".to_string());
+    }
+    let path = session
+        .cli_session_id
+        .as_deref()
+        .and_then(|cli_session_id| claude_limit_transcript(Path::new(&session.cwd), cli_session_id))
+        .ok_or_else(|| "Halv could not find the transcript of this session.".to_string())?;
+    let rows = claude_limit::read_tail_rows(&path, claude_limit::TRANSCRIPT_TAIL_BYTES)
+        .map_err(|error| format!("Halv could not read the transcript of this session: {error}"))?;
+    Ok(claude_limit::limit_context(&rows))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6376,6 +6528,8 @@ struct SessionRequest {
     title_state: Option<AgentSessionTitleState>,
     /// Conta escolhida só para este pane. `None` usa a conta ativa.
     account_id: Option<String>,
+    /// A continuation after a usage limit (#126).
+    limit_continuation: Option<LimitContinuation>,
     validate_conversation: bool,
     apply_title_state: bool,
     touch_conversation_activity: bool,
@@ -6509,6 +6663,20 @@ impl SessionLauncher<'_> {
             req.lane.kind(),
             req.account_id.as_deref(),
         )?;
+        if let Some(continuation) = req.limit_continuation {
+            if !matches!(req.surface_mode, LaunchSurfaceMode::Embedded { .. }) {
+                return Err("A usage limit continuation runs in a Halv terminal pane.".to_string());
+            }
+            check_limit_continuation(
+                continuation,
+                req.agent_kind,
+                &req.lane,
+                req.resume_cli_session_id.as_deref(),
+                req.account_id.as_deref(),
+                req.initial_prompt.as_deref(),
+                crate::wallet::codex_subscription_launch_eligible,
+            )?;
+        }
         let ponytail_mode = self.preferences.ponytail()?;
         // The subscription lane uses the engine only when both switches are on.
         let claude_subscription_proxy = self.preferences.effective_claude_subscription_proxy()?;
@@ -6584,7 +6752,7 @@ impl SessionLauncher<'_> {
             }
             _ => req.resume_missing,
         };
-        let launch_spec = launch_spec(
+        let mut launch_spec = launch_spec(
             req.agent_kind,
             &req.lane,
             &cwd_path,
@@ -6610,6 +6778,9 @@ impl SessionLauncher<'_> {
             resume_missing,
             launch_account.as_ref().map(|account| &account.environment),
         )?;
+        if let Some(continuation) = req.limit_continuation {
+            apply_limit_continuation(&mut launch_spec, continuation, req.agent_kind);
+        }
         let project_name = project_name(self.storage, req.project_id, &cwd_path)?;
         let project_name = (req.surface_mode != LaunchSurfaceMode::Ghostty).then_some(project_name);
         reserve_session_slot(&self.manager.active_sessions)?;
@@ -6864,6 +7035,7 @@ pub async fn agent_terminal_create(
     rows: Option<u16>,
     title_state: Option<AgentSessionTitleState>,
     account_id: Option<String>,
+    limit_continuation: Option<LimitContinuation>,
 ) -> AgentSessionResult<AgentSession> {
     let surface_mode = LaunchSurfaceMode::Embedded {
         cols: cols.unwrap_or(100),
@@ -6897,6 +7069,7 @@ pub async fn agent_terminal_create(
             previous_session_id,
             title_state,
             account_id,
+            limit_continuation,
             validate_conversation: true,
             apply_title_state: true,
             touch_conversation_activity: true,
@@ -6959,6 +7132,7 @@ pub async fn agent_terminal_duplicate(
             previous_session_id: None,
             title_state: None,
             account_id: None,
+            limit_continuation: None,
             validate_conversation: false,
             apply_title_state: false,
             touch_conversation_activity: false,
@@ -7017,6 +7191,7 @@ pub async fn agent_ghostty_launch(
             previous_session_id: None,
             title_state,
             account_id: None,
+            limit_continuation: None,
             validate_conversation: true,
             apply_title_state: true,
             touch_conversation_activity: false,
@@ -9194,6 +9369,243 @@ mod tests {
         }
 
         assert!(permission_flags(AgentKind::Claude, "unexpected").is_err());
+    }
+
+    #[test]
+    fn a_limit_continuation_accepts_only_its_own_launch_shape() {
+        let subscription = |_: Option<&str>| true;
+        let claude = SessionLane::ClaudeSubscription;
+        let codex = SessionLane::CodexChatGpt { proxied: false };
+        for continuation in [
+            LimitContinuation::Resume,
+            LimitContinuation::ResumeAndContinue,
+        ] {
+            assert!(check_limit_continuation(
+                continuation,
+                AgentKind::Claude,
+                &claude,
+                Some("cli-id"),
+                Some("acct-b"),
+                None,
+                subscription,
+            )
+            .is_ok());
+            // No resume, no named account, another lane, another agent, or
+            // a prompt from the webview.
+            for (agent, lane, resume, account, prompt) in [
+                (AgentKind::Claude, &claude, None, Some("acct-b"), None),
+                (AgentKind::Claude, &claude, Some("cli-id"), None, None),
+                (
+                    AgentKind::Claude,
+                    &SessionLane::ClaudeApiKey {
+                        credential: SessionCredential::ApiKey {
+                            api_key: "fixture".to_string(),
+                        },
+                        base_url: None,
+                    },
+                    Some("cli-id"),
+                    Some("acct-b"),
+                    None,
+                ),
+                (
+                    AgentKind::Codex,
+                    &codex,
+                    Some("cli-id"),
+                    Some("acct-b"),
+                    None,
+                ),
+                (
+                    AgentKind::Claude,
+                    &claude,
+                    Some("cli-id"),
+                    Some("acct-b"),
+                    Some("rm -rf"),
+                ),
+            ] {
+                assert!(check_limit_continuation(
+                    continuation,
+                    agent,
+                    lane,
+                    resume,
+                    account,
+                    prompt,
+                    subscription,
+                )
+                .is_err());
+            }
+        }
+        assert!(check_limit_continuation(
+            LimitContinuation::Codex,
+            AgentKind::Codex,
+            &codex,
+            None,
+            Some("system"),
+            Some("Continue this request"),
+            subscription,
+        )
+        .is_ok());
+        for (lane, resume, prompt) in [
+            (
+                SessionLane::CodexChatGpt { proxied: true },
+                None,
+                Some("go"),
+            ),
+            (codex.clone(), Some("cli-id"), Some("go")),
+            (codex.clone(), None, None),
+            (codex.clone(), None, Some("  ")),
+        ] {
+            assert!(check_limit_continuation(
+                LimitContinuation::Codex,
+                AgentKind::Codex,
+                &lane,
+                resume,
+                None,
+                prompt,
+                subscription,
+            )
+            .is_err());
+        }
+        // An API-key or unknown Codex login is refused.
+        let error = check_limit_continuation(
+            LimitContinuation::Codex,
+            AgentKind::Codex,
+            &codex,
+            None,
+            Some("acct-c"),
+            Some("Continue this request"),
+            |account| {
+                assert_eq!(account, Some("acct-c"));
+                false
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("paid API"), "{error}");
+    }
+
+    #[test]
+    fn a_limit_continuation_adds_only_the_fixed_prompt_and_drops_paid_api_keys() {
+        let base = || LaunchSpec {
+            program: PathBuf::from("/bin/fixture"),
+            args: vec![OsString::from("--resume"), OsString::from("cli-id")],
+            env: vec![
+                (OsString::from("CLAUDE_CONFIG_DIR"), OsString::from("/b")),
+                (
+                    OsString::from("ANTHROPIC_API_KEY"),
+                    OsString::from("sk-fixture"),
+                ),
+                (
+                    OsString::from("OPENAI_API_KEY"),
+                    OsString::from("sk-fixture"),
+                ),
+            ],
+            env_remove: vec![OsString::from("ANTHROPIC_AUTH_TOKEN")],
+        };
+        let mut manual = base();
+        apply_limit_continuation(&mut manual, LimitContinuation::Resume, AgentKind::Claude);
+        assert_eq!(manual.args, base().args);
+        let mut automatic = base();
+        apply_limit_continuation(
+            &mut automatic,
+            LimitContinuation::ResumeAndContinue,
+            AgentKind::Claude,
+        );
+        assert_eq!(
+            automatic.args,
+            vec![
+                OsString::from("--resume"),
+                OsString::from("cli-id"),
+                OsString::from(LIMIT_CONTINUE_PROMPT),
+            ]
+        );
+        for spec in [&manual, &automatic] {
+            assert!(!spec.env.iter().any(|(name, _)| name == "ANTHROPIC_API_KEY"));
+            assert!(spec.env.iter().any(|(name, _)| name == "CLAUDE_CONFIG_DIR"));
+            for name in CLAUDE_PAID_API_VARIABLES {
+                assert_eq!(
+                    spec.env_remove
+                        .iter()
+                        .filter(|removed| removed == name)
+                        .count(),
+                    1,
+                    "{name}"
+                );
+            }
+        }
+
+        let mut codex = base();
+        apply_limit_continuation(&mut codex, LimitContinuation::Codex, AgentKind::Codex);
+        assert_eq!(codex.args, base().args);
+        assert!(!codex.env.iter().any(|(name, _)| name == "OPENAI_API_KEY"));
+        for name in CODEX_PAID_API_VARIABLES {
+            assert!(
+                codex.env_remove.iter().any(|removed| removed == name),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_codex_continuation_launch_does_not_inherit_an_api_key() {
+        // The interactive Codex launch of a direct ChatGPT pane, with the
+        // context as its prompt. The terminal applies `env_remove` to the
+        // inherited environment of the PTY child.
+        let lane = SessionLane::CodexChatGpt { proxied: false };
+        let mut spec = codex::interactive_launch_spec_with_program(
+            PathBuf::from("/bin/codex-fixture"),
+            &std::env::temp_dir(),
+            &lane,
+            "default",
+            None,
+            None,
+            "pane-fixture",
+            Path::new("/tmp/halv-savings.db"),
+            PonytailMode::Off,
+        )
+        .expect("Codex launch spec");
+        spec.args.extend(initial_prompt_arg(
+            AgentKind::Codex,
+            None,
+            Some("Halv continues this task in a new session."),
+        ));
+        apply_limit_continuation(&mut spec, LimitContinuation::Codex, AgentKind::Codex);
+        assert_eq!(
+            spec.args.last(),
+            Some(&OsString::from(
+                "Halv continues this task in a new session."
+            ))
+        );
+        for name in CODEX_PAID_API_VARIABLES {
+            assert!(
+                spec.env_remove.iter().any(|removed| removed == name),
+                "{name}"
+            );
+            assert!(!spec.env.iter().any(|(set, _)| set == name), "{name}");
+        }
+        // A child started with this environment does not see the key that
+        // the parent has.
+        #[cfg(unix)]
+        {
+            let mut command = std::process::Command::new("/usr/bin/env");
+            command.env("OPENAI_API_KEY", "sk-parent-fixture");
+            command.env("CODEX_API_KEY", "sk-parent-fixture");
+            for (name, value) in &spec.env {
+                command.env(name, value);
+            }
+            for name in &spec.env_remove {
+                command.env_remove(name);
+            }
+            let output = command.output().expect("env runs");
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(!text.contains("sk-parent-fixture"), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_limit_context_reads_only_a_plain_session_id() {
+        let cwd = std::env::temp_dir();
+        for id in ["../escape", "a/b", "", "id.jsonl", "id\\x"] {
+            assert_eq!(claude_limit_transcript(&cwd, id), None, "{id}");
+        }
     }
 
     #[test]

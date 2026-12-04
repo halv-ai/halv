@@ -615,6 +615,23 @@ impl Wallet {
         Ok(self.launch_home_for_record(provider, record))
     }
 
+    /// The folder of a restart target. `None` when the wallet has no such
+    /// account. Unlike `selected_home`, an account that needs a new sign-in
+    /// gives `NeedsSignIn`, so the restart check can name the reason.
+    fn restart_target_home(
+        &self,
+        provider: WalletProvider,
+        account_id: &str,
+    ) -> Option<ActiveHome> {
+        if account_id == SYSTEM_ACCOUNT_ID {
+            return Some(ActiveHome::System);
+        }
+        let record = self
+            .find(provider, account_id)
+            .filter(|_| valid_account_id(account_id))?;
+        Some(self.launch_home_for_record(provider, record))
+    }
+
     /// Accept historical paths only for native accounts and System default.
     /// Check the path text before any code looks at the folder on disk.
     fn allows_recorded_home(&self, provider: WalletProvider, home: &Path) -> bool {
@@ -1715,13 +1732,17 @@ pub fn wallet_stale_sessions(
     Ok(stale_sessions(manager.inner()))
 }
 
-/// Checks if a stale pane can restart on the active account: the account
-/// folder exists, it holds a login, and it has the transcript of the CLI
-/// session. The UI runs the check before it stops the pane.
+/// Checks if a pane can restart on an account: the account folder exists,
+/// it holds a login, and it has the transcript of the CLI session. The UI
+/// runs the check before it stops the pane. Without `account_id` the target
+/// is the active account (a restart after an account switch). With it, the
+/// target is that account for this pane only, and the active account does
+/// not change (a continuation after a usage limit).
 #[tauri::command]
 pub fn wallet_restart_check(
     manager: State<'_, AgentSessionManager>,
     session_id: String,
+    account_id: Option<String>,
 ) -> Result<restart_check::WalletRestartCheck, String> {
     let session = manager
         .list()
@@ -1737,7 +1758,19 @@ pub fn wallet_restart_check(
             fresh: false,
         });
     };
-    let active = active_home(provider);
+    let target = match account_id.as_deref() {
+        None => active_home(provider),
+        Some(account_id) => with_wallet(|wallet| {
+            wallet
+                .restart_target_home(provider, account_id)
+                .ok_or_else(|| {
+                    format!(
+                        "Halv could not find this {} account. Choose another account in Settings > Connections.",
+                        provider.display_name()
+                    )
+                })
+        })?,
+    };
     let system = with_wallet(|wallet| Ok(wallet.system_folders()))?;
     let previous = LAUNCHES
         .lock()
@@ -1747,12 +1780,37 @@ pub fn wallet_restart_check(
     let previous = previous.and_then(|home| native_recorded_home(provider, home));
     let cwd = PathBuf::from(&session.cwd);
     Ok(restart_check::check(
-        &active,
+        &target,
         &system,
         provider,
         previous.as_ref(),
         |home| restart_check::transcript_exists(provider, home, &cwd, cli_session_id),
     ))
+}
+
+/// True when a Codex launch on `account_id` (`None` is the active account)
+/// uses a ChatGPT subscription login: `auth.json` holds ChatGPT tokens of an
+/// eligible plan and no API key. A usage limit continuation into Codex
+/// requires it, so it never falls back to a paid API.
+pub(crate) fn codex_subscription_launch_eligible(account_id: Option<&str>) -> bool {
+    with_wallet(|wallet| Ok(codex_subscription_home(wallet, account_id)))
+        .ok()
+        .flatten()
+        .is_some_and(|home| codex::handoff_eligible(&home))
+}
+
+/// The Codex home of a launch on `account_id` (`None` is the active
+/// account), or `None` when the account has no usable folder.
+fn codex_subscription_home(wallet: &Wallet, account_id: Option<&str>) -> Option<PathBuf> {
+    let home = match account_id {
+        None => wallet.active_home(WalletProvider::Codex),
+        Some(id) => wallet.restart_target_home(WalletProvider::Codex, id)?,
+    };
+    match home {
+        ActiveHome::System => wallet.system_folders().codex,
+        ActiveHome::Managed(home) => Some(home),
+        ActiveHome::Missing(_) | ActiveHome::NeedsSignIn => None,
+    }
 }
 
 /// Keeps panes on their account. They ask again after the next switch to
@@ -2510,5 +2568,81 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_restart_target_is_one_account_and_the_active_one_stays() {
+        let scratch = Scratch::new("restart-target");
+        let mut wallet = scratch.open();
+        let first = add_codex(&mut wallet, "one@example.com", "acct-1").unwrap();
+        let second = add_codex(&mut wallet, "two@example.com", "acct-2").unwrap();
+        let provider = WalletProvider::Codex;
+        assert_eq!(
+            wallet.restart_target_home(provider, &first),
+            Some(ActiveHome::Managed(wallet.home(provider, &first)))
+        );
+        assert_eq!(
+            wallet.restart_target_home(provider, SYSTEM_ACCOUNT_ID),
+            Some(ActiveHome::System)
+        );
+        for unknown in ["0123456789ab", "../escape", ""] {
+            assert_eq!(wallet.restart_target_home(provider, unknown), None);
+        }
+        assert_eq!(wallet.active_id(provider), Some(second.clone()));
+        // The check of a target account reads that account, not the active one.
+        let target = wallet.restart_target_home(provider, &first).unwrap();
+        let first_home = wallet.home(provider, &first);
+        let check =
+            restart_check::check(&target, &wallet.system_folders(), provider, None, |home| {
+                home == first_home
+            });
+        assert_eq!(check.blocker, None);
+        let check = restart_check::check(
+            &wallet.active_home(provider),
+            &wallet.system_folders(),
+            provider,
+            None,
+            |home| home == first_home,
+        );
+        assert_eq!(
+            check.blocker,
+            Some(restart_check::RestartBlocker::TranscriptMissing)
+        );
+        // An account that waits for a new sign-in is signed out.
+        let mut record =
+            AccountRecord::new("waiting".into(), AccountIdentity::default(), String::new());
+        record.needs_sign_in = true;
+        wallet.provider_mut(provider).accounts.push(record);
+        let waiting = wallet.restart_target_home(provider, "waiting").unwrap();
+        assert_eq!(waiting, ActiveHome::NeedsSignIn);
+        assert_eq!(
+            restart_check::check(&waiting, &wallet.system_folders(), provider, None, |_| true)
+                .blocker,
+            Some(restart_check::RestartBlocker::SignedOut)
+        );
+    }
+
+    #[test]
+    fn a_codex_continuation_needs_the_subscription_login_of_its_account() {
+        let scratch = Scratch::new("codex-subscription-home");
+        let mut wallet = scratch.open();
+        let first = add_codex(&mut wallet, "one@example.com", "acct-1").unwrap();
+        let provider = WalletProvider::Codex;
+        assert_eq!(
+            codex_subscription_home(&wallet, Some(&first)),
+            Some(wallet.home(provider, &first))
+        );
+        assert_eq!(
+            codex_subscription_home(&wallet, None),
+            Some(wallet.home(provider, &first))
+        );
+        assert_eq!(
+            codex_subscription_home(&wallet, Some(SYSTEM_ACCOUNT_ID)),
+            wallet.system_folders().codex
+        );
+        assert_eq!(codex_subscription_home(&wallet, Some("0123456789ab")), None);
+        // The test login has no access token, so it is not a usable
+        // subscription login. The wallet code reads the same file.
+        assert!(!codex::handoff_eligible(&wallet.home(provider, &first)));
     }
 }

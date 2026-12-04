@@ -27,6 +27,7 @@ main agent_status_set_focus
 main agent_status_snapshot
 main agent_terminal_create
 main agent_terminal_duplicate
+main agent_terminal_limit_context
 main analytics_attribution_get
 main analytics_flush
 main analytics_install_id

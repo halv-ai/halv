@@ -27,6 +27,7 @@ const APP_COMMANDS: &[&str] = &[
     "agent_cli_install",
     "agent_session_create",
     "agent_terminal_create",
+    "agent_terminal_limit_context",
     "agent_terminal_duplicate",
     "agent_ghostty_launch",
     "agent_session_list",

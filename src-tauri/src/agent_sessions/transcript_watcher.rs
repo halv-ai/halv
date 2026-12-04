@@ -1,6 +1,7 @@
 use super::{
     adapter::{InteractiveTranscriptDiscovery, InteractiveTranscriptQuery},
-    claude, codex, AgentEvent, AgentKind, AgentSessionManager, EmbeddedTurnOutcome, SessionMode,
+    claude, claude_limit, codex, AgentEvent, AgentKind, AgentSessionManager, EmbeddedTurnOutcome,
+    SessionLaneKind, SessionMode,
 };
 use crate::storage::Storage;
 use chrono::NaiveDate;
@@ -14,7 +15,10 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use tauri::AppHandle;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
+
+/// The event that reports a usage limit refusal in a Claude pane.
+pub(crate) const TERMINAL_USAGE_LIMIT_EVENT: &str = "terminal-usage-limit";
 
 const TRANSCRIPT_POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// While a Codex pane runs a turn or waits for the user, the watcher reads
@@ -120,6 +124,41 @@ struct CodexToolOutput {
     at: u64,
 }
 
+/// The read position of the refusal scan in one Claude transcript.
+#[derive(Debug, Default)]
+struct ClaudeLimitCursor {
+    offset: u64,
+    initialized: bool,
+}
+
+/// A new usage limit refusal in the transcript of a tracked Claude pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UsageLimitHit {
+    session_id: String,
+    cli_session_id: String,
+    path: PathBuf,
+    refusal: claude_limit::LimitRefusal,
+}
+
+/// The payload of `terminal-usage-limit`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TerminalUsageLimit {
+    pub session_id: String,
+    pub cli_session_id: String,
+    /// The wallet account of the pane launch. `system` is System default.
+    pub account_id: Option<String>,
+    pub window: claude_limit::LimitWindow,
+    /// Unix milliseconds.
+    pub resets_at: u64,
+    /// Unix milliseconds of the refusal record.
+    pub refused_at: Option<u64>,
+    pub prompt_known: bool,
+    pub tool_activity: bool,
+    pub failed_response_had_no_tool_call: Option<bool>,
+    pub refusal_uuid: String,
+}
+
 #[derive(Debug, Default)]
 struct PollResult {
     adoptions: Vec<Adoption>,
@@ -127,6 +166,7 @@ struct PollResult {
     memory_sources: Vec<super::memories::MemorySource>,
     embedded_turn_updates: Vec<EmbeddedTurnUpdate>,
     codex_tool_outputs: Vec<CodexToolOutput>,
+    usage_limits: Vec<UsageLimitHit>,
 }
 
 #[derive(Debug, Default)]
@@ -156,6 +196,14 @@ struct TranscriptWatcherState {
     /// network mount that does not answer can block that read, so the
     /// watcher reads it once and not on each discovery.
     claude_folder_names: HashMap<PathBuf, String>,
+    /// The refusal scan position of each tracked Claude transcript.
+    claude_limit_cursors: HashMap<PathBuf, ClaudeLimitCursor>,
+    /// The CLI session id and the transcript of each tracked Claude pane.
+    /// Discovery fills it. The fast poll reads only these paths.
+    claude_limit_paths: HashMap<String, (String, PathBuf)>,
+    /// `session id` + `refusal uuid` of each refusal that the watcher
+    /// reported. A refusal goes to the UI once.
+    reported_refusals: HashSet<String>,
 }
 
 impl TranscriptWatcherState {
@@ -204,6 +252,7 @@ impl TranscriptWatcherState {
         let mut next_initialized = HashSet::new();
         let mut active_codex_paths = HashSet::new();
         let mut active_codex_ids = HashSet::new();
+        let mut active_claude_paths = HashSet::new();
 
         for (group, group_sessions) in groups {
             let Some(started_at) = group_sessions
@@ -315,6 +364,30 @@ impl TranscriptWatcherState {
                 }
             }
 
+            if group.kind == TranscriptKind::Claude {
+                for session in &group_sessions {
+                    let adopted_id = adopted
+                        .as_ref()
+                        .filter(|adoption| adoption.session_id == session.id)
+                        .map(|adoption| adoption.cli_session_id.as_str());
+                    let Some(cli_session_id) = adopted_id.or(session.cli_session_id.as_deref())
+                    else {
+                        continue;
+                    };
+                    let Some(transcript) = transcripts
+                        .iter()
+                        .find(|transcript| transcript.id == cli_session_id)
+                    else {
+                        continue;
+                    };
+                    active_claude_paths.insert(transcript.path.clone());
+                    self.claude_limit_paths.insert(
+                        session.id.clone(),
+                        (cli_session_id.to_string(), transcript.path.clone()),
+                    );
+                    self.scan_claude_limits(session, cli_session_id, &transcript.path, &mut result);
+                }
+            }
             if group.kind != TranscriptKind::Codex {
                 continue;
             }
@@ -382,7 +455,65 @@ impl TranscriptWatcherState {
             .retain(|path, _| active_codex_paths.contains(path));
         self.codex_paths_by_cli_session_id
             .retain(|cli_session_id, _| active_codex_ids.contains(cli_session_id));
+        self.claude_limit_cursors
+            .retain(|path, _| active_claude_paths.contains(path));
+        let tracked = sessions
+            .iter()
+            .map(|session| session.id.as_str())
+            .collect::<HashSet<_>>();
+        self.claude_limit_paths
+            .retain(|session_id, _| tracked.contains(session_id.as_str()));
+        self.reported_refusals.retain(|key| {
+            key.split_once('\n')
+                .is_some_and(|(session_id, _)| tracked.contains(session_id))
+        });
         result
+    }
+
+    /// Reads the new records of a Claude transcript and keeps the usage limit
+    /// refusals of the current pane process. A refusal from before the
+    /// process started is history: a resumed transcript holds the refusal
+    /// that the restart answered.
+    fn scan_claude_limits(
+        &mut self,
+        session: &TrackedSession,
+        cli_session_id: &str,
+        path: &Path,
+        result: &mut PollResult,
+    ) {
+        let cursor = self
+            .claude_limit_cursors
+            .entry(path.to_path_buf())
+            .or_default();
+        let Some((was_initialized, refusals)) = read_claude_refusals(path, cursor) else {
+            return;
+        };
+        let started_at = session
+            .started_at
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        for refusal in refusals {
+            let current = match refusal.at {
+                Some(at) => at >= started_at,
+                None => was_initialized,
+            };
+            if !current {
+                continue;
+            }
+            if !self
+                .reported_refusals
+                .insert(format!("{}\n{}", session.id, refusal.uuid))
+            {
+                continue;
+            }
+            result.usage_limits.push(UsageLimitHit {
+                session_id: session.id.clone(),
+                cli_session_id: cli_session_id.to_string(),
+                path: path.to_path_buf(),
+                refusal,
+            });
+        }
     }
 
     /// The Claude transcript folder name of `cwd`. The cache keeps only a
@@ -454,6 +585,20 @@ impl TranscriptWatcherState {
             .retain(|path, _| active_codex_paths.contains(path));
         self.codex_paths_by_cli_session_id
             .retain(|cli_session_id, _| active_codex_ids.contains(cli_session_id));
+
+        for session in sessions
+            .iter()
+            .filter(|session| session.group.kind == TranscriptKind::Claude)
+        {
+            let Some((cli_session_id, path)) = self.claude_limit_paths.get(&session.id).cloned()
+            else {
+                continue;
+            };
+            if session.cli_session_id.as_deref() != Some(cli_session_id.as_str()) {
+                continue;
+            }
+            self.scan_claude_limits(session, &cli_session_id, &path, &mut result);
+        }
         result
     }
 }
@@ -534,6 +679,112 @@ fn poll_transcripts(
     for output in result.codex_tool_outputs {
         crate::agent_status::note_rollout_activity(app, &output.session_id, output.at);
     }
+    for hit in result.usage_limits {
+        emit_usage_limit(app, manager, &hit);
+    }
+}
+
+/// Reports a usage limit refusal of a running Claude subscription pane.
+/// The chain before the refusal comes from the end of the transcript only.
+fn emit_usage_limit(app: &AppHandle, manager: &AgentSessionManager, hit: &UsageLimitHit) {
+    let account_id = {
+        let Ok(sessions) = manager.sessions.lock() else {
+            return;
+        };
+        let Some(managed) = sessions.get(&hit.session_id).cloned() else {
+            return;
+        };
+        let Ok(record) = managed.record.lock() else {
+            return;
+        };
+        if record.status != "running"
+            || record.mode != SessionMode::TerminalEmbedded
+            || record.agent_kind != AgentKind::Claude
+            || record.lane_kind != SessionLaneKind::ClaudeSubscription
+            || record.cli_session_id.as_deref() != Some(hit.cli_session_id.as_str())
+        {
+            return;
+        }
+        record.account_id.clone()
+    };
+    let Some(payload) = usage_limit_payload(hit, account_id) else {
+        return;
+    };
+    if let Err(error) = app.emit(TERMINAL_USAGE_LIMIT_EVENT, &payload) {
+        eprintln!("transcript watcher could not report a usage limit: {error}");
+    }
+}
+
+fn usage_limit_payload(
+    hit: &UsageLimitHit,
+    account_id: Option<String>,
+) -> Option<TerminalUsageLimit> {
+    let rows = claude_limit::read_tail_rows(&hit.path, claude_limit::TRANSCRIPT_TAIL_BYTES).ok()?;
+    let chain = claude_limit::refusal_chain(&rows, &hit.refusal);
+    Some(TerminalUsageLimit {
+        session_id: hit.session_id.clone(),
+        cli_session_id: hit.cli_session_id.clone(),
+        account_id,
+        window: hit.refusal.window,
+        resets_at: hit.refusal.resets_at,
+        refused_at: hit.refusal.at,
+        prompt_known: chain.prompt_known,
+        tool_activity: chain.tool_activity,
+        failed_response_had_no_tool_call: hit.refusal.failed_response_had_no_tool_call,
+        refusal_uuid: hit.refusal.uuid.clone(),
+    })
+}
+
+/// Reads the new complete records of a Claude transcript and returns its
+/// usage limit refusals. The first read starts at most
+/// `TRANSCRIPT_TAIL_BYTES` before the end. The flag tells if the cursor
+/// read this transcript before.
+fn read_claude_refusals(
+    path: &Path,
+    cursor: &mut ClaudeLimitCursor,
+) -> Option<(bool, Vec<claude_limit::LimitRefusal>)> {
+    let mut file = fs::File::open(path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    if file_len < cursor.offset {
+        cursor.offset = 0;
+        cursor.initialized = false;
+    }
+    let was_initialized = cursor.initialized;
+    let mut skip_partial = false;
+    if !was_initialized {
+        cursor.offset = file_len.saturating_sub(claude_limit::TRANSCRIPT_TAIL_BYTES);
+        skip_partial = cursor.offset > 0;
+    }
+    file.seek(SeekFrom::Start(cursor.offset)).ok()?;
+    let mut reader = BufReader::new(file);
+    let mut refusals = Vec::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let Ok(bytes_read) = reader.read_line(&mut line) else {
+            break;
+        };
+        if bytes_read == 0 || !line.ends_with('\n') {
+            break;
+        }
+        cursor.offset = cursor.offset.saturating_add(bytes_read as u64);
+        if skip_partial {
+            skip_partial = false;
+            continue;
+        }
+        if !line.contains(claude_limit::REFUSAL_MARKER) {
+            continue;
+        }
+        if let Some(refusal) = serde_json::from_str::<Value>(&line)
+            .ok()
+            .as_ref()
+            .and_then(claude_limit::parse_refusal)
+        {
+            refusals.push(refusal);
+        }
+    }
+    cursor.initialized = true;
+    Some((was_initialized, refusals))
 }
 
 /// The rollout time of the last turn event of a first read, if any.
@@ -1884,5 +2135,141 @@ mod tests {
                 cli_session_id: new_id.to_string(),
             }]
         );
+    }
+
+    fn jsonl(rows: &[Value]) -> String {
+        rows.iter().map(|row| format!("{row}\n")).collect()
+    }
+
+    // The refusal fixture is at 2026-12-04T12:00:05Z (Unix 1_796_385_605).
+    const REFUSAL_SECONDS: u64 = 1_796_385_605;
+
+    #[test]
+    fn a_live_usage_limit_refusal_is_reported_once_with_its_chain() {
+        use claude_limit::tests::{attachment, prompt, refusal};
+        let directory = TestDirectory::new("claude-limit-live");
+        let roots = roots(&directory);
+        let cwd = directory.path.join("work");
+        fs::create_dir_all(&cwd).unwrap();
+        let path = write_claude_transcript(&roots, &cwd, "claude-1");
+        fs::write(&path, jsonl(&[prompt("p", None, "Add a flag")])).unwrap();
+        let mut times = TestTimes::default();
+        times.set(&path, REFUSAL_SECONDS - 10, REFUSAL_SECONDS - 5);
+        let session = claude_session("pane-1", &cwd, "claude-1", REFUSAL_SECONDS - 10);
+        let sessions = [session];
+        let mut watcher = TranscriptWatcherState::default();
+
+        let first = watcher.poll(&sessions, &roots, TODAY, &|path| times.read(path));
+        assert!(first.usage_limits.is_empty());
+
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(
+            jsonl(&[
+                attachment("a", "p"),
+                refusal("r", "a", "seven_day", Some(true)),
+            ])
+            .as_bytes(),
+        )
+        .unwrap();
+        let live = watcher.poll_cached_codex_activity(&sessions);
+        assert_eq!(live.usage_limits.len(), 1);
+        let hit = &live.usage_limits[0];
+        assert_eq!(hit.session_id, "pane-1");
+        assert_eq!(hit.cli_session_id, "claude-1");
+        let payload = usage_limit_payload(hit, Some("acct-a".to_string())).unwrap();
+        assert_eq!(
+            payload,
+            TerminalUsageLimit {
+                session_id: "pane-1".to_string(),
+                cli_session_id: "claude-1".to_string(),
+                account_id: Some("acct-a".to_string()),
+                window: claude_limit::LimitWindow::Weekly,
+                resets_at: 1_796_817_600_000,
+                refused_at: Some(REFUSAL_SECONDS * 1_000),
+                prompt_known: true,
+                tool_activity: false,
+                failed_response_had_no_tool_call: Some(true),
+                refusal_uuid: "r".to_string(),
+            }
+        );
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["window"], "weekly");
+        assert_eq!(json["refusalUuid"], "r");
+
+        // The same refusal is not reported again, by the fast poll or by a
+        // later discovery that reads the transcript again.
+        assert!(watcher
+            .poll_cached_codex_activity(&sessions)
+            .usage_limits
+            .is_empty());
+        watcher.claude_limit_cursors.clear();
+        assert!(watcher
+            .poll(&sessions, &roots, TODAY, &|path| times.read(path))
+            .usage_limits
+            .is_empty());
+    }
+
+    #[test]
+    fn a_refusal_before_the_pane_process_started_is_history() {
+        use claude_limit::tests::{prompt, refusal};
+        let directory = TestDirectory::new("claude-limit-history");
+        let roots = roots(&directory);
+        let cwd = directory.path.join("work");
+        fs::create_dir_all(&cwd).unwrap();
+        let path = write_claude_transcript(&roots, &cwd, "claude-1");
+        fs::write(
+            &path,
+            jsonl(&[
+                prompt("p", None, "Add a flag"),
+                refusal("r", "p", "seven_day", Some(true)),
+            ]),
+        )
+        .unwrap();
+        let mut times = TestTimes::default();
+        times.set(&path, REFUSAL_SECONDS - 10, REFUSAL_SECONDS + 30);
+        // A restart resumed the session after the refusal.
+        let resumed = [claude_session(
+            "pane-2",
+            &cwd,
+            "claude-1",
+            REFUSAL_SECONDS + 20,
+        )];
+        let mut watcher = TranscriptWatcherState::default();
+        assert!(watcher
+            .poll(&resumed, &roots, TODAY, &|path| times.read(path))
+            .usage_limits
+            .is_empty());
+
+        // The pane that ran the refused turn reports it on its first read.
+        let current = [claude_session(
+            "pane-1",
+            &cwd,
+            "claude-1",
+            REFUSAL_SECONDS - 10,
+        )];
+        let mut watcher = TranscriptWatcherState::default();
+        let result = watcher.poll(&current, &roots, TODAY, &|path| times.read(path));
+        assert_eq!(result.usage_limits.len(), 1);
+        assert_eq!(result.usage_limits[0].refusal.uuid, "r");
+    }
+
+    #[test]
+    fn the_refusal_scan_waits_for_a_complete_record() {
+        use claude_limit::tests::{prompt, refusal};
+        let directory = TestDirectory::new("claude-limit-partial");
+        let path = directory.path.join("claude-1.jsonl");
+        let line = jsonl(&[refusal("r", "p", "five_hour", None)]);
+        let (head, tail) = line.split_at(line.len() / 2);
+        fs::write(&path, jsonl(&[prompt("p", None, "Hi")]) + head).unwrap();
+        let mut cursor = ClaudeLimitCursor::default();
+        let (initialized, refusals) = read_claude_refusals(&path, &mut cursor).unwrap();
+        assert!(!initialized);
+        assert!(refusals.is_empty());
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(tail.as_bytes()).unwrap();
+        let (initialized, refusals) = read_claude_refusals(&path, &mut cursor).unwrap();
+        assert!(initialized);
+        assert_eq!(refusals.len(), 1);
+        assert_eq!(refusals[0].window, claude_limit::LimitWindow::Session);
     }
 }

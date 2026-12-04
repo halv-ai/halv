@@ -91,6 +91,36 @@ pub enum PromptDetail {
     },
 }
 
+/// The last StopFailure event of the main agent in the current turn. The
+/// error keeps its type, for example `rate_limit` at a usage limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StopFailure {
+    pub error: String,
+    /// Unix milliseconds of the hook.
+    pub at: u64,
+}
+
+/// The StopFailure error types that the CLI documents. Another value gives
+/// `unknown`, so a hook payload cannot put free text in the status.
+const STOP_FAILURE_ERRORS: &[&str] = &[
+    "rate_limit",
+    "authentication_failed",
+    "billing_error",
+    "invalid_request",
+    "server_error",
+    "max_output_tokens",
+    "unknown",
+];
+
+fn stop_failure_error(error: Option<&str>) -> String {
+    error
+        .map(str::trim)
+        .filter(|error| STOP_FAILURE_ERRORS.contains(error))
+        .unwrap_or("unknown")
+        .to_string()
+}
+
 /// One pane in the snapshot, and the payload of the `agent-status` event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -109,6 +139,8 @@ pub struct AgentStatusEntry {
     pub source: StatusSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<PromptDetail>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_failure: Option<StopFailure>,
 }
 
 /// The live state that Claude Code writes to its session presence file.
@@ -258,6 +290,8 @@ pub(crate) struct PaneStatusMachine {
     hooks_seen: bool,
     /// The outcome that a Stop or StopFailure event gave the current turn.
     turn_outcome: Option<AgentStatus>,
+    /// The StopFailure event of the current turn, with its error type.
+    stop_failure: Option<StopFailure>,
     /// The live state rested, and the machine waits for a late Stop event.
     rest_pending_since: Option<u64>,
     /// The detail of the last prompt that a hook announced. A wait from the
@@ -300,6 +334,7 @@ type Fingerprint = (
     bool,
     u64,
     u64,
+    Option<StopFailure>,
 );
 
 impl PaneStatusMachine {
@@ -319,6 +354,7 @@ impl PaneStatusMachine {
             presence_active: false,
             hooks_seen: false,
             turn_outcome: None,
+            stop_failure: None,
             rest_pending_since: None,
             stash: None,
             waiting_tool_use_id: None,
@@ -347,6 +383,7 @@ impl PaneStatusMachine {
             turn_seq: self.turn_seq,
             source: self.source,
             prompt: self.prompt.clone(),
+            stop_failure: self.stop_failure.clone(),
         }
     }
 
@@ -517,6 +554,7 @@ impl PaneStatusMachine {
             self.unread(),
             self.wait_seq,
             self.turn_seq,
+            self.stop_failure.clone(),
         )
     }
 
@@ -703,6 +741,12 @@ impl PaneStatusMachine {
                 let outcome = if record.event == "Stop" {
                     AgentStatus::Done
                 } else {
+                    // Keep the error type. A usage limit (`rate_limit`)
+                    // can start a continuation on another account.
+                    self.stop_failure = Some(StopFailure {
+                        error: stop_failure_error(record.error.as_deref()),
+                        at: if record.at > 0 { record.at } else { now },
+                    });
                     AgentStatus::Failed
                 };
                 self.turn_outcome = Some(outcome);
@@ -911,6 +955,7 @@ impl PaneStatusMachine {
         // not stop the new turn.
         self.escape_at = None;
         self.turn_outcome = None;
+        self.stop_failure = None;
         self.prompt_pending = false;
         self.title_work = None;
         self.clear_wait_context();
@@ -963,7 +1008,15 @@ impl PaneStatusMachine {
         }
         self.escape_at = None;
         self.rest_pending_since = None;
-        let reason = (outcome == AgentStatus::Failed).then(|| "error".to_string());
+        // A failed turn names the StopFailure error type when a hook gave
+        // one, for example `rate_limit`. Other failures stay `error`.
+        let reason = (outcome == AgentStatus::Failed).then(|| {
+            self.stop_failure
+                .as_ref()
+                .map(|failure| failure.error.clone())
+                .filter(|error| error != "unknown")
+                .unwrap_or_else(|| "error".to_string())
+        });
         self.set_status(outcome, reason, now);
     }
 
@@ -1508,13 +1561,71 @@ mod tests {
         presence(&mut machine, PresenceState::Rest, 3);
         let entry = machine.entry("pane");
         assert_eq!(entry.status, AgentStatus::Failed);
-        assert_eq!(entry.reason.as_deref(), Some("error"));
+        assert_eq!(entry.reason.as_deref(), Some("rate_limit"));
+        assert_eq!(
+            entry
+                .stop_failure
+                .as_ref()
+                .map(|failure| failure.error.as_str()),
+            Some("rate_limit")
+        );
         assert!(entry.unread);
         // The next turn starts without the old outcome.
         presence(&mut machine, PresenceState::Busy, 4);
         send(&mut machine, hook("Stop"), 5);
         presence(&mut machine, PresenceState::Rest, 6);
         assert_eq!(machine.status(), AgentStatus::Done);
+        assert_eq!(machine.entry("pane").stop_failure, None);
+    }
+
+    #[test]
+    fn a_stop_failure_keeps_its_type_while_the_limit_menu_waits() {
+        // Claude Code shows a menu after a usage limit. The presence file
+        // can report a wait, so the turn does not settle. The entry still
+        // carries the StopFailure type and time.
+        let mut machine = PaneStatusMachine::new(0);
+        presence(&mut machine, PresenceState::Busy, 1);
+        let changed = send(
+            &mut machine,
+            HookRecord {
+                at: 1_796_385_606_000,
+                error: Some("rate_limit".to_string()),
+                ..hook("StopFailure")
+            },
+            2,
+        );
+        assert!(changed);
+        presence(&mut machine, waiting("limit menu"), 3);
+        let entry = machine.entry("pane");
+        assert_eq!(entry.status, AgentStatus::NeedsInput);
+        assert_eq!(entry.reason.as_deref(), Some("dialog"));
+        assert_eq!(
+            entry.stop_failure,
+            Some(StopFailure {
+                error: "rate_limit".to_string(),
+                at: 1_796_385_606_000
+            })
+        );
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["stopFailure"]["error"], "rate_limit");
+    }
+
+    #[test]
+    fn an_unknown_stop_failure_error_stays_generic() {
+        let mut machine = PaneStatusMachine::new(0);
+        presence(&mut machine, PresenceState::Busy, 1);
+        send(
+            &mut machine,
+            HookRecord {
+                error: Some("<b>free text</b>".to_string()),
+                ..hook("StopFailure")
+            },
+            2,
+        );
+        presence(&mut machine, PresenceState::Rest, 3);
+        let entry = machine.entry("pane");
+        assert_eq!(entry.reason.as_deref(), Some("error"));
+        assert_eq!(entry.stop_failure.unwrap().error, "unknown");
     }
 
     #[test]
