@@ -23,6 +23,7 @@ export type PendingNewTurn = {
 
 export type TurnState = {
   startedAt: number;
+  chatErrorVisit?: number;
   pendingNewTurn: PendingNewTurn | null;
   cancelRequested: boolean;
   normalCancelRequested: boolean;
@@ -40,6 +41,7 @@ export type ConversationTurnStoreState = {
   turnDiffsByConversation: Record<string, TurnDiffSummary[]>;
   taskPlansByConversation: Record<string, TaskPlan>;
   compactionsByConversation: Record<string, ConversationCompaction>;
+  nativeContextResetConversationIds: ReadonlySet<string>;
   unviewedConversationIds: Set<string>;
   pendingApprovals: Record<string, ToolCallUi>;
   streamBuffersByConversation: Map<string, string>;
@@ -52,6 +54,7 @@ export type ConversationTurnContext = {
   currentConversationId: string | null;
   deletedConversationIds: ReadonlySet<string>;
   navigationGeneration: number;
+  chatErrorVisit?: number;
   chatRequestFailedText: string;
   now: string;
 };
@@ -152,6 +155,7 @@ export function emptyConversationTurnStoreState(): ConversationTurnStoreState {
     turnDiffsByConversation: {},
     taskPlansByConversation: {},
     compactionsByConversation: {},
+    nativeContextResetConversationIds: new Set(),
     unviewedConversationIds: new Set(),
     pendingApprovals: {},
     streamBuffersByConversation: new Map(),
@@ -397,6 +401,27 @@ export function reduceChatDelta(
     };
   }
 
+  if (delta.kind === "delta" && delta.nativeContextReset === true) {
+    // A notice does not start, adopt, or finish a turn.
+    if (
+      !delta.conversationId ||
+      delta.conversationId === NEW_THREAD ||
+      state.nativeContextResetConversationIds.has(delta.conversationId)
+    ) {
+      return { state, effects };
+    }
+    return {
+      state: {
+        ...state,
+        nativeContextResetConversationIds: new Set([
+          ...state.nativeContextResetConversationIds,
+          delta.conversationId,
+        ]),
+      },
+      effects,
+    };
+  }
+
   if (terminal) {
     effects.push({ type: "notifyTerminal", delta });
   }
@@ -452,6 +477,7 @@ export function reduceChatDelta(
     );
     if (
       !pendingNewTurn.freshViewRequested &&
+      resolvedTurnState?.chatErrorVisit === context.chatErrorVisit &&
       context.navigationGeneration === pendingNewTurn.navigationGeneration &&
       context.currentConversationId === null &&
       (!terminal || resolvedTurnState?.cancelAndRevertRequested)
@@ -697,10 +723,8 @@ export function reduceChatDelta(
 
   if (delta.kind === "error") {
     effects.push({ type: "finishStreamingAssistant" });
-    if (
-      !nextState.conversationTurnStates.get(delta.conversationId)
-        ?.cancelAndRevertTurn
-    ) {
+    const turn = nextState.conversationTurnStates.get(delta.conversationId);
+    if (!turn?.cancelAndRevertTurn && turn?.chatErrorVisit === context.chatErrorVisit) {
       effects.push({
         type: "setChatError",
         message: delta.text ?? context.chatRequestFailedText,
@@ -930,6 +954,16 @@ export function createConversationTurnStore({
       const conversationTurnStates = new Map(state.conversationTurnStates);
       conversationTurnStates.delete(key);
       commit({ ...state, conversationTurnStates });
+    },
+    forgetNativeContextReset(conversationId: string) {
+      if (!state.nativeContextResetConversationIds.has(conversationId)) {
+        return;
+      }
+      const nativeContextResetConversationIds = new Set(
+        state.nativeContextResetConversationIds,
+      );
+      nativeContextResetConversationIds.delete(conversationId);
+      commit({ ...state, nativeContextResetConversationIds });
     },
     runningTurnKeyForView(conversationId: string | null) {
       const viewedKey = conversationId ?? NEW_THREAD;

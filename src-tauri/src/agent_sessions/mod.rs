@@ -1904,6 +1904,120 @@ impl ConversationLaunch {
     }
 }
 
+fn same_conversation_model(kind: AgentKind, existing: Option<&str>, requested: &str) -> bool {
+    if kind == AgentKind::Claude {
+        existing
+            .and_then(claude_conversation_model)
+            .zip(claude_conversation_model(requested))
+            .is_some_and(|(a, b)| a == b)
+    } else {
+        existing == Some(requested)
+    }
+}
+
+fn gui_chat_lane_option(lane: &SessionLane) -> Option<&'static str> {
+    match lane {
+        SessionLane::ClaudeSubscription => Some("subscription"),
+        SessionLane::CodexChatGpt { proxied: true } => Some("proxied"),
+        SessionLane::CodexChatGpt { proxied: false } => Some("direct"),
+        _ => None,
+    }
+}
+
+fn gui_chat_launch_options(
+    lane: &SessionLane,
+    permission_mode: &str,
+    pinned: bool,
+    subscription_only: bool,
+) -> Option<String> {
+    let route = gui_chat_lane_option(lane)?;
+    Some(format!(
+        "{route}:{permission_mode}:{pinned}:{subscription_only}"
+    ))
+}
+
+struct GuiChatStartup<'a> {
+    id: &'a str,
+    title: &'a str,
+    restore: bool,
+}
+
+#[derive(Default)]
+enum GuiChatResume {
+    #[default]
+    None,
+    UnverifiedPermission,
+    Resume(String),
+}
+
+impl GuiChatResume {
+    fn native_id(&self) -> Option<&str> {
+        match self {
+            Self::Resume(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn persisted_gui_native_session(
+    storage: &Storage,
+    chat: &GuiChatStartup<'_>,
+    kind: AgentKind,
+    lane: &SessionLane,
+    account_id: Option<&str>,
+    pinned: bool,
+    cwd: &str,
+    model: Option<&str>,
+    permission: &str,
+    subscription_only: bool,
+    ponytail: PonytailMode,
+) -> AgentSessionResult<GuiChatResume> {
+    if !chat.restore || !matches!(kind, AgentKind::Claude | AgentKind::Codex) {
+        return Ok(GuiChatResume::None);
+    }
+    let Some(options) = gui_chat_launch_options(lane, permission, pinned, subscription_only) else {
+        return Ok(GuiChatResume::None);
+    };
+    let Some(row) = storage
+        .latest_gui_chat_session(chat.id)
+        .map_err(|error| error.to_string())?
+    else {
+        return Ok(GuiChatResume::None);
+    };
+    let Some(id) = row.cli_session_id.filter(|id| !id.is_empty()) else {
+        return Ok(GuiChatResume::None);
+    };
+    if row.agent_kind != kind.storage_name() {
+        return Ok(GuiChatResume::None);
+    }
+    // The 1.0.7 writer did not store the launch permission. Neither the
+    // default nor the current conversation preference proves the old policy.
+    let Some(previous) = row.launch_options else {
+        return Ok(GuiChatResume::UnverifiedPermission);
+    };
+    if previous != options
+        || row.lane != lane.kind().storage_name()
+        || row.cwd != cwd
+        || row.account_id.as_deref() != account_id
+        || row.ponytail_mode.as_deref() != Some(ponytail.as_str())
+        || !model.is_some_and(|model| same_conversation_model(kind, row.model.as_deref(), model))
+    {
+        return Ok(GuiChatResume::None);
+    }
+    Ok(GuiChatResume::Resume(id))
+}
+
+fn native_context_reset_delta(conversation_id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "conversationId": conversation_id, "kind": "delta", "nativeContextReset": true,
+    })
+}
+
+fn emit_native_context_reset(app: &AppHandle, conversation_id: &str) {
+    let _ = app.emit("chat_delta", native_context_reset_delta(conversation_id));
+}
+
 fn gui_conversation_session_is_live(snapshot: &AgentSession) -> bool {
     matches!(
         snapshot.status.as_str(),
@@ -2206,6 +2320,24 @@ struct ObservedTerminalLimit {
     turn: Option<u64>,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ClaudeRestartResume {
+    #[default]
+    NotPending,
+    Pending,
+    Failed,
+}
+
+impl ClaudeRestartResume {
+    fn at_launch(kind: AgentKind, restart_resume: bool) -> Self {
+        if kind == AgentKind::Claude && restart_resume {
+            Self::Pending
+        } else {
+            Self::NotPending
+        }
+    }
+}
+
 struct ManagedAgentSession {
     terminal_limit: Mutex<Option<ObservedTerminalLimit>>,
     record: Mutex<AgentSession>,
@@ -2242,6 +2374,7 @@ struct ManagedAgentSession {
     memory_prefix_pending: AtomicBool,
     conversation_turn: Mutex<Option<ConversationTurnBridge>>,
     stopped_turn: Mutex<Option<turn_stop::TurnStop>>,
+    claude_restart_resume: Mutex<ClaudeRestartResume>,
     nested_codex_usage_before: Mutex<Option<TurnUsage>>,
     nested_codex_home: Option<PathBuf>,
     // The transcript reader of ADR 0015, and the window that the current
@@ -2423,12 +2556,27 @@ impl ManagedAgentSession {
     }
 
     fn persist_with_storage(&self, storage: &Storage) -> AgentSessionResult<()> {
-        persist_snapshot(storage, &self.snapshot())
+        let snapshot = self.snapshot();
+        let options = (snapshot.mode == SessionMode::Gui && snapshot.conversation_id.is_some())
+            .then(|| {
+                gui_chat_launch_options(
+                    &self.lane,
+                    &self.permission_mode,
+                    self.account_pinned,
+                    self.restricted_billing,
+                )
+            })
+            .flatten();
+        persist_snapshot_with_chat_launch(
+            storage,
+            &snapshot,
+            snapshot.model.as_deref().zip(options.as_deref()),
+        )
     }
 
     fn persist_with_storage_and_savings_paths(&self, storage: &Storage) -> AgentSessionResult<()> {
         let snapshot = self.snapshot();
-        persist_snapshot(storage, &snapshot)?;
+        self.persist_with_storage(storage)?;
         let id = snapshot.id;
         let billing =
             crate::storage::savings_dollars::lane_billing(snapshot.lane_kind.storage_name());
@@ -2484,17 +2632,7 @@ impl ManagedAgentSession {
         ponytail_mode: PonytailMode,
         model: &str,
     ) -> ConversationSessionFacts<'a> {
-        let same_model = if agent_kind == AgentKind::Claude {
-            // Older snapshots can still have the catalog prefix.
-            snapshot
-                .model
-                .as_deref()
-                .and_then(claude_conversation_model)
-                .zip(claude_conversation_model(model))
-                .is_some_and(|(existing, requested)| existing == requested)
-        } else {
-            snapshot.model.as_deref() == Some(model)
-        };
+        let same_model = same_conversation_model(agent_kind, snapshot.model.as_deref(), model);
         let live = gui_conversation_session_is_live(snapshot);
         let same_lane = &self.lane == lane
             || (self.restricted_billing
@@ -2510,7 +2648,8 @@ impl ManagedAgentSession {
             pinned: self.account_pinned,
             account_id: snapshot.account_id.as_deref(),
             live,
-            same_launch: snapshot.agent_kind == agent_kind
+            same_launch: *self.claude_restart_resume.lock().unwrap() != ClaudeRestartResume::Failed
+                && snapshot.agent_kind == agent_kind
                 && snapshot.lane_kind == lane.kind()
                 && same_lane
                 && self.permission_mode == permission_mode
@@ -2787,12 +2926,14 @@ impl ManagedAgentSession {
             .ok_or_else(|| "conversation storage is unavailable".to_string())?;
         let assistant_id = self
             .persist_conversation_reply(
-                app,
                 &storage,
                 turn,
                 &turn.assistant_message,
                 Some(usage),
                 None,
+                |payload| {
+                    let _ = app.emit("chat_delta", payload);
+                },
             )?
             .expect("a completed turn always stores a reply");
         storage
@@ -2848,12 +2989,12 @@ impl ManagedAgentSession {
 
     fn persist_conversation_reply(
         &self,
-        app: &AppHandle,
         storage: &Storage,
         turn: &ConversationTurnBridge,
         content: &str,
         usage: Option<&TurnUsage>,
         stopped_progress: Option<turn_stop::TurnProgress>,
+        emit: impl FnOnce(serde_json::Value),
     ) -> AgentSessionResult<Option<String>> {
         let reply = NewMessage {
             conversation_id: &turn.conversation_id,
@@ -2868,13 +3009,10 @@ impl ManagedAgentSession {
         let ponytail_mode = self.snapshot().ponytail_mode;
         let id = finish_conversation_reply(storage, turn, reply, ponytail_mode, stopped_progress)?;
         if id.is_some() && turn.handoff.is_some() {
-            let _ = app.emit(
-                "chat_delta",
-                serde_json::json!({
-                    "conversationId": turn.conversation_id,
-                    "kind": "conversation_updated",
-                }),
-            );
+            emit(serde_json::json!({
+                "conversationId": turn.conversation_id,
+                "kind": "conversation_updated",
+            }));
         }
         Ok(id)
     }
@@ -2927,21 +3065,51 @@ impl ManagedAgentSession {
         message: &str,
         cause: turn_stop::StopCause,
     ) {
+        let storage = app.try_state::<Storage>();
+        self.finish_conversation_error_through(storage.as_deref(), message, cause, |payload| {
+            let _ = app.emit("chat_delta", payload);
+        });
+    }
+
+    fn finish_conversation_error_through(
+        &self,
+        storage: Option<&Storage>,
+        message: &str,
+        cause: turn_stop::StopCause,
+        mut emit: impl FnMut(serde_json::Value),
+    ) {
         if self.finish_codex_pre_submit_rejection() {
             return;
         }
-        let Some((mut turn, stop)) = self.take_stopped_turn(cause) else {
+        let Some((mut turn, mut stop)) = self.take_stopped_turn(cause) else {
             return;
         };
+        let resume_failed = {
+            let mut resume = self.claude_restart_resume.lock().unwrap();
+            if *resume == ClaudeRestartResume::Pending && !self.closing.load(Ordering::SeqCst) {
+                *resume = ClaudeRestartResume::Failed;
+                true
+            } else {
+                false
+            }
+        };
+        if resume_failed {
+            // The prompt may already have reached Claude. Do not allow an
+            // automatic handoff or reuse the rejected process on manual Retry.
+            stop.reason = turn_stop::TurnStopReason::Error;
+            stop.window = None;
+            stop.resets_at = None;
+            emit(native_context_reset_delta(&turn.conversation_id));
+        }
         let content = stopped_turn_content(&turn.assistant_message, message);
-        if let Some(storage) = app.try_state::<Storage>() {
+        if let Some(storage) = storage {
             if let Err(error) = self.persist_conversation_reply(
-                app,
-                &storage,
+                storage,
                 &turn,
                 content,
                 None,
                 Some(stop.progress),
+                &mut emit,
             ) {
                 eprintln!(
                     "Cannot save stopped agent reply for {}: {error}",
@@ -2953,15 +3121,12 @@ impl ManagedAgentSession {
             .stopped_turn
             .lock()
             .expect("stopped turn lock poisoned") = Some(stop.clone());
-        let _ = app.emit(
-            "chat_delta",
-            serde_json::json!({
-                "conversationId": turn.conversation_id,
-                "kind": "error",
-                "text": message,
-                "turnStop": stop,
-            }),
-        );
+        emit(serde_json::json!({
+            "conversationId": turn.conversation_id,
+            "kind": "error",
+            "text": message,
+            "turnStop": stop,
+        }));
         if let Some(completion) = turn.completion.take() {
             let _ = completion.send(Err(message.to_string().into()));
         }
@@ -2974,6 +3139,11 @@ impl ManagedAgentSession {
                 if !self.begin_codex_init_flush() {
                     return;
                 }
+                let mut resume = self.claude_restart_resume.lock().unwrap();
+                if *resume == ClaudeRestartResume::Failed {
+                    return;
+                }
+                *resume = ClaudeRestartResume::NotPending;
                 Some(cli_session_id.clone())
             }
             AgentEvent::ProtocolError { message } => {
@@ -3046,6 +3216,17 @@ impl ManagedAgentSession {
 
         if persist_session {
             self.persist(app);
+        }
+        if session_init_id.is_some()
+            && self
+                .adapter_state
+                .lock()
+                .expect("agent adapter state lock poisoned")
+                .take_native_context_reset()
+        {
+            if let Some(id) = self.snapshot().conversation_id.as_deref() {
+                emit_native_context_reset(app, id);
+            }
         }
         self.refresh_savings_sources(app);
         let has_message_snapshot = self.handle_conversation_event(
@@ -3780,6 +3961,7 @@ impl Drop for HandoffClaim {
 pub struct AgentSessionManager {
     terminal_account_limits: Arc<Mutex<HashMap<String, u64>>>,
     sessions: Arc<Mutex<HashMap<String, Arc<ManagedAgentSession>>>>,
+    conversation_startup: Arc<tokio::sync::Mutex<()>>,
     active_sessions: Arc<AtomicUsize>,
     handoffs: Arc<Mutex<HandoffRegistry>>,
     #[cfg(test)]
@@ -3973,6 +4155,7 @@ fn build_rehydrated_managed_session(
         restricted_billing: false,
         claude_token_fingerprint: None,
         stopped_turn: Mutex::new(None),
+        claude_restart_resume: Mutex::default(),
         codex_launch_home,
         permission_mode: DEFAULT_PERMISSION_MODE.to_string(),
         writer: Mutex::new(None),
@@ -4501,6 +4684,12 @@ impl AgentSessionManager {
         let lane_kind = lane.kind();
         crate::wallet::check_launch_account(agent_kind, lane_kind, launch.account_id.as_deref())?;
 
+        // Do not open two processes on the same saved native ID while the
+        // first send is waiting for the proxy and has not registered yet.
+        let startup_guard = self.conversation_startup.lock().await;
+        if handoff_backend.is_none() {
+            self.ensure_no_active_handoff(conversation_id)?;
+        }
         let conversation_sessions = self
             .sessions
             .lock()
@@ -4513,6 +4702,13 @@ impl AgentSessionManager {
             })
             .cloned()
             .collect::<Vec<_>>();
+        let startup = GuiChatStartup {
+            id: conversation_id,
+            title: conversation_title,
+            restore: conversation_sessions.is_empty()
+                && !launch.fresh_session
+                && handoff_backend.is_none(),
+        };
         let automatic_source = if launch.automatic_continuation {
             if conversation_sessions
                 .iter()
@@ -4552,6 +4748,11 @@ impl AgentSessionManager {
                 ConversationSendError::Other(message)
             }
         };
+        let latest_session_id = conversation_sessions
+            .iter()
+            .map(|session| session.snapshot())
+            .max_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)))
+            .map(|snapshot| snapshot.id);
         let mut matching: Option<Arc<ManagedAgentSession>> = None;
         for session in conversation_sessions {
             session
@@ -4570,6 +4771,7 @@ impl AgentSessionManager {
             );
             let facts = ConversationSessionFacts {
                 same_launch: facts.same_launch
+                    && session.restricted_billing == launch.restricts_billing()
                     && (!launch.restricts_billing()
                         || (launch.account_id.is_some()
                             && session.restricted_billing
@@ -4638,10 +4840,13 @@ impl AgentSessionManager {
             if let Some(session) = live {
                 transport.close(session)?;
             }
-            let resume_cli_session_id = matching
-                .as_ref()
-                .and_then(|session| session.snapshot().cli_session_id);
-            let managed = match &transport {
+            let resume_cli_session_id = matching.as_ref().and_then(|session| {
+                let snapshot = session.snapshot();
+                (latest_session_id.as_ref() == Some(&snapshot.id))
+                    .then_some(snapshot.cli_session_id)
+                    .flatten()
+            });
+            match &transport {
                 ConversationTransport::Desktop { app, sidecar } => {
                     let session_proxy = if launch.restricts_billing() {
                         None
@@ -4664,32 +4869,46 @@ impl AgentSessionManager {
                             effort.map(str::to_string),
                             launch,
                             verified_account,
+                            Some(&startup),
                         )
                         .map_err(|error| actionable_agent_error(agent_kind, error))?;
                     self.get(&session.id)?
                 }
                 #[cfg(test)]
-                ConversationTransport::InMemory(fixture) => fixture.open(
-                    self,
-                    agent_kind,
-                    lane,
-                    model,
-                    &permission_mode,
-                    ponytail_mode,
-                    launch,
-                    resume_cli_session_id.as_deref(),
-                    verified_token,
-                )?,
-            };
-            managed.tag_conversation(conversation_id, conversation_title, model);
-            if let Some(app) = app {
-                managed.persist(app);
+                ConversationTransport::InMemory(fixture) => {
+                    let restored = persisted_gui_native_session(
+                        storage,
+                        &startup,
+                        agent_kind,
+                        &lane,
+                        launch.account_id.as_deref(),
+                        launch.account_id.is_some(),
+                        cwd,
+                        Some(model),
+                        &permission_mode,
+                        launch.restricts_billing(),
+                        ponytail_mode,
+                    )?;
+                    let session = fixture.open(
+                        self,
+                        agent_kind,
+                        lane,
+                        model,
+                        &permission_mode,
+                        ponytail_mode,
+                        launch,
+                        resume_cli_session_id.as_deref().or(restored.native_id()),
+                        verified_token,
+                    )?;
+                    *session.claude_restart_resume.lock().unwrap() =
+                        ClaudeRestartResume::at_launch(agent_kind, restored.native_id().is_some());
+                    session
+                }
             }
-            managed
         };
 
-        self.set_generated_title(storage, &managed.snapshot().id, text)?;
         managed.tag_conversation(conversation_id, conversation_title, model);
+        self.set_generated_title(storage, &managed.snapshot().id, text)?;
         let handoff = handoff_backend.map(|backend| PendingHandoff {
             backend,
             subscription_account_id: if launch.restricts_billing() {
@@ -4718,6 +4937,7 @@ impl AgentSessionManager {
                 }
             }
         }
+        drop(startup_guard);
         let cli_text = if preview_only {
             text.to_string()
         } else {
@@ -4796,6 +5016,7 @@ impl AgentSessionManager {
                 ..ConversationLaunch::default()
             },
             None,
+            None,
         )
     }
 
@@ -4837,6 +5058,7 @@ impl AgentSessionManager {
                 ..ConversationLaunch::default()
             },
             None,
+            None,
         )
     }
 
@@ -4857,6 +5079,7 @@ impl AgentSessionManager {
         effort: Option<String>,
         launch: &ConversationLaunch,
         verified_account: Option<(crate::wallet::SessionAccount, Option<String>)>,
+        chat: Option<&GuiChatStartup<'_>>,
     ) -> AgentSessionResult<AgentSession> {
         reserve_session_slot(&self.active_sessions)?;
         let session_id = new_uuid_v4();
@@ -4882,6 +5105,7 @@ impl AgentSessionManager {
             session_id,
             launch,
             verified_account,
+            chat,
         );
         if result.is_err() {
             self.active_sessions.fetch_sub(1, Ordering::SeqCst);
@@ -4908,6 +5132,7 @@ impl AgentSessionManager {
         session_id: String,
         launch: &ConversationLaunch,
         verified_account: Option<(crate::wallet::SessionAccount, Option<String>)>,
+        chat: Option<&GuiChatStartup<'_>>,
     ) -> AgentSessionResult<AgentSession> {
         let cwd_path = PathBuf::from(&cwd);
         if !cwd_path.is_dir() {
@@ -4935,6 +5160,40 @@ impl AgentSessionManager {
                 None,
             )
         };
+        let account_id = launch_account
+            .as_ref()
+            .and_then(|account| account.id.as_deref());
+        let account_pinned = launch_account
+            .as_ref()
+            .is_some_and(|account| account.pinned);
+        let restored = match chat {
+            Some(chat) => persisted_gui_native_session(
+                storage,
+                chat,
+                agent_kind,
+                &lane,
+                account_id,
+                account_pinned,
+                &cwd,
+                model.as_deref(),
+                permission_mode.as_str(),
+                launch.restricts_billing(),
+                ponytail_mode,
+            )?,
+            None => GuiChatResume::None,
+        };
+        let account_environment = launch_account.as_ref().map(|account| &account.environment);
+        let context_reset = matches!(restored, GuiChatResume::UnverifiedPermission)
+            || (agent_kind == AgentKind::Claude
+                && restored.native_id().is_some_and(|id| {
+                    !claude::gui_resume_transcript_exists(account_environment, &cwd_path, id)
+                }));
+        let restored_id = match restored {
+            GuiChatResume::Resume(id) if !context_reset => Some(id),
+            _ => None,
+        };
+        let restart_resume = restored_id.is_some();
+        let resume_cli_session_id = resume_cli_session_id.or(restored_id);
         let spawn_started_at = Instant::now();
         let extension_manager = app.state::<extensions::ExtensionManager>().inner().clone();
         let adapter = adapter_for(agent_kind);
@@ -4958,7 +5217,8 @@ impl AgentSessionManager {
                 nested_codex_home,
                 ponytail_mode,
                 extension_manager: &extension_manager,
-                account_environment: launch_account.as_ref().map(|account| &account.environment),
+                account_environment,
+                restart_resume,
                 require_codex_subscription: launch.requires_codex_subscription(agent_kind),
                 subscription_only: launch.restricts_billing(),
                 verified_claude_token: claude_token.as_deref(),
@@ -4990,8 +5250,8 @@ impl AgentSessionManager {
             mode: SessionMode::Gui,
             ponytail_mode: Some(ponytail_mode),
             project_id,
-            conversation_id: None,
-            conversation_title: None,
+            conversation_id: chat.map(|chat| chat.id.to_string()),
+            conversation_title: chat.map(|chat| chat.title.to_string()),
             default_title: self.next_default_title(agent_kind),
             generated_title: None,
             ai_vault_title: None,
@@ -5002,7 +5262,7 @@ impl AgentSessionManager {
             pid,
             status: "starting".to_string(),
             // A restricted resume is not verified until the adapter reports init.
-            cli_session_id: if launch.restricts_billing() {
+            cli_session_id: if launch.restricts_billing() || restart_resume {
                 None
             } else {
                 resume_cli_session_id
@@ -5030,6 +5290,10 @@ impl AgentSessionManager {
             restricted_billing: launch.restricts_billing(),
             claude_token_fingerprint: claude_token.as_deref().map(claude_token_fingerprint),
             stopped_turn: Mutex::new(None),
+            claude_restart_resume: Mutex::new(ClaudeRestartResume::at_launch(
+                agent_kind,
+                restart_resume,
+            )),
             record: Mutex::new(session),
             adapter,
             adapter_state: Mutex::new(adapter_state),
@@ -5060,7 +5324,11 @@ impl AgentSessionManager {
             proxy_source,
             rtk_instruction,
             memory_generation_effort: effort.unwrap_or_else(|| chat::DEFAULT_EFFORT.to_string()),
-            memory_prefix_pending: launch.memory_prefix_pending(),
+            memory_prefix_pending: if restart_resume {
+                AtomicBool::new(false)
+            } else {
+                launch.memory_prefix_pending()
+            },
             conversation_turn: Mutex::new(None),
             nested_codex_usage_before: Mutex::new(None),
             nested_codex_home,
@@ -5094,6 +5362,9 @@ impl AgentSessionManager {
         spawn_interval_savings_poller(app.clone(), managed.clone());
         let stderr_reader =
             stderr.map(|stderr| spawn_stderr_reader(managed.stderr_output.clone(), stderr));
+        if let Some(chat) = chat.filter(|_| context_reset) {
+            emit_native_context_reset(&app, chat.id);
+        }
         if let Some(stdout) = stdout {
             spawn_stdout_reader(app.clone(), managed.clone(), stdout);
             spawn_process_waiter(app.clone(), managed.clone(), stderr_reader);
@@ -5189,6 +5460,7 @@ impl AgentSessionManager {
             restricted_billing: false,
             claude_token_fingerprint: None,
             stopped_turn: Mutex::new(None),
+            claude_restart_resume: Mutex::default(),
             codex_launch_home: launch_account.and_then(crate::wallet::SessionAccount::codex_home),
             permission_mode,
             writer: Mutex::new(None),
@@ -5668,6 +5940,14 @@ fn generated_title_from_prompt(prompt: &str) -> Option<String> {
 }
 
 fn persist_snapshot(storage: &Storage, session: &AgentSession) -> AgentSessionResult<()> {
+    persist_snapshot_with_chat_launch(storage, session, None)
+}
+
+fn persist_snapshot_with_chat_launch(
+    storage: &Storage,
+    session: &AgentSession,
+    chat_launch: Option<(&str, &str)>,
+) -> AgentSessionResult<()> {
     let account_id = session.account_id.as_deref();
     let record = AgentSessionRecord {
         id: &session.id,
@@ -5696,7 +5976,9 @@ fn persist_snapshot(storage: &Storage, session: &AgentSession) -> AgentSessionRe
         last_active_at: &session.last_active_at,
         exit_code: session.exit_code,
     };
-    let result = if account_id.is_some() {
+    let result = if chat_launch.is_some() {
+        storage.upsert_agent_session_with_chat_launch(&record, account_id, chat_launch)
+    } else if account_id.is_some() {
         storage.upsert_agent_session_with_account(&record, account_id)
     } else {
         storage.upsert_agent_session(&record)
@@ -8307,6 +8589,359 @@ mod tests {
                 session.match_conversation_event(&event, turn_id.as_deref())
             })
             .collect()
+    }
+
+    const OLDER_CHAT_ID: &str = "00000000-0000-4000-8000-000000000001";
+    const LATEST_CHAT_ID: &str = "00000000-0000-4000-8000-000000000002";
+
+    #[derive(Default)]
+    struct ChatRestartFixture<'a> {
+        requested_model: Option<&'a str>,
+        latest_account: Option<&'a str>,
+        requested_lane: Option<SessionLane>,
+        latest_has_no_id: bool,
+        latest_is_legacy: bool,
+        latest_permission: Option<&'a str>,
+        requested_permission: Option<&'a str>,
+        latest_subscription_only: bool,
+        duplicate_native_id: bool,
+        fresh_session: bool,
+    }
+
+    fn restart_chat_startup(
+        kind: AgentKind,
+        lane: SessionLane,
+        model: &str,
+        config: ChatRestartFixture<'_>,
+    ) -> Vec<String> {
+        use std::{
+            future::Future,
+            task::{Context, Poll, Waker},
+        };
+
+        let root = std::env::temp_dir().join(new_uuid_v4());
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("chat.sqlite3");
+        let cwd = root.to_str().unwrap();
+        // Drop the database and manager before opening the same SQLite file.
+        let conversation = {
+            let storage = Storage::open(&path).unwrap();
+            let conversation = storage
+                .ensure_conversation(None, "Restart fixture", model, None)
+                .unwrap();
+            let duplicate_owner = config.duplicate_native_id.then(|| {
+                storage
+                    .ensure_conversation(None, "Other conversation", model, None)
+                    .unwrap()
+            });
+            let manager = AgentSessionManager::default();
+            for (index, id) in [OLDER_CHAT_ID, LATEST_CHAT_ID, LATEST_CHAT_ID]
+                .into_iter()
+                .enumerate()
+            {
+                if index == 2 && duplicate_owner.is_none() {
+                    break;
+                }
+                let mut session = gui_session_for_stop_tests(kind, lane.clone(), None);
+                let session_data = Arc::get_mut(&mut session).unwrap();
+                session_data.restricted_billing = index == 1 && config.latest_subscription_only;
+                if index == 1 {
+                    if let Some(permission) = config.latest_permission {
+                        session_data.permission_mode = permission.to_owned();
+                    }
+                }
+                let record = session_data.record.get_mut().unwrap();
+                record.id = format!("fixture-session-{index}");
+                record.conversation_id = if index == 2 {
+                    duplicate_owner.clone()
+                } else {
+                    Some(conversation.clone())
+                };
+                record.model = Some(model.to_owned());
+                record.project_id = None;
+                record.ponytail_mode = Some(PonytailMode::default());
+                record.cwd = cwd.to_owned();
+                record.cli_session_id =
+                    (index == 0 || !config.latest_has_no_id).then(|| id.to_owned());
+                record.account_id = (index == 1)
+                    .then_some(config.latest_account)
+                    .flatten()
+                    .map(str::to_owned);
+                record.created_at = format!("2026-12-03T12:00:0{index}Z");
+                record.last_active_at = record.created_at.clone();
+                manager
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .insert(record.id.clone(), session.clone());
+                if index == 1 && config.latest_is_legacy {
+                    // The 1.0.7 writer did not store the model or launch options.
+                    persist_snapshot(&storage, &session.snapshot()).unwrap();
+                } else {
+                    session.persist_with_storage(&storage).unwrap();
+                }
+            }
+            conversation
+        };
+        if config.latest_is_legacy {
+            let db = rusqlite::Connection::open(&path).unwrap();
+            db.execute(
+                "INSERT INTO messages (id, conversation_id, role, content, model, created_at, error)
+                 VALUES ('legacy-reply', ?1, 'assistant', 'Saved reply', ?2, '2026-12-03T12:00:10Z', 0)",
+                rusqlite::params![conversation, model],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO agent_session_turns (session_id, turn_index, input_tokens, output_tokens,
+                                                  cache_read_tokens, cache_creation_tokens, created_at)
+                 VALUES ('fixture-session-1', 0, 1, 1, 0, 0, '2026-12-03T12:00:11Z')",
+                [],
+            )
+            .unwrap();
+        }
+        let storage = Storage::open(&path).unwrap();
+        if config.latest_is_legacy {
+            let row = storage
+                .latest_gui_chat_session(&conversation)
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.cli_session_id.as_deref(), Some(LATEST_CHAT_ID));
+            assert_eq!(row.model.as_deref(), Some(model));
+            assert!(row.launch_options.is_none());
+        }
+        let manager = AgentSessionManager::default();
+        let transport = subscription_tests::FakeTransport::default();
+        let launch = ConversationLaunch {
+            fresh_session: config.fresh_session,
+            ..ConversationLaunch::default()
+        };
+        let lines = {
+            let mut turn = std::pin::pin!(manager.send_conversation_message_through(
+                ConversationTransport::InMemory(&transport),
+                &storage,
+                kind,
+                config.requested_lane.unwrap_or(lane),
+                &conversation,
+                "Restart fixture",
+                config.requested_model.unwrap_or(model),
+                None,
+                cwd,
+                None,
+                config
+                    .requested_permission
+                    .unwrap_or(DEFAULT_PERMISSION_MODE),
+                PonytailMode::default(),
+                "Third prompt",
+                &launch,
+                false,
+                None,
+            ));
+            let poll = turn.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+            assert!(matches!(poll, Poll::Pending), "startup failed: {poll:?}");
+            let lines = transport.restart_startup_lines(Path::new(cwd));
+            if config.latest_is_legacy {
+                let messages = storage.get_messages(&conversation).unwrap();
+                assert_eq!(messages.len(), 1);
+                assert_eq!(messages[0].id, "legacy-reply");
+                assert_eq!(messages[0].content, "Saved reply");
+            }
+            lines
+        };
+        drop(storage);
+        std::fs::remove_dir_all(root).unwrap();
+        lines
+    }
+
+    #[test]
+    fn claude_chat_resumes_latest_native_session_after_manager_restart() {
+        let argv = restart_chat_startup(
+            AgentKind::Claude,
+            SessionLane::ClaudeSubscription,
+            "claude-opus-5-5",
+            ChatRestartFixture {
+                requested_model: Some("claude-cli/claude-opus-5-5"),
+                ..ChatRestartFixture::default()
+            },
+        );
+        assert!(
+            argv.windows(2)
+                .any(|args| args == ["--resume", LATEST_CHAT_ID]),
+            "argv: {argv:?}"
+        );
+    }
+
+    #[test]
+    fn codex_chat_resumes_latest_native_session_after_manager_restart() {
+        let lines = restart_chat_startup(
+            AgentKind::Codex,
+            SessionLane::CodexChatGpt { proxied: false },
+            "gpt-5.6-sol",
+            ChatRestartFixture::default(),
+        );
+        let request: serde_json::Value = serde_json::from_str(&lines[2]).unwrap();
+        assert_eq!(request["method"], "thread/resume");
+        assert_eq!(request["params"]["threadId"], LATEST_CHAT_ID);
+    }
+
+    fn assert_cold_chat_permission(kind: AgentKind, lane: SessionLane, model: &str) {
+        for (legacy, requested, expected) in [
+            (true, DEFAULT_PERMISSION_MODE, None),
+            (false, "read_only", Some(LATEST_CHAT_ID)),
+            (false, DEFAULT_PERMISSION_MODE, None),
+        ] {
+            let lines = restart_chat_startup(
+                kind,
+                lane.clone(),
+                model,
+                ChatRestartFixture {
+                    latest_is_legacy: legacy,
+                    latest_permission: Some("read_only"),
+                    requested_permission: Some(requested),
+                    ..ChatRestartFixture::default()
+                },
+            );
+            if kind == AgentKind::Claude {
+                let id = lines.windows(2).find(|args| args[0] == "--resume");
+                assert_eq!(
+                    id.map(|args| args[1].as_str()),
+                    expected,
+                    "{legacy}/{requested}"
+                );
+            } else {
+                let request: serde_json::Value = serde_json::from_str(&lines[2]).unwrap();
+                assert_eq!(
+                    request["method"],
+                    if expected.is_some() {
+                        "thread/resume"
+                    } else {
+                        "thread/start"
+                    }
+                );
+                assert_eq!(
+                    request["params"]["threadId"].as_str(),
+                    expected,
+                    "{legacy}/{requested}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn claude_cold_chat_requires_proven_session_permission() {
+        assert_cold_chat_permission(AgentKind::Claude, SessionLane::ClaudeSubscription, "sonnet");
+    }
+
+    #[test]
+    fn codex_cold_chat_requires_proven_session_permission() {
+        assert_cold_chat_permission(
+            AgentKind::Codex,
+            SessionLane::CodexChatGpt { proxied: true },
+            "gpt-5.6-sol",
+        );
+    }
+
+    #[test]
+    fn claude_missing_resume_transcript_is_checked_in_the_launch_account() {
+        let root = std::env::temp_dir().join(new_uuid_v4());
+        let cwd = root.join("workspace");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let config = root.join("launch-account");
+        let other_config = root.join("other-account");
+        let mut environment = crate::wallet::AccountEnvironment::default();
+        environment
+            .set
+            .push(("CLAUDE_CONFIG_DIR".into(), config.as_os_str().to_owned()));
+        let other = claude_transcript_directory(&other_config, &cwd);
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join(format!("{LATEST_CHAT_ID}.jsonl")), "{}\n").unwrap();
+        assert!(!claude::gui_resume_transcript_exists(
+            Some(&environment),
+            &cwd,
+            LATEST_CHAT_ID
+        ));
+        let actual = claude_transcript_directory(&config, &cwd);
+        std::fs::create_dir_all(&actual).unwrap();
+        std::fs::write(actual.join(format!("{LATEST_CHAT_ID}.jsonl")), "{}\n").unwrap();
+        assert!(claude::gui_resume_transcript_exists(
+            Some(&environment),
+            &cwd,
+            LATEST_CHAT_ID
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cold_chat_never_borrows_older_native_state() {
+        for (case, fixture) in [
+            (
+                "account",
+                ChatRestartFixture {
+                    latest_account: Some("another-account"),
+                    ..ChatRestartFixture::default()
+                },
+            ),
+            (
+                "lane",
+                ChatRestartFixture {
+                    requested_lane: Some(SessionLane::CodexChatGpt { proxied: true }),
+                    ..ChatRestartFixture::default()
+                },
+            ),
+            (
+                "model",
+                ChatRestartFixture {
+                    requested_model: Some("gpt-5.5"),
+                    ..ChatRestartFixture::default()
+                },
+            ),
+            (
+                "missing latest ID",
+                ChatRestartFixture {
+                    latest_has_no_id: true,
+                    ..ChatRestartFixture::default()
+                },
+            ),
+            (
+                "changed subscription policy",
+                ChatRestartFixture {
+                    latest_subscription_only: true,
+                    ..ChatRestartFixture::default()
+                },
+            ),
+            (
+                "ID also owned by another conversation",
+                ChatRestartFixture {
+                    duplicate_native_id: true,
+                    ..ChatRestartFixture::default()
+                },
+            ),
+            (
+                "freshSession",
+                ChatRestartFixture {
+                    fresh_session: true,
+                    ..ChatRestartFixture::default()
+                },
+            ),
+        ] {
+            let lines = restart_chat_startup(
+                AgentKind::Codex,
+                SessionLane::CodexChatGpt { proxied: false },
+                "gpt-5.6-sol",
+                fixture,
+            );
+            let request = lines
+                .iter()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .find(|value| {
+                    matches!(
+                        value["method"].as_str(),
+                        Some("thread/start" | "thread/resume")
+                    )
+                })
+                .expect("thread startup request");
+            assert_eq!(request["method"], "thread/start", "{case}");
+            assert!(request["params"].get("threadId").is_none(), "{case}");
+        }
     }
 
     #[test]

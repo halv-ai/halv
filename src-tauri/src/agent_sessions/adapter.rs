@@ -159,6 +159,7 @@ pub(super) struct LaunchContext<'a> {
     pub subscription_only: bool,
     pub verified_claude_token: Option<&'a str>,
     pub automatic_continuation: bool,
+    pub restart_resume: bool,
 }
 
 pub(super) struct InteractiveLaunchContext<'a> {
@@ -334,6 +335,13 @@ pub(super) enum AdapterState {
 }
 
 impl AdapterState {
+    pub(super) fn take_native_context_reset(&mut self) -> bool {
+        match self {
+            Self::Codex(state) => state.take_native_context_reset(),
+            _ => false,
+        }
+    }
+
     pub(super) fn has_init_timeout(&self) -> bool {
         matches!(self, Self::Codex(state) if state.init.is_some())
     }

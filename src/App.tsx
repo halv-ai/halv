@@ -20,6 +20,7 @@ import { dotShortcutVisible } from "./preferences.ts";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1485,8 +1486,71 @@ function App() {
     mentions: string[];
   }>({ signal: 0, mentions: [] });
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
-  const [chatError, setChatError] = useState<string | null>(null);
+  // A visit ends when the user leaves the chat, even if they return to it
+  // before an IPC call finishes. The transcript owns the persisted error.
+  function chatViewKey(nav: Navigation, tabs: typeof workspaceTabsSnapshot) {
+    const conversationId = navigationConversationId(nav, tabs);
+    if (conversationId !== null) return `chat:${conversationId}`;
+    const tabKey = navigationTabKey(nav, tabs);
+    if (tabKey !== null) return `tab:${tabKey}`;
+    return nav.kind === "workspace" ? `draft:${nav.workspaceId}` : "draft";
+  }
+  const visibleChatView = chatViewKey(navigation, workspaceTabsSnapshot);
+  const chatVisitRef = useRef({ key: visibleChatView, visit: 0 });
   const workspaceBusyRetryRef = useRef<WorkspaceBusyRetryRequest | null>(null);
+  const [chatBanner, setChatBanner] = useState<{
+    visit: number;
+    message: string | null;
+  }>({ visit: 0, message: null });
+  const chatError =
+    chatBanner.visit === chatVisitRef.current.visit &&
+    chatVisitRef.current.key === visibleChatView
+      ? chatBanner.message
+      : null;
+
+  function resetChatVisit(key: string) {
+    const visit = chatVisitRef.current.visit + 1;
+    chatVisitRef.current = { key, visit };
+    workspaceBusyRetryRef.current = null;
+    // Refresh the handlers even when the old visit had no banner.
+    setChatBanner({ visit, message: null });
+  }
+
+  function updateChatVisit(key: string, preserve = false) {
+    const current = chatVisitRef.current;
+    if (current.key === key) return;
+    if (preserve) chatVisitRef.current = { key, visit: current.visit };
+    else resetChatVisit(key);
+  }
+
+  function currentChatVisit() {
+    updateChatVisit(chatViewKey(navigationRef.current, workspaceTabsStore.getSnapshot()));
+    return chatVisitRef.current.visit;
+  }
+
+  function publishChatError(visit: number | undefined, message: string | null) {
+    if (visit === undefined || visit !== currentChatVisit()) return;
+    if (message === null) workspaceBusyRetryRef.current = null;
+    setChatBanner((current) =>
+      current.visit === visit && current.message === message ? current : { visit, message },
+    );
+  }
+
+  function captureChatError(conversationId?: string | null) {
+    const visit = currentChatVisit();
+    const target = navigationConversationId(navigationRef.current, workspaceTabsStore.getSnapshot());
+    const owner = conversationId === undefined || target === conversationId ? visit : undefined;
+    return (message: string | null) => publishChatError(owner, message);
+  }
+
+  // Most UI handlers start from this render. Long-lived callbacks and turn
+  // dispatch capture their visit when the operation starts instead.
+  const renderedChatVisit = chatBanner.visit;
+  const setChatError = (message: string | null) => publishChatError(renderedChatVisit, message);
+
+  useLayoutEffect(() => {
+    currentChatVisit();
+  }, [visibleChatView]);
   const [transcriptScrollSignal, setTranscriptScrollSignal] = useState(0);
 
   useEffect(() => {
@@ -1633,18 +1697,19 @@ function App() {
       subscribe: (handler) =>
         ipc.events.listen<ChatDeltaPayload>("chat_delta", handler),
       context: () => ({
-        currentConversationId: currentConversationIdRef.current,
+        currentConversationId: navigationConversationId(navigationRef.current, workspaceTabsStore.getSnapshot()),
         deletedConversationIds: deletedConversationIdsRef.current,
         navigationGeneration: navigationGenerationRef.current,
+        chatErrorVisit: currentChatVisit(),
         chatRequestFailedText: tRef.current("Chat request failed"),
         now: new Date().toISOString(),
       }),
       effects: {
         setMessages,
         openConversation: (conversationId) => {
-          void openConversation(conversationId, { load: false });
+          void openConversation(conversationId, { load: false, preserveChatVisit: true });
         },
-        setChatError,
+        setChatError: (message) => publishChatError(chatVisitRef.current.visit, message),
         setBranchStatus,
         setConversationRunning,
         loadConversations() {
@@ -1708,6 +1773,7 @@ function App() {
   const {
     compactionsByConversation,
     conversationTurnStates,
+    nativeContextResetConversationIds,
     pendingApprovals,
     reasoningByConversation,
     runningConversationIds,
@@ -1896,11 +1962,12 @@ function App() {
   function trackDraftSave(
     conversationId: string,
     operation: Promise<ConversationSummary | null>,
+    reportChatError = captureChatError(conversationId),
   ) {
     draftSavePromisesRef.current.set(conversationId, operation);
     void operation
       .then((summary) => applyDraftSaveResult(conversationId, summary))
-      .catch((error) => setChatError(errorMessage(error)))
+      .catch((error) => reportChatError(errorMessage(error)))
       .finally(() => {
         if (draftSavePromisesRef.current.get(conversationId) === operation) {
           draftSavePromisesRef.current.delete(conversationId);
@@ -1909,7 +1976,11 @@ function App() {
     return operation;
   }
 
-  function persistConversationDraft(conversationId: string, value: string) {
+  function persistConversationDraft(
+    conversationId: string,
+    value: string,
+    reportChatError = captureChatError(conversationId),
+  ) {
     const previous = draftSavePromisesRef.current.get(conversationId);
     const operation = (previous ?? Promise.resolve(null)).then(() =>
       ipc.storage.setConversationDraft({
@@ -1917,7 +1988,7 @@ function App() {
         draft: value,
       }),
     );
-    return trackDraftSave(conversationId, operation);
+    return trackDraftSave(conversationId, operation, reportChatError);
   }
 
   function scheduleConversationDraftSave(
@@ -1928,9 +1999,10 @@ function App() {
     if (existingTimer !== undefined) {
       window.clearTimeout(existingTimer);
     }
+    const reportChatError = captureChatError(conversationId);
     const timer = window.setTimeout(() => {
       draftSaveTimersRef.current.delete(conversationId);
-      void persistConversationDraft(conversationId, value);
+      void persistConversationDraft(conversationId, value, reportChatError);
     }, 300);
     draftSaveTimersRef.current.set(conversationId, timer);
   }
@@ -1959,9 +2031,10 @@ function App() {
         draftWorkspaceId
           ? workspaceNavigation(draftWorkspaceId, true, conversationId)
           : looseNavigation(conversationId),
+        true,
       );
     } else {
-      void openConversation(conversationId, { load: false });
+      void openConversation(conversationId, { load: false, preserveChatVisit: true });
     }
     draftsByConversationRef.current.set(conversationId, value);
     conversationRequestSettingsRef.current.set(conversationId, {
@@ -1971,6 +2044,7 @@ function App() {
       agentSessionModel,
     });
 
+    const draftVisit = currentChatVisit();
     const operation = ipc.storage.createConversationDraft({
         conversationId,
         draft: value,
@@ -1986,7 +2060,12 @@ function App() {
         approvalPolicy: draftApprovalPolicy,
         fastMode: draftFastMode,
       }).catch((error) => {
+      const draftIsVisible = currentConversationIdRef.current === conversationId &&
+        draftVisit === currentChatVisit();
       removeDraftConversation(conversationId);
+      // Report a failed creation in the composer that initiated it. A normal
+      // draft removal does not carry the draft's banner into that composer.
+      if (draftIsVisible) publishChatError(currentChatVisit(), errorMessage(error));
       throw error;
     });
     trackDraftSave(conversationId, operation);
@@ -2148,7 +2227,8 @@ function App() {
 
   // The one writer of navigation. The ref changes at once, so code that runs
   // before the next render reads the new conversation.
-  function navigate(next: Navigation) {
+  function navigate(next: Navigation, preserveChatVisit = false) {
+    updateChatVisit(chatViewKey(next, workspaceTabsStore.getSnapshot()), preserveChatVisit);
     navigationRef.current = next;
     currentConversationIdRef.current = navigationConversationId(
       next,
@@ -2169,7 +2249,8 @@ function App() {
     if (featureFlagStore.getSnapshot().workspaceTabs) {
       return openConversationTab(conversationId, options);
     }
-    const show = () => navigate(legacyNavigation(conversationId));
+    if (options.activate === false) return null;
+    const show = () => navigate(legacyNavigation(conversationId), options.preserveChatVisit);
     if (options.load === false) {
       show();
       return null;
@@ -3093,6 +3174,7 @@ function App() {
       updateTerminalOpening(summary.id, { type: "start" });
       await openConversation(summary.id, { summary, load: false });
       setMessages([]);
+      const reportChatError = captureChatError(summary.id);
       const created = await agentSessionStore.create({
         agentKind,
         lane,
@@ -3107,7 +3189,7 @@ function App() {
         permissionMode: approvalPolicyForConversation(summary),
       });
       setTerminalFocusSessionId(created.id);
-      void watchTerminalOpening(created.id, summary.id);
+      void watchTerminalOpening(created.id, summary.id, reportChatError);
       terminalFocusBridge.request(created.id);
       void loadConversations().catch(() => undefined);
     } catch (error) {
@@ -3414,7 +3496,7 @@ function App() {
     const previousConversationId = currentConversationIdRef.current;
     setDotOpen(false);
     switchComposerDraft(conversationId);
-    navigate(next);
+    navigate(next, options.preserveChatVisit);
     if (options.load === false) {
       markMessagesConversation(conversationId);
       return Promise.resolve(null);
@@ -3442,6 +3524,7 @@ function App() {
     conversationId: string,
     pendingNewTurn: PendingNewTurn | null,
   ) {
+    const reportChatError = captureChatError(conversationId);
     const cancelNavigationGeneration =
       pendingNewTurn?.navigationGeneration ?? navigationGenerationRef.current;
     if (pendingNewTurn?.cancelDispatched) {
@@ -3468,7 +3551,7 @@ function App() {
           (pendingNewTurn !== null &&
             visibleConversationTarget === null));
       if (cancelStillVisible) {
-        setChatError(errorMessage(error));
+        reportChatError(errorMessage(error));
       }
     }
   }
@@ -3477,6 +3560,7 @@ function App() {
     conversationId: string,
     pendingNewTurn: PendingNewTurn | null,
   ) {
+    const reportChatError = captureChatError(conversationId);
     // Read the live translate function through the ref.
     const t = tRef.current;
     const turnState = conversationTurnState(conversationId);
@@ -3522,7 +3606,7 @@ function App() {
         preserveToolCalls: true,
         navigationGeneration: navigationGenerationRef.current,
       }).catch(() => undefined);
-      setChatError(null);
+      reportChatError(null);
     }
     appendNotice(conversationId, noticeText);
 
@@ -5547,6 +5631,7 @@ function App() {
     setUnviewedConversationIds((current) =>
       clearConversationUnviewed(current, conversationId),
     );
+    const clearChatError = captureChatError(conversationId);
     const startsNavigation = options.navigationGeneration === undefined;
     if (startsNavigation && conversationId !== currentConversationIdRef.current) setDotOpen(false);
     pendingConversationLoadRef.current = conversationId;
@@ -5631,7 +5716,7 @@ function App() {
       });
       switchComposerDraft(conversationId);
       options.onApplied?.();
-      setChatError(null);
+      clearChatError(null);
 
       const conversation = conversationsRef.current.find(
         (item) => item.id === conversationId,
@@ -5660,12 +5745,13 @@ function App() {
         setSelectedProjectId(conversationProjectId);
       }
       if (conversation?.projectId) {
+        const reportChatError = captureChatError(conversationId);
         void ipc.project.open({ id: conversation.projectId })
           .then(() => loadProjects())
           .catch((error) => {
             // The chat still works; the user must see the project problem.
             console.error("project_open failed on conversation load", error);
-            setChatError(errorMessage(error));
+            reportChatError(errorMessage(error));
           });
       }
       return rows;
@@ -5878,7 +5964,7 @@ function App() {
           });
         } else if (connectionReads.isLatest("models", ticket)) {
           void publishAgentAccounts(ticket, agentAccounts);
-          setChatError(errorMessage(modelRead.reason));
+          captureChatError()(errorMessage(modelRead.reason));
         }
         endModelRead(ticket);
         if (pendingModelReadRef.current === null) reconcileModelDefaults();
@@ -5904,7 +5990,7 @@ function App() {
       } catch (error) {
         if (!cancelled) {
           void publishAgentAccounts(ticket, agentAccounts);
-          setChatError(errorMessage(error));
+          captureChatError()(errorMessage(error));
         }
       } finally {
         endModelRead(ticket);
@@ -5925,7 +6011,7 @@ function App() {
   // opens an async gap that can drop deltas and terminal events.
   useEffect(() => {
     void conversationTurnStore.connect().catch((error) =>
-      setChatError(errorMessage(error)),
+      captureChatError()(errorMessage(error)),
     );
 
     return () => {
@@ -7049,6 +7135,7 @@ function App() {
   // false when the regular pipeline should handle the send.
   async function sendIntoConversationTerminal(input: {
     conversationId: string | null;
+    chatErrorVisit: number | undefined;
     text: string;
     agentBackend: import("./types").AgentBackend | null;
     model: string;
@@ -7056,6 +7143,8 @@ function App() {
     projectId: number | null;
     permissionMode: ApprovalPolicy;
   }): Promise<boolean> {
+    const { chatErrorVisit } = input;
+    const reportChatError = (message: string) => publishChatError(chatErrorVisit, message);
     const agentKind = agentKindForBackend(input.agentBackend);
     if (!agentKind) return false;
     const snapshot = agentSessionStore.getSnapshot();
@@ -7114,8 +7203,14 @@ function App() {
         conversationId = summary.id;
         conversationSummary = summary;
         conversationTitle = summary.title;
-        switchComposerDraft(conversationId, true);
-        void openConversation(conversationId, { summary, load: false });
+        const stillVisible = chatErrorVisit === currentChatVisit();
+        if (stillVisible) switchComposerDraft(conversationId, true);
+        void openConversation(conversationId, {
+          summary,
+          load: false,
+          activate: stillVisible,
+          preserveChatVisit: stillVisible,
+        });
         void loadConversations();
       }
       updateTerminalOpening(conversationId, { type: "start" });
@@ -7156,12 +7251,12 @@ function App() {
         const summary = await ipc.storage.consumeConversationDraft({ conversationId });
         upsertConversationSummary(summary);
       } catch (error) {
-        setChatError(errorMessage(error));
+        reportChatError(errorMessage(error));
       }
       if (promptAtSpawn) {
-        void watchTerminalOpening(sessionId, conversationId);
+        void watchTerminalOpening(sessionId, conversationId, reportChatError);
       } else {
-        void deliverTextToTerminal(sessionId, conversationId, input.text);
+        void deliverTextToTerminal(sessionId, conversationId, input.text, reportChatError);
       }
       return true;
     } catch (error) {
@@ -7175,14 +7270,18 @@ function App() {
           restoreComposerDraftLocally(conversationId, savedDraft, []);
         }
       }
-      setChatError(message);
+      reportChatError(message);
       return true;
     }
   }
 
   // The message already rode along as the CLI's prompt argument; this only
   // waits for terminal output before it clears the opening spinner.
-  async function watchTerminalOpening(sessionId: string, conversationId: string) {
+  async function watchTerminalOpening(
+    sessionId: string,
+    conversationId: string,
+    reportChatError: (message: string) => void,
+  ) {
     try {
       const deadline = Date.now() + 15_000;
       for (;;) {
@@ -7205,7 +7304,7 @@ function App() {
     } catch (error) {
       const message = errorMessage(error);
       updateTerminalOpening(conversationId, { type: "fail", message });
-      setChatError(message);
+      reportChatError(message);
     }
   }
 
@@ -7215,6 +7314,7 @@ function App() {
     sessionId: string,
     conversationId: string,
     text: string,
+    reportChatError: (message: string) => void,
   ) {
     try {
       const deadline = Date.now() + 15_000;
@@ -7251,7 +7351,7 @@ function App() {
     } catch (error) {
       const message = errorMessage(error);
       updateTerminalOpening(conversationId, { type: "fail", message });
-      setChatError(message);
+      reportChatError(message);
     }
   }
 
@@ -7327,6 +7427,7 @@ function App() {
   }
 
   function handleGoalSignal(payload: ChatDeltaPayload) {
+    const reportChatError = captureChatError(payload.conversationId);
     if (!payload.goalSignal) {
       return;
     }
@@ -7340,7 +7441,7 @@ function App() {
     if (payload.goalSignal === "done") {
       appendNotice(payload.conversationId, t("Goal completed: {goal}", { goal }));
       void clearGoalSilently(payload.conversationId).catch((error) =>
-        setChatError(errorMessage(error)),
+        reportChatError(errorMessage(error)),
       );
       return;
     }
@@ -7456,6 +7557,7 @@ function App() {
     text: string,
     mentions: string[] = [],
   ) {
+    const reportChatError = captureChatError();
     const conversationId = conversationTargetForNewInput();
     if (!conversationId) {
       throw new Error(t("The conversation is not ready for steering yet."));
@@ -7466,7 +7568,7 @@ function App() {
         text,
         mentions: mentions.length > 0 ? mentions : undefined,
       });
-      setChatError(null);
+      reportChatError(null);
       if (currentConversationIdRef.current === conversationId) {
         const conversation = conversationsRef.current.find(
           (item) => item.id === conversationId,
@@ -7486,7 +7588,7 @@ function App() {
         setTranscriptScrollSignal((current) => current + 1);
       }
     } catch (error) {
-      setChatError(errorMessage(error));
+      reportChatError(errorMessage(error));
       throw error;
     }
   }
@@ -7631,6 +7733,9 @@ function App() {
         : conversationTargetForNewInput();
     if (startingConversationId && (reattachedHandoff.current?.conversationId === startingConversationId ||
         (replaying.current.has(startingConversationId) && !options.handoff))) return;
+    const chatErrorVisit = conversationTargetForNewInput() === startingConversationId
+      ? currentChatVisit() : undefined;
+    const reportChatError = (message: string | null) => publishChatError(chatErrorVisit, message);
     const startingTurnKey = conversationTurnKey(startingConversationId);
     const startingTurnState = conversationTurnState(startingConversationId);
     if (
@@ -7757,7 +7862,7 @@ function App() {
         const launch = target && handoffLaunch(target, provider === "claude" ? requestModel : modelsRef.current.find((model) => model.agentBackend === "claude_session")?.id ?? "");
         const model = launch && modelsRef.current.find((model) => model.agentBackend === launch.agentBackend && requestModelForChatModel(model, model.id) === launch.model);
         if (!launch || !model) {
-          setChatError(t("No connected subscription is available. Check the usage limits in AI connections."));
+          reportChatError(t("No connected subscription is available. Check the usage limits in AI connections."));
           return;
         }
         requestModelInfo = model;
@@ -7786,12 +7891,12 @@ function App() {
         : resolveInputRoute(trimmedText, requestProjectId);
     if (inputRoute.kind === "blocked_shell") {
       if (inputRoute.reason === "project_required") {
-        setChatError(t("Shell mode requires a project."));
+        reportChatError(t("Shell mode requires a project."));
       }
       return;
     }
     if (inputRoute.kind === "shell" && attachments.length > 0) {
-      setChatError(
+      reportChatError(
         t("Image attachments are only available for chat messages, not shell commands."),
       );
       return;
@@ -7823,6 +7928,7 @@ function App() {
       attachments.length === 0 &&
       (await sendIntoConversationTerminal({
         conversationId: startingConversationId,
+        chatErrorVisit,
         text: trimmedText,
         agentBackend: requestAgentBackend,
         model: requestModel,
@@ -7866,12 +7972,14 @@ function App() {
         : null;
     const turnIsVisible = (conversationId: string | null) =>
       navigationIsCurrent(turnNavigationGeneration) &&
+      (pendingNewTurn === null || chatErrorVisit === currentChatVisit()) &&
       pendingNewTurn?.freshViewRequested !== true &&
       (currentConversationIdRef.current === conversationId ||
         (startingConversationId === null &&
           currentConversationIdRef.current === null));
     conversationTurnStore.setConversationTurnState(startingTurnKey, {
       startedAt: Date.now(),
+      chatErrorVisit,
       pendingNewTurn,
       cancelRequested: false,
       normalCancelRequested: false,
@@ -7901,7 +8009,7 @@ function App() {
       updateTerminalOpening(startingTurnKey, { type: "start" });
     }
     if (turnIsVisible(startingConversationId)) {
-      setChatError(null);
+      reportChatError(null);
     }
     if (startingConversationId) {
       conversationTurnStore.setStreamBuffer(startingConversationId, "");
@@ -8033,7 +8141,7 @@ function App() {
       appendSkippedMentionNotices(response.conversationId, response.skippedMentions);
       if (turnIsVisible(response.conversationId)) {
         switchComposerDraft(response.conversationId, true);
-        void openConversation(response.conversationId, { load: false });
+        void openConversation(response.conversationId, { load: false, preserveChatVisit: pendingNewTurn !== null });
         await loadMessages(response.conversationId, {
           preserveToolCalls: true,
           navigationGeneration: turnNavigationGeneration,
@@ -8105,6 +8213,7 @@ function App() {
       }
       const failedTurnState = conversationTurnState(requestConversationId);
       if (
+        chatErrorVisit === currentChatVisit() &&
         !failedTurnState?.cancelAndRevertTurn &&
         turnIsVisible(requestConversationId) &&
         (!requestConversationId ||
@@ -8124,7 +8233,7 @@ function App() {
         } else {
           workspaceBusyRetryRef.current = null;
         }
-        setChatError(message);
+        reportChatError(message);
       }
       if (!conversationsReloaded) {
         await loadConversations().catch(() => undefined);
@@ -8374,6 +8483,10 @@ function App() {
     }
 
     const conversationId = message.conversationId;
+    const chatErrorVisit = currentConversationIdRef.current === conversationId
+      ? currentChatVisit()
+      : undefined;
+    const reportChatError = (message: string | null) => publishChatError(chatErrorVisit, message);
     const regenerateNavigationGeneration = navigationGenerationRef.current;
     const regenerateIsVisible = () =>
       navigationIsCurrent(regenerateNavigationGeneration) &&
@@ -8385,7 +8498,7 @@ function App() {
       (conversation) => conversation.id === conversationId,
     );
     if (!regenerateConversation) {
-      setChatError(t("Conversation is no longer available."));
+      reportChatError(t("Conversation is no longer available."));
       return;
     }
     const requestSettings = requestSettingsForConversation(
@@ -8402,6 +8515,7 @@ function App() {
     let turnFailed = false;
     conversationTurnStore.setConversationTurnState(conversationId, {
       startedAt: Date.now(),
+      chatErrorVisit,
       pendingNewTurn: null,
       cancelRequested: false,
       normalCancelRequested: false,
@@ -8422,7 +8536,7 @@ function App() {
     );
     setConversationRunning(conversationId, true);
     conversationTurnStore.setStreamBuffer(conversationId, "");
-    setChatError(null);
+    reportChatError(null);
     setReasoningByConversation((current) => ({
       ...current,
       [conversationId]: "",
@@ -8489,7 +8603,7 @@ function App() {
         regenerateIsVisible() &&
         !deletedConversationIdsRef.current.has(conversationId)
       ) {
-        setChatError(errorMessage(error));
+        reportChatError(errorMessage(error));
       }
       await loadConversations().catch(() => undefined);
       await refreshStatus().catch(() => undefined);
@@ -8646,6 +8760,7 @@ function App() {
         draftSaveTimersRef.current.delete(conversationId);
       }
       await ipc.storage.deleteConversation({ conversationId });
+      conversationTurnStore.forgetNativeContextReset(conversationId);
       if (tabsOn) {
         const wasVisible = conversationId === currentConversationIdRef.current;
         workspaceTabsStore.close(conversationTabKey(conversationId));
@@ -9318,6 +9433,8 @@ function App() {
   ) {
     setDotOpen(false);
     beginNavigation();
+    // An explicit New task also ends a visit from an empty composer.
+    resetChatVisit(chatVisitRef.current.key);
     textDraftRef.current = options.text === true;
     setTextDraft(textDraftRef.current);
     pendingConversationNavigationRef.current = null;
@@ -9347,7 +9464,6 @@ function App() {
     setDraftWorkflowMode("default");
     setDraftFastMode(defaults.fastMode);
     setTaskFindOpen(false);
-    setChatError(null);
   }
 
   function startNewConversation() {
@@ -9380,6 +9496,8 @@ function App() {
   }
 
   async function handleSetConversationGoal(goal: string | null) {
+    const visit = currentChatVisit();
+    const reportChatError = captureChatError();
     try {
       const creatingConversation = currentConversationIdRef.current === null;
       let summary = await ipc.storage.setConversationGoal({
@@ -9423,9 +9541,15 @@ function App() {
             enabled: true,
           });
       }
-      switchComposerDraft(summary.id, creatingConversation);
-      void openConversation(summary.id, { summary, load: false });
-      setChatError(null);
+      const stillVisible = visit === currentChatVisit();
+      if (stillVisible) switchComposerDraft(summary.id, creatingConversation);
+      void openConversation(summary.id, {
+        summary,
+        load: false,
+        activate: stillVisible,
+        preserveChatVisit: creatingConversation && stillVisible,
+      });
+      reportChatError(null);
       upsertConversationSummary(summary);
       purgeGoalKickoffs(summary.id);
       if (goal !== null) {
@@ -9444,7 +9568,7 @@ function App() {
       }
       await loadConversations();
     } catch (error) {
-      setChatError(errorMessage(error));
+      reportChatError(errorMessage(error));
     }
   }
 
@@ -10868,7 +10992,10 @@ function App() {
             }
             setTurnStops((current) => ({ ...current, [payload.conversationId]: stop }));
           }
-        } else if (payload.kind === "delta" || payload.kind === "done") {
+        } else if (
+          (payload.kind === "delta" && payload.nativeContextReset !== true) ||
+          payload.kind === "done"
+        ) {
           clearTurnStop(payload.conversationId);
         }
       })
@@ -12497,7 +12624,7 @@ function App() {
                       void handleRegenerateMessage(message)
                     }
                     onRunInNewWorktree={
-                      workspaceBusyRetryRef.current
+                      chatError && workspaceBusyRetryRef.current
                         ? handleRunInNewWorktree
                         : undefined
                     }
@@ -12605,6 +12732,14 @@ function App() {
                       ) : null
                     }
                   />
+                  <div className="flex-none" role="status">
+                    {currentConversationId &&
+                    nativeContextResetConversationIds.has(currentConversationId) ? (
+                      <p className="mx-auto max-w-3xl px-6 py-2 text-xs text-content-muted">
+                        {t("The agent could not restore the previous context after restart. Your chat history is still here.")}
+                      </p>
+                    ) : null}
+                  </div>
                   {status.sidecar?.state === "error" && messages.length === 0 ? (
                     <details className="mx-auto mb-3 w-[calc(100%-2rem)] max-w-md flex-none rounded-lg border border-surface-border/25 bg-surface-raised/35 px-3 py-2 text-xs text-content-muted">
                       <summary className="cursor-pointer list-none font-medium text-content-secondary focus:outline-none focus:ring-2 focus:ring-accent/30">

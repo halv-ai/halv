@@ -411,6 +411,29 @@ test("reduces every chat delta kind", async (t) => {
     ]);
   });
 
+  await t.test("an error from an earlier visit does not publish a banner", () => {
+    const state = emptyConversationTurnStoreState();
+    state.conversationTurnStates.set(conversationId, {
+      startedAt: 1,
+      pendingNewTurn: null,
+      cancelRequested: false,
+      normalCancelRequested: false,
+      cancelAndRevertRequested: false,
+      cancelAndRevertDispatched: false,
+      cancelAndRevertPending: false,
+      cancelAndRevertTurn: false,
+      cancelAndRevertDrain: false,
+      stopAndRevertAvailable: true,
+      chatErrorVisit: 1,
+    });
+    const delta = { conversationId, kind: "error", text: "Failure" } as const;
+    const sameVisit = reduceChatDelta(state, delta, { ...context(), chatErrorVisit: 1 });
+    const laterVisit = reduceChatDelta(state, delta, { ...context(), chatErrorVisit: 2 });
+    assert.ok(sameVisit.effects.some((effect) => effect.type === "setChatError"));
+    assert.ok(laterVisit.effects.some((effect) => effect.type === "finishStreamingAssistant"));
+    assert.ok(!laterVisit.effects.some((effect) => effect.type === "setChatError"));
+  });
+
   await t.test("tool_call", () => {
     const result = reduceChatDelta(
       emptyConversationTurnStoreState(),
@@ -563,6 +586,62 @@ test("reduces every chat delta kind", async (t) => {
       explanation: "Check",
       plan,
     });
+  });
+});
+
+test("a native context reset is one notice for its conversation and has no turn effects", () => {
+  const state = emptyConversationTurnStoreState();
+  const resetConversationId = "conversation-reset";
+  state.conversationTurnStates.set(NEW_THREAD, {
+    startedAt: 1,
+    pendingNewTurn: {
+      conversationId: null,
+      freshViewRequested: false,
+      cancelDispatched: false,
+      navigationGeneration: 1,
+      knownConversationIds: new Set(),
+    },
+    cancelRequested: false,
+    normalCancelRequested: false,
+    cancelAndRevertRequested: false,
+    cancelAndRevertDispatched: false,
+    cancelAndRevertPending: false,
+    cancelAndRevertTurn: false,
+    cancelAndRevertDrain: false,
+    stopAndRevertAvailable: true,
+  });
+  state.runningConversationIds.add(NEW_THREAD);
+  const notice = {
+    conversationId: resetConversationId,
+    kind: "delta",
+    nativeContextReset: true,
+  } satisfies ChatDeltaPayload;
+
+  const result = reduceChatDelta(state, notice, context());
+  assert.deepEqual(result.effects, []);
+  assert.deepEqual(
+    result.state.nativeContextResetConversationIds,
+    new Set([resetConversationId]),
+  );
+  assert.equal(result.state.conversationTurnStates, state.conversationTurnStates);
+  assert.equal(result.state.runningConversationIds, state.runningConversationIds);
+  assert.equal(result.state.streamBuffersByConversation, state.streamBuffersByConversation);
+
+  const viewResetConversation = {
+    ...context(),
+    currentConversationId: resetConversationId,
+  };
+  const duplicate = reduceChatDelta(result.state, notice, viewResetConversation);
+  assert.equal(duplicate.state, result.state);
+  assert.deepEqual(duplicate.effects, []);
+
+  const deletedContext = {
+    ...context(),
+    deletedConversationIds: new Set([resetConversationId]),
+  };
+  assert.deepEqual(reduceChatDelta(state, notice, deletedContext), {
+    state,
+    effects: [],
   });
 });
 

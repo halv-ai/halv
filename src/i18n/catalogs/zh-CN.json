@@ -1796,6 +1796,7 @@
   "The agent and how you signed in (app, API key, or CLI)": "代理以及你的登录方式（应用、API 密钥或 CLI）",
   "The agent process stopped. Check the terminal output, then retry in the same folder and lane.": "代理进程已停止。请检查终端输出，然后在同一文件夹和连接中重试。",
   "The agent ran on {models}, not on the routed model.": "该智能体在 {models} 上运行，而不是路由的模型。",
+  "The agent could not restore the previous context after restart. Your chat history is still here.": "重启后，智能体未能恢复之前的上下文。聊天记录仍然保留。",
   "The agent terminal did not become ready to receive the message.": "代理终端未准备好接收消息。",
   "The agent terminal exited before the message could be delivered.": "The agent terminal exited before the message could be delivered.",
   "The agent terminal exited while opening.": "The agent terminal exited while opening.",

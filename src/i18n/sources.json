@@ -1794,6 +1794,7 @@
   "That message is no longer in this conversation — it may have been reverted. Refreshing the thread.",
   "The Headroom proxy failed to start or stopped",
   "The agent and how you signed in (app, API key, or CLI)",
+  "The agent could not restore the previous context after restart. Your chat history is still here.",
   "The agent process stopped. Check the terminal output, then retry in the same folder and lane.",
   "The agent ran on {models}, not on the routed model.",
   "The agent terminal did not become ready to receive the message.",

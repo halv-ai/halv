@@ -3,7 +3,7 @@ import type { WalletState } from "../../src/accountWallet";
 import type { TurnStop } from "../../src/agentHandoff";
 import type { HarnessPendingHandoff } from "../../src/harness/mock-ipc";
 import type { ConversationSummary, StoredMessage } from "../../src/types";
-import { stripTab } from "./workspaceTabsProbe";
+import { activeTab, openFromSearch, stripTab, treeRow } from "./workspaceTabsProbe";
 
 const SETTING = "halv.agent-auto-continue.v1";
 const ENABLED = { enabled: true, offered: true };
@@ -415,6 +415,94 @@ test("a new agent chat skips a limited default account before its first send", a
   expect(newChat).toMatchObject({ agentBackend: "claude_session", accountId: CLAUDE_PERSONAL,
     freshSession: false, automaticContinuation: false, text: FOLLOW_UP });
 });
+
+for (const navigate of [true, false]) {
+  test(`a blocked queued send ${navigate ? "leaves B and reopened A clean" : "shows the subscription notice in A"}`, async ({ page }) => {
+    await page.clock.setFixedTime(RESETS_AT - 60_000);
+    const wallet = {
+      ...WALLET,
+      claude: { ...WALLET.claude, accounts: [WALLET.claude.accounts[0]] },
+      codex: { ...WALLET.codex, handoffEligible: false },
+    };
+    await openHarness(page, "dark", ENABLED, wallet);
+    await openClaudeChat(page);
+    const turn = await page.evaluateHandle(async () => {
+      const ipcPath = "/src/ipc.ts";
+      const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+      const state = {
+        sends: [] as Array<Parameters<typeof ipc.chat.send>[0]>,
+        cancels: [] as Array<Parameters<typeof ipc.chat.cancel>[0]>,
+        release: () => {},
+        checkedLimit: false,
+      };
+      // Hold the first send before the harness persists any messages.
+      ipc.chat.send = (request) => {
+        state.sends.push(request);
+        return new Promise((_resolve, reject) => {
+          state.release = () => reject(new Error("Fixture: cancelled before submission"));
+        });
+      };
+      ipc.chat.cancel = async (request) => { state.cancels.push(request); };
+      return state;
+    });
+
+    await sendPrompt(page);
+    await expect.poll(() => turn.evaluate((state) => state.sends)).toMatchObject([
+      { agentBackend: "claude_session", text: PROMPT },
+    ]);
+    const conversationId = (await turn.evaluate((state) => state.sends[0].conversationId))!;
+    const aTab = page.locator(`[data-workspace-tab-key="conversation:${conversationId}"]`);
+    await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", `conversation:${conversationId}`);
+
+    const composer = page.getByRole("textbox", { name: "Message" });
+    await composer.fill(FOLLOW_UP);
+    await composer.press("Alt+Enter");
+    const queuedPrompt = page.getByText(FOLLOW_UP, { exact: true });
+    await expect(queuedPrompt).toBeVisible();
+    await page.getByRole("button", { name: "Stop response", exact: true }).first().click();
+    await expect.poll(() => turn.evaluate((state) => state.cancels)).toMatchObject([{ conversationId }]);
+
+    await turn.evaluate(async (state, { stop, wallet }) => {
+      const limitsPath = "/src/agentAutoContinue.ts";
+      const { usageLimitMemory } = await import(limitsPath) as typeof import("../../src/agentAutoContinue");
+      usageLimitMemory.record(stop, wallet);
+      const isLimited = usageLimitMemory.isLimited.bind(usageLimitMemory);
+      usageLimitMemory.isLimited = (...args) => {
+        const limited = isLimited(...args);
+        // Wait for the queued send to check the limit and for React to render.
+        if (limited && args[0] === "claude" && args[1] === stop.accountId) {
+          requestAnimationFrame(() => requestAnimationFrame(() => { state.checkedLimit = true; }));
+        }
+        return limited;
+      };
+    }, { stop: limit("claude", CLAUDE_WORK, "queued-first-send").turnStop, wallet });
+
+    const banner = page.locator("div.border-danger\\/40").filter({
+      hasText: "No connected subscription is available. Check the usage limits in AI connections.",
+    });
+    const bPrompt = page.locator('[data-message-id="api-user-1"]');
+    if (navigate) {
+      await openFromSearch(page, "Which reasoning levels", "Model capability notes");
+      await expect(bPrompt).toBeVisible();
+    }
+    await expect(banner).toHaveCount(0);
+    await turn.evaluate((state) => state.release());
+    await expect.poll(() => turn.evaluate((state) => state.checkedLimit)).toBe(true);
+    if (navigate) {
+      await expect(bPrompt).toBeVisible();
+      await expect(banner).toHaveCount(0);
+      await treeRow(page, `workspace:${WORKSPACE_ID}`).click();
+      await aTab.click();
+      await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", `conversation:${conversationId}`);
+      await expect(banner).toHaveCount(0);
+    } else {
+      await expect(banner).toBeVisible();
+    }
+    await expect(queuedPrompt).toHaveCount(0);
+    expect(await turn.evaluate((state) => state.sends.map((request) => request.text))).toEqual([PROMPT]);
+    expect(await storedUserTexts(page, conversationId)).toEqual([]);
+  });
+}
 
 // The mock database is in memory. Restore only its rows on reload, not
 // renderer state, wallet selection, stream state or the send log.
