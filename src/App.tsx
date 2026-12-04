@@ -37,9 +37,7 @@ import {
   currentTurnSavingsTokens,
   agentSessionTitle,
   forgetAgentSession,
-  listAgentSessionLaneOptions,
   probeForGhostty,
-  probeAgentSessions,
   restartLaneForAgentSession,
   resolvedAgentSessionModelForConversation,
   type AgentKind,
@@ -181,7 +179,12 @@ import {
   type AttentionQueueRow,
 } from "./useAttentionQueue";
 import type { SettingsConnectionsRequest } from "./components/SettingsConnections";
-import { WALLET_PROVIDERS, type WalletAccount, type WalletProvider } from "./accountWallet";
+import {
+  WALLET_PROVIDERS,
+  walletAccountsKey,
+  type WalletAccount,
+  type WalletProvider,
+} from "./accountWallet";
 import { useWalletSnapshot } from "./components/AccountWallet";
 import { WalletReconnectNotice } from "./components/WalletReconnectNotice";
 import { reconnectTargetForAgent } from "./walletReconnect";
@@ -982,7 +985,9 @@ function App() {
     useState<AgentSessionProbe | null>(null);
   const [connectGateAccountsResolved, setConnectGateAccountsResolved] =
     useState(false);
-  const connectGateRefreshGenerationRef = useRef(0);
+  const connectionReads = agentSessionStore.connectionReads;
+  const pendingModelReadRef = useRef<number | null>(null);
+  const pendingModelHydrationRef = useRef(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsMemoriesFocusSignal, setSettingsMemoriesFocusSignal] =
     useState(0);
@@ -1347,38 +1352,71 @@ function App() {
   >([]);
   const [credentialProfilesLoaded, setCredentialProfilesLoaded] =
     useState(false);
-  const refreshConnectGateAccounts = useCallback(async (
-    read: Promise<AgentAccountsRead> = readAgentAccounts(),
+  // The last credential profiles that a read gave. A failed profile read
+  // keeps them.
+  const credentialProfilesRef = useRef(credentialProfiles);
+  const writeCredentialProfiles = useCallback((
+    ticket: number,
+    profiles: CredentialProfile[] | null,
   ) => {
-    const generation = connectGateRefreshGenerationRef.current + 1;
-    connectGateRefreshGenerationRef.current = generation;
-    const { laneOptions, probe, profiles } = await read;
-    if (connectGateRefreshGenerationRef.current !== generation) {
-      return;
-    }
-    setConnectGateLaneOptions(
-      laneOptions.status === "fulfilled" ? laneOptions.value : [],
-    );
-    if (laneOptions.status === "fulfilled") {
-      // Terminal launches read the store copy. Keep it in step after re-login.
-      agentSessionStore.applyLaneOptions(laneOptions.value);
-    }
-    setConnectGateProbe(probe.status === "fulfilled" ? probe.value : null);
-    if (profiles.status === "fulfilled") {
-      setCredentialProfiles(profiles.value);
+    if (!connectionReads.isLatest("profiles", ticket)) return;
+    if (profiles !== null) {
+      credentialProfilesRef.current = profiles;
+      setCredentialProfiles(profiles);
     }
     setCredentialProfilesLoaded(true);
+  }, [connectionReads]);
+  const writeAgentAccounts = useCallback((
+    ticket: number,
+    laneOptions: AgentSessionLaneOptions | null,
+    probe: AgentSessionProbe | null,
+    profiles: CredentialProfile[] | null,
+  ) => {
+    if (!connectionReads.isLatest("accounts", ticket)) return false;
+    setConnectGateLaneOptions(laneOptions ?? []);
+    if (laneOptions) {
+      agentSessionStore.applyLaneOptions(laneOptions, ticket);
+    }
+    setConnectGateProbe(probe);
+    writeCredentialProfiles(ticket, profiles);
     setConnectGateAccountsResolved(true);
-  }, []);
+    return true;
+  }, [connectionReads, writeCredentialProfiles]);
+  async function publishAgentAccounts(ticket: number, read: Promise<AgentAccountsRead>) {
+    const { laneOptions, probe, profiles } = await read;
+    writeAgentAccounts(
+      ticket,
+      laneOptions.status === "fulfilled" ? laneOptions.value : null,
+      probe.status === "fulfilled" ? probe.value : null,
+      profiles.status === "fulfilled" ? profiles.value : null,
+    );
+  }
   // A wallet switch changes which login each CLI lane reports.
   const walletSnapshot = useWalletSnapshot();
   const walletVersion = walletSnapshot.version;
   const walletVersionSeenRef = useRef(walletVersion);
+  const walletAccounts = walletAccountsKey(walletSnapshot.state);
+  const walletAccountsSeenRef = useRef(walletAccounts);
   useEffect(() => {
+    // The first load of the wallet keeps the version. It sets the accounts
+    // to compare with, so the first switch after it is not a new account.
+    const accountsChanged = walletAccountsSeenRef.current !== walletAccounts;
+    walletAccountsSeenRef.current = walletAccounts;
     if (walletVersionSeenRef.current === walletVersion) return;
     walletVersionSeenRef.current = walletVersion;
-    void refreshConnectGateAccounts();
-  }, [refreshConnectGateAccounts, walletVersion]);
+    // A new account or a sign-in (Add account, the sign-in to a listed
+    // account) can connect an agent. A switch alone only refreshes
+    // accounts. If it overtakes a model read, carry that refresh forward
+    // with the new lanes instead of losing it.
+    if (accountsChanged || pendingModelReadRef.current !== null) {
+      void refreshConnectGateAndModels(accountsChanged ? "connections" : "account-switch");
+    } else {
+      const ticket = connectionReads.start("accounts", "profiles", "terminalLanes");
+      void publishAgentAccounts(ticket, readAgentAccounts());
+    }
+    // Only a new wallet version should trigger the read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walletAccounts, walletVersion]);
   const [draftCredentialProfileId, setDraftCredentialProfileId] = useState<
     string | null
   >(null);
@@ -1434,6 +1472,13 @@ function App() {
   const selectedModelRef = useRef(defaultModels[0].id);
   const selectedEffortRef = useRef(defaultModels[0].defaultEffort);
   const modelsRef = useRef(defaultModels);
+  const modelContextRef = useRef<Pick<ModelInputsRead, "laneOptions" | "auth"> | null>(null);
+  // Set when a model read publishes its catalog. Until then the list is
+  // the fallback list, which can lack the saved model of a conversation.
+  const modelCatalogAcceptedRef = useRef(false);
+  // The open conversation whose settings came from the fallback list. The
+  // first published catalog resolves its saved model again.
+  const provisionalConversationSettingsRef = useRef<string | null>(null);
   const conversationRequestSettingsRef = useRef(
     new Map<string, ConversationRequestSettings>(),
   );
@@ -3249,6 +3294,7 @@ function App() {
     patch: Partial<ConversationDefaults>,
   ): Promise<void> {
     if (patch.model !== undefined) {
+      pendingModelHydrationRef.current = false;
       hasExplicitDefaultModelRef.current = true;
     }
     const next = { ...conversationDefaultsRef.current, ...patch };
@@ -4776,21 +4822,15 @@ function App() {
     function refreshGateOnFocus() {
       // The gate, the status and the model list share one read, so each
       // command runs once. The CLI probes are slow, even off the main thread.
-      const read = readFocusRefresh();
-      void refreshConnectGateAccounts(read.agentAccounts);
-      void refreshStatus(read.status);
-      void loadModels(read.modelInputs).catch((error) =>
-        console.error("Model list refresh failed", error),
-      );
+      void refreshConnectGateAndModels("focus");
     }
 
-    void refreshConnectGateAccounts();
     const refreshTimer = window.setInterval(() => {
       if (document.visibilityState === "visible") refreshGateOnFocus();
     }, 5 * 60 * 1000);
     window.addEventListener("focus", refreshGateOnFocus);
     return () => { window.removeEventListener("focus", refreshGateOnFocus); window.clearInterval(refreshTimer); };
-  }, [refreshConnectGateAccounts]);
+  }, []);
 
   useEffect(() => {
     setGateNowMs(Date.now());
@@ -4863,10 +4903,9 @@ function App() {
   }
 
   async function loadCredentialProfiles() {
+    const ticket = connectionReads.start("profiles");
     const profiles = await ipc.storage.listCredentialProfiles();
-    setCredentialProfiles(profiles);
-    setCredentialProfilesLoaded(true);
-    return profiles;
+    writeCredentialProfiles(ticket, profiles);
   }
 
   function handleCredentialProfileChange(
@@ -4880,8 +4919,10 @@ function App() {
     setDraftCredentialProfileId(credentialProfileId);
   }
 
+  // Settings > AI connections can connect an agent (Connect, Install &
+  // connect, Add account, Sign in to account), so the models reload too.
   function refreshCredentialProfilesAfterSettingsChange() {
-    void Promise.all([loadCredentialProfiles(), loadConversations()]).catch(
+    void Promise.all([refreshConnectGateAndModels(), loadConversations()]).catch(
       () => undefined,
     );
   }
@@ -5208,10 +5249,18 @@ function App() {
       );
       if (conversation) {
         const requestSettings = requestSettingsForConversation(conversation, false);
-        conversationRequestSettingsRef.current.set(
-          conversationId,
-          requestSettings,
-        );
+        if (modelCatalogAcceptedRef.current) {
+          conversationRequestSettingsRef.current.set(
+            conversationId,
+            requestSettings,
+          );
+          provisionalConversationSettingsRef.current = null;
+        } else {
+          // No model read has published a catalog yet. Do not store a
+          // model of the fallback list: the catalog resolves the saved
+          // model when it comes.
+          provisionalConversationSettingsRef.current = conversationId;
+        }
         setSelectedModel(requestSettings.model);
         setSelectedEffort(requestSettings.effort);
         // Follow the conversation's project on screen, but do not persist:
@@ -5252,23 +5301,58 @@ function App() {
     return threads;
   }
 
-  async function loadModels(
-    read: Promise<ModelInputsRead> = readModelInputs(),
+  function startModelRead() {
+    const ticket = connectionReads.start("models", "accounts", "profiles", "terminalLanes");
+    pendingModelReadRef.current = ticket;
+    return ticket;
+  }
+
+  function endModelRead(ticket: number) {
+    if (pendingModelReadRef.current === ticket) pendingModelReadRef.current = null;
+  }
+
+  function publishModels(
+    ticket: number,
+    { modelRows, laneOptions, probe, auth, profiles }: Omit<ModelInputsRead, "probe"> & {
+      probe: AgentSessionProbe | null;
+    },
   ) {
-    const { modelRows, laneOptions, probe, auth, profiles } = await read;
-    setConnectGateLaneOptions(laneOptions);
-    setConnectGateProbe(probe);
-    setCredentialProfiles(profiles);
-    setCredentialProfilesLoaded(true);
+    if (!connectionReads.isLatest("models", ticket)) return false;
+    if (!writeAgentAccounts(ticket, laneOptions, probe, profiles)) return false;
+    // Publish the catalog with the lanes that can release the gate. Update
+    // the ref now so conversation restore does not wait for a render.
     const nativeModels = modelRows.length > 0 ? modelRows : defaultModels;
-    const nextModels = composerModelsWithAgentSessions(
-      nativeModels,
-      laneOptions,
-      probe,
-    );
-    const nextConnections = connectGateConnections(laneOptions, profiles);
-    const nextVisibleModels = visibleComposerModels(nextModels, {
-      proMode,
+    const nextModels = composerModelsWithAgentSessions(nativeModels, laneOptions, probe);
+    modelContextRef.current = { laneOptions, auth };
+    modelsRef.current = nextModels;
+    setModels(nextModels);
+    modelCatalogAcceptedRef.current = true;
+    resolveProvisionalConversationSettings();
+    return true;
+  }
+
+  // A conversation that opened before the first catalog keeps its saved
+  // model until a catalog can resolve it. A choice of the user in the
+  // composer stores settings for the conversation, and these win here.
+  function resolveProvisionalConversationSettings() {
+    const conversationId = provisionalConversationSettingsRef.current;
+    provisionalConversationSettingsRef.current = null;
+    if (!conversationId || conversationId !== currentConversationIdRef.current) return;
+    const conversation = conversationsRef.current.find((item) => item.id === conversationId);
+    if (!conversation) return;
+    const requestSettings = requestSettingsForConversation(conversation, false);
+    conversationRequestSettingsRef.current.set(conversationId, requestSettings);
+    setSelectedModel(requestSettings.model);
+    setSelectedEffort(requestSettings.effort);
+  }
+
+  function reconcileModelDefaults(keepDraftModel = false) {
+    const context = modelContextRef.current;
+    if (!context) return;
+    const { laneOptions, auth } = context;
+    const nextConnections = connectGateConnections(laneOptions, credentialProfilesRef.current);
+    const nextVisibleModels = visibleComposerModels(modelsRef.current, {
+      proMode: agentSessionProModeStore.getSnapshot(),
       agentBackend: null,
       directApiModelsAvailable:
         nextConnections.openai || nextConnections.anthropic,
@@ -5276,9 +5360,7 @@ function App() {
     const currentDefaults = conversationDefaultsRef.current;
     const nextDefaults = resolveConversationDefaults(
       {
-        defaultModel: hasExplicitDefaultModelRef.current
-          ? currentDefaults.model
-          : null,
+        defaultModel: hasExplicitDefaultModelRef.current ? currentDefaults.model : null,
         defaultEffort: currentDefaults.effort,
         defaultAgentMode: currentDefaults.agentMode,
         defaultApprovalPolicy: currentDefaults.approvalPolicy,
@@ -5288,25 +5370,19 @@ function App() {
       nextConnections,
       auth,
     );
-    setModels(nextModels);
     if (!nextDefaults) return;
     conversationDefaultsRef.current = nextDefaults;
-    setSelectedModel((current) =>
-      !hasExplicitDefaultModelRef.current &&
-      currentConversationIdRef.current === null
-        ? nextDefaults.model
-        : nextVisibleModels.some((model) => model.id === current)
-        ? current
-        : nextDefaults.model,
-    );
-    setSelectedEffort((current) => {
-      const activeModel =
-        nextModels.find((model) => model.id === selectedModelRef.current) ??
-        nextModels[0];
-      return activeModel.reasoningEfforts.includes(current)
-        ? current
-        : activeModel.defaultEffort;
-    });
+    const useHydratedDefaults = pendingModelHydrationRef.current;
+    pendingModelHydrationRef.current = false;
+    const draft = currentConversationIdRef.current === null;
+    if (draft && (useHydratedDefaults || (!keepDraftModel && !hasExplicitDefaultModelRef.current))) {
+      setSelectedModel(nextDefaults.model);
+      if (useHydratedDefaults) setSelectedEffort(nextDefaults.effort);
+    } else {
+      setSelectedModel((current) =>
+        nextVisibleModels.some((model) => model.id === current) ? current : nextDefaults.model,
+      );
+    }
   }
 
   useEffect(() => {
@@ -5366,22 +5442,23 @@ function App() {
     let cancelled = false;
 
     async function loadInitialData() {
+      const ticket = startModelRead();
+      const agentAccounts = readAgentAccounts();
       try {
         const [
-          modelRows,
+          modelRead,
           preferences,
-          laneOptions,
-          probe,
+          accounts,
           auth,
-          profiles,
           conversationRows,
         ] = await Promise.all([
-          ipc.chat.listModels(),
+          ipc.chat.listModels().then(
+            (value) => ({ status: "fulfilled", value }) as const,
+            (reason: unknown) => ({ status: "rejected", reason }) as const,
+          ),
           ipc.preferences.get().catch(() => null),
-          listAgentSessionLaneOptions().catch(() => []),
-          probeAgentSessions().catch(() => null),
+          agentAccounts,
           ipc.auth.credentialStatus().catch(() => null),
-          ipc.storage.listCredentialProfiles().catch(() => []),
           loadConversations(),
           loadProjects(),
           refreshSavingsTotals(),
@@ -5391,39 +5468,35 @@ function App() {
         if (cancelled) {
           return;
         }
-        const nativeModels = modelRows.length > 0 ? modelRows : defaultModels;
-        const nextModels = composerModelsWithAgentSessions(
-          nativeModels,
-          laneOptions,
-          probe,
-        );
-        setConnectGateLaneOptions(laneOptions);
-        setConnectGateProbe(probe);
-        setCredentialProfiles(profiles);
-        setCredentialProfilesLoaded(true);
-        hasExplicitDefaultModelRef.current = preferences?.defaultModel != null;
-        const initialConnections = connectGateConnections(
-          laneOptions,
-          profiles,
-        );
-        const initialVisibleModels = visibleComposerModels(nextModels, {
-          proMode,
-          agentBackend: null,
-          directApiModelsAvailable:
-            initialConnections.openai || initialConnections.anthropic,
-        });
-        const defaults = resolveConversationDefaults(
-          preferences,
-          initialVisibleModels,
-          initialConnections,
-          auth,
-        );
-        setModels(nextModels);
-        if (defaults) {
-          conversationDefaultsRef.current = defaults;
-          setSelectedModel(defaults.model);
-          setSelectedEffort(defaults.effort);
+        // Preferences are independent of the catalog read. Apply them even
+        // when focus or the wallet has already published a newer catalog.
+        const useHydratedDefaults = !hasExplicitDefaultModelRef.current;
+        const current = conversationDefaultsRef.current;
+        if (useHydratedDefaults) {
+          hasExplicitDefaultModelRef.current = preferences?.defaultModel != null;
+          pendingModelHydrationRef.current = true;
         }
+        conversationDefaultsRef.current = {
+          model: useHydratedDefaults ? preferences?.defaultModel ?? current.model : current.model,
+          effort: useHydratedDefaults ? preferences?.defaultEffort ?? current.effort : current.effort,
+          agentMode: preferences?.defaultAgentMode ?? true,
+          approvalPolicy: preferences?.defaultApprovalPolicy ?? null,
+          fastMode: preferences?.defaultFastMode ?? false,
+        };
+        if (modelRead.status === "fulfilled") {
+          publishModels(ticket, {
+            modelRows: modelRead.value,
+            laneOptions: accounts.laneOptions.status === "fulfilled" ? accounts.laneOptions.value : [],
+            probe: accounts.probe.status === "fulfilled" ? accounts.probe.value : null,
+            auth,
+            profiles: accounts.profiles.status === "fulfilled" ? accounts.profiles.value : null,
+          });
+        } else if (connectionReads.isLatest("models", ticket)) {
+          void publishAgentAccounts(ticket, agentAccounts);
+          setChatError(errorMessage(modelRead.reason));
+        }
+        endModelRead(ticket);
+        if (pendingModelReadRef.current === null) reconcileModelDefaults();
         setDraftAgentMode(agentModeForNewDraft());
         setDraftApprovalPolicy(preferences?.defaultApprovalPolicy ?? null);
         setDraftFastMode(preferences?.defaultFastMode ?? false);
@@ -5445,9 +5518,11 @@ function App() {
         }
       } catch (error) {
         if (!cancelled) {
+          void publishAgentAccounts(ticket, agentAccounts);
           setChatError(errorMessage(error));
         }
       } finally {
+        endModelRead(ticket);
         if (!cancelled) {
           setInitialDataLoaded(true);
         }
@@ -5564,10 +5639,6 @@ function App() {
   useEffect(() => {
     conversationsRef.current = conversations;
   }, [conversations]);
-
-  useEffect(() => {
-    modelsRef.current = models;
-  }, [models]);
 
   useEffect(() => {
     if (currentConversationIdRef.current) {
@@ -6176,9 +6247,7 @@ function App() {
   async function connectChatGpt() {
     const auth = await ipc.auth.loginChatgpt();
     setStatus((current) => ({ ...current, auth, error: null }));
-    await loadModels().catch((error) =>
-      console.error("Model list refresh failed", error),
-    );
+    await refreshConnectGateAndModels();
   }
 
   async function handleChatGptLogin() {
@@ -6233,9 +6302,7 @@ function App() {
     try {
       const auth = await ipc.auth.logout();
       setStatus((current) => ({ ...current, auth, error: null }));
-      await loadModels().catch((error) =>
-        console.error("Model list refresh failed", error),
-      );
+      await refreshConnectGateAndModels();
     } catch (error) {
       setStatus((current) => ({ ...current, error: errorMessage(error) }));
     }
@@ -6244,18 +6311,14 @@ function App() {
   async function setOpenAiApiKey(apiKey: string) {
     const auth = await ipc.auth.setApiKey({ apiKey });
     setStatus((current) => ({ ...current, auth, error: null }));
-    await loadModels().catch((error) =>
-      console.error("Model list refresh failed", error),
-    );
+    await refreshConnectGateAndModels();
   }
 
   async function setAnthropicApiKey(apiKey: string) {
     const anthropic = await ipc.auth.setAnthropicApiKey({ apiKey });
     const auth = await ipc.auth.credentialStatus();
     setStatus((current) => ({ ...current, anthropic, auth, error: null }));
-    await loadModels().catch((error) =>
-      console.error("Model list refresh failed", error),
-    );
+    await refreshConnectGateAndModels();
   }
 
   async function addZaiApiKey(apiKey: string) {
@@ -6265,10 +6328,7 @@ function App() {
       kind: "api_key",
       secret: apiKey,
     });
-    await refreshConnectGateAccounts();
-    await loadModels().catch((error) =>
-      console.error("Model list refresh failed", error),
-    );
+    await refreshConnectGateAndModels();
   }
 
   async function addGrokApiKey(apiKey: string) {
@@ -6278,22 +6338,36 @@ function App() {
       kind: "api_key",
       secret: apiKey,
     });
-    await refreshConnectGateAccounts();
-    await loadModels().catch((error) =>
-      console.error("Model list refresh failed", error),
-    );
+    await refreshConnectGateAndModels();
   }
 
   // The gate connects an agent in this session: a CLI install, a CLI login
   // or a wallet sign-in. One read feeds the model list and the gate. The
   // models land in the same render as the lanes that pass the gate, so the
   // first composer has the new agent's models.
-  async function refreshConnectGateAndModels() {
-    const agentAccounts = readAgentAccounts();
-    await loadModels(readModelInputs(agentAccounts)).catch((error) =>
-      console.error("Model list refresh failed", error),
-    );
-    await refreshConnectGateAccounts(agentAccounts);
+  async function refreshConnectGateAndModels(
+    trigger: "connections" | "account-switch" | "focus" = "connections",
+  ) {
+    const ticket = startModelRead();
+    const focusRead = trigger === "focus" ? readFocusRefresh() : null;
+    const agentAccounts = focusRead?.agentAccounts ?? readAgentAccounts();
+    if (focusRead) void refreshStatus(focusRead.status);
+    try {
+      const inputs = await (focusRead?.modelInputs ?? readModelInputs(agentAccounts));
+      if (publishModels(ticket, inputs)) {
+        reconcileModelDefaults(trigger === "account-switch");
+      }
+    } catch (error) {
+      console.error("Model list refresh failed", error);
+      // Keep the last catalog. A failed newest read does not make an older
+      // one current. The gate can still use the account data from this read.
+      await publishAgentAccounts(ticket, agentAccounts);
+      if (connectionReads.isLatest("models", ticket) && pendingModelHydrationRef.current) {
+        reconcileModelDefaults();
+      }
+    } finally {
+      endModelRead(ticket);
+    }
   }
 
   async function handleRestartSidecar() {
@@ -10681,10 +10755,7 @@ function App() {
           }
           setConnectGateState("passed");
         }}
-        onLoginChatGpt={async () => {
-          await connectChatGpt();
-          await refreshConnectGateAccounts();
-        }}
+        onLoginChatGpt={connectChatGpt}
         onSetAnthropicApiKey={setAnthropicApiKey}
         onSetOpenAiApiKey={setOpenAiApiKey}
         probe={connectGateProbe}
@@ -12164,9 +12235,7 @@ function App() {
         }
         onClose={() => {
           setAgentSessionsOpen(false);
-          void loadModels().catch((error) =>
-            console.error("Model list refresh failed", error),
-          );
+          void refreshConnectGateAndModels();
         }}
         onManageKeys={() => {
           setAgentSessionsOpen(false);

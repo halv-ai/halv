@@ -1,6 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
 import { AGENT_STATUS_SESSION_IDS as IDS } from "../../src/harness/agent-status.ts";
 import { openVisualState } from "./capture";
+import {
+  claudeLaneSignedIn,
+  claudeModelsInComposer,
+  composerCredentialProfiles,
+  composerModelGroups,
+  holdNextAgentAccountsRead,
+  proModeTitle,
+  responseOptions,
+  watchModelReads,
+} from "./composerModels";
 
 // The restart states reuse the agent status panes: the Codex pane rests
 // after a finished turn, and the Claude pane works.
@@ -628,3 +638,206 @@ test("a wallet row shows its full text in a tooltip, and its sign-in link is a 2
   await expect(signIn).toHaveCount(0);
   expect(await emails()).toEqual(before);
 });
+
+// A connected agent shows in the composer without a window focus. The
+// profile has ChatGPT only: Claude Code has no login and no wallet account.
+async function openChatWithoutClaude(page: Page) {
+  await page.goto("/ux-audit.html?state=chat-chatgpt-only");
+  // A cold dev server can take a while to serve the first page.
+  await expect(responseOptions(page)).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Audit agent refactor/ }).first().click();
+  await expect(responseOptions(page)).toBeVisible();
+  expect(await claudeModelsInComposer(page)).toBe(false);
+  return (await responseOptions(page).getAttribute("aria-label"))!;
+}
+
+// The wallet has a Claude account that needs a sign-in in Halv.
+async function openChatWithLegacyAccount(page: Page) {
+  await page.goto("/ux-audit.html?state=wallet-legacy");
+  // A cold dev server can take a while to serve the first page.
+  await expect(responseOptions(page)).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Audit agent refactor/ }).first().click();
+  await expect(responseOptions(page)).toBeVisible();
+  return (await responseOptions(page).getAttribute("aria-label"))!;
+}
+
+async function openConnectionsFromChat(page: Page) {
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("button", { name: /^AI connections/ }).click();
+  return dialog;
+}
+
+async function closeSettings(page: Page) {
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+// The native wallet sign-ins, through IPC only. Rust tells the frontend
+// with the wallet-changed event, so no button handler reloads the models.
+const walletSignIns = {
+  "Add account": undefined,
+  "a sign-in to a listed account": "native-claude-research",
+} as const;
+type WalletSignInKind = keyof typeof walletSignIns;
+
+async function signInThroughWallet(page: Page, kind: WalletSignInKind) {
+  const { pendingId } = await invoke<{ pendingId: string }>(page, "wallet_add_launch", { provider: "claude" });
+  await invoke(page, "wallet_add_finish", {
+    provider: "claude",
+    pendingId,
+    targetAccountId: walletSignIns[kind] ?? null,
+  });
+}
+
+test("Add account of the first Claude account adds the Claude models, and the open chat keeps its model", async ({ page }) => {
+  const model = await openChatWithoutClaude(page);
+  const watch = await watchModelReads(page);
+  const dialog = await openConnectionsFromChat(page);
+  const claude = dialog.getByRole("region", { name: "Claude Code", exact: true });
+  await claude.getByRole("button", { name: "Add account", exact: true }).click();
+  const add = dialog.getByRole("region", { name: "Add Claude account" });
+  await add.getByRole("button", { name: "Save account" }).click();
+  await expect(add).toHaveCount(0);
+  await closeSettings(page);
+
+  // Back to the chat, with no window change.
+  await expect.poll(() => claudeModelsInComposer(page)).toBe(true);
+  await expect(responseOptions(page)).toHaveAttribute("aria-label", model);
+  expect(await watch.focusEvents()).toBe(0);
+
+  // A switch of the active account does not reload the models, and does
+  // not change the model.
+  const reads = await watch.modelReads();
+  const again = await openConnectionsFromChat(page);
+  const systemDefault = again
+    .getByRole("group", { name: "Claude accounts" })
+    .getByRole("radio", { name: /^System default/ });
+  await systemDefault.check();
+  await expect(systemDefault).toBeChecked();
+  await closeSettings(page);
+  await expect(responseOptions(page)).toHaveAttribute("aria-label", model);
+  expect(await watch.modelReads()).toBe(reads);
+  expect(await watch.focusEvents()).toBe(0);
+});
+
+// The status bar starts the sign-in to a listed account in Settings.
+test("a status bar sign-in to a listed account reloads the models, and the open chat keeps its model", async ({ page }) => {
+  const model = await openChatWithLegacyAccount(page);
+  const watch = await watchModelReads(page);
+  await page.locator('[data-status-provider="claude"]').click();
+  const popover = page.getByRole("dialog", { name: "Claude usage and accounts" });
+  await popover.getByRole("button", { name: "Sign in as research@lab.example" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  const signIn = settings.getByRole("region", { name: "Add Claude account" });
+  await expect(signIn).toContainText("In the terminal, sign in to Claude as research@lab.example.");
+  await signIn.getByRole("button", { name: "Save account" }).click();
+  await expect(signIn).toHaveCount(0);
+  await closeSettings(page);
+
+  await expect.poll(() => watch.modelReads()).toBeGreaterThan(0);
+  await expect(responseOptions(page)).toHaveAttribute("aria-label", model);
+  expect(await watch.focusEvents()).toBe(0);
+});
+
+// A sign-in that only sends wallet-changed reloads the models. A model
+// that the user chose for the draft stays.
+for (const kind of Object.keys(walletSignIns) as WalletSignInKind[]) {
+  test(`${kind} that only sends wallet-changed reloads the models, and a chosen draft model stays`, async ({ page }) => {
+    if (kind === "Add account") await openChatWithoutClaude(page);
+    else await openChatWithLegacyAccount(page);
+    await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+    // The user chooses a model for the draft.
+    await responseOptions(page).focus();
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("dialog", { name: "Response options", exact: true });
+    await menu.locator("select").first().selectOption("gpt-5.6-luna");
+    await page.keyboard.press("Escape");
+    await expect(responseOptions(page)).toHaveAttribute("aria-label", /^Response options: gpt-5\.6-luna/);
+    const model = (await responseOptions(page).getAttribute("aria-label"))!;
+    const watch = await watchModelReads(page);
+
+    await signInThroughWallet(page, kind);
+
+    await expect.poll(() => watch.modelReads()).toBeGreaterThan(0);
+    await expect.poll(() => claudeModelsInComposer(page)).toBe(true);
+    await expect(responseOptions(page)).toHaveAttribute("aria-label", model);
+    expect(await watch.focusEvents()).toBe(0);
+    const groups = await composerModelGroups(page);
+    expect(groups.find((group) => group.label === "Claude")?.models.length).toBeGreaterThan(0);
+  });
+}
+
+// A switch is the first wallet change after the start: the wallet already
+// had accounts when it loaded. The switch refreshes the lanes only.
+test("a switch of the active account refreshes the lanes, not the models, and keeps the model", async ({ page }) => {
+  await page.goto("/ux-audit.html?state=status-bar-wallet");
+  const claude = page.getByRole("dialog", { name: "Claude usage and accounts" });
+  await expect(claude.getByRole("button", { name: /^dev@acme\.example active/ })).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press("Escape");
+  await expect(claude).toBeHidden();
+  await page.getByRole("button", { name: /^Audit agent refactor/ }).first().click();
+  await expect(responseOptions(page)).toBeVisible();
+  const model = (await responseOptions(page).getAttribute("aria-label"))!;
+  const watch = await watchModelReads(page);
+
+  await page.locator('[data-status-provider="claude"]').click();
+  await claude.getByRole("button", { name: /^auditor\.personal@example\.com/ }).click();
+  await expect(
+    claude.getByRole("button", { name: /^auditor\.personal@example\.com active/ }),
+  ).toBeVisible();
+  await expect.poll(() => watch.laneReads()).toBeGreaterThan(0);
+  expect(await watch.modelReads()).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(responseOptions(page)).toHaveAttribute("aria-label", model);
+  expect(await watch.focusEvents()).toBe(0);
+});
+
+// The read that a wallet sign-in starts can end after a newer read of the
+// lanes: the switch of an active account, or a window focus. Only the read
+// that started last may write the lanes, the probe and the profiles. The
+// held read gives an older state, so a write from it shows.
+for (const kind of Object.keys(walletSignIns) as WalletSignInKind[]) {
+  for (const newer of ["an account switch", "a window focus"] as const) {
+    test(`a read of ${kind} that ends after ${newer} does not bring back older lanes, probe or profiles`, async ({ page }) => {
+      const model = kind === "Add account"
+        ? await openChatWithoutClaude(page)
+        : await openChatWithLegacyAccount(page);
+      const ghostty = await proModeTitle(page);
+      expect(ghostty).toContain("Ghostty");
+      const watch = await watchModelReads(page);
+      const read = await holdNextAgentAccountsRead(page);
+
+      await signInThroughWallet(page, kind);
+      await expect.poll(() => read.held()).toBe(3);
+
+      if (newer === "an account switch") {
+        const lanes = await watch.laneReads();
+        await invoke(page, "wallet_select", { provider: "claude", accountId: null });
+        await expect.poll(() => watch.laneReads()).toBeGreaterThan(lanes);
+      } else {
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        // The focus read has the models too.
+        await expect.poll(() => claudeModelsInComposer(page)).toBe(true);
+      }
+      // The newer read wrote its state.
+      await expect.poll(() => claudeLaneSignedIn(page)).toBe(true);
+
+      await read.release();
+      // Let the held read end, and any read after it.
+      await page.evaluate(() => new Promise((resolve) => window.setTimeout(resolve, 500)));
+
+      expect(await claudeLaneSignedIn(page)).toBe(true);
+      expect(await proModeTitle(page)).toBe(ghostty);
+      const profiles = await composerCredentialProfiles(page);
+      expect(profiles).toContain("API work key");
+      expect(profiles).not.toContain("Stale work key");
+      // The models of the sign-in still arrive, and agree with the lanes.
+      await expect.poll(() => claudeModelsInComposer(page)).toBe(true);
+      await expect(responseOptions(page)).toHaveAttribute("aria-label", model);
+      expect(await watch.focusEvents()).toBe(newer === "a window focus" ? 1 : 0);
+    });
+  }
+}

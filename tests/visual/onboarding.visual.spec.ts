@@ -193,6 +193,35 @@ test("a Claude Code login in the gate opens the composer with Claude", async ({
   });
 });
 
+test("a focus refresh does not let the user pass the gate before the models arrive", async ({ page }) => {
+  const pageErrors = collectPageErrors(page);
+  await page.goto("/ux-audit.html?state=connect-gate-claude-signed-out&flags=projectTree,workspaceTabs,shellTabs");
+  await page.getByRole("button", { name: "Log in", exact: true }).click();
+  await expect(page.locator('[data-terminal-session-id^="audit-claude-login-"]')).toHaveCount(1);
+
+  // Login signs in Claude in the harness. Focus reports the new lanes
+  // while the model list is still in flight.
+  await page.evaluate(async () => {
+    const { ipc } = await import("/src/ipc.ts" as string);
+    const listModels = ipc.chat.listModels;
+    ipc.chat.listModels = async () => {
+      await new Promise<void>((resolve) => {
+        Object.assign(window, { releaseGateModels: resolve });
+      });
+      return listModels();
+    };
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect.poll(() => page.evaluate(() => "releaseGateModels" in window)).toBe(true);
+  // Give the immediate lane response a render while the models are held.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.getByRole("button", { name: /Choose my first task/ })).toHaveCount(0);
+
+  await page.evaluate(() => (window as Window & { releaseGateModels: () => void }).releaseGateModels());
+  await openOwnQuestionComposer(page, false);
+  await expectClaudeComposer(page, pageErrors);
+});
+
 // The login ends on its own (exit 0): the gate closes the login panel
 // and reloads the models, so the composer opens with Claude.
 test("a Claude Code login in the gate that exits closes the panel and opens the composer with Claude", async ({

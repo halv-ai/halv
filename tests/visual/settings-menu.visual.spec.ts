@@ -1,4 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
+import {
+  claudeModelsInComposer,
+  responseOptions,
+  watchModelReads,
+} from "./composerModels";
 
 test("settings separates billing and AI connections and preserves provider access", async ({ page }, testInfo) => {
   await page.goto("/ux-audit.html?state=marketing-app-dark");
@@ -580,3 +585,33 @@ for (const order of ["exit, then ×", "×, then exit"] as const) {
     expect(await walletAddRecord(page)).toEqual({ finishes: ["pending1"], cancels: [], sawLauncher: false });
   });
 }
+
+// Settings > AI connections can connect an agent (Connect, Install, Add
+// account). The composer shows its models without a window focus.
+test("a Claude Code login from Settings adds the Claude models, and the open chat keeps its model", async ({ page }) => {
+  // A profile with ChatGPT only: Claude Code is installed, with no login.
+  await page.goto("/ux-audit.html?state=chat-chatgpt-only");
+  // A cold dev server can take a while to serve the first page.
+  await expect(responseOptions(page)).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Audit agent refactor/ }).first().click();
+  await expect(responseOptions(page)).toBeVisible();
+  expect(await claudeModelsInComposer(page)).toBe(false);
+  const model = (await responseOptions(page).getAttribute("aria-label"))!;
+  const watch = await watchModelReads(page);
+
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("button", { name: /^AI connections/ }).click();
+  const claude = dialog.getByRole("region", { name: "Claude Code", exact: true });
+  await claude.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(claude.getByRole("button", { name: "Reconnect", exact: true })).toBeVisible();
+  // Settings stays open: the reload does not wait for a close.
+  await expect.poll(() => watch.modelReads()).toBeGreaterThan(0);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeHidden();
+
+  await expect.poll(() => claudeModelsInComposer(page)).toBe(true);
+  await expect(responseOptions(page)).toHaveAttribute("aria-label", model);
+  expect(await watch.focusEvents()).toBe(0);
+});

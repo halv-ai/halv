@@ -107,3 +107,22 @@ test("a failed probe fails the model list but not the gate accounts", async () =
   await assert.rejects(read.modelInputs, /probe failed/);
   await read.status;
 });
+
+// A failed profile read must keep the last profiles. The model list read
+// tells it apart from a valid empty list.
+test("a failed profile read gives no profiles, and an empty list stays a valid read", async () => {
+  installCountingTransport();
+  const empty = await readModelInputs();
+  assert.deepEqual(empty.profiles, []);
+
+  setIpcTransport({
+    invoke: (async (name: string) => {
+      if (name === "storage_list_credential_profiles") throw new Error("profiles failed");
+      return structuredClone(responses[name]);
+    }) as never,
+    listen: async () => () => undefined,
+  } as never);
+  const failed = await readModelInputs();
+  assert.equal(failed.profiles, null);
+  assert.deepEqual(failed.laneOptions, laneOptions);
+});

@@ -129,6 +129,53 @@ test("refreshLaneOptions commits fresh lanes into the store", async () => {
   );
 });
 
+test("a slow terminal lane read neither replaces nor returns stale lanes after a push", async () => {
+  let release!: (lanes: AgentSessionLaneOptions) => void;
+  const store = laneStore(() => new Promise((resolve) => { release = resolve; }));
+  const pending = store.refreshLaneOptions();
+  store.applyLaneOptions(claudeLanes(true));
+  release(claudeLanes(false));
+  assert.deepEqual(await pending, claudeLanes(true));
+  assert.deepEqual(store.getSnapshot().laneOptions, claudeLanes(true));
+});
+
+// The launch read ends while a newer read has not ended. The store keeps
+// its older lanes, but the launch gets the lanes of its own read: that
+// read is the newest that ended.
+test("a launch gets its own signed-in read while a newer lane read is pending", async () => {
+  const releases: ((lanes: AgentSessionLaneOptions) => void)[] = [];
+  const store = laneStore(() => new Promise((resolve) => { releases.push(resolve); }));
+  store.applyLaneOptions(claudeLanes(false));
+  const launch = resolveTerminalSplitAgentLane(
+    store.getSnapshot().laneOptions,
+    "claude",
+    () => store.refreshLaneOptions(),
+  );
+  const newer = store.refreshLaneOptions();
+  assert.equal(releases.length, 2);
+  releases[0](claudeLanes(true));
+  assert.deepEqual(await launch, { kind: "claudeSubscription" });
+  // Only the newest read writes the store.
+  assert.deepEqual(store.getSnapshot().laneOptions, claudeLanes(false));
+  releases[1](claudeLanes(true));
+  assert.deepEqual(await newer, claudeLanes(true));
+  assert.deepEqual(store.getSnapshot().laneOptions, claudeLanes(true));
+});
+
+test("a failed lane read does not give older lanes while a newer read is pending", async () => {
+  const reads: { resolve: (lanes: AgentSessionLaneOptions) => void; reject: (error: Error) => void }[] = [];
+  const store = laneStore(() => new Promise((resolve, reject) => { reads.push({ resolve, reject }); }));
+  store.applyLaneOptions(claudeLanes(false));
+  const older = store.refreshLaneOptions();
+  const newer = store.refreshLaneOptions();
+  reads[0].reject(new Error("lane read failed"));
+  await assert.rejects(older, /lane read failed/);
+  // The superseded failure does not show as a store error.
+  assert.equal(store.getSnapshot().error, null);
+  reads[1].resolve(claudeLanes(true));
+  assert.deepEqual(await newer, claudeLanes(true));
+});
+
 test("a launch re-reads stale logged-out lanes before it refuses", async () => {
   const store = laneStore(async () => claudeLanes(true));
   store.applyLaneOptions(claudeLanes(false));

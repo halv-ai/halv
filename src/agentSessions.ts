@@ -1339,11 +1339,44 @@ const defaultDependencies: AgentSessionStoreDependencies = {
   subscribe: subscribeAgentSessionEvents,
 };
 
+type ConnectionReadField = "models" | "accounts" | "profiles" | "terminalLanes";
+
+/**
+ * One clock for reads, with the newest ticket tracked for each output.
+ * Each output also keeps the ticket of the read that last wrote it.
+ */
+class ConnectionReadOrder {
+  private generation = 0;
+  private latest = new Map<ConnectionReadField, number>();
+  private published = new Map<ConnectionReadField, number>();
+
+  start(...fields: ConnectionReadField[]) {
+    const ticket = ++this.generation;
+    for (const field of fields) this.latest.set(field, ticket);
+    return ticket;
+  }
+
+  isLatest(field: ConnectionReadField, ticket: number) {
+    return this.latest.get(field) === ticket;
+  }
+
+  /** Records that the read with this ticket wrote the output. */
+  publish(field: ConnectionReadField, ticket: number) {
+    if (ticket > (this.published.get(field) ?? 0)) this.published.set(field, ticket);
+  }
+
+  /** True when a read that started after this ticket wrote the output. */
+  publishedAfter(field: ConnectionReadField, ticket: number) {
+    return (this.published.get(field) ?? 0) > ticket;
+  }
+}
+
 export class AgentSessionStore {
   private state = emptyAgentSessionsState();
   private listeners = new Set<() => void>();
   private unlisten: (() => void) | null = null;
   private connectionGeneration = 0;
+  readonly connectionReads = new ConnectionReadOrder();
   private readonly dependencies: AgentSessionStoreDependencies;
 
   constructor(
@@ -1386,6 +1419,7 @@ export class AgentSessionStore {
       }
     }
 
+    const laneTicket = this.connectionReads.start("terminalLanes");
     const [sessions, probe, laneOptions] = await Promise.allSettled([
       this.dependencies.list(),
       this.dependencies.probe(),
@@ -1408,26 +1442,51 @@ export class AgentSessionStore {
     if (probe.status === "fulfilled") {
       next = { ...next, probe: probe.value };
     }
-    if (laneOptions.status === "fulfilled") {
-      next = { ...next, laneOptions: laneOptions.value };
-    } else if (!next.error) {
-      next = { ...next, error: errorMessage(laneOptions.reason) };
+    if (this.connectionReads.isLatest("terminalLanes", laneTicket)) {
+      if (laneOptions.status === "fulfilled") {
+        next = { ...next, laneOptions: laneOptions.value };
+        this.connectionReads.publish("terminalLanes", laneTicket);
+      } else if (!next.error) {
+        next = { ...next, error: errorMessage(laneOptions.reason) };
+      }
     }
     this.commit(next);
   }
 
   // Other login paths (ConnectGate, window focus) push fresh lanes here.
   // Without this push, launches keep a stale logged-out lane.
-  applyLaneOptions(laneOptions: AgentSessionLaneOptions) {
+  applyLaneOptions(
+    laneOptions: AgentSessionLaneOptions,
+    ticket = this.connectionReads.start("terminalLanes"),
+  ) {
+    if (!this.connectionReads.isLatest("terminalLanes", ticket)) return;
+    this.connectionReads.publish("terminalLanes", ticket);
     this.commit({ ...this.state, laneOptions });
   }
 
+  // Gives the lanes of the newest read that has ended. A launch acts on
+  // the result, so it must not get lanes that are older than its own read.
   async refreshLaneOptions() {
+    const ticket = this.connectionReads.start("terminalLanes");
     try {
       const laneOptions = await this.dependencies.laneOptions();
-      this.applyLaneOptions(laneOptions);
-      return laneOptions;
+      // Only the newest read writes the store.
+      this.applyLaneOptions(laneOptions, ticket);
+      // A newer read that already wrote the store is newer than this read.
+      // A newer read that has not ended does not make the store newer:
+      // this read is then the newest that ended.
+      return this.connectionReads.publishedAfter("terminalLanes", ticket)
+        ? this.state.laneOptions
+        : laneOptions;
     } catch (error) {
+      if (!this.connectionReads.isLatest("terminalLanes", ticket)) {
+        if (this.connectionReads.publishedAfter("terminalLanes", ticket)) {
+          return this.state.laneOptions;
+        }
+        // The newer read has not ended. The store has no lanes that are
+        // newer than this read, so the caller gets the error.
+        throw error;
+      }
       this.commit({ ...this.state, error: errorMessage(error) });
       throw error;
     }

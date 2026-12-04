@@ -2865,6 +2865,9 @@ export class FixtureTransport implements Transport {
         if (placeholder < 0) accounts.push(signedIn);
         else accounts[placeholder] = signedIn;
         this.wallet[provider].activeId = id;
+        // As in Rust: the new account is active, and its login signs the
+        // CLI lane in. The first Claude account adds the Claude models.
+        this.agentLogins.add(provider);
         const state = clone(this.wallet);
         void this.emit("wallet-changed", state);
         return { state, added: true };

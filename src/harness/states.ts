@@ -68,6 +68,7 @@ export const FEATURE_STATE_NAMES = [
   "wallet-106-signed-in-again-light",
   "connect-gate-claude-missing",
   "connect-gate-claude-signed-out",
+  "chat-chatgpt-only",
   "account-swap-dark",
   "account-swap-light",
   "account-rotation-busy-dark",
@@ -708,6 +709,14 @@ export const HARNESS_STATES = {
     onboarding: "available",
     bootstrap: "none",
     readyText: "Bring the account you already use.",
+  },
+  // A running app with ChatGPT only: Claude Code has no login, and the
+  // wallet has no account (the model list refresh specs).
+  "chat-chatgpt-only": {
+    fixture: RUNNING_FIXTURE,
+    onboarding: "dismissed",
+    bootstrap: "none",
+    readyText: null,
   },
   "account-restart-dark": {
     fixture: { ...AGENT_STATUS_FIXTURE, wallet: "native-restart" },
