@@ -780,11 +780,16 @@ fn line_ending_changes(
 
     let mut blobs = changes.modified_blobs.clone();
     add_index_checkout_candidates(root, target_tree, changes, &mut blobs)?;
-    if blobs.is_empty() || worktree_attributes_apply(root, target_tree, blobs.keys())? {
+    if blobs.is_empty() {
         return Ok(Vec::new());
     }
     let modes = checkout_line_ending_modes(root, target_tree, &blobs, autocrlf, text_crlf)?;
-    let forms = checkpoint_blob_line_endings(root, &modes, &blobs)?;
+    let Some(attribute_files) = worktree_attribute_files(target_tree, root, modes.keys()) else {
+        return Ok(Vec::new());
+    };
+    let Some(forms) = checkpoint_blob_line_endings(root, &attribute_files, &modes, &blobs)? else {
+        return Ok(Vec::new());
+    };
     let mut budget = LINE_ENDING_READ_LIMIT;
     let mut warnings = Vec::new();
     for (path, mode) in &modes {
@@ -804,13 +809,14 @@ fn line_ending_changes(
 }
 
 /// Checkout reads `.gitattributes` from the target index. In a directory where
-/// the target has no `.gitattributes`, Git reads the file on disk. Returns
-/// true when a file on disk can apply to a candidate in that way.
-fn worktree_attributes_apply<'a>(
-    root: &Path,
+/// the target has no `.gitattributes`, Git reads the file on disk. Returns the
+/// `<tree>:<path>` names of the files on disk that can apply to a candidate.
+/// The caller must not predict the checkout if the target lacks one of them.
+fn worktree_attribute_files<'a>(
     target_tree: &str,
+    root: &Path,
     paths: impl Iterator<Item = &'a String>,
-) -> CheckpointResult<bool> {
+) -> Option<Vec<String>> {
     let mut files = std::collections::BTreeSet::new();
     for path in paths {
         files.insert(".gitattributes".to_string());
@@ -818,27 +824,18 @@ fn worktree_attributes_apply<'a>(
             files.insert(format!("{}/.gitattributes", &path[..end]));
         }
     }
-    let mut queries = Vec::new();
+    let mut names = Vec::new();
     for file in files {
         if fs::symlink_metadata(root.join(&file)).is_err() {
             continue;
         }
+        // Git answers a missing name on one line that contains the name.
         if file.contains('\n') {
-            return Ok(true);
+            return None;
         }
-        queries.extend_from_slice(format!("{target_tree}:{file}").as_bytes());
-        queries.push(0);
+        names.push(format!("{target_tree}:{file}"));
     }
-    if queries.is_empty() {
-        return Ok(false);
-    }
-    let output = run_git_with_input(root, ["cat-file", "--batch-check", "-z"], None, &queries)?;
-    // Each answer is "<oid> blob <size>", or "<name> missing".
-    Ok(output
-        .stdout
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .any(|line| parse_blob_header(line).is_none()))
+    Some(names)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1007,60 +1004,132 @@ fn worktree_line_endings(root: &Path, path: &str, budget: &mut u64) -> Option<&'
     blob_line_endings(&bytes)
 }
 
+/// Returns the line-ending form of the checkpoint blob of each candidate, or
+/// `None` when the target lacks one of `attribute_files`. One Git process
+/// reads the objects. It reads blob contents only within the read limit.
 fn checkpoint_blob_line_endings<'a>(
     root: &Path,
+    attribute_files: &[String],
     candidates: &std::collections::BTreeMap<String, CheckoutEol>,
     blobs: &'a std::collections::BTreeMap<String, String>,
-) -> CheckpointResult<std::collections::BTreeMap<&'a str, &'static str>> {
+) -> CheckpointResult<Option<std::collections::BTreeMap<&'a str, &'static str>>> {
     let object_ids = candidates
         .keys()
         .map(|path| blobs[path].as_str())
-        .collect::<std::collections::BTreeSet<_>>();
-    if object_ids.is_empty() {
-        return Ok(Default::default());
-    }
-    let input = object_ids
-        .iter()
-        .flat_map(|oid| oid.bytes().chain([0]))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
         .collect::<Vec<_>>();
-    let sizes = run_git_with_input(root, ["cat-file", "--batch-check", "-z"], None, &input)?;
-    // Keep the pipe output bounded. These are existing Git blobs, never new
-    // objects, and no checkout filters are run to inspect them.
-    let mut remaining = LINE_ENDING_READ_LIMIT as usize;
-    let mut wanted = Vec::new();
-    for line in sizes.stdout.split(|byte| *byte == b'\n') {
-        let Some((oid, size)) = parse_blob_header(line) else {
-            continue;
-        };
-        if object_ids.contains(oid) && size <= remaining {
-            wanted.extend_from_slice(oid.as_bytes());
-            wanted.push(0);
-            remaining -= size;
+    if object_ids.is_empty() {
+        return Ok(Some(Default::default()));
+    }
+    let names = attribute_files
+        .iter()
+        .map(String::as_str)
+        .chain(object_ids.iter().copied())
+        .collect::<Vec<_>>();
+    let mut selected = Vec::new();
+    let (sizes, contents) = read_git_objects(root, &names, |sizes| {
+        // These are existing Git blobs, never new objects, and no checkout
+        // filters are run to inspect them.
+        let mut remaining = LINE_ENDING_READ_LIMIT as usize;
+        for (index, size) in sizes.iter().enumerate().skip(attribute_files.len()) {
+            if let Some(size) = size.filter(|size| *size <= remaining) {
+                remaining -= size;
+                selected.push(index);
+            }
         }
+        selected.clone()
+    })?;
+    if sizes[..attribute_files.len()].iter().any(Option::is_none) {
+        return Ok(None);
     }
-    if wanted.is_empty() {
-        return Ok(Default::default());
-    }
-    let output = run_git_with_input(root, ["cat-file", "--batch", "-z"], None, &wanted)?;
-    let mut bytes = output.stdout.as_slice();
-    let mut forms = std::collections::BTreeMap::new();
-    while let Some(end) = bytes.iter().position(|byte| *byte == b'\n') {
-        let rest = &bytes[end + 1..];
-        let Some((oid, size)) = parse_blob_header(&bytes[..end]) else {
-            break;
-        };
-        let Some((blob, rest)) = rest.split_at_checked(size) else {
-            break;
-        };
-        let Some(tail) = rest.strip_prefix(b"\n") else {
-            break;
-        };
-        if let (Some(oid), Some(form)) = (object_ids.get(oid), blob_line_endings(blob)) {
-            forms.insert(*oid, form);
+    let forms = selected
+        .iter()
+        .zip(contents)
+        .filter_map(|(index, blob)| {
+            let object_id = object_ids[index - attribute_files.len()];
+            Some((object_id, blob_line_endings(&blob)?))
+        })
+        .collect();
+    Ok(Some(forms))
+}
+
+/// The blob size of each name, and the contents of the selected names.
+type GitObjects = (Vec<Option<usize>>, Vec<Vec<u8>>);
+
+/// Runs one `git cat-file --batch-command`. It gets the blob size of each
+/// name (`None` for a missing name or another object type), then the
+/// contents of the names at the indexes that `select` gives.
+fn read_git_objects(
+    root: &Path,
+    names: &[&str],
+    select: impl FnOnce(&[Option<usize>]) -> Vec<usize>,
+) -> CheckpointResult<GitObjects> {
+    use std::io::BufRead;
+    let invalid = || CheckpointError::Invalid("Git returned invalid object data".to_string());
+    let request = |command: &str, indexes: &mut dyn Iterator<Item = usize>| {
+        indexes
+            .flat_map(|index| [command.as_bytes(), b" ", names[index].as_bytes(), b"\0"].concat())
+            .collect::<Vec<u8>>()
+    };
+    let mut child = checkpoint_git_command(root, ["cat-file", "--batch-command", "-z"], None)?
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(invalid());
+    };
+    let infos = request("info", &mut (0..names.len()));
+    let result = (|| -> CheckpointResult<GitObjects> {
+        // Other threads write the requests, so that a full output pipe
+        // cannot stop Git while Halv writes.
+        let writer = std::thread::spawn(move || stdin.write_all(&infos).map(|()| stdin));
+        let mut reader = std::io::BufReader::new(stdout);
+        let mut line = Vec::new();
+        let mut sizes = Vec::with_capacity(names.len());
+        for _ in names {
+            line.clear();
+            reader.read_until(b'\n', &mut line)?;
+            let header = line.strip_suffix(b"\n").ok_or_else(invalid)?;
+            sizes.push(parse_blob_header(header).map(|(_, size)| size));
         }
-        bytes = tail;
+        let mut stdin = writer.join().map_err(|_| invalid())??;
+        let selected = select(&sizes);
+        let contents_request = request("contents", &mut selected.iter().copied());
+        let writer = std::thread::spawn(move || stdin.write_all(&contents_request));
+        let mut contents = Vec::with_capacity(selected.len());
+        for index in selected {
+            line.clear();
+            reader.read_until(b'\n', &mut line)?;
+            let header = line.strip_suffix(b"\n").ok_or_else(invalid)?;
+            let size = parse_blob_header(header).map(|(_, size)| size);
+            if size.is_none() || size != sizes.get(index).copied().flatten() {
+                return Err(invalid());
+            }
+            let mut blob = vec![0; size.unwrap_or_default() + 1];
+            reader.read_exact(&mut blob)?;
+            if blob.pop() != Some(b'\n') {
+                return Err(invalid());
+            }
+            contents.push(blob);
+        }
+        writer.join().map_err(|_| invalid())??;
+        Ok((sizes, contents))
+    })();
+    if result.is_err() {
+        let _ = child.kill();
     }
-    Ok(forms)
+    let status = child.wait()?;
+    let result = result?;
+    if !status.success() {
+        return Err(CheckpointError::Invalid(
+            "Git could not read checkpoint objects".to_string(),
+        ));
+    }
+    Ok(result)
 }
 
 fn parse_blob_header(header: &[u8]) -> Option<(&str, usize)> {
