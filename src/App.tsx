@@ -43,6 +43,7 @@ import {
   currentTurnSavingsTokens,
   agentSessionTitle,
   forgetAgentSession,
+  probeForAgent,
   probeForGhostty,
   restartLaneForAgentSession,
   resolvedAgentSessionModelForConversation,
@@ -12282,6 +12283,7 @@ function App() {
                             stop: currentTurnStop,
                             wallet: walletSnapshot.state,
                             models,
+                            codexInstalled: probeForAgent(connectGateProbe, "codex")?.found,
                             earlierStops:
                               usageLimitStopsRef.current.get(currentConversationId) ?? [],
                           })}

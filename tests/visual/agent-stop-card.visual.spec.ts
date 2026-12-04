@@ -300,6 +300,38 @@ for (const theme of ["dark", "light"] as const) {
   }
 }
 
+test("installed Codex without a login shows the subscription reason on the stop card", async ({ page }) => {
+  // Keep the installed CLI probe, but remove the fixture's Codex login so
+  // the real composer catalog drops the Codex models, as in native QA.
+  await page.route("**/src/harness/entry.ts", async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    const install = "installUxAuditHarness(selection);";
+    expect(body).toContain(install);
+    await route.fulfill({
+      response,
+      body: body.replace(install, `
+        installUxAuditHarness({ ...selection, definition: {
+          ...selection.definition, fixture: { ...selection.definition.fixture, credentials: "none" },
+        } });
+      `),
+    });
+  });
+  await page.addInitScript(() => localStorage.setItem("halv.connectGateDismissed", "1"));
+  await openHarness(page, "dark", true, {
+    ...WALLET,
+    codex: { activeId: null, systemDefault: { email: null, plan: null }, accounts: [], handoffEligible: false },
+  });
+  await openAgentChat(page);
+  await stopNextTurn(page, [], LIMIT_ERROR, stop("none"));
+  await sendPrompt(page);
+  const target = card(page).locator('[data-agent-stop-target="codex"]');
+  await expect(target).toBeDisabled();
+  await expect(target.getByText("Continue with Codex", { exact: true })).toBeVisible();
+  await expect(target).toContainText("ChatGPT subscription required");
+  expect(await chatSends(page)).toHaveLength(1);
+});
+
 test("a cached Codex model does not enable Continue without a subscription", async ({ page }) => {
   await openHarness(page, "dark", true, {
     ...WALLET,

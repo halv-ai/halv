@@ -1028,6 +1028,7 @@
   "Next workspace": "다음 워크스페이스",
   "No": "No",
   "No CLI needed — sign in and Halv uses your ChatGPT plan limits.": "CLI가 필요하지 않습니다 — 로그인하면 Halv가 ChatGPT 요금제 한도를 사용합니다.",
+  "No Codex model available": "사용 가능한 Codex 모델이 없습니다",
   "No Halv update is available.": "사용 가능한 Halv 업데이트가 없습니다.",
   "No MCP servers configured.": "No MCP servers configured.",
   "No `.codex/environments/*.toml` files yet.": "No `.codex/environments/*.toml` files yet.",

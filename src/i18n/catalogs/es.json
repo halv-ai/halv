@@ -1028,6 +1028,7 @@
   "Next workspace": "Siguiente workspace",
   "No": "No",
   "No CLI needed — sign in and Halv uses your ChatGPT plan limits.": "No necesitas una CLI: inicia sesión y Halv usará los límites de tu plan de ChatGPT.",
+  "No Codex model available": "No hay ningún modelo de Codex disponible",
   "No Halv update is available.": "No hay ninguna actualización de Halv disponible.",
   "No MCP servers configured.": "No MCP servers configured.",
   "No `.codex/environments/*.toml` files yet.": "No `.codex/environments/*.toml` files yet.",
