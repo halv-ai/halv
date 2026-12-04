@@ -347,6 +347,9 @@ fn insert_turn_savings_snapshot(
 struct InFlightRequest {
     cancel: Arc<AtomicBool>,
     turn_id: Mutex<Option<String>>,
+    /// The user message that the turn answers. Turn diffs keep it so the UI
+    /// shows the card of a retry with its user message.
+    turn_anchor_message_id: Mutex<Option<String>>,
     finalization_error: Mutex<Option<String>>,
     finished: AtomicBool,
     revert_reserved: AtomicBool,
@@ -359,6 +362,7 @@ impl InFlightRequest {
         Self {
             cancel: Arc::new(AtomicBool::new(false)),
             turn_id: Mutex::new(turn_id.map(ToString::to_string)),
+            turn_anchor_message_id: Mutex::new(None),
             finalization_error: Mutex::new(None),
             finished: AtomicBool::new(false),
             revert_reserved: AtomicBool::new(false),
@@ -367,12 +371,23 @@ impl InFlightRequest {
         }
     }
 
-    fn set_turn_id(&self, turn_id: &str) {
+    fn set_turn(&self, turn_id: &str, anchor_message_id: &str) {
         *self.turn_id.lock().expect("turn id lock poisoned") = Some(turn_id.to_string());
+        *self
+            .turn_anchor_message_id
+            .lock()
+            .expect("turn anchor lock poisoned") = Some(anchor_message_id.to_string());
     }
 
     fn turn_id(&self) -> Option<String> {
         self.turn_id.lock().expect("turn id lock poisoned").clone()
+    }
+
+    fn turn_anchor_message_id(&self) -> Option<String> {
+        self.turn_anchor_message_id
+            .lock()
+            .expect("turn anchor lock poisoned")
+            .clone()
     }
 
     fn set_finalization_error(&self, error: &str) {
@@ -518,6 +533,21 @@ impl ChatManager {
             .lock()
             .expect("chat truncation lock poisoned")
             .remove(conversation_id);
+    }
+
+    /// The user message of the running turn `turn_id`, if that turn is still
+    /// the in-flight turn of the conversation.
+    fn turn_anchor_message_id(&self, conversation_id: &str, turn_id: &str) -> Option<String> {
+        let request = self
+            .in_flight
+            .lock()
+            .expect("chat lock poisoned")
+            .get(conversation_id)
+            .cloned()?;
+        if request.turn_id().as_deref() != Some(turn_id) {
+            return None;
+        }
+        request.turn_anchor_message_id()
     }
 
     fn record_finalization_error(&self, conversation_id: &str, error: &str) {
@@ -1133,6 +1163,9 @@ struct LiveTurnPermissions {
 struct PreparedChatTurn {
     conversation_id: String,
     turn_id: String,
+    /// The ID of the reply message, when the caller chose it before the turn.
+    /// A retry sets it to `turn_id`, so its turn diff matches its reply.
+    assistant_message_id: Option<String>,
     messages: Vec<StoredMessage>,
     model: String,
     effort: String,
@@ -1944,7 +1977,7 @@ pub async fn chat_send(
         }
     };
     let turn_id = user_message.id.clone();
-    request.set_turn_id(&turn_id);
+    request.set_turn(&turn_id, &user_message.id);
     let messages = match storage.get_messages(&conversation_id) {
         Ok(messages) => messages,
         Err(error) => {
@@ -1992,6 +2025,7 @@ pub async fn chat_send(
         PreparedChatTurn {
             conversation_id,
             turn_id,
+            assistant_message_id: None,
             messages,
             model,
             effort,
@@ -2378,7 +2412,7 @@ fn register_direct_shell_request_in_workspace(
             return Err(error.to_string());
         }
     };
-    request.set_turn_id(&user_message.id);
+    request.set_turn(&user_message.id, &user_message.id);
     Ok((user_message.id, request))
 }
 
@@ -2510,6 +2544,7 @@ where
                     app,
                     storage,
                     conversation_id,
+                    None,
                     &model,
                     &success,
                     None,
@@ -2535,6 +2570,7 @@ where
                 app,
                 storage,
                 conversation_id,
+                None,
                 &model,
                 &error,
                 None,
@@ -2653,50 +2689,25 @@ pub async fn chat_regenerate(
         )
         .await;
     }
-    let request = chat.try_register_request_for_workspace(
+    let (request, retry) = begin_native_regenerate(
+        chat.inner(),
+        storage.inner(),
         &conversation_id,
-        None,
         runtime
             .project
             .as_ref()
             .map(|project| project.root_path.as_str()),
     )?;
-    let user_content = match storage.delete_trailing_assistant(&conversation_id) {
-        Ok(Some(content)) => content,
-        Ok(None) => {
-            chat.clear_request(&conversation_id, &request);
-            return Err(
-                "Cannot regenerate because the conversation has no trailing assistant response"
-                    .to_string(),
-            );
-        }
-        Err(error) => {
-            chat.clear_request(&conversation_id, &request);
-            return Err(error.to_string());
-        }
-    };
-    let messages = match storage.get_messages(&conversation_id) {
-        Ok(messages) => messages,
-        Err(error) => {
-            chat.clear_request(&conversation_id, &request);
-            return Err(error.to_string());
-        }
-    };
+    let NativeRegenerateTurn {
+        turn_id,
+        user_content,
+        messages,
+    } = retry;
     let Some(last_user_message) = messages.iter().rev().find(|message| message.role == "user")
     else {
         chat.clear_request(&conversation_id, &request);
         return Err("Cannot regenerate because no prior user message was found".to_string());
     };
-    if user_content.trim().is_empty() && last_user_message.attachments.is_empty() {
-        chat.clear_request(&conversation_id, &request);
-        return Err("Cannot regenerate because no prior user message was found".to_string());
-    }
-    if let Err(error) = validate_image_attachment_history(&messages) {
-        chat.clear_request(&conversation_id, &request);
-        return Err(error);
-    }
-    let turn_id = storage::new_uuid_v4();
-    request.set_turn_id(&turn_id);
     let referenced_files_context = build_referenced_files_context(
         runtime
             .project
@@ -2733,6 +2744,7 @@ pub async fn chat_regenerate(
         extensions.inner(),
         PreparedChatTurn {
             conversation_id,
+            assistant_message_id: Some(turn_id.clone()),
             turn_id,
             messages,
             model,
@@ -2752,6 +2764,65 @@ pub async fn chat_regenerate(
         request,
     )
     .await
+}
+
+struct NativeRegenerateTurn {
+    /// The ID of the new reply. The turn records its file changes under it.
+    turn_id: String,
+    user_content: String,
+    messages: Vec<StoredMessage>,
+}
+
+/// Starts a retry of the last reply of a native chat. The retry keeps the
+/// user message, so it cannot use that message ID as its turn ID: the turn
+/// that failed may already have a diff under it. The retry uses the ID that
+/// its reply will get, and keeps the user message as the anchor of its diff.
+/// On error, the request is cleared.
+fn begin_native_regenerate(
+    chat: &ChatManager,
+    storage: &Storage,
+    conversation_id: &str,
+    workspace_root: Option<&str>,
+) -> Result<(Arc<InFlightRequest>, NativeRegenerateTurn), String> {
+    let request = chat.try_register_request_for_workspace(conversation_id, None, workspace_root)?;
+    let fail = |error: String| {
+        chat.clear_request(conversation_id, &request);
+        Err(error)
+    };
+    let user_content = match storage.delete_trailing_assistant(conversation_id) {
+        Ok(Some(content)) => content,
+        Ok(None) => {
+            return fail(
+                "Cannot regenerate because the conversation has no trailing assistant response"
+                    .to_string(),
+            );
+        }
+        Err(error) => return fail(error.to_string()),
+    };
+    let messages = match storage.get_messages(conversation_id) {
+        Ok(messages) => messages,
+        Err(error) => return fail(error.to_string()),
+    };
+    let Some(last_user_message) = messages.iter().rev().find(|message| message.role == "user")
+    else {
+        return fail("Cannot regenerate because no prior user message was found".to_string());
+    };
+    if user_content.trim().is_empty() && last_user_message.attachments.is_empty() {
+        return fail("Cannot regenerate because no prior user message was found".to_string());
+    }
+    if let Err(error) = validate_image_attachment_history(&messages) {
+        return fail(error);
+    }
+    let turn_id = storage::new_uuid_v4();
+    request.set_turn(&turn_id, &last_user_message.id);
+    Ok((
+        request,
+        NativeRegenerateTurn {
+            turn_id,
+            user_content,
+            messages,
+        },
+    ))
 }
 
 fn load_conversation_runtime(
@@ -2941,6 +3012,7 @@ async fn run_registered_chat_turn(
                 app,
                 storage,
                 &turn.conversation_id,
+                turn.assistant_message_id.as_deref(),
                 &turn.model,
                 &success,
                 goal_protocol,
@@ -2998,6 +3070,7 @@ async fn run_registered_chat_turn(
                 app,
                 storage,
                 &turn.conversation_id,
+                turn.assistant_message_id.as_deref(),
                 &turn.model,
                 &error,
                 Some(turn.ponytail_mode),
@@ -3032,6 +3105,7 @@ fn persist_success_before_terminal_delta(
     emitter: &impl ChatDeltaEmitter,
     storage: &Storage,
     conversation_id: &str,
+    assistant_message_id: Option<&str>,
     model: &str,
     success: &StreamSuccess,
     active_goal: Option<&str>,
@@ -3041,21 +3115,22 @@ fn persist_success_before_terminal_delta(
     let (assistant_text, goal_signal) =
         assistant_text_without_goal_marker(&success.assistant_text, active_goal);
 
-    let assistant = storage
-        .insert_message_with_ponytail(
-            NewMessage {
-                conversation_id,
-                role: "assistant",
-                content: &assistant_text,
-                model: Some(model),
-                input_tokens: success.usage.as_ref().map(|usage| usage.input_tokens),
-                output_tokens: success.usage.as_ref().map(|usage| usage.output_tokens),
-                error: false,
-                mentions: None,
-            },
-            ponytail_mode,
-        )
-        .map_err(|error| error.to_string())?;
+    let assistant = insert_assistant_message(
+        storage,
+        assistant_message_id,
+        NewMessage {
+            conversation_id,
+            role: "assistant",
+            content: &assistant_text,
+            model: Some(model),
+            input_tokens: success.usage.as_ref().map(|usage| usage.input_tokens),
+            output_tokens: success.usage.as_ref().map(|usage| usage.output_tokens),
+            error: false,
+            mentions: None,
+        },
+        ponytail_mode,
+    )
+    .map_err(|error| error.to_string())?;
     emit_delta(
         emitter,
         ChatDeltaPayload {
@@ -3078,10 +3153,24 @@ fn persist_success_before_terminal_delta(
     Ok(())
 }
 
+fn insert_assistant_message(
+    storage: &Storage,
+    id: Option<&str>,
+    message: NewMessage<'_>,
+    ponytail_mode: Option<PonytailMode>,
+) -> Result<StoredMessage, storage::StorageError> {
+    match id {
+        Some(id) => storage.insert_message_with_id_and_ponytail(id, message, ponytail_mode),
+        None => storage.insert_message_with_ponytail(message, ponytail_mode),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn persist_error_before_terminal_delta(
     emitter: &impl ChatDeltaEmitter,
     storage: &Storage,
     conversation_id: &str,
+    assistant_message_id: Option<&str>,
     model: &str,
     error: &ChatError,
     ponytail_mode: Option<PonytailMode>,
@@ -3093,21 +3182,22 @@ fn persist_error_before_terminal_delta(
         error.partial_text.clone()
     };
 
-    let assistant = storage
-        .insert_message_with_ponytail(
-            NewMessage {
-                conversation_id,
-                role: "assistant",
-                content: &error_text,
-                model: Some(model),
-                input_tokens: None,
-                output_tokens: None,
-                error: true,
-                mentions: None,
-            },
-            ponytail_mode,
-        )
-        .map_err(|storage_error| storage_error.to_string())?;
+    let assistant = insert_assistant_message(
+        storage,
+        assistant_message_id,
+        NewMessage {
+            conversation_id,
+            role: "assistant",
+            content: &error_text,
+            model: Some(model),
+            input_tokens: None,
+            output_tokens: None,
+            error: true,
+            mentions: None,
+        },
+        ponytail_mode,
+    )
+    .map_err(|storage_error| storage_error.to_string())?;
     emit_delta(
         emitter,
         ChatDeltaPayload {
@@ -9463,11 +9553,13 @@ where
     .await;
 
     let finalization_result = if turn_may_write {
+        let anchor_message_id = chat.turn_anchor_message_id(conversation_id, turn_id);
         finalize_shell_turn_diff(
             app,
             storage,
             conversation_id,
             turn_id,
+            anchor_message_id.as_deref(),
             default_cwd,
             shell_snapshots.expect("write-capable shell call should capture preimages"),
         )
@@ -10116,11 +10208,13 @@ async fn execute_apply_patch_call(
     }
     let apply_result =
         exec::apply_patch_sandboxed(cwd.clone(), call.input.clone(), apply_roots).await;
+    let anchor_message_id = chat.turn_anchor_message_id(conversation_id, turn_id);
     if let Err(error) = finalize_patch_turn_diff(
         app,
         storage,
         conversation_id,
         turn_id,
+        anchor_message_id.as_deref(),
         &cwd,
         snapshots,
         &changed_paths,
@@ -10269,11 +10363,13 @@ pub(super) struct ShellTurnDiff {
     pub(super) revertible: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finalize_patch_turn_diff(
     emitter: &impl ChatDeltaEmitter,
     storage: &Storage,
     conversation_id: &str,
     turn_id: &str,
+    anchor_message_id: Option<&str>,
     cwd: &Path,
     snapshots: Vec<FileSnapshot>,
     changed_paths: &[String],
@@ -10302,6 +10398,7 @@ fn finalize_patch_turn_diff(
                 storage,
                 conversation_id,
                 turn_id,
+                anchor_message_id,
                 cwd,
                 Vec::new(),
                 &diff,
@@ -10335,6 +10432,7 @@ fn finalize_patch_turn_diff(
         storage,
         conversation_id,
         turn_id,
+        anchor_message_id,
         cwd,
         snapshots,
         &diff,
@@ -10349,6 +10447,7 @@ async fn finalize_shell_turn_diff(
     storage: &Storage,
     conversation_id: &str,
     turn_id: &str,
+    anchor_message_id: Option<&str>,
     default_cwd: &str,
     snapshots: Result<GitShellPreimages, String>,
 ) -> ChatResult<()> {
@@ -10370,6 +10469,7 @@ async fn finalize_shell_turn_diff(
         storage,
         conversation_id,
         turn_id,
+        anchor_message_id,
         Path::new(default_cwd),
         turn_diff.snapshots,
         &turn_diff.diff,
@@ -10380,10 +10480,12 @@ async fn finalize_shell_turn_diff(
         .map_err(ChatError::new)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_turn_diff(
     storage: &Storage,
     conversation_id: &str,
     turn_id: &str,
+    anchor_message_id: Option<&str>,
     cwd: &Path,
     snapshots: Vec<FileSnapshot>,
     diff: &str,
@@ -10407,7 +10509,14 @@ fn record_turn_diff(
             .map_err(|error| error.to_string())?;
     }
     storage
-        .upsert_turn_diff(conversation_id, turn_id, cwd, diff, status)
+        .upsert_anchored_turn_diff(
+            conversation_id,
+            turn_id,
+            anchor_message_id,
+            cwd,
+            diff,
+            status,
+        )
         .map_err(|error| error.to_string())
 }
 
@@ -17934,6 +18043,7 @@ mod tests {
             &emitter,
             &storage,
             &conversation_id,
+            None,
             DEFAULT_MODEL,
             &StreamSuccess {
                 assistant_text: assistant_text.to_string(),
@@ -18136,6 +18246,7 @@ mod tests {
                 &RecordingEmitter::default(),
                 &storage,
                 &conversation_id,
+                None,
                 DEFAULT_MODEL,
                 &ChatError::with_partial("Cancelled", "Partial answer".to_string()),
                 None,
@@ -18213,12 +18324,401 @@ mod tests {
             storage,
             conversation,
             turn_id,
+            None,
             root,
             snapshots,
             &[display],
         )
         .unwrap();
         safety
+    }
+
+    /// Applies a one-line edit as the patch tool of a running turn does:
+    /// the turn diff gets the anchor of the in-flight request.
+    #[allow(clippy::too_many_arguments)]
+    fn run_in_flight_edit(
+        emitter: &RecordingEmitter,
+        chat: &ChatManager,
+        storage: &Storage,
+        conversation: &str,
+        turn_id: &str,
+        root: &Path,
+        file: &str,
+        before: &str,
+        after: &str,
+    ) {
+        let patch = exec::parse_apply_patch(&format!(
+            "*** Begin Patch\n*** Update File: {file}\n@@\n-{before}\n+{after}\n*** End Patch\n"
+        ))
+        .unwrap();
+        let roots = WorkspaceRoots::for_cwd(root);
+        assert_eq!(
+            exec::assess_patch_safety(&patch, root, &roots, exec::ApprovalPolicy::OnRequest),
+            exec::PatchSafety::AutoApproved
+        );
+        let snapshots = exec::snapshot_patch_paths(root, &patch).unwrap();
+        exec::apply_parsed_patch_in_process(root, &patch, &roots).unwrap();
+        let anchor_message_id = chat.turn_anchor_message_id(conversation, turn_id);
+        finalize_patch_turn_diff(
+            emitter,
+            storage,
+            conversation,
+            turn_id,
+            anchor_message_id.as_deref(),
+            root,
+            snapshots,
+            &[file.to_string()],
+        )
+        .unwrap();
+    }
+
+    fn finish_turn_with_reply(
+        emitter: &RecordingEmitter,
+        storage: &Storage,
+        conversation: &str,
+        assistant_message_id: Option<&str>,
+        reply: &str,
+    ) {
+        persist_success_before_terminal_delta(
+            emitter,
+            storage,
+            conversation,
+            assistant_message_id,
+            DEFAULT_MODEL,
+            &StreamSuccess {
+                assistant_text: reply.to_string(),
+                usage: None,
+                service_tier: None,
+                fast_mode_fallback: false,
+            },
+            None,
+            None,
+            TurnSavings::default(),
+        )
+        .unwrap();
+    }
+
+    fn finish_turn_with_error(
+        emitter: &RecordingEmitter,
+        storage: &Storage,
+        conversation: &str,
+        assistant_message_id: Option<&str>,
+        error: &str,
+    ) {
+        persist_error_before_terminal_delta(
+            emitter,
+            storage,
+            conversation,
+            assistant_message_id,
+            DEFAULT_MODEL,
+            &ChatError::new(error),
+            None,
+            TurnSavings::default(),
+        )
+        .unwrap();
+    }
+
+    fn read_fixture(root: &Path, file: &str) -> String {
+        std::fs::read_to_string(root.join(file)).unwrap()
+    }
+
+    fn retry_fixture(prefix: &str) -> (PathBuf, PathBuf, PathBuf, Storage, String) {
+        let fixture = non_scratch_fixture(prefix);
+        let root = fixture.join("project");
+        init_git_repo(&root);
+        let root = root.canonicalize().unwrap();
+        std::fs::write(root.join("control.txt"), "CONTROL_BASE\n").unwrap();
+        std::fs::write(root.join("retry.txt"), "RETRY_BASE\n").unwrap();
+        run_git(&root, &["add", "control.txt", "retry.txt"]);
+        let db_path = fixture.join("chat.sqlite");
+        let storage = Storage::open(&db_path).unwrap();
+        let project = storage
+            .upsert_project("Retry probe", root.to_str().unwrap())
+            .unwrap();
+        let conversation = storage
+            .ensure_conversation(None, "QA Retry probe", DEFAULT_MODEL, Some(project.id))
+            .unwrap();
+        (fixture, root, db_path, storage, conversation)
+    }
+
+    /// Send writes retry.txt and then fails. Retry writes retry.txt again
+    /// and succeeds. Each attempt keeps its own diff, the retry diff has the
+    /// ID of the reply that the UI shows, and Revert goes newest first.
+    #[tokio::test(flavor = "current_thread")]
+    async fn retry_after_failed_patch_keeps_both_diffs_and_reverts_newest_first() {
+        let (fixture, root, db_path, storage, conversation) = retry_fixture("halv-retry-turn-diff");
+        let workspace = root.to_str().map(ToString::to_string);
+        let chat = ChatManager::new();
+        let emitter = RecordingEmitter::default();
+
+        // A send uses its user message as the turn ID, as chat_send does.
+        let (control_turn, request) = register_direct_shell_request_in_workspace(
+            &chat,
+            &storage,
+            &conversation,
+            "QA_CONTROL change control.txt",
+            DEFAULT_MODEL,
+            workspace.as_deref(),
+        )
+        .unwrap();
+        run_in_flight_edit(
+            &emitter,
+            &chat,
+            &storage,
+            &conversation,
+            &control_turn,
+            &root,
+            "control.txt",
+            "CONTROL_BASE",
+            "CONTROL_DONE",
+        );
+        finish_turn_with_reply(&emitter, &storage, &conversation, None, "Control done.");
+        chat.clear_request(&conversation, &request);
+
+        let (send_turn, request) = register_direct_shell_request_in_workspace(
+            &chat,
+            &storage,
+            &conversation,
+            "QA_RETRY change retry.txt",
+            DEFAULT_MODEL,
+            workspace.as_deref(),
+        )
+        .unwrap();
+        run_in_flight_edit(
+            &emitter,
+            &chat,
+            &storage,
+            &conversation,
+            &send_turn,
+            &root,
+            "retry.txt",
+            "RETRY_BASE",
+            "RETRY_FAILED",
+        );
+        finish_turn_with_error(
+            &emitter,
+            &storage,
+            &conversation,
+            None,
+            "QA provider failed after the patch",
+        );
+        chat.clear_request(&conversation, &request);
+
+        let (request, retry) =
+            begin_native_regenerate(&chat, &storage, &conversation, workspace.as_deref()).unwrap();
+        assert_ne!(retry.turn_id, send_turn);
+        assert_eq!(retry.user_content, "QA_RETRY change retry.txt");
+        assert_eq!(
+            request.turn_anchor_message_id().as_deref(),
+            Some(send_turn.as_str())
+        );
+        run_in_flight_edit(
+            &emitter,
+            &chat,
+            &storage,
+            &conversation,
+            &retry.turn_id,
+            &root,
+            "retry.txt",
+            "RETRY_FAILED",
+            "RETRY_DONE",
+        );
+        finish_turn_with_reply(
+            &emitter,
+            &storage,
+            &conversation,
+            Some(&retry.turn_id),
+            "QA finished retry successfully.",
+        );
+        chat.clear_request(&conversation, &request);
+
+        // Restart: every row comes back from the database file.
+        drop(storage);
+        let storage = Storage::open(&db_path).unwrap();
+        let messages = storage.get_messages(&conversation).unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .map(|message| (
+                    message.role.as_str(),
+                    message.content.as_str(),
+                    message.error
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("user", "QA_CONTROL change control.txt", false),
+                ("assistant", "Control done.", false),
+                ("user", "QA_RETRY change retry.txt", false),
+                ("assistant", "QA finished retry successfully.", false),
+            ]
+        );
+        assert_eq!(messages[0].id, control_turn);
+        assert_eq!(messages[2].id, send_turn);
+        assert_eq!(messages[3].id, retry.turn_id);
+        let diffs = storage.list_turn_diffs(&conversation).unwrap();
+        assert_eq!(
+            diffs
+                .iter()
+                .map(|diff| (diff.turn_id.as_str(), diff.anchor_message_id.as_deref()))
+                .collect::<Vec<_>>(),
+            vec![
+                (control_turn.as_str(), Some(control_turn.as_str())),
+                (send_turn.as_str(), Some(send_turn.as_str())),
+                (retry.turn_id.as_str(), Some(send_turn.as_str())),
+            ]
+        );
+        assert!(diffs.iter().all(|diff| diff.revertible));
+        assert!(diffs[1].diff.contains("+RETRY_FAILED"));
+        assert!(diffs[2].diff.contains("-RETRY_FAILED"));
+        assert!(diffs[2].diff.contains("+RETRY_DONE"));
+
+        // The failed attempt cannot go first: the retry wrote the same file.
+        let error = chat_revert_turn_inner(&emitter, &storage, &conversation, &send_turn)
+            .await
+            .unwrap_err();
+        assert!(
+            error.contains("a later turn also touched retry.txt"),
+            "{error}"
+        );
+        assert_eq!(read_fixture(&root, "retry.txt"), "RETRY_DONE\n");
+        assert_eq!(storage.list_turn_diffs(&conversation).unwrap().len(), 3);
+
+        // Revert of another turn changes only its own file.
+        let control = chat_revert_turn_inner(&emitter, &storage, &conversation, &control_turn)
+            .await
+            .unwrap();
+        assert_eq!(control.reverted_files, 1);
+        assert_eq!(read_fixture(&root, "control.txt"), "CONTROL_BASE\n");
+        assert_eq!(read_fixture(&root, "retry.txt"), "RETRY_DONE\n");
+
+        let newest = chat_revert_turn_inner(&emitter, &storage, &conversation, &retry.turn_id)
+            .await
+            .unwrap();
+        assert_eq!(newest.reverted_files, 1);
+        assert_eq!(read_fixture(&root, "retry.txt"), "RETRY_FAILED\n");
+        let original = chat_revert_turn_inner(&emitter, &storage, &conversation, &send_turn)
+            .await
+            .unwrap();
+        assert_eq!(original.reverted_files, 1);
+        assert_eq!(read_fixture(&root, "retry.txt"), "RETRY_BASE\n");
+        assert!(storage.list_turn_diffs(&conversation).unwrap().is_empty());
+
+        drop(storage);
+        let _ = std::fs::remove_dir_all(fixture);
+    }
+
+    /// A retry that writes and fails is retried again. Its reply is deleted,
+    /// but its diff keeps the user message as anchor, so the UI can still
+    /// show it and the order guard still applies.
+    #[tokio::test(flavor = "current_thread")]
+    async fn second_retry_keeps_the_diff_of_a_failed_retry_with_its_user_message() {
+        let (fixture, root, db_path, storage, conversation) =
+            retry_fixture("halv-retry-twice-turn-diff");
+        let workspace = root.to_str().map(ToString::to_string);
+        let chat = ChatManager::new();
+        let emitter = RecordingEmitter::default();
+
+        let (send_turn, request) = register_direct_shell_request_in_workspace(
+            &chat,
+            &storage,
+            &conversation,
+            "QA_RETRY change retry.txt",
+            DEFAULT_MODEL,
+            workspace.as_deref(),
+        )
+        .unwrap();
+        finish_turn_with_error(&emitter, &storage, &conversation, None, "first failure");
+        chat.clear_request(&conversation, &request);
+
+        let (request, first_retry) =
+            begin_native_regenerate(&chat, &storage, &conversation, workspace.as_deref()).unwrap();
+        run_in_flight_edit(
+            &emitter,
+            &chat,
+            &storage,
+            &conversation,
+            &first_retry.turn_id,
+            &root,
+            "retry.txt",
+            "RETRY_BASE",
+            "RETRY_FAILED",
+        );
+        finish_turn_with_error(
+            &emitter,
+            &storage,
+            &conversation,
+            Some(&first_retry.turn_id),
+            "QA provider failed after the patch",
+        );
+        chat.clear_request(&conversation, &request);
+        let failed_reply = storage.get_messages(&conversation).unwrap();
+        assert_eq!(failed_reply[1].id, first_retry.turn_id);
+        assert!(failed_reply[1].error);
+
+        let (request, second_retry) =
+            begin_native_regenerate(&chat, &storage, &conversation, workspace.as_deref()).unwrap();
+        assert_ne!(second_retry.turn_id, first_retry.turn_id);
+        run_in_flight_edit(
+            &emitter,
+            &chat,
+            &storage,
+            &conversation,
+            &second_retry.turn_id,
+            &root,
+            "retry.txt",
+            "RETRY_FAILED",
+            "RETRY_DONE",
+        );
+        finish_turn_with_reply(
+            &emitter,
+            &storage,
+            &conversation,
+            Some(&second_retry.turn_id),
+            "QA finished retry successfully.",
+        );
+        chat.clear_request(&conversation, &request);
+
+        drop(storage);
+        let storage = Storage::open(&db_path).unwrap();
+        let messages = storage.get_messages(&conversation).unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .map(|message| message.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![send_turn.as_str(), second_retry.turn_id.as_str()]
+        );
+        let diffs = storage.list_turn_diffs(&conversation).unwrap();
+        assert_eq!(
+            diffs
+                .iter()
+                .map(|diff| (diff.turn_id.as_str(), diff.anchor_message_id.as_deref()))
+                .collect::<Vec<_>>(),
+            vec![
+                (first_retry.turn_id.as_str(), Some(send_turn.as_str())),
+                (second_retry.turn_id.as_str(), Some(send_turn.as_str())),
+            ]
+        );
+
+        let error = chat_revert_turn_inner(&emitter, &storage, &conversation, &first_retry.turn_id)
+            .await
+            .unwrap_err();
+        assert!(
+            error.contains("a later turn also touched retry.txt"),
+            "{error}"
+        );
+        assert_eq!(read_fixture(&root, "retry.txt"), "RETRY_DONE\n");
+        chat_revert_turn_inner(&emitter, &storage, &conversation, &second_retry.turn_id)
+            .await
+            .unwrap();
+        assert_eq!(read_fixture(&root, "retry.txt"), "RETRY_FAILED\n");
+        chat_revert_turn_inner(&emitter, &storage, &conversation, &first_retry.turn_id)
+            .await
+            .unwrap();
+        assert_eq!(read_fixture(&root, "retry.txt"), "RETRY_BASE\n");
+
+        drop(storage);
+        let _ = std::fs::remove_dir_all(fixture);
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -18413,6 +18913,7 @@ mod tests {
                 &storage,
                 &conversation_id,
                 turn_id,
+                None,
                 &root_string,
                 preimages,
             )
@@ -18646,6 +19147,7 @@ mod tests {
                 &storage,
                 &conversation_id,
                 turn_id,
+                None,
                 &root_string,
                 preimages,
             )
@@ -18709,6 +19211,7 @@ mod tests {
             &emitter,
             &storage,
             &conversation_id,
+            None,
             DEFAULT_MODEL,
             &StreamSuccess {
                 assistant_text: "Hello back".to_string(),
@@ -18732,6 +19235,7 @@ mod tests {
             &emitter,
             &storage,
             &conversation_id,
+            None,
             DEFAULT_MODEL,
             &ChatError::with_partial("stream failed", "partial text".to_string()),
             None,

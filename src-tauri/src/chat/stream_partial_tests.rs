@@ -228,6 +228,7 @@ fn persist_and_reopen(
                 probe,
                 &storage,
                 &id,
+                None,
                 provider.model(),
                 &StreamSuccess {
                     assistant_text: text.clone(),
@@ -243,6 +244,7 @@ fn persist_and_reopen(
                 probe,
                 &storage,
                 &id,
+                None,
                 provider.model(),
                 error,
                 None,

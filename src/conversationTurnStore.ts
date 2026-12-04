@@ -277,6 +277,10 @@ export function upsertTurnDiff(
     hasOutsideWorkspaceWrites:
       matching.some((turnDiff) => turnDiff.hasOutsideWorkspaceWrites) ||
       (payload.hasOutsideWorkspaceWrites ?? first?.hasOutsideWorkspaceWrites),
+    // A live part of a turn keeps the anchor of the stored diff.
+    ...(first?.anchorMessageId
+      ? { anchorMessageId: first.anchorMessageId }
+      : {}),
   };
   return [
     ...turnDiffs.filter((turnDiff) => turnDiff.turnId !== payload.turnId),

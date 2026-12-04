@@ -40,24 +40,27 @@ const externalDiff =
 const outsideWriteNote =
   "This turn changed files outside the project. Halv cannot undo these changes.";
 
+const defaultMessages: MessageListProps["messages"] = [
+  {
+    id: "turn-1",
+    conversationId: "conversation-1",
+    role: "user",
+    content: "Update the files.",
+    createdAt,
+    error: false,
+  },
+];
+
 function renderTurnDiff(
   summaries: Partial<TurnDiffSummary>[],
   locale: Locale = "en",
+  messages: MessageListProps["messages"] = defaultMessages,
 ) {
   const noop = () => undefined;
   const props: MessageListProps = {
     conversationId: "conversation-1",
     compaction: null,
-    messages: [
-      {
-        id: "turn-1",
-        conversationId: "conversation-1",
-        role: "user",
-        content: "Update the files.",
-        createdAt,
-        error: false,
-      },
-    ],
+    messages,
     toolCalls: [],
     subagents: [],
     taskPlan: null,
@@ -171,4 +174,87 @@ test("a nonrevertible turn without external writes still shows its original reas
   assert.ok(html.includes(`${reason}</span>`));
   assert.doesNotMatch(html, /Revert this turn/);
   assert.ok(!html.includes(outsideWriteNote));
+});
+
+test("a retry shows its own diff with the user message after the stream", () => {
+  // Send wrote retry.ts and failed; Retry kept the user message and its diff
+  // has the ID of the reply. Both cards stay, in order, before the reply.
+  const messages: MessageListProps["messages"] = [
+    {
+      id: "control",
+      conversationId: "conversation-1",
+      role: "user",
+      content: "QA_CONTROL change control.ts",
+      createdAt: "2026-09-01T11:00:00.000Z",
+      error: false,
+    },
+    {
+      id: "control-reply",
+      conversationId: "conversation-1",
+      role: "assistant",
+      content: "Control done.",
+      createdAt: "2026-09-01T11:00:05.000Z",
+      error: false,
+    },
+    {
+      id: "retry-user",
+      conversationId: "conversation-1",
+      role: "user",
+      content: "QA_RETRY change retry.ts",
+      createdAt,
+      error: false,
+    },
+    {
+      id: "retry-reply",
+      conversationId: "conversation-1",
+      role: "assistant",
+      content: "QA finished retry successfully.",
+      createdAt: "2026-09-01T12:01:00.000Z",
+      error: false,
+    },
+  ];
+  const html = renderTurnDiff(
+    [
+      {
+        turnId: "control",
+        anchorMessageId: "control",
+        createdAt: "2026-09-01T11:00:01.000Z",
+        diff: "--- a/src/control.ts\n+++ b/src/control.ts\n@@ -1 +1 @@\n-CONTROL_BASE\n+CONTROL_DONE",
+      },
+      {
+        turnId: "retry-user",
+        anchorMessageId: "retry-user",
+        createdAt: "2026-09-01T12:00:01.000Z",
+        diff: "--- a/src/retry.ts\n+++ b/src/retry.ts\n@@ -1 +1 @@\n-RETRY_BASE\n+RETRY_FAILED",
+      },
+      {
+        turnId: "retry-reply",
+        anchorMessageId: "retry-user",
+        createdAt: "2026-09-01T12:00:30.000Z",
+        diff: "--- a/src/retry.ts\n+++ b/src/retry.ts\n@@ -1 +1 @@\n-RETRY_FAILED\n+RETRY_DONE",
+      },
+    ],
+    "en",
+    messages,
+  );
+  const position = (marker: string) => {
+    const index = html.indexOf(marker);
+    assert.ok(index >= 0, `Missing ${marker}`);
+    return index;
+  };
+  assert.equal(html.match(/<button[^>]*>Revert this turn<\/button>/g)?.length, 3);
+  assert.ok(position('data-turn-diff-id="control"') < position("Control done."));
+  assert.ok(position("Control done.") < position("QA_RETRY change retry.ts"));
+  assert.ok(
+    position("QA_RETRY change retry.ts") < position('data-turn-diff-id="retry-user"'),
+  );
+  assert.ok(
+    position('data-turn-diff-id="retry-user"') <
+      position('data-turn-diff-id="retry-reply"'),
+  );
+  assert.ok(
+    position('data-turn-diff-id="retry-reply"') <
+      position("QA finished retry successfully."),
+  );
+  assert.ok(html.includes("+RETRY_DONE"));
 });

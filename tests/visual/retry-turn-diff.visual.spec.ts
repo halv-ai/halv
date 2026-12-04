@@ -1,0 +1,214 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+// DOM assertions only (no baseline): Send writes a file and then fails,
+// Retry writes the same file and succeeds. Each attempt keeps its own Turn
+// Diff card with the user message after the stream and after a reopen, and
+// Revert goes from the newest turn to the oldest. The mock IPC mirrors the
+// Rust turn IDs and the overlap guard of chat_revert_turn; the Rust tests
+// cover the database and a restart.
+
+const HARNESS_URL = "/ux-audit.html?scenario=normal";
+const CONVERSATION = "Onboarding copy ideas";
+const OTHER_CONVERSATION = "Model capability notes";
+const REPLY_TAIL = "usage footer all use the production rendering path.";
+const PROVIDER_ERROR = "QA provider failed after the patch";
+const CONTROL_PROMPT = "QA_CONTROL change control.ts";
+const RETRY_PROMPT = "QA_RETRY change retry.ts";
+const OVERLAP_ERROR =
+  "Cannot revert this turn because a later turn also touched src/retry.ts. Revert the later turn first.";
+// ChatComposer ignores a submit for 300 ms after a turn ends; a margin is added.
+const STOP_CLICK_GRACE_MS = 400;
+
+function fileDiff(path: string, before: string, after: string) {
+  return [
+    `diff --git a/${path} b/${path}`,
+    `--- a/${path}`,
+    `+++ b/${path}`,
+    "@@ -1 +1 @@",
+    `-export const value = "${before}";`,
+    `+export const value = "${after}";`,
+  ].join("\n");
+}
+
+const CONTROL_DIFF = fileDiff("src/control.ts", "CONTROL_BASE", "CONTROL_DONE");
+const SEND_DIFF = fileDiff("src/retry.ts", "RETRY_BASE", "RETRY_FAILED");
+const RETRY_DIFF = fileDiff("src/retry.ts", "RETRY_FAILED", "RETRY_DONE");
+
+function sidebarConversation(page: Page, title: string) {
+  return page.locator(".group button", { hasText: title }).first();
+}
+
+function turnDiffCards(page: Page, path: string) {
+  return page.locator("details[data-turn-diff-id]", { hasText: path });
+}
+
+async function reopen(page: Page) {
+  const prompt = page.locator("article[data-message-id]", {
+    hasText: RETRY_PROMPT,
+  });
+  await sidebarConversation(page, OTHER_CONVERSATION).click();
+  await expect(prompt).toHaveCount(0);
+  await sidebarConversation(page, CONVERSATION).click();
+  await expect(prompt).toHaveCount(1);
+}
+
+async function setHarness(
+  page: Page,
+  values: { failure?: unknown; streamTurnDiff?: string | null },
+) {
+  await page.evaluate((next) => {
+    const target = window as typeof window & {
+      __harnessChatStreamFailure?: unknown;
+      __harnessStreamTurnDiff?: string | null;
+    };
+    if ("failure" in next) target.__harnessChatStreamFailure = next.failure;
+    if ("streamTurnDiff" in next) {
+      target.__harnessStreamTurnDiff = next.streamTurnDiff;
+    }
+  }, values);
+}
+
+async function send(page: Page, text: string) {
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.fill(text);
+  await page.getByRole("button", { name: "Send message" }).first().click();
+  await expect(composer).toHaveValue("");
+}
+
+async function idOf(locator: Locator) {
+  const id = await locator.getAttribute("data-turn-diff-id");
+  expect(id).toBeTruthy();
+  return id!;
+}
+
+async function expectRetryCardsWithTheirMessages(page: Page) {
+  const user = page.locator("article[data-message-id]", { hasText: RETRY_PROMPT });
+  const reply = page
+    .locator("article[data-message-id]", { hasText: REPLY_TAIL })
+    .last();
+  const cards = turnDiffCards(page, "src/retry.ts");
+  await expect(cards).toHaveCount(2);
+  await expect(turnDiffCards(page, "src/control.ts")).toHaveCount(1);
+  await expect(cards.nth(0)).toContainText("RETRY_FAILED");
+  await expect(cards.nth(1)).toContainText("RETRY_DONE");
+  // The original attempt keeps the user message ID; the retry has the ID of
+  // the reply that the transcript shows.
+  expect(await idOf(cards.nth(0))).toBe(await user.getAttribute("data-message-id"));
+  expect(await idOf(cards.nth(1))).toBe(await reply.getAttribute("data-message-id"));
+  // Both cards are between the user message and its reply.
+  const order = await page.evaluate(
+    ([userId, originalId, retryId, replyId]) => {
+      const nodes = [
+        document.querySelector(`article[data-message-id="${userId}"]`),
+        document.querySelector(`details[data-turn-diff-id="${originalId}"]`),
+        document.querySelector(`details[data-turn-diff-id="${retryId}"]`),
+        document.querySelector(`article[data-message-id="${replyId}"]`),
+      ];
+      return nodes.slice(1).every(
+        (node, index) =>
+          node !== null &&
+          nodes[index] !== null &&
+          Boolean(
+            nodes[index]!.compareDocumentPosition(node) &
+              Node.DOCUMENT_POSITION_FOLLOWING,
+          ),
+      );
+    },
+    [
+      await user.getAttribute("data-message-id"),
+      await idOf(cards.nth(0)),
+      await idOf(cards.nth(1)),
+      await reply.getAttribute("data-message-id"),
+    ],
+  );
+  expect(order).toBe(true);
+}
+
+test("Retry after a failed patch keeps both diffs and reverts newest first", async ({
+  page,
+}, testInfo) => {
+  await page.goto(HARNESS_URL);
+  await sidebarConversation(page, CONVERSATION).waitFor({ timeout: 30_000 });
+  await sidebarConversation(page, CONVERSATION).click();
+
+  // Control turn on another file.
+  await setHarness(page, { streamTurnDiff: CONTROL_DIFF });
+  await send(page, CONTROL_PROMPT);
+  await expect(
+    page.locator("article[data-message-id]", { hasText: REPLY_TAIL }),
+  ).toHaveCount(1, { timeout: 15_000 });
+  await expect(page.locator(".streaming-caret")).toHaveCount(0);
+  await expect(turnDiffCards(page, "src/control.ts")).toHaveCount(1);
+
+  // Send: the patch writes retry.ts, then the provider fails.
+  await page.waitForTimeout(STOP_CLICK_GRACE_MS);
+  await setHarness(page, {
+    failure: { deltas: [], error: PROVIDER_ERROR, turnDiff: SEND_DIFF },
+    streamTurnDiff: RETRY_DIFF,
+  });
+  await send(page, RETRY_PROMPT);
+  await expect(page.getByText(PROVIDER_ERROR).first()).toBeVisible();
+  await expect(turnDiffCards(page, "src/retry.ts")).toHaveCount(1);
+  await setHarness(page, { failure: null });
+
+  // Retry from the stored error reply.
+  await reopen(page);
+  await expect(turnDiffCards(page, "src/retry.ts")).toHaveCount(1);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(turnDiffCards(page, "src/retry.ts")).toHaveCount(2, {
+    timeout: 15_000,
+  });
+  await expect(
+    page.locator("article[data-message-id]", { hasText: REPLY_TAIL }),
+  ).toHaveCount(2, { timeout: 15_000 });
+  await expect(page.locator(".streaming-caret")).toHaveCount(0);
+  await expectRetryCardsWithTheirMessages(page);
+  await page.screenshot({ path: testInfo.outputPath("1-after-retry.png") });
+
+  await reopen(page);
+  await expectRetryCardsWithTheirMessages(page);
+
+  // The original attempt cannot go first: the retry wrote the same file.
+  const retryCards = turnDiffCards(page, "src/retry.ts");
+  const originalId = await idOf(retryCards.nth(0));
+  const retryId = await idOf(retryCards.nth(1));
+  await retryCards
+    .nth(0)
+    .getByRole("button", { name: "Revert this turn" })
+    .click();
+  await expect(page.getByText(OVERLAP_ERROR)).toBeVisible();
+  await expect(retryCards).toHaveCount(2);
+  await page.screenshot({ path: testInfo.outputPath("2-wrong-order.png") });
+
+  // Revert of another turn removes only its own card.
+  await turnDiffCards(page, "src/control.ts")
+    .getByRole("button", { name: "Revert this turn" })
+    .click();
+  await expect(turnDiffCards(page, "src/control.ts")).toHaveCount(0);
+  await expect(retryCards).toHaveCount(2);
+
+  // Newest first: the retry, then the original attempt.
+  await page
+    .locator(`details[data-turn-diff-id="${retryId}"]`)
+    .getByRole("button", { name: "Revert this turn" })
+    .click();
+  await expect(retryCards).toHaveCount(1);
+  expect(await idOf(retryCards.first())).toBe(originalId);
+  await page
+    .locator(`details[data-turn-diff-id="${originalId}"]`)
+    .getByRole("button", { name: "Revert this turn" })
+    .click();
+  await expect(retryCards).toHaveCount(0);
+  await expect(page.getByText(OVERLAP_ERROR)).toHaveCount(0);
+
+  const stored = await page.evaluate(async (title) => {
+    const { ipc } = await import("/src/ipc.ts");
+    const conversation = (await ipc.storage.listConversations()).find(
+      (item) => item.title === title,
+    );
+    if (!conversation) throw new Error("conversation missing");
+    return ipc.chat.listTurnDiffs({ conversationId: conversation.id });
+  }, CONVERSATION);
+  expect(stored).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath("3-all-reverted.png") });
+});

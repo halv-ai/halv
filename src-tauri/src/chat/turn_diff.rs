@@ -1092,6 +1092,7 @@ mod tests {
             &storage,
             &conversation_id,
             "turn-1",
+            None,
             &root,
             turn_diff.snapshots,
             &turn_diff.diff,
