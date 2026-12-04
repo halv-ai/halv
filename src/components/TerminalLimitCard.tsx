@@ -1,18 +1,13 @@
-// The usage limit card of one Claude pane (#126). It sits in the pane
-// header, under the toolbar. It names the limit and its reset, and it
-// offers each target: another Claude account (the same session resumes in
-// this pane) or Codex (a new session in this pane with a short context).
-// Without a target, it shows only the limit and the reset time.
+// The Claude terminal limit, reset time, and confirmed destinations.
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { autoContinueSetting } from "../agentAutoContinue";
 import { formatDateTime, useT, type Translate } from "../i18n/runtime";
 import {
+  terminalLimitLedger,
   terminalLimitStore,
   type TerminalLimitTarget,
   type TerminalUsageLimit,
 } from "../terminalLimitContinue";
-import { currentTerminalLimitTargets } from "../useTerminalLimitRunner";
-import { useWalletSnapshot } from "./AccountWallet";
 import "./TerminalLimitCard.css";
 
 /** "Claude hit its weekly limit · resets Dec 9, 12:00 PM" */
@@ -32,10 +27,7 @@ export function terminalLimitHeadline(
 }
 
 export function terminalLimitTargetLabel(target: TerminalLimitTarget, t: Translate) {
-  if (target.kind === "claudeAccount") {
-    return t("Continue on {account}", { account: target.email });
-  }
-  return t("Continue in Codex");
+  return t("Continue on {account}", { account: target.email });
 }
 
 /** The dim scrollback line of a pane that resumed on another account. */
@@ -54,16 +46,9 @@ export function terminalLimitAccountNote(
   return t("Continued on {account} · Claude usage limit on {previous}", { account, previous });
 }
 
-/** The dim scrollback line of a pane that continued in Codex. */
-export function terminalLimitAgentNote(window: TerminalUsageLimit["window"], t: Translate) {
-  if (window === "weekly") return t("Claude hit its weekly limit · continued in Codex");
-  if (window === "session") return t("Claude hit its 5-hour limit · continued in Codex");
-  return t("Claude hit its usage limit · continued in Codex");
-}
-
 const MAX_ACCOUNT_BUTTONS = 3;
 
-export function TerminalLimitCard({ sessionId }: { sessionId: string }) {
+export function TerminalLimitCard({ sessionId, live }: { sessionId: string; live: boolean }) {
   const t = useT();
   const entry = useSyncExternalStore(
     terminalLimitStore.subscribe,
@@ -74,12 +59,10 @@ export function TerminalLimitCard({ sessionId }: { sessionId: string }) {
     autoContinueSetting.getSnapshot,
     autoContinueSetting.getSnapshot,
   );
-  // The targets follow the wallet.
-  useWalletSnapshot();
   const [offered, setOffered] = useState(false);
-  const targets = entry ? currentTerminalLimitTargets(sessionId) : [];
+  const targets = entry?.targets ?? [];
   const phase = entry?.phase ?? null;
-  const showsTargets = phase === "card" || phase === "failed";
+  const showsTargets = live && (phase === "card" || phase === "failed");
   // Halv offers the automatic continuation once, at the first limit with a
   // target. The same setting serves the Halv chat.
   useEffect(() => {
@@ -89,19 +72,15 @@ export function TerminalLimitCard({ sessionId }: { sessionId: string }) {
   }, [showsTargets, targets.length]);
   if (!entry) return null;
 
-  const claudeTargets = targets
-    .filter((target) => target.kind === "claudeAccount")
-    .slice(0, MAX_ACCOUNT_BUTTONS);
-  const agentTargets = targets.filter((target) => target.kind === "agent");
-  const buttons = [...claudeTargets, ...agentTargets];
+  const buttons = targets.slice(0, MAX_ACCOUNT_BUTTONS);
   const continueOn = (target: TerminalLimitTarget) => {
     if (!terminalLimitStore.requestContinue(sessionId, target)) {
-      terminalLimitStore.setPhase(
-        sessionId,
-        "failed",
-        t("Open this terminal to continue it."),
-      );
+      terminalLimitStore.update(entry.limit, { phase: "failed", error: t("Open this terminal to continue it.") });
     }
+  };
+  const dismiss = () => {
+    if (entry.paneId) terminalLimitLedger.hide(entry.paneId, entry.limit);
+    terminalLimitStore.dismiss(entry.limit);
   };
 
   return (
@@ -121,11 +100,16 @@ export function TerminalLimitCard({ sessionId }: { sessionId: string }) {
           {entry.error}
         </p>
       ) : null}
-      {offered && !prefs.enabled && showsTargets ? (
+      {entry.phase === "card" && live && targets.length === 0 ? (
+        <p className="terminal-limit-card-body" role="status">
+          {t("No other Claude account is available. This session stays open.")}
+        </p>
+      ) : null}
+      {offered && !prefs.enabled && showsTargets && targets.length > 0 ? (
         <div className="terminal-limit-card-offer" data-terminal-limit-offer>
           <p className="terminal-limit-card-body">
             {t(
-              "Halv can send a shortened request, recent context, and any partial answer to another account or provider. It never falls back to a paid API. If the agent used tools, you must continue manually.",
+              "Halv can resume this terminal on another eligible Claude subscription. If Claude used tools, you must continue manually.",
             )}
           </p>
           <p className="terminal-limit-card-body">
@@ -139,7 +123,7 @@ export function TerminalLimitCard({ sessionId }: { sessionId: string }) {
                 autoContinueSetting.setEnabled(true);
                 setOffered(false);
                 // The runner checks this limit again with the setting on.
-                terminalLimitStore.setPhase(sessionId, "checking");
+                terminalLimitStore.update(entry.limit, { phase: "checking", targets: [] });
               }}
               type="button"
             >
@@ -157,7 +141,7 @@ export function TerminalLimitCard({ sessionId }: { sessionId: string }) {
             ? buttons.map((target, index) => (
                 <button
                   data-primary={index === 0 ? "" : undefined}
-                  key={`${target.kind}:${target.accountId}`}
+                  key={target.accountId}
                   onClick={() => continueOn(target)}
                   title={terminalLimitTargetLabel(target, t)}
                   type="button"
@@ -166,7 +150,7 @@ export function TerminalLimitCard({ sessionId }: { sessionId: string }) {
                 </button>
               ))
             : null}
-          <button onClick={() => terminalLimitStore.dismiss(sessionId)} type="button">
+          <button onClick={dismiss} type="button">
             {t("Dismiss")}
           </button>
         </div>

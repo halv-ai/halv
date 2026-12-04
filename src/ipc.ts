@@ -119,7 +119,6 @@ import type {
 } from "./terminalRestore";
 import type { TerminalPanelLayoutSnapshot } from "./terminalLayout";
 import type { AgentStatusEntry } from "./agentPaneStatus";
-import type { TerminalLimitContext } from "./terminalLimitContinue";
 
 export type AgentCliInstallArgs = { agentKind: AgentCliKind };
 export type AgentLoginLaunchArgs = { agentKind: AgentKind };
@@ -704,10 +703,6 @@ export interface IpcContract {
   agent_session_send: { args: AgentSessionSendArgs; result: void };
   agent_terminal_create: { args: AgentTerminalCreateArgs; result: AgentSession };
   agent_terminal_duplicate: { args: AgentTerminalDuplicateArgs; result: AgentSession };
-  agent_terminal_limit_context: {
-    args: AgentSessionIdArgs & { cliSessionId: string; refusalUuid: string };
-    result: TerminalLimitContext;
-  };
   analytics_attribution_get: { args: undefined; result: AnalyticsAttribution };
   analytics_flush: { args: undefined; result: void };
   analytics_install_id: { args: undefined; result: string };
@@ -1040,7 +1035,6 @@ export const commandNames = [
   "agent_session_send",
   "agent_terminal_create",
   "agent_terminal_duplicate",
-  "agent_terminal_limit_context",
   "analytics_attribution_get",
   "analytics_flush",
   "analytics_install_id",

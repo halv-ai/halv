@@ -605,6 +605,7 @@ fn dispatch_control(request: RequestFrame, state: &Arc<SupervisorState>) -> (Res
             cwd,
             env,
             env_remove,
+            clean_environment,
             cols,
             rows,
             meta,
@@ -617,6 +618,7 @@ fn dispatch_control(request: RequestFrame, state: &Arc<SupervisorState>) -> (Res
                 cwd,
                 env,
                 env_remove,
+                clean_environment,
                 cols,
                 rows,
                 meta,
@@ -689,6 +691,9 @@ fn open_session(
         .openpty(size)
         .map_err(|error| format!("failed to open terminal: {error}"))?;
     let mut command = CommandBuilder::new(&request.program);
+    if request.clean_environment {
+        command.env_clear();
+    }
     for argument in &request.args {
         command.arg(argument);
     }

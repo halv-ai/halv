@@ -9,6 +9,7 @@ import { type WalletAccount, type WalletProvider } from "../accountWallet";
 import { ACCOUNT_SWAP_NOTICE_PERCENT, accountSwapSetting } from "../accountSwap";
 import { AUTO_ROTATION_MAX_PERCENT, AUTO_ROTATION_MIN_START_PERCENT, autoRotationSetting, rotationCloudCardVisible, type AutoRotationSettings } from "../accountAutoRotation";
 import { autoContinueSetting } from "../agentAutoContinue";
+import { featureFlagStore } from "../featureFlags";
 import { cloudAccess } from "../halvCloud.ts";
 import { HalvCloudCard } from "./HalvCloudCard";
 import { AccountWalletList, useWalletSnapshot } from "./AccountWallet";
@@ -268,11 +269,14 @@ function AccountSwitchSettings({ account, onAccountStatusChange, onHalvSignIn }:
   );
 }
 
+const getAgentChatEnabled = () => featureFlagStore.getSnapshot().agentChat;
+
 // The same setting serves Halv chat and the terminal. It is off by default
 // and does not require Labs (#126).
 function TerminalAutoContinueSetting() {
   const t = useT();
   const autoContinue = useSyncExternalStore(autoContinueSetting.subscribe, autoContinueSetting.getSnapshot, autoContinueSetting.getSnapshot);
+  const agentChatEnabled = useSyncExternalStore(featureFlagStore.subscribe, getAgentChatEnabled, getAgentChatEnabled);
   return (
     <label className="flex items-start gap-2 text-xs leading-5 text-content-secondary">
       <input
@@ -286,7 +290,10 @@ function TerminalAutoContinueSetting() {
       />
       <span>
         <span id="agent-auto-continue-label" className="block text-content-primary">{t("Continue automatically after a usage limit")}</span>
-        <span id="agent-auto-continue-description" className="block text-content-muted">{t("Halv can send a shortened request, recent context, and any partial answer to another account or provider. It never falls back to a paid API. If the agent used tools, you must continue manually.")}</span>
+        <span id="agent-auto-continue-description" className="block text-content-muted">
+          {t("Halv can resume this terminal on another eligible Claude subscription. If Claude used tools, you must continue manually.")}
+          {agentChatEnabled ? <> {t("Halv can send a shortened request, recent context, and any partial answer to another account or provider. It never falls back to a paid API. If the agent used tools, you must continue manually.")}</> : null}
+        </span>
         <span id="agent-auto-continue-terms" className="block text-content-muted">{t("Automatically switching accounts with the same provider may violate its terms of service. Enable this only where the provider allows it.")}</span>
       </span>
     </label>

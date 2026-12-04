@@ -4,29 +4,24 @@ import test from "node:test";
 // @ts-expect-error Node's test runner needs the source extension.
 import type { WalletState } from "../src/accountWallet.ts";
 // @ts-expect-error Node's test runner needs the source extension.
-import { UsageLimitMemory, routeKey } from "../src/agentAutoContinue.ts";
-// @ts-expect-error Node's test runner needs the source extension.
-import { buildHandoffMessage, HANDOFF_LIMITS } from "../src/agentHandoff.ts";
+import { UsageLimitMemory } from "../src/agentAutoContinue.ts";
 import {
   createTerminalLimitStore,
+  createTerminalLimitLedger,
+  confirmTerminalLimitTarget,
   parseTerminalUsageLimit,
   paneRestsAtLimit,
   recordAllowsAutomatic,
-  screenShowsLimit,
   stopFailureAgrees,
-  terminalHandoffMessage,
   terminalLimitMode,
   terminalLimitStop,
   terminalLimitTargets,
-  TERMINAL_LIMIT_ADAPTERS,
   type TerminalUsageLimit,
   // @ts-expect-error Node's test runner needs the source extension.
 } from "../src/terminalLimitContinue.ts";
 import {
-  relaunchPaneAs,
   restartPaneOnAccount,
   type AccountPaneRestartSteps,
-  type PaneRelaunchSteps,
   // @ts-expect-error Node's test runner needs the source extension.
 } from "../src/accountRestart.ts";
 
@@ -79,10 +74,9 @@ const targets = (
     limit: limit(),
     wallet,
     memory: new UsageLimitMemory(),
-    codexInstalled: true,
     now: NOW,
     ...options,
-  }).map((target: { kind: string; accountId: string }) => `${target.kind}:${target.accountId}`);
+  }).map((target) => target.accountId);
 
 test("the event payload is read strictly and maps System default to null", () => {
   const payload = {
@@ -111,61 +105,29 @@ test("the event payload is read strictly and maps System default to null", () =>
   }
 });
 
-test("the targets are the other Claude accounts first, then Codex by subscription", () => {
-  assert.deepEqual(targets(), ["claudeAccount:b", "claudeAccount:c", "agent:system"]);
-  const stop = terminalLimitStop(limit());
-  assert.equal(stop.agentKind, "claude");
-  assert.equal(stop.laneKind, "claudeSubscription");
-  assert.equal(stop.progress, "none");
-});
-
-test("one attempt per target, and accounts at their limit are skipped", () => {
-  assert.deepEqual(targets({ attempted: new Set([routeKey("claude", "b")]) }), [
-    "claudeAccount:c",
-    "agent:system",
-  ]);
+test("the wallet supplies only other Claude candidates", () => {
+  assert.deepEqual(targets(), ["b", "c"]);
+  assert.deepEqual(targets({ attempted: new Set(["b"]) }), ["c"]);
   const memory = new UsageLimitMemory();
-  // Another pane of account b hit its limit: no pane offers b until it resets.
   memory.record(terminalLimitStop(limit({ accountId: "b", sessionId: "pane-b" })), wallet, NOW);
-  assert.deepEqual(targets({ memory }), ["claudeAccount:c", "agent:system"]);
-  assert.deepEqual(targets({ memory, now: 1_796_817_600_001 }), [
-    "claudeAccount:b",
-    "claudeAccount:c",
-    "agent:system",
-  ]);
-  memory.record({ ...terminalLimitStop(limit()), agentKind: "codex", laneKind: "codexChatGpt", accountId: null }, wallet, NOW);
-  assert.deepEqual(targets({ memory }), ["claudeAccount:c"]);
-});
-
-test("a second pane of the limited account does not offer that account", () => {
-  const memory = new UsageLimitMemory();
-  memory.record(terminalLimitStop(limit()), wallet, NOW);
-  // The pane on account b sees the limit of a in the memory.
-  const second = terminalLimitTargets({
-    limit: limit({ accountId: "b", sessionId: "pane-b", refusalUuid: "r2" }),
-    wallet,
-    memory,
-    codexInstalled: true,
-    now: NOW,
-  }).map((target: { accountId: string }) => target.accountId);
-  assert.deepEqual(second, ["c", "system"]);
-});
-
-test("Codex needs an installed CLI and a subscription login; a single account shows only the notice", () => {
-  const noCodex = { ...wallet, codex: { ...wallet.codex, handoffEligible: false } };
-  assert.deepEqual(targets({ wallet: noCodex }), ["claudeAccount:b", "claudeAccount:c"]);
-  assert.deepEqual(targets({ codexInstalled: false }), ["claudeAccount:b", "claudeAccount:c"]);
-  const single: WalletState = {
-    ...noCodex,
-    claude: { ...wallet.claude, accounts: [account("a")] },
-  };
-  assert.deepEqual(targets({ wallet: single }), []);
+  assert.deepEqual(targets({ memory }), ["c"]);
+  assert.deepEqual(targets({ now: limit().resetsAt }), []);
   assert.deepEqual(targets({ wallet: null }), []);
-  // An adapter that cannot take a first prompt is no target.
-  const adapters = TERMINAL_LIMIT_ADAPTERS.map((adapter: { agentKind: string }) =>
-    adapter.agentKind === "codex" ? { ...adapter, acceptsInitialPrompt: false } : adapter,
-  );
-  assert.deepEqual(targets({ adapters }), ["claudeAccount:b", "claudeAccount:c"]);
+  assert.deepEqual(targets({ wallet: { ...wallet, claude: { ...wallet.claude, accounts: [account("a")] } } }), []);
+});
+
+test("only an explicit successful preflight confirms a resumable Claude destination", async () => {
+  const check = (reply: unknown) => confirmTerminalLimitTarget(async () => reply as never);
+  assert.equal(await check({ blocker: null, fresh: false, terminalLimitEligible: true }), true);
+  for (const reply of [
+    null, {}, { blocker: null }, { blocker: null, fresh: false },
+    { blocker: null, fresh: false, terminalLimitEligible: false },
+    { blocker: null, fresh: true, terminalLimitEligible: true },
+    { blocker: "signedOut", fresh: false, terminalLimitEligible: true },
+  ]) {
+    assert.equal(await check(reply), false);
+  }
+  assert.equal(await confirmTerminalLimitTarget(async () => { throw new Error("offline"); }), false);
 });
 
 test("the automatic rule needs the known prompt, no tool, a second source and the setting", () => {
@@ -196,13 +158,6 @@ test("a StopFailure agrees only with its type and within 10 s", () => {
   assert.equal(stopFailureAgrees(limit({ refusedAt: null }), { stopFailure: { error: "rate_limit", at } }), false);
 });
 
-test("the rendered screen shows the limit text of Claude Code", () => {
-  assert.equal(screenShowsLimit(["  ⎿  You've hit your weekly limit · resets 3am (America/Sao_Paulo)"]), true);
-  assert.equal(screenShowsLimit(["You’ve reached your 5-hour limit"]), true);
-  assert.equal(screenShowsLimit(["Your org is out of usage credits"]), true);
-  assert.equal(screenShowsLimit(["> what is a usage window?", "Done."]), false);
-});
-
 test("the limit menu counts as rest; work, approvals and questions do not", () => {
   assert.equal(paneRestsAtLimit(undefined), true);
   assert.equal(paneRestsAtLimit({ status: "failed", reason: "error" }), true);
@@ -212,86 +167,41 @@ test("the limit menu counts as rest; work, approvals and questions do not", () =
   assert.equal(paneRestsAtLimit({ status: "working" }), false);
 });
 
-test("the Codex context is the handoff text of #144 with its limits", () => {
-  const context = {
-    messages: [
-      { role: "user" as const, content: "Add a --dry-run flag to scripts/deploy.sh" },
-      { role: "assistant" as const, content: "Done. The flag skips the upload." },
-      { role: "user" as const, content: "Now add a test for it" },
-    ],
-    toolActivity: false,
-  };
-  const text = terminalHandoffMessage(context, limit());
-  assert.equal(
-    text,
-    "Halv continues this task in a new session. Claude Code stopped at a usage limit.\n\n" +
-      "Earlier requests in this conversation (shortened):\n- Add a --dry-run flag to scripts/deploy.sh\n\n" +
-      "Continue this request:\nNow add a test for it",
-  );
-  const withTools = terminalHandoffMessage({ ...context, toolActivity: true }, limit());
-  assert.match(withTools!, /used tools before it stopped/);
-  const partial = terminalHandoffMessage(
-    { ...context, messages: [...context.messages, { role: "assistant" as const, content: "Writing the test" }] },
-    limit(),
-  );
-  assert.match(partial!, /Partial answer before the stop/);
-  const long = terminalHandoffMessage(
-    {
-      messages: [
-        ...Array.from({ length: 6 }, (_, index) => ({ role: "user" as const, content: `old ${index} ${"x".repeat(900)}` })),
-        { role: "user" as const, content: "y".repeat(5000) },
-      ],
-      toolActivity: false,
-    },
-    limit(),
-  )!;
-  assert.ok(long.length <= HANDOFF_LIMITS.totalChars, String(long.length));
-  assert.equal(long.match(/^- old/gm)?.length, HANDOFF_LIMITS.earlierRequests);
-  assert.equal(terminalHandoffMessage({ messages: [], toolActivity: false }, limit()), null);
-  // The same builder as the chat: the format does not change.
-  assert.equal(
-    text,
-    buildHandoffMessage(
-      context.messages.map((message, index) => ({
-        id: String(index),
-        conversationId: "",
-        createdAt: "",
-        error: false,
-        ...message,
-      })),
-      terminalLimitStop(limit(), "none"),
-    ),
-  );
+test("the ledger deduplicates a destination by pane and refusal after reload", () => {
+  const data = new Map<string, string>();
+  const open = () => createTerminalLimitLedger(() => ({
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => { data.set(key, value); },
+  }), () => NOW);
+  const stop = limit();
+  assert.equal(open().claim("leaf-a", stop, "b"), true);
+  const reloaded = open();
+  assert.equal(reloaded.claim("leaf-a", { ...stop, sessionId: "replacement" }, "b"), false);
+  assert.equal(reloaded.needsRecovery("leaf-a", stop.sessionId), true);
+  assert.equal(reloaded.needsRecovery("leaf-a", "replacement"), false);
+  assert.equal(reloaded.claim("leaf-a", stop, "c"), true);
+  assert.equal(reloaded.claim("leaf-b", stop, "b"), true);
+  assert.equal(reloaded.claim("leaf-a", limit({ refusalUuid: "new" }), "b"), true);
+  assert.equal(reloaded.hide("leaf-a", stop), true);
+  assert.equal(open().status("leaf-a", stop).hidden, true);
+  assert.equal(open().claim("leaf-a", stop, "d"), false);
 });
 
-test("the store takes a refusal once and carries the attempts of a pane chain", () => {
+test("an unavailable ledger does not authorize a stop", () => {
+  const ledger = createTerminalLimitLedger(() => ({
+    getItem: () => null,
+    setItem: () => { throw new Error("quota exceeded"); },
+  }), () => NOW);
+  assert.equal(ledger.claim("leaf-a", limit(), "b"), false);
+});
+
+test("a duplicate refusal does not replace a newer card", () => {
   const store = createTerminalLimitStore();
   assert.equal(store.note(limit()), true);
+  const next = limit({ refusalUuid: "refusal-2" });
+  assert.equal(store.note(next), true);
   assert.equal(store.note(limit()), false);
-  assert.equal(store.getSnapshot().entries["pane-a"].phase, "checking");
-  store.setPhase("pane-a", "card");
-  store.dismiss("pane-a");
-  assert.equal(store.note(limit()), false);
-  assert.equal(store.note(limit({ refusalUuid: "refusal-2" })), true);
-  store.carryAttempts("pane-a", "pane-a2", [routeKey("claude", "a"), routeKey("claude", "b")]);
-  store.carryAttempts("pane-a2", "pane-a3", [routeKey("claude", "c")]);
-  assert.deepEqual([...store.attempted("pane-a3")].sort(), ["claude:a", "claude:b", "claude:c"]);
-  store.setNote("pane-a3", "Continued on c@example.test");
-  assert.equal(store.noteFor("pane-a3"), "Continued on c@example.test");
-  // Only the panel that shows the pane runs a continuation.
-  const runs: string[] = [];
-  const stop = store.registerContinuer({
-    owns: (id: string) => id === "pane-a",
-    continue: async (id: string, target: { accountId: string }) => {
-      runs.push(`${id}:${target.accountId}`);
-    },
-  });
-  const target = { kind: "claudeAccount" as const, accountId: "b", email: "b@example.test", plan: null };
-  assert.equal(store.requestContinue("pane-a", target), true);
-  assert.equal(store.requestContinue("pane-x", target), false);
-  stop();
-  assert.equal(store.requestContinue("pane-a", target), false);
-  assert.deepEqual(runs, ["pane-a:b"]);
+  assert.equal(store.getSnapshot().entries["pane-a"].limit, next);
 });
 
 type Row = { id: string };
@@ -354,31 +264,4 @@ test("a restart on a named account checks and resumes that account only", async 
     /transcript/,
   );
   assert.deepEqual(calls, ["check"]);
-});
-
-test("a relaunch as Codex stops the pane process, then starts Codex in the same pane", async () => {
-  const calls: string[] = [];
-  let bound = "pane-a";
-  const steps: PaneRelaunchSteps<Row, Saved> = {
-    ...paneSteps(calls, () => bound),
-    launch: async (_row: Row, saved: Saved, target: { agentKind: string; accountId: string; initialPrompt: string }) => {
-      calls.push(`launch:${saved.paneId}:${target.agentKind}:${target.accountId}`);
-      bound = "pane-codex";
-    },
-    messages: { launchFailed: "Select Resume" },
-  };
-  const target = { agentKind: "codex" as const, accountId: "system", initialPrompt: "Continue this request" };
-  assert.equal(await relaunchPaneAs("pane-a", target, steps), "done");
-  // The old session is not forgotten: it stays resumable.
-  assert.deepEqual(calls, ["stop", "wait", "launch:p:codex:system"]);
-
-  calls.length = 0;
-  bound = "pane-a";
-  await assert.rejects(
-    relaunchPaneAs("pane-a", target, { ...steps, launch: async () => "launch error" }),
-    /Select Resume/,
-  );
-  assert.deepEqual(calls, ["stop", "wait", "keep"]);
-  assert.equal(await relaunchPaneAs("pane-a", target, { ...steps, find: () => null }), "gone");
-  assert.equal(await relaunchPaneAs("pane-a", target, { ...steps, resumeBusy: () => true }), "later");
 });

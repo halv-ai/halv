@@ -332,23 +332,6 @@ export function TerminalPane({
   const handleEventRef = useRef<(event: TerminalEvent) => void>(() => undefined);
   const listenerReadyRef = useRef<Promise<void>>(Promise.resolve());
   const atBottomRef = useRef(true);
-  // The usage limit runner reads the last lines of the rendered screen as a
-  // second source of a limit (#126). The raw PTY bytes split the text.
-  useEffect(() => {
-    if (session.agentKind !== "claude") return;
-    return terminalLimitStore.registerScreen(session.id, () => {
-      const terminal = terminalRef.current;
-      if (!terminal) return [];
-      const buffer = terminal.buffer.active;
-      const end = buffer.baseY + terminal.rows;
-      const lines: string[] = [];
-      for (let row = Math.max(0, end - 40); row < end; row += 1) {
-        const line = buffer.getLine(row)?.translateToString(true);
-        if (line) lines.push(line);
-      }
-      return lines;
-    });
-  }, [session.id, session.agentKind]);
   const callbacksRef = useRef({
     onActivate: activate,
     onAttached,
@@ -1133,7 +1116,7 @@ export function TerminalPane({
           </span>
         </div>
         {session.agentKind === "claude" ? (
-          <TerminalLimitCard sessionId={session.id} />
+          <TerminalLimitCard sessionId={session.id} live={!processEnded} />
         ) : null}
       </div>
       <div

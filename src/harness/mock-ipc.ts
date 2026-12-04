@@ -2934,48 +2934,34 @@ export class FixtureTransport implements Transport {
       case "wallet_stale_sessions":
         return this.liveStaleSessions();
       case "wallet_restart_check": {
-        // A visual test can set a blocker before the page loads.
         const harness = globalThis as {
           __harnessRestartBlocker?: string;
-          __harnessCodexPreflightUnavailable?: boolean;
-          __harnessRestartChecks?: Array<{ sessionId: string; accountId: string | null }>;
+          __harnessRestartChecks?: Array<{ sessionId: string; accountId: string | null; terminalLimit?: boolean }>;
+          __harnessTerminalLimitChecks?: Record<string, "reject" | "malformed" | "fresh" | "blocked">;
         };
-        if (args.targetAgent === "codex" && harness.__harnessCodexPreflightUnavailable) {
-          throw new Error("Halv cannot verify subscription-only billing for the Codex terminal. The Claude pane stays open.");
-        }
-        (harness.__harnessRestartChecks ??= []).push({
-          sessionId: stringArg(args, "sessionId"),
-          accountId: typeof args.accountId === "string" ? args.accountId : null,
+        const sessionId = stringArg(args, "sessionId");
+        const accountId = typeof args.accountId === "string" ? args.accountId : null;
+        (harness.__harnessRestartChecks ??= []).push({ sessionId, accountId,
+          ...(args.terminalLimit === true ? { terminalLimit: true } : {}),
         });
-        const blocker = harness.__harnessRestartBlocker ?? null;
-        return { blocker, fresh: false };
-      }
-      case "agent_terminal_limit_context": {
-        // Rust reads the transcript of the session; the mock gives a fixed
-        // context unless a spec sets one.
-        const session = this.agentSessions.find(
-          (candidate) => candidate.id === stringArg(args, "sessionId"),
-        );
-        if (
-          !session ||
-          session.agentKind !== "claude" ||
-          session.mode !== "terminal_embedded" ||
-          session.cliSessionId !== stringArg(args, "cliSessionId") ||
-          stringArg(args, "refusalUuid") !== `refusal-${session.id}`
-        ) {
-          throw new Error("Halv could not confirm which request reached the usage limit.");
+        if (args.terminalLimit === true) {
+          switch (harness.__harnessTerminalLimitChecks?.[accountId ?? ""]) {
+            case "reject": throw new Error("Could not verify this Claude subscription");
+            case "malformed": return { blocker: null };
+            case "fresh": return { blocker: null, fresh: true };
+            case "blocked": return { blocker: "transcriptMissing", fresh: false };
+          }
+          if (!this.agentSessions.some((row) => row.id === sessionId && row.agentKind === "claude" && row.laneKind === "claudeSubscription" && row.cliSessionId) ||
+              !this.wallet.claude.accounts.some((account) => account.id === accountId && !account.folderMissing && !account.needsSignIn)) {
+            return { blocker: "signedOut", fresh: false };
+          }
         }
-        const harness = globalThis as { __harnessLimitContext?: unknown };
-        return clone(
-          harness.__harnessLimitContext ?? {
-            messages: [
-              { role: "user", content: "Add a --dry-run flag to scripts/deploy.sh" },
-              { role: "assistant", content: "Done. The flag skips the upload." },
-              { role: "user", content: "Now add a test for it" },
-            ],
-            toolActivity: false,
-          },
-        );
+        const blocker = harness.__harnessRestartBlocker ?? null;
+        return {
+          blocker,
+          fresh: false,
+          ...(args.terminalLimit === true && blocker === null ? { terminalLimitEligible: true } : {}),
+        };
       }
       case "wallet_keep_sessions": {
         const kept = new Set(args.sessionIds as string[]);
@@ -3034,6 +3020,7 @@ export class FixtureTransport implements Transport {
           const lane = args.lane as { kind?: string; proxied?: boolean };
           if (continuation === "resume" || continuation === "resumeAndContinue") {
             if (
+              typeof args.limitRefusalUuid !== "string" ||
               args.agentKind !== "claude" ||
               lane.kind !== "claudeSubscription" ||
               typeof args.resumeCliSessionId !== "string" ||
@@ -3044,24 +3031,10 @@ export class FixtureTransport implements Transport {
                 "A usage limit continuation resumes a Claude subscription session on a named account.",
               );
             }
-          } else if (continuation === "codex") {
-            if (
-              args.agentKind !== "codex" ||
-              lane.kind !== "codexChatGpt" ||
-              lane.proxied !== false ||
-              typeof args.resumeCliSessionId === "string" ||
-              typeof args.initialPrompt !== "string" ||
-              args.initialPrompt.trim() === ""
-            ) {
-              throw new Error(
-                "A usage limit continuation in Codex starts a new direct ChatGPT session with a prompt.",
-              );
-            }
-            if (this.wallet.codex.handoffEligible !== true) {
-              throw new Error(
-                "Codex is not signed in with a ChatGPT subscription. Halv does not continue on a paid API.",
-              );
-            }
+            const faults = window as Window & { __harnessLimitRestartFault?: "stop" | "launch" };
+            if (faults.__harnessLimitRestartFault === "stop") throw new Error("Fixture refused the stop");
+            this.routeCommand("agent_session_kill", { sessionId: stringArg(args, "previousSessionId") });
+            if (faults.__harnessLimitRestartFault === "launch") throw new Error("Fixture refused the launch");
           }
         }
         const finishAgentCreate = () => {
@@ -4971,7 +4944,6 @@ export const fixtureCommandHandlers: Record<
   agent_session_send: routeFixtureCommand("agent_session_send"),
   agent_terminal_create: routeFixtureCommand("agent_terminal_create"),
   agent_terminal_duplicate: routeFixtureCommand("agent_terminal_duplicate"),
-  agent_terminal_limit_context: routeFixtureCommand("agent_terminal_limit_context"),
   analytics_attribution_get: routeFixtureCommand("analytics_attribution_get"),
   analytics_flush: routeFixtureCommand("analytics_flush"),
   analytics_install_id: routeFixtureCommand("analytics_install_id"),

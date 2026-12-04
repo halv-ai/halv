@@ -292,8 +292,45 @@ fn extra_usage_is_disabled(usage: &Value) -> bool {
         == Some(false)
 }
 
+// A terminal continuation needs quota as well as an eligible billing route.
+// A missing or unrecognized window does not establish headroom.
+fn terminal_subscription_has_headroom(usage: &Value) -> bool {
+    if !extra_usage_is_disabled(usage) {
+        return false;
+    }
+    let Some(windows) = usage.as_object() else {
+        return false;
+    };
+    let available = |window: &Value| {
+        window
+            .get("utilization")
+            .and_then(Value::as_f64)
+            .is_some_and(|used| (0.0..100.0).contains(&used))
+    };
+    ["five_hour", "seven_day"]
+        .iter()
+        .all(|key| windows.get(*key).is_some_and(available))
+        && windows
+            .iter()
+            .filter(|(name, window)| name.starts_with("seven_day_") && !window.is_null())
+            .all(|(_, window)| available(window))
+}
+
+pub(super) async fn check_terminal_subscription_account(
+    account: &crate::wallet::SessionAccount,
+) -> Result<String, String> {
+    check_subscription_account_with(account, terminal_subscription_has_headroom).await
+}
+
 pub(super) async fn check_subscription_account(
     account: &crate::wallet::SessionAccount,
+) -> Result<String, String> {
+    check_subscription_account_with(account, extra_usage_is_disabled).await
+}
+
+async fn check_subscription_account_with(
+    account: &crate::wallet::SessionAccount,
+    eligible: fn(&Value) -> bool,
 ) -> Result<String, String> {
     let (directory, service) = account
         .claude_credential_location()
@@ -319,7 +356,7 @@ pub(super) async fn check_subscription_account(
     .await
     .map_err(|_| UNVERIFIED_SUBSCRIPTION.to_string())??;
     // Do not use the menu's cached usage or another login's credentials.
-    let usage = reqwest::Client::builder()
+    let response = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(10))
@@ -331,12 +368,15 @@ pub(super) async fn check_subscription_account(
         .header("User-Agent", "claude-code/2.1.0")
         .send()
         .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|_| UNVERIFIED_SUBSCRIPTION.to_string())?
+        .map_err(|_| UNVERIFIED_SUBSCRIPTION.to_string())?;
+    if !response.status().is_success() {
+        return Err(UNVERIFIED_SUBSCRIPTION.to_string());
+    }
+    let usage = response
         .json::<Value>()
         .await
         .map_err(|_| UNVERIFIED_SUBSCRIPTION.to_string())?;
-    if !extra_usage_is_disabled(&usage) {
+    if !eligible(&usage) {
         return Err(UNVERIFIED_SUBSCRIPTION.to_string());
     }
     Ok(credential.access_token)
@@ -4424,6 +4464,28 @@ mod tests {
                 model: "claude-sonnet-4-20250514".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn terminal_subscription_needs_known_included_quota_and_no_extra_usage() {
+        let included = json!({
+            "extra_usage": { "is_enabled": false },
+            "five_hour": { "utilization": 1 },
+            "seven_day": { "utilization": 50 },
+            "seven_day_sonnet": null,
+        });
+        assert!(terminal_subscription_has_headroom(&included));
+        for (pointer, bad) in [
+            ("/extra_usage/is_enabled", json!(true)),
+            ("/extra_usage", Value::Null),
+            ("/five_hour", Value::Null),
+            ("/seven_day/utilization", json!(100)),
+            ("/seven_day_sonnet", json!({ "utilization": 100 })),
+        ] {
+            let mut usage = included.clone();
+            *usage.pointer_mut(pointer).unwrap() = bad;
+            assert!(!terminal_subscription_has_headroom(&usage), "{pointer}");
+        }
     }
 
     #[test]

@@ -1,27 +1,8 @@
-// The continuation of a terminal pane after a subscription usage limit
-// (#126). Rust reads the refusal record of Claude Code in the transcript of
-// the pane and sends `terminal-usage-limit`. This module decides which
-// targets the pane offers, whether Halv may continue by itself, and builds
-// the context for a new agent. It has no React and no IPC, except the store
-// that listens to the event.
-//
-// The order of the targets: first another Claude account of the wallet
-// (the same session resumes in the same pane), then another agent with a
-// subscription login (Codex) in the same pane, with the context as its
-// first prompt. Halv never uses a paid API, extra credits or Halv Cloud.
-import {
-  buildHandoffMessage,
-  handoffTargets,
-  stoppedAccountEmail,
-  SYSTEM_ACCOUNT_ID,
-  type TurnStop,
-  type UsageLimitWindow,
-} from "./agentHandoff.ts";
-import { routeKey, type AutoContinuePrefs, type UsageLimitMemory } from "./agentAutoContinue.ts";
-import type { WalletState } from "./accountWallet.ts";
-import type { AgentKind } from "./agentSessions.ts";
+// Claude terminal continuations resume the same CLI session in the same pane.
+import { stoppedAccountEmail, SYSTEM_ACCOUNT_ID, type TurnStop, type UsageLimitWindow } from "./agentHandoff.ts";
+import type { AutoContinuePrefs, UsageLimitMemory } from "./agentAutoContinue.ts";
+import type { WalletRestartCheck, WalletState } from "./accountWallet.ts";
 import type { AgentStatusEntry } from "./agentPaneStatus.ts";
-import type { StoredMessage } from "./types.ts";
 
 export const TERMINAL_USAGE_LIMIT_EVENT = "terminal-usage-limit";
 
@@ -43,13 +24,6 @@ export type TerminalUsageLimit = {
   // Null when the CLI did not write the field.
   failedResponseHadNoToolCall: boolean | null;
   refusalUuid: string;
-};
-
-/** The reply of `agent_terminal_limit_context`. */
-export type TerminalLimitContext = {
-  messages: { role: "user" | "assistant"; content: string }[];
-  // The agent used a tool after the last user prompt.
-  toolActivity: boolean;
 };
 
 const WINDOWS: readonly UsageLimitWindow[] = ["weekly", "session", "unknown"];
@@ -98,46 +72,6 @@ export function parseTerminalUsageLimit(value: unknown): TerminalUsageLimit | nu
   };
 }
 
-/**
- * What one CLI adapter can do in a continuation. The next CLIs register an
- * entry here; the target and restart logic stays the same.
- */
-export type TerminalLimitAdapter = {
-  agentKind: AgentKind;
-  // Halv reads a usage limit refusal of this CLI (the pane is a source).
-  detectsLimit: boolean;
-  // The CLI takes a first prompt as a launch argument (the pane is a target).
-  acceptsInitialPrompt: boolean;
-  // The wallet can tell that the login of this CLI is a subscription.
-  subscriptionLogin: boolean;
-  // The same session can resume on another wallet account of this CLI.
-  resumesOnOtherAccount: boolean;
-};
-
-export const TERMINAL_LIMIT_ADAPTERS: readonly TerminalLimitAdapter[] = Object.freeze([
-  {
-    agentKind: "claude",
-    detectsLimit: true,
-    acceptsInitialPrompt: true,
-    subscriptionLogin: true,
-    resumesOnOtherAccount: true,
-  },
-  {
-    agentKind: "codex",
-    detectsLimit: false,
-    acceptsInitialPrompt: true,
-    subscriptionLogin: true,
-    resumesOnOtherAccount: false,
-  },
-]);
-
-export function terminalLimitAdapter(
-  agentKind: AgentKind | null | undefined,
-  adapters: readonly TerminalLimitAdapter[] = TERMINAL_LIMIT_ADAPTERS,
-) {
-  return adapters.find((adapter) => adapter.agentKind === agentKind) ?? null;
-}
-
 /** The limit as a typed stop, so the handoff helpers of #144 apply. */
 export function terminalLimitStop(
   limit: TerminalUsageLimit,
@@ -155,91 +89,36 @@ export function terminalLimitStop(
   };
 }
 
-export type TerminalLimitTarget =
-  | {
-      kind: "claudeAccount";
-      accountId: string;
-      email: string;
-      plan: string | null;
-    }
-  | {
-      kind: "agent";
-      agentKind: AgentKind;
-      // The wallet account of the launch: "system" is System default.
-      accountId: string;
-      email: string | null;
-      plan: string | null;
-    };
+export type TerminalLimitTarget = { accountId: string; email: string };
 
-export function terminalTargetRoute(target: TerminalLimitTarget) {
-  return target.kind === "claudeAccount"
-    ? routeKey("claude", target.accountId)
-    : routeKey(target.agentKind === "codex" ? "codex" : "claude", target.accountId);
-}
-
-/**
- * The targets of a limit, in order: the other Claude accounts, then Codex.
- * A target that is at its own limit (`memory`), that this pane chain
- * already tried (`attempted`), or that is the source route is left out.
- */
+/** Wallet metadata finds candidates. Only the restart check confirms them. */
 export function terminalLimitTargets({
-  limit,
-  wallet,
-  memory,
-  attempted = new Set(),
-  codexInstalled,
-  adapters = TERMINAL_LIMIT_ADAPTERS,
-  now = Date.now(),
+  limit, wallet, memory, attempted = new Set(), now = Date.now(),
 }: {
   limit: TerminalUsageLimit;
   wallet: WalletState | null;
   memory: UsageLimitMemory;
   attempted?: ReadonlySet<string>;
-  // Undefined when the CLI probe has no result for Codex.
-  codexInstalled?: boolean;
-  adapters?: readonly TerminalLimitAdapter[];
   now?: number;
 }): TerminalLimitTarget[] {
-  const source = terminalLimitAdapter("claude", adapters);
-  if (!wallet || !source?.detectsLimit) return [];
-  const stop = terminalLimitStop(limit);
-  const candidates = handoffTargets({
-    stop,
-    wallet,
-    models: [],
-    codexInstalled,
-    allClaudeAccounts: true,
-  });
-  if (!candidates) return [];
-  const sourceRoute = routeKey("claude", limit.accountId);
-  const targets: TerminalLimitTarget[] = [];
-  if (source.resumesOnOtherAccount) {
-    for (const account of candidates.claudeAccounts) {
-      if (memory.isLimited("claude", account.accountId, account.email, now)) continue;
-      targets.push({ ...account });
-    }
+  if (!wallet || now >= limit.resetsAt) return [];
+  const sourceEmail = limitedAccountEmail(limit, wallet)?.trim().toLowerCase();
+  return wallet.claude.accounts.filter((account) =>
+    account.id !== (limit.accountId ?? SYSTEM_ACCOUNT_ID) &&
+    account.id !== SYSTEM_ACCOUNT_ID &&
+    (!sourceEmail || account.email.trim().toLowerCase() !== sourceEmail) &&
+    !account.folderMissing && !account.needsSignIn && !attempted.has(account.id) &&
+    !memory.isLimited("claude", account.id, account.email, now),
+  ).map(({ id, email }) => ({ accountId: id, email }));
+}
+
+export async function confirmTerminalLimitTarget(check: () => Promise<WalletRestartCheck>) {
+  try {
+    const result = await check();
+    return result?.blocker === null && result.fresh === false && result.terminalLimitEligible === true;
+  } catch {
+    return false;
   }
-  const codex = terminalLimitAdapter("codex", adapters);
-  // The terminal CLI picks its own model, so a missing chat model does not
-  // block it. A missing CLI, a missing subscription, or a limit does.
-  if (
-    codex?.acceptsInitialPrompt &&
-    codex.subscriptionLogin &&
-    (candidates.codex.blocker === null || candidates.codex.blocker === "codexModelUnavailable") &&
-    !memory.isLimited("codex", candidates.codex.accountId, candidates.codex.email, now)
-  ) {
-    targets.push({
-      kind: "agent",
-      agentKind: "codex",
-      accountId: candidates.codex.accountId,
-      email: candidates.codex.email,
-      plan: candidates.codex.plan,
-    });
-  }
-  return targets.filter((target) => {
-    const route = terminalTargetRoute(target);
-    return route !== sourceRoute && !attempted.has(route);
-  });
 }
 
 /** How long a StopFailure may be away from the refusal and still agree. */
@@ -254,18 +133,6 @@ export function stopFailureAgrees(
   const failure = entry?.stopFailure;
   if (!failure || failure.error !== "rate_limit" || limit.refusedAt === null) return false;
   return Math.abs(failure.at - limit.refusedAt) <= windowMs;
-}
-
-// The limit text of Claude Code 2.1.316 to 2.1.336, in the rendered screen.
-// The CLI writes it only in English.
-const SCREEN_LIMIT_PATTERNS: readonly RegExp[] = [
-  /You[’']ve (?:hit|reached) your\b.{0,60}\blimit\b/i,
-  /\bout of (?:extra )?usage(?: credits)?\b/i,
-];
-
-/** True when the last lines of the pane screen show a usage limit. */
-export function screenShowsLimit(lines: readonly string[]) {
-  return lines.some((line) => SCREEN_LIMIT_PATTERNS.some((pattern) => pattern.test(line)));
 }
 
 /**
@@ -310,34 +177,6 @@ export function paneRestsAtLimit(entry: Pick<AgentStatusEntry, "status" | "reaso
   return true;
 }
 
-/** The first prompt of a new agent: the handoff text of #144. */
-export function terminalHandoffMessage(
-  context: TerminalLimitContext,
-  limit: TerminalUsageLimit,
-): string | null {
-  const messages = context.messages.map(
-    (message, index): StoredMessage => ({
-      id: `terminal-${index}`,
-      conversationId: "",
-      role: message.role,
-      content: message.content,
-      createdAt: "",
-      error: false,
-    }),
-  );
-  let lastUser = -1;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index]!.role === "user") {
-      lastUser = index;
-      break;
-    }
-  }
-  const partial = lastUser >= 0 && messages.slice(lastUser + 1).some((message) => message.role === "assistant");
-  const progress: TurnStop["progress"] =
-    context.toolActivity || limit.toolActivity ? "toolActivity" : partial ? "partialText" : "none";
-  return buildHandoffMessage(messages, terminalLimitStop(limit, progress));
-}
-
 /** The email of the account at its limit, if Halv knows it. */
 export function limitedAccountEmail(limit: TerminalUsageLimit, wallet: WalletState | null) {
   return stoppedAccountEmail(terminalLimitStop(limit), wallet);
@@ -355,12 +194,14 @@ export type TerminalLimitPhase =
 
 export type TerminalLimitEntry = {
   limit: TerminalUsageLimit;
+  paneId: string | null;
+  targets: readonly TerminalLimitTarget[];
   phase: TerminalLimitPhase;
   error: string | null;
 };
 
 export type TerminalLimitContinuer = {
-  owns: (sessionId: string) => boolean;
+  paneId: (sessionId: string) => string | undefined;
   continue: (sessionId: string, target: TerminalLimitTarget) => Promise<void>;
 };
 
@@ -368,19 +209,77 @@ export type TerminalLimitSnapshot = {
   entries: Readonly<Record<string, TerminalLimitEntry>>;
 };
 
-/**
- * The limits of the live panes, by agent session id. A refusal goes in once
- * (`paneKey` + refusal uuid). The store also keeps, for each new session of
- * a continuation, the routes that the pane chain tried, and the dim line
- * that its scrollback starts with.
- */
-export function createTerminalLimitStore() {
+type LedgerRow = {
+  paneId: string;
+  sessionId: string;
+  resetsAt: number;
+  attempted: string[];
+  hidden: boolean;
+};
+
+type LedgerStorage = Pick<Storage, "getItem" | "setItem">;
+const LEDGER_KEY = "halv.terminal-limit.v1";
+const refusalKey = (paneId: string, limit: TerminalUsageLimit) =>
+  JSON.stringify([paneId, limit.cliSessionId, limit.refusalUuid]);
+
+/** Persist only refusal and account IDs. Claim the destination before the stop. */
+export function createTerminalLimitLedger(storage: () => LedgerStorage, now = Date.now) {
+  function read(): Map<string, LedgerRow> {
+    const raw = storage().getItem(LEDGER_KEY);
+    return new Map((raw ? JSON.parse(raw) as [string, LedgerRow][] : [])
+      .filter(([, row]) => row.resetsAt > now()));
+  }
+  function update(paneId: string, limit: TerminalUsageLimit, change: (row: LedgerRow) => boolean) {
+    try {
+      if (limit.resetsAt <= now()) return false;
+      const rows = read();
+      const key = refusalKey(paneId, limit);
+      const row = rows.get(key) ?? { paneId, sessionId: limit.sessionId, resetsAt: limit.resetsAt, attempted: [], hidden: false };
+      if (!change(row)) return false;
+      rows.set(key, row);
+      storage().setItem(LEDGER_KEY, JSON.stringify([...rows]));
+      return true;
+    } catch {
+      // Without a durable claim, a reload could repeat this attempt.
+      return false;
+    }
+  }
+  return {
+    status(paneId: string, limit: TerminalUsageLimit) {
+      try {
+        const row = read().get(refusalKey(paneId, limit));
+        return { hidden: row?.hidden === true, attempted: new Set(row?.attempted), available: true };
+      } catch {
+        return { hidden: false, attempted: new Set<string>(), available: false };
+      }
+    },
+    claim(paneId: string, limit: TerminalUsageLimit, accountId: string) {
+      return update(paneId, limit, (row) => {
+        if (row.hidden || row.attempted.includes(accountId)) return false;
+        row.sessionId = limit.sessionId;
+        row.attempted.push(accountId);
+        return true;
+      });
+    },
+    hide(paneId: string, limit: TerminalUsageLimit) {
+      return update(paneId, limit, (row) => (row.hidden = true));
+    },
+    needsRecovery(paneId: string, sessionId: string) {
+      try {
+        return [...read().values()].some((row) =>
+          row.paneId === paneId && row.sessionId === sessionId && row.attempted.length > 0);
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+export function createTerminalLimitStore(isHidden?: (paneId: string, limit: TerminalUsageLimit) => boolean) {
   let snapshot: TerminalLimitSnapshot = { entries: {} };
   const listeners = new Set<() => void>();
   const seen = new Set<string>();
-  const attempted = new Map<string, Set<string>>();
   const notes = new Map<string, string>();
-  const screens = new Map<string, () => string[]>();
   const continuers = new Set<TerminalLimitContinuer>();
   let stopListening: (() => void) | null = null;
 
@@ -401,49 +300,30 @@ export function createTerminalLimitStore() {
     note(limit: TerminalUsageLimit) {
       const key = `${limit.sessionId}\n${limit.refusalUuid}`;
       if (seen.has(key)) return false;
+      for (const continuer of continuers) {
+        const paneId = continuer.paneId(limit.sessionId);
+        if (paneId && isHidden?.(paneId, limit)) return false;
+      }
       seen.add(key);
-      commit({ ...snapshot.entries, [limit.sessionId]: { limit, phase: "checking", error: null } });
+      commit({ ...snapshot.entries, [limit.sessionId]: { limit, paneId: null, targets: [], phase: "checking", error: null } });
       return true;
     },
-    setPhase(sessionId: string, phase: TerminalLimitPhase, error: string | null = null) {
-      const entry = snapshot.entries[sessionId];
-      if (!entry || (entry.phase === phase && entry.error === error)) return;
-      commit({ ...snapshot.entries, [sessionId]: { ...entry, phase, error } });
+    update(limit: TerminalUsageLimit, patch: Partial<Omit<TerminalLimitEntry, "limit">>) {
+      const entry = snapshot.entries[limit.sessionId];
+      if (entry?.limit !== limit) return;
+      commit({ ...snapshot.entries, [limit.sessionId]: { ...entry, ...patch } });
     },
-    dismiss(sessionId: string) {
-      if (!(sessionId in snapshot.entries)) return;
+    dismiss(limit: TerminalUsageLimit) {
+      if (snapshot.entries[limit.sessionId]?.limit !== limit) return;
       const next = { ...snapshot.entries };
-      delete next[sessionId];
+      delete next[limit.sessionId];
       commit(next);
-    },
-    /** The routes that the pane chain of this session tried. */
-    attempted(sessionId: string): ReadonlySet<string> {
-      return attempted.get(sessionId) ?? new Set();
-    },
-    /** Gives the routes of a pane chain to the session that replaces it. */
-    carryAttempts(fromSessionId: string, toSessionId: string, routes: readonly string[]) {
-      const next = new Set([...(attempted.get(fromSessionId) ?? []), ...routes]);
-      attempted.set(toSessionId, next);
     },
     setNote(sessionId: string, text: string) {
       notes.set(sessionId, text);
     },
     noteFor(sessionId: string) {
       return notes.get(sessionId) ?? null;
-    },
-    /** A pane gives the last lines of its rendered screen. */
-    registerScreen(sessionId: string, read: () => string[]) {
-      screens.set(sessionId, read);
-      return () => {
-        if (screens.get(sessionId) === read) screens.delete(sessionId);
-      };
-    },
-    screenLines(sessionId: string): string[] {
-      try {
-        return screens.get(sessionId)?.() ?? [];
-      } catch {
-        return [];
-      }
     },
     /** A terminal panel runs the continuations of the panes it shows. */
     registerContinuer(continuer: TerminalLimitContinuer) {
@@ -455,7 +335,7 @@ export function createTerminalLimitStore() {
     /** The card asks the panel of the pane to continue on a target. */
     requestContinue(sessionId: string, target: TerminalLimitTarget) {
       for (const continuer of continuers) {
-        if (continuer.owns(sessionId)) {
+        if (continuer.paneId(sessionId)) {
           void continuer.continue(sessionId, target);
           return true;
         }
@@ -485,4 +365,7 @@ export function createTerminalLimitStore() {
 
 export type TerminalLimitStore = ReturnType<typeof createTerminalLimitStore>;
 
-export const terminalLimitStore = createTerminalLimitStore();
+export const terminalLimitLedger = createTerminalLimitLedger(() => window.localStorage);
+export const terminalLimitStore = createTerminalLimitStore(
+  (paneId, limit) => terminalLimitLedger.status(paneId, limit).hidden,
+);

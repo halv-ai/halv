@@ -240,7 +240,6 @@ pub fn run() {
             agent_sessions::install::agent_cli_install,
             agent_sessions::agent_session_create,
             agent_sessions::agent_terminal_create,
-            agent_sessions::agent_terminal_limit_context,
             agent_sessions::agent_terminal_duplicate,
             agent_sessions::agent_ghostty_launch,
             agent_sessions::agent_session_list,

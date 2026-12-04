@@ -10,9 +10,16 @@ import { openVisualState } from "./capture";
 // that the transcript watcher and the hook journal send, and it reads the
 // IPC calls that the mock records.
 
+test.beforeEach(async ({ context, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+});
+
 type HarnessWindow = Window & {
   __harnessWalletState?: WalletState;
-  __harnessRestartChecks?: Array<{ sessionId: string; accountId: string | null }>;
+  __harnessRestartChecks?: Array<{ sessionId: string; accountId: string | null; terminalLimit: boolean }>;
   __harnessTerminalLaunches?: Array<Record<string, unknown>>;
 };
 
@@ -125,7 +132,6 @@ test("with the setting off, the card offers each target and a click resumes on t
     "Not now",
     "Continue on auditor.personal@example.com",
     "Continue on research@lab.example",
-    "Continue in Codex",
     "Dismiss",
   ]);
   await limitCard.screenshot({ path: testInfo.outputPath("terminal-limit-card.png") });
@@ -139,7 +145,9 @@ test("with the setting off, the card offers each target and a click resumes on t
   await expect(pane(page, IDS.approval)).toHaveCount(0);
   expect(
     await page.evaluate(() => (window as HarnessWindow).__harnessRestartChecks ?? []),
-  ).toEqual([{ sessionId: IDS.approval, accountId: "native-claude-personal" }]);
+  ).toEqual(["personal", "research", "personal"].map((id) => ({
+    sessionId: IDS.approval, accountId: `native-claude-${id}`, terminalLimit: true,
+  })));
   const [launch] = await launches(page);
   expect(launch).toMatchObject({
     agentKind: "claude",
@@ -151,10 +159,7 @@ test("with the setting off, the card offers each target and a click resumes on t
   expect(launch?.initialPrompt).toBeUndefined();
   // The pane resumes on that account only; the active account stays.
   expect(await activeClaudeAccount(page)).toBe("native-claude-work");
-  const resumed = page.locator(".terminal-pane").filter({
-    hasText: "Continued on auditor.personal@example.com · Claude weekly limit on dev@acme.example",
-  });
-  await expect(resumed).toHaveCount(1);
+  await expect(page.getByText("Continued on auditor.personal@example.com · Claude weekly limit on dev@acme.example")).toHaveCount(0);
 });
 
 test("with the setting on and two sources, Halv resumes the same session on the next account", async ({ page }) => {
@@ -179,13 +184,13 @@ test("a turn with a tool, or a limit with no second source, shows only the card"
   await openVisualState(page, "agent-status-dark");
   await stopFailure(page, IDS.approval);
   await limit(page, IDS.approval, "native-claude-work", { toolActivity: true });
-  await expect(card(page, IDS.approval).getByRole("button", { name: "Continue in Codex" })).toBeVisible();
+  await expect(card(page, IDS.approval).getByRole("button", { name: /Continue on/ }).first()).toBeVisible();
 
   // The working pane has no StopFailure and no limit text on its screen.
   await limit(page, IDS.working, "native-claude-research", { refusalUuid: "refusal-2" });
   // Halv waits up to 10 s for a second source, then shows the card.
   await expect(card(page, IDS.working)).toHaveAttribute("data-terminal-limit", "checking");
-  await expect(card(page, IDS.working).getByRole("button", { name: "Continue in Codex" })).toBeVisible({
+  await expect(card(page, IDS.working).getByRole("button", { name: /Continue on/ }).first()).toBeVisible({
     timeout: 15_000,
   });
   expect(await launches(page)).toEqual([]);
@@ -200,87 +205,104 @@ test("a second pane of the limited account does not offer that account", async (
   const second = card(page, IDS.working);
   await expect(second.getByRole("button", { name: /^Continue/ })).toHaveText([
     "Continue on research@lab.example",
-    "Continue in Codex",
   ]);
 });
 
-test("without another Claude account, Codex opens in the same pane with the context", async ({ page }) => {
+test("without another Claude account, a connected Codex leaves Claude running", async ({ page }) => {
   await seed(page, wallet({ claudeAccounts: 1 }));
   await openVisualState(page, "agent-status-dark");
   await stopFailure(page, IDS.approval);
-  await limit(page, IDS.approval, "native-claude-work");
-  const limitCard = card(page, IDS.approval);
-  await expect(limitCard.getByRole("button", { name: /^Continue/ })).toHaveText(["Continue in Codex"]);
-  // Nothing goes to Codex before the click.
-  expect(await launches(page)).toEqual([]);
-
-  await limitCard.getByRole("button", { name: "Continue in Codex", exact: true }).click();
-  await expect(pane(page, IDS.approval)).toHaveCount(0);
-  const [launch] = await launches(page);
-  expect(launch).toMatchObject({
-    agentKind: "codex",
-    lane: { kind: "codexChatGpt", proxied: false },
-    accountId: "system",
-    limitContinuation: "codex",
-    cwd: "/Users/demo/programming/halv",
-  });
-  expect(launch?.resumeCliSessionId).toBeUndefined();
-  expect(launch?.previousSessionId).toBeUndefined();
-  expect(launch?.initialPrompt).toBe(
-    "Halv continues this task in a new session. Claude Code stopped at a usage limit.\n\n" +
-      "Earlier requests in this conversation (shortened):\n- Add a --dry-run flag to scripts/deploy.sh\n\n" +
-      "Continue this request:\nNow add a test for it",
-  );
-  await expect(
-    page.locator(".terminal-pane").filter({ hasText: "Claude hit its weekly limit · continued in Codex" }),
-  ).toHaveCount(1);
-  // The Claude session stays saved, so the user can resume it after the reset.
-  const kept = await page.evaluate(async (id) => {
-    const sessions = (await (
-      window as unknown as {
-        __TAURI_INTERNALS__: { invoke: (name: string, args: unknown) => Promise<Array<{ id: string; status: string }>> };
-      }
-    ).__TAURI_INTERNALS__.invoke("agent_session_list", {})) as Array<{ id: string; status: string }>;
-    return sessions.find((session) => session.id === id)?.status ?? null;
-  }, IDS.approval);
-  expect(kept).toBe("exited");
-});
-
-test("an unverified Codex destination does not stop Claude", async ({ page }) => {
-  await seed(page, wallet({ claudeAccounts: 1 }));
-  await page.addInitScript(() => {
-    (window as Window & { __harnessCodexPreflightUnavailable: boolean }).__harnessCodexPreflightUnavailable = true;
-  });
-  await openVisualState(page, "agent-status-dark");
-  await stopFailure(page, IDS.approval);
-  await limit(page, IDS.approval, "native-claude-work");
-  await card(page, IDS.approval).getByRole("button", { name: "Continue in Codex" }).click();
-  await expect(card(page, IDS.approval)).toContainText("cannot verify subscription-only billing");
-  await expect(pane(page, IDS.approval)).toHaveCount(1);
-  expect(await launches(page)).toEqual([]);
-});
-
-test("a stale or replaced refusal cannot start Codex", async ({ page }) => {
-  await seed(page, wallet({ claudeAccounts: 1 }));
-  await openVisualState(page, "agent-status-dark");
-  await stopFailure(page, IDS.approval);
-  await limit(page, IDS.approval, "native-claude-work", { refusalUuid: "replaced-refusal" });
-  await card(page, IDS.approval).getByRole("button", { name: "Continue in Codex" }).click();
-  await expect(card(page, IDS.approval)).toHaveAttribute("data-terminal-limit", "failed");
-  await expect(pane(page, IDS.approval)).toHaveCount(1);
-  expect(await launches(page)).toEqual([]);
-});
-
-test("with one Claude account and no Codex subscription, the card shows only the limit", async ({ page }) => {
-  await seed(page, wallet({ claudeAccounts: 1, codex: false }));
-  await openVisualState(page, "agent-status-dark");
   await limit(page, IDS.approval, "native-claude-work");
   const limitCard = card(page, IDS.approval);
   await expect(limitCard).toContainText("Claude hit its weekly limit · resets Aug 14, 12:00 PM");
   await expect(limitCard.getByRole("button")).toHaveText(["Dismiss"]);
+  await expect(pane(page, IDS.approval).locator(".terminal-exit-card")).toHaveCount(0);
+  expect(await launches(page)).toEqual([]);
+});
+
+test("only a confirmed Claude account appears in the card", async ({ page }) => {
+  await seed(page, wallet());
+  await page.addInitScript(() => {
+    Object.assign(window, { __harnessTerminalLimitChecks: { "native-claude-personal": "reject" } });
+  });
+  await openVisualState(page, "agent-status-dark");
+  await limit(page, IDS.approval, "native-claude-work");
+  await expect(card(page, IDS.approval).getByRole("button", { name: /^Continue on/ })).toHaveText([
+    "Continue on research@lab.example",
+  ]);
+  expect(await launches(page)).toEqual([]);
+});
+
+for (const auto of [false, true]) {
+  test(`a Claude launch failure shows recovery in the same pane (automatic: ${auto})`, async ({ page }) => {
+    await seed(page, wallet(), auto);
+    await page.addInitScript(() => {
+      Object.assign(window, { __harnessSupervisedClose: true, __harnessLimitRestartFault: "launch" });
+    });
+    await openVisualState(page, "agent-status-dark");
+    await stopFailure(page, IDS.approval);
+    await limit(page, IDS.approval, "native-claude-work");
+    const source = pane(page, IDS.approval);
+    if (!auto) {
+      await card(page, IDS.approval).getByRole("button", { name: "Continue on auditor.personal@example.com" }).click();
+    }
+    await expect(source.locator(".terminal-exit-card")).toContainText("Saved terminal");
+    await expect(source.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
+    await expect(source.getByRole("button", { name: "Start fresh", exact: true })).toBeVisible();
+    await expect(card(page, IDS.approval).getByRole("button", { name: /^Continue on/ })).toHaveCount(0);
+    expect(await page.evaluate(() => (window as Window & { __harnessTerminalCreateRequests?: string[] }).__harnessTerminalCreateRequests)).toEqual(["claude-plan-api-service"]);
+  });
+}
+
+test("a dismissed refusal does not come back after a webview reload", async ({ page }) => {
+  await seed(page, wallet({ claudeAccounts: 1 }));
+  await openVisualState(page, "agent-status-dark");
+  await limit(page, IDS.approval, "native-claude-work");
+  const limitCard = card(page, IDS.approval);
   await limitCard.getByRole("button", { name: "Dismiss", exact: true }).click();
   await expect(limitCard).toHaveCount(0);
-  // The same refusal does not come back.
+  await page.reload();
+  await expect(pane(page, IDS.approval)).toBeVisible();
+  // A different refusal in the same pane must still make it through.
+  await limit(page, IDS.approval, "native-claude-work", { window: "session", refusalUuid: "new-refusal" });
+  await expect(limitCard).toContainText("Claude hit its 5-hour limit");
   await limit(page, IDS.approval, "native-claude-work");
-  await expect(limitCard).toHaveCount(0);
+  await expect(limitCard).toContainText("Claude hit its 5-hour limit");
+});
+
+
+test("a destination that loses eligibility before the click leaves Claude running", async ({ page }) => {
+  await seed(page, wallet({ claudeAccounts: 2 }), false);
+  await openVisualState(page, "agent-status-dark");
+  await stopFailure(page, IDS.approval);
+  await limit(page, IDS.approval, "native-claude-work");
+  const limitCard = card(page, IDS.approval);
+  const target = limitCard.getByRole("button", { name: "Continue on auditor.personal@example.com" });
+  await expect(target).toBeVisible();
+  await page.evaluate(() => Object.assign(window, {
+    __harnessTerminalLimitChecks: { "native-claude-personal": "malformed" },
+  }));
+  await target.click();
+  await expect(limitCard).toContainText("No other Claude account is available. This session stays open.");
+  await expect(target).toHaveCount(0);
+  await expect(pane(page, IDS.approval).locator(".terminal-exit-card")).toHaveCount(0);
+  expect(await launches(page)).toEqual([]);
+});
+
+test("automatic continuation does not retry an attempted destination after reload", async ({ page }) => {
+  await seed(page, wallet(), true);
+  await openVisualState(page, "agent-status-dark");
+  await page.evaluate(() => Object.assign(window, { __harnessLimitRestartFault: "stop" }));
+  await stopFailure(page, IDS.approval);
+  await limit(page, IDS.approval, "native-claude-work");
+  const limitCard = card(page, IDS.approval);
+  await expect(limitCard).toContainText("Fixture refused the stop");
+  await page.reload();
+  await expect(pane(page, IDS.approval)).toBeVisible();
+  await stopFailure(page, IDS.approval);
+  await limit(page, IDS.approval, "native-claude-work");
+  await expect(limitCard.getByRole("button", { name: /^Continue on/ })).toHaveText([
+    "Continue on research@lab.example",
+  ]);
+  expect(await launches(page)).toEqual([]);
 });

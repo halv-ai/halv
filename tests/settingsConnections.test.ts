@@ -55,9 +55,9 @@ test("the auto-continue opt-in is available with no Halv account and without age
     assert.match(checkbox, /\btype="checkbox"/);
     assert.doesNotMatch(checkbox, /\b(?:checked|disabled)(?:=|\s|\/?>)/);
     assert.match(html, /Continue automatically after a usage limit/);
-    assert.match(html, /shortened request, recent context, and any partial answer to another account or provider\./);
-    assert.match(html, /never falls back to a paid API\./);
-    assert.match(html, /If the agent used tools, you must continue manually\./);
+    assert.match(html, /resume this terminal on another eligible Claude subscription\./);
+    assert.match(html, /If Claude used tools, you must continue manually\./);
+    assert.doesNotMatch(html, /shortened request, recent context/);
     assert.match(html, /may violate its terms of service\./);
 
     autoContinueSetting.setEnabled(true);

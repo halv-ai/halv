@@ -861,6 +861,7 @@ pub(crate) struct TerminalProgram {
     pub args: Vec<OsString>,
     pub env: Vec<(OsString, OsString)>,
     pub env_remove: Vec<OsString>,
+    pub clean_environment: bool,
 }
 
 #[derive(Clone)]
@@ -869,6 +870,7 @@ struct ResolvedCommand {
     args: Vec<OsString>,
     env: Vec<(OsString, OsString)>,
     env_remove: Vec<OsString>,
+    clean_environment: bool,
 }
 
 pub(crate) struct TerminalSpawnRequest {
@@ -2701,6 +2703,7 @@ fn spawn_supervised_terminal(
             .iter()
             .map(|name| protocol_string(name))
             .collect(),
+        clean_environment: command.clean_environment,
         cols: session.cols,
         rows: session.rows,
         meta,
@@ -2748,6 +2751,7 @@ fn build_terminal_command(_cwd: &Path, program: Option<TerminalProgram>) -> Reso
             args: program.args,
             env: program.env,
             env_remove: program.env_remove,
+            clean_environment: program.clean_environment,
         }
     } else {
         let shell = terminal_shell();
@@ -2761,6 +2765,7 @@ fn build_terminal_command(_cwd: &Path, program: Option<TerminalProgram>) -> Reso
             env: account.set,
             // A shell is not an agent pane, even in a Halv that runs in one.
             env_remove: crate::agent_status::pane_variable_names().to_vec(),
+            clean_environment: false,
         }
     };
     // The app can inherit these markers from a live Claude Code session
@@ -2858,6 +2863,9 @@ fn remove_resolved_env(command: &mut ResolvedCommand, name: OsString) {
 
 fn portable_pty_command(command: &ResolvedCommand, cwd: &Path) -> CommandBuilder {
     let mut builder = CommandBuilder::new(&command.program);
+    if command.clean_environment {
+        builder.env_clear();
+    }
     for argument in &command.args {
         builder.arg(argument);
     }
@@ -4512,6 +4520,7 @@ mod tests {
                         OsString::from("agent-pane"),
                     )],
                     env_remove: Vec::new(),
+                    clean_environment: false,
                 }),
             ),
             Path::new("/tmp"),
@@ -5293,6 +5302,7 @@ mod tests {
                 args: vec![OsString::from("printf"), OsString::from("ok")],
                 env: vec![(OsString::from("HALV_TEST_TOKEN"), OsString::from("value"))],
                 env_remove: vec![OsString::from("HALV_OLD_TOKEN")],
+                clean_environment: false,
             }),
         );
         assert_eq!(resolved.program, PathBuf::from("/usr/bin/env"));
@@ -7110,6 +7120,7 @@ mod tests {
             args: arguments.iter().map(OsString::from).collect(),
             env: vec![(OsString::from("PS1"), OsString::new())],
             env_remove: Vec::new(),
+            clean_environment: false,
         };
         let source = TerminalSession {
             cwd: folder.to_string_lossy().into_owned(),
@@ -7249,6 +7260,7 @@ mod tests {
                     cwd: "/tmp".to_string(),
                     env: Vec::new(),
                     env_remove: Vec::new(),
+                    clean_environment: false,
                     cols: 80,
                     rows: 24,
                     meta: serde_json::Value::Null,
@@ -7399,6 +7411,7 @@ mod tests {
                         cwd: "/tmp".to_string(),
                         env: Vec::new(),
                         env_remove: Vec::new(),
+                        clean_environment: false,
                         cols: 80,
                         rows: 24,
                         meta: serde_json::Value::Null,
@@ -7493,6 +7506,7 @@ mod tests {
                     cwd: "/tmp".to_string(),
                     env: Vec::new(),
                     env_remove: Vec::new(),
+                    clean_environment: false,
                     cols: 80,
                     rows: 24,
                     meta: serde_json::Value::Null,

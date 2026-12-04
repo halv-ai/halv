@@ -35,7 +35,6 @@
     "allow-agent-cli-install",
     "allow-agent-session-create",
     "allow-agent-terminal-create",
-    "allow-agent-terminal-limit-context",
     "allow-agent-terminal-duplicate",
     "allow-agent-ghostty-launch",
     "allow-agent-session-list",

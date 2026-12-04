@@ -6,12 +6,7 @@
 //! `apiError: "usage_limit_reached"`, and the limit in
 //! `apiErrorParams.rate_limit_info` (`status: "rejected"`, `resetsAt` in Unix
 //! seconds, `rateLimitType`). Halv reads that record to offer, or to start, a
-//! continuation of the pane on another account or in Codex.
-//!
-//! The module also builds the short continuation context of a pane. It reads
-//! the end of the transcript only, and it keeps the user prompts and the
-//! assistant text. Tool calls, tool output, thinking, attachments and the
-//! synthetic refusal never go into the context.
+//! continuation of the pane on another account.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -22,18 +17,11 @@ use std::{
 };
 
 /// The largest part of a transcript, from its end, that Halv reads for the
-/// refusal chain and for the continuation context.
+/// refusal chain.
 pub(crate) const TRANSCRIPT_TAIL_BYTES: u64 = 2 * 1024 * 1024;
 
 /// The refusal chain walk stops after this number of records.
 const MAX_CHAIN_STEPS: usize = 4_096;
-
-/// The context keeps this number of messages from the end.
-const MAX_CONTEXT_MESSAGES: usize = 40;
-
-/// The context clips each message to this number of characters. The UI
-/// applies the smaller handoff limits.
-const MAX_CONTEXT_MESSAGE_CHARS: usize = 4_000;
 
 /// A cheap test before the JSON parse of a transcript line.
 pub(super) const REFUSAL_MARKER: &str = "usage_limit_reached";
@@ -242,41 +230,14 @@ pub(crate) fn read_tail_rows(path: &Path, max_bytes: u64) -> io::Result<Vec<Valu
         .collect())
 }
 
-/// One message of the continuation context.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct LimitContextMessage {
-    pub role: &'static str,
-    pub content: String,
-}
-
-/// The continuation context of a pane at its usage limit.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TerminalLimitContext {
-    /// User prompts and assistant text, oldest first.
-    pub messages: Vec<LimitContextMessage>,
-    /// The agent used a tool after the last user prompt.
-    pub tool_activity: bool,
-}
-
-fn clip(text: &str) -> String {
-    match text.char_indices().nth(MAX_CONTEXT_MESSAGE_CHARS) {
-        Some((end, _)) => text[..end].to_string(),
-        None => text.to_string(),
-    }
-}
-
-/// Correlates a handoff with the current refusal, not the latest user text in
-/// the file. A later main-chain turn or an ambiguous parent chain invalidates
-/// the handoff. Include only ancestors of the refusal in the context.
-pub(super) fn context_for_current_refusal(
+/// Finds the current refusal and checks its chain without exporting text.
+pub(super) fn current_refusal(
     rows: &[Value],
     cli_session_id: &str,
     refusal_uuid: &str,
     session_started_at: u64,
     now: u64,
-) -> Option<TerminalLimitContext> {
+) -> Option<(LimitRefusal, RefusalChain)> {
     let mut rows = rows
         .iter()
         .filter(|row| {
@@ -313,7 +274,6 @@ pub(super) fn context_for_current_refusal(
         }
     }
     let mut parent = refusal.parent_uuid.as_deref();
-    let mut chain = Vec::new();
     let mut prompt_known = false;
     let mut tool_activity = refusal.failed_response_had_no_tool_call == Some(false);
     for _ in 0..MAX_CHAIN_STEPS {
@@ -327,69 +287,15 @@ pub(super) fn context_for_current_refusal(
                 RecordKind::Other => {}
             }
         }
-        chain.push(row);
         parent = row.get("parentUuid").and_then(Value::as_str);
     }
-    if !prompt_known {
-        return None;
-    }
-    let mut context = limit_context(chain.into_iter().rev());
-    context.tool_activity |= tool_activity;
-    Some(context)
-}
-
-/// Builds the context from the records at the end of a transcript.
-pub(crate) fn limit_context<'a>(rows: impl IntoIterator<Item = &'a Value>) -> TerminalLimitContext {
-    let mut context = TerminalLimitContext::default();
-    for row in rows {
-        if row.get("isSidechain").and_then(Value::as_bool) == Some(true)
-            || row.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true)
-            || row.get("isMeta").and_then(Value::as_bool) == Some(true)
-        {
-            continue;
-        }
-        match row.get("type").and_then(Value::as_str) {
-            Some("user") => {
-                if has_part(row, "tool_result") {
-                    context.tool_activity = true;
-                } else if let Some(text) = prompt_text(row) {
-                    context.messages.push(LimitContextMessage {
-                        role: "user",
-                        content: clip(&text),
-                    });
-                    context.tool_activity = false;
-                }
-            }
-            Some("assistant") => {
-                if row.pointer("/message/model").and_then(Value::as_str) == Some("<synthetic>") {
-                    continue;
-                }
-                let Some(parts) = content_parts(row) else {
-                    continue;
-                };
-                if has_part(row, "tool_use") {
-                    context.tool_activity = true;
-                }
-                let text = parts
-                    .iter()
-                    .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-                    .filter_map(|part| part.get("text").and_then(Value::as_str))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let text = text.trim();
-                if !text.is_empty() {
-                    context.messages.push(LimitContextMessage {
-                        role: "assistant",
-                        content: clip(text),
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-    let extra = context.messages.len().saturating_sub(MAX_CONTEXT_MESSAGES);
-    context.messages.drain(..extra);
-    context
+    Some((
+        refusal,
+        RefusalChain {
+            prompt_known,
+            tool_activity,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -594,86 +500,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_context_keeps_prompts_and_text_only() {
-        let rows = vec![
-            prompt("p1", None, "Add a --dry-run flag to scripts/deploy.sh"),
-            assistant_text("a1", "p1", "Done. The flag skips the upload."),
-            prompt("cmd", Some("a1"), "<command-name>/clear</command-name>"),
-            prompt("p2", Some("a1"), "Now add a test for it"),
-            tool_use("t", "p2"),
-            tool_result("tr", "t"),
-            json!({ "type": "attachment", "uuid": "at", "parentUuid": "tr", "attachment": { "type": "file", "content": "ATTACHMENT-FIXTURE" } }),
-            refusal("r", "at", "seven_day", Some(false)),
-        ];
-        let context = limit_context(&rows);
-        assert_eq!(
-            context.messages,
-            vec![
-                LimitContextMessage {
-                    role: "user",
-                    content: "Add a --dry-run flag to scripts/deploy.sh".to_string()
-                },
-                LimitContextMessage {
-                    role: "assistant",
-                    content: "Done. The flag skips the upload.".to_string()
-                },
-                LimitContextMessage {
-                    role: "user",
-                    content: "Now add a test for it".to_string()
-                },
-            ]
-        );
-        assert!(context.tool_activity);
-        let text = serde_json::to_string(&context).unwrap();
-        for secret in [
-            "sk-fixture",
-            "secrets.env",
-            "THINKING-FIXTURE",
-            "ATTACHMENT-FIXTURE",
-            "You've hit your",
-            "/clear",
-        ] {
-            assert!(!text.contains(secret), "{secret}");
-        }
-    }
-
-    #[test]
-    fn a_new_prompt_clears_the_tool_activity_of_the_context() {
-        let rows = vec![
-            prompt("p1", None, "Run it"),
-            tool_use("t", "p1"),
-            tool_result("tr", "t"),
-            prompt("p2", Some("tr"), "Summarize"),
-            refusal("r", "p2", "five_hour", Some(true)),
-        ];
-        let context = limit_context(&rows);
-        assert!(!context.tool_activity);
-        assert_eq!(context.messages.last().unwrap().content, "Summarize");
-    }
-
-    #[test]
-    fn the_context_clips_long_messages_and_keeps_the_last_ones() {
-        let long = "é".repeat(MAX_CONTEXT_MESSAGE_CHARS + 50);
-        let mut rows = vec![prompt("long", None, &long)];
-        for index in 0..(MAX_CONTEXT_MESSAGES + 5) {
-            rows.push(prompt(
-                &format!("p{index}"),
-                None,
-                &format!("request {index}"),
-            ));
-        }
-        let context = limit_context(&rows);
-        assert_eq!(context.messages.len(), MAX_CONTEXT_MESSAGES);
-        assert_eq!(context.messages[0].content, "request 5");
-        let only_long = limit_context(&rows[..1]);
-        assert_eq!(
-            only_long.messages[0].content.chars().count(),
-            MAX_CONTEXT_MESSAGE_CHARS
-        );
-    }
-
-    #[test]
-    fn only_the_current_refusal_supplies_handoff_context() {
+    fn only_the_current_refusal_can_restart() {
         let in_session = |mut row: Value| {
             row["sessionId"] = json!("cli-a");
             row
@@ -689,16 +516,11 @@ pub(crate) mod tests {
         let start = 1_796_385_600_000;
         let now = start + 6_000;
         let get = |rows: &[Value], cli: &str, id: &str, started_at, now| {
-            context_for_current_refusal(rows, cli, id, started_at, now)
+            current_refusal(rows, cli, id, started_at, now)
         };
-        let context = get(&rows, "cli-a", "refused", start, now).unwrap();
-        assert!(context.tool_activity);
-        let included = context
-            .messages
-            .iter()
-            .map(|m| m.content.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(included, ["Earlier request", "Refused request"]);
+        let (_, chain) = get(&rows, "cli-a", "refused", start, now).unwrap();
+        assert!(chain.prompt_known);
+        assert!(chain.tool_activity);
         assert!(get(&rows, "cli-b", "refused", start, now).is_none());
         assert!(get(&rows, "cli-a", "other", start, now).is_none());
         assert!(get(&rows, "cli-a", "refused", now, now).is_none());

@@ -1756,7 +1756,7 @@ pub async fn wallet_restart_check(
     manager: State<'_, AgentSessionManager>,
     session_id: String,
     account_id: Option<String>,
-    target_agent: Option<AgentKind>,
+    terminal_limit: Option<bool>,
 ) -> Result<restart_check::WalletRestartCheck, String> {
     let session = manager
         .list()
@@ -1766,13 +1766,11 @@ pub async fn wallet_restart_check(
     let Some(provider) = subscription_provider(session.agent_kind, session.lane_kind) else {
         return Err("This session does not use an account from the wallet.".to_string());
     };
-    if target_agent == Some(AgentKind::Codex) {
-        return Err(crate::agent_sessions::CODEX_TERMINAL_BILLING_UNVERIFIED.to_string());
-    }
     let Some(cli_session_id) = session.cli_session_id.as_deref() else {
         return Ok(restart_check::WalletRestartCheck {
             blocker: Some(restart_check::RestartBlocker::TranscriptMissing),
             fresh: false,
+            terminal_limit_eligible: false,
         });
     };
     let target = match account_id.as_deref() {
@@ -1796,11 +1794,15 @@ pub async fn wallet_restart_check(
         .and_then(|registry| registry.home(&session.id).cloned());
     let previous = previous.and_then(|home| native_recorded_home(provider, home));
     let cwd = PathBuf::from(&session.cwd);
-    let check = restart_check::check(&target, &system, provider, previous.as_ref(), |home| {
+    let mut check = restart_check::check(&target, &system, provider, previous.as_ref(), |home| {
         restart_check::transcript_exists(provider, home, &cwd, cli_session_id)
     });
-    if account_id.is_some()
+    if terminal_limit == Some(true)
+        && account_id.is_some()
         && provider == WalletProvider::Claude
+        && session.mode == crate::agent_sessions::SessionMode::TerminalEmbedded
+        && session.status == "running"
+        && account_id != session.account_id
         && check.blocker.is_none()
         && !check.fresh
     {
@@ -1814,33 +1816,9 @@ pub async fn wallet_restart_check(
             "Halv could not resolve the destination subscription account.".to_string()
         })?;
         crate::agent_sessions::verify_claude_terminal_destination(&account).await?;
+        check.terminal_limit_eligible = true;
     }
     Ok(check)
-}
-
-/// True when a Codex launch on `account_id` (`None` is the active account)
-/// uses a ChatGPT subscription login: `auth.json` holds ChatGPT tokens of an
-/// eligible plan and no API key. A usage limit continuation into Codex
-/// requires it, so it never falls back to a paid API.
-pub(crate) fn codex_subscription_launch_eligible(account_id: Option<&str>) -> bool {
-    with_wallet(|wallet| Ok(codex_subscription_home(wallet, account_id)))
-        .ok()
-        .flatten()
-        .is_some_and(|home| codex::handoff_eligible(&home))
-}
-
-/// The Codex home of a launch on `account_id` (`None` is the active
-/// account), or `None` when the account has no usable folder.
-fn codex_subscription_home(wallet: &Wallet, account_id: Option<&str>) -> Option<PathBuf> {
-    let home = match account_id {
-        None => wallet.active_home(WalletProvider::Codex),
-        Some(id) => wallet.restart_target_home(WalletProvider::Codex, id)?,
-    };
-    match home {
-        ActiveHome::System => wallet.system_folders().codex,
-        ActiveHome::Managed(home) => Some(home),
-        ActiveHome::Missing(_) | ActiveHome::NeedsSignIn => None,
-    }
 }
 
 /// Keeps panes on their account. They ask again after the next switch to
@@ -2650,29 +2628,5 @@ mod tests {
                 .blocker,
             Some(restart_check::RestartBlocker::SignedOut)
         );
-    }
-
-    #[test]
-    fn a_codex_continuation_needs_the_subscription_login_of_its_account() {
-        let scratch = Scratch::new("codex-subscription-home");
-        let mut wallet = scratch.open();
-        let first = add_codex(&mut wallet, "one@example.com", "acct-1").unwrap();
-        let provider = WalletProvider::Codex;
-        assert_eq!(
-            codex_subscription_home(&wallet, Some(&first)),
-            Some(wallet.home(provider, &first))
-        );
-        assert_eq!(
-            codex_subscription_home(&wallet, None),
-            Some(wallet.home(provider, &first))
-        );
-        assert_eq!(
-            codex_subscription_home(&wallet, Some(SYSTEM_ACCOUNT_ID)),
-            wallet.system_folders().codex
-        );
-        assert_eq!(codex_subscription_home(&wallet, Some("0123456789ab")), None);
-        // The test login has no access token, so it is not a usable
-        // subscription login. The wallet code reads the same file.
-        assert!(!codex::handoff_eligible(&wallet.home(provider, &first)));
     }
 }

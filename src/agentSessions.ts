@@ -360,14 +360,14 @@ export type AgentSessionCreateInput = {
   // A terminal launch that continues a pane after a usage limit (#126).
   // Rust checks the launch shape and removes the paid API variables.
   limitContinuation?: AgentLimitContinuation;
+  limitRefusalUuid?: string;
 };
 
 /**
  * "resume" resumes the same Claude session on another account.
  * "resumeAndContinue" also sends a fixed continue prompt (automatic only).
- * "codex" starts Codex with the continuation context as its first prompt.
  */
-export type AgentLimitContinuation = "resume" | "resumeAndContinue" | "codex";
+export type AgentLimitContinuation = "resume" | "resumeAndContinue";
 
 // Savings accumulated since the current message started. Poll samples
 // mark a boundary when the request count grew; the burst is the trailing
@@ -1235,6 +1235,7 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       previousSessionId,
       accountId,
       limitContinuation,
+      limitRefusalUuid,
     } = commandInput;
     return ipc.agent.terminalCreate({
       agentKind,
@@ -1255,6 +1256,7 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       previousSessionId,
       accountId,
       limitContinuation,
+      limitRefusalUuid,
     });
   }
   if (mode === "terminal_ghostty") {

@@ -340,48 +340,6 @@ export function restartPaneOnAccount<Row, Saved>(
   });
 }
 
-/** A new agent for a pane: another CLI, its account, and its first prompt. */
-export type PaneRelaunchTarget = {
-  agentKind: AgentKind;
-  // The wallet account of the launch, for this pane only.
-  accountId: string;
-  initialPrompt: string;
-};
-
-export type PaneRelaunchSteps<Row, Saved> = Pick<
-  PaneRestartSteps<Row, Saved>,
-  "find" | "resumeBusy" | "stop" | "waitForExit" | "boundSessionId" | "keepForRetry"
-> & {
-  // Starts the new agent in the pane. Returns the error of a failed launch,
-  // if the panel kept it.
-  launch: (row: Row, saved: Saved, target: PaneRelaunchTarget) => Promise<unknown>;
-  messages: { launchFailed: string };
-};
-
-/**
- * Replaces the agent of one pane: it stops only the process of the pane
- * (it types nothing into the TUI), waits for the exit, and starts the
- * target agent in the same pane and folder with its first prompt. The old
- * agent session stays saved, so the user can resume it later.
- */
-export async function relaunchPaneAs<Row, Saved>(
-  sessionId: string,
-  target: PaneRelaunchTarget,
-  steps: PaneRelaunchSteps<Row, Saved>,
-): Promise<"done" | "later" | "gone"> {
-  const pane = steps.find();
-  if (!pane) return "gone";
-  if (steps.resumeBusy()) return "later";
-  await steps.stop();
-  await steps.waitForExit(pane);
-  await steps.launch(pane.row, pane.saved, target);
-  if (steps.boundSessionId(pane.paneId) === sessionId) {
-    steps.keepForRetry(pane.paneId, pane.saved);
-    throw new Error(steps.messages.launchFailed);
-  }
-  return "done";
-}
-
 type AccountRestartDependencies = {
   list: () => Promise<WalletStaleSession[]>;
   keep: (sessionIds: string[]) => Promise<unknown>;
