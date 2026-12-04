@@ -1,5 +1,4 @@
 import type {
-  WalletAccountUsage,
   WalletStaleSession,
   WalletState,
 } from "../accountWallet";
@@ -21,40 +20,42 @@ export function halvWalletState(): WalletState {
       accounts: [],
     },
     recovered: false,
-    store: "halv",
   };
 }
 
-/** A wallet that Orca owns. Orca holds three Claude logins and one Codex login. */
-export function orcaWalletState(): WalletState {
+/** A native wallet with three Claude logins and one Codex login. */
+export function nativeWalletState(): WalletState {
   const createdAt = new Date(0).toISOString();
   return {
     claude: {
-      activeId: "orca-claude-work",
+      activeId: "native-claude-work",
       systemDefault: { email: "auditor@example.com", plan: "pro" },
       accounts: [
         {
-          id: "orca-claude-work",
+          id: "native-claude-work",
           email: "dev@acme.example",
           organizationName: "Acme Inc.",
           plan: "max",
-          missing: false,
+          folderMissing: false,
+          managed: true,
           createdAt,
         },
         {
-          id: "orca-claude-personal",
+          id: "native-claude-personal",
           email: "auditor.personal@example.com",
           organizationName: null,
           plan: "pro",
-          missing: false,
+          folderMissing: false,
+          managed: true,
           createdAt,
         },
         {
-          id: "orca-claude-research",
+          id: "native-claude-research",
           email: "research@lab.example",
           organizationName: "Research Lab",
           plan: "team",
-          missing: false,
+          folderMissing: false,
+          managed: true,
           createdAt,
         },
       ],
@@ -64,134 +65,73 @@ export function orcaWalletState(): WalletState {
       systemDefault: { email: "auditor@example.com", plan: "pro" },
       accounts: [
         {
-          id: "orca-codex-ops",
+          id: "native-codex-ops",
           email: "ops@acme.example",
           organizationName: "Acme Inc.",
           plan: "plus",
-          missing: false,
+          folderMissing: false,
+          managed: true,
           createdAt,
         },
       ],
     },
     recovered: false,
-    store: "orca",
   };
 }
 
-/** Orca's cached usage for every Orca account. */
-export function orcaWalletUsage(nowMs: number): WalletAccountUsage[] {
-  const resetsIn = (minutes: number) => nowMs + minutes * MINUTE_MS;
-  const updatedAt = nowMs - 4 * MINUTE_MS;
-  return [
-    {
-      provider: "claude",
-      accountId: "orca-claude-work",
-      windows: [
-        { kind: "session", usedPercent: 13, resetsAt: resetsIn(234) },
-        { kind: "weekly", usedPercent: 41, resetsAt: resetsIn(9_060) },
-      ],
-      updatedAt,
-    },
-    {
-      provider: "claude",
-      accountId: "orca-claude-personal",
-      windows: [
-        { kind: "session", usedPercent: 8, resetsAt: resetsIn(131) },
-        { kind: "weekly", usedPercent: 64, resetsAt: resetsIn(4_380) },
-      ],
-      updatedAt,
-    },
-    {
-      provider: "claude",
-      accountId: "orca-claude-research",
-      windows: [
-        { kind: "session", usedPercent: 86, resetsAt: resetsIn(41) },
-        { kind: "weekly", usedPercent: 92, resetsAt: resetsIn(1_680) },
-        { kind: "fableWeekly", usedPercent: 35, resetsAt: resetsIn(1_680) },
-      ],
-      updatedAt,
-    },
-    {
-      provider: "codex",
-      accountId: "orca-codex-ops",
-      windows: [
-        { kind: "session", usedPercent: 22, resetsAt: resetsIn(95) },
-        { kind: "weekly", usedPercent: 71, resetsAt: resetsIn(5_200) },
-      ],
-      updatedAt,
-    },
-  ];
+/** Native usage is available only for the selected Claude account. */
+export function nativeClaudeUsageWindows(accountId: string | null, nearLimit: boolean, nowMs: number): ClaudeLocalUsageWindow[] {
+  const resetsIn = (minutes: number) => new Date(nowMs + minutes * MINUTE_MS).toISOString();
+  if (accountId === "native-claude-work") {
+    return [
+      { label: "5h", usedPercent: nearLimit ? 92 : 13, resetsAt: resetsIn(nearLimit ? 41 : 234) },
+      { label: "7d", usedPercent: nearLimit ? 63 : 41, resetsAt: resetsIn(9_060) },
+    ];
+  }
+  if (accountId === "native-claude-personal") {
+    return [
+      { label: "5h", usedPercent: 8, resetsAt: resetsIn(131) },
+      { label: "7d", usedPercent: 64, resetsAt: resetsIn(4_380) },
+    ];
+  }
+  return [];
 }
 
-/** The plan windows of the active Orca Claude account. */
-export function orcaClaudeUsageWindows(nowMs: number): ClaudeLocalUsageWindow[] {
-  const resetsIn = (minutes: number) =>
-    new Date(nowMs + minutes * MINUTE_MS).toISOString();
-  return [
-    { label: "5h", usedPercent: 13, resetsAt: resetsIn(234) },
-    { label: "7d", usedPercent: 41, resetsAt: resetsIn(9_060) },
-  ];
-}
-
-/** Orca's usage while the active Claude account nears its 5-hour limit. */
-export function orcaLimitWalletUsage(nowMs: number): WalletAccountUsage[] {
-  const resetsIn = (minutes: number) => nowMs + minutes * MINUTE_MS;
-  return orcaWalletUsage(nowMs).map((usage) =>
-    usage.accountId === "orca-claude-work"
-      ? {
-          ...usage,
-          windows: [
-            { kind: "session", usedPercent: 92, resetsAt: resetsIn(41) },
-            { kind: "weekly", usedPercent: 63, resetsAt: resetsIn(9_060) },
-          ],
-        }
-      : usage,
-  );
-}
-
-/** The live plan windows of the active Claude account in `usage`. */
-export function orcaClaudeWindowsFor(
-  usage: readonly WalletAccountUsage[],
-  accountId: string | null,
-): ClaudeLocalUsageWindow[] {
-  const account = usage.find(
-    (entry) => entry.provider === "claude" && entry.accountId === accountId,
-  );
-  const labels = { session: "5h", weekly: "7d" } as const;
-  return (account?.windows ?? []).flatMap((window) =>
-    window.kind === "session" || window.kind === "weekly"
-      ? [
-          {
-            label: labels[window.kind],
-            usedPercent: window.usedPercent,
-            resetsAt:
-              window.resetsAt === null ? null : new Date(window.resetsAt).toISOString(),
-          },
-        ]
-      : [],
-  );
-}
-
-/**
- * The Orca wallet after a switch: Codex moved from ops@ to a second login,
- * and Claude moved from the personal login to the work login.
- */
-export function orcaRestartWalletState(): WalletState {
-  const state = orcaWalletState();
-  state.codex.accounts.push({
-    id: "orca-codex-lab",
-    email: "lab@acme.example",
-    organizationName: "Acme Inc.",
-    plan: "pro",
-    missing: false,
-    createdAt: new Date(0).toISOString(),
-  });
-  state.codex.activeId = "orca-codex-lab";
+/** Saved external accounts stay in the list but cannot launch until sign-in. */
+export function walletWithLegacyAccounts(connected: boolean): WalletState {
+  const state = nativeWalletState();
+  for (const provider of ["claude", "codex"] as const) {
+    if (!connected) {
+      state[provider].activeId = null;
+      state[provider].systemDefault = { email: null, plan: null };
+    }
+    state[provider].accounts = state[provider].accounts.map((account) =>
+      !connected || account.id === "native-claude-research"
+        ? { ...account, needsSignIn: true, managed: false }
+        : account,
+    );
+  }
   return state;
 }
 
-/** The panes that still run the old accounts in `orcaRestartWalletState`. */
-export function orcaRestartStaleSessions(ids: {
+/** The active accounts after a native wallet switch. */
+export function nativeRestartWalletState(): WalletState {
+  const state = nativeWalletState();
+  state.codex.accounts.push({
+    id: "native-codex-lab",
+    email: "lab@acme.example",
+    organizationName: "Acme Inc.",
+    plan: "pro",
+    folderMissing: false,
+    managed: true,
+    createdAt: new Date(0).toISOString(),
+  });
+  state.codex.activeId = "native-codex-lab";
+  return state;
+}
+
+/** The panes that still run the old accounts in `nativeRestartWalletState`. */
+export function nativeRestartStaleSessions(ids: {
   codex: string;
   claude: string;
 }): WalletStaleSession[] {
@@ -199,14 +139,14 @@ export function orcaRestartStaleSessions(ids: {
     {
       sessionId: ids.codex,
       provider: "codex",
-      previousAccountId: "orca-codex-ops",
-      nextAccountId: "orca-codex-lab",
+      previousAccountId: "native-codex-ops",
+      nextAccountId: "native-codex-lab",
     },
     {
       sessionId: ids.claude,
       provider: "claude",
-      previousAccountId: "orca-claude-personal",
-      nextAccountId: "orca-claude-work",
+      previousAccountId: "native-claude-personal",
+      nextAccountId: "native-claude-work",
     },
   ];
 }

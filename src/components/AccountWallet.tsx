@@ -3,12 +3,9 @@ import {
   formatWalletPlan,
   walletAccountDetail,
   walletAccountProblem,
-  walletOrcaImportError,
-  walletOrcaImportFailure,
   walletProviderName,
   walletStore,
   walletSwitchNotice,
-  walletSyncedWithOrca,
   type WalletAccount,
   type WalletProvider,
 } from "../accountWallet";
@@ -33,39 +30,6 @@ export function useWalletSnapshot() {
     walletStore.ensureLoaded();
   }, []);
   return snapshot;
-}
-
-/**
- * The failed Orca import at startup, and the same import again. The status
- * bar and the connect gate use it, so both show the same reason and run
- * the same import. `reason` is `null` when no import failed.
- */
-export function useOrcaImportFailure() {
-  const t = useT();
-  const { state } = useWalletSnapshot();
-  const [pending, setPending] = useState(false);
-  const [retryError, setRetryError] = useState<string | null>(null);
-  const failure = walletOrcaImportFailure(state);
-
-  async function retry() {
-    setPending(true);
-    setRetryError(null);
-    try {
-      await walletStore.importOrca();
-      return true;
-    } catch (cause) {
-      setRetryError(walletOrcaImportError(cause, t));
-      return false;
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return {
-    reason: failure ? retryError ?? walletOrcaImportError(new Error(failure), t) : null,
-    pending,
-    retry,
-  };
 }
 
 /** Shows a message for a few seconds. A new message restarts the timer. */
@@ -109,11 +73,6 @@ export function AccountWalletList({
   const name = walletProviderName(provider);
   const busy = disabled || pendingKey !== null || !loaded;
 
-  // Orca can change the accounts while Settings is closed.
-  useEffect(() => {
-    void walletStore.refresh().catch(() => undefined);
-  }, []);
-
   async function choose(accountId: string | null) {
     if (accountId === providerState.activeId) return;
     setPendingKey(accountId ?? SYSTEM_DEFAULT_KEY);
@@ -133,7 +92,7 @@ export function AccountWalletList({
   async function remove(account: WalletAccount) {
     const confirmed = await confirmDialog({
       title: t("Remove account"),
-      message: state.store === "halv" && (account.linked || account.needsSignIn)
+      message: !account.managed || account.folderMissing
         ? t("Remove {email} from Halv? This only removes it from the account list.", { email: account.email })
         : t(
             "Remove {email} from Halv? Halv deletes its sign-in on this computer. Open sessions that use this account stop working.",
@@ -167,11 +126,6 @@ export function AccountWalletList({
       <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted">
         {t("Accounts")}
       </div>
-      {walletSyncedWithOrca(state) ? (
-        <p className="text-[11px] leading-4 text-content-muted">
-          {t("Synced with Orca")}
-        </p>
-      ) : null}
       {/* A fieldset is as wide as its content by default, so a long e-mail
           made the rows wider than the card. */}
       <fieldset
@@ -188,8 +142,8 @@ export function AccountWalletList({
           pending={pendingKey === SYSTEM_DEFAULT_KEY}
         />
         {providerState.accounts.map((account) => {
-          const problem = walletAccountProblem(account, state.store, t);
-          const signInHere = state.store === "halv" && account.needsSignIn;
+          const problem = walletAccountProblem(account, t);
+          const signInHere = account.needsSignIn;
           return (
             <AccountRow
               blocked={problem !== null}

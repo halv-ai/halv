@@ -81,7 +81,6 @@ pub fn run() {
                 }
                 if let tauri::WindowEvent::Focused(true) = event {
                     app_update::on_main_window_focused(window.app_handle());
-                    wallet::retry_orca_import_on_focus(window.app_handle());
                 }
             }
         })
@@ -115,7 +114,6 @@ pub fn run() {
             exec::initialize_rtk_state_directory(&app_data_dir);
             agent_sessions::session_files::initialize_root(&app_data_dir);
             wallet::init(&app_data_dir);
-            wallet::spawn_orca_watcher(app.handle().clone());
             let sidecar_manager = app.state::<sidecar::SidecarManager>().inner().clone();
             sidecar_manager.set_app_data_dir(app_data_dir.clone());
             let boot_record = boot_record::BootRecordManager::open(&app_data_dir);
@@ -141,9 +139,6 @@ pub fn run() {
             // Off stops the launch start and gives the `Off` status.
             sidecar_manager.set_enabled(headroom_enabled);
             app.manage(preferences);
-            // Halv owns the accounts now. An update from a version where
-            // Orca owned them copies Orca's saved accounts once.
-            wallet::import_orca_at_start(app.handle());
             app.manage(analytics::AnalyticsManager::open(&app_data_dir)?);
             analytics::listen_for_download_links(app.handle());
             analytics::on_app_start(app.handle());
@@ -239,11 +234,9 @@ pub fn run() {
             wallet::wallet_add_finish,
             wallet::wallet_add_cancel,
             wallet::wallet_remove,
-            wallet::wallet_usage,
             wallet::wallet_stale_sessions,
             wallet::wallet_keep_sessions,
             wallet::wallet_restart_check,
-            wallet::wallet_orca_import,
             agent_sessions::install::agent_cli_install,
             agent_sessions::agent_session_create,
             agent_sessions::agent_terminal_create,
@@ -349,7 +342,6 @@ pub fn run() {
             preferences::preferences_set_brief_sharing,
             preferences::preferences_set_claude_ultracode,
             preferences::preferences_set_show_dot_shortcut,
-            preferences::preferences_set_accounts_owner,
             preferences::preferences_set_routing_tier_agents,
             preferences::preferences_set_analytics_enabled,
             preferences::preferences_set_analytics_consent,

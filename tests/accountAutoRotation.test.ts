@@ -40,7 +40,8 @@ function account(id: string, extra: Partial<WalletAccount> = {}): WalletAccount 
     email: `${id}@example.com`,
     organizationName: null,
     plan: "max",
-    missing: false,
+    folderMissing: false,
+    managed: true,
     createdAt: "2026-10-01T00:00:00Z",
     ...extra,
   };

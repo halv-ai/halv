@@ -81,8 +81,6 @@ notify-rust = "4"
 # lock file, so this adds no new package.
 block2 = "0.6"
 objc2 = "0.6"
-# Read profile Keychain metadata without requesting the password. Already locked.
-security-framework = "3.7"
 
 # Sends a halv:// link from a second launch to the running app (ADR 0021).
 # macOS gives links to the running app without it. The 2.5 line uses

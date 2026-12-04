@@ -81,12 +81,6 @@ const DUPLICATE_CREDENTIAL_REFRESH_ERROR: &str =
 pub(crate) const RESUME_TRANSCRIPT_MISSING_ERROR: &str =
     "resume-transcript-missing: the account of this launch has no transcript of the CLI session";
 
-/// The error of a resume when only the folder of an account that is no
-/// longer in the wallet has the transcript, and Halv could not copy it into
-/// the account folder of the launch. The UI matches the prefix.
-pub(crate) const RESUME_TRANSCRIPT_ORPHANED_ERROR: &str =
-    "resume-transcript-orphaned: Halv could not copy the transcript of the CLI session from the folder of an account that is no longer in the wallet";
-
 /// What a terminal resume does when the CLI session has no transcript.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,30 +115,6 @@ pub(crate) fn claude_transcript_exists(
 #[cfg(test)]
 pub(crate) fn claude_transcript_directory(config_dir: &Path, cwd: &Path) -> PathBuf {
     claude::transcript_project_directory_in(&config_dir.join("projects"), cwd)
-}
-
-/// True when the resume can copy the transcript of the CLI session from one
-/// of the Claude config folders in `sources`. A transcript above the size
-/// limit of the copy is not adoptable. See `claude::adopt_transcript`.
-pub(crate) fn claude_transcript_adoptable(
-    sources: &[PathBuf],
-    cwd: &Path,
-    cli_session_id: &str,
-) -> bool {
-    claude::transcript_adoptable(sources, cwd, cli_session_id)
-}
-
-/// Copies the transcript of the CLI session into the Claude config folder
-/// `config_dir` from the first folder in `sources` that has it. See
-/// `claude::adopt_transcript`.
-#[cfg(test)]
-pub(crate) fn adopt_claude_transcript(
-    config_dir: &Path,
-    sources: &[PathBuf],
-    cwd: &Path,
-    cli_session_id: &str,
-) -> std::io::Result<bool> {
-    claude::adopt_transcript(&config_dir.join("projects"), sources, cwd, cli_session_id)
 }
 
 /// True when the Codex home `home` holds a rollout of the CLI session.
@@ -5154,7 +5124,6 @@ fn claude_login_present() -> Option<bool> {
     let provider = crate::wallet::WalletProvider::Claude;
     let key = ClaudeLoginKey {
         binary: claude::find_binary().map(|binary| file_fingerprint(&binary)),
-        // An Orca switch keeps the folder, so the account key is part of it.
         account: format!(
             "{:?}|{}",
             crate::wallet::probe_environment(provider),
@@ -5744,8 +5713,7 @@ impl SessionLauncher<'_> {
             .state::<extensions::ExtensionManager>()
             .inner()
             .clone();
-        // A pasta do launch anterior ainda pode ter o histórico, mesmo
-        // depois de desvincular a conta da carteira.
+        // Do not start fresh when the previous launch can hold history.
         let resume_missing = match (
             req.agent_kind,
             req.resume_missing,
@@ -5753,7 +5721,7 @@ impl SessionLauncher<'_> {
             req.resume_cli_session_id.as_deref(),
         ) {
             (AgentKind::Claude, ResumeMissing::StartFresh, Some(previous), Some(cli_id))
-                if crate::wallet::previous_claude_transcript_exists(
+                if crate::wallet::previous_claude_requires_strict_resume(
                     previous, &cwd_path, cli_id,
                 ) =>
             {

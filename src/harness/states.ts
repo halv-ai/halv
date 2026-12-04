@@ -13,7 +13,7 @@ export const VISUAL_STATE_NAMES = [
   "savings-dashboard",
   "paywall",
   "returning-signed-out",
-  "status-bar-orca",
+  "status-bar-wallet",
 ] as const;
 
 export type VisualStateName = (typeof VISUAL_STATE_NAMES)[number];
@@ -56,9 +56,8 @@ export const FEATURE_STATE_NAMES = [
   "agent-glyphs-light",
   "account-restart-dark",
   "account-restart-light",
-  "orca-import",
-  "orca-import-failed",
-  "orca-import-failed-gate",
+  "wallet-legacy",
+  "wallet-legacy-gate",
   "connect-gate-claude-missing",
   "connect-gate-claude-signed-out",
   "account-swap-dark",
@@ -120,10 +119,7 @@ export type HarnessFixtureConfig = {
   // The 0.8.0 hero of halv.ai: a folder group, workspace tabs and a split
   // of Claude Code and Codex (marketing-workspace.ts).
   marketingWorkspace?: boolean;
-  // "orca" seeds a wallet that the Orca app owns, with several accounts.
-  // "orca-limit" puts the active Claude account near its 5-hour limit.
-  // "orca-restart" seeds agent panes that still run the old accounts.
-  wallet?: "halv" | "orca" | "orca-limit" | "orca-restart" | "orca-import" | "orca-import-failed";
+  wallet?: "native" | "native-limit" | "native-restart" | "legacy" | "legacy-gate";
   // "none" starts with no project, as a new viewer does.
   projects?: "none";
   update?: AppUpdateHarnessState;
@@ -606,31 +602,20 @@ export const HARNESS_STATES = {
     bootstrap: "none",
     readyText: "Streaming markdown polish",
   },
-  "status-bar-orca": {
-    fixture: { ...RUNNING_FIXTURE, wallet: "orca" },
+  "status-bar-wallet": {
+    fixture: { ...RUNNING_FIXTURE, wallet: "native" },
     onboarding: "dismissed",
     bootstrap: "open-status-bar-wallet",
-    readyText: "Synced with Orca",
+    readyText: "dev@acme.example",
   },
-  "orca-import": {
-    fixture: { ...RUNNING_FIXTURE, wallet: "orca-import" },
+  "wallet-legacy": {
+    fixture: { ...RUNNING_FIXTURE, wallet: "legacy" },
     onboarding: "dismissed",
     bootstrap: "none",
     readyText: null,
   },
-  // The automatic Orca import at startup failed: Halv owns the accounts
-  // and tells why Orca's accounts are not in the list.
-  "orca-import-failed": {
-    fixture: { ...RUNNING_FIXTURE, wallet: "orca-import-failed" },
-    onboarding: "dismissed",
-    bootstrap: "none",
-    readyText: null,
-  },
-  // The same failure with the accounts only in Orca: no provider has a
-  // connection, so the app opens the connect gate. The welcome screen was
-  // never seen, as in a 1.0.4 install that Orca signed in.
-  "orca-import-failed-gate": {
-    fixture: { ...CONNECT_FIXTURE, wallet: "orca-import-failed" },
+  "wallet-legacy-gate": {
+    fixture: { ...NEW_CONNECT_FIXTURE, wallet: "legacy-gate", agentClis: "claude-signed-out" },
     onboarding: "available",
     bootstrap: "none",
     readyText: "Bring the account you already use.",
@@ -651,7 +636,7 @@ export const HARNESS_STATES = {
     readyText: "Bring the account you already use.",
   },
   "account-restart-dark": {
-    fixture: { ...AGENT_STATUS_FIXTURE, wallet: "orca-restart" },
+    fixture: { ...AGENT_STATUS_FIXTURE, wallet: "native-restart" },
     onboarding: "dismissed",
     bootstrap: "open-agent-status",
     readyText: null,
@@ -659,7 +644,7 @@ export const HARNESS_STATES = {
     agentSessionProMode: true,
   },
   "account-restart-light": {
-    fixture: { ...AGENT_STATUS_FIXTURE, wallet: "orca-restart" },
+    fixture: { ...AGENT_STATUS_FIXTURE, wallet: "native-restart" },
     onboarding: "dismissed",
     bootstrap: "open-agent-status",
     readyText: null,
@@ -667,14 +652,14 @@ export const HARNESS_STATES = {
     agentSessionProMode: true,
   },
   "account-swap-dark": {
-    fixture: { ...RUNNING_FIXTURE, wallet: "orca-limit" },
+    fixture: { ...RUNNING_FIXTURE, wallet: "native-limit" },
     onboarding: "dismissed",
     bootstrap: "none",
     readyText: null,
     theme: "dark",
   },
   "account-swap-light": {
-    fixture: { ...RUNNING_FIXTURE, wallet: "orca-limit" },
+    fixture: { ...RUNNING_FIXTURE, wallet: "native-limit" },
     onboarding: "dismissed",
     bootstrap: "none",
     readyText: null,
@@ -706,7 +691,7 @@ export const HARNESS_STATES = {
   },
   // The Claude account near its limit while two Claude panes are busy.
   "account-rotation-busy-dark": {
-    fixture: { ...AGENT_STATUS_FIXTURE, wallet: "orca-limit" },
+    fixture: { ...AGENT_STATUS_FIXTURE, wallet: "native-limit" },
     onboarding: "dismissed",
     bootstrap: "open-agent-status",
     readyText: null,
