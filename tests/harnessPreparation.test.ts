@@ -767,7 +767,7 @@ test("harness flags reach storage, and a reload keeps the stored tree state", ()
   // flags, which are on by default and off on this page.
   assert.equal(
     values.get("halv.feature-flags.v1"),
-    JSON.stringify({ workspaceTabs: false, shellTabs: false, agentChat: false }),
+    JSON.stringify({ workspaceTabs: false, shellTabs: false }),
   );
   assert.equal(values.get("halv.sidebar.project-tree.v1"), stored);
 
@@ -776,14 +776,14 @@ test("harness flags reach storage, and a reload keeps the stored tree state", ()
   prepareHarnessStorage(readHarnessSelection("?state=project-tree-dark"), mapStorage(values));
   assert.equal(
     values.get("halv.feature-flags.v1"),
-    JSON.stringify({ projectTree: false, workspaceTabs: false, shellTabs: false, agentChat: false }),
+    JSON.stringify({ projectTree: false, workspaceTabs: false, shellTabs: false }),
   );
   // A scenario page without ?flags= also starts with every flag off.
   values.set("halv.feature-flags.v1", JSON.stringify({ workspaceTabs: true }));
   prepareHarnessStorage(readHarnessSelection("?scenario=normal"), mapStorage(values));
   assert.equal(
     values.get("halv.feature-flags.v1"),
-    JSON.stringify({ projectTree: false, workspaceTabs: false, shellTabs: false, agentChat: false }),
+    JSON.stringify({ projectTree: false, workspaceTabs: false, shellTabs: false }),
   );
   assert.doesNotThrow(() => readHarnessSelection("?state=project-tree-dark&sidebar=grid"));
 });

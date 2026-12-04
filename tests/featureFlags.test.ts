@@ -34,13 +34,13 @@ const throwingStorage = {
   },
 };
 
-test("the shipped project tree, tabs, and agent chat flags are on by default", () => {
+test("the shipped project tree and tabs are on by default, but agent chat is off", () => {
   assert.deepEqual(readFeatureFlags(memoryStorage()), {
     projectTree: true,
     workspaceTabs: true,
     shellTabs: true,
     mobileRemote: false,
-    agentChat: true,
+    agentChat: false,
   });
   assert.deepEqual(readFeatureFlags(null), DEFAULT_FEATURE_FLAGS);
 });
@@ -68,7 +68,7 @@ test("corrupt or wrongly typed values give the defaults", () => {
       workspaceTabs: true,
       shellTabs: false,
       mobileRemote: false,
-      agentChat: true,
+      agentChat: false,
     },
   );
 });
@@ -92,10 +92,15 @@ test("flags round-trip and only values that differ from the defaults are stored"
   assert.equal(readFeatureFlags(storage).shellTabs, true);
 });
 
-test("a viewer can opt out of the default agent chat flag", () => {
+test("a viewer can explicitly enable agent chat and turn it off again", () => {
   const storage = memoryStorage();
-  createFeatureFlagStore(() => storage).set("agentChat", false);
-  assert.equal(storage.values.get(FEATURE_FLAGS_STORAGE_KEY), "{\"agentChat\":false}");
+  const store = createFeatureFlagStore(() => storage);
+  store.toggle("agentChat");
+  assert.equal(storage.values.get(FEATURE_FLAGS_STORAGE_KEY), "{\"agentChat\":true}");
+  assert.equal(createFeatureFlagStore(() => storage).getSnapshot().agentChat, true);
+
+  store.toggle("agentChat");
+  assert.equal(storage.values.get(FEATURE_FLAGS_STORAGE_KEY), "{}");
   assert.equal(createFeatureFlagStore(() => storage).getSnapshot().agentChat, false);
 });
 

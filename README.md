@@ -28,11 +28,11 @@ Halv no longer syncs or imports accounts from Orca. If an account already in you
 
 ## Continue a chat after a usage limit
 
-**New Agent Here** opens a Halv chat in the selected worktree when a matching agent model is available. The explicit agent action in the **+** menu still opens the official CLI in a terminal.
+**New Agent Here** opens the official CLI in a terminal by default. To try agent chat, run `labs-agent-chat` in the command palette. With this Labs flag on, **New Agent Here** opens a Halv chat in the selected worktree when a matching agent model is available. The explicit agent action in the **+** menu still opens the official CLI in a terminal.
 
 When a Claude Code or Codex subscription hits a usage limit, Halv can continue in the same chat with an eligible Claude account or Codex subscription. The new session receives a shortened request, recent context, and any partial answer. This text can go to another account or provider. Halv never buys credits or falls back to a paid API.
 
-Automatic continuation is off by default. To opt in, open **Settings → AI connections** and turn on **Continue automatically after a usage limit**. It does not require a Halv account or Halv Cloud, and it is separate from automatic account rotation. If the agent used tools before it stopped, you must continue manually. Automatic switching between accounts with the same provider may violate its terms of service. Turn it on only where the provider allows it. See [ADR 0024](docs/adr/0024-agent-chat-auto-continue.md).
+Automatic continuation is off by default. After enabling agent chat, open **Settings → AI connections** and turn on **Continue automatically after a usage limit**. Turning agent chat off hides the checkbox without changing your saved preference. Automatic continuation does not require a Halv account or Halv Cloud, and it is separate from automatic account rotation. If the agent used tools before it stopped, you must continue manually. Automatic switching between accounts with the same provider may violate its terms of service. Turn it on only where the provider allows it. See [ADR 0024](docs/adr/0024-agent-chat-auto-continue.md).
 
 ## Building from source
 
