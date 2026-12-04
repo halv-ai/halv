@@ -7630,6 +7630,22 @@ function App() {
           requestConversationId = createdConversation.id;
         }
       }
+      // Load the stored reply of the failed turn, with the user message ID
+      // and the turn diffs. A turn that wrote files before it failed keeps
+      // its Turn Diff card, and its reply offers Retry. Load before the
+      // error is set, as a failed Retry does: a load clears the error.
+      if (
+        startingConversationId !== null &&
+        requestConversationId === startingConversationId &&
+        !opensTerminalForSend &&
+        turnIsVisible(startingConversationId) &&
+        !deletedConversationIdsRef.current.has(startingConversationId)
+      ) {
+        await loadMessages(startingConversationId, {
+          preserveToolCalls: true,
+          navigationGeneration: turnNavigationGeneration,
+        }).catch(() => undefined);
+      }
       const failedTurnState = conversationTurnState(requestConversationId);
       if (
         !failedTurnState?.cancelAndRevertTurn &&

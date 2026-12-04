@@ -27,7 +27,10 @@ import { SubagentActivityPanel } from "./SubagentActivityPanel";
 import { isSubagentActivityToolCall } from "../subagents";
 import {
   artifactBelongsToUserTurn,
+  indexTranscriptTurns,
+  replyIdsForUserMessage,
   shouldShowTaskPlanForUserTurn,
+  type TranscriptTurnIndex,
 } from "../turnArtifacts";
 import {
   readTranscriptScrollState,
@@ -198,13 +201,21 @@ export function MessageList({
       }),
     [messages, notices],
   );
-  const userMessageIdList = messages
-    .filter((message) => message.role === "user")
-    .map((message) => message.id);
-  const userMessageIdSignature = JSON.stringify(userMessageIdList);
-  const userMessageIds = useMemo(
-    () => new Set<string>(JSON.parse(userMessageIdSignature)),
-    [userMessageIdSignature],
+  // Only IDs and roles change the turn index. Keep it stable while a reply
+  // streams, so memoized rows do not render again for each delta.
+  const transcriptTurnSignature = JSON.stringify(
+    streamItems.flatMap((item) =>
+      item.kind === "message" ? [[item.message.id, item.message.role]] : [],
+    ),
+  );
+  const transcriptTurns = useMemo(
+    () =>
+      indexTranscriptTurns(
+        (JSON.parse(transcriptTurnSignature) as [string, string][]).map(
+          ([id, role]) => ({ id, role }),
+        ),
+      ),
+    [transcriptTurnSignature],
   );
   const latestUserMessageId = useMemo(() => {
     for (let index = streamItems.length - 1; index >= 0; index -= 1) {
@@ -366,7 +377,7 @@ export function MessageList({
                 taskPlan={taskPlan}
                 toolCalls={stableToolCalls}
                 turnStartedAt={turnStartedAt}
-                userMessageIds={userMessageIds}
+                transcriptTurns={transcriptTurns}
               />
             ) : (
               <ThreadNoticePill
@@ -435,8 +446,8 @@ type MessageRowProps = {
   subagents: SubagentThread[];
   taskPlan: TaskPlan | null;
   toolCalls: ToolCallUi[];
+  transcriptTurns: TranscriptTurnIndex;
   turnStartedAt: number | null;
-  userMessageIds: Set<string>;
 };
 
 const MessageRow = memo(function MessageRow({
@@ -466,60 +477,45 @@ const MessageRow = memo(function MessageRow({
   subagents,
   taskPlan,
   toolCalls,
+  transcriptTurns,
   turnStartedAt,
-  userMessageIds,
 }: MessageRowProps) {
   const isUser = message.role === "user";
   const isCurrentTurn = message.id === latestUserMessageId;
-  const diffsForTurn = useMemo(
-    () =>
-      isUser
-        ? groupedTurnDiffs.filter((turnDiff) =>
-            artifactBelongsToUserTurn(
-              turnDiff.turnId,
-              turnDiff.createdAt,
-              message.id,
-              message.createdAt,
-              latestUserMessageId,
-              streaming,
-              userMessageIds,
-            ),
-          )
-        : [],
+  const userTurn = useMemo(
+    () => ({
+      messageId: message.id,
+      messageCreatedAt: message.createdAt,
+      replyMessageIds: replyIdsForUserMessage(transcriptTurns, message.id),
+      latestUserMessageId,
+      streaming,
+      knownMessageIds: transcriptTurns.knownMessageIds,
+    }),
     [
-      groupedTurnDiffs,
-      isUser,
       latestUserMessageId,
       message.createdAt,
       message.id,
       streaming,
-      userMessageIds,
+      transcriptTurns,
     ],
+  );
+  const diffsForTurn = useMemo(
+    () =>
+      isUser
+        ? groupedTurnDiffs.filter((turnDiff) =>
+            artifactBelongsToUserTurn(turnDiff, userTurn),
+          )
+        : [],
+    [groupedTurnDiffs, isUser, userTurn],
   );
   const subagentsForTurn = useMemo(
     () =>
       isUser
         ? subagents.filter((thread) =>
-            artifactBelongsToUserTurn(
-              thread.turnId,
-              thread.createdAt,
-              message.id,
-              message.createdAt,
-              latestUserMessageId,
-              streaming,
-              userMessageIds,
-            ),
+            artifactBelongsToUserTurn(thread, userTurn),
           )
         : [],
-    [
-      isUser,
-      latestUserMessageId,
-      message.createdAt,
-      message.id,
-      streaming,
-      subagents,
-      userMessageIds,
-    ],
+    [isUser, subagents, userTurn],
   );
   const showTaskPlan =
     isUser &&
@@ -1491,6 +1487,7 @@ function toolReceiptLabel(toolCall: ToolCallUi, t: Translate) {
 
 type GroupedTurnDiff = {
   turnId: string;
+  anchorMessageId: string | null;
   cwd: string;
   createdAt: string;
   revertible: boolean;
@@ -1518,6 +1515,7 @@ function groupTurnDiffs(turnDiffs: TurnDiffSummary[]) {
     }
     const next: GroupedTurnDiff = {
       turnId: turnDiff.turnId,
+      anchorMessageId: turnDiff.anchorMessageId ?? null,
       cwd: turnDiff.cwd,
       createdAt: turnDiff.createdAt,
       revertible: turnDiff.revertible,
@@ -1546,6 +1544,7 @@ function TurnDiffGroup({
   return (
     <details
       className="group/turn-diff overflow-hidden rounded-md border border-accent/25 bg-surface-panel/70 text-sm shadow-sm shadow-[rgb(var(--shadow-color)/0.08)]"
+      data-turn-diff-id={turnDiff.turnId}
       open={turnDiff.hasOutsideWorkspaceWrites || turnDiff.revertible}
     >
       <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 border-b border-surface-border/20 px-3 py-2 text-content-secondary transition-colors duration-150 hover:bg-surface-raised/45">

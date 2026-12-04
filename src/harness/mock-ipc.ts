@@ -526,6 +526,11 @@ type ActiveStream = {
   resolve: (response: ChatSendResponse) => void;
   reject: (reason: unknown) => void;
   revertibleFiles: number;
+  // As in Rust: a send records its diff under the user message ID, a retry
+  // under the ID of its reply, with the user message as anchor.
+  rustTurn: { turnId: string; anchorMessageId: string } | null;
+  // The ID that the reply gets. A retry chooses it before it starts.
+  replyMessageId: string | null;
 };
 
 const USD_BILLING_PRICES = {
@@ -2086,11 +2091,10 @@ export class FixtureTransport implements Transport {
       case "chat_approve_last_denied":
         return false;
       case "chat_revert_turn":
-        this.revertTurn(
+        return this.revertTurn(
           stringArg(args, "conversationId"),
           stringArg(args, "turnId"),
         );
-        return null;
 
       case "project_list":
         return clone(
@@ -3796,15 +3800,31 @@ export class FixtureTransport implements Transport {
       this.historicalOutputHydrationNeeded = true;
     }
     const snapshotTurnDiffs = clone(this.state.turnDiffs[conversation.id] ?? []);
+    const streamTurnDiff = (window as HarnessChatStreamWindow)
+      .__harnessStreamTurnDiff;
+    let rustTurn: ActiveStream["rustTurn"] = null;
+    let replyMessageId: string | null = null;
     if (regenerate) {
       const rows = this.state.messages[conversation.id] ?? [];
       while (rows.length > 0 && rows[rows.length - 1]?.role === "assistant") {
         rows.pop();
       }
+      const lastUser = [...rows].reverse().find((row) => row.role === "user");
+      if (lastUser) {
+        replyMessageId = `audit-assistant-retry-${Date.now()}`;
+        rustTurn = { turnId: replyMessageId, anchorMessageId: lastUser.id };
+      }
     } else {
       const text = stringArg(args, "text");
+      const userMessageId = `audit-user-${Date.now()}`;
+      if (
+        streamTurnDiff ||
+        (window as HarnessChatStreamWindow).__harnessChatStreamFailure?.turnDiff
+      ) {
+        rustTurn = { turnId: userMessageId, anchorMessageId: userMessageId };
+      }
       (this.state.messages[conversation.id] ??= []).push({
-        id: `audit-user-${Date.now()}`,
+        id: userMessageId,
         conversationId: conversation.id,
         role: "user",
         content: text,
@@ -3831,6 +3851,8 @@ export class FixtureTransport implements Transport {
         resolve,
         reject,
         revertibleFiles: 0,
+        rustTurn,
+        replyMessageId,
       };
       this.activeStreams.set(conversation.id, task);
       const failure = (window as HarnessChatStreamWindow)
@@ -3857,9 +3879,16 @@ export class FixtureTransport implements Transport {
         this.emitTextDelta(task, text),
       );
     });
+    if (failure.turnDiff && task.rustTurn) {
+      // The patch tool wrote a file, then the provider failed.
+      const failedTurnDiff = failure.turnDiff;
+      this.schedule(task, 120 * (failure.deltas.length + 1) - 60, () =>
+        this.recordStreamTurnDiff(task, failedTurnDiff),
+      );
+    }
     this.schedule(task, 120 * (failure.deltas.length + 1), async () => {
       (this.state.messages[conversationId] ??= []).push({
-        id: `audit-assistant-error-${Date.now()}`,
+        id: task.replyMessageId ?? `audit-assistant-error-${Date.now()}`,
         conversationId,
         role: "assistant",
         content: task.assistantText || failure.error,
@@ -3945,6 +3974,8 @@ export class FixtureTransport implements Transport {
         resolve,
         reject,
         revertibleFiles: 0,
+        rustTurn: null,
+        replyMessageId: null,
       };
       this.activeStreams.set(conversation.id, task);
       const callId = `direct-shell-${conversation.id}-${Date.now()}`;
@@ -4009,6 +4040,31 @@ export class FixtureTransport implements Transport {
     return promise;
   }
 
+  private recordStreamTurnDiff(task: ActiveStream, diff: string) {
+    const conversationId = task.conversationId;
+    const turnDiff: TurnDiffSummary = {
+      // Without a Rust turn, the old harness ID: no message matches it.
+      turnId: task.rustTurn?.turnId ?? `live-turn-${Date.now()}`,
+      cwd: "/Users/auditor/Projects/halv",
+      createdAt: new Date().toISOString(),
+      revertible: true,
+      diff,
+      ...(task.rustTurn
+        ? { anchorMessageId: task.rustTurn.anchorMessageId }
+        : {}),
+    };
+    (this.state.turnDiffs[conversationId] ??= []).push(turnDiff);
+    task.revertibleFiles = 1;
+    return this.emitChatDelta({
+      conversationId,
+      kind: "turn_diff",
+      turnId: turnDiff.turnId,
+      diff: turnDiff.diff,
+      cwd: turnDiff.cwd,
+      revertible: turnDiff.revertible,
+    });
+  }
+
   private scheduleStream(task: ActiveStream) {
     const conversationId = task.conversationId;
     this.schedule(task, 120, () =>
@@ -4071,25 +4127,13 @@ export class FixtureTransport implements Transport {
         truncatedOutput: false,
       }),
     );
-    this.schedule(task, 2_440, () => {
-      const turnDiff: TurnDiffSummary = {
-        turnId: `live-turn-${Date.now()}`,
-        cwd: "/Users/auditor/Projects/halv",
-        createdAt: new Date().toISOString(),
-        revertible: true,
-        diff: "diff --git a/src/example.ts b/src/example.ts\n--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-export const audited = false;\n+export const audited = true;",
-      };
-      (this.state.turnDiffs[conversationId] ??= []).push(turnDiff);
-      task.revertibleFiles = 1;
-      return this.emitChatDelta({
-        conversationId,
-        kind: "turn_diff",
-        turnId: turnDiff.turnId,
-        diff: turnDiff.diff,
-        cwd: turnDiff.cwd,
-        revertible: turnDiff.revertible,
-      });
-    });
+    this.schedule(task, 2_440, () =>
+      this.recordStreamTurnDiff(
+        task,
+        (window as HarnessChatStreamWindow).__harnessStreamTurnDiff ??
+          "diff --git a/src/example.ts b/src/example.ts\n--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-export const audited = false;\n+export const audited = true;",
+      ),
+    );
     this.schedule(task, 2_700, () =>
       this.emitTextDelta(
         task,
@@ -4099,7 +4143,7 @@ export class FixtureTransport implements Transport {
     this.schedule(task, 3_050, async () => {
       const rows = (this.state.messages[conversationId] ??= []);
       rows.push({
-        id: `audit-assistant-${Date.now()}`,
+        id: task.replyMessageId ?? `audit-assistant-${Date.now()}`,
         conversationId,
         role: "assistant",
         content: task.assistantText,
@@ -4375,10 +4419,33 @@ export class FixtureTransport implements Transport {
     return clone(conversation);
   }
 
+  // Mirrors chat_revert_turn: a turn cannot be reverted while a later turn
+  // touched one of its files. The files come from the diff headers.
   private revertTurn(conversationId: string, turnId: string) {
-    this.state.turnDiffs[conversationId] = (
-      this.state.turnDiffs[conversationId] ?? []
-    ).filter((turnDiff) => turnDiff.turnId !== turnId);
+    const turnDiffs = this.state.turnDiffs[conversationId] ?? [];
+    const index = turnDiffs.findIndex((turnDiff) => turnDiff.turnId === turnId);
+    if (index >= 0) {
+      const touched = new Set(diffPaths(turnDiffs[index].diff));
+      const overlaps = new Set(
+        turnDiffs
+          .slice(index + 1)
+          .flatMap((turnDiff) => diffPaths(turnDiff.diff))
+          .filter((path) => touched.has(path)),
+      );
+      if (overlaps.size > 0) {
+        return Promise.reject(
+          `Cannot revert this turn because a later turn also touched ${[
+            ...overlaps,
+          ]
+            .sort()
+            .join(", ")}. Revert the later turn first.`,
+        );
+      }
+    }
+    this.state.turnDiffs[conversationId] = turnDiffs.filter(
+      (turnDiff) => turnDiff.turnId !== turnId,
+    );
+    return null;
   }
 
   private searchMessages(query: string): MessageSearchResult[] {
@@ -4902,12 +4969,27 @@ export const fixtureCommandHandlers: Record<
   notification_open_system_settings: routeFixtureCommand("notification_open_system_settings"),
 };
 
-type HarnessChatStreamFailure = { deltas: string[]; error: string };
+// `turnDiff` is a diff that the turn writes before it fails.
+type HarnessChatStreamFailure = {
+  deltas: string[];
+  error: string;
+  turnDiff?: string;
+};
 
 // A spec can make the next chat_send turns stream `deltas` and then fail.
+// `__harnessStreamTurnDiff` sets the diff of the next successful streams.
+// With either diff set, a send records its diff under its user message ID,
+// as Rust does. A retry always does as Rust: the ID of its reply.
 type HarnessChatStreamWindow = typeof window & {
   __harnessChatStreamFailure?: HarnessChatStreamFailure | null;
+  __harnessStreamTurnDiff?: string | null;
 };
+
+function diffPaths(diff: string) {
+  return [...diff.matchAll(/^diff --git a\/(\S+) b\//gm)].map(
+    (match) => match[1],
+  );
+}
 
 // Worktree operations of the tree specs (ADR 0010, S7). While
 // __harnessHoldWorktreeOps is true, a create or a remove waits until the

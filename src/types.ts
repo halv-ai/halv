@@ -1247,6 +1247,9 @@ export type TurnDiffSummary = {
   createdAt: string;
   revertible: boolean;
   hasOutsideWorkspaceWrites?: boolean;
+  // The user message of the turn. A retry records its diff under the ID of
+  // its reply and keeps the user message here. Older rows have none.
+  anchorMessageId?: string | null;
 };
 
 export type TerminalSession = {

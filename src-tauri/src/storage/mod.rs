@@ -1428,6 +1428,11 @@ pub struct TurnDiffSummary {
     pub revertible: bool,
     #[serde(default)]
     pub has_outside_workspace_writes: bool,
+    /// The user message the turn answers. A send turn uses that message ID
+    /// as its turn ID. A retry turn uses the ID of its own reply, so it
+    /// keeps the user message here. `None` for rows of older versions.
+    #[serde(default)]
+    pub anchor_message_id: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3065,6 +3070,17 @@ impl Storage {
         self.insert_message_with_attachments_and_ponytail(message, &[], ponytail_mode)
     }
 
+    /// Inserts a message with an ID that the caller chose before the turn.
+    /// A retry turn records its file changes under this ID while it runs.
+    pub(crate) fn insert_message_with_id_and_ponytail(
+        &self,
+        id: &str,
+        message: NewMessage<'_>,
+        ponytail_mode: Option<PonytailMode>,
+    ) -> StorageResult<StoredMessage> {
+        self.insert_message_row(Some(id), message, &[], ponytail_mode)
+    }
+
     pub fn insert_message_with_attachments(
         &self,
         message: NewMessage<'_>,
@@ -3079,7 +3095,17 @@ impl Storage {
         attachments: &[NewMessageAttachment],
         ponytail_mode: Option<PonytailMode>,
     ) -> StorageResult<StoredMessage> {
-        let id = new_uuid_v4();
+        self.insert_message_row(None, message, attachments, ponytail_mode)
+    }
+
+    fn insert_message_row(
+        &self,
+        id: Option<&str>,
+        message: NewMessage<'_>,
+        attachments: &[NewMessageAttachment],
+        ponytail_mode: Option<PonytailMode>,
+    ) -> StorageResult<StoredMessage> {
+        let id = id.map_or_else(new_uuid_v4, ToString::to_string);
         let created_at = now_string();
         let error = if message.error { 1 } else { 0 };
         let mentions_json = encode_mentions(message.mentions)?;
@@ -4475,10 +4501,26 @@ impl Storage {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn upsert_turn_diff(
         &self,
         conversation_id: &str,
         turn_id: &str,
+        cwd: &Path,
+        diff: &str,
+        revertibility: TurnDiffRevertibility,
+    ) -> StorageResult<TurnDiffRevertibility> {
+        self.upsert_anchored_turn_diff(conversation_id, turn_id, None, cwd, diff, revertibility)
+    }
+
+    /// Records a part of the diff of a turn. `anchor_message_id` is the user
+    /// message of the turn. The first value stays: a later part of the same
+    /// turn cannot move the diff to another message.
+    pub(crate) fn upsert_anchored_turn_diff(
+        &self,
+        conversation_id: &str,
+        turn_id: &str,
+        anchor_message_id: Option<&str>,
         cwd: &Path,
         diff: &str,
         revertibility: TurnDiffRevertibility,
@@ -4490,15 +4532,27 @@ impl Storage {
         let connection = self.connection.lock().expect("storage lock poisoned");
         let status = connection.query_row(
             "INSERT INTO turn_diffs (
-                conversation_id, turn_id, diff, cwd, created_at, revertible, has_outside_workspace_writes
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                conversation_id, turn_id, diff, cwd, created_at, revertible,
+                has_outside_workspace_writes, anchor_message_id
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(conversation_id, turn_id) DO UPDATE SET
                 diff = turn_diffs.diff || excluded.diff,
                 revertible = turn_diffs.revertible AND excluded.revertible,
                 has_outside_workspace_writes =
-                    turn_diffs.has_outside_workspace_writes OR excluded.has_outside_workspace_writes
+                    turn_diffs.has_outside_workspace_writes OR excluded.has_outside_workspace_writes,
+                anchor_message_id =
+                    COALESCE(turn_diffs.anchor_message_id, excluded.anchor_message_id)
              RETURNING revertible, has_outside_workspace_writes",
-            params![conversation_id, turn_id, diff, cwd, created_at, revertible, outside],
+            params![
+                conversation_id,
+                turn_id,
+                diff,
+                cwd,
+                created_at,
+                revertible,
+                outside,
+                anchor_message_id
+            ],
             |row| Ok(TurnDiffRevertibility::from_flags(row.get(0)?, row.get(1)?)),
         )?;
         Ok(status)
@@ -4507,7 +4561,8 @@ impl Storage {
     pub fn list_turn_diffs(&self, conversation_id: &str) -> StorageResult<Vec<TurnDiffSummary>> {
         let connection = self.connection.lock().expect("storage lock poisoned");
         let mut statement = connection.prepare(
-            "SELECT turn_id, diff, cwd, created_at, revertible, has_outside_workspace_writes
+            "SELECT turn_id, diff, cwd, created_at, revertible, has_outside_workspace_writes,
+                    anchor_message_id
              FROM turn_diffs
              WHERE conversation_id = ?1
              ORDER BY created_at ASC, turn_id ASC",
@@ -4520,6 +4575,7 @@ impl Storage {
                 created_at: row.get(3)?,
                 revertible: row.get(4)?,
                 has_outside_workspace_writes: row.get(5)?,
+                anchor_message_id: row.get(6)?,
             })
         })?;
 
@@ -6000,6 +6056,13 @@ pub(crate) fn run_migrations(connection: &Connection) -> StorageResult<()> {
         if !column_exists(connection, "turn_diffs", "has_outside_workspace_writes")? {
             connection.execute(
                 "ALTER TABLE turn_diffs ADD COLUMN has_outside_workspace_writes INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        // Old rows keep NULL: Halv does not guess the user message of a turn.
+        if !column_exists(connection, "turn_diffs", "anchor_message_id")? {
+            connection.execute(
+                "ALTER TABLE turn_diffs ADD COLUMN anchor_message_id TEXT NULL",
                 [],
             )?;
         }
@@ -15314,6 +15377,141 @@ mod tests {
         assert_eq!(week.tokens_saved, 10_000_000);
         assert!((week.savings_usd - 30.00).abs() < 0.000_000_001);
         assert_eq!(week.recent_savings, vec![4_000_000, 6_000_000]);
+
+        drop(storage);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn turn_diff_anchor_keeps_the_first_user_message_and_survives_reopen() {
+        let path = test_db_path("turn-diff-anchor");
+        let cwd = test_dir_path("turn-diff-anchor-cwd");
+        let storage = Storage::open(&path).expect("storage should open");
+        let conversation_id = storage
+            .ensure_conversation(None, "Anchor a retry", "gpt-5.5", None)
+            .expect("conversation should insert");
+        let reply_id = new_uuid_v4();
+        let reply = storage
+            .insert_message_with_id_and_ponytail(
+                &reply_id,
+                NewMessage {
+                    conversation_id: &conversation_id,
+                    role: "assistant",
+                    content: "Retry reply",
+                    model: Some("gpt-5.5"),
+                    input_tokens: None,
+                    output_tokens: None,
+                    error: false,
+                    mentions: None,
+                },
+                None,
+            )
+            .expect("reply should insert with the chosen ID");
+        assert_eq!(reply.id, reply_id);
+        storage
+            .upsert_anchored_turn_diff(
+                &conversation_id,
+                &reply_id,
+                Some("user-message"),
+                &cwd,
+                "diff-a\n",
+                TurnDiffRevertibility::Revertible,
+            )
+            .expect("first diff part should insert");
+        storage
+            .upsert_anchored_turn_diff(
+                &conversation_id,
+                &reply_id,
+                Some("other-message"),
+                &cwd,
+                "diff-b\n",
+                TurnDiffRevertibility::Revertible,
+            )
+            .expect("second diff part should append");
+        storage
+            .upsert_turn_diff(
+                &conversation_id,
+                "legacy-turn",
+                &cwd,
+                "legacy\n",
+                TurnDiffRevertibility::Revertible,
+            )
+            .expect("unanchored diff should insert");
+        drop(storage);
+
+        let storage = Storage::open(&path).expect("storage should reopen");
+        assert_eq!(
+            storage
+                .get_messages(&conversation_id)
+                .expect("messages should list")
+                .iter()
+                .map(|message| message.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![reply_id.as_str()]
+        );
+        let diffs = storage
+            .list_turn_diffs(&conversation_id)
+            .expect("diffs should list");
+        assert_eq!(diffs.len(), 2);
+        let retry = diffs
+            .iter()
+            .find(|diff| diff.turn_id == reply_id)
+            .expect("retry diff should list");
+        assert_eq!(retry.diff, "diff-a\ndiff-b\n");
+        assert_eq!(retry.anchor_message_id.as_deref(), Some("user-message"));
+        let legacy = diffs
+            .iter()
+            .find(|diff| diff.turn_id == "legacy-turn")
+            .expect("legacy diff should list");
+        assert_eq!(legacy.anchor_message_id, None);
+
+        drop(storage);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn storage_open_adds_turn_diff_anchor_column_without_changing_old_rows() {
+        let path = test_db_path("legacy-turn-diff-anchor");
+        let cwd = test_dir_path("legacy-turn-diff-anchor-cwd");
+        let conversation_id = {
+            let storage = Storage::open(&path).expect("storage should open");
+            let conversation_id = storage
+                .ensure_conversation(None, "Old retry", "gpt-5.5", None)
+                .expect("conversation should insert");
+            storage
+                .upsert_turn_diff(
+                    &conversation_id,
+                    "orphan-retry-turn",
+                    &cwd,
+                    "diff\n",
+                    TurnDiffRevertibility::Revertible,
+                )
+                .expect("diff should insert");
+            // The turn_diffs table of 1.0.6 has no anchor column.
+            storage
+                .connection
+                .lock()
+                .expect("storage lock poisoned")
+                .execute("ALTER TABLE turn_diffs DROP COLUMN anchor_message_id", [])
+                .expect("anchor column should drop");
+            conversation_id
+        };
+
+        let storage = Storage::open(&path).expect("old database should migrate and open");
+        assert!(column_exists(
+            &storage.connection.lock().expect("storage lock poisoned"),
+            "turn_diffs",
+            "anchor_message_id"
+        )
+        .expect("anchor column should inspect"));
+        let diffs = storage
+            .list_turn_diffs(&conversation_id)
+            .expect("diffs should list");
+        assert_eq!(diffs.len(), 1);
+        assert_eq!(diffs[0].turn_id, "orphan-retry-turn");
+        assert_eq!(diffs[0].diff, "diff\n");
+        assert!(diffs[0].revertible);
+        assert_eq!(diffs[0].anchor_message_id, None);
 
         drop(storage);
         let _ = fs::remove_file(path);
