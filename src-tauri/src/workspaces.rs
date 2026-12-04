@@ -1677,11 +1677,27 @@ mod tests {
 
     #[test]
     fn transfer_preserves_staged_unstaged_untracked_and_included_ignored_files() {
+        transfer_preserves_changes(false);
+    }
+
+    /// Git writes the tracked files in the checkout form (CRLF) in both
+    /// linked worktrees. Files copied without Git keep their LF bytes.
+    #[test]
+    fn transfer_preserves_staged_unstaged_untracked_and_included_ignored_files_with_autocrlf() {
+        transfer_preserves_changes(true);
+    }
+
+    fn transfer_preserves_changes(autocrlf: bool) {
         let base = test_root("transfer");
         let source = base.join("source");
         let target = base.join("target");
         fs::create_dir_all(&source).expect("source should create");
         run_git(&source, &["init", "-q"]);
+        // Set autocrlf here, so the result does not depend on the machine
+        // config. Git for Windows sets it to true.
+        let value = if autocrlf { "true" } else { "false" };
+        run_git(&source, &["config", "--local", "core.autocrlf", value]);
+        let eol = if autocrlf { "\r\n" } else { "\n" };
         run_git(&source, &["config", "user.email", "halv@example.invalid"]);
         run_git(&source, &["config", "user.name", "Halv Test"]);
         fs::write(source.join("tracked.txt"), "base\n").unwrap();
@@ -1712,28 +1728,28 @@ mod tests {
         apply_transfer(&snapshot, &target).expect("transfer should apply");
 
         assert_eq!(
-            fs::read_to_string(target.join("tracked.txt")).unwrap(),
-            "working\n"
-        );
-        assert_eq!(run_git(&target, &["show", ":tracked.txt"]), "staged");
-        assert_eq!(
-            fs::read_to_string(target.join("new.txt")).unwrap(),
-            "untracked\n"
+            fs::read(target.join("tracked.txt")).unwrap(),
+            format!("working{eol}").as_bytes()
         );
         assert_eq!(
-            fs::read_to_string(target.join(".env")).unwrap(),
-            "SECRET=test-only\n"
+            git_bytes(&target, ["show", ":tracked.txt"]).unwrap(),
+            b"staged\n"
+        );
+        assert_eq!(fs::read(target.join("new.txt")).unwrap(), b"untracked\n");
+        assert_eq!(
+            fs::read(target.join(".env")).unwrap(),
+            b"SECRET=test-only\n"
         );
 
         clear_transfer_source(&snapshot).expect("source should clean after handoff");
         assert_eq!(
-            fs::read_to_string(source.join("tracked.txt")).unwrap(),
-            "base\n"
+            fs::read(source.join("tracked.txt")).unwrap(),
+            format!("base{eol}").as_bytes()
         );
         assert!(!source.join("new.txt").exists());
         assert_eq!(
-            fs::read_to_string(source.join(".env")).unwrap(),
-            "SECRET=test-only\n"
+            fs::read(source.join(".env")).unwrap(),
+            b"SECRET=test-only\n"
         );
 
         run_git(

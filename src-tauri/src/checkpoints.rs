@@ -1214,9 +1214,34 @@ mod tests {
         );
     }
 
+    /// Sets core.autocrlf in the test repository, so the result does not
+    /// depend on the machine config. Returns the line end that a Git
+    /// checkout writes for text files. Git for Windows sets it to true.
+    fn set_autocrlf(root: &Path, autocrlf: bool) -> &'static str {
+        let value = if autocrlf { "true" } else { "false" };
+        git(root, &["config", "--local", "core.autocrlf", value]);
+        if autocrlf {
+            "\r\n"
+        } else {
+            "\n"
+        }
+    }
+
     #[test]
     fn restore_returns_to_snapshot_and_preserves_ignored_files() {
+        restore_returns_to_snapshot(false);
+    }
+
+    /// A restore writes the Git checkout form (CRLF), not the bytes that
+    /// git add read.
+    #[test]
+    fn restore_returns_to_snapshot_and_preserves_ignored_files_with_autocrlf() {
+        restore_returns_to_snapshot(true);
+    }
+
+    fn restore_returns_to_snapshot(autocrlf: bool) {
         let repository = TestRepository::new("restore");
+        let eol = set_autocrlf(&repository.root, autocrlf);
         let storage = TestStorage::new("restore");
         fs::write(repository.root.join("tracked.txt"), "checkpoint\n")
             .expect("write checkpoint state");
@@ -1234,23 +1259,35 @@ mod tests {
         assert!(result.created.contains(&"included.txt".to_string()));
         assert!(result.deleted.contains(&"created-later.txt".to_string()));
         assert_eq!(
-            fs::read_to_string(repository.root.join("tracked.txt")).expect("read tracked file"),
-            "checkpoint\n"
+            fs::read(repository.root.join("tracked.txt")).expect("read tracked file"),
+            format!("checkpoint{eol}").as_bytes()
         );
         assert_eq!(
-            fs::read_to_string(repository.root.join("included.txt")).expect("read included file"),
-            "included\n"
+            fs::read(repository.root.join("included.txt")).expect("read included file"),
+            format!("included{eol}").as_bytes()
         );
         assert!(!repository.root.join("created-later.txt").exists());
         assert_eq!(
-            fs::read_to_string(repository.root.join("cache.ignored")).expect("read ignored file"),
-            "keep\n"
+            fs::read(repository.root.join("cache.ignored")).expect("read ignored file"),
+            b"keep\n"
         );
     }
 
     #[test]
     fn safety_checkpoint_restores_the_pre_restore_state() {
+        safety_checkpoint_restores(false);
+    }
+
+    /// The safety checkpoint restores the same Git checkout form as any
+    /// other checkpoint.
+    #[test]
+    fn safety_checkpoint_restores_the_pre_restore_state_with_autocrlf() {
+        safety_checkpoint_restores(true);
+    }
+
+    fn safety_checkpoint_restores(autocrlf: bool) {
         let repository = TestRepository::new("safety");
+        let eol = set_autocrlf(&repository.root, autocrlf);
         let storage = TestStorage::new("safety");
         fs::write(repository.root.join("tracked.txt"), "checkpoint\n")
             .expect("write checkpoint state");
@@ -1273,13 +1310,12 @@ mod tests {
             .expect("restore safety checkpoint");
 
         assert_eq!(
-            fs::read_to_string(repository.root.join("tracked.txt")).expect("read tracked file"),
-            "before restore\n"
+            fs::read(repository.root.join("tracked.txt")).expect("read tracked file"),
+            format!("before restore{eol}").as_bytes()
         );
         assert_eq!(
-            fs::read_to_string(repository.root.join("pre-restore.txt"))
-                .expect("read pre-restore file"),
-            "recover me\n"
+            fs::read(repository.root.join("pre-restore.txt")).expect("read pre-restore file"),
+            format!("recover me{eol}").as_bytes()
         );
     }
 
