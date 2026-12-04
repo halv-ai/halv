@@ -1997,6 +1997,7 @@ export class FixtureTransport implements Transport {
           (item) => item.id === stringArg(args, "conversationId"),
         );
         if (!conversation) throw new Error("Conversation was not found");
+        const previousBackend = conversation.agentBackend;
         conversation.agentBackend =
           typeof args.agentBackend === "string"
             ? (args.agentBackend as ConversationSummary["agentBackend"])
@@ -2005,6 +2006,7 @@ export class FixtureTransport implements Transport {
           typeof args.agentSessionModel === "string"
             ? args.agentSessionModel
             : null;
+        if (conversation.agentBackend !== previousBackend) conversation.subscriptionAccountId = null;
         return clone(conversation);
       }
       case "storage_set_conversation_credential_profile": {
@@ -2732,6 +2734,8 @@ export class FixtureTransport implements Transport {
           ];
         }
         return [];
+      case "agent_session_pending_handoff":
+        return null;
       case "agent_session_list":
         if (
           this.state.fixture.marketingWorkspace &&
@@ -3827,6 +3831,10 @@ export class FixtureTransport implements Transport {
         row.agentBackend = requestedBackend as ConversationSummary["agentBackend"];
         row.agentSessionModel = model;
       }
+      if (isHandoff || args.subscriptionOnly === true) {
+        row.subscriptionAccountId = args.subscriptionOnly === true || args.automaticContinuation === true
+          ? accountId : null;
+      }
       row.model = model;
     };
     if (!isHandoff) persistRoute(conversation);
@@ -3834,8 +3842,14 @@ export class FixtureTransport implements Transport {
       this.historicalOutputHydrationNeeded = true;
     }
     const snapshotTurnDiffs = clone(this.state.turnDiffs[conversation.id] ?? []);
-    const streamTurnDiff = (window as HarnessChatStreamWindow)
-      .__harnessStreamTurnDiff;
+    const streamFixture = window as HarnessChatStreamWindow;
+    const streamTurnDiff = streamFixture.__harnessStreamTurnDiff;
+    const scriptedFailures = streamFixture.__harnessChatStreamFailures;
+    const failure = regenerate
+      ? null
+      : scriptedFailures?.length
+        ? scriptedFailures.shift()
+        : streamFixture.__harnessChatStreamFailure;
     let rustTurn: ActiveStream["rustTurn"] = null;
     let replyMessageId: string | null = null;
     let persistHandoff: ActiveStream["persistHandoff"];
@@ -3852,6 +3866,7 @@ export class FixtureTransport implements Transport {
         agentBackend: conversation.agentBackend,
         model,
         accountId,
+        subscriptionOnly: args.subscriptionOnly === true,
         text: lastUser?.content ?? null,
       });
       if (lastUser) {
@@ -3867,13 +3882,17 @@ export class FixtureTransport implements Transport {
         model,
         accountId,
         freshSession,
+        automaticContinuation: args.automaticContinuation === true,
+        subscriptionOnly: args.subscriptionOnly === true,
         text,
       });
+      if (failure?.preSubmitRejected && isHandoff && args.automaticContinuation === true) {
+        return this.emitChatDelta({ conversationId, kind: "error", text: failure.error }).then(() => {
+          throw { code: "preSubmitRejected", message: failure.error };
+        });
+      }
       const userMessageId = `audit-user-${Date.now()}`;
-      if (
-        streamTurnDiff ||
-        (window as HarnessChatStreamWindow).__harnessChatStreamFailure?.turnDiff
-      ) {
+      if (streamTurnDiff || failure?.turnDiff) {
         rustTurn = { turnId: userMessageId, anchorMessageId: userMessageId };
       }
       const message: StoredMessage = {
@@ -3917,9 +3936,7 @@ export class FixtureTransport implements Transport {
         replyMessageId,
       };
       this.activeStreams.set(conversation.id, task);
-      const failure = (window as HarnessChatStreamWindow)
-        .__harnessChatStreamFailure;
-      if (failure && !regenerate) {
+      if (failure) {
         this.scheduleFailingStream(task, failure);
       } else {
         this.scheduleStream(task);
@@ -4781,6 +4798,7 @@ export const fixtureCommandHandlers: Record<
   agent_session_kill: routeFixtureCommand("agent_session_kill"),
   agent_session_lane_options: routeFixtureCommand("agent_session_lane_options"),
   agent_session_list: routeFixtureCommand("agent_session_list"),
+  agent_session_pending_handoff: routeFixtureCommand("agent_session_pending_handoff"),
   agent_session_probe: routeFixtureCommand("agent_session_probe"),
   agent_session_rename: routeFixtureCommand("agent_session_rename"),
   agent_session_respond_permission: routeFixtureCommand("agent_session_respond_permission"),
@@ -5048,6 +5066,7 @@ type HarnessChatStreamFailure = {
   error: string;
   turnDiff?: string;
   turnStop?: unknown;
+  preSubmitRejected?: true;
 };
 
 type HarnessChatSend = {
@@ -5056,10 +5075,12 @@ type HarnessChatSend = {
   model: string;
   accountId: string | null;
   freshSession: boolean;
+  automaticContinuation: boolean;
+  subscriptionOnly: boolean;
   text: string;
 };
 
-type HarnessChatRegenerate = Pick<HarnessChatSend, "conversationId" | "agentBackend" | "model" | "accountId"> & {
+type HarnessChatRegenerate = Pick<HarnessChatSend, "conversationId" | "agentBackend" | "model" | "accountId" | "subscriptionOnly"> & {
   text: string | null;
 };
 
@@ -5072,11 +5093,13 @@ type HarnessWalletSeedWindow = typeof window & {
   __harnessWalletState?: WalletState;
 };
 
-// A spec can make the next chat_send turns stream `deltas` and then fail.
+// A spec can script one outcome per send (null uses the successful stream).
+// With no queued outcome, the legacy failure applies to every send.
 // `__harnessStreamTurnDiff` sets the diff of the next successful streams.
 // With either diff set, a send records its diff under its user message ID,
 // as Rust does. A retry always does as Rust: the ID of its reply.
 type HarnessChatStreamWindow = typeof window & {
+  __harnessChatStreamFailures?: Array<HarnessChatStreamFailure | null>;
   __harnessChatStreamFailure?: HarnessChatStreamFailure | null;
   __harnessStreamTurnDiff?: string | null;
 };

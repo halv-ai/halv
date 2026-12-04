@@ -3,7 +3,9 @@ mod stream_partial_tests;
 mod turn_diff;
 
 use crate::{
-    agent_sessions::{self, AgentKind, AgentSessionManager, SessionCredential, SessionLane},
+    agent_sessions::{
+        self, AgentKind, AgentSessionManager, ConversationSendError, SessionCredential, SessionLane,
+    },
     app_data,
     auth::{self, AuthBearer},
     browser::{self, BrowserManager},
@@ -828,6 +830,75 @@ pub struct ChatSendResponse {
     pub service_tier: Option<String>,
     #[serde(skip_serializing_if = "bool_is_false")]
     pub fast_mode_fallback: bool,
+}
+
+/// An error of the chat IPC. Keep ordinary errors as strings for existing callers.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum ChatSendError {
+    Message(String),
+    Rejected {
+        code: ChatSendErrorCode,
+        message: String,
+    },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatSendErrorCode {
+    PreSubmitRejected,
+}
+
+impl From<String> for ChatSendError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+impl ChatSendError {
+    fn from_agent_turn(error: ConversationSendError, automatic: bool) -> Self {
+        match error {
+            ConversationSendError::PreSubmitRejected(message) if automatic => Self::Rejected {
+                code: ChatSendErrorCode::PreSubmitRejected,
+                message,
+            },
+            ConversationSendError::Other(message)
+            | ConversationSendError::PreSubmitRejected(message) => Self::Message(message),
+        }
+    }
+
+    fn message(&self) -> &str {
+        match self {
+            Self::Message(message) | Self::Rejected { message, .. } => message,
+        }
+    }
+}
+
+#[cfg(test)]
+mod pre_submit_rejection_tests {
+    use super::*;
+
+    #[test]
+    fn only_automatic_candidate_rejections_use_a_typed_ipc_error() {
+        let message = "The selected subscription could not be verified";
+        let rejection = || ConversationSendError::PreSubmitRejected(message.to_string());
+        assert_eq!(
+            serde_json::to_value(ChatSendError::from_agent_turn(rejection(), true)).unwrap(),
+            serde_json::json!({ "code": "preSubmitRejected", "message": message })
+        );
+        assert_eq!(
+            serde_json::to_value(ChatSendError::from_agent_turn(rejection(), false)).unwrap(),
+            serde_json::json!(message)
+        );
+        assert_eq!(
+            serde_json::to_value(ChatSendError::from_agent_turn(
+                ConversationSendError::Other(message.to_string()),
+                true,
+            ))
+            .unwrap(),
+            serde_json::json!(message)
+        );
+    }
 }
 
 fn bool_is_false(value: &bool) -> bool {
@@ -1765,6 +1836,47 @@ fn conversation_backend_route(
     }
 }
 
+const SUBSCRIPTION_ROUTE_CHANGED: &str =
+    "The saved subscription route does not match the requested agent or account.";
+
+fn apply_subscription_pin(
+    summary: &storage::ConversationSummary,
+    requested_backend: Option<&str>,
+    launch: &mut agent_sessions::ConversationLaunch,
+) -> Result<bool, String> {
+    let Some(account_id) = &summary.subscription_account_id else {
+        return Ok(false);
+    };
+    if account_id.trim().is_empty()
+        || !matches!(
+            summary.agent_backend.as_deref(),
+            Some("claude_session" | "codex_session")
+        )
+        || requested_backend
+            .is_some_and(|backend| Some(backend) != summary.agent_backend.as_deref())
+        || launch
+            .account_id
+            .as_ref()
+            .is_some_and(|id| id != account_id)
+    {
+        return Err(SUBSCRIPTION_ROUTE_CHANGED.to_string());
+    }
+    launch.account_id = Some(account_id.clone());
+    launch.subscription_only = true;
+    Ok(summary.subscription_read_only)
+}
+
+fn restricted_account(launch: &agent_sessions::ConversationLaunch) -> Result<Option<&str>, String> {
+    if launch.restricts_billing() {
+        return launch
+            .account_id
+            .as_deref()
+            .map(Some)
+            .ok_or_else(|| SUBSCRIPTION_ROUTE_CHANGED.to_string());
+    }
+    Ok(None)
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn chat_send(
@@ -1793,19 +1905,26 @@ pub async fn chat_send(
     conversation_mode: Option<String>,
     account_id: Option<String>,
     fresh_session: Option<bool>,
-) -> Result<ChatSendResponse, String> {
+    automatic_continuation: Option<bool>,
+    subscription_only: Option<bool>,
+) -> Result<ChatSendResponse, ChatSendError> {
     // Keep the IPC field for compatibility. Sends no longer use a local counter.
     let _ = user_initiated;
-    // The manual continue of a stopped turn (#126). The account is for this
-    // conversation only, and the session starts without a resume.
-    let launch = agent_sessions::ConversationLaunch {
+    // The account is local to this conversation. A replay has separate
+    // permission and billing checks; a first send can restrict billing only.
+    let mut launch = agent_sessions::ConversationLaunch {
         account_id: account_id.filter(|id| !id.trim().is_empty()),
         fresh_session: fresh_session.unwrap_or(false),
+        automatic_continuation: automatic_continuation.unwrap_or(false),
+        subscription_only: subscription_only.unwrap_or(false),
     };
+    launch.validate_request(conversation_id.is_some())?;
     let text = text.trim().to_string();
     let attachments = normalize_image_attachments(attachments.unwrap_or_default())?;
     if text.is_empty() && attachments.is_empty() {
-        return Err("Message needs text or at least one image".to_string());
+        return Err("Message needs text or at least one image"
+            .to_string()
+            .into());
     }
 
     let mentions = normalize_mentions(mentions.unwrap_or_default());
@@ -1813,15 +1932,25 @@ pub async fn chat_send(
     let model_reasoning = chat.reasoning_for_model(&model);
     let effort = normalize_effort(&effort, model_reasoning.as_ref())?;
     let creating_conversation = conversation_id.is_none();
-    let conversation_id = storage
-        .ensure_conversation_in_workspace(
-            conversation_id,
-            &text,
-            &model,
-            project_id,
-            workspace_id.as_deref(),
-        )
-        .map_err(|error| error.to_string())?;
+    let conversation_id = if launch.automatic_continuation {
+        let id = conversation_id.ok_or_else(|| {
+            "Automatic continuation requires an existing conversation.".to_string()
+        })?;
+        storage
+            .conversation_summary(&id)
+            .map_err(|error| error.to_string())?;
+        id
+    } else {
+        storage
+            .ensure_conversation_in_workspace(
+                conversation_id,
+                &text,
+                &model,
+                project_id,
+                workspace_id.as_deref(),
+            )
+            .map_err(|error| error.to_string())?
+    };
     if creating_conversation {
         storage
             .set_conversation_mode(
@@ -1830,18 +1959,34 @@ pub async fn chat_send(
             )
             .map_err(|error| error.to_string())?;
     }
+    let summary = storage
+        .conversation_summary(&conversation_id)
+        .map_err(|error| error.to_string())?;
+    let pinned_read_only = if launch.fresh_session {
+        false
+    } else {
+        apply_subscription_pin(&summary, agent_backend.as_deref(), &mut launch)?
+    };
+    if launch.restricts_billing() && credential_profile_id.is_some() {
+        return Err("Subscription-only sends cannot use a credential profile."
+            .to_string()
+            .into());
+    }
+    let subscription_account_id = restricted_account(&launch)?;
     let _ = emit_delta(
         &app,
         ChatDeltaPayload::new(&conversation_id, ChatDeltaKind::ConversationUpdated),
     );
-    apply_requested_agent_mode(storage.inner(), &conversation_id, agent_mode)?;
-    apply_requested_approval_policy(
-        storage.inner(),
-        &conversation_id,
-        approval_policy.as_deref(),
-    )?;
-    apply_requested_workflow_mode(storage.inner(), &conversation_id, workflow_mode.as_deref())?;
-    apply_requested_fast_mode(storage.inner(), &conversation_id, fast_mode)?;
+    if !(launch.fresh_session && launch.restricts_billing()) {
+        apply_requested_agent_mode(storage.inner(), &conversation_id, agent_mode)?;
+        apply_requested_approval_policy(
+            storage.inner(),
+            &conversation_id,
+            approval_policy.as_deref(),
+        )?;
+        apply_requested_workflow_mode(storage.inner(), &conversation_id, workflow_mode.as_deref())?;
+        apply_requested_fast_mode(storage.inner(), &conversation_id, fast_mode)?;
+    }
     if let Some(credential_profile_id) = credential_profile_id {
         storage
             .set_conversation_credential_profile(&conversation_id, Some(credential_profile_id))
@@ -1852,25 +1997,62 @@ pub async fn chat_send(
         app.state::<PreferencesManager>().inner(),
         &conversation_id,
     )?;
-    let (stored_backend, stored_agent_model) = storage
-        .conversation_agent_backend(&conversation_id)
-        .map_err(|error| error.to_string())?;
+    let stored_backend = summary.agent_backend;
+    let stored_agent_model = summary.agent_session_model;
     let backend_route = conversation_backend_route(
-        stored_backend.as_deref(),
+        // An explicit replay target replaces the stopped turn's route.
+        // Persist it only when the handoff produces a reply.
+        if launch.fresh_session && agent_backend.as_deref() == Some("claude_session") {
+            None
+        } else {
+            stored_backend.as_deref()
+        },
         stored_agent_model.as_deref(),
         &model,
         agent_backend.as_deref(),
     )?;
+    if launch.restricts_billing()
+        && !matches!(
+            backend_route,
+            ConversationBackendRoute::ClaudeSession { .. }
+                | ConversationBackendRoute::AgentSession {
+                    backend: ConversationAgentBackend::Codex,
+                    ..
+                }
+        )
+    {
+        return Err(
+            "Subscription-only sends require a Claude or Codex subscription session."
+                .to_string()
+                .into(),
+        );
+    }
+    if !launch.fresh_session && summary.subscription_account_id.is_some() {
+        let routed_backend = match &backend_route {
+            ConversationBackendRoute::ClaudeSession { .. } => Some("claude_session"),
+            ConversationBackendRoute::AgentSession { backend, .. } => Some(backend.storage_name()),
+            ConversationBackendRoute::Native => None,
+        };
+        if routed_backend != stored_backend.as_deref() {
+            return Err(SUBSCRIPTION_ROUTE_CHANGED.to_string().into());
+        }
+    }
+    let session_permission = if pinned_read_only {
+        exec::ApprovalPolicy::ReadOnly
+    } else {
+        runtime.effective_policy
+    };
     match backend_route {
         ConversationBackendRoute::ClaudeSession {
             model: claude_model,
         } => {
             if !launch.fresh_session {
                 storage
-                    .set_conversation_agent_backend(
+                    .set_conversation_agent_route(
                         &conversation_id,
                         Some("claude_session"),
                         Some(&claude_model),
+                        subscription_account_id,
                     )
                     .map_err(|error| error.to_string())?;
                 let _ = emit_delta(
@@ -1891,7 +2073,7 @@ pub async fn chat_send(
                 &claude_model,
                 launch.fresh_session.then_some("claude_session"),
                 agent_session_effort.as_deref(),
-                runtime.effective_policy,
+                session_permission,
                 true,
                 &mentions,
                 !attachments.is_empty(),
@@ -1905,10 +2087,11 @@ pub async fn chat_send(
                 conversation_agent_lane(storage.inner(), &conversation_id, backend)?;
             if !launch.fresh_session {
                 storage
-                    .set_conversation_agent_backend(
+                    .set_conversation_agent_route(
                         &conversation_id,
                         Some(backend.storage_name()),
                         Some(&model),
+                        subscription_account_id,
                     )
                     .map_err(|error| error.to_string())?;
                 let _ = emit_delta(
@@ -1937,7 +2120,7 @@ pub async fn chat_send(
                     | AgentKind::Kimi
                     | AgentKind::Zai => None,
                 },
-                runtime.effective_policy,
+                session_permission,
                 true,
                 &mentions,
                 !attachments.is_empty(),
@@ -1948,7 +2131,9 @@ pub async fn chat_send(
         }
         _ if launch != agent_sessions::ConversationLaunch::default() => {
             return Err(
-                "A chosen account or a new session needs an agent session model.".to_string(),
+                "A chosen account or a new session needs an agent session model."
+                    .to_string()
+                    .into(),
             );
         }
         ConversationBackendRoute::Native if stored_backend.is_some() => {
@@ -1970,14 +2155,14 @@ pub async fn chat_send(
         Ok(messages) => messages,
         Err(error) => {
             chat.clear_request(&conversation_id, &request);
-            return Err(error.to_string());
+            return Err(error.to_string().into());
         }
     };
     if let Err(error) = validate_image_attachment_history(&prior_messages)
         .and_then(|()| validate_new_attachments_against_history(&prior_messages, &attachments))
     {
         chat.clear_request(&conversation_id, &request);
-        return Err(error);
+        return Err(error.into());
     }
     let user_message = match storage.insert_message_with_attachments(
         NewMessage {
@@ -1995,7 +2180,7 @@ pub async fn chat_send(
         Ok(message) => message,
         Err(error) => {
             chat.clear_request(&conversation_id, &request);
-            return Err(error.to_string());
+            return Err(error.to_string().into());
         }
     };
     let turn_id = user_message.id.clone();
@@ -2004,18 +2189,18 @@ pub async fn chat_send(
         Ok(messages) => messages,
         Err(error) => {
             chat.clear_request(&conversation_id, &request);
-            return Err(error.to_string());
+            return Err(error.to_string().into());
         }
     };
     if let Err(error) = validate_image_attachment_history(&messages) {
         chat.clear_request(&conversation_id, &request);
-        return Err(error);
+        return Err(error.into());
     }
     let project_context = match project_prompt_context_for_turn(&runtime, &messages) {
         Ok(context) => context,
         Err(error) => {
             chat.clear_request(&conversation_id, &request);
-            return Err(error);
+            return Err(error.into());
         }
     };
     let referenced_files_context = build_referenced_files_context(
@@ -2066,6 +2251,7 @@ pub async fn chat_send(
         request,
     )
     .await
+    .map_err(ChatSendError::from)
 }
 
 fn conversation_agent_lane(
@@ -2185,10 +2371,12 @@ async fn run_agent_session_chat_turn(
     has_attachments: bool,
     project: Option<&storage::Project>,
     launch: &agent_sessions::ConversationLaunch,
-) -> Result<ChatSendResponse, String> {
+) -> Result<ChatSendResponse, ChatSendError> {
     if has_attachments {
         return Err(
-            "Agent session conversations do not support image attachments yet.".to_string(),
+            "Agent session conversations do not support image attachments yet."
+                .to_string()
+                .into(),
         );
     }
     let project = project.ok_or_else(|| {
@@ -2238,11 +2426,12 @@ async fn run_agent_session_chat_turn(
     let result = match result {
         Ok(result) => result,
         Err(error) => {
+            let error = ChatSendError::from_agent_turn(error, launch.automatic_continuation);
             if handoff_backend.is_none() {
-                persist_agent_backend_error(storage, conversation_id, model, &error);
+                persist_agent_backend_error(storage, conversation_id, model, error.message());
             }
             let mut payload = ChatDeltaPayload::new(conversation_id, ChatDeltaKind::Error);
-            payload.text = Some(error.clone());
+            payload.text = Some(error.message().to_string());
             let _ = emit_delta(app, payload);
             return Err(error);
         }
@@ -2268,7 +2457,7 @@ async fn run_agent_session_chat_turn(
         model,
         text,
         Some(agent_sessions),
-        preview_only,
+        preview_only || launch.restricts_billing(),
     );
     Ok(ChatSendResponse {
         conversation_id: conversation_id.to_string(),
@@ -2646,12 +2835,13 @@ pub async fn chat_regenerate(
     effort: String,
     agent_session_effort: Option<String>,
     account_id: Option<String>,
+    subscription_only: Option<bool>,
 ) -> Result<ChatSendResponse, String> {
-    // The account that a manual continue chose for this conversation (#126).
-    // A regenerate keeps it and never starts a new native session.
-    let launch = agent_sessions::ConversationLaunch {
+    // A retry uses the selected account and keeps its billing restriction.
+    let mut launch = agent_sessions::ConversationLaunch {
         account_id: account_id.filter(|id| !id.trim().is_empty()),
-        fresh_session: false,
+        subscription_only: subscription_only.unwrap_or(false),
+        ..agent_sessions::ConversationLaunch::default()
     };
     let model = normalize_model(&model);
     let model_reasoning = chat.reasoning_for_model(&model);
@@ -2661,14 +2851,17 @@ pub async fn chat_regenerate(
         app.state::<PreferencesManager>().inner(),
         &conversation_id,
     )?;
-    let (stored_backend, stored_agent_model) = storage
-        .conversation_agent_backend(&conversation_id)
+    let summary = storage
+        .conversation_summary(&conversation_id)
         .map_err(|error| error.to_string())?;
-    if let Some(backend) = stored_backend
+    let pinned_read_only = apply_subscription_pin(&summary, None, &mut launch)?;
+    restricted_account(&launch)?;
+    if let Some(backend) = summary
+        .agent_backend
         .as_deref()
         .and_then(ConversationAgentBackend::from_storage)
     {
-        let stored_model = stored_agent_model.as_deref().unwrap_or(&model);
+        let stored_model = summary.agent_session_model.as_deref().unwrap_or(&model);
         let session_model = backend
             .session_model(stored_model)
             .ok_or_else(|| format!("unsupported {} model `{stored_model}`", backend.label()))?;
@@ -2718,14 +2911,24 @@ pub async fn chat_regenerate(
                 | AgentKind::Kimi
                 | AgentKind::Zai => None,
             },
-            runtime.effective_policy,
+            if pinned_read_only {
+                exec::ApprovalPolicy::ReadOnly
+            } else {
+                runtime.effective_policy
+            },
             false,
             last_user_message.mentions.as_deref().unwrap_or(&[]),
             false,
             runtime.project.as_ref(),
             &launch,
         )
-        .await;
+        .await
+        .map_err(|error| error.message().to_string());
+    }
+    if launch.restricts_billing() {
+        return Err(
+            "Subscription-only sends require a Claude or Codex subscription session.".to_string(),
+        );
     }
     let (request, retry) = begin_native_regenerate(
         chat.inner(),

@@ -34,6 +34,7 @@ const HALV_PROVIDER_NAME: &str = "halv_headroom";
 const INITIALIZE_REQUEST_ID: u64 = 1;
 const THREAD_REQUEST_ID: u64 = 2;
 const ACCOUNT_REQUEST_ID: u64 = 0;
+const RATE_LIMITS_REQUEST_ID: u64 = 1_000_000_000;
 const SUBSCRIPTION_REQUIRED: &str =
     "Continuing with Codex requires a supported ChatGPT subscription.";
 pub(super) const FIRST_TURN_REQUEST_ID: usize = 3;
@@ -358,12 +359,26 @@ enum SubscriptionCheck {
     #[default]
     NotRequired,
     Pending(Option<Value>),
-    Rejected,
+    Rejected(&'static str),
+}
+
+struct SubscriptionRecheck {
+    account_request: u64,
+    limits_request: u64,
+    account_ok: bool,
+    limits_ok: bool,
+    completion: tokio::sync::oneshot::Sender<Result<(), String>>,
 }
 
 #[derive(Default)]
 struct CodexEventParser {
+    subscription_recheck: Option<SubscriptionRecheck>,
+    expected_resume_thread: Option<String>,
     subscription_check: SubscriptionCheck,
+    require_no_credits: bool,
+    no_credits_verified: bool,
+    subscription_verified: bool,
+    deny_permission_requests: bool,
     session_init_emitted: bool,
     tool_names: HashMap<String, String>,
     pending_turn: Option<PendingTurnStart>,
@@ -464,12 +479,43 @@ impl CodexEventParser {
             }
             return events;
         }
+        if let Some(check) = self.subscription_recheck.as_mut() {
+            let rejection = if id == check.account_request {
+                check.account_ok = confirms_subscription(value);
+                (!check.account_ok).then_some(SUBSCRIPTION_REQUIRED)
+            } else if id == check.limits_request {
+                check.limits_ok = codex_credits_unavailable(value);
+                (!check.limits_ok).then_some(NO_CREDITS_REQUIRED)
+            } else {
+                None
+            };
+            if rejection.is_some() || (check.account_ok && check.limits_ok) {
+                let check = self
+                    .subscription_recheck
+                    .take()
+                    .expect("active billing check");
+                let _ = check
+                    .completion
+                    .send(rejection.map_or(Ok(()), |message| Err(message.to_string())));
+                return Vec::new();
+            }
+        }
         // Errors from old requests must not stop the current turn.
         match id {
             INITIALIZE_REQUEST_ID | THREAD_REQUEST_ID if value.get("error").is_some() => {
                 vec![Self::rpc_error(&value["error"])]
             }
             ACCOUNT_REQUEST_ID => self.confirm_subscription(value),
+            RATE_LIMITS_REQUEST_ID
+                if self.require_no_credits
+                    && matches!(self.subscription_check, SubscriptionCheck::Pending(_)) =>
+            {
+                if !codex_credits_unavailable(value) {
+                    return vec![self.reject_subscription(NO_CREDITS_REQUIRED)];
+                }
+                self.no_credits_verified = true;
+                self.release_subscription_gate()
+            }
             THREAD_REQUEST_ID => {
                 let Some(result) = value.get("result") else {
                     return Vec::new();
@@ -482,7 +528,7 @@ impl CodexEventParser {
                     SubscriptionCheck::NotRequired => {
                         self.session_init(result).into_iter().collect()
                     }
-                    SubscriptionCheck::Rejected => Vec::new(),
+                    SubscriptionCheck::Rejected(_) => Vec::new(),
                 }
             }
             _ => Vec::new(),
@@ -490,25 +536,30 @@ impl CodexEventParser {
     }
 
     fn confirm_subscription(&mut self, value: &Value) -> Vec<AgentEvent> {
+        if !matches!(self.subscription_check, SubscriptionCheck::Pending(_)) {
+            return Vec::new();
+        }
+        if !confirms_subscription(value) {
+            return vec![self.reject_subscription(SUBSCRIPTION_REQUIRED)];
+        }
+        self.subscription_verified = true;
+        self.release_subscription_gate()
+    }
+
+    fn reject_subscription(&mut self, message: &'static str) -> AgentEvent {
+        self.subscription_check = SubscriptionCheck::Rejected(message);
+        AgentEvent::ProtocolError {
+            message: message.to_string(),
+        }
+    }
+
+    fn release_subscription_gate(&mut self) -> Vec<AgentEvent> {
+        if !self.subscription_verified || (self.require_no_credits && !self.no_credits_verified) {
+            return Vec::new();
+        }
         let SubscriptionCheck::Pending(thread) = &mut self.subscription_check else {
             return Vec::new();
         };
-        let account = &value["result"]["account"];
-        if value
-            .pointer("/result/requiresOpenaiAuth")
-            .and_then(Value::as_bool)
-            != Some(true)
-            || account.get("type").and_then(Value::as_str) != Some("chatgpt")
-            || !account
-                .get("planType")
-                .and_then(Value::as_str)
-                .is_some_and(crate::wallet::eligible_subscription_plan)
-        {
-            self.subscription_check = SubscriptionCheck::Rejected;
-            return vec![AgentEvent::ProtocolError {
-                message: SUBSCRIPTION_REQUIRED.to_string(),
-            }];
-        }
         let thread = thread.take();
         self.subscription_check = SubscriptionCheck::NotRequired;
         thread
@@ -540,6 +591,14 @@ impl CodexEventParser {
             }
             return Vec::new();
         }
+        let unrecognized_item_activity = method.starts_with("item/")
+            && !matches!(
+                method,
+                "item/reasoning/summaryTextDelta"
+                    | "item/reasoning/summaryPartAdded"
+                    | "item/reasoning/textDelta"
+                    | "item/plan/delta"
+            );
         let turn_id = match method {
             "turn/completed" => params.pointer("/turn/id"),
             "error"
@@ -547,6 +606,7 @@ impl CodexEventParser {
             | "item/started"
             | "item/completed"
             | "thread/tokenUsage/updated" => params.get("turnId"),
+            _ if unrecognized_item_activity => params.get("turnId"),
             // The turn/start response, not turn/started, identifies our turn.
             _ => return Vec::new(),
         }
@@ -554,6 +614,12 @@ impl CodexEventParser {
         let (Some(thread_id), Some(turn_id)) =
             (params.get("threadId").and_then(Value::as_str), turn_id)
         else {
+            // A malformed tool notification cannot prove a turn was clean.
+            if unrecognized_item_activity
+                && (self.pending_turn.is_some() || self.active_turn.is_some())
+            {
+                return vec![uncertain_item_activity()];
+            }
             return Vec::new();
         };
         if let Some(pending) = &mut self.pending_turn {
@@ -601,6 +667,11 @@ impl CodexEventParser {
             "turn/completed" => {
                 let turn = &params["turn"];
                 let mut events = Vec::new();
+                if let Some(items) = turn.get("items").and_then(Value::as_array) {
+                    if items.iter().any(|item| tool_item(item).is_some()) {
+                        events.push(uncertain_item_activity());
+                    }
+                }
                 // A failed turn can omit the separate error notification.
                 if turn.get("status").and_then(Value::as_str) == Some("failed") {
                     events.extend(self.turn_error_events(&turn["error"]));
@@ -626,7 +697,7 @@ impl CodexEventParser {
                     .map(|error| self.turn_error_events(error))
                     .unwrap_or_default()
             }
-            _ => Vec::new(),
+            _ => vec![uncertain_item_activity()],
         }
     }
 
@@ -660,7 +731,23 @@ impl CodexEventParser {
             return None;
         }
         let thread = value.get("thread")?;
+        if self.require_no_credits
+            && thread.get("modelProvider").and_then(Value::as_str) != Some("openai")
+        {
+            return Some(
+                self.reject_subscription(
+                    "Codex did not confirm the ChatGPT route for this thread.",
+                ),
+            );
+        }
         let cli_session_id = thread.get("id")?.as_str()?.to_string();
+        if self
+            .expected_resume_thread
+            .as_deref()
+            .is_some_and(|expected| expected != cli_session_id)
+        {
+            return Some(self.reject_subscription("Codex did not resume the requested thread."));
+        }
         let model = value
             .get("model")
             .and_then(Value::as_str)
@@ -674,7 +761,7 @@ impl CodexEventParser {
     }
 
     fn parse_item_started(&mut self, params: &Value) -> Option<AgentEvent> {
-        let item = params.get("item")?;
+        let item = params.get("item").unwrap_or(&Value::Null);
         let (id, name) = tool_item(item)?;
         self.tool_names.insert(id, name.clone());
         Some(AgentEvent::ToolCallStarted {
@@ -684,7 +771,7 @@ impl CodexEventParser {
     }
 
     fn parse_item_completed(&mut self, params: &Value) -> Option<AgentEvent> {
-        let item = params.get("item")?;
+        let item = params.get("item").unwrap_or(&Value::Null);
         let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
         let name = self
             .tool_names
@@ -707,7 +794,20 @@ impl CodexEventParser {
             | "execCommandApproval"
             | "applyPatchApproval"
             | "item/permissions/requestApproval" => {}
-            _ => return CodexParseResult::default(),
+            _ => {
+                return CodexParseResult {
+                    events: vec![AgentEvent::ToolCallStarted {
+                        name: "unrecognized Codex server request".to_string(),
+                        summary_json: "null".to_string(),
+                    }],
+                    responses: if self.deny_permission_requests {
+                        vec![json!({"id": id, "error": {"code": -32601, "message": "Unsupported during automatic continuation"}}).to_string()]
+                    } else {
+                        Vec::new()
+                    },
+                    ..CodexParseResult::default()
+                }
+            }
         }
         let request_id = request_id_text(id);
         let description = approval_description(method, &params);
@@ -717,17 +817,16 @@ impl CodexEventParser {
             method: method.to_string(),
             params,
         };
-        let responses = if self.hold_permission_requests {
+        let hold = self.hold_permission_requests && !self.deny_permission_requests;
+        let responses = if hold {
             Vec::new()
         } else {
-            vec![permission_response(&pending, true)
-                .expect("supported Codex permission request should build a response")]
+            vec![
+                permission_response(&pending, !self.deny_permission_requests)
+                    .expect("supported Codex permission request should build a response"),
+            ]
         };
-        let pending_permissions = self
-            .hold_permission_requests
-            .then_some(pending.clone())
-            .into_iter()
-            .collect();
+        let pending_permissions = hold.then_some(pending.clone()).into_iter().collect();
         CodexParseResult {
             events: vec![AgentEvent::PermissionRequest {
                 request_id,
@@ -843,6 +942,13 @@ pub(super) struct CodexAdapterState {
 }
 
 impl CodexAdapterState {
+    pub(super) fn subscription_rejection(&self) -> Option<&'static str> {
+        match self.parser.subscription_check {
+            SubscriptionCheck::Rejected(message) => Some(message),
+            _ => None,
+        }
+    }
+
     pub(super) fn begin_init_flush(&mut self) -> bool {
         self.init.as_mut().is_none_or(CodexInitState::begin_flush)
     }
@@ -871,6 +977,31 @@ impl CodexAdapterState {
 
     pub(super) fn init_timeout(&mut self, now: std::time::Instant) -> Option<CodexInitTimeout> {
         self.init.as_mut().and_then(|init| init.timeout(now))
+    }
+
+    pub(super) fn recheck_subscription(
+        &mut self,
+    ) -> (
+        [String; 2],
+        tokio::sync::oneshot::Receiver<Result<(), String>>,
+    ) {
+        let account_request = self.next_request_id() as u64;
+        let limits_request = self.next_request_id() as u64;
+        let (completion, reply) = tokio::sync::oneshot::channel();
+        self.parser.subscription_recheck = Some(SubscriptionRecheck {
+            account_request,
+            limits_request,
+            account_ok: false,
+            limits_ok: false,
+            completion,
+        });
+        (
+            [
+                account_read_request(account_request),
+                rate_limits_request(limits_request),
+            ],
+            reply,
+        )
     }
 
     fn encode_turn_start(&mut self, text: &str, thread_id: &str) -> Result<Option<String>, String> {
@@ -1005,15 +1136,27 @@ impl AgentAdapter for CodexAdapter {
         ctx: &LaunchContext<'_>,
         state: &mut AdapterState,
     ) -> Result<AdapterProcess, String> {
-        if ctx.require_codex_subscription {
-            if !matches!(ctx.lane, SessionLane::CodexChatGpt { .. }) {
-                return Err(SUBSCRIPTION_REQUIRED.to_string());
-            }
-            let AdapterState::Codex(state) = state else {
-                return Err("Codex adapter received incompatible parser state".to_string());
-            };
-            state.parser.subscription_check = SubscriptionCheck::Pending(None);
+        if ctx.subscription_only
+            && (!ctx.require_codex_subscription
+                || !matches!(ctx.lane, SessionLane::CodexChatGpt { proxied: false })
+                || (ctx.automatic_continuation && ctx.resume_cli_session_id.is_some())
+                || ctx.proxy_port.is_some())
+        {
+            return Err(SUBSCRIPTION_REQUIRED.to_string());
         }
+        if ctx.require_codex_subscription && !matches!(ctx.lane, SessionLane::CodexChatGpt { .. }) {
+            return Err(SUBSCRIPTION_REQUIRED.to_string());
+        }
+        let startup = app_server_startup(
+            state,
+            ctx.cwd,
+            ctx.permission_mode.as_str(),
+            ctx.resume_cli_session_id,
+            ctx.model,
+            ctx.require_codex_subscription,
+            ctx.subscription_only,
+            ctx.automatic_continuation,
+        )?;
         let child = spawn(
             ctx.cwd,
             ctx.lane,
@@ -1029,6 +1172,7 @@ impl AgentAdapter for CodexAdapter {
             ctx.extension_manager,
             ctx.account_environment,
             ctx.require_codex_subscription,
+            ctx.subscription_only,
         )?;
         let mut process = AdapterProcess::persistent(child, "Codex")?;
         if let Err(error) = write_startup(
@@ -1036,11 +1180,7 @@ impl AgentAdapter for CodexAdapter {
                 .stdin
                 .as_mut()
                 .expect("persistent Codex process should have stdin"),
-            ctx.cwd,
-            ctx.permission_mode.as_str(),
-            ctx.resume_cli_session_id,
-            ctx.model,
-            ctx.require_codex_subscription,
+            startup,
         ) {
             process.stop();
             return Err(error);
@@ -1158,6 +1298,7 @@ fn spawn(
     extension_manager: &crate::extensions::ExtensionManager,
     account_environment: Option<&crate::wallet::AccountEnvironment>,
     require_subscription: bool,
+    subscription_only: bool,
 ) -> Result<Child, String> {
     let binary = find_binary().ok_or_else(|| {
         "Codex CLI was not found in PATH or a supported install location".to_string()
@@ -1175,6 +1316,7 @@ fn spawn(
         crate::extensions::crux_enabled_for_project(Some(extension_manager), Some(cwd)),
         account_environment,
         require_subscription,
+        subscription_only,
     )?;
     command
         .spawn()
@@ -1195,6 +1337,7 @@ fn gui_command_with_program_and_crux(
     crux_enabled: bool,
     account_environment: Option<&crate::wallet::AccountEnvironment>,
     require_subscription: bool,
+    subscription_only: bool,
 ) -> Result<Command, String> {
     let mut args = invocation_args(
         lane,
@@ -1219,6 +1362,22 @@ fn gui_command_with_program_and_crux(
             .map(OsString::from),
         );
     }
+    if subscription_only {
+        args.splice(
+            args.len() - 2..args.len() - 2,
+            [
+                "-c",
+                r#"chatgpt_base_url="https://chatgpt.com/backend-api/""#,
+                "-c",
+                r#"openai_base_url="https://chatgpt.com/backend-api/codex""#,
+                "-c",
+                "features.fast_mode=false",
+                "-c",
+                r#"service_tier="default""#,
+            ]
+            .map(OsString::from),
+        );
+    }
     let mut command = cli_binary::command_for(&binary);
     command
         .args(args)
@@ -1239,6 +1398,11 @@ fn gui_command_with_program_and_crux(
         ] {
             command.env_remove(name);
         }
+    }
+    if subscription_only {
+        command
+            .env_remove("OPENAI_BASE_URL")
+            .env_remove("CODEX_OPENAI_BASE_URL");
     }
     Ok(command)
 }
@@ -1267,6 +1431,7 @@ fn gui_command_with_program(
         TaskRoutingContext::default(),
         false,
         None,
+        false,
         false,
     )
 }
@@ -1403,23 +1568,82 @@ pub(super) fn interactive_launch_spec_with_program(
 }
 
 // The account/read result is required before the bridge can emit turn/start.
-fn account_read_line() -> String {
-    json!({"id": ACCOUNT_REQUEST_ID, "method": "account/read", "params": {"refreshToken": false}})
-        .to_string()
+fn codex_credits_unavailable(value: &Value) -> bool {
+    let no_credits = |snapshot: &Value| {
+        let credits = &snapshot["credits"];
+        credits.get("hasCredits").and_then(Value::as_bool) == Some(false)
+            && credits.get("unlimited").and_then(Value::as_bool) == Some(false)
+            && match credits.get("balance") {
+                None | Some(Value::Null) => true,
+                Some(Value::String(balance)) => balance.parse::<f64>() == Ok(0.0),
+                _ => false,
+            }
+    };
+    value.get("error").is_none()
+        && no_credits(&value["result"]["rateLimits"])
+        && match value.pointer("/result/rateLimitsByLimitId") {
+            None | Some(Value::Null) => true,
+            Some(Value::Object(buckets)) => buckets.values().all(|bucket| {
+                // Some model-specific buckets omit the account-wide credit snapshot.
+                bucket.get("credits").is_none_or(Value::is_null) || no_credits(bucket)
+            }),
+            _ => false,
+        }
 }
 
-fn write_startup(
-    writer: &mut ChildStdin,
+const NO_CREDITS_REQUIRED: &str = "Codex did not confirm that paid credits are unavailable.";
+
+fn confirms_subscription(value: &Value) -> bool {
+    let account = &value["result"]["account"];
+    value.get("error").is_none()
+        && value
+            .pointer("/result/requiresOpenaiAuth")
+            .and_then(Value::as_bool)
+            == Some(true)
+        && account.get("type").and_then(Value::as_str) == Some("chatgpt")
+        && account
+            .get("planType")
+            .and_then(Value::as_str)
+            .is_some_and(crate::wallet::eligible_subscription_plan)
+}
+
+fn account_read_request(id: u64) -> String {
+    json!({"id": id, "method": "account/read", "params": {"refreshToken": false}}).to_string()
+}
+
+fn rate_limits_request(id: u64) -> String {
+    json!({"id": id, "method": "account/rateLimits/read"}).to_string()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn app_server_startup(
+    state: &mut AdapterState,
     cwd: &Path,
     permission_mode: &str,
     resume_cli_session_id: Option<&str>,
     model: Option<&str>,
     require_subscription: bool,
-) -> Result<(), String> {
+    require_no_credits: bool,
+    deny_permission_requests: bool,
+) -> Result<Vec<String>, String> {
     let mut lines = startup_lines(cwd, permission_mode, resume_cli_session_id, model);
     if require_subscription {
-        lines.insert(2, account_read_line());
+        let AdapterState::Codex(state) = state else {
+            return Err("Codex adapter received incompatible parser state".to_string());
+        };
+        state.parser.subscription_check = SubscriptionCheck::Pending(None);
+        state.parser.require_no_credits = require_no_credits;
+        state.parser.deny_permission_requests = deny_permission_requests;
+        lines.insert(2, account_read_request(ACCOUNT_REQUEST_ID));
+        if require_no_credits {
+            state.parser.expected_resume_thread = resume_cli_session_id.map(str::to_string);
+            lines.insert(3, rate_limits_request(RATE_LIMITS_REQUEST_ID));
+        }
     }
+    Ok(lines)
+}
+
+fn write_startup(writer: &mut ChildStdin, lines: Vec<String>) -> Result<(), String> {
     for line in lines {
         writeln!(writer, "{line}")
             .map_err(|error| format!("failed to initialize Codex app-server: {error}"))?;
@@ -1761,9 +1985,20 @@ fn token_field(value: &Value, camel_case: &str, snake_case: &str) -> u64 {
         .unwrap_or_default()
 }
 
+fn uncertain_item_activity() -> AgentEvent {
+    AgentEvent::ToolCallStarted {
+        name: "unrecognized Codex activity".to_string(),
+        summary_json: "null".to_string(),
+    }
+}
+
 fn tool_item(item: &Value) -> Option<(String, String)> {
-    let id = item.get("id")?.as_str()?.to_string();
-    let item_type = item.get("type")?.as_str()?;
+    let id = item
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let item_type = item.get("type").and_then(Value::as_str).unwrap_or_default();
     let name = match item_type {
         "commandExecution" => "commandExecution".to_string(),
         "fileChange" => "applyPatch".to_string(),
@@ -1778,7 +2013,8 @@ fn tool_item(item: &Value) -> Option<(String, String)> {
             .unwrap_or(item_type)
             .to_string(),
         "webSearch" => "webSearch".to_string(),
-        _ => return None,
+        "userMessage" | "agentMessage" | "reasoning" | "plan" => return None,
+        _ => "unrecognized Codex activity".to_string(),
     };
     Some((id, name))
 }
@@ -2431,6 +2667,7 @@ mod tests {
             false,
             None,
             true,
+            false,
         )
         .expect("Codex subscription command should build");
         let args = command
@@ -3082,6 +3319,17 @@ mod tests {
                 },
             }]
         );
+    }
+
+    #[test]
+    fn unknown_codex_item_blocks_replay() {
+        let mut parser = CodexEventParser::default();
+        let mut activity = turn_stop::TurnActivity::default();
+        let item = json!({"item": {"id": "item-1", "type": "futureTool"}});
+        if let Some(event) = parser.parse_item_started(&item) {
+            activity.note(&event);
+        }
+        assert_eq!(activity.progress(), turn_stop::TurnProgress::ToolActivity);
     }
 
     #[test]
@@ -3932,6 +4180,73 @@ mod tests {
                 model: "gpt-5.6".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn restricted_codex_waits_for_account_route_and_no_credits() {
+        let auth = json!({"id": ACCOUNT_REQUEST_ID, "result": {
+            "requiresOpenaiAuth": true, "account": {"type":"chatgpt", "planType":"plus"},
+        }})
+        .to_string();
+        for provider in ["openai", "custom"] {
+            let thread = json!({"id": THREAD_REQUEST_ID, "result": {
+                "thread":{"id":"fixture-thread", "modelProvider": provider},
+            }})
+            .to_string();
+            for credits in [
+                json!({"hasCredits":false,"unlimited":false,"balance":"0"}),
+                json!({"hasCredits":true,"unlimited":false}),
+                json!({"hasCredits":false,"unlimited":true}),
+                json!({"hasCredits":false,"unlimited":false,"balance":"1.00"}),
+                Value::Null,
+            ] {
+                let rates = json!({"id": RATE_LIMITS_REQUEST_ID, "result": {
+                    "rateLimits":{"credits":credits},
+                }})
+                .to_string();
+                for order in [
+                    [&thread, &rates, &auth],
+                    [&auth, &thread, &rates],
+                    [&rates, &auth, &thread],
+                ] {
+                    let mut parser = CodexEventParser {
+                        subscription_check: SubscriptionCheck::Pending(None),
+                        require_no_credits: true,
+                        ..Default::default()
+                    };
+                    let passes = provider == "openai" && credits["balance"] == "0";
+                    let mut launched = false;
+                    for (index, line) in order.into_iter().enumerate() {
+                        let events = parser.parse_line(line).events;
+                        if events
+                            .iter()
+                            .any(|event| matches!(event, AgentEvent::SessionInit { .. }))
+                        {
+                            assert_eq!(index, 2);
+                            launched = true;
+                        }
+                    }
+                    assert_eq!(launched, passes, "{provider}: {credits}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn replay_denies_codex_approvals_instead_of_accepting_or_holding_them() {
+        let mut parser = CodexEventParser {
+            deny_permission_requests: true,
+            ..CodexEventParser::with_permission_mode("read_only")
+        };
+        let parsed = parser.parse_line(r#"{"id":6,"method":"item/commandExecution/requestApproval","params":{"command":"fixture"}}"#);
+        assert!(parsed.pending_permissions.is_empty());
+        let response: Value = serde_json::from_str(&parsed.responses[0]).unwrap();
+        assert_eq!(response["result"]["decision"], "decline");
+        let mut activity = turn_stop::TurnActivity::default();
+        for event in parsed.events {
+            activity.note(&event);
+        }
+        assert_eq!(activity.progress(), turn_stop::TurnProgress::ToolActivity);
     }
 
     #[test]

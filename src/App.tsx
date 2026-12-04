@@ -191,18 +191,22 @@ import {
   walletAccountsKey,
   type WalletAccount,
   type WalletProvider,
+  walletStore,
 } from "./accountWallet";
 import {
   buildHandoffMessage,
+  buildReturnMessage,
   conversationAccountOverride,
   handoffLaunch,
   handoffTargets,
   parseTurnStop,
   setConversationAccountOverride,
   stoppedAccountEmail,
+  SYSTEM_ACCOUNT_ID,
   type ConversationAccountOverrides,
   type TurnStop,
 } from "./agentHandoff";
+import { automaticTargets, autoContinueSetting, mayOffer, mayReplay, nextAutomaticStop, parsePreSubmitRejection, routeKey, subscriptionStop, targetProvider, usageLimitMemory, type HandoffOutcome } from "./agentAutoContinue";
 import { AgentStopCard, type AgentStopTarget } from "./components/AgentStopCard";
 import { useWalletSnapshot } from "./components/AccountWallet";
 import { WalletReconnectNotice } from "./components/WalletReconnectNotice";
@@ -517,7 +521,9 @@ type HandoffSend = {
   accountId?: string;
   // Filled by sendMessage: `sent` when the request went to Rust, `failed`
   // when it ended with an error.
-  outcome: { sent: boolean; failed: boolean };
+  outcome: HandoffOutcome;
+  automatic?: boolean;
+  returning?: boolean;
 };
 
 type SendMessageOptions = {
@@ -1531,6 +1537,21 @@ function App() {
   // account that stopped there is not offered again (#126).
   const usageLimitStopsRef = useRef(new Map<string, TurnStop[]>());
   const [handoffPending, setHandoffPending] = useState(false);
+  const replaying = useRef(new Set<string>());
+  const seenStops = useRef(new Set<string>());
+  const [offeredStop, setOfferedStop] = useState<TurnStop | null>(null);
+  const [exhaustedStops, setExhaustedStops] = useState<Record<string, TurnStop>>({});
+  const [continued, setContinued] = useState<Record<string, {
+    origin: TurnStop; account: string; target: AgentStopTarget; originModel: string; anchor: string; automatic: boolean;
+  }>>({});
+  const [limitClock, setLimitClock] = useState(Date.now);
+  const autoContinue = useSyncExternalStore(autoContinueSetting.subscribe, autoContinueSetting.getSnapshot, autoContinueSetting.getSnapshot);
+  const reattachedHandoff = useRef<{ conversationId: string; text: string } | null>(null);
+  const [reattachedPrompt, setReattachedPrompt] = useState<{ conversationId: string; text: string } | null>(null);
+  const setReattachedHandoff = (handoff: typeof reattachedHandoff.current) => {
+    reattachedHandoff.current = handoff;
+    setReattachedPrompt(handoff);
+  };
   const conversationDefaultsRef = useRef<ConversationDefaults>({
     model: defaultModels[0].id,
     effort: defaultModels[0].defaultEffort,
@@ -3124,15 +3145,18 @@ function App() {
     conversationId: string,
     stop: TurnStop,
     target: AgentStopTarget,
-    transcript: readonly UiMessage[],
+    transcript: Parameters<typeof buildHandoffMessage>[0],
+    options: { automatic?: boolean; returning?: boolean; text?: string; claudeModel?: string } = {},
   ) {
     const conversation = conversationsRef.current.find((item) => item.id === conversationId);
-    const claudeModel =
+    const defaultClaude = modelsRef.current.find((model) => model.agentBackend === "claude_session");
+    const claudeModel = options.claudeModel ?? (
       conversation?.agentBackend === "claude_session"
         ? (conversation.agentSessionModel ?? conversation.model)
-        : null;
+        : requestModelForChatModel(defaultClaude, "")
+    );
     const launch = handoffLaunch(target, claudeModel ?? "");
-    const text = buildHandoffMessage(transcript, stop);
+    const text = options.text ?? buildHandoffMessage(transcript, stop);
     if (!launch || !text || (launch.agentBackend === "claude_session" && !claudeModel)) {
       return;
     }
@@ -3188,7 +3212,7 @@ function App() {
       setSelectedModel(modelId);
       setSelectedEffort(effort);
     }
-    const outcome = { sent: false, failed: false };
+    const outcome: HandoffSend["outcome"] = { sent: false, failed: false };
     setHandoffPending(true);
     try {
       await sendMessageRef.current(text, conversationId, {
@@ -3199,6 +3223,8 @@ function App() {
           modelId,
           effort,
           accountId: launch.accountId,
+          automatic: options.automatic,
+          returning: options.returning,
           outcome,
         },
       });
@@ -3208,11 +3234,8 @@ function App() {
       // back its earlier account and model. Otherwise every later send would
       // go to a target that could not start. Work on the target (text or a
       // tool) keeps it, and the stop card offers the next choice.
-      const newStop = turnStopsRef.current.get(conversationId);
-      const didWork =
-        newStop !== undefined &&
-        newStop.agentSessionId !== stop.agentSessionId &&
-        newStop.progress !== "none";
+      const newStop = outcome.stop;
+      const didWork = newStop !== undefined && newStop !== stop && newStop.progress !== "none";
       if (!outcome.sent || (outcome.failed && !didWork)) {
         setConversationAccountOverride(
           conversationAccountOverridesRef.current,
@@ -3230,6 +3253,90 @@ function App() {
           setSelectedEffort(previousSelection.effort);
         }
       }
+    }
+    if (!options.automatic && !options.returning && outcome.sent && !outcome.failed &&
+      stop.agentKind === "claude" && target.kind === "codex" && stop.resetsAt !== undefined) {
+      const account = stoppedAccountEmail(stop, walletStore.getSnapshot().state) ?? t("System default");
+      const anchor = transcript.filter((message) => message.role === "user").at(-1)?.id;
+      if (anchor) setContinued((current) => ({ ...current, [conversationId]: { origin: stop, account, target, originModel: claudeModel ?? "", anchor, automatic: false } }));
+    }
+    return outcome;
+  }
+
+  async function returnToPreviousAgent(conversationId: string, notice: NonNullable<typeof renewal>) {
+    const origin = notice.origin;
+    if (!subscriptionStop(origin) || origin.resetsAt === undefined || origin.resetsAt > Date.now() || replaying.current.has(conversationId)) return;
+    const provider = origin.agentKind;
+    const wallet = walletStore.getSnapshot().state;
+    const id = origin.accountId ?? SYSTEM_ACCOUNT_ID;
+    const entry = wallet?.[provider].accounts.find((item) => item.id === id);
+    const account = origin.accountId ? entry : wallet?.[provider].systemDefault;
+    if (!account?.email || account.email !== notice.account || entry?.folderMissing || entry?.needsSignIn ||
+      usageLimitMemory.isLimited(provider, id, account.email)) return;
+    const model = modelsRef.current.find((item) => item.agentBackend === `${provider}_session` &&
+      requestModelForChatModel(item, item.id) === notice.originModel) ?? modelsRef.current.find((item) => item.agentBackend === `${provider}_session`);
+    if (!model || (provider === "codex" && wallet?.codex.handoffEligible !== true)) return;
+    const target: AgentStopTarget = provider === "claude"
+      ? { kind: "claudeAccount", accountId: id, email: account.email, plan: account.plan }
+      : { kind: "codex", accountId: id, email: account.email, plan: account.plan, blocker: null, label: model.label, model: requestModelForChatModel(model, model.id) };
+    replaying.current.add(conversationId);
+    try {
+      const transcript = await ipc.storage.getMessages({ conversationId });
+      if (currentConversationIdRef.current !== conversationId || deletedConversationIdsRef.current.has(conversationId) ||
+        conversationTurnStore.getSnapshot().runningConversationIds.has(conversationId)) return;
+      const text = buildReturnMessage(transcript, notice.anchor, targetProvider(notice.target));
+      if (!text) return;
+      const outcome = await continueAfterStop(conversationId, origin, target, transcript, { returning: true, text, claudeModel: requestModelForChatModel(model, model.id) });
+      if (outcome?.sent && !outcome.failed) {
+        setContinued((current) => { const next = { ...current }; delete next[conversationId]; return next; });
+      }
+    } finally {
+      replaying.current.delete(conversationId);
+    }
+  }
+
+  async function continueAutomatically(conversationId: string, firstStop: TurnStop) {
+    if (!subscriptionStop(firstStop) || !mayReplay(firstStop) || replaying.current.has(conversationId)) return;
+    if (turnStopsRef.current.get(conversationId) !== firstStop) return;
+    replaying.current.add(conversationId);
+    const attempted = new Set([routeKey(firstStop.agentKind, firstStop.accountId)]);
+    const original = conversationsRef.current.find((item) => item.id === conversationId);
+    const originModel = original?.agentSessionModel ?? original?.model ?? "";
+    let hadPartialText = firstStop.progress === "partialText";
+    let stop: TurnStop = firstStop;
+    try {
+      while (autoContinueSetting.getSnapshot().enabled && mayReplay(stop) && turnStopsRef.current.get(conversationId) === stop) {
+        const wallet = walletStore.getSnapshot().state;
+        const targets = automaticTargets(stop, wallet, modelsRef.current, usageLimitMemory, attempted);
+        const target = targets[0];
+        if (!target) {
+          setExhaustedStops((current) => ({ ...current, [conversationId]: stop }));
+          break;
+        }
+        const transcript = await ipc.storage.getMessages({ conversationId });
+        if (!autoContinueSetting.getSnapshot().enabled || deletedConversationIdsRef.current.has(conversationId) ||
+            turnStopsRef.current.get(conversationId) !== stop ||
+            conversationTurnStore.getSnapshot().runningConversationIds.has(conversationId)) break;
+        attempted.add(routeKey(targetProvider(target), target.accountId));
+        const outcome = await continueAfterStop(conversationId, stop, target, transcript, {
+          automatic: true,
+          text: hadPartialText ? buildHandoffMessage(transcript, { ...stop, progress: "partialText" }) ?? undefined : undefined,
+          claudeModel: firstStop.agentKind === "claude" && originModel ? originModel : undefined,
+        });
+        if (outcome?.sent && (!outcome.failed || (outcome.stop && outcome.stop.progress !== "none"))) {
+          const account = stoppedAccountEmail(firstStop, wallet) ?? t("System default");
+          const anchor = transcript.filter((message) => message.role === "user").at(-1)?.id;
+          if (anchor) setContinued((current) => ({ ...current, [conversationId]: { origin: firstStop, account, target, originModel, anchor, automatic: true } }));
+        }
+        const nextStop = nextAutomaticStop(stop, outcome);
+        if (!nextStop) break;
+        stop = nextStop;
+        hadPartialText ||= stop.progress === "partialText";
+      }
+    } catch (error) {
+      if (currentConversationIdRef.current === conversationId) setChatError(errorMessage(error));
+    } finally {
+      replaying.current.delete(conversationId);
     }
   }
 
@@ -5413,6 +5520,7 @@ function App() {
         persistedTaskPlan,
         persistedSubagents,
         persistedCompaction,
+        pendingHandoff,
       ] = await Promise.all([
         ipc.storage.getMessages({
           conversationId,
@@ -5427,6 +5535,8 @@ function App() {
           conversationId,
         }),
         ipc.storage.getLatestConversationCompaction({ conversationId }),
+        conversationTurnStore.getSnapshot().runningConversationIds.has(conversationId)
+          ? null : ipc.agent.sessionPendingHandoff({ conversationId }).catch(() => null),
       ]);
       if (!navigationIsCurrent(navigationGeneration)) {
         return null;
@@ -5441,6 +5551,16 @@ function App() {
           streamBuffer,
         ),
       );
+      if (pendingHandoff && !rows.some((row) => row.role === "user" && row.content === pendingHandoff)) {
+        setReattachedHandoff({ conversationId, text: pendingHandoff });
+        // The turn may have completed between reading SQLite and reading
+        // the native bridge. Recheck once after marking it for the listener.
+        void ipc.agent.sessionPendingHandoff({ conversationId }).then((active) => {
+          if (active || reattachedHandoff.current?.conversationId !== conversationId || !navigationIsCurrent(navigationGeneration)) return;
+          setReattachedHandoff(null);
+          return loadMessages(conversationId, { navigationGeneration });
+        }).catch(() => undefined);
+      }
       markMessagesConversation(conversationId);
       conversationTurnStore.loadPersistedTurnDiffs(
         conversationId,
@@ -7468,6 +7588,8 @@ function App() {
       targetConversationId !== undefined
         ? targetConversationId
         : conversationTargetForNewInput();
+    if (startingConversationId && (reattachedHandoff.current?.conversationId === startingConversationId ||
+        (replaying.current.has(startingConversationId) && !options.handoff))) return;
     const startingTurnKey = conversationTurnKey(startingConversationId);
     const startingTurnState = conversationTurnState(startingConversationId);
     if (
@@ -7508,6 +7630,7 @@ function App() {
     if (startingConversationId && !options.handoff) {
       clearTurnStop(startingConversationId);
     }
+    const stopBeforeSend = startingConversationId ? turnStopsRef.current.get(startingConversationId) : undefined;
     const turnNavigationGeneration = navigationGenerationRef.current;
     const startingConversation = startingConversationId
       ? (conversationsRef.current.find(
@@ -7540,11 +7663,11 @@ function App() {
             effort: selectedEffortRef.current,
           };
     const handoff = options.handoff ?? null;
-    const requestModelSelection = handoff?.modelId ?? requestSettings.model;
-    const requestModelInfo = modelsRef.current.find(
+    let requestModelSelection = handoff?.modelId ?? requestSettings.model;
+    let requestModelInfo = modelsRef.current.find(
       (model) => model.id === requestModelSelection,
     );
-    const requestModel =
+    let requestModel =
       handoff?.model ??
       requestSettings.agentSessionModel ??
       requestModelForChatModel(requestModelInfo, requestModelSelection);
@@ -7556,23 +7679,52 @@ function App() {
       : startingConversation
         ? modeForConversationSelection(startingConversation)
         : modeForComposerDraft(proMode, textDraftRef.current);
-    const requestAgentBackend =
+    let requestAgentBackend =
       handoff?.agentBackend ??
       requestSettings.agentBackend ??
       agentBackendForModel(
         requestModelInfo,
         requestConversationMode === "agent",
       );
-    const requestEffort = handoff?.effort ?? requestSettings.effort;
+    let requestEffort = handoff?.effort ?? requestSettings.effort;
     // A continue keeps its account for the later turns of this
     // conversation only, and only on the backend of the continue (#126).
-    const requestAccountId =
-      handoff?.accountId ??
+    const savedSubscriptionAccount = startingConversation?.agentBackend === requestAgentBackend
+      ? startingConversation?.subscriptionAccountId : null;
+    let requestAccountId =
+      handoff?.accountId ?? savedSubscriptionAccount ??
       conversationAccountOverride(
         conversationAccountOverridesRef.current,
         startingConversationId,
         requestAgentBackend,
       );
+    const provider = requestAgentBackend === "claude_session" ? "claude" : requestAgentBackend === "codex_session" ? "codex" : null;
+    let subscriptionOnly = handoff ? handoff.returning === true : Boolean(savedSubscriptionAccount);
+    if (!handoff && !subscriptionOnly && provider && (!startingConversation || startingConversation.messageCount === 0) &&
+        !draftCredentialProfileId && resolveInputRoute(trimmedText, requestProjectId).kind === "chat" &&
+        featureFlagStore.getSnapshot().agentChat && autoContinueSetting.getSnapshot().enabled) {
+      const wallet = walletStore.getSnapshot().state;
+      const state = wallet?.[provider];
+      const id = requestAccountId ?? state?.activeId ?? null;
+      const email = id && id !== SYSTEM_ACCOUNT_ID ? state?.accounts.find((item) => item.id === id)?.email ?? null : state?.systemDefault.email ?? null;
+      if (usageLimitMemory.isLimited(provider, id, email)) {
+        const target = automaticTargets({ agentKind: provider, laneKind: provider === "claude" ? "claudeSubscription" : "codexChatGpt",
+          reason: "usageLimit", progress: "none", accountId: id, agentSessionId: "" }, wallet, modelsRef.current, usageLimitMemory)[0];
+        const launch = target && handoffLaunch(target, provider === "claude" ? requestModel : modelsRef.current.find((model) => model.agentBackend === "claude_session")?.id ?? "");
+        const model = launch && modelsRef.current.find((model) => model.agentBackend === launch.agentBackend && requestModelForChatModel(model, model.id) === launch.model);
+        if (!launch || !model) {
+          setChatError(t("No connected subscription is available. Check the usage limits in AI connections."));
+          return;
+        }
+        requestModelInfo = model;
+        requestModelSelection = model.id;
+        requestModel = launch.model;
+        requestAgentBackend = launch.agentBackend;
+        requestEffort = model.defaultEffort;
+        requestAccountId = launch.accountId;
+        subscriptionOnly = true;
+      }
+    }
     const requestAgentSessionEffort =
       (requestModelInfo?.reasoningEfforts.length ?? 0) > 1
         ? requestEffort
@@ -7602,7 +7754,7 @@ function App() {
     if (options.clearComposerDraft) {
       clearComposerDraftLocally(startingConversationId);
     }
-    const requestSessionMode = handoff
+    const requestSessionMode = handoff || subscriptionOnly
       ? "gui"
       : agentSessionModeForProMode(
           requestConversationMode === "agent",
@@ -7795,6 +7947,8 @@ function App() {
                   : undefined,
               ...(requestAccountId ? { accountId: requestAccountId } : {}),
               ...(handoff ? { freshSession: true } : {}),
+              ...(handoff?.automatic ? { automaticContinuation: true } : {}),
+              ...(subscriptionOnly ? { subscriptionOnly: true } : {}),
         });
       responseConversationId = response.conversationId;
       if (options.guidedTask) {
@@ -7838,11 +7992,15 @@ function App() {
       await refreshSavingsTotals();
     } catch (error) {
       turnFailed = true;
-      if (handoff) handoff.outcome.failed = true;
+      const rejection = handoff?.automatic && handoff.outcome.sent ? parsePreSubmitRejection(error) : null;
+      if (handoff) {
+        handoff.outcome.failed = true;
+        if (rejection) handoff.outcome.preSubmitRejection = rejection;
+      }
       let requestConversationId =
         pendingNewTurn?.conversationId ??
         startingConversationId;
-      const message = errorMessage(error);
+      const message = rejection?.message ?? errorMessage(error);
       if (opensTerminalForSend) {
         updateTerminalOpening(
           responseConversationId ??
@@ -7949,6 +8107,16 @@ function App() {
       const cancelAndRevertDrain =
         finishedTurnState?.cancelAndRevertDrain ?? false;
       setConversationRunning(drainConversationId, false);
+      if (handoff) {
+        handoff.outcome.cancelled = wasCancelRequested || wasCancelAndRevert;
+        if (handoff.outcome.preSubmitRejection && drainConversationId) {
+          const turn = conversationTurnStore.getSnapshot();
+          handoff.outcome.observedProgress = Boolean(
+            turn.streamBuffersByConversation.get(drainConversationId) ||
+              turn.toolCallsByConversation[drainConversationId]?.length,
+          );
+        }
+      }
       if (drainConversationId) {
         conversationTurnStore.deleteStreamBuffer(drainConversationId);
       }
@@ -7956,6 +8124,13 @@ function App() {
         conversationRequestSettingsRef.current.delete(NEW_THREAD);
       }
       clearConversationTurnState(drainConversationId);
+      const newStop = drainConversationId ? turnStopsRef.current.get(drainConversationId) : undefined;
+      if (handoff && newStop !== stopBeforeSend) handoff.outcome.stop = newStop;
+      if (!handoff && drainConversationId && newStop && newStop !== stopBeforeSend && turnFailed &&
+          !wasCancelRequested && !wasCancelAndRevert && inputRoute.kind === "chat" && !opensTerminalForSend &&
+          featureFlagStore.getSnapshot().agentChat && autoContinueSetting.getSnapshot().enabled) {
+        void continueAutomatically(drainConversationId, newStop);
+      }
       if (cancelAndRevertDrain) {
         dispatchNextQueuedMessage(drainConversationId);
       } else if (
@@ -8149,6 +8324,9 @@ function App() {
     const regenerateIsVisible = () =>
       navigationIsCurrent(regenerateNavigationGeneration) &&
       currentConversationIdRef.current === conversationId;
+    const regenerateStop = turnStopsRef.current.get(message.conversationId);
+    if (regenerateStop) usageLimitMemory.retry(regenerateStop, walletStore.getSnapshot().state);
+    clearTurnStop(message.conversationId);
     const regenerateConversation = conversationsRef.current.find(
       (conversation) => conversation.id === conversationId,
     );
@@ -8216,7 +8394,8 @@ function App() {
 
     try {
       // The account that a continue chose for this conversation (#126).
-      const regenerateAccountId = conversationAccountOverride(
+      const savedSubscriptionAccount = regenerateConversation.subscriptionAccountId;
+      const regenerateAccountId = savedSubscriptionAccount ?? conversationAccountOverride(
         conversationAccountOverridesRef.current,
         conversationId,
         requestSettings.agentBackend ?? regenerateConversation.agentBackend,
@@ -8230,6 +8409,7 @@ function App() {
             ? requestEffort
             : undefined,
         ...(regenerateAccountId ? { accountId: regenerateAccountId } : {}),
+        ...(savedSubscriptionAccount ? { subscriptionOnly: true } : {}),
       });
       applyFastResponseMetadata(response);
       appendSkippedMentionNotices(conversationId, response.skippedMentions);
@@ -8270,6 +8450,11 @@ function App() {
         finishedTurnState?.cancelAndRevertDrain ?? false;
       setConversationRunning(conversationId, false);
       clearConversationTurnState(conversationId);
+      const newStop = turnStopsRef.current.get(conversationId);
+      if (newStop && turnFailed && !wasCancelRequested && !wasCancelAndRevert &&
+          featureFlagStore.getSnapshot().agentChat && autoContinueSetting.getSnapshot().enabled) {
+        void continueAutomatically(conversationId, newStop);
+      }
       if (cancelAndRevertDrain) {
         dispatchNextQueuedMessage(conversationId);
       } else if (
@@ -10607,11 +10792,25 @@ function App() {
     void ipc.events
       .listen<ChatDeltaPayload>("chat_delta", (payload) => {
         if (disposed) return;
+        if ((payload.kind === "done" || payload.kind === "error") &&
+            reattachedHandoff.current?.conversationId === payload.conversationId) {
+          setReattachedHandoff(null);
+          if (currentConversationIdRef.current === payload.conversationId) {
+            const generation = navigationGenerationRef.current;
+            void loadMessages(payload.conversationId, { navigationGeneration: generation }).then(() => {
+              if (payload.kind === "error" && navigationIsCurrent(generation)) setChatError(payload.text ?? null);
+            }).catch(() => undefined);
+          }
+        }
         // The send path repeats the error without a stop; that copy keeps
         // the card.
         if (payload.kind === "error") {
           const stop = parseTurnStop(payload.turnStop);
           if (stop) {
+            const key = JSON.stringify([payload.conversationId, stop.agentSessionId, stop.turnId ?? null]);
+            if (stop.turnId && seenStops.current.has(key)) return;
+            if (stop.turnId) seenStops.current.add(key);
+            usageLimitMemory.record(stop, walletStore.getSnapshot().state);
             turnStopsRef.current.set(payload.conversationId, stop);
             if (stop.reason === "usageLimit" && stop.agentKind === "claude") {
               const earlier = usageLimitStopsRef.current.get(payload.conversationId) ?? [];
@@ -10636,6 +10835,25 @@ function App() {
     featureFlags.agentChat && currentConversationId && !streaming
       ? (turnStops[currentConversationId] ?? null)
       : null;
+  const currentTargets = currentTurnStop ? handoffTargets({
+    stop: currentTurnStop, wallet: walletSnapshot.state, models,
+    codexInstalled: probeForAgent(connectGateProbe, "codex")?.found,
+    includeCodexStops: autoContinue.enabled,
+    earlierStops: autoContinue.enabled ? [] : usageLimitStopsRef.current.get(currentConversationId!) ?? [],
+  }) : null;
+  const currentAutomaticTargets = currentTurnStop ? automaticTargets(currentTurnStop, walletSnapshot.state, models, usageLimitMemory) : [];
+  const eligibleForOffer = Boolean(currentTurnStop && buildHandoffMessage(messages, currentTurnStop) &&
+    mayOffer(currentTurnStop, autoContinue, currentAutomaticTargets));
+  useEffect(() => {
+    if (eligibleForOffer && !selectedSendPending && currentTurnStop && autoContinueSetting.claimOffer()) setOfferedStop(currentTurnStop);
+  }, [eligibleForOffer, selectedSendPending, currentTurnStop]);
+  const renewal = currentConversationId ? continued[currentConversationId] : undefined;
+  useEffect(() => {
+    const at = renewal?.origin.resetsAt;
+    if (at === undefined || at <= Date.now()) return;
+    const timer = setTimeout(() => setLimitClock(Date.now()), Math.min(at - Date.now() + 50, 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [renewal, limitClock]);
   // A completed chat turn in any conversation is a first result (ADR 0018).
   useEffect(() => {
     let disposed = false;
@@ -12259,6 +12477,24 @@ function App() {
                       selectedIsForegroundTurn ? turnStartedAt : null
                     }
                     turnDiffs={turnDiffs}
+                    continuationNotice={reattachedPrompt?.conversationId === currentConversationId && reattachedPrompt ? (
+                      <details open data-agent-reattached-handoff className="rounded-lg border border-surface-border/40 bg-surface-panel/60 p-3 text-xs text-content-secondary">
+                        <summary>{t("Continue in this conversation")}</summary>
+                        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words">{reattachedPrompt.text}</pre>
+                      </details>
+                    ) : currentConversationId && renewal ? (
+                      <div data-agent-auto-continue-notice={renewal.automatic ? "" : undefined} role="status" className="rounded-lg border border-surface-border/40 bg-surface-panel/60 p-3 text-xs text-content-secondary">
+                        {renewal.origin.window === "weekly"
+                          ? t("Weekly limit on {account}. Continued on {destination}.", { account: renewal.account, destination: renewal.target.email ?? "Codex" })
+                          : t("Usage limit on {account}. Continued on {destination}.", { account: renewal.account, destination: renewal.target.email ?? "Codex" })}
+                        {renewal.origin.resetsAt !== undefined && (
+                          <button type="button" className="ml-2 min-h-[24px] underline disabled:no-underline disabled:text-content-muted" disabled={selectedSendPending || handoffPending || renewal.origin.resetsAt > Math.max(limitClock, Date.now())}
+                            onClick={() => void returnToPreviousAgent(currentConversationId, renewal).catch((error) => setChatError(errorMessage(error)))}>
+                            {t("Return to {account}", { account: renewal.account })}
+                          </button>
+                        )}
+                      </div>
+                    ) : null}
                     stopCard={
                       currentTurnStop && currentConversationId ? (
                         <AgentStopCard
@@ -12279,14 +12515,40 @@ function App() {
                           }
                           pending={handoffPending || selectedSendPending}
                           stop={currentTurnStop}
-                          targets={handoffTargets({
-                            stop: currentTurnStop,
-                            wallet: walletSnapshot.state,
-                            models,
-                            codexInstalled: probeForAgent(connectGateProbe, "codex")?.found,
-                            earlierStops:
-                              usageLimitStopsRef.current.get(currentConversationId) ?? [],
-                          })}
+                          targets={currentTargets && autoContinue.enabled ? {
+                            ...currentTargets,
+                            claudeAccounts: currentTargets.claudeAccounts.filter((target) => currentAutomaticTargets.some((item) => item.kind === target.kind && item.accountId === target.accountId)),
+                            codex: currentTargets.codex.blocker || currentAutomaticTargets.some((item) => item.kind === "codex") ? currentTargets.codex : { ...currentTargets.codex, blocker: "codexLimited" },
+                          } : currentTargets}
+                          notice={exhaustedStops[currentConversationId] === currentTurnStop ? (
+                            <div data-agent-auto-continue-exhausted className="text-xs text-content-secondary">
+                              <p>{t("No other connected subscription is available for this turn.")}</p>
+                              <ul className="mt-1 list-inside list-disc">
+                                {usageLimitMemory.active().map((entry) => (
+                                  <li key={routeKey(entry.agent, entry.id)}>
+                                    {entry.email ?? (entry.agent === "claude" ? "Claude Code" : "Codex")} · {entry.resetsAt === undefined
+                                      ? t("Reset time unavailable") : new Date(entry.resetsAt).toLocaleString()}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : undefined}
+                          offer={subscriptionStop(currentTurnStop) ? (
+                            offeredStop === currentTurnStop && !autoContinue.enabled ? (
+                              <div data-agent-auto-continue-offer className="space-y-2 text-xs text-content-secondary">
+                                <p>{t("When a subscription reaches its limit, Halv can send the short context above to another connected account or provider. No paid API is used. If tools ran, you must continue manually.")}</p>
+                                <p>{t("Automatically switching accounts with the same provider may violate its terms of service. Enable this only where the provider allows it.")}</p>
+                                <div className="flex flex-wrap gap-2">
+                                  <button type="button" className="settings-secondary-action" disabled={selectedSendPending || handoffPending} onClick={() => {
+                                    autoContinueSetting.setEnabled(true);
+                                    setOfferedStop(null);
+                                    void continueAutomatically(currentConversationId, currentTurnStop);
+                                  }}>{t("Always continue automatically")}</button>
+                                  <button type="button" className="settings-secondary-action" onClick={() => setOfferedStop(null)}>{t("Not now")}</button>
+                                </div>
+                              </div>
+                            ) : <button type="button" className="min-h-[24px] text-xs text-content-secondary underline" onClick={() => openConnectionsSettings(null)}>{t("Automatic continuation settings")}</button>
+                          ) : undefined}
                         />
                       ) : null
                     }

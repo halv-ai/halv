@@ -26,6 +26,14 @@ Open **Settings → AI connections** to connect Claude Code or Codex, add anothe
 
 Halv no longer syncs or imports accounts from Orca. If an account already in your Halv wallet was linked to an Orca folder, choose **Sign in** on that account and use the same provider login. This keeps the wallet entry and sets up a new login in Halv. Halv does not read or move the old folder. If a CLI transcript exists only in that folder, Halv does not copy it or replace it with a fresh session automatically. An account that was only in Orca stays there; use **Add account** to connect it separately in Halv.
 
+## Continue a chat after a usage limit
+
+**New Agent Here** opens a Halv chat in the selected worktree when a matching agent model is available. The explicit agent action in the **+** menu still opens the official CLI in a terminal.
+
+When a Claude Code or Codex subscription hits a usage limit, Halv can continue in the same chat with an eligible Claude account or Codex subscription. The new session receives a shortened request, recent context, and any partial answer. This text can go to another account or provider. Halv never buys credits or falls back to a paid API.
+
+Automatic continuation is off by default. To opt in, open **Settings → AI connections** and turn on **Continue automatically after a usage limit**. It does not require a Halv account or Halv Cloud, and it is separate from automatic account rotation. If the agent used tools before it stopped, you must continue manually. Automatic switching between accounts with the same provider may violate its terms of service. Turn it on only where the provider allows it. See [ADR 0024](docs/adr/0024-agent-chat-auto-continue.md).
+
 ## Building from source
 
 You need:
@@ -99,6 +107,7 @@ After an approved UI change, run `pnpm test:visual:update` to update the baselin
 ## Data the app sends
 
 Your agents send their requests to their own model providers through the local proxy.
+A [chat continuation](#continue-a-chat-after-a-usage-limit) can send a bounded excerpt to another account or provider. This is not a Halv Cloud routing request.
 Halv sends data to these places only:
 
 - **The account service at halv.ai**, when you sign in:

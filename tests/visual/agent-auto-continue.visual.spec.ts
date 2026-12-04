@@ -1,0 +1,517 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { WalletState } from "../../src/accountWallet";
+import type { TurnStop } from "../../src/agentHandoff";
+import type { ConversationSummary, StoredMessage } from "../../src/types";
+import { stripTab } from "./workspaceTabsProbe";
+
+const SETTING = "halv.agent-auto-continue.v1";
+const ENABLED = { enabled: true, offered: true };
+const REFUSED = { enabled: false, offered: true };
+const WORKSPACE_ID = "audit-wt-login";
+const PROMPT = "Review the fixture README";
+const PARTIAL = "I checked the setup instructions but have not written the summary.";
+const FOLLOW_UP = "Check the examples as well";
+const RESETS_AT = Date.UTC(2026, 11, 7, 15, 0);
+const CLAUDE_WORK = "claude-work";
+const CLAUDE_PERSONAL = "claude-personal";
+const CODEX = "codex-work";
+
+const account = (id: string, email: string, plan: string) => ({
+  id,
+  email,
+  plan,
+  createdAt: new Date(0).toISOString(),
+  organizationName: null,
+  folderMissing: false,
+  managed: true,
+});
+
+const WALLET: WalletState = {
+  claude: {
+    activeId: CLAUDE_WORK,
+    systemDefault: { email: "dev@acme.example", plan: "max" },
+    accounts: [
+      account(CLAUDE_WORK, "dev@acme.example", "max"),
+      account(CLAUDE_PERSONAL, "auditor.personal@example.com", "pro"),
+      { ...account("claude-legacy", "legacy@example.com", "max"), needsSignIn: true },
+    ],
+  },
+  codex: {
+    activeId: CODEX,
+    systemDefault: { email: null, plan: null },
+    handoffEligible: true,
+    accounts: [account(CODEX, "codex@acme.example", "plus")],
+  },
+  recovered: false,
+};
+
+type Provider = "claude" | "codex";
+type Theme = "dark" | "light";
+type Setting = typeof ENABLED;
+type Send = {
+  conversationId: string;
+  agentBackend: string | null;
+  accountId: string | null;
+  freshSession: boolean;
+  automaticContinuation: boolean;
+  text: string;
+};
+
+const offer = (page: Page) => page.locator("[data-agent-auto-continue-offer]");
+const notice = (page: Page) => page.locator("[data-agent-auto-continue-notice]");
+const exhausted = (page: Page) => page.locator("[data-agent-auto-continue-exhausted]");
+const card = (page: Page) => page.locator("[data-agent-stop-card]");
+const setting = (page: Page) => page.locator("#agent-auto-continue-setting");
+
+function limit(provider: Provider, accountId: string, turn: string, partial?: string) {
+  const turnStop: TurnStop = {
+    reason: "usageLimit",
+    window: "weekly",
+    resetsAt: RESETS_AT,
+    progress: partial ? "partialText" : "none",
+    agentKind: provider,
+    laneKind: provider === "claude" ? "claudeSubscription" : "codexChatGpt",
+    accountId,
+    agentSessionId: `fixture-${provider}-${accountId}`,
+    turnId: `fixture-turn-${turn}`,
+  };
+  return {
+    deltas: partial ? [partial] : [],
+    error: `${provider === "claude" ? "Claude Code" : "Codex"} turn failed: You've hit your weekly limit`,
+    turnStop,
+  };
+}
+
+type Failure = ReturnType<typeof limit>;
+type Rejection = { error: string; deltas: string[]; preSubmitRejected?: true; turnStop?: TurnStop };
+
+function invoke<T>(page: Page, command: string, args: Record<string, unknown> = {}) {
+  return page.evaluate(
+    ({ command, args }) =>
+      (window as typeof window & {
+        __TAURI_INTERNALS__: { invoke: (name: string, args: unknown) => Promise<T> };
+      }).__TAURI_INTERNALS__.invoke(command, args),
+    { command, args },
+  );
+}
+
+function sends(page: Page) {
+  return page.evaluate(() => (window as typeof window & { __harnessChatSends?: Send[] })
+    .__harnessChatSends ?? []);
+}
+
+function scriptTurns(page: Page, ...failures: Array<Rejection | null>) {
+  return page.evaluate((queue) => {
+    (window as typeof window & { __harnessChatStreamFailures?: typeof queue })
+      .__harnessChatStreamFailures = queue;
+  }, failures);
+}
+
+function storedSetting(page: Page) {
+  return page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null"), SETTING);
+}
+
+async function storedUserTexts(page: Page, conversationId: string) {
+  return (await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId }))
+    .filter((message) => message.role === "user")
+    .map((message) => message.content);
+}
+
+async function openHarness(page: Page, theme: Theme, seed: Setting | null = null) {
+  await page.emulateMedia({ colorScheme: theme });
+  await page.addInitScript(({ wallet, key, seed }) => {
+    (window as typeof window & { __harnessWalletState?: WalletState }).__harnessWalletState = wallet;
+    if (seed) localStorage.setItem(key, JSON.stringify(seed));
+  }, { wallet: WALLET, key: SETTING, seed });
+  await page.goto(
+    `/ux-audit.html?state=workspace-tabs-${theme}&flags=projectTree,workspaceTabs,shellTabs,agentChat&sidebar=projects&ghostty=off`,
+  );
+  await page.locator('main[data-workspace-tabs="ready"]').waitFor({ timeout: 30_000 });
+  await invoke(page, "agent_login_launch", { agentKind: "claude" });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+}
+
+async function newAgentHere(page: Page) {
+  await page.locator(`[data-tree-key="workspace:${WORKSPACE_ID}"] > .project-tree-row`)
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "New agent here", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+}
+
+async function openClaudeChat(page: Page) {
+  await newAgentHere(page);
+  const options = page.getByRole("button", { name: /^Response options/ }).first();
+  const dialog = page.getByRole("dialog", { name: "Response options" });
+  // The hint line can move the button on pointerdown. Open it by keyboard.
+  await expect(async () => {
+    await options.focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
+  await dialog.locator("select").first().selectOption("opus");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await newAgentHere(page);
+  await expect(page.getByRole("button", { name: /^Response options:.*Opus/ })).toBeVisible();
+}
+
+async function sendPrompt(page: Page, text = PROMPT) {
+  await page.getByRole("textbox", { name: "Message" }).fill(text);
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+}
+
+async function waitForReply(page: Page) {
+  await expect(page.getByRole("heading", { name: "Browser audit response", exact: true })).toBeVisible();
+  const regenerate = page.getByRole("button", { name: "Regenerate", exact: true }).last();
+  await expect(regenerate).toBeEnabled();
+}
+
+function automaticRoute(conversationId: string, provider: Provider, accountId: string) {
+  return {
+    conversationId,
+    agentBackend: `${provider}_session`,
+    accountId,
+    freshSession: true,
+    automaticContinuation: true,
+  };
+}
+
+async function openSettings(page: Page) {
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("button", { name: /^AI connections/ }).click();
+  await expect(setting(page)).toBeVisible();
+  return dialog;
+}
+
+async function replayStop(page: Page, conversationId: string, failure: Failure) {
+  await page.evaluate(async (payload) => {
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const { emitHarnessEvent } = await import(modulePath);
+    await emitHarnessEvent("chat_delta", payload);
+  }, { conversationId, kind: "error", text: failure.error, turnStop: failure.turnStop });
+}
+
+test.beforeEach(async ({ context, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+});
+
+test("automatic continuation stops once all eligible Claude and Codex routes were tried", async ({ page }) => {
+  await openHarness(page, "dark", ENABLED);
+  await openClaudeChat(page);
+  const originalStop = limit("claude", CLAUDE_WORK, "first");
+  const codexStop = limit("codex", CODEX, "third");
+  await scriptTurns(page, originalStop, limit("claude", CLAUDE_PERSONAL, "second"), codexStop);
+  await sendPrompt(page);
+  await expect(exhausted(page)).toBeVisible();
+
+  const [original, ...automatic] = await sends(page);
+  expect(original).toMatchObject({ agentBackend: "claude_session", freshSession: false,
+    automaticContinuation: false, text: PROMPT });
+  expect(automatic).toMatchObject([
+    automaticRoute(original.conversationId, "claude", CLAUDE_PERSONAL),
+    automaticRoute(original.conversationId, "codex", CODEX),
+  ]);
+  await expect(offer(page)).toHaveCount(0);
+  expect(await storedUserTexts(page, original.conversationId)).toEqual([PROMPT]);
+  const wallet = await invoke<WalletState>(page, "wallet_list");
+  expect(wallet.claude.activeId).toBe(CLAUDE_WORK);
+  expect(wallet.codex.activeId).toBe(CODEX);
+
+  // A late copy of an old event and a remount of the conversation must not
+  // restart the chain. The queue is empty, so a stray send would succeed.
+  await replayStop(page, original.conversationId, originalStop);
+  await replayStop(page, original.conversationId, codexStop);
+  await stripTab(page, /Proxy restart investigation/).click();
+  await page.locator(`[data-workspace-tab-key="conversation:${original.conversationId}"]`).click();
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  // A negative assertion needs time for the render effects and queued IPC.
+  await page.waitForTimeout(400);
+  expect(await sends(page)).toEqual([original, ...automatic]);
+});
+
+test.describe("candidate rejection", () => {
+  const refusal = { error: "The selected subscription could not be verified", deltas: [] };
+
+  test("tries the next route after a proven pre-submit rejection", async ({ page }) => {
+    await openHarness(page, "dark", ENABLED);
+    await openClaudeChat(page);
+    await scriptTurns(page, limit("claude", CLAUDE_WORK, "rejection-source", PARTIAL),
+      { ...refusal, preSubmitRejected: true }, null);
+    await sendPrompt(page);
+    await expect(notice(page)).toBeVisible();
+    await waitForReply(page);
+    const [original, ...automatic] = await sends(page);
+    expect(automatic).toMatchObject([
+      automaticRoute(original.conversationId, "claude", CLAUDE_PERSONAL),
+      automaticRoute(original.conversationId, "codex", CODEX),
+    ]);
+    expect(automatic[1].text).toBe(automatic[0].text);
+    expect(automatic[1].text).toContain(PARTIAL);
+  });
+
+  for (const condition of ["untyped", "unavailable", "tool activity"] as const) {
+    test(`does not try another route after ${condition}`, async ({ page }) => {
+      await openHarness(page, "dark", ENABLED);
+      await openClaudeChat(page);
+      const candidate = limit("claude", CLAUDE_PERSONAL, "candidate");
+      const failure = condition === "untyped" ? refusal : {
+        ...refusal,
+        turnStop: condition === "unavailable"
+          ? { ...candidate.turnStop, reason: "unavailable" as const }
+          : { ...candidate.turnStop, progress: "toolActivity" as const },
+      };
+      await scriptTurns(page, limit("claude", CLAUDE_WORK, "uncertain-source"), failure, null);
+      await sendPrompt(page);
+      await expect(page.getByText(refusal.error, { exact: false }).first()).toBeVisible();
+      await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeVisible();
+      await expect(notice(page)).toHaveCount(condition === "tool activity" ? 1 : 0);
+      expect(await sends(page)).toHaveLength(2);
+    });
+  }
+});
+
+test("a Codex stop can automatically continue with Claude", async ({ page }) => {
+  await openHarness(page, "dark", ENABLED);
+  await newAgentHere(page);
+  await scriptTurns(page, limit("codex", CODEX, "codex-first"), null);
+  await sendPrompt(page);
+  await expect(notice(page)).toBeVisible();
+  await waitForReply(page);
+  const [original, ...automatic] = await sends(page);
+  expect(original).toMatchObject({ agentBackend: "codex_session", freshSession: false,
+    automaticContinuation: false, text: PROMPT });
+  expect(automatic).toMatchObject([automaticRoute(original.conversationId, "claude", CLAUDE_WORK)]);
+  await expect(exhausted(page)).toHaveCount(0);
+});
+
+test("automatic continuation carries partial text without duplicating the user prompt", async ({ page }) => {
+  await openHarness(page, "dark", ENABLED);
+  await openClaudeChat(page);
+  const failure = limit("claude", CLAUDE_WORK, "partial", PARTIAL);
+  await scriptTurns(page, failure, null);
+  await sendPrompt(page);
+  await expect(notice(page)).toBeVisible();
+  await waitForReply(page);
+  const [original, ...automatic] = await sends(page);
+  expect(automatic).toMatchObject([automaticRoute(original.conversationId, "claude", CLAUDE_PERSONAL)]);
+  expect(automatic[0].text).toContain(PROMPT);
+  expect(automatic[0].text).toContain(PARTIAL);
+  expect(automatic[0].text).not.toContain("dev@acme.example");
+  const articles = page.locator("article[data-message-id]");
+  await expect(articles.getByText(PARTIAL, { exact: true })).toBeVisible();
+  const prompts = await storedUserTexts(page, original.conversationId);
+  expect(prompts.filter((text) => text === PROMPT)).toEqual([PROMPT]);
+
+  await replayStop(page, original.conversationId, failure);
+  await expect(card(page)).toHaveCount(0);
+  await expect(notice(page)).toHaveCount(1);
+  expect(await sends(page)).toEqual([original, ...automatic]);
+});
+
+test("a typed stop after tool activity still requires a manual choice", async ({ page }) => {
+  await openHarness(page, "dark", ENABLED);
+  await openClaudeChat(page);
+  const failure = limit("claude", CLAUDE_WORK, "tool-activity");
+  await scriptTurns(page, {
+    ...failure,
+    turnStop: { ...failure.turnStop, progress: "toolActivity" },
+  });
+  await sendPrompt(page);
+  await expect(card(page).locator('[data-agent-stop-progress="toolActivity"]')).toBeVisible();
+  await expect(card(page).locator('[data-agent-stop-target="codex"]')).toBeEnabled();
+  await expect(offer(page)).toHaveCount(0);
+  await expect(notice(page)).toHaveCount(0);
+  expect(await sends(page)).toHaveLength(1);
+});
+
+test("Not now is offered once and leaves the standalone manual Continue action unchanged", async ({ page }) => {
+  await openHarness(page, "dark");
+  await openClaudeChat(page);
+  await scriptTurns(page, limit("claude", CLAUDE_WORK, "refused"));
+  await sendPrompt(page);
+  await expect(offer(page)).toBeVisible();
+  expect(await sends(page)).toHaveLength(1);
+  await offer(page).getByRole("button", { name: "Not now", exact: true }).click();
+  await expect(offer(page)).toHaveCount(0);
+  expect(await storedSetting(page)).toEqual(REFUSED);
+
+  await newAgentHere(page);
+  await scriptTurns(page, limit("claude", CLAUDE_WORK, "later"), null);
+  await sendPrompt(page, FOLLOW_UP);
+  await expect(card(page)).toBeVisible();
+  await expect(offer(page)).toHaveCount(0);
+  await expect(notice(page)).toHaveCount(0);
+  expect(await sends(page)).toHaveLength(2);
+  const manualContext = await card(page).locator("[data-agent-stop-context]").textContent();
+  expect(manualContext).toContain(FOLLOW_UP);
+  await card(page).locator('[data-agent-stop-target="codex"]').click();
+  await waitForReply(page);
+  const [, stopped, ...manual] = await sends(page);
+  expect(manual).toMatchObject([{
+    ...automaticRoute(stopped.conversationId, "codex", CODEX), automaticContinuation: false,
+    text: manualContext,
+  }]);
+  expect(await storedUserTexts(page, stopped.conversationId)).toEqual([FOLLOW_UP, manualContext]);
+  await expect(notice(page)).toHaveCount(0);
+  await openSettings(page);
+  await expect(setting(page)).not.toBeChecked();
+});
+
+test("an explicit return to Claude sends intervening context in a fresh session", async ({ page }) => {
+  await page.clock.setFixedTime(RESETS_AT - 60_000);
+  await openHarness(page, "dark", REFUSED);
+  await openClaudeChat(page);
+  await scriptTurns(page, limit("claude", CLAUDE_WORK, "before-return"), null, null);
+  await sendPrompt(page);
+  await card(page).locator('[data-agent-stop-target="codex"]').click();
+  await waitForReply(page);
+  const returnButton = page.getByRole("button", { name: `Return to ${WALLET.claude.accounts[0].email}` });
+  await expect(returnButton).toBeDisabled();
+  expect(await sends(page)).toHaveLength(2);
+  await page.clock.setFixedTime(RESETS_AT + 1);
+  // A different composer model is only a selection. It does not transfer
+  // anything to the new provider until the user takes a send action.
+  const options = page.getByRole("button", { name: /^Response options/ }).first();
+  const dialog = page.getByRole("dialog", { name: "Response options" });
+  await expect(async () => {
+    await options.focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
+  await dialog.locator("select").first().selectOption("opus");
+  await page.keyboard.press("Escape");
+  expect(await sends(page)).toHaveLength(2);
+  await returnButton.click();
+  await expect.poll(async () => (await sends(page)).length).toBe(3);
+  const [original, , back] = await sends(page);
+  expect(back).toMatchObject({ ...automaticRoute(original.conversationId, "claude", CLAUDE_WORK), automaticContinuation: false });
+  expect(back.text).toContain("Browser audit response");
+  expect(back.text).toContain("Do not do work, run tools, or repeat any earlier action.");
+  expect(back.text).not.toContain(PROMPT);
+});
+
+test("a new agent chat skips a limited default account before its first send", async ({ page }) => {
+  await page.clock.setFixedTime(RESETS_AT - 60_000);
+  await openHarness(page, "dark", ENABLED);
+  await openClaudeChat(page);
+  await scriptTurns(page, limit("claude", CLAUDE_WORK, "first-chat"), null, null);
+  await sendPrompt(page);
+  await expect(notice(page)).toBeVisible();
+  await waitForReply(page);
+  await page.clock.setFixedTime(RESETS_AT - 59_000);
+  await newAgentHere(page);
+  await sendPrompt(page, FOLLOW_UP);
+  await expect.poll(async () => (await sends(page)).length).toBe(3);
+  const [original, , newChat] = await sends(page);
+  expect(newChat.conversationId).not.toBe(original.conversationId);
+  expect(newChat).toMatchObject({ agentBackend: "claude_session", accountId: CLAUDE_PERSONAL,
+    freshSession: false, automaticContinuation: false, text: FOLLOW_UP });
+});
+
+// The mock database is in memory. Restore only its rows on reload, not
+// renderer state, wallet selection, stream state or the send log.
+async function reopenSavedChat(page: Page, conversationId: string) {
+  const rows = await invoke<ConversationSummary[]>(page, "storage_list_conversations");
+  const summary = rows.find((row) => row.id === conversationId)!;
+  expect(summary).toBeDefined();
+  const messages = await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId });
+  await page.route("**/src/harness/mock-ipc.ts*", async (route) => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const marker = "const state = createFixtureState(selection.definition.fixture);";
+    expect(source).toContain(marker);
+    await route.fulfill({ response, body: source.replace(marker, `${marker}
+      state.conversations.push(${JSON.stringify(summary)});
+      state.messages[${JSON.stringify(conversationId)}] = ${JSON.stringify(messages)};
+    `) });
+  });
+  await page.reload();
+  await page.locator('main[data-workspace-tabs="ready"]').waitFor();
+  await invoke(page, "agent_login_launch", { agentKind: "claude" });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText(FOLLOW_UP, { exact: true })).toBeVisible();
+  expect(await sends(page)).toHaveLength(0);
+}
+
+for (const action of ["Send", "Retry", "provider change"] as const) {
+  test(`reopened automatic destination: ${action}`, async ({ page }) => {
+    await openHarness(page, "dark", ENABLED);
+    await openClaudeChat(page);
+    await scriptTurns(page, limit("claude", CLAUDE_WORK, "before-reopen"), null);
+    await sendPrompt(page);
+    await waitForReply(page);
+    const [{ conversationId }] = await sends(page);
+    await scriptTurns(page, { deltas: [], error: "Fixture request failed without tool effects" });
+    await page.waitForTimeout(350);
+    await sendPrompt(page, FOLLOW_UP);
+    await expect(page.getByText("Fixture request failed without tool effects").first()).toBeVisible();
+    await reopenSavedChat(page, conversationId);
+    const wallet = await invoke<WalletState>(page, "wallet_list");
+    expect(wallet.claude.activeId).toBe(CLAUDE_WORK);
+    if (action === "Retry") {
+      await page.getByRole("button", { name: /^(Retry|Regenerate)$/ }).last().click();
+      await expect.poll(() => page.evaluate(() => Reflect.get(window, "__harnessChatRegenerates") ?? [])).toMatchObject([
+        { conversationId, agentBackend: "claude_session", accountId: CLAUDE_PERSONAL, subscriptionOnly: true, text: FOLLOW_UP },
+      ]);
+    } else {
+      if (action === "provider change") {
+        const options = page.getByRole("button", { name: /^Response options/ }).first();
+        const dialog = page.getByRole("dialog", { name: "Response options" });
+        await expect(async () => {
+          await options.focus();
+          await page.keyboard.press("Enter");
+          await expect(dialog).toBeVisible({ timeout: 1_000 });
+        }).toPass({ timeout: 10_000 });
+        const select = dialog.locator("select").first();
+        const codex = select.locator("option").filter({ hasText: /^gpt-5\.5 · via Codex CLI$/ });
+        await select.selectOption(await codex.getAttribute("value") ?? "");
+        await page.keyboard.press("Escape");
+      }
+      await sendPrompt(page, "Check the fixture notes");
+      await expect.poll(() => sends(page)).toMatchObject([action === "Send"
+        ? { conversationId, agentBackend: "claude_session", accountId: CLAUDE_PERSONAL, subscriptionOnly: true }
+        : { conversationId, agentBackend: "codex_session", accountId: null, subscriptionOnly: false }]);
+    }
+  });
+}
+
+for (const theme of ["dark", "light"] as const) {
+  for (const [width, height] of [[1200, 800], [900, 640]] as const) {
+    const variant = `${theme}-${width}x${height}`;
+    test(`offer, transcript notice and setting at ${variant}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await openHarness(page, theme);
+      await openClaudeChat(page);
+      await scriptTurns(page, limit("claude", CLAUDE_WORK, "visual"), null);
+      await sendPrompt(page);
+
+      const accept = offer(page).getByRole("button", { name: "Always continue automatically", exact: true });
+      await expect(accept).toBeVisible();
+      expect(await sends(page)).toHaveLength(1);
+      await page.mouse.move(0, 0);
+      await expect(offer(page)).toHaveScreenshot(`agent-auto-continue-offer-${variant}.png`);
+      await accept.click();
+      await expect(offer(page)).toHaveCount(0);
+      await expect(notice(page)).toBeVisible();
+      await waitForReply(page);
+      expect(await storedSetting(page)).toEqual(ENABLED);
+      const [original, ...automatic] = await sends(page);
+      expect(automatic).toMatchObject([automaticRoute(original.conversationId, "claude", CLAUDE_PERSONAL)]);
+      await page.mouse.move(0, 0);
+      await expect(notice(page)).toHaveScreenshot(`agent-auto-continue-notice-${variant}.png`);
+
+      const dialog = await openSettings(page);
+      await expect(setting(page)).toBeChecked();
+      await page.mouse.move(0, 0);
+      await expect(dialog.locator("label").filter({ has: setting(page) }))
+        .toHaveScreenshot(`agent-auto-continue-settings-${variant}.png`);
+      await setting(page).uncheck();
+      expect(await storedSetting(page)).toEqual(REFUSED);
+    });
+  }
+}

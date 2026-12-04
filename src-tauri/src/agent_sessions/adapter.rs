@@ -156,6 +156,9 @@ pub(super) struct LaunchContext<'a> {
     /// Ambiente da conta da carteira já resolvida para este launch.
     pub account_environment: Option<&'a crate::wallet::AccountEnvironment>,
     pub require_codex_subscription: bool,
+    pub subscription_only: bool,
+    pub verified_claude_token: Option<&'a str>,
+    pub automatic_continuation: bool,
 }
 
 pub(super) struct InteractiveLaunchContext<'a> {

@@ -8,6 +8,7 @@ import { useAgentCliInstall } from "../useAgentCliInstall";
 import { type WalletAccount, type WalletProvider } from "../accountWallet";
 import { ACCOUNT_SWAP_NOTICE_PERCENT, accountSwapSetting } from "../accountSwap";
 import { AUTO_ROTATION_MAX_PERCENT, AUTO_ROTATION_MIN_START_PERCENT, autoRotationSetting, rotationCloudCardVisible, type AutoRotationSettings } from "../accountAutoRotation";
+import { autoContinueSetting } from "../agentAutoContinue";
 import { cloudAccess } from "../halvCloud.ts";
 import { HalvCloudCard } from "./HalvCloudCard";
 import { AccountWalletList, useWalletSnapshot } from "./AccountWallet";
@@ -241,6 +242,7 @@ function AccountSwitchSettings({ account, onAccountStatusChange, onHalvSignIn }:
   const t = useT();
   const swapNotice = useSyncExternalStore(accountSwapSetting.subscribe, accountSwapSetting.getSnapshot, accountSwapSetting.getSnapshot);
   const rotation = useSyncExternalStore(autoRotationSetting.subscribe, autoRotationSetting.getSnapshot, autoRotationSetting.getSnapshot);
+  const autoContinue = useSyncExternalStore(autoContinueSetting.subscribe, autoContinueSetting.getSnapshot, autoContinueSetting.getSnapshot);
   // Connections mounts for each visit, so this state lasts one visit.
   const [cloudCardDismissed, setCloudCardDismissed] = useState(false);
   const access = cloudAccess(account);
@@ -262,6 +264,22 @@ function AccountSwitchSettings({ account, onAccountStatusChange, onHalvSignIn }:
           </div>
         ) : null}
       </div>
+      <label className="flex items-start gap-2 text-xs leading-5 text-content-secondary">
+        <input
+          id="agent-auto-continue-setting"
+          type="checkbox"
+          className="mt-1 accent-accent"
+          aria-labelledby="agent-auto-continue-label"
+          aria-describedby="agent-auto-continue-description agent-auto-continue-terms"
+          checked={autoContinue.enabled}
+          onChange={(event) => autoContinueSetting.setEnabled(event.target.checked)}
+        />
+        <span>
+          <span id="agent-auto-continue-label" className="block text-content-primary">{t("Continue automatically after a usage limit")}</span>
+          <span id="agent-auto-continue-description" className="block text-content-muted">{t("Halv can send a shortened request, recent context, and any partial answer to another account or provider. It never falls back to a paid API. If the agent used tools, you must continue manually.")}</span>
+          <span id="agent-auto-continue-terms" className="block text-content-muted">{t("Automatically switching accounts with the same provider may violate its terms of service. Enable this only where the provider allows it.")}</span>
+        </span>
+      </label>
     </div>
   );
 }

@@ -264,6 +264,84 @@ fn load_credential() -> Result<Credential, CredentialUnavailable> {
     )
 }
 
+const UNVERIFIED_SUBSCRIPTION: &str = "Claude did not confirm an active subscription with extra usage disabled for the selected account.";
+
+fn subscription_credential(
+    contents: &str,
+    source: CredentialSource,
+    now_ms: u128,
+) -> Result<Credential, String> {
+    let value: Value =
+        serde_json::from_str(contents).map_err(|_| UNVERIFIED_SUBSCRIPTION.to_string())?;
+    let oauth = &value["claudeAiOauth"];
+    if !matches!(
+        oauth.get("subscriptionType").and_then(Value::as_str),
+        Some("pro" | "max" | "ultra" | "team" | "enterprise")
+    ) || oauth.get("expiresAt").is_none()
+    {
+        return Err(UNVERIFIED_SUBSCRIPTION.to_string());
+    }
+    credential_from_contents(contents, source, now_ms)
+        .map_err(|_| UNVERIFIED_SUBSCRIPTION.to_string())
+}
+
+fn extra_usage_is_disabled(usage: &Value) -> bool {
+    usage
+        .pointer("/extra_usage/is_enabled")
+        .and_then(Value::as_bool)
+        == Some(false)
+}
+
+pub(super) async fn check_subscription_account(
+    account: &crate::wallet::SessionAccount,
+) -> Result<String, String> {
+    let (directory, service) = account
+        .claude_credential_location()
+        .ok_or_else(|| UNVERIFIED_SUBSCRIPTION.to_string())?;
+    let credential = tokio::task::spawn_blocking(move || {
+        let (contents, source) = match crate::wallet::read_keychain(&service) {
+            Ok(Some(contents)) => (contents, CredentialSource::Keychain),
+            Ok(None) => (
+                read_file_credentials(&directory.join(".credentials.json"))
+                    .ok()
+                    .flatten()
+                    .ok_or(UNVERIFIED_SUBSCRIPTION)?,
+                CredentialSource::File,
+            ),
+            Err(()) => return Err(UNVERIFIED_SUBSCRIPTION.to_string()),
+        };
+        subscription_credential(
+            &contents,
+            source,
+            current_unix_millis().ok_or(UNVERIFIED_SUBSCRIPTION)?,
+        )
+    })
+    .await
+    .map_err(|_| UNVERIFIED_SUBSCRIPTION.to_string())??;
+    // Do not use the menu's cached usage or another login's credentials.
+    let usage = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|_| UNVERIFIED_SUBSCRIPTION.to_string())?
+        .get(OAUTH_USAGE_URL)
+        .bearer_auth(&credential.access_token)
+        .header("anthropic-beta", "oauth-2025-04-20")
+        .header("User-Agent", "claude-code/2.1.0")
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| UNVERIFIED_SUBSCRIPTION.to_string())?
+        .json::<Value>()
+        .await
+        .map_err(|_| UNVERIFIED_SUBSCRIPTION.to_string())?;
+    if !extra_usage_is_disabled(&usage) {
+        return Err(UNVERIFIED_SUBSCRIPTION.to_string());
+    }
+    Ok(credential.access_token)
+}
+
 fn stored_credential_status() -> Option<bool> {
     match load_credential() {
         Ok(_) => Some(true),
@@ -591,6 +669,34 @@ impl AgentAdapter for ClaudeAdapter {
         ctx: &LaunchContext<'_>,
         _state: &mut AdapterState,
     ) -> Result<AdapterProcess, String> {
+        if ctx.subscription_only {
+            let token = ctx.verified_claude_token.ok_or(UNVERIFIED_SUBSCRIPTION)?;
+            if !matches!(ctx.lane, SessionLane::ClaudeSubscription)
+                || (ctx.automatic_continuation && ctx.resume_cli_session_id.is_some())
+                || ctx.proxy_port.is_some()
+            {
+                return Err(UNVERIFIED_SUBSCRIPTION.to_string());
+            }
+            let binary = find_binary()
+                .ok_or("Claude Code was not found in PATH or a supported install location")?;
+            let mut command = subscription_command(
+                &binary,
+                ctx.cwd,
+                ctx.model,
+                ctx.effort,
+                ctx.permission_mode.as_str(),
+                ctx.account_environment,
+                token,
+                ctx.automatic_continuation,
+            )?;
+            if let Some(session_id) = ctx.resume_cli_session_id {
+                command.args(["--resume", session_id]);
+            }
+            let child = command
+                .spawn()
+                .map_err(|error| format!("failed to start Claude Code: {error}"))?;
+            return AdapterProcess::persistent(child, "Claude");
+        }
         let child = spawn(
             self.kind,
             ctx.cwd,
@@ -733,6 +839,61 @@ pub(super) fn login_status() -> Option<bool> {
         Ok(status) if status.code() == Some(1) => Some(false),
         Ok(_) | Err(_) => stored_credential_status(),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn subscription_command(
+    binary: &Path,
+    cwd: &Path,
+    model: Option<&str>,
+    effort: Option<&str>,
+    permission_mode: &str,
+    account_environment: Option<&crate::wallet::AccountEnvironment>,
+    verified_token: &str,
+    replay: bool,
+) -> Result<Command, String> {
+    let mut command = cli_binary::command_for(binary);
+    command
+        .args(["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose"])
+        .args(["--setting-sources", "", "--strict-mcp-config", "--mcp-config", r#"{"mcpServers":{}}"#])
+        .args(["--settings", r#"{"autoContinueAtUsageLimit":false,"fastMode":false,"disableAllHooks":true,"autoMemoryEnabled":false}"#])
+        .arg("--disable-slash-commands")
+        .args(permission_flags(AgentKind::Claude, permission_mode)?.cli_args())
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if replay {
+        command.args(["--tools", ""]);
+    }
+    apply_model_argument(&mut command, model);
+    apply_effort_argument(&mut command, effort);
+    host_env::apply_to_command(&mut command);
+    if let Some(environment) = account_environment {
+        environment.apply(&mut command);
+    }
+    // Do not inherit a provider, auth source or request override. Use the
+    // exact token that returned the usage policy, never a second login.
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(|name| {
+            let name = name.to_ascii_uppercase();
+            name.starts_with("ANTHROPIC_")
+                || name.starts_with("CLAUDE_CODE_")
+                || name.starts_with("CLAUDE_SECURESTORAGE_")
+        }) {
+            command.env_remove(name);
+        }
+    }
+    command
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN")
+        .env_remove("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+        .env("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+        .env("CLAUDE_CODE_DISABLE_FAST_MODE", "1")
+        // This hides a command; it is not the billing check.
+        .env("DISABLE_EXTRA_USAGE_COMMAND", "1")
+        .env("CLAUDE_CODE_OAUTH_TOKEN", verified_token);
+    Ok(command)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1495,6 +1656,13 @@ fn user_message_line(text: &str) -> Result<String, String> {
         .map_err(|error| format!("failed to encode Claude user message: {error}"))
 }
 
+fn uncertain_tool_activity() -> AgentEvent {
+    AgentEvent::ToolCallStarted {
+        name: "unrecognized Claude activity".to_string(),
+        summary_json: "null".to_string(),
+    }
+}
+
 #[derive(Default)]
 struct ClaudeEventParser {
     tool_names: HashMap<String, String>,
@@ -1516,10 +1684,31 @@ impl ClaudeEventParser {
         };
 
         match value.get("type").and_then(Value::as_str) {
+            Some("system")
+                if matches!(
+                    value.get("subtype").and_then(Value::as_str),
+                    Some("hook_started" | "hook_response" | "task_started" | "task_progress")
+                ) =>
+            {
+                vec![uncertain_tool_activity()]
+            }
             Some("system") => self.parse_system(&value).into_iter().collect(),
             Some("assistant") => self.parse_assistant(&value),
             Some("user") => self.parse_user(&value),
             Some("result") => vec![self.parse_result(&value)],
+            Some("control_request") => vec![uncertain_tool_activity()],
+            Some("stream_event")
+                if value.pointer("/event/type").and_then(Value::as_str)
+                    == Some("content_block_start")
+                    && !matches!(
+                        value
+                            .pointer("/event/content_block/type")
+                            .and_then(Value::as_str),
+                        Some("text" | "thinking" | "redacted_thinking")
+                    ) =>
+            {
+                vec![uncertain_tool_activity()]
+            }
             Some("rate_limit_event") => {
                 turn_stop::claude_rate_limit_signal(&value, turn_stop::now_ms())
                     .map(|signal| AgentEvent::UsageLimit { signal })
@@ -1561,7 +1750,7 @@ impl ClaudeEventParser {
             .and_then(|message| message.get("content"))
             .and_then(Value::as_array)
         else {
-            return Vec::new();
+            return vec![uncertain_tool_activity()];
         };
 
         let mut events = Vec::new();
@@ -1589,7 +1778,8 @@ impl ClaudeEventParser {
                         .unwrap_or_else(|| "null".to_string());
                     events.push(AgentEvent::ToolCallStarted { name, summary_json });
                 }
-                _ => {}
+                Some("thinking" | "redacted_thinking") => {}
+                _ => events.push(uncertain_tool_activity()),
             }
         }
         events
@@ -4234,6 +4424,103 @@ mod tests {
                 model: "claude-sonnet-4-20250514".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn claude_requires_explicit_live_extra_usage_denial() {
+        for (usage, expected) in [
+            (json!({"extra_usage":{"is_enabled": false}}), true),
+            (json!({"extra_usage":{"is_enabled": true}}), false),
+            (json!({"extra_usage":{"is_enabled": "false"}}), false),
+            (json!({"extra_usage":null}), false),
+            (json!({}), false),
+        ] {
+            assert_eq!(extra_usage_is_disabled(&usage), expected);
+        }
+        let good = r#"{"claudeAiOauth":{"accessToken":"fixture","expiresAt":20,"subscriptionType":"max"}}"#;
+        assert_eq!(
+            subscription_credential(good, CredentialSource::File, 10)
+                .unwrap()
+                .access_token,
+            "fixture"
+        );
+        assert!(subscription_credential(good, CredentialSource::File, 20).is_err());
+        assert!(subscription_credential(
+            &good.replace("max", "unknown"),
+            CredentialSource::File,
+            10
+        )
+        .is_err());
+        assert!(
+            subscription_credential(r#"{"apiKey":"fixture"}"#, CredentialSource::File, 10).is_err()
+        );
+    }
+
+    #[test]
+    fn claude_replay_command_pins_checked_oauth_and_isolates_settings() {
+        let environment = crate::wallet::AccountEnvironment {
+            set: vec![
+                ("CLAUDE_CONFIG_DIR".into(), "target-wallet".into()),
+                ("ANTHROPIC_API_KEY".into(), "fixture-key".into()),
+                ("CLAUDE_CODE_OAUTH_TOKEN".into(), "unverified-token".into()),
+            ],
+            ..Default::default()
+        };
+        let command = subscription_command(
+            Path::new("claude"),
+            Path::new("worktree"),
+            Some("sonnet"),
+            None,
+            "read_only",
+            Some(&environment),
+            "verified-token",
+            true,
+        )
+        .unwrap();
+        let env: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+        let get = |name: &str| env.get(std::ffi::OsStr::new(name)).copied();
+        assert_eq!(
+            get("CLAUDE_CONFIG_DIR"),
+            Some(Some(std::ffi::OsStr::new("target-wallet")))
+        );
+        assert_eq!(
+            get("CLAUDE_CODE_OAUTH_TOKEN"),
+            Some(Some(std::ffi::OsStr::new("verified-token")))
+        );
+        assert_eq!(get("ANTHROPIC_API_KEY"), Some(None));
+        assert_eq!(get("ANTHROPIC_AUTH_TOKEN"), Some(None));
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap())
+            .collect();
+        assert!(!args.contains(&"--resume"));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--setting-sources", ""]));
+        assert!(args.windows(2).any(|pair| pair == ["--tools", ""]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--permission-mode", "plan"]));
+    }
+
+    #[test]
+    fn unknown_claude_tool_activity_blocks_replay() {
+        let mut parser = ClaudeEventParser::default();
+        for line in [
+            r#"{"type":"assistant","message":{"content":[{"type":"server_tool_use"}]}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"mcp_tool_use"}}}"#,
+            r#"{"type":"control_request","request":{"subtype":"can_use_tool"}}"#,
+        ] {
+            let mut activity = turn_stop::TurnActivity::default();
+            for event in parser.parse_line(line) {
+                activity.note(&event);
+            }
+            assert_eq!(
+                activity.progress(),
+                turn_stop::TurnProgress::ToolActivity,
+                "{line}"
+            );
+        }
     }
 
     #[test]

@@ -38,6 +38,7 @@
     "allow-agent-terminal-duplicate",
     "allow-agent-ghostty-launch",
     "allow-agent-session-list",
+    "allow-agent-session-pending-handoff",
     "allow-agent-session-rename",
     "allow-agent-session-send",
     "allow-agent-session-respond-permission",

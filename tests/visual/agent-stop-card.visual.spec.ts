@@ -79,6 +79,8 @@ function stop(progress: "none" | "partialText" | "toolActivity", reason = "usage
 async function openHarness(page: Page, theme: Theme, agentChat: boolean, wallet = WALLET) {
   await page.addInitScript((seed) => {
     (window as typeof window & { __harnessWalletState?: unknown }).__harnessWalletState = seed;
+    // Keep the #130 fixtures on the standalone manual card.
+    localStorage.setItem("halv.agent-auto-continue.v1", JSON.stringify({ enabled: false, offered: true }));
   }, wallet);
   const flags = ["projectTree", "workspaceTabs", "shellTabs", ...(agentChat ? ["agentChat"] : [])];
   await page.goto(
@@ -417,6 +419,7 @@ test("after a no-progress Codex handoff, reopening and Retry use the original Cl
       agentBackend: "claude_session",
       model: "opus",
       accountId: "claude-personal",
+      subscriptionOnly: false,
       text: PROMPT,
     },
   ]);

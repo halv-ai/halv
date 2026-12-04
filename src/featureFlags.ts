@@ -25,9 +25,9 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = Object.freeze({
   // The phone remote (ADR 0009) is on in development builds. It stays off in
   // releases until the phone app ships.
   mobileRemote: import.meta.env?.DEV === true,
-  // New Agent Here opens a Halv chat, and a stopped agent turn offers a
-  // manual continue (#126). Off until the native QA passes.
-  agentChat: false,
+  // New Agent Here opens a Halv chat. A stopped agent turn can offer a
+  // continue (#126). Automatic continuation has a separate opt-in.
+  agentChat: true,
 });
 
 export function isFeatureFlagName(value: string): value is FeatureFlagName {

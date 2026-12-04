@@ -243,6 +243,7 @@ pub fn run() {
             agent_sessions::agent_terminal_duplicate,
             agent_sessions::agent_ghostty_launch,
             agent_sessions::agent_session_list,
+            agent_sessions::agent_session_pending_handoff,
             agent_sessions::agent_session_rename,
             agent_sessions::agent_session_send,
             agent_sessions::agent_session_respond_permission,

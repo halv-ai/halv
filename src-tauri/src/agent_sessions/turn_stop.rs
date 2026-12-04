@@ -131,6 +131,28 @@ pub struct TurnStop {
     pub turn_id: Option<String>,
 }
 
+impl TurnStop {
+    pub(super) fn permits_automatic_continuation(
+        &self,
+        target_account: Option<&str>,
+        target_agent: AgentKind,
+    ) -> bool {
+        let source_account = self
+            .account_id
+            .as_deref()
+            .unwrap_or(crate::wallet::SYSTEM_ACCOUNT_ID);
+        self.reason == TurnStopReason::UsageLimit
+            && self.progress != TurnProgress::ToolActivity
+            && matches!(
+                (self.agent_kind, self.lane_kind),
+                (AgentKind::Claude, SessionLaneKind::ClaudeSubscription)
+                    | (AgentKind::Codex, SessionLaneKind::CodexChatGpt)
+            )
+            && target_account
+                .is_some_and(|account| target_agent != self.agent_kind || account != source_account)
+    }
+}
+
 /// What the bridge saw during one turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct TurnActivity {
@@ -283,6 +305,36 @@ mod tests {
 
     const NOW_MS: i64 = 1_800_000_000_000;
     const NOW_S: i64 = NOW_MS / 1000;
+
+    #[test]
+    fn replay_eligibility_rejects_tools_unknown_stops_and_the_same_account() {
+        let mut stop = TurnStop {
+            reason: TurnStopReason::UsageLimit,
+            window: Some(UsageLimitWindow::Weekly),
+            resets_at: None,
+            progress: TurnProgress::PartialText,
+            agent_kind: AgentKind::Claude,
+            lane_kind: SessionLaneKind::ClaudeSubscription,
+            account_id: None,
+            agent_session_id: "source-session".to_string(),
+            turn_id: None,
+        };
+        assert!(stop.permits_automatic_continuation(Some("target-wallet"), AgentKind::Claude));
+        assert!(stop.permits_automatic_continuation(
+            Some(crate::wallet::SYSTEM_ACCOUNT_ID),
+            AgentKind::Codex
+        ));
+        assert!(!stop.permits_automatic_continuation(
+            Some(crate::wallet::SYSTEM_ACCOUNT_ID),
+            AgentKind::Claude
+        ));
+        assert!(!stop.permits_automatic_continuation(None, AgentKind::Claude));
+        stop.progress = TurnProgress::ToolActivity;
+        assert!(!stop.permits_automatic_continuation(Some("target-wallet"), AgentKind::Claude));
+        stop.progress = TurnProgress::None;
+        stop.reason = TurnStopReason::Unavailable;
+        assert!(!stop.permits_automatic_continuation(Some("target-wallet"), AgentKind::Claude));
+    }
 
     fn reached(window: UsageLimitWindow, resets_at: Option<i64>) -> UsageLimitSignal {
         UsageLimitSignal::Reached { window, resets_at }

@@ -14,6 +14,8 @@ The app has two kinds of work:
 - Local work runs on the machine of the user. It needs no server and no account.
 - Cloud work runs on the Halv servers. The JEV router (ADR 0016), the `halv-savings` MCP server, automatic account rotation (ADR 0017), the savings dashboard and sync belong here.
 
+Automatic continuation of a stopped Halv chat turn is separate from rotation. It does not require a Halv account or Halv Cloud. The provider subscription still applies. See [ADR 0024](0024-agent-chat-auto-continue.md).
+
 ADR 0018 moved the account ask to after the first result. The ask still blocked the user. A signed-out user met a trial card on the next send. This conflicts with an open source app, because the local half of the app costs Halv nothing to run.
 
 The analytics default was also wrong for an open source app:

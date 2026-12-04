@@ -199,9 +199,11 @@ export function AgentStopCard({
                     ? t("ChatGPT subscription required")
                     : targets.codex.blocker === "codexModelUnavailable"
                       ? t("No Codex model available")
-                      : chosen === "codex"
-                        ? t("Starting…")
-                        : (targets.codex.email ?? t("New session"))}
+                      : targets.codex.blocker === "codexLimited"
+                        ? t("At a usage limit")
+                        : chosen === "codex"
+                          ? t("Starting…")
+                          : (targets.codex.email ?? t("New session"))}
               </span>
             </button>
           </div>
