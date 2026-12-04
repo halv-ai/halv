@@ -632,5 +632,6 @@ fn consecutive_codex_chat_turns_target_the_same_thread() {
     }
 }
 
+mod claude_restart_retry;
 mod handoff_claim;
 mod pre_submit_rejection;
