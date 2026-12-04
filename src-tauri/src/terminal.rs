@@ -548,14 +548,13 @@ enum Backend {
 }
 
 /// The longest time that the attach thread holds an event for a supervised
-/// close. The supervisor waits up to 4 s for the exit, and the client stops
-/// each connect and read after 5 s, so a close returns well before this.
+/// close. This gives the supervisor's 4 s exit wait and the client timeouts
+/// room to finish without letting a stuck close hold the attach indefinitely.
 #[cfg(unix)]
 const CLOSE_GATE_WAIT_LIMIT: Duration = Duration::from_secs(30);
 
-/// Counts the supervised closes of a session that have not returned yet. A
-/// close can fail and clear `closing` again, so the attach thread waits for
-/// the result before it stops.
+/// Tracks pending supervised closes and remembers the first success.
+/// All supervised updates to `closing` use this mutex.
 #[cfg(unix)]
 #[derive(Default)]
 struct CloseGate {
@@ -567,6 +566,7 @@ struct CloseGate {
 #[derive(Default)]
 struct CloseGateState {
     pending: u32,
+    confirmed: bool,
     // Set when a wait reached its limit. Later waits for the same closes
     // then return at once, so a stuck close cannot hold each event.
     waited_out: bool,
@@ -575,26 +575,34 @@ struct CloseGateState {
 #[cfg(unix)]
 impl CloseGate {
     /// Marks a close as pending until the returned guard drops.
-    fn begin(&self) -> CloseGuard<'_> {
+    fn begin<'a>(&'a self, closing: &'a AtomicBool) -> CloseGuard<'a> {
         let mut state = self.state.lock().expect("terminal close lock poisoned");
         state.pending += 1;
         state.waited_out = false;
-        CloseGuard { gate: self }
+        closing.store(true, Ordering::SeqCst);
+        CloseGuard {
+            gate: self,
+            closing,
+            succeeded: false,
+        }
     }
 
-    /// Waits until no close is pending, for at most `limit`. Returns false
-    /// if a close is still pending.
-    fn wait_until_settled(&self, limit: Duration) -> bool {
+    /// Waits for a success or for all pending closes to fail. If the wait
+    /// reaches its limit without a success, the pane reads its events again.
+    fn stops_attach(&self, closing: &AtomicBool, limit: Duration) -> bool {
         let state = self.state.lock().expect("terminal close lock poisoned");
+        if state.confirmed || state.pending == 0 {
+            return closing.load(Ordering::SeqCst);
+        }
         if state.waited_out {
-            return state.pending == 0;
+            return false;
         }
         let (mut state, _) = self
             .settled
-            .wait_timeout_while(state, limit, |state| state.pending > 0)
+            .wait_timeout_while(state, limit, |state| state.pending > 0 && !state.confirmed)
             .expect("terminal close lock poisoned");
-        if state.pending == 0 {
-            return true;
+        if state.confirmed || state.pending == 0 {
+            return closing.load(Ordering::SeqCst);
         }
         state.waited_out = true;
         eprintln!(
@@ -608,6 +616,8 @@ impl CloseGate {
 #[cfg(unix)]
 struct CloseGuard<'a> {
     gate: &'a CloseGate,
+    closing: &'a AtomicBool,
+    succeeded: bool,
 }
 
 #[cfg(unix)]
@@ -618,8 +628,12 @@ impl Drop for CloseGuard<'_> {
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
-        state.pending = state.pending.saturating_sub(1);
-        if state.pending == 0 {
+        state.pending -= 1;
+        state.confirmed |= self.succeeded;
+        if state.pending == 0 && !state.confirmed {
+            self.closing.store(false, Ordering::SeqCst);
+        }
+        if state.pending == 0 || state.confirmed {
             self.gate.settled.notify_all();
         }
     }
@@ -628,8 +642,8 @@ impl Drop for CloseGuard<'_> {
 struct ManagedTerminal {
     record: Mutex<TerminalSession>,
     output: Mutex<ScrollbackRing>,
+    // True during a close and after a successful close.
     closing: AtomicBool,
-    // Set while a supervised close waits for the supervisor.
     #[cfg(unix)]
     close_gate: CloseGate,
     // A bulk kill (supervisor restart, quit) sets this mark. Unlike
@@ -649,13 +663,10 @@ impl ManagedTerminal {
     /// for at most `CLOSE_GATE_WAIT_LIMIT`.
     #[cfg(unix)]
     fn attach_stopped_by_close(&self) -> bool {
-        if !self.closing.load(Ordering::SeqCst) {
-            return false;
-        }
-        // Without a result in time, the session counts as open. The pane
-        // then shows its output and a later exit, instead of hanging.
-        self.close_gate.wait_until_settled(CLOSE_GATE_WAIT_LIMIT)
-            && self.closing.load(Ordering::SeqCst)
+        self.closing.load(Ordering::SeqCst)
+            && self
+                .close_gate
+                .stops_attach(&self.closing, CLOSE_GATE_WAIT_LIMIT)
     }
 
     fn snapshot(&self) -> TerminalSession {
@@ -2914,26 +2925,17 @@ fn close_and_remove_supervised_session(
 /// Closes a supervised session with `close`, and applies the closed summary.
 ///
 /// While the close waits, the attach thread holds the events that arrive
-/// (for example the output of a CLI that handles SIGHUP). If the close fails,
-/// the session stays open, and the thread applies those events and the later
-/// exit. If the close succeeds, the thread stops and sends no exit event.
+/// (for example the output of a CLI that handles SIGHUP). If all closes fail,
+/// the thread applies those events and the later exit. If any close succeeds,
+/// the thread stops and sends no exit event.
 #[cfg(unix)]
 fn close_supervised_session_with(
     session: &ManagedTerminal,
     close: impl FnOnce(&str) -> TerminalResult<SessionSummary>,
 ) -> TerminalResult<()> {
     let id = session.snapshot().id;
-    // Set the gate before `closing`, so the attach thread never sees
-    // `closing` without a pending close. Clear `closing` before the gate.
-    let _pending = session.close_gate.begin();
-    session.closing.store(true, Ordering::SeqCst);
-    let summary = match close(&id) {
-        Ok(summary) => summary,
-        Err(error) => {
-            session.closing.store(false, Ordering::SeqCst);
-            return Err(error);
-        }
-    };
+    let mut pending = session.close_gate.begin(&session.closing);
+    let summary = close(&id)?;
     apply_supervisor_summary(
         &mut session
             .record
@@ -2941,6 +2943,7 @@ fn close_supervised_session_with(
             .expect("terminal record lock poisoned"),
         &summary,
     );
+    pending.succeeded = true;
     Ok(())
 }
 
@@ -6188,6 +6191,8 @@ mod tests {
             event_read: Arc<AtomicBool>,
             /// The terminal events that the pane emitted.
             terminal_events: Arc<Mutex<Vec<TerminalEvent>>>,
+            /// Disconnects when the attach stream drops.
+            stream_closed: std::sync::mpsc::Receiver<()>,
         }
 
         /// Attaches a pane whose supervisor events come from a channel.
@@ -6198,6 +6203,8 @@ mod tests {
         ) -> ChannelPane {
             let (event_tx, event_rx) = std::sync::mpsc::channel();
             let mut event_rx = Some(event_rx);
+            let (stream_open, stream_closed) = std::sync::mpsc::channel();
+            let mut stream_open = Some(stream_open);
             let event_read = Arc::new(AtomicBool::new(false));
             let recorded_event_read = event_read.clone();
             let terminal_events = Arc::new(Mutex::new(Vec::new()));
@@ -6220,17 +6227,17 @@ mod tests {
                     attach: move |_id: &str, _from_sequence: Option<u64>| {
                         let event_rx = event_rx.take().expect("the pane should attach once");
                         let event_read = recorded_event_read.clone();
+                        let stream_open = stream_open.take().expect("the pane should attach once");
                         Ok((
                             halv_supervisor::Snapshot {
                                 session: snapshot_summary.clone(),
                                 sequence: 0,
                                 scrollback: String::new(),
                             },
-                            TestSupervisorEvents::new(
-                                event_rx
-                                    .into_iter()
-                                    .inspect(move |_| event_read.store(true, Ordering::SeqCst)),
-                            ),
+                            TestSupervisorEvents::new(event_rx.into_iter().inspect(move |_| {
+                                let _stream_open = &stream_open;
+                                event_read.store(true, Ordering::SeqCst);
+                            })),
                         ))
                     },
                     wait: |_| {},
@@ -6241,35 +6248,55 @@ mod tests {
                 events: event_tx,
                 event_read,
                 terminal_events,
+                stream_closed,
             }
         }
 
         #[test]
         fn a_close_gate_waits_for_every_pending_close() {
             let gate = CloseGate::default();
-            let first = gate.begin();
-            let second = gate.begin();
+            let closing = AtomicBool::new(false);
+            let first = gate.begin(&closing);
+            let second = gate.begin(&closing);
             drop(first);
-            assert!(!gate.wait_until_settled(Duration::from_millis(20)));
+            assert!(closing.load(Ordering::SeqCst));
+            assert!(!gate.stops_attach(&closing, Duration::from_millis(20)));
+            assert!(gate.state.lock().unwrap().waited_out);
             drop(second);
-            assert!(gate.wait_until_settled(Duration::from_secs(5)));
+            assert!(!closing.load(Ordering::SeqCst));
         }
 
         #[test]
         fn a_stuck_close_holds_the_attach_thread_only_once() {
             let gate = CloseGate::default();
-            let stuck = gate.begin();
-            assert!(!gate.wait_until_settled(Duration::from_millis(20)));
+            let closing = AtomicBool::new(false);
+            let stuck = gate.begin(&closing);
+            assert!(!gate.stops_attach(&closing, Duration::from_millis(20)));
             // Later events of the same close do not wait again.
             let started = Instant::now();
-            assert!(!gate.wait_until_settled(Duration::from_secs(30)));
+            assert!(!gate.stops_attach(&closing, Duration::from_secs(30)));
             assert!(started.elapsed() < Duration::from_secs(5));
             drop(stuck);
-            assert!(gate.wait_until_settled(Duration::from_secs(30)));
+            assert!(!gate.stops_attach(&closing, Duration::from_secs(30)));
             // A new close waits again.
-            let next = gate.begin();
-            assert!(!gate.wait_until_settled(Duration::from_millis(20)));
+            let next = gate.begin(&closing);
+            assert!(!gate.state.lock().unwrap().waited_out);
+            assert!(!gate.stops_attach(&closing, Duration::from_millis(20)));
             drop(next);
+        }
+
+        #[test]
+        fn a_confirmed_close_stops_attach_even_if_another_close_is_stuck() {
+            let gate = CloseGate::default();
+            let closing = AtomicBool::new(false);
+            let stuck = gate.begin(&closing);
+            let mut second = gate.begin(&closing);
+            assert!(!gate.stops_attach(&closing, Duration::ZERO));
+            second.succeeded = true;
+            drop(second);
+            assert!(gate.stops_attach(&closing, Duration::ZERO));
+            drop(stuck);
+            assert!(gate.stops_attach(&closing, Duration::ZERO));
         }
 
         #[test]
@@ -6281,6 +6308,7 @@ mod tests {
                 events: event_tx,
                 event_read,
                 terminal_events,
+                ..
             } = attach_channel_pane(&manager, &session, summary);
 
             let closed = close_supervised_session_with(&session, |_| {
@@ -6328,6 +6356,114 @@ mod tests {
             assert_eq!(session.snapshot().exit_code, Some(0));
         }
 
+        fn assert_overlapping_closes(first_succeeds: bool, second_succeeds: bool) {
+            let manager = TerminalManager::default();
+            let summary = running_supervisor_summary("terminal-overlapping-closes");
+            let mut exited = summary.clone();
+            exited.status = SessionStatus::Exited;
+            exited.exit_code = Some(0);
+            exited.exited_at = Some(Utc::now().to_rfc3339());
+            let id = summary.id.clone();
+            let session = insert_supervised_test_session(&manager, &id, "running");
+            let pane = attach_channel_pane(&manager, &session, summary);
+            let timeout = Duration::from_secs(5);
+            let exit_event = || SupervisorEvent::Exit {
+                sequence: 2,
+                exit_code: Some(0),
+                signal: None,
+            };
+
+            let stopped_between_closes = thread::scope(|scope| {
+                let (started, second_started) = std::sync::mpsc::channel();
+                let (finish_second, finish) = std::sync::mpsc::channel();
+                let second_session = &session;
+                let first_summary = exited.clone();
+                let first = close_supervised_session_with(&session, |_| {
+                    scope.spawn(move || {
+                        let second = close_supervised_session_with(second_session, |_| {
+                            started.send(()).unwrap();
+                            finish.recv_timeout(timeout).expect("release second close");
+                            second_succeeds
+                                .then_some(exited)
+                                .ok_or_else(|| "second close failed".to_string())
+                        });
+                        assert_eq!(second.is_ok(), second_succeeds);
+                    });
+                    second_started
+                        .recv_timeout(timeout)
+                        .expect("second close started");
+                    pane.events
+                        .send(Ok(SupervisorEvent::Data {
+                            sequence: 1,
+                            data: "got-hup".to_string(),
+                        }))
+                        .unwrap();
+                    wait_until("line read", timeout, || {
+                        pane.event_read.load(Ordering::SeqCst)
+                    });
+                    first_succeeds
+                        .then_some(first_summary)
+                        .ok_or_else(|| "first close failed".to_string())
+                });
+                assert_eq!(first.is_ok(), first_succeeds);
+                let stopped = manager.halv_stopped(&id);
+                if first_succeeds || second_succeeds {
+                    // The CLI can exit while the second close is still pending.
+                    // The stream might already be closed if the first close succeeded.
+                    let _ = pane.events.send(Ok(exit_event()));
+                }
+                finish_second.send(()).unwrap();
+                stopped
+            });
+
+            let closed = first_succeeds || second_succeeds;
+            if !closed {
+                assert_eq!(session.snapshot().status, "running");
+                assert!(!manager.halv_stopped(&id));
+                // A later self-exit still reaches the pane after both closes fail.
+                pane.events.send(Ok(exit_event())).unwrap();
+            }
+            assert_eq!(
+                pane.stream_closed.recv_timeout(timeout),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
+                "the attach stream must stop"
+            );
+            let events = pane.terminal_events.lock().unwrap();
+            if closed {
+                assert!(
+                    events.is_empty(),
+                    "a successful close emitted events: {events:?}"
+                );
+            } else {
+                let events = events
+                    .iter()
+                    .map(|event| (event.kind, event.sequence, event.data.as_deref()))
+                    .collect::<Vec<_>>();
+                assert_eq!(events, [("data", 1, Some("got-hup")), ("exit", 2, None)]);
+            }
+            assert!(stopped_between_closes, "one close was still pending");
+            assert_eq!(session.closing.load(Ordering::SeqCst), closed);
+            assert_eq!(manager.halv_stopped(&id), closed);
+            let snapshot = session.snapshot();
+            assert_eq!(snapshot.status, "exited");
+            assert_eq!(snapshot.exit_code, Some(0));
+        }
+
+        #[test]
+        fn a_close_failure_does_not_undo_a_concurrent_success() {
+            assert_overlapping_closes(true, false);
+        }
+
+        #[test]
+        fn a_close_success_stops_attach_after_a_concurrent_failure() {
+            assert_overlapping_closes(false, true);
+        }
+
+        #[test]
+        fn two_concurrent_close_failures_keep_the_pane_attached() {
+            assert_overlapping_closes(false, false);
+        }
+
         #[test]
         fn a_successful_close_stops_the_attach_thread_without_events() {
             let manager = TerminalManager::default();
@@ -6341,6 +6477,7 @@ mod tests {
                 events: event_tx,
                 event_read,
                 terminal_events,
+                ..
             } = attach_channel_pane(&manager, &session, summary);
 
             close_supervised_session_with(&session, |_| {
