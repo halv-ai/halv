@@ -3141,6 +3141,11 @@ function App() {
     const effort = modelInfo?.reasoningEfforts.includes(selectedEffortRef.current)
       ? selectedEffortRef.current
       : (modelInfo?.defaultEffort ?? selectedEffortRef.current);
+    // The continue is a choice of the user: a later first catalog must not
+    // resolve the saved model of the conversation over it (#118).
+    if (provisionalConversationSettingsRef.current === conversationId) {
+      provisionalConversationSettingsRef.current = null;
+    }
     const previousAccount = conversationAccountOverridesRef.current.get(conversationId);
     const previousSettings = conversationRequestSettingsRef.current.get(conversationId);
     const previousSelection = {
