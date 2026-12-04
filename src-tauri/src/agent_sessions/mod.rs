@@ -7264,12 +7264,12 @@ pub async fn agent_terminal_create(
                 .ok_or(RESUME_TRANSCRIPT_MISSING_ERROR)?,
         )
         .ok_or(RESUME_TRANSCRIPT_MISSING_ERROR)?;
-        let checked_token = prepared
+        let checked_fingerprint = prepared
             .launch_spec
             .env
             .iter()
             .find(|(key, _)| key == "CLAUDE_CODE_OAUTH_TOKEN")
-            .and_then(|(_, value)| value.to_str().map(str::to_owned))
+            .and_then(|(_, value)| value.to_str().map(claude_token_fingerprint))
             .ok_or("The checked destination credential is missing.")?;
         let old_id = old.id.clone();
         let refusal = refusal.to_string();
@@ -7303,7 +7303,7 @@ pub async fn agent_terminal_create(
                 }
                 crate::wallet::with_current_claude_limit_destination(&destination, |account| {
                     if account.claude_credential_location().as_ref().map(|(path, _)| path) != Some(&directory)
-                        || !claude::terminal_subscription_credential_matches(account, &checked_token)
+                        || !claude::terminal_subscription_credential_matches(account, checked_fingerprint)
                     {
                         return Err("The destination login changed. The current pane stays open.".into());
                     }

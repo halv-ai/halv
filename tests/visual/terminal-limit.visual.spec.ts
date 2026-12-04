@@ -322,8 +322,7 @@ test("automatic continuation does not retry an attempted destination after reloa
   await expect(pane(page, IDS.approval)).toBeVisible();
   await stopFailure(page, IDS.approval);
   await limit(page, IDS.approval, "native-claude-work");
-  await expect(limitCard.getByRole("button", { name: /^Continue on/ })).toHaveText([
-    "Continue on research@lab.example",
-  ]);
+  await expect(limitCard).toBeVisible();
+  await expect(limitCard.getByRole("button", { name: /^Continue on/ })).toHaveCount(0);
   expect(await launches(page)).toEqual([]);
 });

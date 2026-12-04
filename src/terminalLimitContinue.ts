@@ -333,8 +333,10 @@ export function createTerminalLimitStore({
   const suppressAutomatic = (limit: TerminalUsageLimit) => {
     const current = snapshot.entries[limit.sessionId];
     if (limit.restartAttempted === true && current && keyFor(current.limit) === keyFor(limit) &&
-        (current.automaticAllowed || current.targets.length > 0)) {
-      store.update(current.limit, { automaticAllowed: false, targets: [] });
+        current.limit.restartAttempted !== true) {
+      commit({ ...snapshot.entries, [limit.sessionId]: {
+        ...current, limit, automaticAllowed: false, targets: [], phase: "card",
+      } });
     }
   };
 

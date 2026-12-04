@@ -21,7 +21,7 @@ use std::{
         Arc, Mutex,
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::oneshot;
 
@@ -55,6 +55,13 @@ pub(crate) struct InputOrder {
 pub(crate) struct TerminalInputStamp {
     epoch: u64,
     pending: usize,
+    last_admitted_at: Option<u64>,
+}
+
+impl TerminalInputStamp {
+    pub(crate) fn predates_refusal(self, refusal_at: u64) -> bool {
+        self.pending == 0 && self.last_admitted_at.is_none_or(|at| at < refusal_at)
+    }
 }
 
 // Assign distinct epochs to new sessions too, so a stamp cannot cross an
@@ -85,6 +92,7 @@ impl Default for InputGate {
             stamp: TerminalInputStamp {
                 epoch: next_input_epoch(),
                 pending: 0,
+                last_admitted_at: None,
             },
             reserved: false,
             unconfirmed: false,
@@ -119,6 +127,13 @@ impl InputGate {
             return Err("terminal input is reserved for a handoff".to_string());
         }
         state.stamp.epoch = next_input_epoch();
+        state.stamp.last_admitted_at = Some(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+                .unwrap_or(u64::MAX),
+        );
         state.stamp.pending += 1;
         Ok(PendingInput(self.0.clone()))
     }

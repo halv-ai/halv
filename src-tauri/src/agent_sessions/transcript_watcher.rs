@@ -650,7 +650,6 @@ fn poll_transcripts(
     // have been accepted during the scan.
     let inputs = app
         .try_state::<crate::terminal::TerminalManager>()
-        .filter(|_| discover)
         .map(|terminals| {
             sessions
                 .iter()
@@ -747,7 +746,11 @@ fn emit_usage_limit(
     if let Ok(mut observed) = managed.terminal_limit.lock() {
         *observed = Some(super::ObservedTerminalLimit {
             event: payload.clone(),
-            input,
+            input: input.filter(|stamp| {
+                payload
+                    .refused_at
+                    .is_some_and(|at| stamp.predates_refusal(at))
+            }),
             turn: super::limit_turn_status(app, &hit.session_id).map(|entry| entry.turn_seq),
         });
     }
@@ -2231,6 +2234,7 @@ mod tests {
                 tool_activity: false,
                 failed_response_had_no_tool_call: Some(true),
                 refusal_uuid: "r".to_string(),
+                restart_attempted: false,
             }
         );
         let json = serde_json::to_value(&payload).unwrap();

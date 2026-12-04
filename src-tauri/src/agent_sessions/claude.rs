@@ -358,13 +358,14 @@ fn read_subscription_credential(
 
 pub(super) fn terminal_subscription_credential_matches(
     account: &crate::wallet::SessionAccount,
-    checked: &str,
+    checked: [u8; 32],
 ) -> bool {
     account
         .claude_credential_location()
         .is_some_and(|(directory, service)| {
-            read_subscription_credential(&directory, &service, true)
-                .is_ok_and(|credential| credential.access_token == checked)
+            read_subscription_credential(&directory, &service, true).is_ok_and(|credential| {
+                super::claude_token_fingerprint(&credential.access_token) == checked
+            })
         })
 }
 
