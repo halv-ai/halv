@@ -7122,6 +7122,7 @@ function App() {
   // false when the regular pipeline should handle the send.
   async function sendIntoConversationTerminal(input: {
     conversationId: string | null;
+    chatErrorVisit: number | undefined;
     text: string;
     agentBackend: import("./types").AgentBackend | null;
     model: string;
@@ -7129,8 +7130,8 @@ function App() {
     projectId: number | null;
     permissionMode: ApprovalPolicy;
   }): Promise<boolean> {
-    const chatVisit = currentChatVisit();
-    const reportChatError = captureChatError(input.conversationId);
+    const { chatErrorVisit } = input;
+    const reportChatError = (message: string) => publishChatError(chatErrorVisit, message);
     const agentKind = agentKindForBackend(input.agentBackend);
     if (!agentKind) return false;
     const snapshot = agentSessionStore.getSnapshot();
@@ -7189,7 +7190,7 @@ function App() {
         conversationId = summary.id;
         conversationSummary = summary;
         conversationTitle = summary.title;
-        const stillVisible = chatVisit === currentChatVisit();
+        const stillVisible = chatErrorVisit === currentChatVisit();
         if (stillVisible) switchComposerDraft(conversationId, true);
         void openConversation(conversationId, {
           summary,
@@ -7914,6 +7915,7 @@ function App() {
       attachments.length === 0 &&
       (await sendIntoConversationTerminal({
         conversationId: startingConversationId,
+        chatErrorVisit,
         text: trimmedText,
         agentBackend: requestAgentBackend,
         model: requestModel,
