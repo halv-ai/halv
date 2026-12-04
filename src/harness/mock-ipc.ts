@@ -62,6 +62,7 @@ import {
   type RemoteStatus,
   type Transport,
 } from "../ipc.ts";
+import { parseTurnStop } from "../agentHandoff.ts";
 import { completedTurnCount } from "../compaction.ts";
 import { sortConversations } from "../conversationOrdering.ts";
 import {
@@ -523,6 +524,8 @@ type ActiveStream = {
   assistantText: string;
   cancelled: boolean;
   snapshotTurnDiffs: TurnDiffSummary[];
+  // A fresh handoff stores its route and synthetic prompt only if it does work.
+  persistHandoff?: () => void;
   resolve: (response: ChatSendResponse) => void;
   reject: (reason: unknown) => void;
   revertibleFiles: number;
@@ -3812,33 +3815,21 @@ export class FixtureTransport implements Transport {
         "A chosen account or a new session needs an agent session model.",
       );
     }
-    if (regenerate) {
-      // A regenerate keeps the account that a continue chose (#126).
-      const regenerateLog = window as HarnessChatSendWindow;
-      (regenerateLog.__harnessChatRegenerates ??= []).push({
-        conversationId: conversation.id,
-        accountId,
-      });
-    } else {
-      const sendLog = window as HarnessChatSendWindow;
-      (sendLog.__harnessChatSends ??= []).push({
-        conversationId: conversation.id,
-        agentBackend: requestedBackend,
-        model: stringArg(args, "model"),
-        accountId,
-        freshSession,
-        text: stringArg(args, "text"),
-      });
-    }
-    // Rust always saves the backend; the mock does it for the continue
-    // only, so that the older specs keep their fixtures.
-    if (sessionBackend && (accountId !== null || freshSession)) {
-      conversation.agentBackend =
-        requestedBackend as ConversationSummary["agentBackend"];
-      conversation.agentSessionModel = stringArg(args, "model");
-    }
-
-    conversation.model = stringArg(args, "model");
+    const isHandoff = freshSession && !regenerate;
+    const requestedModel = stringArg(args, "model");
+    const storedModel = conversation.agentSessionModel ?? requestedModel;
+    const model = regenerate && conversation.agentBackend
+      ? storedModel.slice(storedModel.lastIndexOf("/") + 1)
+      : requestedModel;
+    const persistRoute = (row: ConversationSummary) => {
+      // Keep the older fixture routes for sends without an explicit account.
+      if (sessionBackend && (accountId !== null || isHandoff)) {
+        row.agentBackend = requestedBackend as ConversationSummary["agentBackend"];
+        row.agentSessionModel = model;
+      }
+      row.model = model;
+    };
+    if (!isHandoff) persistRoute(conversation);
     if (conversation.id === HISTORICAL_AGENT_CONVERSATION_ID) {
       this.historicalOutputHydrationNeeded = true;
     }
@@ -3847,18 +3838,37 @@ export class FixtureTransport implements Transport {
       .__harnessStreamTurnDiff;
     let rustTurn: ActiveStream["rustTurn"] = null;
     let replyMessageId: string | null = null;
+    let persistHandoff: ActiveStream["persistHandoff"];
+    const chatLog = window as HarnessChatSendWindow;
     if (regenerate) {
       const rows = this.state.messages[conversation.id] ?? [];
       while (rows.length > 0 && rows[rows.length - 1]?.role === "assistant") {
         rows.pop();
       }
       const lastUser = [...rows].reverse().find((row) => row.role === "user");
+      // Like Rust, Retry uses the stored backend and the last stored user text.
+      (chatLog.__harnessChatRegenerates ??= []).push({
+        conversationId: conversation.id,
+        agentBackend: conversation.agentBackend,
+        model,
+        accountId,
+        text: lastUser?.content ?? null,
+      });
       if (lastUser) {
         replyMessageId = `audit-assistant-retry-${Date.now()}`;
         rustTurn = { turnId: replyMessageId, anchorMessageId: lastUser.id };
       }
     } else {
       const text = stringArg(args, "text");
+      const conversationId = conversation.id;
+      (chatLog.__harnessChatSends ??= []).push({
+        conversationId,
+        agentBackend: requestedBackend,
+        model,
+        accountId,
+        freshSession,
+        text,
+      });
       const userMessageId = `audit-user-${Date.now()}`;
       if (
         streamTurnDiff ||
@@ -3866,13 +3876,13 @@ export class FixtureTransport implements Transport {
       ) {
         rustTurn = { turnId: userMessageId, anchorMessageId: userMessageId };
       }
-      (this.state.messages[conversation.id] ??= []).push({
+      const message: StoredMessage = {
         id: userMessageId,
-        conversationId: conversation.id,
+        conversationId,
         role: "user",
         content: text,
         createdAt: new Date().toISOString(),
-        model: stringArg(args, "model"),
+        model,
         inputTokens: null,
         outputTokens: null,
         error: false,
@@ -3880,9 +3890,17 @@ export class FixtureTransport implements Transport {
         attachments: imageAttachmentArrayArg(args, "attachments"),
         tokensSaved: null,
         savingsUsd: null,
-      });
+      };
+      if (isHandoff) {
+        persistHandoff = () => {
+          persistRoute(this.requireConversation(conversationId));
+          (this.state.messages[conversationId] ??= []).push(message);
+        };
+      } else {
+        (this.state.messages[conversationId] ??= []).push(message);
+      }
     }
-    syncConversationSummary(this.state, conversation.id);
+    if (!isHandoff) syncConversationSummary(this.state, conversation.id);
 
     const promise = new Promise<ChatSendResponse>((resolve, reject) => {
       const task: ActiveStream = {
@@ -3891,6 +3909,7 @@ export class FixtureTransport implements Transport {
         assistantText: "",
         cancelled: false,
         snapshotTurnDiffs,
+        persistHandoff,
         resolve,
         reject,
         revertibleFiles: 0,
@@ -3930,21 +3949,29 @@ export class FixtureTransport implements Transport {
       );
     }
     this.schedule(task, 120 * (failure.deltas.length + 1), async () => {
-      (this.state.messages[conversationId] ??= []).push({
-        id: task.replyMessageId ?? `audit-assistant-error-${Date.now()}`,
-        conversationId,
-        role: "assistant",
-        content: task.assistantText || failure.error,
-        createdAt: new Date().toISOString(),
-        model: this.requireConversation(conversationId).model,
-        inputTokens: null,
-        outputTokens: null,
-        error: true,
-        mentions: null,
-        tokensSaved: null,
-        savingsUsd: null,
-      });
-      syncConversationSummary(this.state, conversationId);
+      const progress = parseTurnStop(failure.turnStop)?.progress;
+      const didWork =
+        task.assistantText.trim().length > 0 ||
+        task.revertibleFiles > 0 ||
+        progress === "toolActivity";
+      if (!task.persistHandoff || didWork) {
+        task.persistHandoff?.();
+        (this.state.messages[conversationId] ??= []).push({
+          id: task.replyMessageId ?? `audit-assistant-error-${Date.now()}`,
+          conversationId,
+          role: "assistant",
+          content: task.assistantText || failure.error,
+          createdAt: new Date().toISOString(),
+          model: this.requireConversation(conversationId).model,
+          inputTokens: null,
+          outputTokens: null,
+          error: true,
+          mentions: null,
+          tokensSaved: null,
+          savingsUsd: null,
+        });
+        syncConversationSummary(this.state, conversationId);
+      }
       await this.emitChatDelta({
         conversationId,
         kind: "error",
@@ -4185,6 +4212,7 @@ export class FixtureTransport implements Transport {
       ),
     );
     this.schedule(task, 3_050, async () => {
+      task.persistHandoff?.();
       const rows = (this.state.messages[conversationId] ??= []);
       rows.push({
         id: task.replyMessageId ?? `audit-assistant-${Date.now()}`,
@@ -5031,9 +5059,13 @@ type HarnessChatSend = {
   text: string;
 };
 
+type HarnessChatRegenerate = Pick<HarnessChatSend, "conversationId" | "agentBackend" | "model" | "accountId"> & {
+  text: string | null;
+};
+
 type HarnessChatSendWindow = typeof window & {
   __harnessChatSends?: HarnessChatSend[];
-  __harnessChatRegenerates?: Array<{ conversationId: string; accountId: string | null }>;
+  __harnessChatRegenerates?: HarnessChatRegenerate[];
 };
 
 type HarnessWalletSeedWindow = typeof window & {

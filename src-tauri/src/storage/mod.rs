@@ -3058,6 +3058,57 @@ impl Storage {
         Ok(summary)
     }
 
+    /// Store the accepted handoff and its reply together with the route.
+    /// The handoff does not consume the conversation's composer draft.
+    pub(crate) fn insert_agent_handoff_reply(
+        &self,
+        backend: &str,
+        prompt: &str,
+        reply: NewMessage<'_>,
+        ponytail_mode: Option<PonytailMode>,
+    ) -> StorageResult<String> {
+        let model = reply.model.ok_or_else(|| {
+            StorageError::Validation("An agent handoff needs a model".to_string())
+        })?;
+        let prompt_id = new_uuid_v4();
+        let reply_id = new_uuid_v4();
+        let now = now_string();
+        let mut connection = self.connection.lock().expect("storage lock poisoned");
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO messages
+                (id, conversation_id, role, content, created_at, model, error)
+             VALUES (?1, ?2, 'user', ?3, ?4, ?5, 0)",
+            params![prompt_id, reply.conversation_id, prompt, now, model],
+        )?;
+        transaction.execute(
+            "INSERT INTO messages
+                (id, conversation_id, role, content, created_at, model,
+                 input_tokens, output_tokens, error, ponytail_mode)
+             VALUES (?1, ?2, 'assistant', ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                reply_id,
+                reply.conversation_id,
+                reply.content,
+                now,
+                model,
+                reply.input_tokens,
+                reply.output_tokens,
+                reply.error,
+                ponytail_mode.map(PonytailMode::as_str),
+            ],
+        )?;
+        transaction.execute(
+            "UPDATE conversations
+             SET updated_at = ?1, model = ?2, agent_session_model = ?2, agent_backend = ?3,
+                 draft_only = 0
+             WHERE id = ?4",
+            params![now, model, backend, reply.conversation_id],
+        )?;
+        transaction.commit()?;
+        Ok(reply_id)
+    }
+
     pub fn insert_message(&self, message: NewMessage<'_>) -> StorageResult<StoredMessage> {
         self.insert_message_with_attachments_and_ponytail(message, &[], None)
     }
@@ -4382,7 +4433,7 @@ impl Storage {
             "SELECT id, role, content
              FROM messages
              WHERE conversation_id = ?1
-             ORDER BY created_at DESC, id DESC",
+             ORDER BY rowid DESC",
         )?;
         let rows = statement.query_map(params![conversation_id], |row| {
             Ok((

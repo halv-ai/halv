@@ -1642,11 +1642,40 @@ pub(crate) struct ConversationAgentTurnResult {
 struct ConversationTurnBridge {
     conversation_id: String,
     model: String,
+    preview_only: bool,
+    handoff: Option<PendingHandoff>,
     assistant_message: String,
     provider_turn_id: Option<String>,
     /// Text, tool activity and limit signals of this turn only.
     activity: turn_stop::TurnActivity,
     completion: Option<oneshot::Sender<AgentSessionResult<ConversationAgentTurnResult>>>,
+}
+
+struct PendingHandoff {
+    backend: &'static str,
+    prompt: String,
+}
+
+fn finish_conversation_reply(
+    storage: &Storage,
+    turn: &ConversationTurnBridge,
+    reply: NewMessage<'_>,
+    ponytail_mode: Option<PonytailMode>,
+    stopped_progress: Option<turn_stop::TurnProgress>,
+) -> AgentSessionResult<Option<String>> {
+    match &turn.handoff {
+        // No accepted handoff means Retry still sees the original prompt,
+        // route, and reply. Do not write even an error row with the target model.
+        Some(_) if stopped_progress == Some(turn_stop::TurnProgress::None) => Ok(None),
+        Some(handoff) => storage
+            .insert_agent_handoff_reply(handoff.backend, &handoff.prompt, reply, ponytail_mode)
+            .map(Some)
+            .map_err(|error| error.to_string()),
+        None => storage
+            .insert_message_with_ponytail(reply, ponytail_mode)
+            .map(|message| Some(message.id))
+            .map_err(|error| error.to_string()),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1825,18 +1854,26 @@ struct ManagedAgentSession {
 fn latest_user_message_for_memory(
     storage: &Storage,
     conversation_id: &str,
-) -> AgentSessionResult<String> {
+) -> AgentSessionResult<Option<String>> {
     storage
         .get_messages(conversation_id)
         .map_err(|error| error.to_string())
-        .map(|messages| {
-            messages
-                .into_iter()
-                .rev()
-                .find(|message| message.role == "user" && !message.error)
-                .map(|message| message.content)
-                .unwrap_or_default()
-        })
+        .map(|messages| chat::background_recent_user_message(&messages).map(str::to_string))
+}
+
+pub(crate) fn maybe_schedule_conversation_memories(
+    preview_only: bool,
+    assistant_message: &str,
+    recent_user_message: impl FnOnce() -> AgentSessionResult<Option<String>>,
+    schedule: impl FnOnce(&str),
+) -> AgentSessionResult<()> {
+    if preview_only || assistant_message.trim().is_empty() {
+        return Ok(());
+    }
+    if let Some(user_message) = recent_user_message()? {
+        schedule(&user_message);
+    }
+    Ok(())
 }
 
 fn prefix_memories_for_first_turn(
@@ -2060,6 +2097,8 @@ impl ManagedAgentSession {
         &self,
         conversation_id: &str,
         model: &str,
+        preview_only: bool,
+        handoff: Option<PendingHandoff>,
     ) -> AgentSessionResult<oneshot::Receiver<AgentSessionResult<ConversationAgentTurnResult>>>
     {
         let mut bridge = self
@@ -2076,6 +2115,8 @@ impl ManagedAgentSession {
         *bridge = Some(ConversationTurnBridge {
             conversation_id: conversation_id.to_string(),
             model: model.to_string(),
+            preview_only,
+            handoff,
             assistant_message: String::new(),
             provider_turn_id: None,
             activity: turn_stop::TurnActivity::default(),
@@ -2161,32 +2202,33 @@ impl ManagedAgentSession {
                                 "usage": conversation_token_usage(&usage),
                             }),
                         );
-                        if !turn.assistant_message.trim().is_empty() {
-                            match app.try_state::<Storage>() {
-                                Some(storage) => match latest_user_message_for_memory(
+                        if let Err(error) = maybe_schedule_conversation_memories(
+                            turn.preview_only,
+                            &turn.assistant_message,
+                            || {
+                                let storage = app.try_state::<Storage>().ok_or_else(|| {
+                                    "conversation storage is unavailable".to_string()
+                                })?;
+                                latest_user_message_for_memory(
                                     storage.inner(),
                                     &turn.conversation_id,
-                                ) {
-                                    Ok(recent_user_message) => {
-                                        chat::schedule_agent_memory_generation_for_turn(
-                                            app,
-                                            &turn.conversation_id,
-                                            &turn.model,
-                                            &self.memory_generation_effort,
-                                            &recent_user_message,
-                                            &turn.assistant_message,
-                                        );
-                                    }
-                                    Err(error) => eprintln!(
-                                        "Automatic memory generation failed for {}: could not load the recent user message: {error}",
-                                        turn.conversation_id
-                                    ),
-                                },
-                                None => eprintln!(
-                                    "Automatic memory generation failed for {}: conversation storage is unavailable",
-                                    turn.conversation_id
-                                ),
-                            }
+                                )
+                            },
+                            |recent_user_message| {
+                                chat::schedule_agent_memory_generation_for_turn(
+                                    app,
+                                    &turn.conversation_id,
+                                    &turn.model,
+                                    &self.memory_generation_effort,
+                                    recent_user_message,
+                                    &turn.assistant_message,
+                                );
+                            },
+                        ) {
+                            eprintln!(
+                                "Automatic memory generation failed for {}: could not load the recent user message: {error}",
+                                turn.conversation_id
+                            );
                         }
                         if let Some(completion) = turn.completion.take() {
                             let _ = completion.send(Ok(ConversationAgentTurnResult {
@@ -2297,25 +2339,19 @@ impl ManagedAgentSession {
         let storage = app
             .try_state::<Storage>()
             .ok_or_else(|| "conversation storage is unavailable".to_string())?;
-        let ponytail_mode = self.snapshot().ponytail_mode;
-        let assistant = storage
-            .insert_message_with_ponytail(
-                NewMessage {
-                    conversation_id: &turn.conversation_id,
-                    role: "assistant",
-                    content: &turn.assistant_message,
-                    model: Some(&turn.model),
-                    input_tokens: Some(u64_to_i64(usage.input_tokens)),
-                    output_tokens: Some(u64_to_i64(usage.output_tokens)),
-                    error: false,
-                    mentions: None,
-                },
-                ponytail_mode,
-            )
-            .map_err(|error| error.to_string())?;
+        let assistant_id = self
+            .persist_conversation_reply(
+                app,
+                &storage,
+                turn,
+                &turn.assistant_message,
+                Some(usage),
+                None,
+            )?
+            .expect("a completed turn always stores a reply");
         storage
             .upsert_agent_message_usage(
-                &assistant.id,
+                &assistant_id,
                 u64_to_i64(usage.cache_read_tokens),
                 if savings.is_some() {
                     "measured"
@@ -2346,7 +2382,7 @@ impl ManagedAgentSession {
                 let non_crux_savings = measured_savings_without_crux(savings, crux_tokens_saved);
                 storage
                     .insert_priced_savings_snapshot(
-                        &assistant.id,
+                        &assistant_id,
                         u64_to_i64(non_crux_savings.tokens_saved),
                         u64_to_i64(crux_tokens_saved),
                         &SnapshotDollars {
@@ -2364,6 +2400,39 @@ impl ManagedAgentSession {
         Ok(has_message_snapshot)
     }
 
+    fn persist_conversation_reply(
+        &self,
+        app: &AppHandle,
+        storage: &Storage,
+        turn: &ConversationTurnBridge,
+        content: &str,
+        usage: Option<&TurnUsage>,
+        stopped_progress: Option<turn_stop::TurnProgress>,
+    ) -> AgentSessionResult<Option<String>> {
+        let reply = NewMessage {
+            conversation_id: &turn.conversation_id,
+            role: "assistant",
+            content,
+            model: Some(&turn.model),
+            input_tokens: usage.map(|usage| u64_to_i64(usage.input_tokens)),
+            output_tokens: usage.map(|usage| u64_to_i64(usage.output_tokens)),
+            error: usage.is_none(),
+            mentions: None,
+        };
+        let ponytail_mode = self.snapshot().ponytail_mode;
+        let id = finish_conversation_reply(storage, turn, reply, ponytail_mode, stopped_progress)?;
+        if id.is_some() && turn.handoff.is_some() {
+            let _ = app.emit(
+                "chat_delta",
+                serde_json::json!({
+                    "conversationId": turn.conversation_id,
+                    "kind": "conversation_updated",
+                }),
+            );
+        }
+        Ok(id)
+    }
+
     fn finish_conversation_error(
         &self,
         app: &AppHandle,
@@ -2375,19 +2444,19 @@ impl ManagedAgentSession {
         };
         let content = stopped_turn_content(&turn.assistant_message, message);
         if let Some(storage) = app.try_state::<Storage>() {
-            let _ = storage.insert_message_with_ponytail(
-                NewMessage {
-                    conversation_id: &turn.conversation_id,
-                    role: "assistant",
-                    content,
-                    model: Some(&turn.model),
-                    input_tokens: None,
-                    output_tokens: None,
-                    error: true,
-                    mentions: None,
-                },
-                self.snapshot().ponytail_mode,
-            );
+            if let Err(error) = self.persist_conversation_reply(
+                app,
+                &storage,
+                &turn,
+                content,
+                None,
+                Some(stop.progress),
+            ) {
+                eprintln!(
+                    "Cannot save stopped agent reply for {}: {error}",
+                    turn.conversation_id
+                );
+            }
         }
         let _ = app.emit(
             "chat_delta",
@@ -3769,6 +3838,8 @@ impl AgentSessionManager {
         ponytail_mode: PonytailMode,
         text: &str,
         launch: &ConversationLaunch,
+        preview_only: bool,
+        handoff_backend: Option<&'static str>,
     ) -> AgentSessionResult<ConversationAgentTurnResult> {
         validate_conversation_agent(agent_kind, &lane, model)?;
         let permission_mode = canonical_permission_mode(permission_mode)?.to_string();
@@ -3857,10 +3928,19 @@ impl AgentSessionManager {
 
         self.set_generated_title(storage, &managed.snapshot().id, text)?;
         managed.tag_conversation(conversation_id, conversation_title, model);
-        let completion = managed.begin_conversation_turn(conversation_id, model)?;
-        let cli_text = prefix_memories_for_first_turn(&managed.memory_prefix_pending, text, || {
-            chat::memory_instructions_for_conversation(&app, storage, conversation_id)
+        let handoff = handoff_backend.map(|backend| PendingHandoff {
+            backend,
+            prompt: text.to_string(),
         });
+        let completion =
+            managed.begin_conversation_turn(conversation_id, model, preview_only, handoff)?;
+        let cli_text = if preview_only {
+            text.to_string()
+        } else {
+            prefix_memories_for_first_turn(&managed.memory_prefix_pending, text, || {
+                chat::memory_instructions_for_conversation(&app, storage, conversation_id)
+            })
+        };
         if let Err(error) = managed.send_user_message(&app, &cli_text).await {
             let message = actionable_agent_error(agent_kind, error);
             managed.cancel_conversation_turn(&message);
@@ -6858,7 +6938,7 @@ mod tests {
         lines: &[String],
     ) -> Option<(turn_stop::TurnStop, String, String)> {
         let _completion = session
-            .begin_conversation_turn("conversation-stop", "model-1")
+            .begin_conversation_turn("conversation-stop", "model-1", false, None)
             .expect("turn should begin");
         for line in lines {
             let events = session.adapter.parse_line(
@@ -6895,6 +6975,118 @@ mod tests {
             }
         }
         None
+    }
+
+    #[test]
+    fn handoff_route_and_messages_commit_only_on_success_or_progress() {
+        use turn_stop::TurnProgress;
+        for stopped_progress in [
+            Some(TurnProgress::None),
+            Some(TurnProgress::PartialText),
+            Some(TurnProgress::ToolActivity),
+            None,
+        ] {
+            let path = std::env::temp_dir().join(format!("halv-handoff-{}.sqlite3", new_uuid_v4()));
+            let storage = Storage::open(&path).unwrap();
+            let original = "Original Claude request";
+            let conversation_id = storage
+                .ensure_conversation(None, original, "opus", None)
+                .unwrap();
+            storage
+                .set_conversation_agent_backend(
+                    &conversation_id,
+                    Some("claude_session"),
+                    Some("opus"),
+                )
+                .unwrap();
+            for (role, content, error) in [
+                ("user", original, false),
+                ("assistant", "Usage limit", true),
+            ] {
+                storage
+                    .insert_message(NewMessage {
+                        conversation_id: &conversation_id,
+                        role,
+                        content,
+                        model: Some("opus"),
+                        input_tokens: None,
+                        output_tokens: None,
+                        error,
+                        mentions: None,
+                    })
+                    .unwrap();
+            }
+            storage
+                .set_conversation_draft(&conversation_id, "Keep my draft", false)
+                .unwrap();
+            let session = gui_session_for_stop_tests(
+                AgentKind::Claude,
+                SessionLane::ClaudeSubscription,
+                None,
+            );
+            let _completion = session
+                .begin_conversation_turn(
+                    &conversation_id,
+                    "gpt-5.5",
+                    true,
+                    Some(PendingHandoff {
+                        backend: "codex_session",
+                        prompt: "Approved preview".to_string(),
+                    }),
+                )
+                .unwrap();
+            let turn = session.conversation_turn.lock().unwrap().take().unwrap();
+            let reply = NewMessage {
+                conversation_id: &conversation_id,
+                role: "assistant",
+                content: "Target reply",
+                model: Some(&turn.model),
+                input_tokens: None,
+                output_tokens: None,
+                error: stopped_progress.is_some(),
+                mentions: None,
+            };
+            let reply_id =
+                finish_conversation_reply(&storage, &turn, reply, None, stopped_progress).unwrap();
+            drop(storage);
+
+            let storage = Storage::open(&path).unwrap();
+            let summary = storage.conversation_summary(&conversation_id).unwrap();
+            let messages = storage.get_messages(&conversation_id).unwrap();
+            assert_eq!(summary.draft, "Keep my draft");
+            assert_eq!(messages[0].content, original);
+            assert_eq!(messages[1].content, "Usage limit");
+            if stopped_progress == Some(TurnProgress::None) {
+                assert_eq!(summary.agent_backend.as_deref(), Some("claude_session"));
+                assert_eq!(summary.agent_session_model.as_deref(), Some("opus"));
+                assert_eq!(summary.model, "opus");
+                assert!(reply_id.is_none());
+                assert_eq!(messages.len(), 2);
+                let retry_user = storage
+                    .delete_trailing_assistant(&conversation_id)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(retry_user, original);
+            } else {
+                assert_eq!(summary.agent_backend.as_deref(), Some("codex_session"));
+                assert_eq!(summary.agent_session_model.as_deref(), Some("gpt-5.5"));
+                assert_eq!(summary.model, "gpt-5.5");
+                assert_eq!(messages.len(), 4);
+                assert_eq!(messages[2].content, "Approved preview");
+                assert_eq!(messages[3].id, reply_id.unwrap());
+                assert_eq!(messages[3].content, "Target reply");
+                assert_eq!(messages[3].error, stopped_progress.is_some());
+                assert_eq!(
+                    storage
+                        .delete_trailing_assistant(&conversation_id)
+                        .unwrap()
+                        .as_deref(),
+                    Some("Approved preview")
+                );
+            }
+            drop(storage);
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]
@@ -7039,7 +7231,7 @@ mod tests {
         assert_eq!(stored, message);
 
         let _second_completion = session
-            .begin_conversation_turn("conversation-stop", "model-1")
+            .begin_conversation_turn("conversation-stop", "model-1", false, None)
             .unwrap();
         // The old completion is still useful for session accounting, but it
         // must not consume the second bridge before the new request is sent.
@@ -7111,7 +7303,7 @@ mod tests {
         let session =
             gui_session_for_stop_tests(AgentKind::Claude, SessionLane::ClaudeSubscription, None);
         let _completion = session
-            .begin_conversation_turn("conversation-stop", "model-1")
+            .begin_conversation_turn("conversation-stop", "model-1", false, None)
             .expect("turn should begin");
         session.match_conversation_event(&AgentEvent::SessionExited { code: Some(1) }, None);
         let (_, stop) = session
@@ -7788,6 +7980,26 @@ mod tests {
                 assert_eq!(memory_loads, 1);
             }
             assert_eq!(received(1), follow_up_text.as_bytes());
+
+            // The completion policy is per turn, even when the CLI session
+            // that handled the handoff also handles the ordinary follow-up.
+            let mut background_requests = Vec::new();
+            for (index, preview_only) in [fresh_session, false].into_iter().enumerate() {
+                maybe_schedule_conversation_memories(
+                    preview_only,
+                    "Fixture assistant reply",
+                    || Ok(Some(String::from_utf8(received(index).to_vec()).unwrap())),
+                    |user| background_requests.push(user.to_string()),
+                )
+                .unwrap();
+            }
+            if fresh_session {
+                assert_eq!(background_requests, [follow_up_text]);
+            } else {
+                assert_eq!(background_requests.len(), 2);
+                assert_eq!(background_requests[0].as_bytes(), received(0));
+                assert_eq!(background_requests[1], follow_up_text);
+            }
         }
     }
 
@@ -7822,8 +8034,9 @@ mod tests {
 
         assert_eq!(
             latest_user_message_for_memory(&storage, &conversation_id)
-                .expect("latest user message should load"),
-            "Newest successful user message"
+                .expect("latest user message should load")
+                .as_deref(),
+            Some("Newest successful user message")
         );
         drop(storage);
         let _ = std::fs::remove_file(path);

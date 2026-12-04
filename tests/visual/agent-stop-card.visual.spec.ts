@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { WalletState } from "../../src/accountWallet";
 import type { AgentSession } from "../../src/agentSessions";
-import type { ConversationSummary } from "../../src/types";
+import type { ConversationSummary, StoredMessage } from "../../src/types";
+import { stripTab } from "./workspaceTabsProbe";
 
 // #126: New agent here opens a Halv chat under the agentChat Labs flag, and
 // a GUI agent turn that stops shows a typed stop card with a manual
@@ -121,10 +122,28 @@ function chatRegenerates(page: Page) {
     () =>
       (
         window as typeof window & {
-          __harnessChatRegenerates?: Array<{ conversationId: string; accountId: string | null }>;
+          __harnessChatRegenerates?: Array<{
+            conversationId: string;
+            agentBackend: string | null;
+            model: string;
+            accountId: string | null;
+            text: string | null;
+          }>;
         }
       ).__harnessChatRegenerates ?? [],
   );
+}
+
+async function storedConversation(page: Page, conversationId: string) {
+  return (await invoke<ConversationSummary[]>(page, "storage_list_conversations")).find(
+    (row) => row.id === conversationId,
+  );
+}
+
+async function storedUserTexts(page: Page, conversationId: string) {
+  return (await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId }))
+    .filter((row) => row.role === "user")
+    .map((row) => row.content);
 }
 
 async function newAgentHere(page: Page) {
@@ -191,20 +210,33 @@ async function openAgentChat(page: Page) {
   return created.id;
 }
 
-async function stopNextTurn(page: Page, deltas: string[], error: string, turnStop: unknown) {
+async function stopNextTurn(
+  page: Page,
+  deltas: string[],
+  error: string,
+  turnStop: unknown,
+  turnDiff?: string,
+) {
   await page.evaluate(
     (failure) => {
       (
         window as typeof window & { __harnessChatStreamFailure?: unknown }
       ).__harnessChatStreamFailure = failure;
     },
-    { deltas, error, turnStop },
+    { deltas, error, turnStop, turnDiff },
   );
 }
 
-async function sendPrompt(page: Page) {
+async function allowNextTurn(page: Page) {
+  await page.evaluate(() => {
+    (window as typeof window & { __harnessChatStreamFailure?: unknown }).__harnessChatStreamFailure =
+      null;
+  });
+}
+
+async function sendPrompt(page: Page, text = PROMPT) {
   const composer = page.getByRole("textbox", { name: "Message" });
-  await composer.fill(PROMPT);
+  await composer.fill(text);
   await page.getByRole("button", { name: "Send message" }).first().click();
 }
 
@@ -283,41 +315,141 @@ test("a cached Codex model does not enable Continue without a subscription", asy
   expect(await chatSends(page)).toHaveLength(1);
 });
 
-test("Continue with Codex sends one new message on a new Codex session", async ({ page }) => {
+test("after a no-progress Codex handoff, reopening and Retry use the original Claude route", async ({
+  page,
+}) => {
   await openHarness(page, "dark", true);
   const conversationId = await openAgentChat(page);
-  await stopNextTurn(page, [PARTIAL], LIMIT_ERROR, stop("partialText"));
-  await sendPrompt(page);
+  const regenerate = page.getByRole("button", { name: "Regenerate", exact: true });
+  // Pin a Claude account other than the wallet default, so a fallback to
+  // the active account cannot accidentally satisfy the Retry assertion.
+  await stopNextTurn(page, [], LIMIT_ERROR, stop("none"));
+  await sendPrompt(page, "Set up the fixture");
   await expect(card(page)).toBeVisible();
+  await allowNextTurn(page);
+  await card(page).locator('[data-agent-stop-target="claude:claude-personal"]').click();
+  await expect(regenerate.last()).toBeEnabled();
+  await page.waitForTimeout(500); // Stop-click guard.
+  await stopNextTurn(page, [], LIMIT_ERROR, {
+    ...stop("none"),
+    accountId: "claude-personal",
+    agentSessionId: "fixture-pinned-claude-session",
+  });
+  await sendPrompt(page);
+  await expect(card(page)).toContainText("auditor.personal@example.com");
+  const originalUserTexts = await storedUserTexts(page, conversationId);
+  expect(originalUserTexts.at(-1)).toBe(PROMPT);
+  const originalRoute = {
+    agentBackend: "claude_session",
+    agentSessionModel: "opus",
+    model: "opus",
+  };
+  expect(await storedConversation(page, conversationId)).toMatchObject(originalRoute);
   const context = await card(page).locator("[data-agent-stop-context]").textContent();
   expect(context).toContain(PROMPT);
-  expect(context).toContain(PARTIAL);
-  expect(context).not.toContain("dev@acme.example");
-  // The destination turn stops with a control error, so no fixture reply runs.
-  await stopNextTurn(page, [], "Fixture destination stopped", null);
-  await card(page).locator('[data-agent-stop-target="codex"]').click();
-  await expect.poll(async () => (await chatSends(page)).length).toBe(2);
-  const sends = await chatSends(page);
-  expect(sends[1]).toMatchObject({
+
+  const destinationError = "Fixture Codex subscription unavailable at launch";
+  await stopNextTurn(page, [], destinationError, null);
+  const codexContinue = card(page).locator('[data-agent-stop-target="codex"]');
+  await codexContinue.click();
+  await expect(card(page)).toContainText(destinationError);
+  await expect(codexContinue).toBeEnabled();
+  expect(await chatSends(page)).toHaveLength(4);
+  expect((await chatSends(page))[3]).toMatchObject({
     conversationId,
     agentBackend: "codex_session",
     accountId: "system",
     freshSession: true,
+    text: context,
   });
-  expect(sends[1].text).toBe(context);
-  const summary = (await invoke<ConversationSummary[]>(page, "storage_list_conversations")).find(
-    (row) => row.id === conversationId,
-  );
-  expect(summary).toMatchObject({ agentBackend: "codex_session", workspaceId: WORKSPACE_ID });
-  // The earlier partial answer is still in the transcript, and the new user
-  // message holds the explicit context once.
-  const articles = page.locator("article[data-message-id]");
-  await expect(articles.filter({ hasText: "Continue this request" })).toHaveCount(1);
-  await expect(articles.filter({ hasText: PARTIAL })).toHaveCount(2);
-  await expect(
-    articles.filter({ hasText: PARTIAL }).filter({ hasNotText: "Continue this request" }),
-  ).toHaveCount(1);
+
+  // Switch conversations in the same page. A hard reload would reseed the
+  // in-memory fixture storage and discard the conversation being tested.
+  await stripTab(page, /Proxy restart investigation/).click();
+  const originalPrompt = page.locator("article[data-message-id]").getByText(PROMPT, { exact: true });
+  await expect(originalPrompt).not.toBeVisible();
+  await page.locator(`[data-workspace-tab-key="conversation:${conversationId}"]`).click();
+  await expect(originalPrompt).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Response options:.*Opus/ })).toBeVisible();
+  expect(await storedConversation(page, conversationId)).toMatchObject(originalRoute);
+  expect(await storedUserTexts(page, conversationId)).toEqual(originalUserTexts);
+  expect(await chatRegenerates(page)).toEqual([]);
+
+  await allowNextTurn(page);
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  await expect(retry).toBeEnabled();
+  await retry.press("Enter");
+  await expect.poll(() => chatRegenerates(page)).toEqual([
+    {
+      conversationId,
+      agentBackend: "claude_session",
+      model: "opus",
+      accountId: "claude-personal",
+      text: PROMPT,
+    },
+  ]);
+  await expect(regenerate.last()).toBeEnabled({ timeout: 15_000 });
+  expect(await chatSends(page)).toHaveLength(4);
+  expect(await storedUserTexts(page, conversationId)).toEqual(originalUserTexts);
 });
+
+const CODEX_PARTIAL = "Codex started to check the README";
+const CODEX_DIFF = "diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\n@@ -1 +1 @@\n-before\n+after";
+
+for (const progress of ["partialText", "toolActivity"] as const) {
+  test(`a failed Codex handoff with ${progress} keeps the new route and context`, async ({ page }) => {
+    await openHarness(page, "dark", true);
+    const conversationId = await openAgentChat(page);
+    await stopNextTurn(page, [PARTIAL], LIMIT_ERROR, stop("partialText"));
+    await sendPrompt(page);
+    await expect(card(page)).toBeVisible();
+    const context = await card(page).locator("[data-agent-stop-context]").textContent();
+    expect(context).toContain(PROMPT);
+    expect(context).toContain(PARTIAL);
+    expect(context).not.toContain("dev@acme.example");
+
+    const destinationError = "Fixture destination stopped after work";
+    await stopNextTurn(
+      page,
+      progress === "partialText" ? [CODEX_PARTIAL] : [],
+      destinationError,
+      {
+        ...stop(progress, "error"),
+        agentKind: "codex",
+        laneKind: "codexChatGpt",
+        accountId: null,
+        agentSessionId: "fixture-codex-session",
+      },
+      progress === "toolActivity" ? CODEX_DIFF : undefined,
+    );
+    await card(page).locator('[data-agent-stop-target="codex"]').click();
+    await expect(card(page)).toContainText(destinationError);
+    const sends = await chatSends(page);
+    expect(sends).toHaveLength(2);
+    expect(sends[1]).toMatchObject({
+      conversationId,
+      agentBackend: "codex_session",
+      accountId: "system",
+      freshSession: true,
+      text: context,
+    });
+    expect(await storedConversation(page, conversationId)).toMatchObject({
+      agentBackend: "codex_session",
+      agentSessionModel: sends[1].model,
+      model: sends[1].model,
+      workspaceId: WORKSPACE_ID,
+    });
+    expect(await storedUserTexts(page, conversationId)).toEqual([PROMPT, context]);
+    const articles = page.locator("article[data-message-id]");
+    await expect(articles.filter({ hasText: "Continue this request" })).toHaveCount(1);
+    await expect(articles.filter({ hasText: PARTIAL })).toHaveCount(2);
+    if (progress === "partialText") {
+      await expect(articles.filter({ hasText: CODEX_PARTIAL })).toHaveCount(1);
+    } else {
+      await expect(page.locator("details[data-turn-diff-id]", { hasText: "notes.md" })).toHaveCount(1);
+    }
+  });
+}
 
 test("after Continue with Codex, Codex turns keep its account and Claude turns do not get it", async ({
   page,
@@ -346,22 +478,28 @@ test("after Continue with Codex, Codex turns keep its account and Claude turns d
   await sendPrompt(page);
   await expect(card(page)).toBeVisible();
   // The continue runs to the end on Codex.
-  await page.evaluate(() => {
-    (window as typeof window & { __harnessChatStreamFailure?: unknown }).__harnessChatStreamFailure =
-      null;
-  });
+  const context = await card(page).locator("[data-agent-stop-context]").textContent();
+  await allowNextTurn(page);
   await card(page).locator('[data-agent-stop-target="codex"]').click();
   await expect(card(page)).toHaveCount(0);
-  expect((await chatSends(page))[1]).toMatchObject({
+  const handoff = (await chatSends(page))[1];
+  expect(handoff).toMatchObject({
     conversationId,
     agentBackend: "codex_session",
     accountId: "codex-1",
     freshSession: true,
+    text: context,
   });
   // A Codex follow-up carries the account of the continue, so Rust reuses
   // the session that the continue pinned instead of a new one.
   const regenerate = page.getByRole("button", { name: "Regenerate" }).last();
   await expect(regenerate).toBeEnabled();
+  expect(await storedConversation(page, conversationId)).toMatchObject({
+    agentBackend: "codex_session",
+    agentSessionModel: handoff.model,
+    model: handoff.model,
+  });
+  expect(await storedUserTexts(page, conversationId)).toEqual([PROMPT, context]);
   await page.waitForTimeout(500);
   await sendPrompt(page);
   await expect.poll(async () => (await chatSends(page)).length).toBe(3);
@@ -374,7 +512,13 @@ test("after Continue with Codex, Codex turns keep its account and Claude turns d
   await expect(regenerate).toBeEnabled();
   await regenerate.click();
   await expect.poll(async () => (await chatRegenerates(page)).length).toBe(1);
-  expect((await chatRegenerates(page))[0]).toEqual({ conversationId, accountId: "codex-1" });
+  expect((await chatRegenerates(page))[0]).toMatchObject({
+    conversationId,
+    agentBackend: "codex_session",
+    model: handoff.model,
+    accountId: "codex-1",
+    text: PROMPT,
+  });
   // Back on Claude, the conversation uses the active Claude account. The
   // Codex account id never reaches a Claude launch.
   await expect(regenerate).toBeEnabled();
@@ -435,20 +579,11 @@ test("after a continue on another account, later turns and Regenerate keep it", 
   await sendPrompt(page);
   await expect(card(page)).toBeVisible();
   // The continue runs to the end on the chosen account.
-  await page.evaluate(() => {
-    (window as typeof window & { __harnessChatStreamFailure?: unknown }).__harnessChatStreamFailure =
-      null;
-  });
+  await allowNextTurn(page);
   await card(page).locator('[data-agent-stop-target="claude:claude-personal"]').click();
   await expect(card(page)).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Regenerate" }).last()).toBeEnabled();
-  await page.getByRole("button", { name: "Regenerate" }).last().click();
-  await expect.poll(async () => (await chatRegenerates(page)).length).toBe(1);
-  expect((await chatRegenerates(page))[0]).toEqual({
-    conversationId,
-    accountId: "claude-personal",
-  });
-  await expect(page.getByRole("button", { name: "Regenerate" }).last()).toBeEnabled();
+  const regenerate = page.getByRole("button", { name: "Regenerate" }).last();
+  await expect(regenerate).toBeEnabled();
   await page.waitForTimeout(500);
   await sendPrompt(page);
   await expect.poll(async () => (await chatSends(page)).length).toBe(3);
@@ -457,6 +592,17 @@ test("after a continue on another account, later turns and Regenerate keep it", 
     agentBackend: "claude_session",
     accountId: "claude-personal",
     freshSession: false,
+  });
+  // Regenerate a later user prompt, not the synthetic handoff context.
+  await expect(regenerate).toBeEnabled();
+  await regenerate.click();
+  await expect.poll(async () => (await chatRegenerates(page)).length).toBe(1);
+  expect((await chatRegenerates(page))[0]).toMatchObject({
+    conversationId,
+    agentBackend: "claude_session",
+    model: "opus",
+    accountId: "claude-personal",
+    text: PROMPT,
   });
   expect((await invoke<WalletState>(page, "wallet_list")).claude.activeId).toBe("claude-work");
 });
