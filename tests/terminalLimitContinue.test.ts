@@ -298,7 +298,8 @@ test("a native claim on the same refusal revokes automatic permission without de
   store.update(refusal, { phase: "card" });
   fromList([session(limit({ restartAttempted: true }))]);
   assert.equal(store.getSnapshot().entries["pane-a"].automaticAllowed, false);
-  assert.equal(store.getSnapshot().entries["pane-a"].limit, refusal);
+  assert.deepEqual(store.getSnapshot().entries["pane-a"].limit, { ...refusal, restartAttempted: true });
+  store.update(refusal, { phase: "continuing" });
   assert.equal(store.getSnapshot().entries["pane-a"].phase, "card");
 });
 
