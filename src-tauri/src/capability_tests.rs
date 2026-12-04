@@ -7,6 +7,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
+#[path = "../tests/ipc_acl/mod.rs"]
+mod ipc_acl;
+
 /// The tray panel invokes these commands. tray.rs also rejects them from every
 /// window other than the tray panel (require_panel).
 const PANEL_COMMANDS: &[&str] = &["tray_get_snapshot", "tray_action", "tray_resize"];
