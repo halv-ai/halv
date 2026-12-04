@@ -158,6 +158,7 @@ export function TerminalLimitCard({ sessionId }: { sessionId: string }) {
                   data-primary={index === 0 ? "" : undefined}
                   key={`${target.kind}:${target.accountId}`}
                   onClick={() => continueOn(target)}
+                  title={terminalLimitTargetLabel(target, t)}
                   type="button"
                 >
                   {terminalLimitTargetLabel(target, t)}

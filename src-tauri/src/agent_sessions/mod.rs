@@ -921,6 +921,21 @@ const CODEX_PAID_API_VARIABLES: &[&str] = &[
     "CODEX_OPENAI_BASE_URL",
 ];
 
+/// A ChatGPT login alone cannot attest that an interactive Codex launch
+/// will not consume or reload paid credits. Do not let the source exit while
+/// we have no subscription-only control for this CLI surface.
+pub(crate) const CODEX_TERMINAL_BILLING_UNVERIFIED: &str =
+    "Halv cannot verify subscription-only billing for the Codex terminal. The Claude pane stays open.";
+
+pub(crate) async fn verify_claude_terminal_destination(
+    account: &crate::wallet::SessionAccount,
+) -> AgentSessionResult<String> {
+    if claude::find_binary().is_none() {
+        return Err("Claude Code is not installed. The current pane stays open.".to_string());
+    }
+    claude::check_subscription_account(account).await
+}
+
 /// Checks the request of a usage limit continuation before the launch.
 /// `codex_subscription` tells if the Codex account (`None` is the active
 /// one) has a ChatGPT subscription login.
@@ -995,9 +1010,45 @@ fn apply_limit_continuation(
     }
 }
 
-/// The transcript of a Claude CLI session in the projects folder that Halv
-/// reads. The id must be a plain file name.
-fn claude_limit_transcript(cwd: &Path, cli_session_id: &str) -> Option<PathBuf> {
+fn pin_claude_terminal_subscription(spec: &mut LaunchSpec, token: String) {
+    // Keep the recorded account directory and the settings file supplied by
+    // Halv, but do not read per-project or user settings that can pick an
+    // alternate provider or credential source. Use the token just checked.
+    let deny_inherited = |name: &std::ffi::OsStr| {
+        let name = name.to_string_lossy().to_ascii_uppercase();
+        name != "CLAUDE_CONFIG_DIR"
+            && (name.starts_with("ANTHROPIC_")
+                || name.starts_with("CLAUDE_CODE_")
+                || name.starts_with("CLAUDE_SECURESTORAGE_"))
+    };
+    spec.env.retain(|(name, _)| !deny_inherited(name));
+    for (name, _) in std::env::vars_os() {
+        if deny_inherited(&name) && !spec.env_remove.contains(&name) {
+            spec.env_remove.push(name);
+        }
+    }
+    let verified = [
+        (
+            "ANTHROPIC_BASE_URL",
+            "https://api.anthropic.com".to_string(),
+        ),
+        ("CLAUDE_CODE_DISABLE_FAST_MODE", "1".to_string()),
+        ("DISABLE_EXTRA_USAGE_COMMAND", "1".to_string()),
+        ("CLAUDE_CODE_OAUTH_TOKEN", token),
+    ];
+    for (name, value) in verified {
+        spec.env_remove.retain(|removed| removed != name);
+        spec.env.retain(|(set, _)| set != name);
+        spec.env.push((name.into(), value.into()));
+    }
+    // The continuation prompt (if any) must stay in the positional slot.
+    spec.args
+        .splice(0..0, ["--setting-sources".into(), "".into()]);
+}
+
+/// The transcript of a Claude CLI session in its recorded projects folder.
+/// The id must be a plain file name.
+fn claude_limit_transcript(projects: &Path, cwd: &Path, cli_session_id: &str) -> Option<PathBuf> {
     if cli_session_id.is_empty()
         || !cli_session_id
             .bytes()
@@ -1005,14 +1056,12 @@ fn claude_limit_transcript(cwd: &Path, cli_session_id: &str) -> Option<PathBuf> 
     {
         return None;
     }
-    let projects = claude::transcript_projects_directory()?;
-    let folder = claude_projects::project_folder(cwd);
-    let name = format!("{cli_session_id}.jsonl");
-    let path = folder.directory_in(&projects).join(&name);
-    if path.is_file() {
-        return Some(path);
+    let projects = projects.canonicalize().ok()?;
+    let directory = claude_projects::project_folder(cwd).directory_in(&projects);
+    if directory.canonicalize().ok()? != directory {
+        return None;
     }
-    folder.transcript_in_other_folder(&projects, &name)
+    Some(directory.join(format!("{cli_session_id}.jsonl")))
 }
 
 /// The continuation context of a Claude terminal pane at a usage limit: the
@@ -1023,23 +1072,44 @@ fn claude_limit_transcript(cwd: &Path, cli_session_id: &str) -> Option<PathBuf> 
 pub fn agent_terminal_limit_context(
     manager: tauri::State<'_, AgentSessionManager>,
     session_id: String,
+    cli_session_id: String,
+    refusal_uuid: String,
 ) -> AgentSessionResult<claude_limit::TerminalLimitContext> {
     let session = manager
         .list()
         .into_iter()
         .find(|session| session.id == session_id)
         .ok_or_else(|| "The agent session is gone.".to_string())?;
-    if session.agent_kind != AgentKind::Claude || session.mode != SessionMode::TerminalEmbedded {
-        return Err("Only a Claude terminal pane has a usage limit context.".to_string());
+    if session.agent_kind != AgentKind::Claude
+        || session.mode != SessionMode::TerminalEmbedded
+        || session.lane_kind != SessionLaneKind::ClaudeSubscription
+        || session.cli_session_id.as_deref() != Some(&*cli_session_id)
+        || session.status != "running"
+    {
+        return Err(
+            "Only the current Claude subscription pane has a usage limit context.".to_string(),
+        );
     }
-    let path = session
-        .cli_session_id
-        .as_deref()
-        .and_then(|cli_session_id| claude_limit_transcript(Path::new(&session.cwd), cli_session_id))
+    let path = crate::wallet::recorded_claude_projects(&session.id)
+        .and_then(|projects| {
+            claude_limit_transcript(&projects, Path::new(&session.cwd), &cli_session_id)
+        })
         .ok_or_else(|| "Halv could not find the transcript of this session.".to_string())?;
     let rows = claude_limit::read_tail_rows(&path, claude_limit::TRANSCRIPT_TAIL_BYTES)
-        .map_err(|error| format!("Halv could not read the transcript of this session: {error}"))?;
-    Ok(claude_limit::limit_context(&rows))
+        .map_err(|_| "Halv could not read the transcript of this session.".to_string())?;
+    let started_at = chrono::DateTime::parse_from_rfc3339(&session.created_at)
+        .ok()
+        .and_then(|time| u64::try_from(time.timestamp_millis()).ok())
+        .ok_or_else(|| "Halv could not confirm when the pane started.".to_string())?;
+    let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
+    claude_limit::context_for_current_refusal(
+        &rows,
+        &cli_session_id,
+        &refusal_uuid,
+        started_at,
+        now,
+    )
+    .ok_or_else(|| "Halv could not confirm which request reached the usage limit.".to_string())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6667,6 +6737,11 @@ impl SessionLauncher<'_> {
             if !matches!(req.surface_mode, LaunchSurfaceMode::Embedded { .. }) {
                 return Err("A usage limit continuation runs in a Halv terminal pane.".to_string());
             }
+            // The interactive CLI does not share the billing gate of the
+            // app-server chat dispatch. A login is not sufficient proof.
+            if continuation == LimitContinuation::Codex {
+                return Err(CODEX_TERMINAL_BILLING_UNVERIFIED.to_string());
+            }
             check_limit_continuation(
                 continuation,
                 req.agent_kind,
@@ -6683,12 +6758,14 @@ impl SessionLauncher<'_> {
         // Routing sends task briefs to halv.ai. A launch routes only after
         // the user allowed that once (ADR 0023). Until then, a launch with
         // the switch on starts without routing.
-        let task_routing = self.preferences.effective_task_routing()?;
+        let task_routing =
+            req.limit_continuation.is_none() && self.preferences.effective_task_routing()?;
         let worker_lane = self.preferences.worker_lane()?;
         let tier_agents = self.preferences.routing_tier_agents()?;
-        let workflow_routing = self.preferences.effective_workflow_routing()?;
-        let ask_brief_sharing =
-            brief_sharing_question_needed(&self.preferences.get()?, req.agent_kind);
+        let workflow_routing =
+            req.limit_continuation.is_none() && self.preferences.effective_workflow_routing()?;
+        let ask_brief_sharing = req.limit_continuation.is_none()
+            && brief_sharing_question_needed(&self.preferences.get()?, req.agent_kind);
         let claude_ultracode = self.preferences.claude_ultracode()?;
         let permission_mode = match req.permission_mode_source {
             PermissionModeSource::Requested(permission_mode) => canonical_permission_mode(
@@ -6699,7 +6776,11 @@ impl SessionLauncher<'_> {
             .to_string(),
             PermissionModeSource::Inherited(permission_mode) => permission_mode,
         };
-        let session_proxy = session_proxy_context(req.agent_kind, &req.lane, self.sidecar).await?;
+        let session_proxy = if req.limit_continuation.is_some() {
+            None
+        } else {
+            session_proxy_context(req.agent_kind, &req.lane, self.sidecar).await?
+        };
         // The engine switch can change between the preference read and the
         // context. A lane without an engine port goes direct.
         let claude_subscription_proxy = claude_subscription_proxy
@@ -6743,6 +6824,7 @@ impl SessionLauncher<'_> {
             req.previous_session_id.as_deref(),
             req.resume_cli_session_id.as_deref(),
         ) {
+            (AgentKind::Claude, _, _, _) if req.limit_continuation.is_some() => ResumeMissing::Fail,
             (AgentKind::Claude, ResumeMissing::StartFresh, Some(previous), Some(cli_id))
                 if crate::wallet::previous_claude_requires_strict_resume(
                     previous, &cwd_path, cli_id,
@@ -6780,6 +6862,11 @@ impl SessionLauncher<'_> {
         )?;
         if let Some(continuation) = req.limit_continuation {
             apply_limit_continuation(&mut launch_spec, continuation, req.agent_kind);
+            let account = launch_account.as_ref().ok_or_else(|| {
+                "Halv could not resolve the destination subscription account.".to_string()
+            })?;
+            let token = verify_claude_terminal_destination(account).await?;
+            pin_claude_terminal_subscription(&mut launch_spec, token);
         }
         let project_name = project_name(self.storage, req.project_id, &cwd_path)?;
         let project_name = (req.surface_mode != LaunchSurfaceMode::Ghostty).then_some(project_name);
@@ -9604,7 +9691,7 @@ mod tests {
     fn the_limit_context_reads_only_a_plain_session_id() {
         let cwd = std::env::temp_dir();
         for id in ["../escape", "a/b", "", "id.jsonl", "id\\x"] {
-            assert_eq!(claude_limit_transcript(&cwd, id), None, "{id}");
+            assert_eq!(claude_limit_transcript(&cwd, &cwd, id), None, "{id}");
         }
     }
 

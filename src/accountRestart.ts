@@ -331,7 +331,11 @@ export function restartPaneOnAccount<Row, Saved>(
 ): Promise<"done" | "later" | "gone"> {
   return restartPaneOnActiveAccount(sessionId, {
     ...steps,
-    check: () => steps.check(accountId),
+    check: async () => {
+      const check = await steps.check(accountId);
+      // A refusal already belongs to a turn. A fresh launch would lose it.
+      return check.fresh ? { blocker: "transcriptMissing", fresh: false } : check;
+    },
     resume: (row, saved, resumeMissing) => steps.resume(row, saved, resumeMissing, accountId),
   });
 }

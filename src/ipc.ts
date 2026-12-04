@@ -704,7 +704,10 @@ export interface IpcContract {
   agent_session_send: { args: AgentSessionSendArgs; result: void };
   agent_terminal_create: { args: AgentTerminalCreateArgs; result: AgentSession };
   agent_terminal_duplicate: { args: AgentTerminalDuplicateArgs; result: AgentSession };
-  agent_terminal_limit_context: { args: AgentSessionIdArgs; result: TerminalLimitContext };
+  agent_terminal_limit_context: {
+    args: AgentSessionIdArgs & { cliSessionId: string; refusalUuid: string };
+    result: TerminalLimitContext;
+  };
   analytics_attribution_get: { args: undefined; result: AnalyticsAttribution };
   analytics_flush: { args: undefined; result: void };
   analytics_install_id: { args: undefined; result: string };

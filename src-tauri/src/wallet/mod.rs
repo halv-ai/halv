@@ -1291,6 +1291,19 @@ pub(crate) fn pinned_codex_launch_home(session_id: &str) -> Option<PathBuf> {
     }
 }
 
+/// Returns the projects directory of the Claude account recorded at launch.
+/// Never consult the current wallet selection for a running pane.
+pub(crate) fn recorded_claude_projects(session_id: &str) -> Option<PathBuf> {
+    let provider = WalletProvider::Claude;
+    let home = LAUNCHES.lock().ok()?.as_ref()?.home(session_id)?.clone();
+    match native_recorded_home(provider, home)? {
+        launches::LaunchHome::Folder(home) => Some(home.join("projects")),
+        launches::LaunchHome::System => {
+            claude::default_config_dir().map(|home| home.join("projects"))
+        }
+    }
+}
+
 /// Só as lanes de assinatura de Claude e Codex aceitam uma conta explícita.
 pub(crate) fn check_launch_account(
     agent_kind: AgentKind,
@@ -1739,10 +1752,11 @@ pub fn wallet_stale_sessions(
 /// target is that account for this pane only, and the active account does
 /// not change (a continuation after a usage limit).
 #[tauri::command]
-pub fn wallet_restart_check(
+pub async fn wallet_restart_check(
     manager: State<'_, AgentSessionManager>,
     session_id: String,
     account_id: Option<String>,
+    target_agent: Option<AgentKind>,
 ) -> Result<restart_check::WalletRestartCheck, String> {
     let session = manager
         .list()
@@ -1752,6 +1766,9 @@ pub fn wallet_restart_check(
     let Some(provider) = subscription_provider(session.agent_kind, session.lane_kind) else {
         return Err("This session does not use an account from the wallet.".to_string());
     };
+    if target_agent == Some(AgentKind::Codex) {
+        return Err(crate::agent_sessions::CODEX_TERMINAL_BILLING_UNVERIFIED.to_string());
+    }
     let Some(cli_session_id) = session.cli_session_id.as_deref() else {
         return Ok(restart_check::WalletRestartCheck {
             blocker: Some(restart_check::RestartBlocker::TranscriptMissing),
@@ -1779,13 +1796,26 @@ pub fn wallet_restart_check(
         .and_then(|registry| registry.home(&session.id).cloned());
     let previous = previous.and_then(|home| native_recorded_home(provider, home));
     let cwd = PathBuf::from(&session.cwd);
-    Ok(restart_check::check(
-        &target,
-        &system,
-        provider,
-        previous.as_ref(),
-        |home| restart_check::transcript_exists(provider, home, &cwd, cli_session_id),
-    ))
+    let check = restart_check::check(&target, &system, provider, previous.as_ref(), |home| {
+        restart_check::transcript_exists(provider, home, &cwd, cli_session_id)
+    });
+    if account_id.is_some()
+        && provider == WalletProvider::Claude
+        && check.blocker.is_none()
+        && !check.fresh
+    {
+        let account = session_account(
+            AgentKind::Claude,
+            session.lane_kind,
+            account_id.as_deref(),
+            None,
+        )?
+        .ok_or_else(|| {
+            "Halv could not resolve the destination subscription account.".to_string()
+        })?;
+        crate::agent_sessions::verify_claude_terminal_destination(&account).await?;
+    }
+    Ok(check)
 }
 
 /// True when a Codex launch on `account_id` (`None` is the active account)

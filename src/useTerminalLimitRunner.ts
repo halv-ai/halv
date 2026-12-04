@@ -4,8 +4,8 @@
 // 1. Halv records the limit of the account, so no pane offers that account
 //    until it resets, and it lists the targets.
 // 2. With the setting on, a refusal record that allows it, and at least one
-//    target, Halv waits up to 10 s for a second source: the StopFailure hook
-//    of the pane, or the limit text on the pane screen. With both, Halv
+//    target, Halv waits up to 10 s for the StopFailure hook of this pane.
+//    Rendered text can survive a turn, so it does not authorize replay. Halv
 //    continues by itself, one attempt for each target.
 // 3. Else the pane shows the card, and the user picks a target.
 import { useEffect, useRef } from "react";
@@ -17,7 +17,6 @@ import { terminalActivityStore } from "./terminalActivityStore.ts";
 import {
   paneRestsAtLimit,
   recordAllowsAutomatic,
-  screenShowsLimit,
   SECOND_SOURCE_WINDOW_MS,
   stopFailureAgrees,
   terminalLimitMode,
@@ -52,10 +51,7 @@ export function currentTerminalLimitTargets(sessionId: string): TerminalLimitTar
 function secondSourceAgrees(sessionId: string) {
   const entry = terminalLimitStore.getSnapshot().entries[sessionId];
   if (!entry) return false;
-  return (
-    stopFailureAgrees(entry.limit, terminalActivityStore.getSnapshot().agentStatuses[sessionId]) ||
-    screenShowsLimit(terminalLimitStore.screenLines(sessionId))
-  );
+  return stopFailureAgrees(entry.limit, terminalActivityStore.getSnapshot().agentStatuses[sessionId]);
 }
 
 async function waitFor(condition: () => boolean, timeoutMs: number, alive: () => boolean) {

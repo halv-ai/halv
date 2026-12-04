@@ -2937,8 +2937,12 @@ export class FixtureTransport implements Transport {
         // A visual test can set a blocker before the page loads.
         const harness = globalThis as {
           __harnessRestartBlocker?: string;
+          __harnessCodexPreflightUnavailable?: boolean;
           __harnessRestartChecks?: Array<{ sessionId: string; accountId: string | null }>;
         };
+        if (args.targetAgent === "codex" && harness.__harnessCodexPreflightUnavailable) {
+          throw new Error("Halv cannot verify subscription-only billing for the Codex terminal. The Claude pane stays open.");
+        }
         (harness.__harnessRestartChecks ??= []).push({
           sessionId: stringArg(args, "sessionId"),
           accountId: typeof args.accountId === "string" ? args.accountId : null,
@@ -2952,8 +2956,14 @@ export class FixtureTransport implements Transport {
         const session = this.agentSessions.find(
           (candidate) => candidate.id === stringArg(args, "sessionId"),
         );
-        if (!session || session.agentKind !== "claude" || session.mode !== "terminal_embedded") {
-          throw new Error("Only a Claude terminal pane has a usage limit context.");
+        if (
+          !session ||
+          session.agentKind !== "claude" ||
+          session.mode !== "terminal_embedded" ||
+          session.cliSessionId !== stringArg(args, "cliSessionId") ||
+          stringArg(args, "refusalUuid") !== `refusal-${session.id}`
+        ) {
+          throw new Error("Halv could not confirm which request reached the usage limit.");
         }
         const harness = globalThis as { __harnessLimitContext?: unknown };
         return clone(

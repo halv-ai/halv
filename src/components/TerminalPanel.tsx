@@ -124,9 +124,11 @@ import {
 } from "../accountRestart";
 import { useAccountRestartRunner } from "../useAccountRestartRunner";
 import { walletStore } from "../accountWallet";
-import { routeKey } from "../agentAutoContinue";
+import { autoContinueSetting, routeKey } from "../agentAutoContinue";
 import {
   limitedAccountEmail,
+  paneRestsAtLimit,
+  stopFailureAgrees,
   terminalHandoffMessage,
   terminalLimitStore,
   terminalTargetRoute,
@@ -2505,6 +2507,7 @@ export function TerminalPanel({
     const entry = terminalLimitStore.getSnapshot().entries[sessionId];
     if (!entry) return "gone";
     const { limit } = entry;
+    const turnSeq = terminalActivityStore.getSnapshot().agentStatuses[sessionId]?.turnSeq;
     const scopeKey = storageKeyRef.current;
     const wallet = walletStore.getSnapshot().state;
     const previous = limitedAccountEmail(limit, wallet) ?? t("System default");
@@ -2522,6 +2525,17 @@ export function TerminalPanel({
     const steps = {
       ...base,
       stop: () => {
+        const current = terminalLimitStore.getSnapshot().entries[sessionId]?.limit;
+        const status = terminalActivityStore.getSnapshot().agentStatuses[sessionId];
+        if (
+          current !== limit ||
+          status?.turnSeq !== turnSeq ||
+          Date.now() >= limit.resetsAt ||
+          !paneRestsAtLimit(status) ||
+          (automatic && (!autoContinueSetting.getSnapshot().enabled || !stopFailureAgrees(limit, status)))
+        ) {
+          throw new Error(t("Halv could not read the request that stopped."));
+        }
         stoppedForLimitRef.current.add(sessionId);
         return base.stop();
       },
@@ -2541,9 +2555,18 @@ export function TerminalPanel({
           messages: paneRestartMessages(t, false),
         });
       }
+      // Do not end the source or read the handoff if the destination billing
+      // cannot be verified before dispatch.
+      const check = await ipc.wallet.restartCheck({ sessionId, accountId: target.accountId, targetAgent: "codex" });
+      if (check.blocker) throw new Error(paneRestartMessages(t, false).blocked[check.blocker]);
       // Read the context while the Claude process still runs. The context
       // goes to Codex only after this step: a click, or the automatic rule.
-      const context = await ipc.agent.terminalLimitContext({ sessionId });
+      const context = await ipc.agent.terminalLimitContext({
+        sessionId,
+        cliSessionId: limit.cliSessionId,
+        refusalUuid: limit.refusalUuid,
+      });
+      if (automatic && context.toolActivity) return "later";
       const initialPrompt = terminalHandoffMessage(context, limit);
       if (!initialPrompt) {
         throw new Error(t("Halv could not read the request that stopped."));

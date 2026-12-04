@@ -17,7 +17,6 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::HashMap,
-    fs::File,
     io::{self, Read, Seek, SeekFrom},
     path::Path,
 };
@@ -225,20 +224,15 @@ pub(crate) fn refusal_chain(rows: &[Value], refusal: &LimitRefusal) -> RefusalCh
 /// Reads the complete JSON records in the last `max_bytes` of a transcript.
 /// A partial first or last line is dropped.
 pub(crate) fn read_tail_rows(path: &Path, max_bytes: u64) -> io::Result<Vec<Value>> {
-    let mut file = File::open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "the transcript is not a file",
-        ));
-    }
-    let start = metadata.len().saturating_sub(max_bytes);
+    let (mut file, length) = super::claude::open_transcript(path)?;
+    let start = length.saturating_sub(max_bytes);
     file.seek(SeekFrom::Start(start))?;
     let mut buffer = Vec::new();
     file.take(max_bytes).read_to_end(&mut buffer)?;
     let text = String::from_utf8_lossy(&buffer);
-    let mut lines = text.split('\n');
+    // A valid JSON object without its newline may still be in flight.
+    let complete_end = text.rfind('\n').map_or(0, |end| end + 1);
+    let mut lines = text[..complete_end].split_terminator('\n');
     if start > 0 {
         lines.next();
     }
@@ -273,8 +267,79 @@ fn clip(text: &str) -> String {
     }
 }
 
+/// Correlates a handoff with the current refusal, not the latest user text in
+/// the file. A later main-chain turn or an ambiguous parent chain invalidates
+/// the handoff. Include only ancestors of the refusal in the context.
+pub(super) fn context_for_current_refusal(
+    rows: &[Value],
+    cli_session_id: &str,
+    refusal_uuid: &str,
+    session_started_at: u64,
+    now: u64,
+) -> Option<TerminalLimitContext> {
+    let mut rows = rows
+        .iter()
+        .filter(|row| {
+            row.get("sessionId").and_then(Value::as_str) == Some(cli_session_id)
+                && row.get("isSidechain").and_then(Value::as_bool) != Some(true)
+                && row.get("isMeta").and_then(Value::as_bool) != Some(true)
+                && matches!(
+                    row.get("type").and_then(Value::as_str),
+                    Some("user" | "assistant" | "attachment")
+                )
+        })
+        .collect::<Vec<_>>();
+    let tail = rows.iter().rfind(|row| {
+        matches!(
+            row.get("type").and_then(Value::as_str),
+            Some("user" | "assistant")
+        )
+    })?;
+    let refusal = parse_refusal(tail)?;
+    if refusal.uuid != refusal_uuid
+        || !refusal
+            .at
+            .is_some_and(|at| (session_started_at..=now).contains(&at))
+        || refusal.resets_at <= now
+    {
+        return None;
+    }
+    let mut by_uuid = HashMap::new();
+    for row in rows.drain(..) {
+        if let Some(id) = row.get("uuid").and_then(Value::as_str) {
+            if by_uuid.insert(id, row).is_some() {
+                return None;
+            }
+        }
+    }
+    let mut parent = refusal.parent_uuid.as_deref();
+    let mut chain = Vec::new();
+    let mut prompt_known = false;
+    let mut tool_activity = refusal.failed_response_had_no_tool_call == Some(false);
+    for _ in 0..MAX_CHAIN_STEPS {
+        let Some(row) = parent.and_then(|id| by_uuid.remove(id)) else {
+            break;
+        };
+        if !prompt_known {
+            match classify(row) {
+                RecordKind::Prompt => prompt_known = true,
+                RecordKind::Tool => tool_activity = true,
+                RecordKind::Other => {}
+            }
+        }
+        chain.push(row);
+        parent = row.get("parentUuid").and_then(Value::as_str);
+    }
+    if !prompt_known {
+        return None;
+    }
+    let mut context = limit_context(chain.into_iter().rev());
+    context.tool_activity |= tool_activity;
+    Some(context)
+}
+
 /// Builds the context from the records at the end of a transcript.
-pub(crate) fn limit_context(rows: &[Value]) -> TerminalLimitContext {
+pub(crate) fn limit_context<'a>(rows: impl IntoIterator<Item = &'a Value>) -> TerminalLimitContext {
     let mut context = TerminalLimitContext::default();
     for row in rows {
         if row.get("isSidechain").and_then(Value::as_bool) == Some(true)
@@ -605,6 +670,46 @@ pub(crate) mod tests {
             only_long.messages[0].content.chars().count(),
             MAX_CONTEXT_MESSAGE_CHARS
         );
+    }
+
+    #[test]
+    fn only_the_current_refusal_supplies_handoff_context() {
+        let in_session = |mut row: Value| {
+            row["sessionId"] = json!("cli-a");
+            row
+        };
+        let rows = vec![
+            in_session(prompt("prior", None, "Earlier request")),
+            in_session(prompt("ask", Some("prior"), "Refused request")),
+            in_session(tool_use("tool", "ask")),
+            in_session(tool_result("result", "tool")),
+            in_session(attachment("attach", "result")),
+            in_session(refusal("refused", "attach", "seven_day", Some(false))),
+        ];
+        let start = 1_796_385_600_000;
+        let now = start + 6_000;
+        let get = |rows: &[Value], cli: &str, id: &str, started_at, now| {
+            context_for_current_refusal(rows, cli, id, started_at, now)
+        };
+        let context = get(&rows, "cli-a", "refused", start, now).unwrap();
+        assert!(context.tool_activity);
+        let included = context
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(included, ["Earlier request", "Refused request"]);
+        assert!(get(&rows, "cli-b", "refused", start, now).is_none());
+        assert!(get(&rows, "cli-a", "other", start, now).is_none());
+        assert!(get(&rows, "cli-a", "refused", now, now).is_none());
+        assert!(get(&rows, "cli-a", "refused", start, 1_796_817_600_000).is_none());
+        let mut advanced = rows;
+        advanced.push(in_session(prompt(
+            "new",
+            Some("refused"),
+            "Unrelated request",
+        )));
+        assert!(get(&advanced, "cli-a", "refused", start, now).is_none());
     }
 
     #[test]

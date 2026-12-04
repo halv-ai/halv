@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom},
+    io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
@@ -743,9 +743,8 @@ fn read_claude_refusals(
     path: &Path,
     cursor: &mut ClaudeLimitCursor,
 ) -> Option<(bool, Vec<claude_limit::LimitRefusal>)> {
-    let mut file = fs::File::open(path).ok()?;
-    let file_len = file.metadata().ok()?.len();
-    if file_len < cursor.offset {
+    let (mut file, file_len) = claude::open_transcript(path).ok()?;
+    if file_len < cursor.offset || file_len - cursor.offset > claude_limit::TRANSCRIPT_TAIL_BYTES {
         cursor.offset = 0;
         cursor.initialized = false;
     }
@@ -756,7 +755,7 @@ fn read_claude_refusals(
         skip_partial = cursor.offset > 0;
     }
     file.seek(SeekFrom::Start(cursor.offset)).ok()?;
-    let mut reader = BufReader::new(file);
+    let mut reader = BufReader::new(file.take(claude_limit::TRANSCRIPT_TAIL_BYTES));
     let mut refusals = Vec::new();
     let mut line = String::new();
     loop {
