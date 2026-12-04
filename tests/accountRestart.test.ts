@@ -8,6 +8,7 @@ import {
   endedSessionIds,
   mergeStaleSessions,
   nextRestartablePane,
+  paneRestartMessages,
   restartPaneOnActiveAccount,
   waitForTerminalExit,
   type AccountRestartEntry,
@@ -65,11 +66,62 @@ test("the summary splits the panes that ask from the panes that wait", () => {
   assert.deepEqual(accountRestartSummary(entries, "codex"), {
     askIds: ["a", "b"],
     pendingCount: 2,
+    signedInAgain: false,
   });
   assert.deepEqual(accountRestartSummary(entries, "claude"), {
     askIds: ["e"],
     pendingCount: 0,
+    signedInAgain: false,
   });
+});
+
+test("the summary says sign-in again only when every pane of the provider runs the same account", () => {
+  const again = (sessionId: string, phase: AccountRestartEntry["phase"]): AccountRestartEntry => ({
+    sessionId,
+    provider: "claude",
+    previousAccountId: "legacy-claude",
+    nextAccountId: "legacy-claude",
+    phase,
+    error: null,
+  });
+  const entries = { a: again("a", "ask"), b: again("b", "queued"), c: entry("c", "ask") };
+  assert.deepEqual(accountRestartSummary(entries, "claude"), {
+    askIds: ["a"],
+    pendingCount: 1,
+    signedInAgain: true,
+  });
+  // A real switch of another provider does not change it.
+  assert.equal(accountRestartSummary(entries, "codex").signedInAgain, false);
+  // A mix of a sign-in again and a real switch keeps the account copy.
+  assert.equal(
+    accountRestartSummary({ ...entries, d: entry("d", "ask", "claude") }, "claude").signedInAgain,
+    false,
+  );
+  // No pane, no prompt.
+  assert.equal(accountRestartSummary({}, "claude").signedInAgain, false);
+});
+
+test("the restart errors of a sign-in again never send the user to another account", () => {
+  const t = (key: string) => key;
+  const again = paneRestartMessages(t, true);
+  const all = [
+    again.noCliSession,
+    again.resumeFailed,
+    again.resumeTranscriptMissing,
+    ...Object.values(again.blocked),
+  ];
+  for (const message of all) {
+    assert.doesNotMatch(message, /new account|old account|Switch back/);
+  }
+  // A refused restart leaves the pane as it is.
+  for (const message of Object.values(again.blocked)) {
+    assert.match(message, /This session stays as it is, on its old sign-in\./);
+  }
+  assert.match(again.resumeTranscriptMissing, /Start fresh/);
+  // A real switch keeps the account copy.
+  const switched = paneRestartMessages(t, false);
+  assert.match(switched.resumeTranscriptMissing, /Switch back to the old account/);
+  assert.match(switched.blocked.transcriptMissing, /The session stays on the old account\./);
 });
 
 test("only a queued pane of this panel restarts, and never during a turn", () => {

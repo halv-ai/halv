@@ -17,6 +17,7 @@ import {
   type AgentResumeMissing,
 } from "./agentSessions.ts";
 import type { TerminalSession } from "./types.ts";
+import type { Translate } from "./i18n/runtime.tsx";
 
 /**
  * "ask" waits for the user. "queued" restarts when the pane rests.
@@ -75,6 +76,8 @@ export type AccountRestartSummary = {
   askIds: string[];
   // Panes that restart when they rest, or restart now.
   pendingCount: number;
+  // True when every pane runs an old sign-in of the same account.
+  signedInAgain: boolean;
 };
 
 /**
@@ -95,13 +98,19 @@ export function accountRestartSummary(
 ): AccountRestartSummary {
   const askIds: string[] = [];
   let pendingCount = 0;
+  let signedInAgain = true;
   for (const entry of Object.values(entries)) {
     if (entry.provider !== provider) continue;
     if (restartAwaitsAnswer(entry)) askIds.push(entry.sessionId);
     else pendingCount += 1;
+    if (!isAccountSignedInAgain(entry)) signedInAgain = false;
   }
   askIds.sort();
-  return { askIds, pendingCount };
+  return {
+    askIds,
+    pendingCount,
+    signedInAgain: signedInAgain && askIds.length + pendingCount > 0,
+  };
 }
 
 /**
@@ -198,6 +207,54 @@ export type PaneRestartSteps<Row, Saved> = {
     blocked: Record<WalletRestartBlocker, string>;
   };
 };
+
+export type PaneRestartMessages = PaneRestartSteps<unknown, unknown>["messages"];
+
+/**
+ * The errors of a pane restart. After a sign-in again of the same account,
+ * there is no other account to go back to: the errors name the old and the
+ * new sign-in, and say that a refused restart left the pane as it was.
+ */
+export function paneRestartMessages(t: Translate, signedInAgain: boolean): PaneRestartMessages {
+  if (signedInAgain) {
+    return {
+      noCliSession: t("Halv cannot resume this session. Restart it yourself to use the new sign-in."),
+      resumeFailed: t("Halv could not restart this session. Select Resume to try again."),
+      resumeTranscriptMissing: t(
+        "The new sign-in cannot open this conversation. Select Start fresh to start a new session on this account.",
+      ),
+      blocked: {
+        accountFolderMissing: t(
+          "The folder of the new sign-in is missing. This session stays as it is, on its old sign-in.",
+        ),
+        signedOut: t(
+          "This account is signed out. Sign in to it, then try again. This session stays as it is, on its old sign-in.",
+        ),
+        transcriptMissing: t(
+          "The new sign-in cannot open this conversation. This session stays as it is, on its old sign-in.",
+        ),
+      },
+    };
+  }
+  return {
+    noCliSession: t("Halv cannot resume this session. Restart it yourself to use the new account."),
+    resumeFailed: t("Halv could not restart this session. Select Resume to try again."),
+    resumeTranscriptMissing: t(
+      "The new account cannot open this conversation. Switch back to the old account, then select Resume.",
+    ),
+    blocked: {
+      accountFolderMissing: t(
+        "The folder of the new account is missing. The session stays on the old account.",
+      ),
+      signedOut: t(
+        "The new account is signed out. Sign in to it, then try again. The session stays on the old account.",
+      ),
+      transcriptMissing: t(
+        "The new account cannot open this conversation. The session stays on the old account.",
+      ),
+    },
+  };
+}
 
 /**
  * Restarts one agent pane on the active account: it stops the old

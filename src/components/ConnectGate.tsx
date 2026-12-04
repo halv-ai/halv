@@ -443,8 +443,8 @@ export function ConnectGate({
           </p>
         </header>
 
-        {/* Both gate states list the accounts that must sign in again. In
-            the optional state, the active account of a provider can be one. */}
+        {/* Both gate states list every account that must sign in again
+            (needsSignIn), active or not, for each provider. */}
         {WALLET_PROVIDERS.flatMap((provider) =>
           wallet[provider].accounts.filter((account) => account.needsSignIn).map((account) => (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-surface-border/30 bg-surface-panel px-4 py-3" key={`${provider}:${account.id}`}>

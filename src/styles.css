@@ -5165,6 +5165,11 @@ a.bg-accent:hover {
 
 .workspace-tab-menu-label { min-width: 0; flex: 1 1 auto; }
 
+/* The agent name stays on one line next to a long translated badge: the
+   menu grows to fit this entry instead. A button with a percentage width
+   adds nothing to the menu's min-content width, so it needs a min-width. */
+.workspace-tab-menu-item[data-agent-sign-in] { min-width: max-content; }
+
 .workspace-tab-menu-item kbd {
   color: rgb(var(--content-muted));
   font-family: ui-monospace, "SF Mono", monospace;

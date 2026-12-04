@@ -112,6 +112,8 @@ import {
 import { registerTerminalShellRequest } from "../terminalShellRequest";
 import {
   accountRestartStore,
+  isAccountSignedInAgain,
+  paneRestartMessages,
   restartPaneOnActiveAccount,
   waitForTerminalExit,
 } from "../accountRestart";
@@ -2363,6 +2365,9 @@ export function TerminalPanel({
   resumeSessionRef.current = resumeSession;
   useAccountRestartRunner(Object.values(paneSessionIds), (sessionId) => {
     const scopeKey = storageKeyRef.current;
+    const restartEntry = accountRestartStore.getSnapshot().entries[sessionId];
+    // The same account signed in again has no other account to go back to.
+    const restartSignedInAgain = restartEntry !== undefined && isAccountSignedInAgain(restartEntry);
     const restart = restartPaneOnActiveAccount(sessionId, {
       find: () => {
         const paneId = paneIdForSession(paneSessionIdsRef.current, sessionId);
@@ -2427,24 +2432,7 @@ export function TerminalPanel({
           refreshAgentSessions: () => agentSessionStore.refreshSessions(),
         });
       },
-      messages: {
-        noCliSession: t("Halv cannot resume this session. Restart it yourself to use the new account."),
-        resumeFailed: t("Halv could not restart this session. Select Resume to try again."),
-        resumeTranscriptMissing: t(
-          "The new account cannot open this conversation. Switch back to the old account, then select Resume.",
-        ),
-        blocked: {
-          accountFolderMissing: t(
-            "The folder of the new account is missing. The session stays on the old account.",
-          ),
-          signedOut: t(
-            "The new account is signed out. Sign in to it, then try again. The session stays on the old account.",
-          ),
-          transcriptMissing: t(
-            "The new account cannot open this conversation. The session stays on the old account.",
-          ),
-        },
-      },
+      messages: paneRestartMessages(t, restartSignedInAgain),
     });
     return restart.finally(() => terminalStopping.delete(sessionId));
   });
