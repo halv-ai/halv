@@ -28,7 +28,7 @@ const makeHandlers = (scope: Record<string, unknown>) => {
 for (const reopen of [false, true]) {
   test(reopen ? "a delayed Pro send cannot show its error after A → B → A"
     : "a delayed Pro send still shows its error in the original visit", async () => {
-    const a = { id: "a", projectId: 1, workflowMode: "build" };
+    const a = { id: "a", projectId: 1, workflowMode: "build", draftOnly: true, messageCount: 0 };
     const draft = Promise.withResolvers<typeof a>();
     const launchedFor: string[] = [];
     const failure = "Fixture terminal failure";
@@ -45,6 +45,8 @@ for (const reopen of [false, true]) {
         banner = typeof next === "function" ? next(banner) : next;
       },
       conversationTargetForNewInput: () => currentConversationIdRef.current,
+      reattachedHandoff: { current: null },
+      replaying: { current: new Set<string>() },
       conversationTurnKey: (id: string) => id,
       conversationTurnState: () => null,
       conversationSendRoute: () => "send",
@@ -54,10 +56,13 @@ for (const reopen of [false, true]) {
       draftSavePromisesRef: { current: new Map([[a.id, draft.promise]]) },
       conversationsRef: { current: [a] },
       clearTurnStop: noOp,
+      turnStopsRef: { current: new Map() },
       navigationGenerationRef: { current: 0 },
       requestProjectIdForInput: (_existing: boolean, projectId: number) => projectId,
-      requestSettingsForConversation: () => ({ model: "claude", agentBackend: "claude" }),
+      requestSettingsForConversation: () => ({ model: "claude", agentBackend: "claude_session" }),
       modelsRef: { current: [] },
+      draftCredentialProfileId: null,
+      featureFlagStore: { getSnapshot: () => ({ agentChat: false }) },
       requestModelForChatModel: () => "claude",
       modeForConversationSelection: () => "agent",
       conversationAccountOverride: () => null,
