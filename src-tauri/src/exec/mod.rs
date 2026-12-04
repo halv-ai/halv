@@ -8050,9 +8050,13 @@ mod tests {
         }
         assert_eq!(result.exit_code, 0, "output={:?}", result.captured_output);
         assert_eq!(result.rtk_route, Some(RtkRouteKind::Rewritten));
-        let expected = "?? rtk-visible.txt";
-        assert_eq!(result.captured_output, expected);
-        assert_eq!(streamed.lock().unwrap().as_slice(), expected.as_bytes());
+        let streamed = streamed.lock().unwrap();
+        let streamed = String::from_utf8_lossy(&streamed);
+        // The system Git shim can also emit unrelated xcrun diagnostics.
+        for output in [result.captured_output.as_str(), streamed.as_ref()] {
+            assert!(output.contains("?? rtk-visible.txt"), "output={output:?}");
+            assert!(!output.contains("[rtk] /!\\"), "output={output:?}");
+        }
     }
 
     #[cfg(target_os = "macos")]
