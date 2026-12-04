@@ -4005,6 +4005,83 @@ mod tests {
     }
 
     #[test]
+    fn restricted_restart_rechecks_account_and_billing_before_fresh_thread_init() {
+        let account = |id| {
+            json!({"id": id, "result": {
+                "requiresOpenaiAuth": true, "account": {"type": "chatgpt", "planType": "plus"}
+            }})
+            .to_string()
+        };
+        let limits = |id, has_credits| {
+            json!({"id": id, "result": {
+                "rateLimits": {"credits": {"hasCredits": has_credits, "unlimited": false}}
+            }})
+            .to_string()
+        };
+        for (has_credits, provider) in [(false, "openai"), (true, "openai"), (false, "other")] {
+            let mut parser = CodexEventParser {
+                require_subscription: true,
+                require_no_credits: true,
+                expected_resume_thread: Some("old-thread".into()),
+                subscription_check: SubscriptionCheck::Pending(None),
+                ..CodexEventParser::default()
+            };
+            parser.allow_fresh_thread_after_resume(Path::new("."), "ask", "old-thread", None);
+            assert!(parser
+                .parse_line(&account(ACCOUNT_REQUEST_ID))
+                .events
+                .is_empty());
+            assert!(parser
+                .parse_line(&limits(RATE_LIMITS_REQUEST_ID, false))
+                .events
+                .is_empty());
+            let refused = json!({"id": THREAD_REQUEST_ID, "error": {"message": "not found"}});
+            let next = parser.parse_line(&refused.to_string());
+            let methods: Vec<Value> = next
+                .responses
+                .iter()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(methods[0]["id"], RESTART_ACCOUNT_REQUEST_ID);
+            assert_eq!(methods[0]["method"], "account/read");
+            assert_eq!(methods[1]["id"], RESTART_LIMITS_REQUEST_ID);
+            assert_eq!(methods[1]["method"], "account/rateLimits/read");
+            assert_eq!(methods[2]["id"], RESTART_FRESH_THREAD_REQUEST_ID);
+            assert_eq!(methods[2]["method"], "thread/start");
+            assert_eq!(methods.len(), 3);
+            let fresh = json!({"id": RESTART_FRESH_THREAD_REQUEST_ID, "result": {
+                "thread": {"id": "new-thread", "modelProvider": provider}
+            }});
+            assert!(parser.parse_line(&fresh.to_string()).events.is_empty());
+            // Replayed responses from the failed startup cannot open the gate.
+            assert!(parser
+                .parse_line(&account(ACCOUNT_REQUEST_ID))
+                .events
+                .is_empty());
+            assert!(parser
+                .parse_line(&limits(RATE_LIMITS_REQUEST_ID, false))
+                .events
+                .is_empty());
+            assert!(parser
+                .parse_line(&account(RESTART_ACCOUNT_REQUEST_ID))
+                .events
+                .is_empty());
+            let result = parser.parse_line(&limits(RESTART_LIMITS_REQUEST_ID, has_credits));
+            if !has_credits && provider == "openai" {
+                assert!(
+                    matches!(result.events.as_slice(), [AgentEvent::SessionInit { cli_session_id, .. }] if cli_session_id == "new-thread")
+                );
+            } else {
+                assert!(matches!(
+                    result.events.as_slice(),
+                    [AgentEvent::ProtocolError { .. }]
+                ));
+                assert!(!parser.session_init_emitted);
+            }
+        }
+    }
+
+    #[test]
     fn rejected_fresh_thread_is_not_retried() {
         let mut parser = CodexEventParser::with_permission_mode("ask");
         parser.allow_fresh_thread_after_resume(Path::new("."), "ask", "stale-thread", None);

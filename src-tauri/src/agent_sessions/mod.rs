@@ -2071,6 +2071,14 @@ fn conversation_token_usage(usage: &TurnUsage) -> serde_json::Value {
     })
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ClaudeRestartResume {
+    #[default]
+    NotPending,
+    Pending,
+    Failed,
+}
+
 struct ManagedAgentSession {
     record: Mutex<AgentSession>,
     adapter: &'static dyn AgentAdapter,
@@ -2106,7 +2114,7 @@ struct ManagedAgentSession {
     memory_prefix_pending: AtomicBool,
     conversation_turn: Mutex<Option<ConversationTurnBridge>>,
     stopped_turn: Mutex<Option<turn_stop::TurnStop>>,
-    claude_resume_pending: AtomicBool,
+    claude_restart_resume: Mutex<ClaudeRestartResume>,
     nested_codex_usage_before: Mutex<Option<TurnUsage>>,
     nested_codex_home: Option<PathBuf>,
     // The transcript reader of ADR 0015, and the window that the current
@@ -2380,7 +2388,8 @@ impl ManagedAgentSession {
             pinned: self.account_pinned,
             account_id: snapshot.account_id.as_deref(),
             live,
-            same_launch: snapshot.agent_kind == agent_kind
+            same_launch: *self.claude_restart_resume.lock().unwrap() != ClaudeRestartResume::Failed
+                && snapshot.agent_kind == agent_kind
                 && snapshot.lane_kind == lane.kind()
                 && same_lane
                 && self.permission_mode == permission_mode
@@ -2800,14 +2809,24 @@ impl ManagedAgentSession {
         if self.finish_codex_pre_submit_rejection() {
             return;
         }
-        let Some((mut turn, stop)) = self.take_stopped_turn(cause) else {
+        let Some((mut turn, mut stop)) = self.take_stopped_turn(cause) else {
             return;
         };
-        // A Claude process can reject --resume after prompt dispatch. Keep
-        // the failed turn for manual Retry; never write the prompt again here.
-        if self.claude_resume_pending.swap(false, Ordering::SeqCst)
-            && !self.closing.load(Ordering::SeqCst)
-        {
+        let resume_failed = {
+            let mut resume = self.claude_restart_resume.lock().unwrap();
+            if *resume == ClaudeRestartResume::Pending && !self.closing.load(Ordering::SeqCst) {
+                *resume = ClaudeRestartResume::Failed;
+                true
+            } else {
+                false
+            }
+        };
+        if resume_failed {
+            // The prompt may already have reached Claude. Do not allow an
+            // automatic handoff or reuse the rejected process on manual Retry.
+            stop.reason = turn_stop::TurnStopReason::Error;
+            stop.window = None;
+            stop.resets_at = None;
             emit_native_context_reset(app, &turn.conversation_id);
         }
         let content = stopped_turn_content(&turn.assistant_message, message);
@@ -2851,7 +2870,11 @@ impl ManagedAgentSession {
                 if !self.begin_codex_init_flush() {
                     return;
                 }
-                self.claude_resume_pending.store(false, Ordering::SeqCst);
+                let mut resume = self.claude_restart_resume.lock().unwrap();
+                if *resume == ClaudeRestartResume::Failed {
+                    return;
+                }
+                *resume = ClaudeRestartResume::NotPending;
                 Some(cli_session_id.clone())
             }
             AgentEvent::ProtocolError { message } => {
@@ -3860,7 +3883,7 @@ fn build_rehydrated_managed_session(
         restricted_billing: false,
         claude_token_fingerprint: None,
         stopped_turn: Mutex::new(None),
-        claude_resume_pending: AtomicBool::new(false),
+        claude_restart_resume: Mutex::default(),
         codex_launch_home,
         permission_mode: DEFAULT_PERMISSION_MODE.to_string(),
         writer: Mutex::new(None),
@@ -4453,6 +4476,11 @@ impl AgentSessionManager {
                 ConversationSendError::Other(message)
             }
         };
+        let latest_session_id = conversation_sessions
+            .iter()
+            .map(|session| session.snapshot())
+            .max_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)))
+            .map(|snapshot| snapshot.id);
         let mut matching: Option<Arc<ManagedAgentSession>> = None;
         for session in conversation_sessions {
             session
@@ -4540,9 +4568,12 @@ impl AgentSessionManager {
             if let Some(session) = live {
                 transport.close(session)?;
             }
-            let resume_cli_session_id = matching
-                .as_ref()
-                .and_then(|session| session.snapshot().cli_session_id);
+            let resume_cli_session_id = matching.as_ref().and_then(|session| {
+                let snapshot = session.snapshot();
+                (latest_session_id.as_ref() == Some(&snapshot.id))
+                    .then_some(snapshot.cli_session_id)
+                    .flatten()
+            });
             match &transport {
                 ConversationTransport::Desktop { app, sidecar } => {
                     let session_proxy = if launch.restricts_billing() {
@@ -4978,8 +5009,12 @@ impl AgentSessionManager {
             restricted_billing: launch.restricts_billing(),
             claude_token_fingerprint: claude_token.as_deref().map(claude_token_fingerprint),
             stopped_turn: Mutex::new(None),
-            claude_resume_pending: AtomicBool::new(
-                agent_kind == AgentKind::Claude && restart_resume,
+            claude_restart_resume: Mutex::new(
+                if agent_kind == AgentKind::Claude && restart_resume {
+                    ClaudeRestartResume::Pending
+                } else {
+                    ClaudeRestartResume::NotPending
+                },
             ),
             record: Mutex::new(session),
             adapter,
@@ -5147,7 +5182,7 @@ impl AgentSessionManager {
             restricted_billing: false,
             claude_token_fingerprint: None,
             stopped_turn: Mutex::new(None),
-            claude_resume_pending: AtomicBool::new(false),
+            claude_restart_resume: Mutex::default(),
             codex_launch_home: launch_account.and_then(crate::wallet::SessionAccount::codex_home),
             permission_mode,
             writer: Mutex::new(None),
@@ -8056,6 +8091,8 @@ mod tests {
         latest_account: Option<&'a str>,
         requested_lane: Option<SessionLane>,
         latest_has_no_id: bool,
+        latest_subscription_only: bool,
+        duplicate_native_id: bool,
         fresh_session: bool,
     }
 
@@ -8080,16 +8117,29 @@ mod tests {
             let conversation = storage
                 .ensure_conversation(None, "Restart fixture", model, None)
                 .unwrap();
-            let manager = AgentSessionManager::default();
-            for (index, id) in [OLDER_CHAT_ID, LATEST_CHAT_ID].into_iter().enumerate() {
-                let mut session = gui_session_for_stop_tests(kind, lane.clone(), None);
-                let record = Arc::get_mut(&mut session)
+            let duplicate_owner = config.duplicate_native_id.then(|| {
+                storage
+                    .ensure_conversation(None, "Other conversation", model, None)
                     .unwrap()
-                    .record
-                    .get_mut()
-                    .unwrap();
+            });
+            let manager = AgentSessionManager::default();
+            for (index, id) in [OLDER_CHAT_ID, LATEST_CHAT_ID, LATEST_CHAT_ID]
+                .into_iter()
+                .enumerate()
+            {
+                if index == 2 && duplicate_owner.is_none() {
+                    break;
+                }
+                let mut session = gui_session_for_stop_tests(kind, lane.clone(), None);
+                let session_data = Arc::get_mut(&mut session).unwrap();
+                session_data.restricted_billing = index == 1 && config.latest_subscription_only;
+                let record = session_data.record.get_mut().unwrap();
                 record.id = format!("fixture-session-{index}");
-                record.conversation_id = Some(conversation.clone());
+                record.conversation_id = if index == 2 {
+                    duplicate_owner.clone()
+                } else {
+                    Some(conversation.clone())
+                };
                 record.model = Some(model.to_owned());
                 record.project_id = None;
                 record.ponytail_mode = Some(PonytailMode::default());
@@ -8239,6 +8289,20 @@ mod tests {
                 },
             ),
             (
+                "changed subscription policy",
+                ChatRestartFixture {
+                    latest_subscription_only: true,
+                    ..ChatRestartFixture::default()
+                },
+            ),
+            (
+                "ID also owned by another conversation",
+                ChatRestartFixture {
+                    duplicate_native_id: true,
+                    ..ChatRestartFixture::default()
+                },
+            ),
+            (
                 "freshSession",
                 ChatRestartFixture {
                     fresh_session: true,
@@ -8252,7 +8316,16 @@ mod tests {
                 "gpt-5.6-sol",
                 fixture,
             );
-            let request: serde_json::Value = serde_json::from_str(&lines[2]).unwrap();
+            let request = lines
+                .iter()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .find(|value| {
+                    matches!(
+                        value["method"].as_str(),
+                        Some("thread/start" | "thread/resume")
+                    )
+                })
+                .expect("thread startup request");
             assert_eq!(request["method"], "thread/start", "{case}");
             assert!(request["params"].get("threadId").is_none(), "{case}");
         }
