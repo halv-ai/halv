@@ -16,6 +16,8 @@ use halv_supervisor::{
 };
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::sync::Condvar;
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -545,10 +547,105 @@ enum Backend {
     Supervised,
 }
 
+/// The longest time that the attach thread holds an event for a supervised
+/// close. This gives the supervisor's 4 s exit wait and the client timeouts
+/// room to finish without letting a stuck close hold the attach indefinitely.
+#[cfg(unix)]
+const CLOSE_GATE_WAIT_LIMIT: Duration = Duration::from_secs(30);
+
+/// Tracks pending supervised closes and remembers the first success.
+/// All supervised updates to `closing` use this mutex.
+#[cfg(unix)]
+#[derive(Default)]
+struct CloseGate {
+    state: Mutex<CloseGateState>,
+    settled: Condvar,
+}
+
+#[cfg(unix)]
+#[derive(Default)]
+struct CloseGateState {
+    pending: u32,
+    confirmed: bool,
+    // Set when a wait reached its limit. Later waits for the same closes
+    // then return at once, so a stuck close cannot hold each event.
+    waited_out: bool,
+}
+
+#[cfg(unix)]
+impl CloseGate {
+    /// Marks a close as pending until the returned guard drops.
+    fn begin<'a>(&'a self, closing: &'a AtomicBool) -> CloseGuard<'a> {
+        let mut state = self.state.lock().expect("terminal close lock poisoned");
+        state.pending += 1;
+        state.waited_out = false;
+        closing.store(true, Ordering::SeqCst);
+        CloseGuard {
+            gate: self,
+            closing,
+            succeeded: false,
+        }
+    }
+
+    /// Waits for a success or for all pending closes to fail. If the wait
+    /// reaches its limit without a success, the pane reads its events again.
+    fn stops_attach(&self, closing: &AtomicBool, limit: Duration) -> bool {
+        let state = self.state.lock().expect("terminal close lock poisoned");
+        if state.confirmed || state.pending == 0 {
+            return closing.load(Ordering::SeqCst);
+        }
+        if state.waited_out {
+            return false;
+        }
+        let (mut state, _) = self
+            .settled
+            .wait_timeout_while(state, limit, |state| state.pending > 0 && !state.confirmed)
+            .expect("terminal close lock poisoned");
+        if state.confirmed || state.pending == 0 {
+            return closing.load(Ordering::SeqCst);
+        }
+        state.waited_out = true;
+        eprintln!(
+            "terminal supervisor: a pane close did not return in {} s; the pane reads its events again",
+            limit.as_secs()
+        );
+        false
+    }
+}
+
+#[cfg(unix)]
+struct CloseGuard<'a> {
+    gate: &'a CloseGate,
+    closing: &'a AtomicBool,
+    succeeded: bool,
+}
+
+#[cfg(unix)]
+impl Drop for CloseGuard<'_> {
+    fn drop(&mut self) {
+        // A panic in the close must not leave the attach thread waiting.
+        let mut state = match self.gate.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        state.pending -= 1;
+        state.confirmed |= self.succeeded;
+        if state.pending == 0 && !state.confirmed {
+            self.closing.store(false, Ordering::SeqCst);
+        }
+        if state.pending == 0 || state.confirmed {
+            self.gate.settled.notify_all();
+        }
+    }
+}
+
 struct ManagedTerminal {
     record: Mutex<TerminalSession>,
     output: Mutex<ScrollbackRing>,
+    // True during a close and after a successful close.
     closing: AtomicBool,
+    #[cfg(unix)]
+    close_gate: CloseGate,
     // A bulk kill (supervisor restart, quit) sets this mark. Unlike
     // `closing`, the mark does not stop the supervisor attach thread.
     stop_requested: AtomicBool,
@@ -560,6 +657,18 @@ struct ManagedTerminal {
 }
 
 impl ManagedTerminal {
+    /// True when the supervisor attach thread must stop because Halv closed
+    /// the session. A supervised close that has not returned yet can still
+    /// fail and keep the session open, so the thread waits for its result,
+    /// for at most `CLOSE_GATE_WAIT_LIMIT`.
+    #[cfg(unix)]
+    fn attach_stopped_by_close(&self) -> bool {
+        self.closing.load(Ordering::SeqCst)
+            && self
+                .close_gate
+                .stops_attach(&self.closing, CLOSE_GATE_WAIT_LIMIT)
+    }
+
     fn snapshot(&self) -> TerminalSession {
         self.record
             .lock()
@@ -1403,6 +1512,8 @@ impl TerminalManager {
             record: Mutex::new(record),
             output: Mutex::new(ScrollbackRing::new(MAX_SCROLLBACK_BYTES)),
             closing: AtomicBool::new(false),
+            #[cfg(unix)]
+            close_gate: CloseGate::default(),
             stop_requested: AtomicBool::new(false),
             // The prelude lives in memory only. An adopted shell has none.
             prelude: None,
@@ -1643,9 +1754,9 @@ impl TerminalManager {
 
     pub(crate) fn close_session(&self, id: &str) -> TerminalResult<TerminalSession> {
         let session = self.get(id)?;
-        session.closing.store(true, Ordering::SeqCst);
         match &session.backend {
             Backend::InProcess { killer, .. } => {
+                session.closing.store(true, Ordering::SeqCst);
                 if session.snapshot().status == "running" {
                     if let Some(killer) = killer
                         .lock()
@@ -1663,29 +1774,11 @@ impl TerminalManager {
             Backend::Supervised => {
                 // The close waits up to 4 s for the process to exit. It uses
                 // its own connection, so the wait never holds the shared one.
-                let result = self.with_own_supervisor_connection(|client| {
-                    let summary = client.close(id)?;
-                    if let Err(error) = client.remove(id) {
-                        if !supervisor_not_found(&error) {
-                            return Err(error);
-                        }
-                    }
-                    Ok(summary)
-                });
-                let summary = match result {
-                    Ok(summary) => summary,
-                    Err(error) => {
-                        session.closing.store(false, Ordering::SeqCst);
-                        return Err(error);
-                    }
-                };
-                apply_supervisor_summary(
-                    &mut session
-                        .record
-                        .lock()
-                        .expect("terminal record lock poisoned"),
-                    &summary,
-                );
+                close_supervised_session_with(&session, |id| {
+                    self.with_own_supervisor_connection(|client| {
+                        close_and_remove_supervised_session(client, id)
+                    })
+                })?;
             }
         }
         let snapshot = session.snapshot();
@@ -2528,6 +2621,8 @@ fn spawn_in_process_terminal(
         record: Mutex::new(session.clone()),
         output: Mutex::new(ScrollbackRing::new(MAX_SCROLLBACK_BYTES)),
         closing: AtomicBool::new(false),
+        #[cfg(unix)]
+        close_gate: CloseGate::default(),
         stop_requested: AtomicBool::new(false),
         prelude,
         continuation: Mutex::new(None),
@@ -2616,6 +2711,8 @@ fn spawn_supervised_terminal(
         record: Mutex::new(session.clone()),
         output: Mutex::new(ScrollbackRing::new(MAX_SCROLLBACK_BYTES)),
         closing: AtomicBool::new(false),
+        #[cfg(unix)]
+        close_gate: CloseGate::default(),
         stop_requested: AtomicBool::new(false),
         prelude,
         continuation: Mutex::new(None),
@@ -2812,6 +2909,45 @@ fn spawn_output_reader(
 }
 
 #[cfg(unix)]
+fn close_and_remove_supervised_session(
+    client: &mut SupervisorClient,
+    id: &str,
+) -> TerminalResult<SessionSummary> {
+    let summary = client.close(id)?;
+    if let Err(error) = client.remove(id) {
+        if !supervisor_not_found(&error) {
+            return Err(error);
+        }
+    }
+    Ok(summary)
+}
+
+/// Closes a supervised session with `close`, and applies the closed summary.
+///
+/// While the close waits, the attach thread holds the events that arrive
+/// (for example the output of a CLI that handles SIGHUP). If all closes fail,
+/// the thread applies those events and the later exit. If any close succeeds,
+/// the thread stops and sends no exit event.
+#[cfg(unix)]
+fn close_supervised_session_with(
+    session: &ManagedTerminal,
+    close: impl FnOnce(&str) -> TerminalResult<SessionSummary>,
+) -> TerminalResult<()> {
+    let id = session.snapshot().id;
+    let mut pending = session.close_gate.begin(&session.closing);
+    let summary = close(&id)?;
+    apply_supervisor_summary(
+        &mut session
+            .record
+            .lock()
+            .expect("terminal record lock poisoned"),
+        &summary,
+    );
+    pending.succeeded = true;
+    Ok(())
+}
+
+#[cfg(unix)]
 fn spawn_supervisor_attach(
     app_data_dir: PathBuf,
     app_version: String,
@@ -2917,7 +3053,7 @@ where
                 let connected_at = Instant::now();
                 reconnect_message = Some("connection closed".to_string());
                 for event in &mut attached_events {
-                    if session.closing.load(Ordering::SeqCst) {
+                    if session.attach_stopped_by_close() {
                         return;
                     }
                     match event {
@@ -2962,7 +3098,7 @@ where
                 attempt = reconnect_attempt_after_connection(attempt, connected_at.elapsed());
             }
 
-            if session.closing.load(Ordering::SeqCst) {
+            if session.attach_stopped_by_close() {
                 return;
             }
             let last_sequence = session
@@ -2987,7 +3123,7 @@ where
                 delay.as_millis()
             );
             wait(delay);
-            if session.closing.load(Ordering::SeqCst) {
+            if session.attach_stopped_by_close() {
                 return;
             }
 
@@ -3008,7 +3144,7 @@ where
                     }
                 }
             }
-            if session.closing.load(Ordering::SeqCst) {
+            if session.attach_stopped_by_close() {
                 return;
             }
 
@@ -3152,7 +3288,7 @@ fn finish_supervisor_attach(
     decision: SupervisorReconnectDecision,
     error: &str,
 ) {
-    if session.closing.load(Ordering::SeqCst) {
+    if session.attach_stopped_by_close() {
         return;
     }
     let message = match decision {
@@ -4731,6 +4867,8 @@ mod tests {
             record: Mutex::new(record.clone()),
             output: Mutex::new(output),
             closing: AtomicBool::new(false),
+            #[cfg(unix)]
+            close_gate: CloseGate::default(),
             stop_requested: AtomicBool::new(false),
             prelude: None,
             continuation: Mutex::new(None),
@@ -5311,6 +5449,8 @@ mod tests {
                 record: Mutex::new(record),
                 output: Mutex::new(ScrollbackRing::new(MAX_SCROLLBACK_BYTES)),
                 closing: AtomicBool::new(false),
+                #[cfg(unix)]
+                close_gate: CloseGate::default(),
                 stop_requested: AtomicBool::new(false),
                 prelude: None,
                 continuation: Mutex::new(None),
@@ -6042,6 +6182,338 @@ mod tests {
                 .expect("terminal events lock poisoned")
                 .is_empty());
             assert_eq!(*ensure_calls.lock().expect("ensure calls lock poisoned"), 0);
+        }
+
+        struct ChannelPane {
+            /// Sends supervisor events to the attach thread.
+            events: std::sync::mpsc::Sender<TerminalResult<SupervisorEvent>>,
+            /// Set when the attach thread reads an event.
+            event_read: Arc<AtomicBool>,
+            /// The terminal events that the pane emitted.
+            terminal_events: Arc<Mutex<Vec<TerminalEvent>>>,
+            /// Disconnects when the attach stream drops.
+            stream_closed: std::sync::mpsc::Receiver<()>,
+        }
+
+        /// Attaches a pane whose supervisor events come from a channel.
+        fn attach_channel_pane(
+            manager: &TerminalManager,
+            session: &Arc<ManagedTerminal>,
+            snapshot_summary: SessionSummary,
+        ) -> ChannelPane {
+            let (event_tx, event_rx) = std::sync::mpsc::channel();
+            let mut event_rx = Some(event_rx);
+            let (stream_open, stream_closed) = std::sync::mpsc::channel();
+            let mut stream_open = Some(stream_open);
+            let event_read = Arc::new(AtomicBool::new(false));
+            let recorded_event_read = event_read.clone();
+            let terminal_events = Arc::new(Mutex::new(Vec::new()));
+            let recorded_terminal_events = terminal_events.clone();
+            spawn_supervisor_attach_with(
+                manager.clone(),
+                session.clone(),
+                SupervisorAttachSinks {
+                    terminal: Arc::new(move |event| {
+                        recorded_terminal_events
+                            .lock()
+                            .expect("terminal events lock poisoned")
+                            .push(event);
+                    }),
+                    connection: Arc::new(|_| {}),
+                },
+                false,
+                SupervisorAttachHooks {
+                    ensure: || Ok(()),
+                    attach: move |_id: &str, _from_sequence: Option<u64>| {
+                        let event_rx = event_rx.take().expect("the pane should attach once");
+                        let event_read = recorded_event_read.clone();
+                        let stream_open = stream_open.take().expect("the pane should attach once");
+                        Ok((
+                            halv_supervisor::Snapshot {
+                                session: snapshot_summary.clone(),
+                                sequence: 0,
+                                scrollback: String::new(),
+                            },
+                            TestSupervisorEvents::new(event_rx.into_iter().inspect(move |_| {
+                                let _stream_open = &stream_open;
+                                event_read.store(true, Ordering::SeqCst);
+                            })),
+                        ))
+                    },
+                    wait: |_| {},
+                },
+            )
+            .expect("initial attach should succeed");
+            ChannelPane {
+                events: event_tx,
+                event_read,
+                terminal_events,
+                stream_closed,
+            }
+        }
+
+        #[test]
+        fn a_close_gate_waits_for_every_pending_close() {
+            let gate = CloseGate::default();
+            let closing = AtomicBool::new(false);
+            let first = gate.begin(&closing);
+            let second = gate.begin(&closing);
+            drop(first);
+            assert!(closing.load(Ordering::SeqCst));
+            assert!(!gate.stops_attach(&closing, Duration::from_millis(20)));
+            assert!(gate.state.lock().unwrap().waited_out);
+            drop(second);
+            assert!(!closing.load(Ordering::SeqCst));
+        }
+
+        #[test]
+        fn a_stuck_close_holds_the_attach_thread_only_once() {
+            let gate = CloseGate::default();
+            let closing = AtomicBool::new(false);
+            let stuck = gate.begin(&closing);
+            assert!(!gate.stops_attach(&closing, Duration::from_millis(20)));
+            // Later events of the same close do not wait again.
+            let started = Instant::now();
+            assert!(!gate.stops_attach(&closing, Duration::from_secs(30)));
+            assert!(started.elapsed() < Duration::from_secs(5));
+            drop(stuck);
+            assert!(!gate.stops_attach(&closing, Duration::from_secs(30)));
+            // A new close waits again.
+            let next = gate.begin(&closing);
+            assert!(!gate.state.lock().unwrap().waited_out);
+            assert!(!gate.stops_attach(&closing, Duration::from_millis(20)));
+            drop(next);
+        }
+
+        #[test]
+        fn a_confirmed_close_stops_attach_even_if_another_close_is_stuck() {
+            let gate = CloseGate::default();
+            let closing = AtomicBool::new(false);
+            let stuck = gate.begin(&closing);
+            let mut second = gate.begin(&closing);
+            assert!(!gate.stops_attach(&closing, Duration::ZERO));
+            second.succeeded = true;
+            drop(second);
+            assert!(gate.stops_attach(&closing, Duration::ZERO));
+            drop(stuck);
+            assert!(gate.stops_attach(&closing, Duration::ZERO));
+        }
+
+        #[test]
+        fn events_during_a_failed_close_apply_after_the_close_returns() {
+            let manager = TerminalManager::default();
+            let summary = running_supervisor_summary("terminal-failed-close");
+            let session = insert_supervised_test_session(&manager, &summary.id, "running");
+            let ChannelPane {
+                events: event_tx,
+                event_read,
+                terminal_events,
+                ..
+            } = attach_channel_pane(&manager, &session, summary);
+
+            let closed = close_supervised_session_with(&session, |_| {
+                // The CLI prints a line on SIGHUP while the close waits.
+                event_tx
+                    .send(Ok(SupervisorEvent::Data {
+                        sequence: 1,
+                        data: "got-hup".to_string(),
+                    }))
+                    .expect("the attach thread should read events");
+                wait_until("line read", Duration::from_secs(2), || {
+                    event_read.load(Ordering::SeqCst)
+                });
+                thread::sleep(Duration::from_millis(50));
+                // The thread holds the line until the close returns.
+                assert!(terminal_events
+                    .lock()
+                    .expect("terminal events lock poisoned")
+                    .is_empty());
+                event_tx
+                    .send(Ok(SupervisorEvent::Exit {
+                        sequence: 2,
+                        exit_code: Some(0),
+                        signal: None,
+                    }))
+                    .expect("the attach thread should still read events");
+                Err("failed to close terminal: timed out waiting for exit".to_string())
+            });
+            assert!(closed.is_err());
+
+            wait_until("late exit", Duration::from_secs(2), || {
+                session.snapshot().status == "exited"
+            });
+            thread::sleep(Duration::from_millis(50));
+            let events = terminal_events
+                .lock()
+                .expect("terminal events lock poisoned")
+                .iter()
+                .map(|event| (event.kind, event.sequence, event.data.clone()))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                events,
+                [("data", 1, Some("got-hup".to_string())), ("exit", 2, None)]
+            );
+            assert_eq!(session.snapshot().exit_code, Some(0));
+        }
+
+        fn assert_overlapping_closes(first_succeeds: bool, second_succeeds: bool) {
+            let manager = TerminalManager::default();
+            let summary = running_supervisor_summary("terminal-overlapping-closes");
+            let mut exited = summary.clone();
+            exited.status = SessionStatus::Exited;
+            exited.exit_code = Some(0);
+            exited.exited_at = Some(Utc::now().to_rfc3339());
+            let id = summary.id.clone();
+            let session = insert_supervised_test_session(&manager, &id, "running");
+            let pane = attach_channel_pane(&manager, &session, summary);
+            let timeout = Duration::from_secs(5);
+            let exit_event = || SupervisorEvent::Exit {
+                sequence: 2,
+                exit_code: Some(0),
+                signal: None,
+            };
+
+            let stopped_between_closes = thread::scope(|scope| {
+                let (started, second_started) = std::sync::mpsc::channel();
+                let (finish_second, finish) = std::sync::mpsc::channel();
+                let second_session = &session;
+                let first_summary = exited.clone();
+                let first = close_supervised_session_with(&session, |_| {
+                    scope.spawn(move || {
+                        let second = close_supervised_session_with(second_session, |_| {
+                            started.send(()).unwrap();
+                            finish.recv_timeout(timeout).expect("release second close");
+                            second_succeeds
+                                .then_some(exited)
+                                .ok_or_else(|| "second close failed".to_string())
+                        });
+                        assert_eq!(second.is_ok(), second_succeeds);
+                    });
+                    second_started
+                        .recv_timeout(timeout)
+                        .expect("second close started");
+                    pane.events
+                        .send(Ok(SupervisorEvent::Data {
+                            sequence: 1,
+                            data: "got-hup".to_string(),
+                        }))
+                        .unwrap();
+                    wait_until("line read", timeout, || {
+                        pane.event_read.load(Ordering::SeqCst)
+                    });
+                    first_succeeds
+                        .then_some(first_summary)
+                        .ok_or_else(|| "first close failed".to_string())
+                });
+                assert_eq!(first.is_ok(), first_succeeds);
+                let stopped = manager.halv_stopped(&id);
+                if first_succeeds || second_succeeds {
+                    // The CLI can exit while the second close is still pending.
+                    // The stream might already be closed if the first close succeeded.
+                    let _ = pane.events.send(Ok(exit_event()));
+                }
+                finish_second.send(()).unwrap();
+                stopped
+            });
+
+            let closed = first_succeeds || second_succeeds;
+            if !closed {
+                assert_eq!(session.snapshot().status, "running");
+                assert!(!manager.halv_stopped(&id));
+                // A later self-exit still reaches the pane after both closes fail.
+                pane.events.send(Ok(exit_event())).unwrap();
+            }
+            assert_eq!(
+                pane.stream_closed.recv_timeout(timeout),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
+                "the attach stream must stop"
+            );
+            let events = pane.terminal_events.lock().unwrap();
+            if closed {
+                assert!(
+                    events.is_empty(),
+                    "a successful close emitted events: {events:?}"
+                );
+            } else {
+                let events = events
+                    .iter()
+                    .map(|event| (event.kind, event.sequence, event.data.as_deref()))
+                    .collect::<Vec<_>>();
+                assert_eq!(events, [("data", 1, Some("got-hup")), ("exit", 2, None)]);
+            }
+            assert!(stopped_between_closes, "one close was still pending");
+            assert_eq!(session.closing.load(Ordering::SeqCst), closed);
+            assert_eq!(manager.halv_stopped(&id), closed);
+            let snapshot = session.snapshot();
+            assert_eq!(snapshot.status, "exited");
+            assert_eq!(snapshot.exit_code, Some(0));
+        }
+
+        #[test]
+        fn a_close_failure_does_not_undo_a_concurrent_success() {
+            assert_overlapping_closes(true, false);
+        }
+
+        #[test]
+        fn a_close_success_stops_attach_after_a_concurrent_failure() {
+            assert_overlapping_closes(false, true);
+        }
+
+        #[test]
+        fn two_concurrent_close_failures_keep_the_pane_attached() {
+            assert_overlapping_closes(false, false);
+        }
+
+        #[test]
+        fn a_successful_close_stops_the_attach_thread_without_events() {
+            let manager = TerminalManager::default();
+            let summary = running_supervisor_summary("terminal-closed");
+            let mut exited = summary.clone();
+            exited.status = SessionStatus::Exited;
+            exited.exit_code = Some(0);
+            exited.exited_at = Some(Utc::now().to_rfc3339());
+            let session = insert_supervised_test_session(&manager, &summary.id, "running");
+            let ChannelPane {
+                events: event_tx,
+                event_read,
+                terminal_events,
+                ..
+            } = attach_channel_pane(&manager, &session, summary);
+
+            close_supervised_session_with(&session, |_| {
+                event_tx
+                    .send(Ok(SupervisorEvent::Data {
+                        sequence: 1,
+                        data: "got-hup".to_string(),
+                    }))
+                    .expect("the attach thread should read events");
+                wait_until("line read", Duration::from_secs(2), || {
+                    event_read.load(Ordering::SeqCst)
+                });
+                // The exit reaches the stream before the close returns.
+                let _ = event_tx.send(Ok(SupervisorEvent::Exit {
+                    sequence: 2,
+                    exit_code: Some(0),
+                    signal: None,
+                }));
+                Ok(exited)
+            })
+            .expect("the close should succeed");
+
+            // The thread stops and drops its event stream.
+            wait_until("attach thread stop", Duration::from_secs(2), || {
+                event_tx
+                    .send(Ok(SupervisorEvent::Data {
+                        sequence: 3,
+                        data: "after close".to_string(),
+                    }))
+                    .is_err()
+            });
+            assert_eq!(session.snapshot().status, "exited");
+            assert!(terminal_events
+                .lock()
+                .expect("terminal events lock poisoned")
+                .is_empty());
         }
 
         #[test]
@@ -7006,6 +7478,176 @@ mod tests {
                 );
                 client.remove(&id).expect("the ended session should go");
             }
+        }
+
+        /// Opens `/bin/sh -c <script>` and waits until the script prints
+        /// `ready`.
+        fn open_script_session(supervisor: &InProcessSupervisor, id: &str, script: &str) {
+            supervisor
+                .connect(TEST_APP_VERSION)
+                .expect("the in-process supervisor should connect")
+                .open(OpenRequest {
+                    id: id.to_string(),
+                    program: "/bin/sh".to_string(),
+                    args: vec!["-c".to_string(), script.to_string()],
+                    cwd: "/tmp".to_string(),
+                    env: Vec::new(),
+                    env_remove: Vec::new(),
+                    cols: 80,
+                    rows: 24,
+                    meta: serde_json::Value::Null,
+                })
+                .expect("the script session should open");
+            let deadline = Instant::now() + TEST_TIMEOUT;
+            loop {
+                let (snapshot, _events) = supervisor
+                    .attach(TEST_APP_VERSION, id)
+                    .expect("the script session should attach");
+                if snapshot.scrollback.contains("ready") {
+                    return;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "the script session did not start"
+                );
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        /// Attaches a pane to a supervised session, as the app does, and
+        /// records the terminal events of the pane.
+        fn attach_recorded_pane(
+            supervisor: &Arc<InProcessSupervisor>,
+            manager: &TerminalManager,
+            id: &str,
+        ) -> (Arc<ManagedTerminal>, Arc<Mutex<Vec<TerminalEvent>>>) {
+            let session = insert_supervised_session(manager, id, "running");
+            let events = Arc::new(Mutex::new(Vec::new()));
+            let recorded_events = events.clone();
+            let attach_supervisor = supervisor.clone();
+            spawn_supervisor_attach_with(
+                manager.clone(),
+                session.clone(),
+                SupervisorAttachSinks {
+                    terminal: Arc::new(move |event| {
+                        recorded_events
+                            .lock()
+                            .expect("terminal events lock poisoned")
+                            .push(event);
+                    }),
+                    connection: Arc::new(|_| {}),
+                },
+                false,
+                SupervisorAttachHooks {
+                    ensure: || Ok(()),
+                    attach: move |id: &str, _from_sequence: Option<u64>| {
+                        attach_supervisor.attach(TEST_APP_VERSION, id)
+                    },
+                    wait: |_| {},
+                },
+            )
+            .expect("the pane should attach");
+            (session, events)
+        }
+
+        fn close_in_supervisor(
+            supervisor: &InProcessSupervisor,
+            session: &ManagedTerminal,
+        ) -> TerminalResult<()> {
+            close_supervised_session_with(session, |id| {
+                let mut client = supervisor.connect(TEST_APP_VERSION)?;
+                close_and_remove_supervised_session(&mut client, id)
+            })
+        }
+
+        fn exit_events(events: &Mutex<Vec<TerminalEvent>>) -> usize {
+            events
+                .lock()
+                .expect("terminal events lock poisoned")
+                .iter()
+                .filter(|event| event.kind == "exit")
+                .count()
+        }
+
+        fn streamed_text(events: &Mutex<Vec<TerminalEvent>>) -> String {
+            events
+                .lock()
+                .expect("terminal events lock poisoned")
+                .iter()
+                .filter(|event| event.kind == "data")
+                .filter_map(|event| event.data.clone())
+                .collect()
+        }
+
+        #[test]
+        fn a_failed_close_keeps_the_pane_attached_until_the_late_exit() {
+            // The CLI prints a line when it gets SIGHUP, and exits only after
+            // the 4 s close timeout of the supervisor. The close fails, so
+            // the pane must stay attached: it shows the line, and the late
+            // exit ends the record once. The exit comes 3 s after the
+            // timeout, so a slow CI host cannot make the close succeed.
+            let supervisor = Arc::new(InProcessSupervisor::new());
+            let id = "late-exit-after-failed-close";
+            open_script_session(
+                &supervisor,
+                id,
+                "trap 'echo got-hup; sleep 7; exit 3' HUP; echo ready; \
+                 while :; do sleep 0.1; done",
+            );
+            let manager = TerminalManager::default();
+            let (session, events) = attach_recorded_pane(&supervisor, &manager, id);
+
+            let closed = close_in_supervisor(&supervisor, &session);
+            assert_eq!(
+                closed,
+                Err("failed to close terminal: timed out waiting for exit".to_string())
+            );
+            assert!(!session.closing.load(Ordering::SeqCst));
+
+            wait_until("the late exit", TEST_TIMEOUT, || {
+                session.snapshot().status != "running"
+            });
+            // A second exit would come right after the first.
+            thread::sleep(Duration::from_millis(100));
+            let record = session.snapshot();
+            assert_eq!(record.status, "exited");
+            assert_eq!(record.exit_code, Some(3));
+            assert_eq!(exit_events(&events), 1);
+            assert!(streamed_text(&events).contains("got-hup"));
+            let _ = supervisor
+                .connect(TEST_APP_VERSION)
+                .and_then(|mut client| client.remove(id));
+        }
+
+        #[test]
+        fn a_successful_close_ends_the_pane_without_an_exit_event() {
+            // The CLI prints a line when it gets SIGHUP and exits at once.
+            // The close applies the exit, so the pane gets no exit event.
+            let supervisor = Arc::new(InProcessSupervisor::new());
+            let id = "prompt-exit-after-close";
+            open_script_session(
+                &supervisor,
+                id,
+                "trap 'echo got-hup; exit 0' HUP; echo ready; while :; do sleep 0.1; done",
+            );
+            let manager = TerminalManager::default();
+            let (session, events) = attach_recorded_pane(&supervisor, &manager, id);
+
+            close_in_supervisor(&supervisor, &session).expect("the close should succeed");
+            assert!(session.closing.load(Ordering::SeqCst));
+            let record = session.snapshot();
+            assert_eq!(record.status, "exited");
+            assert_eq!(record.exit_code, Some(0));
+            // A late exit event from the attach thread would come now.
+            thread::sleep(Duration::from_millis(300));
+            assert_eq!(exit_events(&events), 0);
+            assert!(supervisor
+                .connect(TEST_APP_VERSION)
+                .expect("the in-process supervisor should connect")
+                .list()
+                .expect("the supervisor should list its sessions")
+                .iter()
+                .all(|summary| summary.id != id));
         }
 
         #[test]
