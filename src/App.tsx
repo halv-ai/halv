@@ -187,10 +187,13 @@ import {
 } from "./accountWallet";
 import {
   buildHandoffMessage,
+  conversationAccountOverride,
   handoffLaunch,
   handoffTargets,
   parseTurnStop,
+  setConversationAccountOverride,
   stoppedAccountEmail,
+  type ConversationAccountOverrides,
   type TurnStop,
 } from "./agentHandoff";
 import { AgentStopCard, type AgentStopTarget } from "./components/AgentStopCard";
@@ -1509,9 +1512,11 @@ function App() {
   const conversationRequestSettingsRef = useRef(
     new Map<string, ConversationRequestSettings>(),
   );
-  // A Claude account that a manual continue chose for one conversation
-  // (#126). It never changes the active account. It lives until restart.
-  const conversationAccountOverridesRef = useRef(new Map<string, string>());
+  // The wallet account that a manual continue chose for one conversation
+  // (#126), per agent session backend: a Codex account never goes to a
+  // Claude launch. It never changes the active account. It lives until
+  // restart.
+  const conversationAccountOverridesRef = useRef<ConversationAccountOverrides>(new Map());
   // The typed stop of the last agent turn of each conversation (#126).
   const [turnStops, setTurnStops] = useState<Record<string, TurnStop>>({});
   const turnStopsRef = useRef(new Map<string, TurnStop>());
@@ -3146,17 +3151,25 @@ function App() {
     if (provisionalConversationSettingsRef.current === conversationId) {
       provisionalConversationSettingsRef.current = null;
     }
-    const previousAccount = conversationAccountOverridesRef.current.get(conversationId);
+    const previousAccount = conversationAccountOverride(
+      conversationAccountOverridesRef.current,
+      conversationId,
+      launch.agentBackend,
+    );
     const previousSettings = conversationRequestSettingsRef.current.get(conversationId);
     const previousSelection = {
       model: selectedModelRef.current,
       effort: selectedEffortRef.current,
     };
-    if (launch.accountId) {
-      conversationAccountOverridesRef.current.set(conversationId, launch.accountId);
-    } else {
-      conversationAccountOverridesRef.current.delete(conversationId);
-    }
+    // Later turns of this backend keep the account of the continue: a Codex
+    // follow-up must reach the session that the continue pinned. The choice
+    // of the other backend does not change.
+    setConversationAccountOverride(
+      conversationAccountOverridesRef.current,
+      conversationId,
+      launch.agentBackend,
+      launch.accountId,
+    );
     // Later turns of this conversation use the target too.
     conversationRequestSettingsRef.current.set(conversationId, {
       model: modelId,
@@ -3194,11 +3207,12 @@ function App() {
         newStop.agentSessionId !== stop.agentSessionId &&
         newStop.progress !== "none";
       if (!outcome.sent || (outcome.failed && !didWork)) {
-        if (previousAccount) {
-          conversationAccountOverridesRef.current.set(conversationId, previousAccount);
-        } else {
-          conversationAccountOverridesRef.current.delete(conversationId);
-        }
+        setConversationAccountOverride(
+          conversationAccountOverridesRef.current,
+          conversationId,
+          launch.agentBackend,
+          previousAccount,
+        );
         if (previousSettings) {
           conversationRequestSettingsRef.current.set(conversationId, previousSettings);
         } else {
@@ -7548,13 +7562,15 @@ function App() {
         requestConversationMode === "agent",
       );
     const requestEffort = handoff?.effort ?? requestSettings.effort;
-    // A continue on another Claude account keeps that account for the
-    // later turns of this conversation only (#126).
+    // A continue keeps its account for the later turns of this
+    // conversation only, and only on the backend of the continue (#126).
     const requestAccountId =
       handoff?.accountId ??
-      (startingConversationId && requestAgentBackend === "claude_session"
-        ? conversationAccountOverridesRef.current.get(startingConversationId)
-        : undefined);
+      conversationAccountOverride(
+        conversationAccountOverridesRef.current,
+        startingConversationId,
+        requestAgentBackend,
+      );
     const requestAgentSessionEffort =
       (requestModelInfo?.reasoningEfforts.length ?? 0) > 1
         ? requestEffort
@@ -8198,11 +8214,11 @@ function App() {
 
     try {
       // The account that a continue chose for this conversation (#126).
-      const regenerateAccountId =
-        (requestSettings.agentBackend ?? regenerateConversation.agentBackend) ===
-        "claude_session"
-          ? conversationAccountOverridesRef.current.get(conversationId)
-          : undefined;
+      const regenerateAccountId = conversationAccountOverride(
+        conversationAccountOverridesRef.current,
+        conversationId,
+        requestSettings.agentBackend ?? regenerateConversation.agentBackend,
+      );
       const response = await ipc.chat.regenerate({
         conversationId,
         model: requestModel,

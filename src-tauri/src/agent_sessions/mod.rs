@@ -1584,14 +1584,6 @@ impl ConversationLaunch {
         AtomicBool::new(!self.fresh_session)
     }
 
-    /// True when `session` runs the account that this launch asks for.
-    fn runs_account_of(&self, session: &ManagedAgentSession) -> bool {
-        self.runs_account(
-            session.account_pinned,
-            session.snapshot().account_id.as_deref(),
-        )
-    }
-
     /// Without a chosen account, only a session on the active account
     /// matches. With one, only a session pinned to that account matches.
     fn runs_account(&self, pinned: bool, session_account_id: Option<&str>) -> bool {
@@ -1600,6 +1592,45 @@ impl ConversationLaunch {
             Some(account_id) => pinned && session_account_id == Some(account_id),
         }
     }
+
+    /// True when this turn ends a live session of its conversation before
+    /// it starts: the session runs another account, or it cannot take the
+    /// turn. A conversation keeps one live session, so a pinned session
+    /// (for example the Codex app-server of a continue) does not stay alive
+    /// after the conversation moves to another account or agent.
+    fn displaces(&self, session: ConversationSessionFacts<'_>) -> bool {
+        session.live
+            && (!self.runs_account(session.pinned, session.account_id)
+                || self.fresh_session
+                || !session.same_launch)
+    }
+
+    /// True when this turn uses `session`, live or by a resume of its
+    /// native session. A fresh session never reuses or resumes one.
+    fn reuses(&self, session: ConversationSessionFacts<'_>) -> bool {
+        !self.fresh_session
+            && session.same_launch
+            && self.runs_account(session.pinned, session.account_id)
+    }
+
+    /// A Codex launch on a chosen account must confirm a ChatGPT
+    /// subscription on its app-server, also when a later turn resumes the
+    /// session that a continue pinned. A chosen account never falls back to
+    /// an API key.
+    fn requires_codex_subscription(&self, agent_kind: AgentKind) -> bool {
+        agent_kind == AgentKind::Codex && (self.fresh_session || self.account_id.is_some())
+    }
+}
+
+/// The facts of one session of the conversation that decide if a GUI turn
+/// reuses it or ends it.
+#[derive(Debug, Clone, Copy)]
+struct ConversationSessionFacts<'a> {
+    pinned: bool,
+    account_id: Option<&'a str>,
+    live: bool,
+    /// Same agent, lane, permission mode, Ponytail mode and model.
+    same_launch: bool,
 }
 
 #[derive(Debug)]
@@ -3763,49 +3794,33 @@ impl AgentSessionManager {
             })
             .cloned()
             .collect::<Vec<_>>();
-        // A chosen account ends the other live sessions of this conversation
-        // only. Sessions of other conversations keep their account.
-        if launch.account_id.is_some() {
-            for session in &conversation_sessions {
-                if !launch.runs_account_of(session) && is_live(session) {
-                    let _ = session.kill(&app);
-                }
-            }
-        }
-        let candidates = conversation_sessions
-            .into_iter()
-            .filter(|session| launch.runs_account_of(session))
-            .collect::<Vec<_>>();
-
-        for session in &candidates {
+        let mut matching: Option<Arc<ManagedAgentSession>> = None;
+        for session in conversation_sessions {
             let snapshot = session.snapshot();
-            if (launch.fresh_session
-                || snapshot.agent_kind != agent_kind
-                || snapshot.lane_kind != lane_kind
-                || session.lane != lane
-                || session.permission_mode != permission_mode
-                || snapshot.ponytail_mode != Some(ponytail_mode)
-                || snapshot.model.as_deref() != Some(model))
-                && is_live(session)
-            {
-                let _ = session.kill(&app);
-            }
-        }
-
-        // A fresh session never reuses or resumes a native session id.
-        let matching = candidates
-            .into_iter()
-            .filter(|session| {
-                let snapshot = session.snapshot();
-                !launch.fresh_session
-                    && snapshot.agent_kind == agent_kind
+            let facts = ConversationSessionFacts {
+                pinned: session.account_pinned,
+                account_id: snapshot.account_id.as_deref(),
+                live: is_live(&session),
+                same_launch: snapshot.agent_kind == agent_kind
                     && snapshot.lane_kind == lane_kind
                     && session.lane == lane
                     && session.permission_mode == permission_mode
                     && snapshot.ponytail_mode == Some(ponytail_mode)
-                    && snapshot.model.as_deref() == Some(model)
-            })
-            .max_by_key(|session| session.snapshot().created_at);
+                    && snapshot.model.as_deref() == Some(model),
+            };
+            // Only sessions of this conversation end here. Sessions of
+            // other conversations keep their account.
+            if launch.displaces(facts) {
+                let _ = session.kill(&app);
+            }
+            if launch.reuses(facts)
+                && matching
+                    .as_ref()
+                    .is_none_or(|current| current.snapshot().created_at <= snapshot.created_at)
+            {
+                matching = Some(session.clone());
+            }
+        }
         let managed = if let Some(session) = matching
             .as_ref()
             .filter(|session| is_live(session))
@@ -4063,7 +4078,7 @@ impl AgentSessionManager {
                 ponytail_mode,
                 extension_manager: &extension_manager,
                 account_environment: launch_account.as_ref().map(|account| &account.environment),
-                require_codex_subscription: launch.fresh_session && agent_kind == AgentKind::Codex,
+                require_codex_subscription: launch.requires_codex_subscription(agent_kind),
             },
             &mut adapter_state,
         )?;
@@ -7121,6 +7136,80 @@ mod tests {
         // chosen account, even when it runs the same account id.
         assert!(!chosen.runs_account(false, Some("account-b")));
         assert!(!chosen.runs_account(true, Some("account-a")));
+    }
+
+    #[test]
+    fn a_codex_follow_up_on_the_account_of_the_continue_reuses_the_handoff_session() {
+        // The session that Continue with Codex started: pinned to the active
+        // Codex account of the card, here a wallet account and System default.
+        for account in ["codex-1", crate::wallet::SYSTEM_ACCOUNT_ID] {
+            let handoff = ConversationSessionFacts {
+                pinned: true,
+                account_id: Some(account),
+                live: true,
+                same_launch: true,
+            };
+            // The frontend sends the account of the continue again.
+            let follow_up = ConversationLaunch {
+                account_id: Some(account.to_string()),
+                fresh_session: false,
+            };
+            assert!(follow_up.reuses(handoff));
+            assert!(!follow_up.displaces(handoff));
+            // After the app-server exits, the follow-up resumes its thread,
+            // and the resumed app-server confirms the subscription again.
+            let exited = ConversationSessionFacts {
+                live: false,
+                ..handoff
+            };
+            assert!(follow_up.reuses(exited));
+            assert!(follow_up.requires_codex_subscription(AgentKind::Codex));
+
+            // Without the account, a send cannot reach the handoff session.
+            // It ends it, so the pinned app-server does not stay alive.
+            let active = ConversationLaunch::default();
+            assert!(!active.reuses(handoff));
+            assert!(active.displaces(handoff));
+            assert!(!active.requires_codex_subscription(AgentKind::Codex));
+        }
+    }
+
+    #[test]
+    fn a_claude_turn_after_a_codex_continue_ends_the_pinned_codex_session() {
+        let codex = ConversationSessionFacts {
+            pinned: true,
+            account_id: Some("codex-1"),
+            live: true,
+            same_launch: false,
+        };
+        for claude in [
+            ConversationLaunch::default(),
+            ConversationLaunch {
+                account_id: Some("claude-b".to_string()),
+                fresh_session: false,
+            },
+        ] {
+            assert!(claude.displaces(codex));
+            assert!(!claude.reuses(codex));
+            assert!(!claude.requires_codex_subscription(AgentKind::Claude));
+            // A session that already exited is not stopped again.
+            assert!(!claude.displaces(ConversationSessionFacts {
+                live: false,
+                ..codex
+            }));
+        }
+        // A fresh continue never reuses a session, even on the same account.
+        let same = ConversationSessionFacts {
+            same_launch: true,
+            ..codex
+        };
+        let fresh = ConversationLaunch {
+            account_id: Some("codex-1".to_string()),
+            fresh_session: true,
+        };
+        assert!(!fresh.reuses(same));
+        assert!(fresh.displaces(same));
+        assert!(fresh.requires_codex_subscription(AgentKind::Codex));
     }
 
     #[test]

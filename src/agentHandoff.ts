@@ -216,6 +216,43 @@ export function handoffLaunch(
   return { agentBackend: "codex_session", model: target.model, accountId: target.accountId, freshSession: true };
 }
 
+/**
+ * The wallet account that a continue chose for a conversation, kept per
+ * agent session backend. A Claude launch reads only the Claude choice and a
+ * Codex launch only the Codex choice, so the id of one provider never goes
+ * to the other provider.
+ */
+export type ConversationAccountOverrides = Map<string, Map<AgentBackend, string>>;
+
+export function conversationAccountOverride(
+  overrides: ConversationAccountOverrides,
+  conversationId: string | null | undefined,
+  agentBackend: AgentBackend | null | undefined,
+): string | undefined {
+  if (!conversationId || !agentBackend) return undefined;
+  return overrides.get(conversationId)?.get(agentBackend);
+}
+
+/** Sets the choice of one backend. Undefined removes it. */
+export function setConversationAccountOverride(
+  overrides: ConversationAccountOverrides,
+  conversationId: string,
+  agentBackend: AgentBackend,
+  accountId: string | undefined,
+) {
+  const choices = overrides.get(conversationId) ?? new Map<AgentBackend, string>();
+  if (accountId) {
+    choices.set(agentBackend, accountId);
+  } else {
+    choices.delete(agentBackend);
+  }
+  if (choices.size > 0) {
+    overrides.set(conversationId, choices);
+  } else {
+    overrides.delete(conversationId);
+  }
+}
+
 export const HANDOFF_LIMITS = Object.freeze({
   earlierRequests: 3,
   earlierRequestChars: 400,

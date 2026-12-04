@@ -2410,6 +2410,62 @@ mod tests {
     }
 
     #[test]
+    fn a_subscription_launch_keeps_the_halv_engine_route() {
+        let command = gui_command_with_program_and_crux(
+            PathBuf::from("/tmp/codex"),
+            Path::new("/tmp"),
+            &SessionLane::CodexChatGpt { proxied: true },
+            "default",
+            Some(9123),
+            "session-123",
+            Path::new("/tmp/halv.sqlite3"),
+            PonytailMode::Off,
+            TaskRoutingContext::default(),
+            false,
+            None,
+            true,
+        )
+        .expect("Codex subscription command should build");
+        let args = command
+            .get_args()
+            .map(|value| value.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let position = |pair: [&str; 2]| {
+            args.windows(2)
+                .position(|window| window == pair)
+                .unwrap_or_else(|| panic!("missing {pair:?} in {args:?}"))
+        };
+        // The forced built-in provider is the provider that the Halv Engine
+        // route sets, so model requests still go through the session proxy.
+        let base_url = position([
+            "-c",
+            "openai_base_url=\"http://127.0.0.1:9123/p/session-123/v1\"",
+        ]);
+        let login = position(["-c", "forced_login_method=\"chatgpt\""]);
+        assert!(base_url < login);
+        assert_eq!(
+            args.iter()
+                .filter(|value| value.as_str() == "model_provider=\"openai\"")
+                .count(),
+            2
+        );
+        assert_eq!(&args[args.len() - 2..], ["app-server", "--stdio"]);
+        let removed = command
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        for name in [
+            "OPENAI_API_KEY",
+            "CODEX_API_KEY",
+            "CODEX_ACCESS_TOKEN",
+            "CODEX_EXTERNAL_AUTH_TOKEN",
+        ] {
+            assert!(removed.iter().any(|removed| removed == name), "{name}");
+        }
+    }
+
+    #[test]
     fn every_codex_session_carries_the_rtk_developer_instructions() {
         let command = gui_command_with_program(
             PathBuf::from("/tmp/codex"),

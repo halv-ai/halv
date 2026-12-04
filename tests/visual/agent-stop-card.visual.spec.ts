@@ -142,6 +142,10 @@ async function chooseClaudeAsDefaultAgent(page: Page) {
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await newAgentHere(page);
   await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  await pickModel(page, "opus");
+}
+
+async function pickModel(page: Page, model: string) {
   const options = page.getByRole("button", { name: /^Response options/ }).first();
   const dialog = page.getByRole("dialog", { name: "Response options" });
   // A mouse click does not open the menu: a hint line appears on
@@ -151,7 +155,7 @@ async function chooseClaudeAsDefaultAgent(page: Page) {
     await page.keyboard.press("Enter");
     await expect(dialog).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 10_000 });
-  await dialog.locator("select").first().selectOption("opus");
+  await dialog.locator("select").first().selectOption(model);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 }
@@ -313,6 +317,78 @@ test("Continue with Codex sends one new message on a new Codex session", async (
   await expect(
     articles.filter({ hasText: PARTIAL }).filter({ hasNotText: "Continue this request" }),
   ).toHaveCount(1);
+});
+
+test("after Continue with Codex, Codex turns keep its account and Claude turns do not get it", async ({
+  page,
+}) => {
+  await openHarness(page, "dark", true, {
+    ...WALLET,
+    codex: {
+      activeId: "codex-1",
+      systemDefault: { email: null, plan: null },
+      handoffEligible: true,
+      accounts: [
+        {
+          id: "codex-1",
+          email: "codex@acme.example",
+          organizationName: null,
+          plan: "plus",
+          folderMissing: false,
+          managed: true,
+          createdAt: new Date(0).toISOString(),
+        },
+      ],
+    },
+  });
+  const conversationId = await openAgentChat(page);
+  await stopNextTurn(page, [], LIMIT_ERROR, stop("none"));
+  await sendPrompt(page);
+  await expect(card(page)).toBeVisible();
+  // The continue runs to the end on Codex.
+  await page.evaluate(() => {
+    (window as typeof window & { __harnessChatStreamFailure?: unknown }).__harnessChatStreamFailure =
+      null;
+  });
+  await card(page).locator('[data-agent-stop-target="codex"]').click();
+  await expect(card(page)).toHaveCount(0);
+  expect((await chatSends(page))[1]).toMatchObject({
+    conversationId,
+    agentBackend: "codex_session",
+    accountId: "codex-1",
+    freshSession: true,
+  });
+  // A Codex follow-up carries the account of the continue, so Rust reuses
+  // the session that the continue pinned instead of a new one.
+  const regenerate = page.getByRole("button", { name: "Regenerate" }).last();
+  await expect(regenerate).toBeEnabled();
+  await page.waitForTimeout(500);
+  await sendPrompt(page);
+  await expect.poll(async () => (await chatSends(page)).length).toBe(3);
+  expect((await chatSends(page))[2]).toMatchObject({
+    conversationId,
+    agentBackend: "codex_session",
+    accountId: "codex-1",
+    freshSession: false,
+  });
+  await expect(regenerate).toBeEnabled();
+  await regenerate.click();
+  await expect.poll(async () => (await chatRegenerates(page)).length).toBe(1);
+  expect((await chatRegenerates(page))[0]).toEqual({ conversationId, accountId: "codex-1" });
+  // Back on Claude, the conversation uses the active Claude account. The
+  // Codex account id never reaches a Claude launch.
+  await expect(regenerate).toBeEnabled();
+  await pickModel(page, "opus");
+  await page.waitForTimeout(500);
+  await sendPrompt(page);
+  await expect.poll(async () => (await chatSends(page)).length).toBe(4);
+  expect((await chatSends(page))[3]).toMatchObject({
+    conversationId,
+    agentBackend: "claude_session",
+    accountId: null,
+    freshSession: false,
+  });
+  expect((await invoke<WalletState>(page, "wallet_list")).codex.activeId).toBe("codex-1");
 });
 
 test("Continue with another Claude account keeps the active account", async ({ page }) => {

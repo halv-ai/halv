@@ -5,10 +5,13 @@ import type { WalletState } from "../src/accountWallet.ts";
 import {
   HANDOFF_LIMITS,
   buildHandoffMessage,
+  conversationAccountOverride,
   handoffLaunch,
   handoffTargets,
   parseTurnStop,
+  setConversationAccountOverride,
   stoppedAccountEmail,
+  type ConversationAccountOverrides,
   type TurnStop,
 } from "../src/agentHandoff.ts";
 import type { ChatModel, StoredMessage } from "../src/types.ts";
@@ -323,6 +326,27 @@ test("each launch starts a fresh session pinned to the chosen account", () => {
     accountId: "codex-1",
     freshSession: true,
   });
+});
+
+test("a continue keeps its account for its own backend only", () => {
+  const overrides: ConversationAccountOverrides = new Map();
+  setConversationAccountOverride(overrides, "c1", "claude_session", "claude-b");
+  // Continue with Codex on the active Codex account.
+  setConversationAccountOverride(overrides, "c1", "codex_session", "codex-1");
+  // A Codex follow-up reaches the session that the continue pinned.
+  assert.equal(conversationAccountOverride(overrides, "c1", "codex_session"), "codex-1");
+  // A Claude send never gets the Codex account id.
+  assert.equal(conversationAccountOverride(overrides, "c1", "claude_session"), "claude-b");
+  assert.equal(conversationAccountOverride(overrides, "c1", "kimi_session"), undefined);
+  assert.equal(conversationAccountOverride(overrides, "c2", "codex_session"), undefined);
+  assert.equal(conversationAccountOverride(overrides, null, "codex_session"), undefined);
+  assert.equal(conversationAccountOverride(overrides, "c1", null), undefined);
+  // A failed continue gives back the earlier choice of its backend only.
+  setConversationAccountOverride(overrides, "c1", "codex_session", undefined);
+  assert.equal(conversationAccountOverride(overrides, "c1", "codex_session"), undefined);
+  assert.equal(conversationAccountOverride(overrides, "c1", "claude_session"), "claude-b");
+  setConversationAccountOverride(overrides, "c1", "claude_session", undefined);
+  assert.equal(overrides.size, 0);
 });
 
 test("the context is short, explicit and free of account and session ids", () => {
