@@ -2,7 +2,7 @@
 // turn stopped and, after a usage limit, offers a manual continue in the
 // same conversation. Each action is one click and sends one new message;
 // nothing runs on its own.
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type {
   ClaudeAccountTarget,
   CodexTarget,
@@ -25,6 +25,12 @@ type AgentStopCardProps = {
   contextPreview: string | null;
   pending: boolean;
   onContinue: (target: AgentStopTarget) => void;
+  // Optional slots for a later increment of #126. `notice` shows under the
+  // title (for example a mark that Halv continued on its own); `offer` shows
+  // under the actions (for example an offer to turn on automatic continue).
+  // Nothing fills them yet.
+  notice?: ReactNode;
+  offer?: ReactNode;
 };
 
 const actionClass =
@@ -48,6 +54,8 @@ export function AgentStopCard({
   contextPreview,
   pending,
   onContinue,
+  notice,
+  offer,
 }: AgentStopCardProps) {
   const t = useT();
   const [chosen, setChosen] = useState<string | null>(null);
@@ -102,6 +110,11 @@ export function AgentStopCard({
       <p className="mt-1 truncate text-xs text-content-secondary" title={details.join(" · ")}>
         {details.join(" · ")}
       </p>
+      {notice ? (
+        <div className="mt-2 min-w-0" data-agent-stop-notice>
+          {notice}
+        </div>
+      ) : null}
       {stop.resetsAt !== undefined ? (
         <p className="mt-1 text-xs text-content-secondary">
           {t("Resets {date}", {
@@ -202,6 +215,11 @@ export function AgentStopCard({
               {contextPreview}
             </pre>
           </details>
+        </div>
+      ) : null}
+      {offer ? (
+        <div className="mt-3 min-w-0 border-t border-surface-border/25 pt-3" data-agent-stop-offer>
+          {offer}
         </div>
       ) : null}
     </section>
