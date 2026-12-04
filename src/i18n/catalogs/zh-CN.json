@@ -1026,6 +1026,7 @@
   "Next workspace": "下一个工作区",
   "No": "No",
   "No CLI needed — sign in and Halv uses your ChatGPT plan limits.": "无需 CLI — 登录后，Halv 将使用你的 ChatGPT 套餐限额。",
+  "No Codex model available": "没有可用的 Codex 模型",
   "No Halv update is available.": "没有可用的 Halv 更新。",
   "No MCP servers configured.": "No MCP servers configured.",
   "No `.codex/environments/*.toml` files yet.": "No `.codex/environments/*.toml` files yet.",

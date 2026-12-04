@@ -198,7 +198,7 @@ test("the card offers other Claude accounts of the Halv wallet and Codex", () =>
   });
 });
 
-test("without an eligible target the option says why", () => {
+test("without another eligible Claude account the option says why", () => {
   const onlyActive = wallet();
   onlyActive.claude.accounts = onlyActive.claude.accounts.slice(0, 1);
   assert.equal(
@@ -206,13 +206,65 @@ test("without an eligible target the option says why", () => {
       ?.claudeBlocker,
     "noOtherAccount",
   );
-  const noCodex = handoffTargets({
+});
+
+const MODELS_WITHOUT_CODEX = MODELS.filter((model) => model.agentBackend !== "codex_session");
+const CODEX_WITHOUT_SUBSCRIPTION = {
+  activeId: null,
+  systemDefault: { email: null, plan: null },
+  accounts: [],
+  handoffEligible: false,
+};
+
+test("an installed but signed-out Codex needs a subscription, not an install", () => {
+  const targets = handoffTargets({
     stop: weeklyStop(),
-    wallet: wallet(),
-    models: MODELS.filter((model) => model.agentBackend !== "codex_session"),
+    wallet: wallet({ codex: CODEX_WITHOUT_SUBSCRIPTION }),
+    models: MODELS_WITHOUT_CODEX,
+    codexInstalled: true,
   });
-  assert.equal(noCodex?.codex.blocker, "codexMissing");
-  assert.equal(handoffLaunch(noCodex!.codex, "opus"), null);
+  assert.ok(targets);
+  assert.equal(targets.codex.blocker, "codexSubscriptionRequired");
+  assert.equal(handoffLaunch(targets.codex, "opus"), null);
+});
+
+test("a Codex CLI that the probe did not find shows the install reason", () => {
+  const targets = handoffTargets({
+    stop: weeklyStop(),
+    wallet: wallet({ codex: CODEX_WITHOUT_SUBSCRIPTION }),
+    models: MODELS_WITHOUT_CODEX,
+    codexInstalled: false,
+  });
+  assert.ok(targets);
+  assert.equal(targets.codex.blocker, "codexMissing");
+  assert.equal(handoffLaunch(targets.codex, "opus"), null);
+});
+
+test("an API-key-only Codex login cannot continue even with a model", () => {
+  // The wallet reports no subscription identity for an API-key login.
+  const targets = handoffTargets({
+    stop: weeklyStop(),
+    wallet: wallet({ codex: CODEX_WITHOUT_SUBSCRIPTION }),
+    models: MODELS,
+    codexInstalled: true,
+  });
+  assert.ok(targets);
+  assert.equal(targets.codex.blocker, "codexSubscriptionRequired");
+  assert.equal(handoffLaunch(targets.codex, "opus"), null);
+});
+
+test("an eligible Codex subscription without a model shows the model reason", () => {
+  for (const codexInstalled of [true, undefined]) {
+    const targets = handoffTargets({
+      stop: weeklyStop(),
+      wallet: wallet(),
+      models: MODELS_WITHOUT_CODEX,
+      codexInstalled,
+    });
+    assert.ok(targets);
+    assert.equal(targets.codex.blocker, "codexModelUnavailable");
+    assert.equal(handoffLaunch(targets.codex, "opus"), null);
+  }
 });
 
 test("a System default stop excludes the wallet account of the same login", () => {

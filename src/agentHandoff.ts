@@ -94,7 +94,7 @@ export type CodexTarget = {
   // The active Codex login of the wallet, for the card. Null is unknown.
   email: string | null;
   plan: string | null;
-  blocker: "codexMissing" | "codexSubscriptionRequired" | null;
+  blocker: "codexMissing" | "codexSubscriptionRequired" | "codexModelUnavailable" | null;
 };
 
 export type HandoffTargets = {
@@ -131,11 +131,14 @@ export function handoffTargets({
   stop,
   wallet,
   models,
+  codexInstalled,
   earlierStops = [],
 }: {
   stop: TurnStop;
   wallet: WalletState | null;
   models: readonly ChatModel[];
+  // Undefined when the CLI probe has no result for Codex.
+  codexInstalled?: boolean;
   earlierStops?: readonly TurnStop[];
 }): HandoffTargets | null {
   if (stop.reason !== "usageLimit" || stop.agentKind !== "claude") return null;
@@ -143,6 +146,15 @@ export function handoffTargets({
   const codexAccount = wallet?.codex.activeId
     ? wallet.codex.accounts.find((account) => account.id === wallet.codex.activeId)
     : null;
+  const codexEligible = wallet?.codex.handoffEligible === true;
+  // The catalog can omit Codex while signed out. Use the probe to explain
+  // a blocked handoff without changing which targets are eligible.
+  let codexBlocker: CodexTarget["blocker"] = null;
+  if (!codexModel || !codexEligible) {
+    if (codexInstalled === false) codexBlocker = "codexMissing";
+    else if (!codexEligible) codexBlocker = "codexSubscriptionRequired";
+    else codexBlocker = "codexModelUnavailable";
+  }
   const codex: CodexTarget = {
     kind: "codex",
     model: codexModel ? (codexModel.agentSessionModel ?? codexModel.id) : null,
@@ -150,11 +162,7 @@ export function handoffTargets({
     accountId: wallet?.codex.activeId ?? SYSTEM_ACCOUNT_ID,
     email: wallet?.codex.activeId ? (codexAccount?.email ?? null) : (wallet?.codex.systemDefault.email ?? null),
     plan: wallet?.codex.activeId ? (codexAccount?.plan ?? null) : (wallet?.codex.systemDefault.plan ?? null),
-    blocker: !codexModel
-      ? "codexMissing"
-      : wallet?.codex.handoffEligible === true
-        ? null
-        : "codexSubscriptionRequired",
+    blocker: codexBlocker,
   };
   if (!wallet) {
     return { claudeAccounts: [], claudeBlocker: "walletLoading", codex };
