@@ -161,6 +161,71 @@ test("diff rail expanded in split mode", async ({ page }) => {
   await expect(surface).toHaveScreenshot("diff-rail-split.png");
 });
 
+// The native app resolves the Git root of a new pane (git rev-parse) faster
+// than it reads a dirty worktree (about 100 ms). With the rail already open,
+// the first fetch starts with the pane's pending key, and the root arrives
+// before the snapshot. The group must still leave "Loading changes".
+test("an open rail loads changes when the pane root resolves during the fetch", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      "halv.diffRail.v1",
+      JSON.stringify({ version: 1, open: true, width: 520, viewMode: "unified" }),
+    );
+  });
+  await page.goto("/ux-audit.html?scenario=normal&ghostty=off");
+  const conversation = page
+    .locator(".group button", { hasText: "Audit agent refactor" })
+    .first();
+  await conversation.waitFor({ timeout: 30_000 });
+  await page.evaluate(async () => {
+    const target = window as typeof window & { __diffRailOrder?: string[] };
+    target.__diffRailOrder = [];
+    // @ts-expect-error Served by the harness dev server.
+    const { ipc } = await import("/src/ipc.ts");
+    const wait = (ms: number) =>
+      new Promise((resolve) => window.setTimeout(resolve, ms));
+    const readRoot = ipc.project.gitRootForPath;
+    ipc.project.gitRootForPath = async (args: { path: string }) => {
+      await wait(50);
+      const root = await readRoot(args);
+      target.__diffRailOrder!.push("root");
+      return root;
+    };
+    const readSnapshot = ipc.project.reviewSnapshotForCwd;
+    ipc.project.reviewSnapshotForCwd = async (args: { cwd: string }) => {
+      target.__diffRailOrder!.push("fetch");
+      await wait(400);
+      const snapshot = await readSnapshot(args);
+      target.__diffRailOrder!.push("snapshot");
+      return snapshot;
+    };
+  });
+  await conversation.click();
+  const pro = page.getByRole("switch").first();
+  if ((await pro.getAttribute("aria-checked")) === "true") await pro.click();
+  await pro.click();
+  await page.getByPlaceholder(/describe a task|message/i).first().fill("diff check");
+  await page.getByRole("button", { name: "Send" }).first().click();
+  await expect(page.locator(".terminal-pane")).toHaveCount(1, { timeout: 15_000 });
+
+  // The order of the native race: fetch starts, root resolves, snapshot ends.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as typeof window & { __diffRailOrder?: string[] })
+            .__diffRailOrder ?? [],
+      ),
+    )
+    .toEqual(["fetch", "root", "snapshot"]);
+  const rail = page.getByRole("complementary", { name: "Diff rail", exact: true });
+  await expect(rail.getByText("Loading changes")).toHaveCount(0);
+  await expect(rail.getByRole("button", { name: /halv \d+ changed files?/ })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "Refresh diff" })).toBeEnabled();
+});
+
 // The window can be 900 px wide (its minimum). There, the collapsed rail
 // must stay in the row beside the panes and the task board. It must not
 // float over them.

@@ -235,6 +235,72 @@ test("keeps backend root resolution across null-root pane publications", () => {
   assert.equal(store.getSnapshot().panes[0].projectId, 3);
 });
 
+test("installs a pending fetch after the pane root resolves during the fetch", () => {
+  // The terminal panel publishes panes before their Git root resolves. The
+  // rail then fetches with each pane's pending key. When the root resolves
+  // first, the publication moves the pending row to the root key.
+  for (const order of [
+    ["one", "two"],
+    ["two", "one"],
+  ] as const) {
+    const store = new DiffRailStore(null);
+    store.setOpen(true);
+    store.publishPanes([
+      pane("one", "/repo", null),
+      pane("two", "/repo", null),
+    ]);
+    store.setActivePane("one");
+    const requests = new Map<string, number>();
+    for (const sessionId of ["one", "two"]) {
+      const [key] = snapshotKeysForPane(
+        store.getSnapshot().panes.find((row) => row.sessionId === sessionId)!,
+      );
+      requests.set(sessionId, store.beginSnapshot(key));
+    }
+
+    store.publishPanes([
+      pane("one", "/repo", "/repo"),
+      pane("two", "/repo", "/repo"),
+    ]);
+    assert.equal(store.getSnapshot().snapshots["/repo"].fetchState, "loading");
+
+    for (const sessionId of order) {
+      store.installSnapshot(
+        `pane:${sessionId}`,
+        reviewSnapshot("/repo", `snapshot-${sessionId}`),
+        [file("README.md"), file("a.ts"), file("b.ts")],
+        requests.get(sessionId),
+      );
+    }
+
+    const root = store.getSnapshot().snapshots["/repo"];
+    assert.equal(root.fetchState, "ready", `install order ${order.join(", ")}`);
+    assert.equal(root.files.length, 3);
+    assert.deepEqual(Object.keys(store.getSnapshot().snapshots), ["/repo"]);
+    const groups = buildDiffRailChipGroups(
+      store.getSnapshot().panes,
+      store.getSnapshot().snapshots,
+      "one",
+    );
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].panes.length, 2);
+    assert.equal(groups[0].snapshot?.fetchState, "ready");
+  }
+});
+
+test("fails a pending fetch after the pane root resolves during the fetch", () => {
+  const store = new DiffRailStore(null);
+  store.publishPanes([pane("one", "/repo", null)]);
+  const requestId = store.beginSnapshot("pane:one");
+  store.publishPanes([pane("one", "/repo", "/repo")]);
+
+  store.failSnapshot("pane:one", new Error("git failed"), requestId);
+
+  const root = store.getSnapshot().snapshots["/repo"];
+  assert.equal(root.fetchState, "error");
+  assert.equal(root.error, "git failed");
+});
+
 test("follows the active pane unless the selected root is pinned", () => {
   let state = publishDiffRailPanes(createDiffRailState(), [
     pane("one", "/one", "/one"),

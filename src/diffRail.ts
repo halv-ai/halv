@@ -973,9 +973,14 @@ function rootFromKey(key: string) {
     : normalizeGitRoot(key);
 }
 
+// A pending key follows its pane. The pane root can resolve while a fetch
+// runs: publishDiffRailPanes then moves the pending row and its request id
+// to the root key, and the fetch must complete on that row.
 function resolveSnapshotKey(state: DiffRailState, paneOrKey: string) {
   const pane = state.panes.find(
-    (candidate) => candidate.sessionId === paneOrKey,
+    (candidate) =>
+      candidate.sessionId === paneOrKey ||
+      pendingSnapshotKey(candidate.sessionId) === paneOrKey,
   );
   return pane ? snapshotKeyForPane(pane) : rootFromKey(paneOrKey) ?? paneOrKey;
 }
