@@ -9,7 +9,6 @@ import { type WalletAccount, type WalletProvider } from "../accountWallet";
 import { ACCOUNT_SWAP_NOTICE_PERCENT, accountSwapSetting } from "../accountSwap";
 import { AUTO_ROTATION_MAX_PERCENT, AUTO_ROTATION_MIN_START_PERCENT, autoRotationSetting, rotationCloudCardVisible, type AutoRotationSettings } from "../accountAutoRotation";
 import { autoContinueSetting } from "../agentAutoContinue";
-import { featureFlagStore } from "../featureFlags";
 import { cloudAccess } from "../halvCloud.ts";
 import { HalvCloudCard } from "./HalvCloudCard";
 import { AccountWalletList, useWalletSnapshot } from "./AccountWallet";
@@ -239,14 +238,11 @@ export function SettingsConnections(props: Props) {
   );
 }
 
-const getAgentChatEnabled = () => featureFlagStore.getSnapshot().agentChat;
-
 function AccountSwitchSettings({ account, onAccountStatusChange, onHalvSignIn }: { account: AccountAuthStatus | null; onAccountStatusChange: (status: AccountAuthStatus) => void; onHalvSignIn: () => void }) {
   const t = useT();
   const swapNotice = useSyncExternalStore(accountSwapSetting.subscribe, accountSwapSetting.getSnapshot, accountSwapSetting.getSnapshot);
   const rotation = useSyncExternalStore(autoRotationSetting.subscribe, autoRotationSetting.getSnapshot, autoRotationSetting.getSnapshot);
   const autoContinue = useSyncExternalStore(autoContinueSetting.subscribe, autoContinueSetting.getSnapshot, autoContinueSetting.getSnapshot);
-  const agentChatEnabled = useSyncExternalStore(featureFlagStore.subscribe, getAgentChatEnabled, getAgentChatEnabled);
   // Connections mounts for each visit, so this state lasts one visit.
   const [cloudCardDismissed, setCloudCardDismissed] = useState(false);
   const access = cloudAccess(account);
@@ -268,24 +264,24 @@ function AccountSwitchSettings({ account, onAccountStatusChange, onHalvSignIn }:
           </div>
         ) : null}
       </div>
-      {agentChatEnabled ? (
-        <label className="flex items-start gap-2 text-xs leading-5 text-content-secondary">
-          <input
-            id="agent-auto-continue-setting"
-            type="checkbox"
-            className="mt-1 accent-accent"
-            aria-labelledby="agent-auto-continue-label"
-            aria-describedby="agent-auto-continue-description agent-auto-continue-terms"
-            checked={autoContinue.enabled}
-            onChange={(event) => autoContinueSetting.setEnabled(event.target.checked)}
-          />
-          <span>
-            <span id="agent-auto-continue-label" className="block text-content-primary">{t("Continue automatically after a usage limit")}</span>
-            <span id="agent-auto-continue-description" className="block text-content-muted">{t("Halv can send a shortened request, recent context, and any partial answer to another account or provider. It never falls back to a paid API. If the agent used tools, you must continue manually.")}</span>
-            <span id="agent-auto-continue-terms" className="block text-content-muted">{t("Automatically switching accounts with the same provider may violate its terms of service. Enable this only where the provider allows it.")}</span>
-          </span>
-        </label>
-      ) : null}
+      {/* The same setting serves the Halv chat (a Labs opt-in) and the agent
+          terminals, so it shows without Labs (#126). It is off by default. */}
+      <label className="flex items-start gap-2 text-xs leading-5 text-content-secondary">
+        <input
+          id="agent-auto-continue-setting"
+          type="checkbox"
+          className="mt-1 accent-accent"
+          aria-labelledby="agent-auto-continue-label"
+          aria-describedby="agent-auto-continue-description agent-auto-continue-terms"
+          checked={autoContinue.enabled}
+          onChange={(event) => autoContinueSetting.setEnabled(event.target.checked)}
+        />
+        <span>
+          <span id="agent-auto-continue-label" className="block text-content-primary">{t("Continue automatically after a usage limit")}</span>
+          <span id="agent-auto-continue-description" className="block text-content-muted">{t("Halv can send a shortened request, recent context, and any partial answer to another account or provider. It never falls back to a paid API. If the agent used tools, you must continue manually.")}</span>
+          <span id="agent-auto-continue-terms" className="block text-content-muted">{t("Automatically switching accounts with the same provider may violate its terms of service. Enable this only where the provider allows it.")}</span>
+        </span>
+      </label>
     </div>
   );
 }

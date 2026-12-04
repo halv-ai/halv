@@ -357,7 +357,17 @@ export type AgentSessionCreateInput = {
   // Conta só desta sessão: ID da carteira do Halv ou "system" para a pasta
   // padrão do CLI. Sem o campo, usa a conta ativa.
   accountId?: string;
+  // A terminal launch that continues a pane after a usage limit (#126).
+  // Rust checks the launch shape and removes the paid API variables.
+  limitContinuation?: AgentLimitContinuation;
 };
+
+/**
+ * "resume" resumes the same Claude session on another account.
+ * "resumeAndContinue" also sends a fixed continue prompt (automatic only).
+ * "codex" starts Codex with the continuation context as its first prompt.
+ */
+export type AgentLimitContinuation = "resume" | "resumeAndContinue" | "codex";
 
 // Savings accumulated since the current message started. Poll samples
 // mark a boundary when the request count grew; the burst is the trailing
@@ -1224,6 +1234,7 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       initialPrompt,
       previousSessionId,
       accountId,
+      limitContinuation,
     } = commandInput;
     return ipc.agent.terminalCreate({
       agentKind,
@@ -1243,6 +1254,7 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       initialPrompt,
       previousSessionId,
       accountId,
+      limitContinuation,
     });
   }
   if (mode === "terminal_ghostty") {

@@ -2935,9 +2935,37 @@ export class FixtureTransport implements Transport {
         return this.liveStaleSessions();
       case "wallet_restart_check": {
         // A visual test can set a blocker before the page loads.
-        const blocker =
-          (globalThis as { __harnessRestartBlocker?: string }).__harnessRestartBlocker ?? null;
+        const harness = globalThis as {
+          __harnessRestartBlocker?: string;
+          __harnessRestartChecks?: Array<{ sessionId: string; accountId: string | null }>;
+        };
+        (harness.__harnessRestartChecks ??= []).push({
+          sessionId: stringArg(args, "sessionId"),
+          accountId: typeof args.accountId === "string" ? args.accountId : null,
+        });
+        const blocker = harness.__harnessRestartBlocker ?? null;
         return { blocker, fresh: false };
+      }
+      case "agent_terminal_limit_context": {
+        // Rust reads the transcript of the session; the mock gives a fixed
+        // context unless a spec sets one.
+        const session = this.agentSessions.find(
+          (candidate) => candidate.id === stringArg(args, "sessionId"),
+        );
+        if (!session || session.agentKind !== "claude" || session.mode !== "terminal_embedded") {
+          throw new Error("Only a Claude terminal pane has a usage limit context.");
+        }
+        const harness = globalThis as { __harnessLimitContext?: unknown };
+        return clone(
+          harness.__harnessLimitContext ?? {
+            messages: [
+              { role: "user", content: "Add a --dry-run flag to scripts/deploy.sh" },
+              { role: "assistant", content: "Done. The flag skips the upload." },
+              { role: "user", content: "Now add a test for it" },
+            ],
+            toolActivity: false,
+          },
+        );
       }
       case "wallet_keep_sessions": {
         const kept = new Set(args.sessionIds as string[]);
@@ -2986,6 +3014,46 @@ export class FixtureTransport implements Transport {
         if (new URLSearchParams(window.location.search).has("failAgentLaunch")) {
           throw new Error("Account initialization connection failed");
         }
+        if (command === "agent_terminal_create") {
+          const launchLog = window as typeof window & {
+            __harnessTerminalLaunches?: Array<Record<string, unknown>>;
+          };
+          (launchLog.__harnessTerminalLaunches ??= []).push(clone(args));
+          // Mirrors the launch checks of a usage limit continuation in Rust.
+          const continuation = args.limitContinuation;
+          const lane = args.lane as { kind?: string; proxied?: boolean };
+          if (continuation === "resume" || continuation === "resumeAndContinue") {
+            if (
+              args.agentKind !== "claude" ||
+              lane.kind !== "claudeSubscription" ||
+              typeof args.resumeCliSessionId !== "string" ||
+              typeof args.accountId !== "string" ||
+              (typeof args.initialPrompt === "string" && args.initialPrompt.trim() !== "")
+            ) {
+              throw new Error(
+                "A usage limit continuation resumes a Claude subscription session on a named account.",
+              );
+            }
+          } else if (continuation === "codex") {
+            if (
+              args.agentKind !== "codex" ||
+              lane.kind !== "codexChatGpt" ||
+              lane.proxied !== false ||
+              typeof args.resumeCliSessionId === "string" ||
+              typeof args.initialPrompt !== "string" ||
+              args.initialPrompt.trim() === ""
+            ) {
+              throw new Error(
+                "A usage limit continuation in Codex starts a new direct ChatGPT session with a prompt.",
+              );
+            }
+            if (this.wallet.codex.handoffEligible !== true) {
+              throw new Error(
+                "Codex is not signed in with a ChatGPT subscription. Halv does not continue on a paid API.",
+              );
+            }
+          }
+        }
         const finishAgentCreate = () => {
         const lane = args.lane as { kind?: AgentSessionCreateLaneKind };
         const now = new Date().toISOString();
@@ -3017,6 +3085,7 @@ export class FixtureTransport implements Transport {
           cwd: stringArg(args, "cwd"),
           pid: 4242,
           status: "running",
+          accountId: typeof args.accountId === "string" ? args.accountId : undefined,
           createdAt: now,
           lastActiveAt: now,
         };
@@ -4892,6 +4961,7 @@ export const fixtureCommandHandlers: Record<
   agent_session_send: routeFixtureCommand("agent_session_send"),
   agent_terminal_create: routeFixtureCommand("agent_terminal_create"),
   agent_terminal_duplicate: routeFixtureCommand("agent_terminal_duplicate"),
+  agent_terminal_limit_context: routeFixtureCommand("agent_terminal_limit_context"),
   analytics_attribution_get: routeFixtureCommand("analytics_attribution_get"),
   analytics_flush: routeFixtureCommand("analytics_flush"),
   analytics_install_id: routeFixtureCommand("analytics_install_id"),

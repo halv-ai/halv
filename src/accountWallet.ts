@@ -95,7 +95,9 @@ export type WalletProviderArgs = { provider: WalletProvider };
 export type WalletPendingArgs = { provider: WalletProvider; pendingId: string };
 export type WalletAccountArgs = { provider: WalletProvider; accountId: string };
 export type WalletKeepSessionsArgs = { sessionIds: string[] };
-export type WalletRestartCheckArgs = { sessionId: string };
+// Without `accountId` the target is the active account. With it, the
+// target is that account for this pane only (a usage limit continuation).
+export type WalletRestartCheckArgs = { sessionId: string; accountId?: string };
 
 /** Why a pane cannot restart on the active account now. */
 export type WalletRestartBlocker =

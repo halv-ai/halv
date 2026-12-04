@@ -1008,15 +1008,10 @@ impl PaneStatusMachine {
         }
         self.escape_at = None;
         self.rest_pending_since = None;
-        // A failed turn names the StopFailure error type when a hook gave
-        // one, for example `rate_limit`. Other failures stay `error`.
-        let reason = (outcome == AgentStatus::Failed).then(|| {
-            self.stop_failure
-                .as_ref()
-                .map(|failure| failure.error.clone())
-                .filter(|error| error != "unknown")
-                .unwrap_or_else(|| "error".to_string())
-        });
+        // The reason stays generic for the existing consumers (glyphs,
+        // notifications, the phone bridge). The error type of a StopFailure
+        // is in `stop_failure`.
+        let reason = (outcome == AgentStatus::Failed).then(|| "error".to_string());
         self.set_status(outcome, reason, now);
     }
 
@@ -1561,7 +1556,7 @@ mod tests {
         presence(&mut machine, PresenceState::Rest, 3);
         let entry = machine.entry("pane");
         assert_eq!(entry.status, AgentStatus::Failed);
-        assert_eq!(entry.reason.as_deref(), Some("rate_limit"));
+        assert_eq!(entry.reason.as_deref(), Some("error"));
         assert_eq!(
             entry
                 .stop_failure

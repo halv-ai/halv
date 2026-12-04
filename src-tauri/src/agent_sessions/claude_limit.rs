@@ -52,7 +52,7 @@ pub(crate) enum LimitWindow {
 
 /// One usage limit refusal record.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct LimitRefusal {
+pub(crate) struct LimitRefusal {
     pub uuid: String,
     pub parent_uuid: Option<String>,
     /// Unix milliseconds of the record, when it has a valid timestamp.
