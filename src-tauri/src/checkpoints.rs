@@ -7,7 +7,7 @@ use serde::Serialize;
 use std::{
     ffi::OsStr,
     fmt, fs,
-    io::Write,
+    io::{Read, Write},
     path::{Component, Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::Mutex,
@@ -672,12 +672,14 @@ fn parse_changes(output: &[u8]) -> CheckpointResult<ChangeSet> {
     Ok(changes)
 }
 
+/// Adds the paths that read-tree rewrites because the real index differs from
+/// the target, also when the worktree snapshot does not differ.
 fn add_index_checkout_candidates(
     root: &Path,
     target_tree: &str,
     changes: &ChangeSet,
     blobs: &mut std::collections::BTreeMap<String, String>,
-) -> CheckpointResult<std::collections::BTreeSet<String>> {
+) -> CheckpointResult<()> {
     // read-tree uses the real index, not the snapshot of the worktree.
     // Reverse the cached diff so that its new mode and OID describe the target.
     let output = run_git(
@@ -699,16 +701,13 @@ fn add_index_checkout_candidates(
         None,
     )?;
     let fields = output.stdout.split(|byte| *byte == 0).collect::<Vec<_>>();
-    let mut untracked = std::collections::BTreeSet::new();
     for [metadata, path] in fields.as_chunks::<2>().0 {
         let (Ok(metadata), Ok(path)) = (std::str::from_utf8(metadata), std::str::from_utf8(path))
         else {
             continue;
         };
         let mut fields = metadata.split_ascii_whitespace();
-        let (Some("100644" | "100755"), Some(oid), Some(status)) =
-            (fields.nth(1), fields.nth(1), fields.next())
-        else {
+        let (Some("100644" | "100755"), Some(oid)) = (fields.nth(1), fields.nth(1)) else {
             continue;
         };
         let path = path.to_string();
@@ -720,13 +719,14 @@ fn add_index_checkout_candidates(
             continue;
         }
         validate_object_id("checkpoint blob", oid)?;
-        if status == "A" {
-            untracked.insert(path.clone());
-        }
         blobs.insert(path, oid.to_string());
     }
-    Ok(untracked)
+    Ok(())
 }
+
+/// The bytes that the notice reads from checkpoint blobs, and separately from
+/// files on disk, in one comparison.
+const LINE_ENDING_READ_LIMIT: u64 = 8 * 1024 * 1024;
 
 /// A best-effort comparison of the checkout form with the worktree now.
 fn line_ending_changes(
@@ -734,15 +734,6 @@ fn line_ending_changes(
     target_tree: &str,
     changes: &ChangeSet,
 ) -> CheckpointResult<Vec<String>> {
-    if [&changes.modified, &changes.created, &changes.deleted]
-        .into_iter()
-        .flatten()
-        .any(|path| path.rsplit('/').next() == Some(".gitattributes"))
-    {
-        // Checkout uses the target index's attributes first. Do not predict
-        // from the current worktree rules if the restore changes those rules.
-        return Ok(Vec::new());
-    }
     let config = git_output(
         root,
         [
@@ -751,7 +742,7 @@ fn line_ending_changes(
             "--type=bool-or-str",
             "--get-regexp",
             "--",
-            r"^(core\.(autocrlf|eol|sparsecheckout)|extensions\.partialclone|remote\..*\.promisor)$",
+            r"^(core\.(autocrlf|eol|sparsecheckout)|attr\.tree|extensions\.partialclone|remote\..*\.promisor)$",
         ],
         None,
     )?;
@@ -766,9 +757,11 @@ fn line_ending_changes(
             .find_map(|entry| entry.strip_prefix(key)?.strip_prefix(b"\n"))
     };
     // A partial clone can fetch missing blobs and write them to the object
-    // store. The notice must not cause a fetch.
+    // store. The notice must not cause a fetch. With attr.tree, checkout does
+    // not read the attributes of the target index.
     if value(b"core.sparsecheckout") == Some(b"true")
         || value(b"extensions.partialclone").is_some()
+        || value(b"attr.tree").is_some()
         || config
             .stdout
             .split(|b| *b == 0)
@@ -777,8 +770,7 @@ fn line_ending_changes(
         return Ok(Vec::new());
     }
     let autocrlf = value(b"core.autocrlf").unwrap_or_default();
-    let automatic_crlf = autocrlf == b"true";
-    let text_crlf = automatic_crlf
+    let text_crlf = autocrlf == b"true"
         || (!autocrlf.eq_ignore_ascii_case(b"input")
             && match value(b"core.eol") {
                 Some(v) if v.eq_ignore_ascii_case(b"crlf") => true,
@@ -787,124 +779,237 @@ fn line_ending_changes(
             });
 
     let mut blobs = changes.modified_blobs.clone();
-    let untracked = add_index_checkout_candidates(root, target_tree, changes, &mut blobs)?;
-    let paths = blobs.keys().map(String::as_str).collect::<Vec<_>>();
-    let mut candidates = std::collections::BTreeMap::new();
-    let mut start = 0;
-    while start < paths.len() {
-        // Keep pathspecs below Windows' command-line length limit, even with
-        // quoting. Each chunk still uses literal, repository-relative paths.
-        let mut bytes = 0;
-        let count = paths[start..]
-            .iter()
-            .take_while(|path| {
-                bytes += 2 * path.len() + 3;
-                bytes < 24_000
-            })
-            .count()
-            .max(1);
-        let batch = &paths[start..start + count];
-        start += count;
-        // Ask for untracked files only when a candidate is absent from the
-        // real index. Do not overlay the target tree onto the real index.
-        let others = batch.iter().any(|path| untracked.contains(*path));
-        let output = run_git(
-            root,
-            ["--literal-pathspecs", "ls-files", "--cached", "--eol", "-z"]
-                .into_iter()
-                .chain(others.then_some("--others"))
-                .chain(["--"])
-                .chain(batch.iter().copied()),
-            None,
-        )?;
-        for record in output.stdout.split(|b| *b == 0) {
-            let Ok(record) = std::str::from_utf8(record) else {
-                continue;
-            };
-            let Some((info, path)) = record.split_once('\t') else {
-                continue;
-            };
-            if batch.binary_search(&path).is_err() {
-                continue;
-            }
-            let Some((ends, attr)) = info.split_once("attr/") else {
-                continue;
-            };
-            let Some(disk @ ("lf" | "crlf" | "mixed")) = ends
-                .split_ascii_whitespace()
-                .nth(1)
-                .and_then(|field| field.strip_prefix("w/"))
-            else {
-                continue;
-            };
-            let mode = match attr.trim_end() {
-                "" if automatic_crlf => CheckoutEol::AutoCrlf,
-                "text" if text_crlf => CheckoutEol::Crlf,
-                "text=auto" if text_crlf => CheckoutEol::AutoCrlf,
-                "text eol=crlf" => CheckoutEol::Crlf,
-                "text=auto eol=crlf" => CheckoutEol::AutoCrlf,
-                _ => CheckoutEol::AsStored,
-            };
-            candidates.insert(path.to_string(), (disk.to_string(), mode));
+    add_index_checkout_candidates(root, target_tree, changes, &mut blobs)?;
+    if blobs.is_empty() || worktree_attributes_apply(root, target_tree, blobs.keys())? {
+        return Ok(Vec::new());
+    }
+    let modes = checkout_line_ending_modes(root, target_tree, &blobs, autocrlf, text_crlf)?;
+    let forms = checkpoint_blob_line_endings(root, &modes, &blobs)?;
+    let mut budget = LINE_ENDING_READ_LIMIT;
+    let mut warnings = Vec::new();
+    for (path, mode) in &modes {
+        let Some(blob) = forms.get(blobs[path].as_str()).copied() else {
+            continue;
+        };
+        let checkout = match (mode, blob) {
+            (CheckoutEol::Crlf, _) | (CheckoutEol::AutoCrlf, "lf") => "crlf",
+            _ => blob,
+        };
+        // Read a file on disk only when the checkout form is known.
+        if worktree_line_endings(root, path, &mut budget).is_some_and(|disk| disk != checkout) {
+            warnings.push(path.clone());
         }
     }
-    let forms = checkpoint_blob_line_endings(root, &candidates, &blobs)?;
-    let mut warnings = candidates
-        .into_iter()
-        .filter_map(|(path, (disk, mode))| {
-            let blob = *forms.get(blobs[&path].as_str())?;
-            let checkout = match (mode, blob) {
-                (CheckoutEol::Crlf, _) | (CheckoutEol::AutoCrlf, "lf") => "crlf",
-                _ => blob,
-            };
-            (checkout != disk).then_some(path)
-        })
-        .collect::<Vec<_>>();
-    if warnings.is_empty() {
-        return Ok(warnings);
-    }
-    // Neither ls-files nor check-attr runs a filter. Do not guess what a
-    // smudge filter or a working-tree encoding would write.
-    let input = warnings
-        .iter()
-        .flat_map(|path| path.bytes().chain([0]))
-        .collect::<Vec<_>>();
-    let attrs = run_git_with_input(
-        root,
-        [
-            "check-attr",
-            "-z",
-            "--stdin",
-            "filter",
-            "working-tree-encoding",
-        ],
-        None,
-        &input,
-    )?;
-    let unsupported = attrs
-        .stdout
-        .split(|b| *b == 0)
-        .collect::<Vec<_>>()
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .filter(|fields| !matches!(fields[2], b"unspecified" | b"unset"))
-        .map(|fields| fields[0])
-        .collect::<std::collections::HashSet<_>>();
-    warnings.retain(|path| !unsupported.contains(path.as_bytes()));
     Ok(warnings)
 }
 
-#[derive(Clone, Copy)]
+/// Checkout reads `.gitattributes` from the target index. In a directory where
+/// the target has no `.gitattributes`, Git reads the file on disk. Returns
+/// true when a file on disk can apply to a candidate in that way.
+fn worktree_attributes_apply<'a>(
+    root: &Path,
+    target_tree: &str,
+    paths: impl Iterator<Item = &'a String>,
+) -> CheckpointResult<bool> {
+    let mut files = std::collections::BTreeSet::new();
+    for path in paths {
+        files.insert(".gitattributes".to_string());
+        for (end, _) in path.match_indices('/') {
+            files.insert(format!("{}/.gitattributes", &path[..end]));
+        }
+    }
+    let mut queries = Vec::new();
+    for file in files {
+        if fs::symlink_metadata(root.join(&file)).is_err() {
+            continue;
+        }
+        if file.contains('\n') {
+            return Ok(true);
+        }
+        queries.extend_from_slice(format!("{target_tree}:{file}").as_bytes());
+        queries.push(0);
+    }
+    if queries.is_empty() {
+        return Ok(false);
+    }
+    let output = run_git_with_input(root, ["cat-file", "--batch-check", "-z"], None, &queries)?;
+    // Each answer is "<oid> blob <size>", or "<name> missing".
+    Ok(output
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .any(|line| parse_blob_header(line).is_none()))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum CheckoutEol {
     AsStored,
     Crlf,
     AutoCrlf,
 }
 
+/// Gets the checkout line-ending rule of each path from the attributes of the
+/// target tree, which read-tree puts in the index before it writes files.
+fn checkout_line_ending_modes(
+    root: &Path,
+    target_tree: &str,
+    blobs: &std::collections::BTreeMap<String, String>,
+    autocrlf: &[u8],
+    text_crlf: bool,
+) -> CheckpointResult<std::collections::BTreeMap<String, CheckoutEol>> {
+    let input = blobs
+        .keys()
+        .flat_map(|path| path.bytes().chain([0]))
+        .collect::<Vec<_>>();
+    let source = format!("--source={target_tree}");
+    let output = run_git_with_input(
+        root,
+        [
+            "check-attr",
+            source.as_str(),
+            "-z",
+            "--stdin",
+            "text",
+            "crlf",
+            "eol",
+            "filter",
+            "working-tree-encoding",
+        ],
+        None,
+        &input,
+    )?;
+    let mut attributes = std::collections::BTreeMap::<&[u8], [&[u8]; 5]>::new();
+    let fields = output.stdout.split(|byte| *byte == 0).collect::<Vec<_>>();
+    for [path, name, value] in fields.as_chunks::<3>().0 {
+        let index = match *name {
+            b"text" => 0,
+            b"crlf" => 1,
+            b"eol" => 2,
+            b"filter" => 3,
+            b"working-tree-encoding" => 4,
+            _ => continue,
+        };
+        attributes.entry(*path).or_insert([b"unspecified"; 5])[index] = *value;
+    }
+    let mut modes = std::collections::BTreeMap::new();
+    for (path, [text, crlf, eol, filter, encoding]) in attributes {
+        // Nothing here runs a filter. Do not guess what a smudge filter or a
+        // working-tree encoding would write.
+        if [filter, encoding]
+            .iter()
+            .any(|value| !matches!(*value, b"unspecified" | b"unset"))
+        {
+            continue;
+        }
+        let Ok(path) = std::str::from_utf8(path) else {
+            continue;
+        };
+        if blobs.contains_key(path) {
+            let mode = checkout_eol(text, crlf, eol, autocrlf, text_crlf);
+            modes.insert(path.to_string(), mode);
+        }
+    }
+    Ok(modes)
+}
+
+/// Follows `convert_attrs` and `output_eol` in Git's convert.c.
+fn checkout_eol(
+    text: &[u8],
+    crlf: &[u8],
+    eol: &[u8],
+    autocrlf: &[u8],
+    text_crlf: bool,
+) -> CheckoutEol {
+    #[derive(PartialEq)]
+    enum Action {
+        Binary,
+        Text,
+        TextInput,
+        TextCrlf,
+        Auto,
+        AutoInput,
+        AutoCrlf,
+        Undefined,
+    }
+    let parse = |value: &[u8]| match value {
+        b"set" => Action::Text,
+        b"unset" => Action::Binary,
+        b"input" => Action::TextInput,
+        b"auto" => Action::Auto,
+        _ => Action::Undefined,
+    };
+    let mut action = parse(text);
+    if action == Action::Undefined {
+        action = parse(crlf);
+    }
+    if action != Action::Binary {
+        action = match (action, eol) {
+            (Action::Auto, b"lf") => Action::AutoInput,
+            (Action::Auto, b"crlf") => Action::AutoCrlf,
+            (_, b"lf") => Action::TextInput,
+            (_, b"crlf") => Action::TextCrlf,
+            (action, _) => action,
+        };
+    }
+    match action {
+        Action::TextCrlf => CheckoutEol::Crlf,
+        Action::Text if text_crlf => CheckoutEol::Crlf,
+        Action::AutoCrlf => CheckoutEol::AutoCrlf,
+        Action::Auto if text_crlf => CheckoutEol::AutoCrlf,
+        Action::Undefined if autocrlf == b"true" => CheckoutEol::AutoCrlf,
+        _ => CheckoutEol::AsStored,
+    }
+}
+
+/// Reads a candidate file on disk, and returns its line-ending form. The read
+/// does not follow a symlink, and all reads share `budget` bytes.
+fn worktree_line_endings(root: &Path, path: &str, budget: &mut u64) -> Option<&'static str> {
+    let relative = relative_path(path).ok()?;
+    let mut target = root.to_path_buf();
+    let mut components = relative.components().peekable();
+    while let Some(component) = components.next() {
+        target.push(component);
+        let file_type = fs::symlink_metadata(&target).ok()?.file_type();
+        let wanted = if components.peek().is_some() {
+            file_type.is_dir()
+        } else {
+            file_type.is_file()
+        };
+        if file_type.is_symlink() || !wanted {
+            return None;
+        }
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NONBLOCK: a FIFO in the place of the file does not block the open.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(&target).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > *budget {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(*budget + 1).read_to_end(&mut bytes).ok()?;
+    let size = u64::try_from(bytes.len()).ok()?;
+    if size > *budget {
+        return None;
+    }
+    *budget -= size;
+    blob_line_endings(&bytes)
+}
+
 fn checkpoint_blob_line_endings<'a>(
     root: &Path,
-    candidates: &std::collections::BTreeMap<String, (String, CheckoutEol)>,
+    candidates: &std::collections::BTreeMap<String, CheckoutEol>,
     blobs: &'a std::collections::BTreeMap<String, String>,
 ) -> CheckpointResult<std::collections::BTreeMap<&'a str, &'static str>> {
     let object_ids = candidates
@@ -921,7 +1026,7 @@ fn checkpoint_blob_line_endings<'a>(
     let sizes = run_git_with_input(root, ["cat-file", "--batch-check", "-z"], None, &input)?;
     // Keep the pipe output bounded. These are existing Git blobs, never new
     // objects, and no checkout filters are run to inspect them.
-    let mut remaining = 8 * 1024 * 1024;
+    let mut remaining = LINE_ENDING_READ_LIMIT as usize;
     let mut wanted = Vec::new();
     for line in sizes.stdout.split(|byte| *byte == b'\n') {
         let Some((oid, size)) = parse_blob_header(line) else {
@@ -1638,6 +1743,100 @@ mod tests {
         );
         assert_eq!(preview.line_ending_changes, expected);
         assert_eq!(restored.line_ending_changes, expected);
+    }
+
+    #[test]
+    fn line_ending_notice_uses_the_attributes_of_the_checkout() {
+        let repository = TestRepository::new("restore-eol-index-attributes");
+        let storage = TestStorage::new("restore-eol-index-attributes");
+        let root = &repository.root;
+        git(root, &["config", "--local", "core.autocrlf", "true"]);
+        let saved = checkpoint(&storage.storage, &repository, "session-eol-attributes");
+
+        // The real index has a rule that the checkpoint does not have. The
+        // checkout reads the attributes of the checkpoint, thus Git writes CRLF.
+        fs::write(root.join(".gitattributes"), "*.txt text eol=lf\n").unwrap();
+        git(root, &["add", "--", ".gitattributes"]);
+        fs::remove_file(root.join(".gitattributes")).unwrap();
+        fs::write(root.join("tracked.txt"), "edited\n").unwrap();
+        let preview = preview_checkpoint(&storage.storage, &saved.id).unwrap();
+        assert_eq!(preview.modified, ["tracked.txt"]);
+        assert!(preview.created.is_empty() && preview.deleted.is_empty());
+        let restored = restore_checkpoint(&storage.storage, &saved.id).unwrap();
+        assert_eq!(fs::read(root.join("tracked.txt")).unwrap(), b"initial\r\n");
+        assert_eq!(preview.line_ending_changes, ["tracked.txt"]);
+        assert_eq!(restored.line_ending_changes, ["tracked.txt"]);
+    }
+
+    #[test]
+    fn line_ending_notice_skips_attributes_that_only_the_disk_has() {
+        let repository = TestRepository::new("restore-eol-disk-attributes");
+        let storage = TestStorage::new("restore-eol-disk-attributes");
+        let root = &repository.root;
+        git(root, &["config", "--local", "core.autocrlf", "true"]);
+        let saved = checkpoint(&storage.storage, &repository, "session-eol-disk");
+
+        // The checkpoint has no .gitattributes, thus the checkout reads this
+        // file on disk before the restore removes it. Git keeps LF.
+        fs::write(root.join(".gitattributes"), "*.txt -text\n").unwrap();
+        fs::write(root.join("tracked.txt"), "edited\n").unwrap();
+        let preview = preview_checkpoint(&storage.storage, &saved.id).unwrap();
+        assert_eq!(preview.modified, ["tracked.txt"]);
+        assert_eq!(preview.deleted, [".gitattributes"]);
+        let restored = restore_checkpoint(&storage.storage, &saved.id).unwrap();
+        assert_eq!(fs::read(root.join("tracked.txt")).unwrap(), b"initial\n");
+        assert!(!root.join(".gitattributes").exists());
+        assert!(preview.line_ending_changes.is_empty());
+        assert!(restored.line_ending_changes.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn line_ending_reader_does_not_follow_symlinks() {
+        let repository = TestRepository::new("restore-eol-symlink");
+        let root = &repository.root;
+        let outside = TestRepository::new("restore-eol-symlink-outside");
+        fs::write(outside.root.join("outside.txt"), "outside\r\n").unwrap();
+        std::os::unix::fs::symlink(&outside.root, root.join("linked-dir")).unwrap();
+        std::os::unix::fs::symlink(outside.root.join("outside.txt"), root.join("link.txt"))
+            .unwrap();
+        let mut budget = 4;
+        assert_eq!(
+            worktree_line_endings(root, "tracked.txt", &mut budget),
+            None
+        );
+        budget = LINE_ENDING_READ_LIMIT;
+        assert_eq!(
+            worktree_line_endings(root, "tracked.txt", &mut budget),
+            Some("lf")
+        );
+        assert_eq!(budget, LINE_ENDING_READ_LIMIT - 8);
+        for path in ["link.txt", "linked-dir/outside.txt", "missing.txt"] {
+            assert_eq!(worktree_line_endings(root, path, &mut budget), None);
+        }
+        assert_eq!(budget, LINE_ENDING_READ_LIMIT - 8);
+    }
+
+    #[test]
+    fn checkout_eol_follows_git_attribute_rules() {
+        let none = b"unspecified".as_slice();
+        let mode = |text: &[u8], crlf: &[u8], eol: &[u8], autocrlf: &[u8], text_crlf| {
+            checkout_eol(text, crlf, eol, autocrlf, text_crlf)
+        };
+        assert!(mode(none, none, none, b"true", true) == CheckoutEol::AutoCrlf);
+        assert!(mode(none, none, none, b"false", true) == CheckoutEol::AsStored);
+        assert!(mode(none, none, none, b"input", false) == CheckoutEol::AsStored);
+        assert!(mode(b"set", none, none, b"false", true) == CheckoutEol::Crlf);
+        assert!(mode(b"set", none, none, b"input", false) == CheckoutEol::AsStored);
+        assert!(mode(b"auto", none, none, b"false", true) == CheckoutEol::AutoCrlf);
+        assert!(mode(b"auto", none, b"lf", b"true", true) == CheckoutEol::AsStored);
+        assert!(mode(b"auto", none, b"crlf", b"false", false) == CheckoutEol::AutoCrlf);
+        assert!(mode(none, none, b"crlf", b"false", false) == CheckoutEol::Crlf);
+        assert!(mode(none, none, b"lf", b"true", true) == CheckoutEol::AsStored);
+        assert!(mode(b"unset", none, b"crlf", b"true", true) == CheckoutEol::AsStored);
+        assert!(mode(none, b"set", none, b"false", true) == CheckoutEol::Crlf);
+        assert!(mode(none, b"unset", none, b"true", true) == CheckoutEol::AsStored);
+        assert!(mode(none, b"input", none, b"true", true) == CheckoutEol::AsStored);
     }
 
     #[test]
