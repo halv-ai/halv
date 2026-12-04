@@ -77,7 +77,7 @@ for (const action of ["Install & connect", "Add account"]) {
   });
 }
 
-test("a status read error leaves the active login open on the connection screen", async ({ page }) => {
+async function openGateLoginWithStatusControl(page: Page) {
   await page.goto("/ux-audit.html?state=connect-gate-claude-signed-out");
   await page.getByText("Bring the account you already use.").waitFor();
   const status = await page.evaluateHandle(async () => {
@@ -87,9 +87,18 @@ test("a status read error leaves the active login open on the connection screen"
     const close = ipc.terminal.close;
     const forget = ipc.terminal.forget;
     const stopped: string[] = [];
+    const reads = { failed: 0, total: 0 };
+    let focusEvents = 0;
     let fail = false;
+    window.addEventListener("focus", () => {
+      focusEvents += 1;
+    });
     ipc.auth.status = async () => {
-      if (fail) throw new Error("Account status read failed in the fixture");
+      reads.total += 1;
+      if (fail) {
+        reads.failed += 1;
+        throw new Error("Account status read failed in the fixture");
+      }
       return originalStatus();
     };
     ipc.terminal.close = (args) => {
@@ -101,10 +110,15 @@ test("a status read error leaves the active login open on the connection screen"
       return forget(args);
     };
     return {
+      setFail: (shouldFail: boolean) => {
+        fail = shouldFail;
+      },
       refresh: (shouldFail: boolean) => {
         fail = shouldFail;
         window.dispatchEvent(new Event("focus"));
       },
+      focusEvents: () => focusEvents,
+      reads,
       stopped,
       running: async (id: string) => (await ipc.terminal.list()).some((row) => row.id === id && row.status === "running"),
     };
@@ -114,6 +128,11 @@ test("a status read error leaves the active login open on the connection screen"
   await expect(login).toBeVisible();
   const id = (await login.getAttribute("data-terminal-session-id"))!;
   const error = page.getByText("Account status read failed in the fixture", { exact: false });
+  return { status, login, id, error };
+}
+
+test("a status read error leaves the active login open on the connection screen", async ({ page }) => {
+  const { status, login, id, error } = await openGateLoginWithStatusControl(page);
 
   await status.evaluate(({ refresh }) => refresh(true));
   await expect(error).toBeVisible();
@@ -125,4 +144,37 @@ test("a status read error leaves the active login open on the connection screen"
   await status.evaluate(({ refresh }) => refresh(false));
   await expect(error).toBeHidden();
   await expect(login).toHaveAttribute("data-terminal-session-id", id);
+});
+
+test("a failed status read on the 5 s timer leaves the active login open on the connection screen", async ({ page }) => {
+  await page.clock.install();
+  const { status, login, id, error } = await openGateLoginWithStatusControl(page);
+  const focusBefore = await status.evaluate(({ focusEvents }) => focusEvents());
+
+  // Only the status interval reads the account here: no focus event.
+  await status.evaluate(({ setFail }) => setFail(true));
+  await page.clock.runFor(5_000);
+  await expect.poll(() => status.evaluate(({ reads }) => reads.failed)).toBeGreaterThan(0);
+  await expect(error).toBeVisible();
+  await expect(page.getByText("Checking account...", { exact: true })).toHaveCount(0);
+  await expect(login).toHaveAttribute("data-terminal-session-id", id);
+  expect(await status.evaluate(({ stopped }) => stopped)).toEqual([]);
+  await expect(error).toHaveAttribute("role", "alert");
+  expect(await status.evaluate(({ running }, terminalId) => running(terminalId), id)).toBe(true);
+
+  // A second failed tick keeps the same state.
+  await page.clock.runFor(5_000);
+  await expect(login).toHaveAttribute("data-terminal-session-id", id);
+  await expect(page.getByText("Checking account...", { exact: true })).toHaveCount(0);
+
+  // The next good tick clears the error, and the same login stays open.
+  const failedReads = await status.evaluate(({ reads }) => reads.failed);
+  await status.evaluate(({ setFail }) => setFail(false));
+  await page.clock.runFor(5_000);
+  await expect(error).toBeHidden();
+  await expect(login).toHaveAttribute("data-terminal-session-id", id);
+  expect(await status.evaluate(({ stopped }) => stopped)).toEqual([]);
+  expect(await status.evaluate(({ running }, terminalId) => running(terminalId), id)).toBe(true);
+  expect(await status.evaluate(({ reads }) => reads.failed)).toBe(failedReads);
+  expect(await status.evaluate(({ focusEvents }) => focusEvents())).toBe(focusBefore);
 });

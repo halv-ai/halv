@@ -5400,15 +5400,11 @@ function App() {
           setStatus((current) => mergeStatusState(current, nextStatus));
         }
       } catch (error) {
+        // Like refreshStatus: a failed read on startup or on the 5 s timer
+        // keeps the last good state and only shows the error. A cleared
+        // account unmounts the connection screen and stops an active login.
         if (!cancelled) {
-          setStatus({
-            account: null,
-            auth: null,
-            anthropic: null,
-            sidecar: null,
-            sidecarStats: null,
-            error: errorMessage(error),
-          });
+          setStatus((current) => ({ ...current, error: errorMessage(error) }));
         }
       }
     }
