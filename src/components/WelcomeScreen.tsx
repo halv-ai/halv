@@ -67,9 +67,9 @@ export function WelcomeScreen({ onGetStarted, onSkip }: WelcomeScreenProps) {
   return (
     <div className="flex h-screen w-full flex-col bg-surface-base text-content-primary">
       {/* The window has an Overlay title bar. Like the main window (App.tsx),
-          keep an h-9 strip at the top for the macOS window controls, and let
-          it drag the window. The strip does not scroll, so no content goes
-          below the controls at any window size. */}
+          keep an h-9 strip at the top for the macOS window controls, with the
+          same drag region attribute. The strip does not scroll, so no content
+          goes below the controls at any window size. */}
       <div
         aria-hidden="true"
         className="h-9 w-full flex-none"
