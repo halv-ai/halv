@@ -38,6 +38,18 @@ const WALLET: WalletState = {
         managed: true,
         createdAt: new Date(0).toISOString(),
       },
+      // A legacy entry with a linked home: Rust lists it with `needsSignIn`
+      // until the user signs in again through Halv. It is not a target.
+      {
+        id: "claude-legacy",
+        email: "legacy@example.com",
+        organizationName: null,
+        plan: "max",
+        folderMissing: false,
+        managed: false,
+        needsSignIn: true,
+        createdAt: new Date(0).toISOString(),
+      },
     ],
   },
   codex: {
@@ -282,6 +294,9 @@ test("Continue with another Claude account keeps the active account", async ({ p
   await stopNextTurn(page, [], LIMIT_ERROR, stop("none"));
   await sendPrompt(page);
   await expect(card(page)).toBeVisible();
+  // An account that needs a sign-in again is not offered.
+  await expect(card(page).locator('[data-agent-stop-target^="claude:"]')).toHaveCount(1);
+  await expect(card(page).locator('[data-agent-stop-target="claude:claude-legacy"]')).toHaveCount(0);
   await stopNextTurn(page, [], "Fixture destination stopped", null);
   await card(page).locator('[data-agent-stop-target="claude:claude-personal"]').click();
   await expect.poll(async () => (await chatSends(page)).length).toBe(2);
