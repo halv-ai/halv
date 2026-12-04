@@ -75,10 +75,10 @@ function stop(progress: "none" | "partialText" | "toolActivity", reason = "usage
   };
 }
 
-async function openHarness(page: Page, theme: Theme, agentChat: boolean) {
-  await page.addInitScript((wallet) => {
-    (window as typeof window & { __harnessWalletState?: unknown }).__harnessWalletState = wallet;
-  }, WALLET);
+async function openHarness(page: Page, theme: Theme, agentChat: boolean, wallet = WALLET) {
+  await page.addInitScript((seed) => {
+    (window as typeof window & { __harnessWalletState?: unknown }).__harnessWalletState = seed;
+  }, wallet);
   const flags = ["projectTree", "workspaceTabs", "shellTabs", ...(agentChat ? ["agentChat"] : [])];
   await page.goto(
     `/ux-audit.html?state=workspace-tabs-${theme}&flags=${flags.join(",")}&sidebar=projects&ghostty=off`,
@@ -263,6 +263,21 @@ for (const theme of ["dark", "light"] as const) {
     });
   }
 }
+
+test("a cached Codex model does not enable Continue without a subscription", async ({ page }) => {
+  await openHarness(page, "dark", true, {
+    ...WALLET,
+    codex: { activeId: null, systemDefault: { email: null, plan: null }, accounts: [] },
+  });
+  await openAgentChat(page);
+  await stopNextTurn(page, [], LIMIT_ERROR, stop("none"));
+  await sendPrompt(page);
+  const target = card(page).locator('[data-agent-stop-target="codex"]');
+  await expect(target).toContainText("Continue with Codex:");
+  await expect(target).toContainText("ChatGPT subscription required");
+  await expect(target).toBeDisabled();
+  expect(await chatSends(page)).toHaveLength(1);
+});
 
 test("Continue with Codex sends one new message on a new Codex session", async ({ page }) => {
   await openHarness(page, "dark", true);
