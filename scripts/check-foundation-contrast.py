@@ -105,6 +105,9 @@ def palette_pairs():
         yield f"solid accent focus on {label}", "accent", bg, NON_TEXT
         yield f"solid control border on {label}", "line-strong", bg, NON_TEXT
 
+    # The two consent choices share the same border for both button fills.
+    yield "control border on hovered consent choice", "line-strong", ("accent", .08, "surface-panel"), NON_TEXT
+
     # Selected tints are not required to contrast 3:1 with their parent if
     # there is a distinct indicator. Check the solid accent indicator instead.
     for label, bg in (("tree / mobile settings", selected_tree), ("settings", selected_settings),

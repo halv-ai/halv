@@ -5796,19 +5796,16 @@ summary::marker {
 /* Consent card and banner (ADR 0021). Both answers look the same on purpose. */
 .consent-choice {
   padding: 7px 14px;
-  border: 1px solid rgb(var(--surface-border) / 0.5);
+  border: 1px solid rgb(var(--line-strong));
   border-radius: var(--radius-8);
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-primary));
   font-size: var(--type-label);
   font-weight: 600;
-  transition:
-    background 0.15s,
-    border-color 0.15s;
+  transition: background 0.15s;
 }
 
 .consent-choice:hover:not(:disabled) {
-  border-color: rgb(var(--accent) / 0.55);
   background: rgb(var(--accent) / 0.08);
 }
 

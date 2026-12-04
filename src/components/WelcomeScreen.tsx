@@ -77,7 +77,7 @@ export function WelcomeScreen({ onGetStarted, onSkip }: WelcomeScreenProps) {
         data-welcome-titlebar
       />
       <main
-        className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto px-6 pb-4"
+        className="focus-inset flex min-h-0 w-full flex-1 flex-col overflow-y-auto px-6 pb-4"
         tabIndex={0}
       >
         <section
