@@ -935,6 +935,22 @@ impl TerminalManager {
         result
     }
 
+    /// Confirm that the supervisor can honor the clean spawn flag before a
+    /// continuation stops its source. A revision 1 supervisor can keep its
+    /// existing panes but cannot start this special launch.
+    pub(crate) fn check_isolated_launch(&self, _app_version: &str) -> TerminalResult<()> {
+        #[cfg(unix)]
+        {
+            self.with_supervisor(_app_version, |client| {
+                if client.negotiated_protocol() < 2 {
+                    return Err("The terminal supervisor cannot isolate this launch. Restart Halv and try again.".into());
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
     #[cfg(unix)]
     fn fallback_message(&self) -> Option<String> {
         let mut fallback = self
@@ -2552,7 +2568,10 @@ fn spawn_terminal_with(
 
     #[cfg(unix)]
     {
-        let supervised = if let Some(message) = manager.fallback_message() {
+        let supervised = if let Some(message) = (!command.clean_environment)
+            .then(|| manager.fallback_message())
+            .flatten()
+        {
             Err(message)
         } else {
             spawn_supervised_terminal(
@@ -2573,7 +2592,11 @@ fn spawn_terminal_with(
             }
             // A quit refuses new terminals. This is not a supervisor fault,
             // so no in-process terminal starts.
-            Err(error) if error == TERMINALS_STOPPING_ERROR => return Err(error),
+            // Do not retry an isolated open: a lost response does not mean
+            // that the supervisor did not start the continuation prompt.
+            Err(error) if command.clean_environment || error == TERMINALS_STOPPING_ERROR => {
+                return Err(error);
+            }
             Err(error) => {
                 eprintln!("terminal supervisor fallback: {error}");
                 if manager.record_fallback(error.clone()) {

@@ -974,6 +974,7 @@ fn pin_claude_terminal_subscription(
         ),
         ("CLAUDE_CODE_DISABLE_FAST_MODE", "1".into()),
         ("DISABLE_EXTRA_USAGE_COMMAND", "1".into()),
+        ("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "1".into()),
         ("CLAUDE_CODE_OAUTH_TOKEN", token),
     ] {
         spec.env.push((name.into(), value.into()));
@@ -1051,8 +1052,7 @@ fn check_current_limit_refusal(
     let path = crate::wallet::recorded_claude_projects(&session.id)
         .and_then(|projects| claude_limit_transcript(&projects, Path::new(&session.cwd), cli_id))
         .ok_or_else(stale)?;
-    let rows = claude_limit::read_tail_rows(&path, claude_limit::TRANSCRIPT_TAIL_BYTES)
-        .map_err(|_| stale())?;
+    let rows = claude_limit::read_restart_tail(&path).map_err(|_| stale())?;
     let started = chrono::DateTime::parse_from_rfc3339(&session.created_at)
         .ok()
         .and_then(|time| u64::try_from(time.timestamp_millis()).ok())
@@ -7206,13 +7206,13 @@ pub async fn agent_terminal_create(
                 return Err("The source terminal is no longer available.".to_string());
             }
             let result = (|| {
+                terminals.check_isolated_launch(&app.package_info().version.to_string())?;
                 check_current_limit_refusal(&app, &current, &refusal, automatic)?;
                 if terminals.session(&old_id)?.status != "running" {
                     return Err("The source terminal is no longer running.".to_string());
                 }
-                let rows =
-                    claude_limit::read_tail_rows(&target_path, claude_limit::TRANSCRIPT_TAIL_BYTES)
-                        .map_err(|_| RESUME_TRANSCRIPT_MISSING_ERROR.to_string())?;
+                let rows = claude_limit::read_restart_tail(&target_path)
+                    .map_err(|_| RESUME_TRANSCRIPT_MISSING_ERROR.to_string())?;
                 let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
                 if claude_limit::current_refusal(
                     &rows,

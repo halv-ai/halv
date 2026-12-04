@@ -212,11 +212,22 @@ pub(crate) fn refusal_chain(rows: &[Value], refusal: &LimitRefusal) -> RefusalCh
 /// Reads the complete JSON records in the last `max_bytes` of a transcript.
 /// A partial first or last line is dropped.
 pub(crate) fn read_tail_rows(path: &Path, max_bytes: u64) -> io::Result<Vec<Value>> {
+    read_transcript_tail(path, max_bytes, false)
+}
+
+pub(super) fn read_restart_tail(path: &Path) -> io::Result<Vec<Value>> {
+    read_transcript_tail(path, TRANSCRIPT_TAIL_BYTES, true)
+}
+
+fn read_transcript_tail(path: &Path, max_bytes: u64, strict: bool) -> io::Result<Vec<Value>> {
     let (mut file, length) = super::claude::open_transcript(path)?;
     let start = length.saturating_sub(max_bytes);
     file.seek(SeekFrom::Start(start))?;
     let mut buffer = Vec::new();
     file.take(max_bytes).read_to_end(&mut buffer)?;
+    if strict && !buffer.ends_with(b"\n") {
+        return Err(io::Error::other("the transcript has an incomplete record"));
+    }
     let text = String::from_utf8_lossy(&buffer);
     // A valid JSON object without its newline may still be in flight.
     let complete_end = text.rfind('\n').map_or(0, |end| end + 1);
@@ -224,8 +235,13 @@ pub(crate) fn read_tail_rows(path: &Path, max_bytes: u64) -> io::Result<Vec<Valu
     if start > 0 {
         lines.next();
     }
+    let lines = lines.filter(|line| !line.trim().is_empty());
+    if strict {
+        return lines
+            .map(|line| serde_json::from_str::<Value>(line).map_err(io::Error::other))
+            .collect();
+    }
     Ok(lines
-        .filter(|line| !line.trim().is_empty())
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .collect())
 }
@@ -543,6 +559,7 @@ pub(crate) mod tests {
         let first = serde_json::to_string(&prompt("p1", None, "first")).unwrap();
         let second = serde_json::to_string(&prompt("p2", None, "second")).unwrap();
         std::fs::write(&path, format!("{first}\n{second}\n{{\"partial\":")).unwrap();
+        assert!(read_restart_tail(&path).is_err());
         let all = read_tail_rows(&path, TRANSCRIPT_TAIL_BYTES).unwrap();
         assert_eq!(all.len(), 2);
         // A window that starts inside the first line drops that line.

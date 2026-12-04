@@ -319,18 +319,19 @@ fn terminal_subscription_has_headroom(usage: &Value) -> bool {
 pub(super) async fn check_terminal_subscription_account(
     account: &crate::wallet::SessionAccount,
 ) -> Result<String, String> {
-    check_subscription_account_with(account, terminal_subscription_has_headroom).await
+    check_subscription_account_with(account, terminal_subscription_has_headroom, true).await
 }
 
 pub(super) async fn check_subscription_account(
     account: &crate::wallet::SessionAccount,
 ) -> Result<String, String> {
-    check_subscription_account_with(account, extra_usage_is_disabled).await
+    check_subscription_account_with(account, extra_usage_is_disabled, false).await
 }
 
 async fn check_subscription_account_with(
     account: &crate::wallet::SessionAccount,
     eligible: fn(&Value) -> bool,
+    strict_keychain: bool,
 ) -> Result<String, String> {
     let (directory, service) = account
         .claude_credential_location()
@@ -338,6 +339,11 @@ async fn check_subscription_account_with(
     let credential = tokio::task::spawn_blocking(move || {
         let (contents, source) = match crate::wallet::read_keychain(&service) {
             Ok(Some(contents)) => (contents, CredentialSource::Keychain),
+            // The macOS helper can report an inaccessible item as absent.
+            // Do not substitute another credential for a terminal switch.
+            Ok(None) if strict_keychain && cfg!(target_os = "macos") => {
+                return Err(UNVERIFIED_SUBSCRIPTION.to_string());
+            }
             Ok(None) => (
                 read_file_credentials(&directory.join(".credentials.json"))
                     .ok()
