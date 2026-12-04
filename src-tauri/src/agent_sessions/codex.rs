@@ -1675,7 +1675,7 @@ fn apply_custom_environment(
     Ok(())
 }
 
-fn startup_lines(
+pub(super) fn startup_lines(
     cwd: &Path,
     permission_mode: &str,
     resume_cli_session_id: Option<&str>,

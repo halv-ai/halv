@@ -388,16 +388,19 @@ pub const CLAUDE_CODE_MODELS: [(&str, &str); 4] = [
 ];
 
 /// The `claude-cli/` prefix belongs to the composer catalog, not to Claude Code.
-pub(crate) fn claude_conversation_model(model: &str) -> &str {
-    model.strip_prefix("claude-cli/").unwrap_or(model)
+pub(crate) fn claude_conversation_model(model: &str) -> Option<&str> {
+    let model = model.strip_prefix("claude-cli/").unwrap_or(model);
+    is_claude_code_model(model).then_some(model)
 }
 
-pub(crate) fn is_claude_code_model(model: &str) -> bool {
-    let model = model.trim();
+fn is_claude_code_model(model: &str) -> bool {
     CLAUDE_CODE_MODELS.iter().any(|(alias, _)| *alias == model)
-        || model
-            .strip_prefix("claude-")
-            .is_some_and(|suffix| !suffix.is_empty())
+        || model.strip_prefix("claude-").is_some_and(|suffix| {
+            !suffix.is_empty()
+                && suffix.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'[' | b']')
+                })
+        })
 }
 
 fn actionable_agent_error(agent_kind: AgentKind, error: String) -> String {
@@ -1651,6 +1654,27 @@ pub(crate) struct ConversationAgentTurnResult {
     pub usage: TurnUsage,
 }
 
+// Keep session selection and turn dispatch shared. Only the desktop process
+// and its UI hooks are absent from the in-memory transport.
+enum ConversationTransport<'a> {
+    Desktop {
+        app: &'a AppHandle,
+        sidecar: &'a SidecarManager,
+    },
+    #[cfg(test)]
+    InMemory(&'a tests::CodexChatTransport),
+}
+
+impl ConversationTransport<'_> {
+    fn desktop_app(&self) -> Option<&AppHandle> {
+        match self {
+            Self::Desktop { app, .. } => Some(app),
+            #[cfg(test)]
+            Self::InMemory(_) => None,
+        }
+    }
+}
+
 struct ConversationTurnBridge {
     conversation_id: String,
     model: String,
@@ -2099,8 +2123,12 @@ impl ManagedAgentSession {
     ) -> ConversationSessionFacts<'a> {
         let same_model = if agent_kind == AgentKind::Claude {
             // Older snapshots can still have the catalog prefix.
-            snapshot.model.as_deref().map(claude_conversation_model)
-                == Some(claude_conversation_model(model))
+            snapshot
+                .model
+                .as_deref()
+                .and_then(claude_conversation_model)
+                .zip(claude_conversation_model(model))
+                .is_some_and(|(existing, requested)| existing == requested)
         } else {
             snapshot.model.as_deref() == Some(model)
         };
@@ -2963,7 +2991,7 @@ impl ManagedAgentSession {
 
     async fn send_user_message(
         self: &Arc<Self>,
-        app: &AppHandle,
+        app: Option<&AppHandle>,
         text: &str,
     ) -> AgentSessionResult<()> {
         let snapshot = self.snapshot();
@@ -2974,7 +3002,9 @@ impl ManagedAgentSession {
             return Err(format!("agent session is {}", snapshot.status));
         }
         if self.adapter.is_per_turn() {
-            return self.send_per_turn_user_message(app, text).await;
+            return self
+                .send_per_turn_user_message(app.expect("per-turn sessions need an app"), text)
+                .await;
         }
 
         let line = {
@@ -2997,9 +3027,11 @@ impl ManagedAgentSession {
         self.write_protocol_line(&line)?;
 
         self.set_status("running");
-        self.persist(app);
-        if self.adapter.emits_turn_started() {
-            self.emit(app, AgentEvent::TurnStarted { turn_id: None });
+        if let Some(app) = app {
+            self.persist(app);
+            if self.adapter.emits_turn_started() {
+                self.emit(app, AgentEvent::TurnStarted { turn_id: None });
+            }
         }
         Ok(())
     }
@@ -3882,7 +3914,52 @@ impl AgentSessionManager {
         preview_only: bool,
         handoff_backend: Option<&'static str>,
     ) -> AgentSessionResult<ConversationAgentTurnResult> {
-        validate_conversation_agent(agent_kind, &lane, model)?;
+        self.send_conversation_message_through(
+            ConversationTransport::Desktop { app: &app, sidecar },
+            storage,
+            agent_kind,
+            lane,
+            conversation_id,
+            conversation_title,
+            model,
+            effort,
+            cwd,
+            project_id,
+            permission_mode,
+            ponytail_mode,
+            text,
+            launch,
+            preview_only,
+            handoff_backend,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_conversation_message_through(
+        &self,
+        transport: ConversationTransport<'_>,
+        storage: &Storage,
+        agent_kind: AgentKind,
+        lane: SessionLane,
+        conversation_id: &str,
+        conversation_title: &str,
+        model: &str,
+        effort: Option<&str>,
+        cwd: &str,
+        project_id: Option<i64>,
+        permission_mode: &str,
+        ponytail_mode: PonytailMode,
+        text: &str,
+        launch: &ConversationLaunch,
+        preview_only: bool,
+        handoff_backend: Option<&'static str>,
+    ) -> AgentSessionResult<ConversationAgentTurnResult> {
+        let app = transport.desktop_app();
+        // Only the desktop transport needs an installed and signed-in CLI.
+        if app.is_some() {
+            validate_conversation_agent(agent_kind, &lane, model)?;
+        }
         let permission_mode = canonical_permission_mode(permission_mode)?.to_string();
         let lane = resolve_lane_credentials(storage, lane)?;
         crate::wallet::check_launch_account(agent_kind, lane.kind(), launch.account_id.as_deref())?;
@@ -3913,7 +3990,16 @@ impl AgentSessionManager {
             // Only sessions of this conversation end here. Sessions of
             // other conversations keep their account.
             if launch.displaces(facts) {
-                let _ = session.kill(&app);
+                match &transport {
+                    ConversationTransport::Desktop { app, .. } => {
+                        let _ = session.kill(app);
+                    }
+                    #[cfg(test)]
+                    ConversationTransport::InMemory(_) => {
+                        session.writer.lock().unwrap().take();
+                        session.set_status("exited");
+                    }
+                }
             }
             if launch.reuses(facts)
                 && matching
@@ -3933,27 +4019,43 @@ impl AgentSessionManager {
             let resume_cli_session_id = matching
                 .as_ref()
                 .and_then(|session| session.snapshot().cli_session_id);
-            let session_proxy = session_proxy_context(agent_kind, &lane, sidecar).await?;
-            let session = self
-                .spawn_internal(
-                    app.clone(),
-                    storage,
-                    agent_kind,
+            let managed = match &transport {
+                ConversationTransport::Desktop { app, sidecar } => {
+                    let session_proxy = session_proxy_context(agent_kind, &lane, sidecar).await?;
+                    let session = self
+                        .spawn_internal(
+                            (*app).clone(),
+                            storage,
+                            agent_kind,
+                            lane,
+                            cwd.to_string(),
+                            project_id,
+                            Some(permission_mode.clone()),
+                            ponytail_mode,
+                            session_proxy,
+                            resume_cli_session_id,
+                            Some(model.to_string()),
+                            effort.map(str::to_string),
+                            launch,
+                        )
+                        .map_err(|error| actionable_agent_error(agent_kind, error))?;
+                    self.get(&session.id)?
+                }
+                #[cfg(test)]
+                ConversationTransport::InMemory(fixture) => fixture.open(
+                    self,
                     lane,
-                    cwd.to_string(),
-                    project_id,
-                    Some(permission_mode.clone()),
+                    Path::new(cwd),
+                    &permission_mode,
                     ponytail_mode,
-                    session_proxy,
-                    resume_cli_session_id,
-                    Some(model.to_string()),
-                    effort.map(str::to_string),
-                    launch,
-                )
-                .map_err(|error| actionable_agent_error(agent_kind, error))?;
-            let managed = self.get(&session.id)?;
+                    resume_cli_session_id.as_deref(),
+                    model,
+                )?,
+            };
             managed.tag_conversation(conversation_id, conversation_title, model);
-            managed.persist(&app);
+            if let Some(app) = app {
+                managed.persist(app);
+            }
             managed
         };
 
@@ -3969,10 +4071,12 @@ impl AgentSessionManager {
             text.to_string()
         } else {
             prefix_memories_for_first_turn(&managed.memory_prefix_pending, text, || {
-                chat::memory_instructions_for_conversation(&app, storage, conversation_id)
+                app.and_then(|app| {
+                    chat::memory_instructions_for_conversation(app, storage, conversation_id)
+                })
             })
         };
-        if let Err(error) = managed.send_user_message(&app, &cli_text).await {
+        if let Err(error) = managed.send_user_message(app, &cli_text).await {
             let message = actionable_agent_error(agent_kind, error);
             managed.cancel_conversation_turn(&message);
             return Err(message);
@@ -4495,7 +4599,7 @@ impl AgentSessionManager {
         id: &str,
         text: &str,
     ) -> AgentSessionResult<()> {
-        self.get(id)?.send_user_message(app, text).await
+        self.get(id)?.send_user_message(Some(app), text).await
     }
 
     pub fn respond_permission(
@@ -7242,78 +7346,228 @@ mod tests {
             .collect()
     }
 
+    #[derive(Default)]
+    pub(super) struct CodexChatTransport {
+        connections: Mutex<Vec<CodexChatConnection>>,
+    }
+
+    type CodexChatConnection = (Arc<ManagedAgentSession>, mpsc::Receiver<String>);
+
+    impl CodexChatTransport {
+        #[allow(clippy::too_many_arguments)]
+        pub(super) fn open(
+            &self,
+            manager: &AgentSessionManager,
+            lane: SessionLane,
+            cwd: &Path,
+            permission_mode: &str,
+            ponytail_mode: PonytailMode,
+            resume_thread: Option<&str>,
+            model: &str,
+        ) -> AgentSessionResult<Arc<ManagedAgentSession>> {
+            let mut session = gui_session_for_stop_tests(AgentKind::Codex, lane, None);
+            let session_data = Arc::get_mut(&mut session).unwrap();
+            let record = session_data.record.get_mut().unwrap();
+            record.id = new_uuid_v4();
+            record.cwd = cwd.to_string_lossy().into_owned();
+            record.conversation_id = None;
+            record.project_id = None;
+            record.ponytail_mode = Some(ponytail_mode);
+            record.status = "starting".to_string();
+            record.cli_session_id = None;
+            session_data.permission_mode = permission_mode.to_string();
+            session_data.terminal_savings = None;
+            *session_data.adapter_state.get_mut().unwrap() = session_data.adapter.new_state(
+                resume_thread.is_some(),
+                canonical_permission_mode(permission_mode)?,
+                Instant::now(),
+                true,
+            );
+
+            // Use the real writer queue with a receiver in place of child stdin.
+            let (sender, wire) = mpsc::sync_channel(PROTOCOL_WRITE_QUEUE_CAPACITY);
+            *session_data.writer.get_mut().unwrap() = Some(ProtocolWriter {
+                sender,
+                failure: Arc::new(Mutex::new(None)),
+                enqueue_timeout: PROTOCOL_WRITE_ENQUEUE_TIMEOUT,
+            });
+            for line in codex::startup_lines(cwd, permission_mode, resume_thread, Some(model)) {
+                session.write_protocol_line(&line)?;
+            }
+            manager
+                .sessions
+                .lock()
+                .unwrap()
+                .insert(session.snapshot().id, session.clone());
+            self.connections
+                .lock()
+                .unwrap()
+                .push((session.clone(), wire));
+            Ok(session)
+        }
+    }
+
+    fn read_codex_request(wire: &mpsc::Receiver<String>) -> serde_json::Value {
+        let line = wire
+            .try_recv()
+            .expect("Codex request should be on the wire");
+        serde_json::from_str(&line).unwrap()
+    }
+
+    fn feed_codex_chat_line(session: &ManagedAgentSession, line: serde_json::Value) {
+        let parsed = session.adapter.parse_line(
+            &mut session.adapter_state.lock().unwrap(),
+            &line.to_string(),
+        );
+        dispatch_parsed_turn(
+            parsed,
+            |_, event| panic!("unexpected permission event: {event:?}"),
+            |event| {
+                // Simulate the desktop reader's lifecycle updates without Tauri.
+                // The manager still selects the session and sends the turn itself.
+                let (event, turn_id) = split_codex_turn_event(event);
+                if let AgentEvent::SessionInit { cli_session_id, .. } = &event {
+                    assert!(session.begin_codex_init_flush());
+                    session.set_cli_session_id(cli_session_id);
+                    session.set_status("running");
+                    session.flush_codex_init_messages(cli_session_id).unwrap();
+                }
+                if let ConversationEventMapping::Completed(usage) =
+                    session.match_conversation_event(&event, turn_id.as_deref())
+                {
+                    session.set_status("waiting_input");
+                    session.adapter_state.lock().unwrap().set_active_turn(None);
+                    let mut bridge = session.conversation_turn.lock().unwrap().take().unwrap();
+                    bridge
+                        .completion
+                        .take()
+                        .unwrap()
+                        .send(Ok(ConversationAgentTurnResult {
+                            assistant_message: String::new(),
+                            usage,
+                        }))
+                        .unwrap();
+                }
+            },
+            |response| session.write_protocol_line(&response).unwrap(),
+        );
+    }
+
     #[test]
     fn consecutive_codex_chat_turns_target_the_same_thread() {
-        let lane = SessionLane::CodexChatGpt { proxied: false };
-        let session = gui_session_for_stop_tests(AgentKind::Codex, lane.clone(), None);
-        let model = "gpt-5.6-sol";
-        let ponytail = PonytailMode::default();
-        {
-            let mut record = session.record.lock().unwrap();
-            record.ponytail_mode = Some(ponytail);
-            record.cli_session_id = None;
-        }
-        session.tag_conversation("conversation-stop", "Fixture chat", model);
-        let thread_reply = session.adapter.parse_line(
-            &mut session.adapter_state.lock().unwrap(),
-            r#"{"id":2,"result":{"thread":{"id":"native-thread"},"model":"gpt-5.6-sol"}}"#,
-        );
-        let [AgentEvent::SessionInit { cli_session_id, .. }] = thread_reply.events.as_slice()
-        else {
-            panic!("Codex did not initialize a thread");
+        use serde_json::json;
+        use std::{
+            future::Future,
+            task::{Context, Poll, Waker},
         };
-        session.set_cli_session_id(cli_session_id);
 
+        let database = rusqlite::Connection::open_in_memory().unwrap();
+        crate::storage::run_migrations(&database).unwrap();
+        let storage = Storage::from_test_connection(database, "2026-12-03T12:00:00Z");
+        let conversation = storage
+            .ensure_conversation(None, "First prompt", "gpt-5.6-sol", None)
+            .unwrap();
+        let manager = AgentSessionManager::default();
+        let transport = CodexChatTransport::default();
         let launch = ConversationLaunch::default();
-        let mut last_id = None;
-        for (turn_id, prompt) in [("turn-1", "First prompt"), ("turn-2", "Follow-up")] {
-            let snapshot = session.snapshot();
-            assert!(launch.reuses(session.conversation_facts(
-                &snapshot,
-                AgentKind::Codex,
-                &lane,
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut first_thread = None;
+        let mut first_request_id = None;
+
+        for (index, (requested_model, prompt)) in [
+            ("gpt-5.6-sol", "First prompt"),
+            ("codex-cli/gpt-5.6-sol", "Follow-up"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (model, kind, lane) =
+                chat::codex_chat_route_for_test(&storage, &conversation, requested_model);
+            let mut send = std::pin::pin!(manager.send_conversation_message_through(
+                ConversationTransport::InMemory(&transport),
+                &storage,
+                kind,
+                lane,
+                &conversation,
+                "Fixture chat",
+                &model,
+                None,
+                ".",
+                None,
                 DEFAULT_PERMISSION_MODE,
-                ponytail,
-                model,
-            )));
-            let _completion = session
-                .begin_conversation_turn("conversation-stop", model, false, None)
-                .unwrap();
-            let request = session
-                .adapter
-                .encode_user_message(
-                    &mut session.adapter_state.lock().unwrap(),
-                    prompt,
-                    TurnKind::Start {
-                        cli_session_id: snapshot.cli_session_id.as_deref(),
-                    },
-                )
-                .unwrap()
-                .unwrap();
-            let request: serde_json::Value = serde_json::from_str(&request).unwrap();
-            let id = request["id"].as_u64().unwrap();
-            assert_ne!(last_id, Some(id));
-            last_id = Some(id);
+                PonytailMode::default(),
+                prompt,
+                &launch,
+                false,
+                None,
+            ));
+            if let Poll::Ready(result) = send.as_mut().poll(&mut cx) {
+                panic!("Codex send completed before the transport replied: {result:?}");
+            }
+
+            let connections = transport.connections.lock().unwrap();
+            // A replacement server writes its startup commands even before it
+            // can send a turn. Check every connection, not just the old one.
+            assert_eq!(
+                connections.len(),
+                1,
+                "follow-up opened another Codex transport: {:?}",
+                connections
+                    .iter()
+                    .skip(1)
+                    .flat_map(|(_, wire)| wire.try_iter())
+                    .collect::<Vec<_>>()
+            );
+            let (session, wire) = &connections[0];
+            if index == 0 {
+                let initialize = read_codex_request(wire);
+                assert_eq!(initialize["method"], "initialize");
+                feed_codex_chat_line(session, json!({"id": initialize["id"], "result": {}}));
+                assert_eq!(read_codex_request(wire)["method"], "initialized");
+                let start = read_codex_request(wire);
+                assert_eq!(start["method"], "thread/start");
+                assert_eq!(start["params"]["model"], "gpt-5.6-sol");
+                feed_codex_chat_line(
+                    session,
+                    json!({"id": start["id"], "result": {
+                        "thread": {"id": "fixture-thread"}, "model": "gpt-5.6-sol"
+                    }}),
+                );
+            }
+            let request = read_codex_request(wire);
             assert_eq!(request["method"], "turn/start");
-            assert_eq!(request["params"]["threadId"], "native-thread");
+            let thread = request["params"]["threadId"].as_str().unwrap();
+            let id = request["id"].as_u64().unwrap();
+            if index == 0 {
+                assert_eq!(thread, "fixture-thread");
+                first_thread = Some(thread.to_string());
+                first_request_id = Some(id);
+            } else {
+                assert_eq!(Some(thread), first_thread.as_deref());
+                assert_ne!(Some(id), first_request_id);
+            }
             assert_eq!(
                 request["params"]["input"],
-                serde_json::json!([{"type": "text", "text": prompt}]),
+                json!([{"type": "text", "text": prompt}]),
             );
-            let ack = serde_json::json!({"id": id, "result": {
-                "turn": {"id": turn_id, "items": [], "status": "inProgress", "error": null}
-            }});
-            codex_fixture_line(&session, &ack.to_string());
-            let done = serde_json::json!({"method": "turn/completed", "params": {
-                "threadId": "native-thread",
-                "turn": {"id": turn_id, "items": [], "status": "completed", "error": null}
-            }});
-            assert_eq!(
-                codex_fixture_line(&session, &done.to_string()),
-                vec![ConversationEventMapping::Completed(TurnUsage::default())],
+            let turn = format!("turn-{index}");
+            feed_codex_chat_line(
+                session,
+                json!({"id": id, "result": {"turn": {
+                    "id": turn, "items": [], "status": "inProgress", "error": null
+                }}}),
             );
-            session.conversation_turn.lock().unwrap().take().unwrap();
-            session.set_status("waiting_input");
+            feed_codex_chat_line(
+                session,
+                json!({"method": "turn/completed", "params": {"threadId": thread, "turn": {
+                    "id": turn, "items": [], "status": "completed", "error": null
+                }}}),
+            );
+            let Poll::Ready(result) = send.as_mut().poll(&mut cx) else {
+                panic!("Codex did not complete turn {turn}");
+            };
+            result.unwrap();
+            assert_eq!(wire.try_recv(), Err(mpsc::TryRecvError::Empty));
         }
     }
 
@@ -7462,7 +7716,17 @@ mod tests {
                 assert_eq!(facts.live, status == "waiting_input");
                 assert!(chosen.reuses(facts), "{saved} -> {requested}, {status}");
                 assert!(!chosen.displaces(facts));
-                assert!(!chosen.reuses(facts_for("claude-cli/claude-sonnet-5")));
+                for different in [
+                    "claude-cli/claude-sonnet-5",
+                    "claude-cli/claude-cli/claude-opus-5-5",
+                    "codex-cli/claude-opus-5-5",
+                    "claude-opus-5-5/extra",
+                ] {
+                    assert!(
+                        !chosen.reuses(facts_for(different)),
+                        "{saved} -> {different}"
+                    );
+                }
                 assert!(!other_account.reuses(facts));
                 assert!(!fresh.reuses(facts));
             }
