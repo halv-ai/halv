@@ -10,6 +10,11 @@ name: Package smoke
 # Every job gets only read access, no secrets and no environment. This
 # workflow never runs for a release and never writes a release, a tag or a
 # draft.
+#
+# Only halv-ai/halv publishes the releases. In another repository (for
+# example a private mirror) the releases job and the controls job are
+# skipped, so every job of this workflow is skipped. The workflow reads
+# the releases of its own repository only.
 on:
   pull_request:
     paths:
@@ -32,7 +37,10 @@ jobs:
   releases:
     # The latest published release and the published release before it.
     # The GitHub token of this workflow cannot see drafts.
+    # Every other job needs this job, except the release condition job and
+    # the controls job, which have the same repository condition.
     name: Find the published releases
+    if: github.repository == 'halv-ai/halv'
     runs-on: ubuntu-22.04
     outputs:
       latest: ${{ steps.find.outputs.latest }}
@@ -262,7 +270,7 @@ jobs:
     # In manual runs, the report distinguishes the expected red job from
     # a driver, install or package failure.
     name: Check the controls
-    if: always()
+    if: always() && github.repository == 'halv-ai/halv'
     needs:
       - releases
       - smoke-pass
