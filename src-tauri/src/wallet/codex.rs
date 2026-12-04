@@ -285,7 +285,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn handoff_requires_a_live_credential_shape_and_supported_plan() {
+    fn handoff_requires_present_credentials_and_supported_plan() {
         assert!(!handoff_eligible_auth("{}"));
         let fixture = |plan: &str| {
             json!({
