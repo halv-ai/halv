@@ -341,6 +341,9 @@ struct PendingTurnStart {
     request_id: u64,
     thread_id: String,
     notifications: Vec<Value>,
+    /// The turn that ran when the request went out. A `turn/start` during
+    /// a turn steers it and gets the same ID back.
+    previous_turn_id: Option<String>,
 }
 
 struct CodexTurn {
@@ -374,12 +377,12 @@ struct CodexEventParser {
 
 impl CodexEventParser {
     fn start_turn(&mut self, request_id: u64, thread_id: &str) {
-        self.active_turn = None;
-        self.tool_names.clear();
+        let previous_turn_id = self.active_turn.take().map(|turn| turn.turn_id);
         self.pending_turn = Some(PendingTurnStart {
             request_id,
             thread_id: thread_id.to_string(),
             notifications: Vec::new(),
+            previous_turn_id,
         });
     }
 
@@ -443,6 +446,10 @@ impl CodexEventParser {
                     message: "Codex turn/start response omitted the turn ID".to_string(),
                 }];
             };
+            // A steered turn keeps the names of the tools that it started.
+            if pending.previous_turn_id.as_deref() != Some(turn_id) {
+                self.tool_names.clear();
+            }
             self.active_turn = Some(CodexTurn {
                 thread_id: pending.thread_id,
                 turn_id: turn_id.to_string(),
@@ -2914,6 +2921,27 @@ mod tests {
         format!(
             r#"{{"method":"error","params":{{"threadId":"thread-1","turnId":"turn-1","willRetry":{will_retry},"error":{{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}}}}"#
         )
+    }
+
+    #[test]
+    fn a_steered_turn_keeps_the_names_of_its_running_tools() {
+        let started = r#"{"method":"item/started","params":{"threadId":"thread-1","turnId":"turn-1","item":{"id":"mcp-1","type":"mcpToolCall","server":"docs","tool":"search"}}}"#;
+        let completed = r#"{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"id":"mcp-1","type":"mcpToolCall"}}}"#;
+        let mut parser = CodexEventParser::default();
+        acknowledge_fixture_turn(&mut parser, "turn-1");
+        parser.parse_line(started);
+        // A send during the turn steers it: turn/start gets the same ID.
+        acknowledge_fixture_turn(&mut parser, "turn-1");
+        assert_eq!(
+            scoped_fixture_events(parser.parse_line(completed), "turn-1"),
+            vec![AgentEvent::ToolCallCompleted {
+                name: "docs/search".to_string(),
+            }]
+        );
+        // A new turn forgets the tools of the earlier turn.
+        parser.parse_line(started);
+        acknowledge_fixture_turn(&mut parser, "turn-2");
+        assert!(parser.tool_names.is_empty());
     }
 
     #[test]
