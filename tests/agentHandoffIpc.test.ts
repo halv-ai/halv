@@ -270,36 +270,34 @@ for (const scenario of SCENARIOS) {
         accountId: "system",
         freshSession: true,
       });
-      // A control stop ends the destination turn without a fixture reply.
+      // The destination fails before doing work. Its route and synthetic
+      // request must not replace the original prompt used by Retry.
       win.__harnessChatStreamFailure = { deltas: [], error: "Fixture destination stopped" };
       await assert.rejects(
         send({ text, ...codex }),
         (error) => error === "Fixture destination stopped",
       );
       const after = await messages();
-      assert.deepEqual(after.slice(0, before.length), before);
-      assert.deepEqual(
-        after.filter((row) => row.role === "user").map((row) => row.content),
-        [first, text],
-      );
+      assert.deepEqual(after, before);
       const sends = win.__harnessChatSends ?? [];
       assert.equal(sends.length, 2);
       assert.deepEqual(
-        { ...sends[1], text: undefined },
+        sends[1],
         {
           conversationId,
           agentBackend: "codex_session",
           model: "gpt-5.4",
           accountId: "system",
           freshSession: true,
-          text: undefined,
+          text,
         },
       );
       const summary = (await invoke<ConversationSummary[]>("storage_list_conversations")).find(
         (row) => row.id === conversationId,
       );
       assert.equal(summary?.workspaceId, workspaceId);
-      assert.equal(summary?.agentBackend, "codex_session");
+      assert.equal(summary?.agentBackend, "claude_session");
+      assert.equal(summary?.agentSessionModel, "opus");
       assert.equal(win.__harnessTerminalWrites.length, 0);
     });
   });
