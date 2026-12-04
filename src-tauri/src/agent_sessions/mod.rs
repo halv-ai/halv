@@ -3508,10 +3508,46 @@ impl ManagedAgentSession {
     }
 }
 
+pub(crate) const HANDOFF_IN_PROGRESS: &str =
+    "This conversation is still continuing in another session. Wait for its reply, then send or retry.";
+
+/// The handoffs that hold a conversation, by conversation ID.
+#[derive(Default)]
+struct HandoffRegistry {
+    next_claim: u64,
+    active: HashMap<String, (u64, String)>,
+}
+
+/// Holds one conversation for one handoff. The claim starts before the
+/// manager ends or opens a session and ends when the turn returns: after its
+/// reply commits, or after an error or a cancel. Drop releases it on every path.
+pub(crate) struct HandoffClaim {
+    handoffs: Arc<Mutex<HandoffRegistry>>,
+    conversation_id: String,
+    claim: u64,
+}
+
+impl Drop for HandoffClaim {
+    fn drop(&mut self) {
+        let mut handoffs = self
+            .handoffs
+            .lock()
+            .expect("handoff registry lock poisoned");
+        if handoffs
+            .active
+            .get(&self.conversation_id)
+            .is_some_and(|(claim, _)| *claim == self.claim)
+        {
+            handoffs.active.remove(&self.conversation_id);
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct AgentSessionManager {
     sessions: Arc<Mutex<HashMap<String, Arc<ManagedAgentSession>>>>,
     active_sessions: Arc<AtomicUsize>,
+    handoffs: Arc<Mutex<HandoffRegistry>>,
     #[cfg(test)]
     in_memory_sessions: Arc<Mutex<HashMap<String, InMemoryAdapterSession>>>,
 }
@@ -3844,24 +3880,48 @@ impl AgentSessionManager {
             .ok_or_else(|| format!("agent session `{id}` was not found"))
     }
 
+    /// The prompt of the handoff that holds this conversation. It stays set
+    /// until the handoff turn returns, so it also covers the reply commit.
     fn pending_handoff_prompt(&self, conversation_id: &str) -> Option<String> {
-        let sessions = self
-            .sessions
+        self.handoffs
             .lock()
-            .expect("agent sessions lock poisoned")
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        sessions.iter().find_map(|session| {
-            let turn = session
-                .conversation_turn
-                .lock()
-                .expect("conversation turn lock poisoned");
-            let turn = turn
-                .as_ref()
-                .filter(|turn| turn.conversation_id == conversation_id)?;
-            turn.handoff.as_ref().map(|handoff| handoff.prompt.clone())
+            .expect("handoff registry lock poisoned")
+            .active
+            .get(conversation_id)
+            .map(|(_, prompt)| prompt.clone())
+    }
+
+    fn claim_handoff(
+        &self,
+        conversation_id: &str,
+        prompt: &str,
+    ) -> AgentSessionResult<HandoffClaim> {
+        let mut handoffs = self
+            .handoffs
+            .lock()
+            .expect("handoff registry lock poisoned");
+        if handoffs.active.contains_key(conversation_id) {
+            return Err(HANDOFF_IN_PROGRESS.to_string());
+        }
+        handoffs.next_claim += 1;
+        let claim = handoffs.next_claim;
+        handoffs
+            .active
+            .insert(conversation_id.to_string(), (claim, prompt.to_string()));
+        Ok(HandoffClaim {
+            handoffs: Arc::clone(&self.handoffs),
+            conversation_id: conversation_id.to_string(),
+            claim,
         })
+    }
+
+    /// Rejects a turn or a history change while a handoff holds the
+    /// conversation. Call it before any change to storage or sessions.
+    pub(crate) fn ensure_no_active_handoff(&self, conversation_id: &str) -> AgentSessionResult<()> {
+        if self.pending_handoff_prompt(conversation_id).is_some() {
+            return Err(HANDOFF_IN_PROGRESS.to_string());
+        }
+        Ok(())
     }
 
     pub fn list(&self) -> Vec<AgentSession> {
@@ -4174,6 +4234,14 @@ impl AgentSessionManager {
         preview_only: bool,
         handoff_backend: Option<&'static str>,
     ) -> Result<ConversationAgentTurnResult, ConversationSendError> {
+        // A handoff holds the conversation until this turn returns. Any other
+        // turn stops here, before it can end or replace the handoff session.
+        let _handoff_claim = if handoff_backend.is_some() {
+            Some(self.claim_handoff(conversation_id, text)?)
+        } else {
+            self.ensure_no_active_handoff(conversation_id)?;
+            None
+        };
         let app = transport.app();
         if app.is_some() {
             validate_conversation_agent(
@@ -4296,14 +4364,14 @@ impl AgentSessionManager {
                     launch.account_id.as_deref(),
                     None,
                 )
-                .map_err(&reject_candidate)?
+                .map_err(reject_candidate)?
                 .ok_or_else(|| {
                     reject_candidate("The subscription account could not be resolved.".to_string())
                 })?;
                 if agent_kind == AgentKind::Claude {
                     let token = claude::check_subscription_account(&account)
                         .await
-                        .map_err(&reject_candidate)?;
+                        .map_err(reject_candidate)?;
                     let fingerprint = claude_token_fingerprint(&token);
                     (Some((account, Some(token))), Some(fingerprint))
                 } else {
@@ -4316,7 +4384,7 @@ impl AgentSessionManager {
             {
                 (
                     None,
-                    Some(fixture.verify_claude().map_err(&reject_candidate)?),
+                    Some(fixture.verify_claude().map_err(reject_candidate)?),
                 )
             }
             _ => (None, None),
@@ -7324,7 +7392,8 @@ fn shared_proxy_port_from_status(
 }
 
 // Resume display after a webview reload, never a provider request. The
-// native bridge owns the prompt until its reply commits atomically.
+// handoff claim owns the prompt until the turn returns, after its reply commits.
+// While it holds, Send, Retry and Edit of the conversation stay off.
 #[tauri::command]
 pub fn agent_session_pending_handoff(
     manager: tauri::State<'_, AgentSessionManager>,

@@ -206,6 +206,7 @@ import {
   type ConversationAccountOverrides,
   type TurnStop,
 } from "./agentHandoff";
+import { createHandoffReleaseWatcher } from "./handoffRelease";
 import { automaticTargets, autoContinueSetting, mayOffer, mayReplay, nextAutomaticStop, parsePreSubmitRejection, routeKey, subscriptionStop, targetProvider, usageLimitMemory, type HandoffOutcome } from "./agentAutoContinue";
 import { AgentStopCard, type AgentStopTarget } from "./components/AgentStopCard";
 import { useWalletSnapshot } from "./components/AccountWallet";
@@ -1552,6 +1553,28 @@ function App() {
     reattachedHandoff.current = handoff;
     setReattachedPrompt(handoff);
   };
+  // The native claim, not this marker, decides when the conversation is free.
+  const handoffErrors = useRef(new Map<string, string | null>());
+  const handoffRelease = useMemo(() => createHandoffReleaseWatcher({
+    readPending: (conversationId) => ipc.agent.sessionPendingHandoff({ conversationId }),
+    schedule: (callback, delayMs) => { window.setTimeout(callback, delayMs); },
+  }), []);
+  const watchReattachedHandoff = (conversationId: string) => handoffRelease.watch(
+    conversationId,
+    () => reattachedHandoff.current?.conversationId === conversationId,
+    () => {
+      setReattachedHandoff(null);
+      const error = handoffErrors.current.get(conversationId) ?? null;
+      handoffErrors.current.delete(conversationId);
+      // The commit can pin the destination route. Retry reads it from here.
+      void loadConversations().catch(() => undefined);
+      if (currentConversationIdRef.current !== conversationId) return;
+      const generation = navigationGenerationRef.current;
+      void loadMessages(conversationId, { navigationGeneration: generation }).then(() => {
+        if (error && navigationIsCurrent(generation)) setChatError(error);
+      }).catch(() => undefined);
+    },
+  );
   const conversationDefaultsRef = useRef<ConversationDefaults>({
     model: defaultModels[0].id,
     effort: defaultModels[0].defaultEffort,
@@ -5553,13 +5576,9 @@ function App() {
       );
       if (pendingHandoff && !rows.some((row) => row.role === "user" && row.content === pendingHandoff)) {
         setReattachedHandoff({ conversationId, text: pendingHandoff });
-        // The turn may have completed between reading SQLite and reading
-        // the native bridge. Recheck once after marking it for the listener.
-        void ipc.agent.sessionPendingHandoff({ conversationId }).then((active) => {
-          if (active || reattachedHandoff.current?.conversationId !== conversationId || !navigationIsCurrent(navigationGeneration)) return;
-          setReattachedHandoff(null);
-          return loadMessages(conversationId, { navigationGeneration });
-        }).catch(() => undefined);
+        // Keep Send, Retry and Edit off until the native claim ends. A
+        // completion event can be lost during the reload, so read the claim.
+        watchReattachedHandoff(conversationId);
       }
       markMessagesConversation(conversationId);
       conversationTurnStore.loadPersistedTurnDiffs(
@@ -8214,6 +8233,7 @@ function App() {
 
   async function handleEditMessage(message: UiMessage) {
     if (
+      reattachedHandoff.current?.conversationId === message.conversationId ||
       conversationTurnStore
         .getSnapshot()
         .runningConversationIds.has(message.conversationId) ||
@@ -8309,6 +8329,7 @@ function App() {
 
   async function handleRegenerateMessage(message: UiMessage) {
     if (
+      reattachedHandoff.current?.conversationId === message.conversationId ||
       conversationTurnState(message.conversationId)?.cancelAndRevertPending ||
       conversationTurnStore
         .getSnapshot()
@@ -10794,13 +10815,9 @@ function App() {
         if (disposed) return;
         if ((payload.kind === "done" || payload.kind === "error") &&
             reattachedHandoff.current?.conversationId === payload.conversationId) {
-          setReattachedHandoff(null);
-          if (currentConversationIdRef.current === payload.conversationId) {
-            const generation = navigationGenerationRef.current;
-            void loadMessages(payload.conversationId, { navigationGeneration: generation }).then(() => {
-              if (payload.kind === "error" && navigationIsCurrent(generation)) setChatError(payload.text ?? null);
-            }).catch(() => undefined);
-          }
+          // The claim ends after this event, when the turn returns.
+          if (payload.kind === "error") handoffErrors.current.set(payload.conversationId, payload.text ?? null);
+          watchReattachedHandoff(payload.conversationId);
         }
         // The send path repeats the error without a stop; that copy keeps
         // the card.
@@ -12423,7 +12440,9 @@ function App() {
                   <MessageList
                     compaction={activeCompaction}
                     actionsDisabled={
-                      selectedSendPending || cancelAndRevertPending
+                      selectedSendPending ||
+                      cancelAndRevertPending ||
+                      reattachedPrompt?.conversationId === currentConversationId
                     }
                     chatError={chatError}
                     connectPending={loginPending}

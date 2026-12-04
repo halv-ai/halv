@@ -600,4 +600,5 @@ fn consecutive_codex_chat_turns_target_the_same_thread() {
     }
 }
 
+mod handoff_claim;
 mod pre_submit_rejection;

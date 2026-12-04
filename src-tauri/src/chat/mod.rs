@@ -1839,7 +1839,7 @@ fn conversation_backend_route(
 const SUBSCRIPTION_ROUTE_CHANGED: &str =
     "The saved subscription route does not match the requested agent or account.";
 
-fn apply_subscription_pin(
+pub(crate) fn apply_subscription_pin(
     summary: &storage::ConversationSummary,
     requested_backend: Option<&str>,
     launch: &mut agent_sessions::ConversationLaunch,
@@ -1910,6 +1910,11 @@ pub async fn chat_send(
 ) -> Result<ChatSendResponse, ChatSendError> {
     // Keep the IPC field for compatibility. Sends no longer use a local counter.
     let _ = user_initiated;
+    // A handoff holds its conversation until its reply commits. Reject other
+    // turns before they change the conversation, its route or its sessions.
+    if let Some(conversation_id) = conversation_id.as_deref() {
+        agent_sessions.ensure_no_active_handoff(conversation_id)?;
+    }
     // The account is local to this conversation. A replay has separate
     // permission and billing checks; a first send can restrict billing only.
     let mut launch = agent_sessions::ConversationLaunch {
@@ -2821,6 +2826,41 @@ fn direct_shell_message(output: &str) -> String {
     format!("{fence}text\n{}\n{fence}", output.trim_end())
 }
 
+/// Starts the Retry of an agent session turn: the last user message, after
+/// the trailing reply is deleted. A handoff that holds the conversation
+/// rejects the Retry before the deletion.
+pub(crate) fn begin_agent_regenerate(
+    storage: &Storage,
+    agent_sessions: &AgentSessionManager,
+    conversation_id: &str,
+) -> Result<StoredMessage, String> {
+    agent_sessions.ensure_no_active_handoff(conversation_id)?;
+    let messages = storage
+        .get_messages(conversation_id)
+        .map_err(|error| error.to_string())?;
+    let last_user_message = messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "user")
+        .cloned()
+        .ok_or_else(|| "Cannot regenerate: no prior user message found".to_string())?;
+    if !last_user_message.attachments.is_empty() {
+        return Err(
+            "Agent session conversations do not support image attachments yet.".to_string(),
+        );
+    }
+    if storage
+        .delete_trailing_assistant(conversation_id)
+        .map_err(|error| error.to_string())?
+        .is_none()
+    {
+        return Err(
+            "Cannot regenerate: conversation has no trailing assistant response".to_string(),
+        );
+    }
+    Ok(last_user_message)
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn chat_regenerate(
@@ -2837,6 +2877,9 @@ pub async fn chat_regenerate(
     account_id: Option<String>,
     subscription_only: Option<bool>,
 ) -> Result<ChatSendResponse, String> {
+    // A handoff holds its conversation until its reply commits. Reject a
+    // Retry before it reads the route or deletes the reply.
+    agent_sessions.ensure_no_active_handoff(&conversation_id)?;
     // A retry uses the selected account and keeps its billing restriction.
     let mut launch = agent_sessions::ConversationLaunch {
         account_id: account_id.filter(|id| !id.trim().is_empty()),
@@ -2865,29 +2908,8 @@ pub async fn chat_regenerate(
         let session_model = backend
             .session_model(stored_model)
             .ok_or_else(|| format!("unsupported {} model `{stored_model}`", backend.label()))?;
-        let messages = storage
-            .get_messages(&conversation_id)
-            .map_err(|error| error.to_string())?;
-        let last_user_message = messages
-            .iter()
-            .rev()
-            .find(|message| message.role == "user")
-            .cloned()
-            .ok_or_else(|| "Cannot regenerate: no prior user message found".to_string())?;
-        if !last_user_message.attachments.is_empty() {
-            return Err(
-                "Agent session conversations do not support image attachments yet.".to_string(),
-            );
-        }
-        if storage
-            .delete_trailing_assistant(&conversation_id)
-            .map_err(|error| error.to_string())?
-            .is_none()
-        {
-            return Err(
-                "Cannot regenerate: conversation has no trailing assistant response".to_string(),
-            );
-        }
+        let last_user_message =
+            begin_agent_regenerate(storage.inner(), agent_sessions.inner(), &conversation_id)?;
         let (agent_kind, lane) =
             conversation_agent_lane(storage.inner(), &conversation_id, backend)?;
         return run_agent_session_chat_turn(

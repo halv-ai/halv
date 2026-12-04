@@ -5927,9 +5927,18 @@ pub async fn storage_clear_agent_memories(
 pub async fn storage_truncate_from(
     chat: tauri::State<'_, crate::chat::ChatManager>,
     storage: tauri::State<'_, Storage>,
+    agent_sessions: tauri::State<'_, crate::agent_sessions::AgentSessionManager>,
     conversation_id: String,
     message_id: String,
 ) -> Result<ConversationSummary, StorageTruncateError> {
+    // A handoff commits its prompt and reply at the end of the turn. An
+    // Edit must not delete messages before that commit.
+    agent_sessions
+        .ensure_no_active_handoff(&conversation_id)
+        .map_err(|message| StorageTruncateError {
+            code: StorageTruncateErrorCode::Storage,
+            message,
+        })?;
     crate::chat::truncate_conversation_from(
         chat.inner(),
         storage.inner(),

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { WalletState } from "../../src/accountWallet";
 import type { TurnStop } from "../../src/agentHandoff";
+import type { HarnessPendingHandoff } from "../../src/harness/mock-ipc";
 import type { ConversationSummary, StoredMessage } from "../../src/types";
 import { stripTab } from "./workspaceTabsProbe";
 
@@ -415,7 +416,19 @@ test("a new agent chat skips a limited default account before its first send", a
 
 // The mock database is in memory. Restore only its rows on reload, not
 // renderer state, wallet selection, stream state or the send log.
-async function reopenSavedChat(page: Page, conversationId: string) {
+async function reopenSavedChat(
+  page: Page,
+  conversationId: string,
+  visibleText = FOLLOW_UP,
+  pendingHandoff?: HarnessPendingHandoff,
+) {
+  if (pendingHandoff) {
+    // The native handoff claim survives a webview reload.
+    await page.addInitScript(({ conversationId, pendingHandoff }) => {
+      (window as typeof window & { __harnessPendingHandoffs?: Record<string, HarnessPendingHandoff> })
+        .__harnessPendingHandoffs = { [conversationId]: pendingHandoff };
+    }, { conversationId, pendingHandoff });
+  }
   const rows = await invoke<ConversationSummary[]>(page, "storage_list_conversations");
   const summary = rows.find((row) => row.id === conversationId)!;
   expect(summary).toBeDefined();
@@ -434,7 +447,7 @@ async function reopenSavedChat(page: Page, conversationId: string) {
   await page.locator('main[data-workspace-tabs="ready"]').waitFor();
   await invoke(page, "agent_login_launch", { agentKind: "claude" });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(page.getByText(FOLLOW_UP, { exact: true })).toBeVisible();
+  await expect(page.getByText(visibleText, { exact: true }).first()).toBeVisible();
   expect(await sends(page)).toHaveLength(0);
 }
 
@@ -479,6 +492,95 @@ for (const action of ["Send", "Retry", "provider change"] as const) {
     }
   });
 }
+
+const HANDOFF_TEXT = "Continue the fixture README review";
+const HANDOFF_REPLY = "Destination fixture reply";
+const HANDOFF_IN_PROGRESS =
+  "This conversation is still continuing in another session. Wait for its reply, then send or retry.";
+
+function regenerates(page: Page) {
+  return page.evaluate(() => Reflect.get(window, "__harnessChatRegenerates") ?? []);
+}
+
+function releaseHandoff(page: Page, conversationId: string, holdMs: number) {
+  return page.evaluate(async ({ conversationId, reply, holdMs }) => {
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const { releaseHarnessHandoff } = await import(modulePath);
+    // Do not wait for the claim release, so the spec can probe the hold.
+    void releaseHarnessHandoff(conversationId, reply, holdMs);
+  }, { conversationId, reply: HANDOFF_REPLY, holdMs });
+}
+
+test("a reload during a handoff holds Send, Retry and Edit until the native reply commits", async ({ page }) => {
+  await openHarness(page, "dark", REFUSED);
+  await openClaudeChat(page);
+  await scriptTurns(page, limit("claude", CLAUDE_WORK, "before-reload"));
+  await sendPrompt(page);
+  await expect(card(page)).toBeVisible();
+  const [{ conversationId }] = await sends(page);
+  const failure = limit("claude", CLAUDE_WORK, "before-reload").error;
+  // The destination waits for its first output while the webview reloads.
+  await reopenSavedChat(page, conversationId, PROMPT, {
+    prompt: HANDOFF_TEXT,
+    agentBackend: "claude_session",
+    model: "opus",
+    accountId: CLAUDE_PERSONAL,
+  });
+  const reattached = page.locator("[data-agent-reattached-handoff]");
+  await expect(reattached).toContainText(HANDOFF_TEXT);
+  const before = await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId });
+  expect(before.map((row) => [row.role, row.content.includes(failure) ? "error" : row.content]))
+    .toEqual([["user", PROMPT], ["assistant", "error"]]);
+  const retry = page.getByRole("button", { name: /^(Retry|Regenerate)$/ }).last();
+  await expect(retry).toBeDisabled();
+  await expect(page.locator('[data-message-action="edit"]')).toBeDisabled();
+
+  // Send from the composer, then every history change through native IPC.
+  await sendPrompt(page, "Check the fixture notes");
+  for (const [command, args] of [
+    ["chat_regenerate", { conversationId, model: "opus", effort: "medium" }],
+    ["chat_send", { conversationId, text: "Check the fixture notes", model: "opus", effort: "medium" }],
+    ["storage_truncate_from", { conversationId, messageId: before[0].id }],
+  ] as const) {
+    const error = await page.evaluate(({ command, args }) =>
+      (window as typeof window & {
+        __TAURI_INTERNALS__: { invoke: (name: string, args: unknown) => Promise<unknown> };
+      }).__TAURI_INTERNALS__.invoke(command, args).then(
+        () => "resolved",
+        (reason: unknown) => typeof reason === "string" ? reason
+          : reason instanceof Error ? reason.message : JSON.stringify(reason),
+      ), { command, args });
+    expect(error, command).toContain(HANDOFF_IN_PROGRESS);
+  }
+  await page.waitForTimeout(400);
+  expect(await sends(page)).toEqual([]);
+  expect(await regenerates(page)).toEqual([]);
+  expect(await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId })).toEqual(before);
+  await expect(reattached).toBeVisible();
+
+  // The reply commits and `done` arrives, but the native turn has not
+  // returned yet. The conversation stays held until the claim ends.
+  await releaseHandoff(page, conversationId, 1_500);
+  await page.waitForTimeout(600);
+  await expect(reattached).toBeVisible();
+  await expect(retry).toBeDisabled();
+  expect(await sends(page)).toEqual([]);
+
+  await expect(reattached).toHaveCount(0, { timeout: 5_000 });
+  await expect(page.getByText(HANDOFF_REPLY, { exact: true })).toBeVisible();
+  expect(await storedUserTexts(page, conversationId)).toEqual([PROMPT, HANDOFF_TEXT]);
+  const after = await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId });
+  expect(after.filter((row) => row.content === HANDOFF_REPLY)).toHaveLength(1);
+
+  // After the commit, Retry follows the pinned destination route.
+  await expect(retry).toBeEnabled();
+  await page.waitForTimeout(350);
+  await retry.click();
+  await expect.poll(() => regenerates(page)).toMatchObject([
+    { conversationId, agentBackend: "claude_session", accountId: CLAUDE_PERSONAL, subscriptionOnly: true, text: HANDOFF_TEXT },
+  ]);
+  expect(await sends(page)).toEqual([]);
+});
 
 for (const theme of ["dark", "light"] as const) {
   for (const [width, height] of [[1200, 800], [900, 640]] as const) {
