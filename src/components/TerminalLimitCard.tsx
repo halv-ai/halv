@@ -13,6 +13,7 @@ import {
 } from "../terminalLimitContinue";
 import { currentTerminalLimitTargets } from "../useTerminalLimitRunner";
 import { useWalletSnapshot } from "./AccountWallet";
+import "./TerminalLimitCard.css";
 
 /** "Claude hit its weekly limit · resets Dec 9, 12:00 PM" */
 export function terminalLimitHeadline(
