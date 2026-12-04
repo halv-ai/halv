@@ -541,6 +541,13 @@ pub(crate) mod tests {
         assert!(get(&rows, "cli-a", "other", start, now).is_none());
         assert!(get(&rows, "cli-a", "refused", now, now).is_none());
         assert!(get(&rows, "cli-a", "refused", start, 1_796_817_600_000).is_none());
+        let mut advanced = rows.clone();
+        advanced.push(in_session(assistant_text(
+            "new-output",
+            "refused",
+            "A later response",
+        )));
+        assert!(get(&advanced, "cli-a", "refused", start, now).is_none());
         let mut advanced = rows;
         advanced.push(in_session(prompt(
             "new",
