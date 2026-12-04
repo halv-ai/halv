@@ -3505,8 +3505,32 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
 
+    /// Sets core.autocrlf in a review test repository, so the result does
+    /// not depend on the machine config. Returns the line end that a Git
+    /// checkout writes for text files. Git for Windows sets it to true.
+    fn set_review_autocrlf(root: &Path, autocrlf: bool) -> &'static str {
+        let value = if autocrlf { "true" } else { "false" };
+        let output = run_test_git(root, &["config", "--local", "core.autocrlf", value]);
+        assert!(output.status.success(), "git config should set autocrlf");
+        if autocrlf {
+            "\r\n"
+        } else {
+            "\n"
+        }
+    }
+
     #[test]
     fn review_actions_are_snapshot_guarded_and_apply_individual_hunks() {
+        review_hunk_actions(false);
+    }
+
+    /// A hunk revert writes the Git checkout form (CRLF) of the file.
+    #[test]
+    fn review_actions_are_snapshot_guarded_and_apply_individual_hunks_with_autocrlf() {
+        review_hunk_actions(true);
+    }
+
+    fn review_hunk_actions(autocrlf: bool) {
         let root = test_path("review-actions");
         fs::create_dir_all(&root).expect("review root should create");
         let run_git = |args: &[&str]| {
@@ -3523,8 +3547,7 @@ mod tests {
             );
         };
         run_git(&["init", "-q"]);
-        // Use Git for Windows checkout conversion on every platform.
-        run_git(&["config", "--local", "core.autocrlf", "true"]);
+        let eol = set_review_autocrlf(&root, autocrlf);
         run_git(&["config", "user.email", "halv@example.invalid"]);
         run_git(&["config", "user.name", "Halv Tests"]);
         let original = (1..=24)
@@ -3631,7 +3654,7 @@ mod tests {
         .expect("first hunk should revert");
         let expected = original
             .replace("line 22\n", "line 22 changed\n")
-            .replace('\n', "\r\n");
+            .replace('\n', eol);
         assert_eq!(
             fs::read(root.join("tracked.txt")).expect("remaining file should read"),
             expected.as_bytes()
@@ -3711,6 +3734,16 @@ mod tests {
 
     #[test]
     fn review_actions_apply_to_the_entire_snapshot() {
+        review_snapshot_actions(false);
+    }
+
+    /// A whole-snapshot revert writes the Git checkout form (CRLF).
+    #[test]
+    fn review_actions_apply_to_the_entire_snapshot_with_autocrlf() {
+        review_snapshot_actions(true);
+    }
+
+    fn review_snapshot_actions(autocrlf: bool) {
         let root = test_path("review-actions-all");
         fs::create_dir_all(&root).expect("review root should create");
         let run_git = |args: &[&str]| {
@@ -3727,8 +3760,7 @@ mod tests {
             );
         };
         run_git(&["init", "-q"]);
-        // Use Git for Windows checkout conversion on every platform.
-        run_git(&["config", "--local", "core.autocrlf", "true"]);
+        let eol = set_review_autocrlf(&root, autocrlf);
         run_git(&["config", "user.email", "halv@example.invalid"]);
         run_git(&["config", "user.name", "Halv Tests"]);
         fs::write(root.join("first.txt"), "first\n").expect("first base should write");
@@ -3820,11 +3852,11 @@ mod tests {
         .expect("whole snapshot should revert");
         assert_eq!(
             fs::read(root.join("first.txt")).expect("first should read"),
-            b"first\r\n"
+            format!("first{eol}").as_bytes()
         );
         assert_eq!(
             fs::read(root.join("second.txt")).expect("second should read"),
-            b"second\r\n"
+            format!("second{eol}").as_bytes()
         );
         assert!(!root.join("new.txt").exists());
 

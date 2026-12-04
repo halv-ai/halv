@@ -10,5 +10,7 @@
 # session folder, so it is not listed.
 #
 # All of those failures are fixed now, so no name is listed. The last five
-# were line-ending tests. They now expect the Git checkout form that
-# core.autocrlf=true gives (CRLF), which is the Git for Windows default.
+# were line-ending tests. Each one now sets core.autocrlf in its test
+# repository and runs in two modes: with false, the LF bytes come back
+# unchanged; with true (the Git for Windows default), the files that Git
+# writes have the Git checkout form (CRLF).

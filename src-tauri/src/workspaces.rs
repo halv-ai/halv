@@ -1677,13 +1677,27 @@ mod tests {
 
     #[test]
     fn transfer_preserves_staged_unstaged_untracked_and_included_ignored_files() {
+        transfer_preserves_changes(false);
+    }
+
+    /// Git writes the tracked files in the checkout form (CRLF) in both
+    /// linked worktrees. Files copied without Git keep their LF bytes.
+    #[test]
+    fn transfer_preserves_staged_unstaged_untracked_and_included_ignored_files_with_autocrlf() {
+        transfer_preserves_changes(true);
+    }
+
+    fn transfer_preserves_changes(autocrlf: bool) {
         let base = test_root("transfer");
         let source = base.join("source");
         let target = base.join("target");
         fs::create_dir_all(&source).expect("source should create");
         run_git(&source, &["init", "-q"]);
-        // Match Git for Windows checkout conversion in both linked worktrees.
-        run_git(&source, &["config", "--local", "core.autocrlf", "true"]);
+        // Set autocrlf here, so the result does not depend on the machine
+        // config. Git for Windows sets it to true.
+        let value = if autocrlf { "true" } else { "false" };
+        run_git(&source, &["config", "--local", "core.autocrlf", value]);
+        let eol = if autocrlf { "\r\n" } else { "\n" };
         run_git(&source, &["config", "user.email", "halv@example.invalid"]);
         run_git(&source, &["config", "user.name", "Halv Test"]);
         fs::write(source.join("tracked.txt"), "base\n").unwrap();
@@ -1715,13 +1729,12 @@ mod tests {
 
         assert_eq!(
             fs::read(target.join("tracked.txt")).unwrap(),
-            b"working\r\n"
+            format!("working{eol}").as_bytes()
         );
         assert_eq!(
             git_bytes(&target, ["show", ":tracked.txt"]).unwrap(),
             b"staged\n"
         );
-        // Files copied without Git keep their original LF bytes.
         assert_eq!(fs::read(target.join("new.txt")).unwrap(), b"untracked\n");
         assert_eq!(
             fs::read(target.join(".env")).unwrap(),
@@ -1729,7 +1742,10 @@ mod tests {
         );
 
         clear_transfer_source(&snapshot).expect("source should clean after handoff");
-        assert_eq!(fs::read(source.join("tracked.txt")).unwrap(), b"base\r\n");
+        assert_eq!(
+            fs::read(source.join("tracked.txt")).unwrap(),
+            format!("base{eol}").as_bytes()
+        );
         assert!(!source.join("new.txt").exists());
         assert_eq!(
             fs::read(source.join(".env")).unwrap(),
