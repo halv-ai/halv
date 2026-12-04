@@ -122,7 +122,9 @@ pub struct TurnStop {
     pub progress: TurnProgress,
     pub agent_kind: AgentKind,
     pub lane_kind: SessionLaneKind,
-    /// The wallet account of the launch. `None` is System default.
+    /// The wallet account of the launch. `None` is System default: the
+    /// snapshot of an unpinned launch holds `wallet::SYSTEM_ACCOUNT_ID`,
+    /// and `ManagedAgentSession::turn_stop` maps it to `None`.
     pub account_id: Option<String>,
     pub agent_session_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]

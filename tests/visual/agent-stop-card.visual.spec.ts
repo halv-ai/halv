@@ -115,6 +115,17 @@ function chatSends(page: Page) {
   );
 }
 
+function chatRegenerates(page: Page) {
+  return page.evaluate(
+    () =>
+      (
+        window as typeof window & {
+          __harnessChatRegenerates?: Array<{ conversationId: string; accountId: string | null }>;
+        }
+      ).__harnessChatRegenerates ?? [],
+  );
+}
+
 async function newAgentHere(page: Page) {
   await page
     .locator(`[data-tree-key="workspace:${WORKSPACE_ID}"] > .project-tree-row`)
@@ -307,6 +318,80 @@ test("Continue with another Claude account keeps the active account", async ({ p
     freshSession: true,
   });
   expect((await invoke<WalletState>(page, "wallet_list")).claude.activeId).toBe("claude-work");
+  // The continue did no work on the chosen account, so the conversation
+  // goes back to its earlier account: a later send has no chosen account.
+  await expect(card(page)).toContainText("Fixture destination stopped");
+  await stopNextTurn(page, [], "Fixture next turn stopped", null);
+  // The composer ignores a submit for 300 ms after a turn ends.
+  await page.waitForTimeout(500);
+  await sendPrompt(page);
+  await expect.poll(async () => (await chatSends(page)).length).toBe(3);
+  expect((await chatSends(page))[2]).toMatchObject({
+    conversationId,
+    agentBackend: "claude_session",
+    accountId: null,
+    freshSession: false,
+  });
+});
+
+test("after a continue on another account, later turns and Regenerate keep it", async ({
+  page,
+}) => {
+  await openHarness(page, "dark", true);
+  const conversationId = await openAgentChat(page);
+  await stopNextTurn(page, [], LIMIT_ERROR, stop("none"));
+  await sendPrompt(page);
+  await expect(card(page)).toBeVisible();
+  // The continue runs to the end on the chosen account.
+  await page.evaluate(() => {
+    (window as typeof window & { __harnessChatStreamFailure?: unknown }).__harnessChatStreamFailure =
+      null;
+  });
+  await card(page).locator('[data-agent-stop-target="claude:claude-personal"]').click();
+  await expect(card(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Regenerate" }).last()).toBeEnabled();
+  await page.getByRole("button", { name: "Regenerate" }).last().click();
+  await expect.poll(async () => (await chatRegenerates(page)).length).toBe(1);
+  expect((await chatRegenerates(page))[0]).toEqual({
+    conversationId,
+    accountId: "claude-personal",
+  });
+  await expect(page.getByRole("button", { name: "Regenerate" }).last()).toBeEnabled();
+  await page.waitForTimeout(500);
+  await sendPrompt(page);
+  await expect.poll(async () => (await chatSends(page)).length).toBe(3);
+  expect((await chatSends(page))[2]).toMatchObject({
+    conversationId,
+    agentBackend: "claude_session",
+    accountId: "claude-personal",
+    freshSession: false,
+  });
+  expect((await invoke<WalletState>(page, "wallet_list")).claude.activeId).toBe("claude-work");
+});
+
+test("an account that stopped earlier in the conversation is not offered again", async ({
+  page,
+}) => {
+  await openHarness(page, "dark", true);
+  await openAgentChat(page);
+  await stopNextTurn(page, [], LIMIT_ERROR, stop("none"));
+  await sendPrompt(page);
+  await expect(card(page)).toBeVisible();
+  // The chosen account hits its limit too.
+  await stopNextTurn(page, [], LIMIT_ERROR, {
+    ...stop("none"),
+    accountId: "claude-personal",
+    agentSessionId: "fixture-gui-session-2",
+  });
+  await card(page).locator('[data-agent-stop-target="claude:claude-personal"]').click();
+  await expect.poll(async () => (await chatSends(page)).length).toBe(2);
+  await expect(card(page)).toContainText("auditor.personal@example.com");
+  // Neither the first account nor the second one is offered; Codex is.
+  await expect(card(page).locator('[data-agent-stop-target^="claude:claude-"]')).toHaveCount(0);
+  await expect(card(page).locator('[data-agent-stop-target="claude:none"]')).toContainText(
+    "Add one in Settings > AI connections",
+  );
+  await expect(card(page).locator('[data-agent-stop-target="codex"]')).toBeEnabled();
 });
 
 test("a stop after tool activity warns and waits for a choice", async ({ page }) => {

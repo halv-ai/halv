@@ -235,6 +235,8 @@ export type ChatRegenerateArgs = ConversationIdArgs & {
   model: string;
   effort: string;
   agentSessionEffort?: string;
+  // A wallet account that a continue chose for this conversation (#126).
+  accountId?: string;
 };
 export type ChatRunShellArgs = {
   conversationId: string | null;

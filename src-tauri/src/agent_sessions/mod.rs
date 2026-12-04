@@ -2216,7 +2216,11 @@ impl ManagedAgentSession {
             progress: activity.progress(),
             agent_kind: snapshot.agent_kind,
             lane_kind: snapshot.lane_kind,
-            account_id: snapshot.account_id,
+            // One contract for the card: System default is `None`, never
+            // the wallet id `"system"` of the snapshot.
+            account_id: snapshot
+                .account_id
+                .filter(|id| id != crate::wallet::SYSTEM_ACCOUNT_ID),
             agent_session_id: snapshot.id,
             turn_id,
         }
@@ -6944,6 +6948,32 @@ mod tests {
         assert_eq!(stop.turn_id.as_deref(), Some("turn-9"));
         assert_eq!(stop.account_id, None);
         assert_eq!(stored, message);
+    }
+
+    #[test]
+    fn a_system_default_stop_has_no_account_id() {
+        // An unpinned launch with the wallet loaded stores the id of System
+        // default in the snapshot (`wallet::active_launch`). The card reads
+        // `None` as System default, so the stop must not carry that id.
+        let session = gui_session_for_stop_tests(
+            AgentKind::Claude,
+            SessionLane::ClaudeSubscription,
+            Some(crate::wallet::SYSTEM_ACCOUNT_ID),
+        );
+        assert_eq!(
+            session.snapshot().account_id.as_deref(),
+            Some(crate::wallet::SYSTEM_ACCOUNT_ID)
+        );
+        let weekly = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day"},"uuid":"u","session_id":"s"}"#.to_string();
+        let failed =
+            r#"{"type":"result","subtype":"success","is_error":true,"result":"Weekly limit reached"}"#
+                .to_string();
+        let (stop, _, _) =
+            stop_after_lines(&session, &[weekly, failed]).expect("the limit should stop the turn");
+        assert_eq!(stop.reason, turn_stop::TurnStopReason::UsageLimit);
+        assert_eq!(stop.account_id, None);
+        let payload = serde_json::to_value(&stop).expect("the stop should serialize");
+        assert_eq!(payload["accountId"], serde_json::Value::Null);
     }
 
     #[test]

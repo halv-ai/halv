@@ -505,6 +505,9 @@ type HandoffSend = {
   effort: string;
   // A wallet account for this conversation only.
   accountId?: string;
+  // Filled by sendMessage: `sent` when the request went to Rust, `failed`
+  // when it ended with an error.
+  outcome: { sent: boolean; failed: boolean };
 };
 
 type SendMessageOptions = {
@@ -1511,6 +1514,10 @@ function App() {
   const conversationAccountOverridesRef = useRef(new Map<string, string>());
   // The typed stop of the last agent turn of each conversation (#126).
   const [turnStops, setTurnStops] = useState<Record<string, TurnStop>>({});
+  const turnStopsRef = useRef(new Map<string, TurnStop>());
+  // The Claude usage limits of each conversation in this app session. An
+  // account that stopped there is not offered again (#126).
+  const usageLimitStopsRef = useRef(new Map<string, TurnStop[]>());
   const [handoffPending, setHandoffPending] = useState(false);
   const conversationDefaultsRef = useRef<ConversationDefaults>({
     model: defaultModels[0].id,
@@ -3039,6 +3046,7 @@ function App() {
   }
 
   function clearTurnStop(conversationId: string) {
+    turnStopsRef.current.delete(conversationId);
     setTurnStops((current) => {
       if (!(conversationId in current)) return current;
       const next = { ...current };
@@ -3133,6 +3141,12 @@ function App() {
     const effort = modelInfo?.reasoningEfforts.includes(selectedEffortRef.current)
       ? selectedEffortRef.current
       : (modelInfo?.defaultEffort ?? selectedEffortRef.current);
+    const previousAccount = conversationAccountOverridesRef.current.get(conversationId);
+    const previousSettings = conversationRequestSettingsRef.current.get(conversationId);
+    const previousSelection = {
+      model: selectedModelRef.current,
+      effort: selectedEffortRef.current,
+    };
     if (launch.accountId) {
       conversationAccountOverridesRef.current.set(conversationId, launch.accountId);
     } else {
@@ -3149,6 +3163,7 @@ function App() {
       setSelectedModel(modelId);
       setSelectedEffort(effort);
     }
+    const outcome = { sent: false, failed: false };
     setHandoffPending(true);
     try {
       await sendMessageRef.current(text, conversationId, {
@@ -3159,10 +3174,36 @@ function App() {
           modelId,
           effort,
           accountId: launch.accountId,
+          outcome,
         },
       });
     } finally {
       setHandoffPending(false);
+      // A continue that did no work on the target gives the conversation
+      // back its earlier account and model. Otherwise every later send would
+      // go to a target that could not start. Work on the target (text or a
+      // tool) keeps it, and the stop card offers the next choice.
+      const newStop = turnStopsRef.current.get(conversationId);
+      const didWork =
+        newStop !== undefined &&
+        newStop.agentSessionId !== stop.agentSessionId &&
+        newStop.progress !== "none";
+      if (!outcome.sent || (outcome.failed && !didWork)) {
+        if (previousAccount) {
+          conversationAccountOverridesRef.current.set(conversationId, previousAccount);
+        } else {
+          conversationAccountOverridesRef.current.delete(conversationId);
+        }
+        if (previousSettings) {
+          conversationRequestSettingsRef.current.set(conversationId, previousSettings);
+        } else {
+          conversationRequestSettingsRef.current.delete(conversationId);
+        }
+        if (currentConversationIdRef.current === conversationId) {
+          setSelectedModel(previousSelection.model);
+          setSelectedEffort(previousSelection.effort);
+        }
+      }
     }
   }
 
@@ -7688,6 +7729,7 @@ function App() {
       const requestWorkspaceId = startingConversationId
         ? await workspaceIdForConversation(startingConversationId)
         : (options.pinnedWorkspaceId ?? selectedWorkspaceIdRef.current);
+      if (handoff) handoff.outcome.sent = true;
       const response = inputRoute.kind === "shell"
         ? await ipc.chat.runShell({
             conversationId: startingConversationId,
@@ -7773,6 +7815,7 @@ function App() {
       await refreshSavingsTotals();
     } catch (error) {
       turnFailed = true;
+      if (handoff) handoff.outcome.failed = true;
       let requestConversationId =
         pendingNewTurn?.conversationId ??
         startingConversationId;
@@ -8149,6 +8192,12 @@ function App() {
     }
 
     try {
+      // The account that a continue chose for this conversation (#126).
+      const regenerateAccountId =
+        (requestSettings.agentBackend ?? regenerateConversation.agentBackend) ===
+        "claude_session"
+          ? conversationAccountOverridesRef.current.get(conversationId)
+          : undefined;
       const response = await ipc.chat.regenerate({
         conversationId,
         model: requestModel,
@@ -8157,6 +8206,7 @@ function App() {
           (requestModelInfo?.reasoningEfforts.length ?? 0) > 1
             ? requestEffort
             : undefined,
+        ...(regenerateAccountId ? { accountId: regenerateAccountId } : {}),
       });
       applyFastResponseMetadata(response);
       appendSkippedMentionNotices(conversationId, response.skippedMentions);
@@ -10539,6 +10589,11 @@ function App() {
         if (payload.kind === "error") {
           const stop = parseTurnStop(payload.turnStop);
           if (stop) {
+            turnStopsRef.current.set(payload.conversationId, stop);
+            if (stop.reason === "usageLimit" && stop.agentKind === "claude") {
+              const earlier = usageLimitStopsRef.current.get(payload.conversationId) ?? [];
+              usageLimitStopsRef.current.set(payload.conversationId, [...earlier, stop]);
+            }
             setTurnStops((current) => ({ ...current, [payload.conversationId]: stop }));
           }
         } else if (payload.kind === "delta" || payload.kind === "done") {
@@ -12203,6 +12258,8 @@ function App() {
                             stop: currentTurnStop,
                             wallet: walletSnapshot.state,
                             models,
+                            earlierStops:
+                              usageLimitStopsRef.current.get(currentConversationId) ?? [],
                           })}
                         />
                       ) : null

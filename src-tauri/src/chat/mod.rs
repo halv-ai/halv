@@ -2631,7 +2631,14 @@ pub async fn chat_regenerate(
     model: String,
     effort: String,
     agent_session_effort: Option<String>,
+    account_id: Option<String>,
 ) -> Result<ChatSendResponse, String> {
+    // The account that a manual continue chose for this conversation (#126).
+    // A regenerate keeps it and never starts a new native session.
+    let launch = agent_sessions::ConversationLaunch {
+        account_id: account_id.filter(|id| !id.trim().is_empty()),
+        fresh_session: false,
+    };
     let model = normalize_model(&model);
     let model_reasoning = chat.reasoning_for_model(&model);
     let effort = normalize_effort(&effort, model_reasoning.as_ref())?;
@@ -2704,7 +2711,7 @@ pub async fn chat_regenerate(
             last_user_message.mentions.as_deref().unwrap_or(&[]),
             false,
             runtime.project.as_ref(),
-            &agent_sessions::ConversationLaunch::default(),
+            &launch,
         )
         .await;
     }

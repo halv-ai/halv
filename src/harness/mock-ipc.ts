@@ -3812,7 +3812,14 @@ export class FixtureTransport implements Transport {
         "A chosen account or a new session needs an agent session model.",
       );
     }
-    if (!regenerate) {
+    if (regenerate) {
+      // A regenerate keeps the account that a continue chose (#126).
+      const regenerateLog = window as HarnessChatSendWindow;
+      (regenerateLog.__harnessChatRegenerates ??= []).push({
+        conversationId: conversation.id,
+        accountId,
+      });
+    } else {
       const sendLog = window as HarnessChatSendWindow;
       (sendLog.__harnessChatSends ??= []).push({
         conversationId: conversation.id,
@@ -5026,6 +5033,7 @@ type HarnessChatSend = {
 
 type HarnessChatSendWindow = typeof window & {
   __harnessChatSends?: HarnessChatSend[];
+  __harnessChatRegenerates?: Array<{ conversationId: string; accountId: string | null }>;
 };
 
 type HarnessWalletSeedWindow = typeof window & {

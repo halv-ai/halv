@@ -209,11 +209,62 @@ test("a System default stop excludes the wallet account of the same login", () =
     managed: true,
     createdAt: "2026-11-01T00:00:00Z",
   });
-  const stop = weeklyStop({ accountId: null });
-  assert.equal(stoppedAccountEmail(stop, state), "system@example.com");
-  const ids = handoffTargets({ stop, wallet: state, models: MODELS })
-    ?.claudeAccounts.map((target) => target.accountId);
-  assert.ok(!ids?.includes("claude-system-copy"));
+  // Rust sends null for System default. An older build (and the snapshot
+  // of an unpinned launch) holds the wallet id "system"; both must read as
+  // System default.
+  const fromRust = parseTurnStop({
+    reason: "usageLimit",
+    window: "weekly",
+    progress: "none",
+    agentKind: "claude",
+    laneKind: "claudeSubscription",
+    accountId: null,
+    agentSessionId: "session-system",
+  })!;
+  const fromSnapshotId = parseTurnStop({ ...fromRust, accountId: "system" })!;
+  assert.equal(fromSnapshotId.accountId, null);
+  for (const stop of [fromRust, fromSnapshotId, weeklyStop({ accountId: "system" })]) {
+    assert.equal(stoppedAccountEmail(stop, state), "system@example.com");
+    const ids = handoffTargets({ stop, wallet: state, models: MODELS })
+      ?.claudeAccounts.map((target) => target.accountId);
+    assert.deepEqual(ids, ["claude-a", "claude-b", "claude-c"], JSON.stringify(stop));
+  }
+});
+
+test("an account that stopped earlier in the conversation is not offered again", () => {
+  // A stopped, the user continued on B, and B stopped too.
+  const first = weeklyStop({ accountId: "claude-a", agentSessionId: "session-a" });
+  const second = weeklyStop({ accountId: "claude-b", agentSessionId: "session-b" });
+  const ids = handoffTargets({
+    stop: second,
+    wallet: wallet(),
+    models: MODELS,
+    earlierStops: [first, second],
+  })?.claudeAccounts.map((target) => target.accountId);
+  // Not A, and not the copy of A under another id.
+  assert.deepEqual(ids, ["claude-c"]);
+  // An ordinary error does not mark an account as stopped.
+  const afterError = handoffTargets({
+    stop: second,
+    wallet: wallet(),
+    models: MODELS,
+    earlierStops: [weeklyStop({ reason: "error", window: undefined })],
+  })?.claudeAccounts.map((target) => target.accountId);
+  assert.deepEqual(afterError, ["claude-a", "claude-c", "claude-a-copy"]);
+  // System default that stopped earlier excludes its login too.
+  const state = wallet();
+  state.claude.systemDefault.email = "c@example.com";
+  const afterSystem = handoffTargets({
+    stop: second,
+    wallet: state,
+    models: MODELS,
+    earlierStops: [weeklyStop({ accountId: null })],
+  });
+  assert.equal(afterSystem?.claudeBlocker, null);
+  assert.deepEqual(
+    afterSystem?.claudeAccounts.map((target) => target.accountId),
+    ["claude-a", "claude-a-copy"],
+  );
 });
 
 test("only a usage limit of Claude Code offers targets", () => {
@@ -313,4 +364,29 @@ test("the context stays under its limit and keeps the stopped request", () => {
   assert.ok(text.length <= HANDOFF_LIMITS.totalChars, String(text.length));
   assert.match(text, /Continue this request:\nFinal x+…$/);
   assert.equal(buildHandoffMessage([message("assistant", "only", 0)], weeklyStop()), null);
+});
+
+test("a chained continue does not nest the context", () => {
+  const first = buildHandoffMessage(
+    [
+      message("user", "Earlier request", 0),
+      message("assistant", "Earlier answer", 1),
+      message("user", "Fix the failing test", 2),
+    ],
+    weeklyStop(),
+  )!;
+  const second = buildHandoffMessage(
+    [
+      message("user", "Earlier request", 0),
+      message("assistant", "Earlier answer", 1),
+      message("user", "Fix the failing test", 2),
+      message("user", first, 3),
+    ],
+    weeklyStop({ accountId: "claude-b", agentSessionId: "session-b" }),
+  )!;
+  assert.equal(second.split("Halv continues this task").length, 2, second);
+  assert.equal(second.split("Continue this request:").length, 2, second);
+  assert.match(second, /Continue this request:\nFix the failing test$/);
+  assert.ok(second.includes("- Earlier request"));
+  assert.ok(!second.includes("- Fix the failing test"));
 });
