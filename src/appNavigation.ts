@@ -133,6 +133,8 @@ export type OpenConversationOptions = {
   /** False: show the conversation now. The caller streams or loads its
    *  messages itself. */
   load?: boolean;
+  /** Keep the same chat visit when a pending draft gets its ID. */
+  preserveChatVisit?: boolean;
   /** A navigation that the caller started already (fork). */
   navigationGeneration?: number;
   /** False: add the tab without showing it (a draft row that arrives after
