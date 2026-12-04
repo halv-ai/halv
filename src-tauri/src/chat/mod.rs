@@ -17107,6 +17107,20 @@ mod tests {
         }
         let profile_id = "fixture-memory-profile";
         storage
+            .insert_credential_profile(&storage::CredentialProfile {
+                id: profile_id.to_string(),
+                provider: "openai".to_string(),
+                name: "Fixture profile".to_string(),
+                kind: "api_key".to_string(),
+                priority: 0,
+                status: "active".to_string(),
+                last_validated_at: None,
+                metadata_json: None,
+                created_at: String::new(),
+                updated_at: String::new(),
+            })
+            .unwrap();
+        storage
             .set_conversation_credential_profile(&conversation_id, Some(profile_id.to_string()))
             .unwrap();
 
