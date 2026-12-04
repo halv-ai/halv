@@ -8652,7 +8652,7 @@ mod tests {
                 supervisor_pid: std::process::id(),
                 cli_session_id: CLI_SESSION.to_string(),
             };
-            assert_eq!(pending(&manager), [entry.clone()]);
+            assert_eq!(pending(&manager), std::slice::from_ref(&entry));
             assert_eq!(saved(&proxy), Some(vec![entry.clone()]));
             assert_eq!(proxy.cancels(), OPEN_RECONCILE_ATTEMPTS);
 
@@ -8667,14 +8667,14 @@ mod tests {
             let other = launch_conversation(&manager, "other-continuation", "other-conversation")
                 .expect("another conversation should continue");
             stop(&supervisor, &other.id);
-            assert_eq!(pending(&manager), [entry.clone()]);
+            assert_eq!(pending(&manager), std::slice::from_ref(&entry));
             // The same conversation waits. The gate does not look at the
             // terminal id, so a resume in a new pane waits too.
             assert_eq!(
                 manager.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION)),
                 Err(UNCONFIRMED_OPEN_ERROR.to_string())
             );
-            assert_eq!(pending(&manager), [entry.clone()]);
+            assert_eq!(pending(&manager), std::slice::from_ref(&entry));
 
             // The app quits and starts again. The supervisor keeps running.
             drop(manager);
@@ -8682,7 +8682,7 @@ mod tests {
             restarted
                 .set_app_data_dir(&proxy.dir)
                 .expect("the app data folder should open");
-            assert_eq!(pending(&restarted), [entry.clone()]);
+            assert_eq!(pending(&restarted), std::slice::from_ref(&entry));
             assert_eq!(
                 restarted.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION)),
                 Err(UNCONFIRMED_OPEN_ERROR.to_string())
