@@ -8,7 +8,10 @@ const browserStorage = () => typeof window === "undefined" ? null : window.local
 export type AutoContinuePrefs = Readonly<{ enabled: boolean; offered: boolean }>;
 type PrefStorage = Pick<Storage, "getItem" | "setItem">;
 
-export function createAutoContinueSetting(storage: () => PrefStorage | null = browserStorage) {
+export function createAutoContinueSetting(
+  storage: () => PrefStorage | null = browserStorage,
+  onEnabled?: (enabled: boolean) => void,
+) {
   const listeners = new Set<() => void>();
   let snapshot: AutoContinuePrefs | undefined;
   const getSnapshot = () => {
@@ -32,7 +35,10 @@ export function createAutoContinueSetting(storage: () => PrefStorage | null = br
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    setEnabled(enabled: boolean) { save({ ...getSnapshot(), enabled }); },
+    setEnabled(enabled: boolean) {
+      onEnabled?.(enabled);
+      save({ ...getSnapshot(), enabled });
+    },
     claimOffer() {
       const current = getSnapshot();
       if (current.enabled || current.offered) return false;
@@ -42,7 +48,33 @@ export function createAutoContinueSetting(storage: () => PrefStorage | null = br
   };
 }
 
-export const autoContinueSetting = createAutoContinueSetting();
+let writeNativeOptIn: ((enabled: boolean) => Promise<unknown>) | undefined;
+let pendingOptIn: Promise<unknown> = Promise.resolve();
+let nativeOptIn = false;
+let optInRevision = 0;
+
+function publishOptIn(enabled: boolean) {
+  const revision = ++optInRevision;
+  nativeOptIn = false;
+  const write = writeNativeOptIn;
+  if (!write) return;
+  pendingOptIn = pendingOptIn.then(() => write(enabled)).then(() => {
+    if (revision === optInRevision) nativeOptIn = enabled;
+  }, () => undefined);
+}
+
+export const autoContinueSetting = createAutoContinueSetting(browserStorage, publishOptIn);
+
+/** The native commit reads its own copy, not the launch request's opt-in. */
+export function connectTerminalAutoContinue(write: (enabled: boolean) => Promise<unknown>) {
+  writeNativeOptIn = write;
+  publishOptIn(autoContinueSetting.getSnapshot().enabled);
+}
+
+export async function terminalAutoContinueEnabled() {
+  await pendingOptIn;
+  return nativeOptIn && autoContinueSetting.getSnapshot().enabled;
+}
 export type SubscriptionProvider = "claude" | "codex";
 export type ContinueTarget = HandoffTargets["claudeAccounts"][number] | HandoffTargets["codex"];
 export const targetProvider = (target: ContinueTarget): SubscriptionProvider => target.kind === "claudeAccount" ? "claude" : "codex";

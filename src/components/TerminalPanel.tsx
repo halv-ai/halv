@@ -121,7 +121,7 @@ import {
 } from "../accountRestart";
 import { useAccountRestartRunner } from "../useAccountRestartRunner";
 import { walletStore } from "../accountWallet";
-import { autoContinueSetting, usageLimitMemory } from "../agentAutoContinue";
+import { terminalAutoContinueEnabled, usageLimitMemory } from "../agentAutoContinue";
 import {
   limitedAccountEmail,
   paneRestsAtLimit,
@@ -306,6 +306,7 @@ type PaneLaunchOptions = {
   accountId?: string;
   limitContinuation?: AgentLimitContinuation;
   limitRefusalUuid?: string;
+  automatic?: boolean;
   // Runs when the new session exists, before the pane binds it.
   onCreated?: (session: TerminalSession) => void;
 };
@@ -2003,6 +2004,7 @@ export function TerminalPanel({
           accountId: options.accountId,
           limitContinuation: options.limitContinuation,
           limitRefusalUuid: options.limitRefusalUuid,
+          automatic: options.automatic,
         });
       // A launch error does not prove that the saved transcript is missing.
       // Preserve the session ID so the user can retry the same conversation.
@@ -2515,21 +2517,23 @@ export function TerminalPanel({
     const previous = limitedAccountEmail(limit, walletStore.getSnapshot().state) ?? t("System default");
     try {
       if (!eligible() || !(await checkTerminalLimitAccount(sessionId, target.accountId))) return "ineligible";
+      if (automatic && !(await terminalAutoContinueEnabled())) return "later";
       const pane = find();
       if (!pane) return "gone";
       if (base.resumeBusy()) return "later";
       const status = terminalActivityStore.getSnapshot().agentStatuses[sessionId];
       if (status?.turnSeq !== turnSeq || !paneRestsAtLimit(status) ||
-          (automatic && (!autoContinueSetting.getSnapshot().enabled || !stopFailureAgrees(limit, status)))) {
+          (automatic && (!stopFailureAgrees(limit, status)))) {
         throw new Error(t("Halv could not confirm that Claude is still at this limit."));
       }
-      if (!terminalLimitLedger.claim(paneId, limit, target.accountId)) return "ineligible";
+      if (!eligible() || !terminalLimitLedger.claim(paneId, limit, target.accountId, automatic)) return "ineligible";
       // Native code prepares the exact destination before it stops the source.
       terminalStopping.add(sessionId);
       const failure = await resumeSessionRef.current(pane.row, false, pane.saved, "fail", {
         accountId: target.accountId,
         limitContinuation: automatic ? "resumeAndContinue" : "resume",
         limitRefusalUuid: limit.refusalUuid,
+        automatic: automatic ? true : undefined,
         onCreated: (created) => {
           terminalLimitLedger.hide(paneId, limit);
           if (automatic) terminalLimitStore.setNote(created.id, terminalLimitAccountNote(limit.window, target.email, previous, t));

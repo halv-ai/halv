@@ -269,6 +269,7 @@ export type AppPreferences = {
   analyticsConsentAsked: AnalyticsConsentAsked;
   /** Always `analyticsConsent === "on"`. Use `analyticsConsent` in new code. */
   analyticsEnabled: boolean;
+  autoContinueAtUsageLimit?: boolean;
   defaultModel: string | null;
   defaultEffort: string | null;
   defaultAgentMode: boolean;

@@ -99,6 +99,10 @@ pub struct StopFailure {
     pub error: String,
     /// Unix milliseconds of the hook.
     pub at: u64,
+    #[serde(skip)]
+    pub(crate) cli_session_id: Option<String>,
+    #[serde(skip)]
+    pub(crate) turn_started_at: Option<u64>,
 }
 
 /// The StopFailure error types that the CLI documents. Another value gives
@@ -292,6 +296,7 @@ pub(crate) struct PaneStatusMachine {
     turn_outcome: Option<AgentStatus>,
     /// The StopFailure event of the current turn, with its error type.
     stop_failure: Option<StopFailure>,
+    claude_hook_turn: Option<(String, u64)>,
     /// The live state rested, and the machine waits for a late Stop event.
     rest_pending_since: Option<u64>,
     /// The detail of the last prompt that a hook announced. A wait from the
@@ -355,6 +360,7 @@ impl PaneStatusMachine {
             hooks_seen: false,
             turn_outcome: None,
             stop_failure: None,
+            claude_hook_turn: None,
             rest_pending_since: None,
             stash: None,
             waiting_tool_use_id: None,
@@ -624,6 +630,14 @@ impl PaneStatusMachine {
                     self.escape_at = None;
                     self.clear_wait_context();
                 }
+                if main_agent {
+                    self.stop_failure = None;
+                    self.claude_hook_turn = record
+                        .cli_session_id
+                        .as_ref()
+                        .filter(|_| record.agent == "claude" && record.at != 0)
+                        .map(|id| (id.clone(), record.at));
+                }
                 self.rest_pending_since = None;
                 self.set_status(AgentStatus::Working, None, now);
             }
@@ -746,6 +760,14 @@ impl PaneStatusMachine {
                     self.stop_failure = Some(StopFailure {
                         error: stop_failure_error(record.error.as_deref()),
                         at: if record.at > 0 { record.at } else { now },
+                        cli_session_id: record.cli_session_id.clone(),
+                        turn_started_at: self
+                            .claude_hook_turn
+                            .as_ref()
+                            .filter(|(id, started)| {
+                                record.cli_session_id.as_ref() == Some(id) && record.at >= *started
+                            })
+                            .map(|(_, started)| *started),
                     });
                     AgentStatus::Failed
                 };
@@ -956,6 +978,7 @@ impl PaneStatusMachine {
         self.escape_at = None;
         self.turn_outcome = None;
         self.stop_failure = None;
+        self.claude_hook_turn = None;
         self.prompt_pending = false;
         self.title_work = None;
         self.clear_wait_context();
@@ -1574,6 +1597,46 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_hook_keeps_the_main_prompt_identity_and_clears_on_the_next_turn() {
+        let mut machine = PaneStatusMachine::new(0);
+        let cli_session_id = Some("fixture-cli".into());
+        send(
+            &mut machine,
+            HookRecord {
+                at: 1_000,
+                cli_session_id: cli_session_id.clone(),
+                agent: "claude".into(),
+                ..hook("UserPromptSubmit")
+            },
+            1_000,
+        );
+        send(
+            &mut machine,
+            HookRecord {
+                at: 2_000,
+                cli_session_id: cli_session_id.clone(),
+                error: Some("rate_limit".into()),
+                ..hook("StopFailure")
+            },
+            2_000,
+        );
+        let failure = machine.entry("pane").stop_failure.unwrap();
+        assert_eq!(failure.turn_started_at, Some(1_000));
+        assert_eq!(failure.cli_session_id, cli_session_id);
+        send(
+            &mut machine,
+            HookRecord {
+                at: 3_000,
+                cli_session_id,
+                agent: "claude".into(),
+                ..hook("UserPromptSubmit")
+            },
+            3_000,
+        );
+        assert!(machine.entry("pane").stop_failure.is_none());
+    }
+
+    #[test]
     fn a_stop_failure_keeps_its_type_while_the_limit_menu_waits() {
         // Claude Code shows a menu after a usage limit. The presence file
         // can report a wait, so the turn does not settle. The entry still
@@ -1598,7 +1661,9 @@ mod tests {
             entry.stop_failure,
             Some(StopFailure {
                 error: "rate_limit".to_string(),
-                at: 1_796_385_606_000
+                at: 1_796_385_606_000,
+                cli_session_id: None,
+                turn_started_at: None,
             })
         );
         let json = serde_json::to_value(&entry).unwrap();

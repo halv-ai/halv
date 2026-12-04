@@ -2,6 +2,7 @@ import { ipc } from "./ipc.ts";
 import { launchPanelLogin } from "./signInTerminalOwnership.ts";
 import type { Translate } from "./i18n/runtime.tsx";
 import { deriveSavingsMeasurement } from "./savingsMeasurement.ts";
+import { terminalLimitStore, TERMINAL_USAGE_LIMIT_EVENT, type TerminalUsageLimit } from "./terminalLimitContinue.ts";
 import type {
   CredentialProfile,
   PonytailMode,
@@ -121,6 +122,7 @@ export type AgentSession = {
   pid: number;
   status: AgentSessionStatus;
   cliSessionId?: string | null;
+  terminalLimitRefusal?: TerminalUsageLimit;
   createdAt: string;
   lastActiveAt: string;
   exitCode?: number | null;
@@ -361,6 +363,7 @@ export type AgentSessionCreateInput = {
   // Rust checks the launch shape and removes the paid API variables.
   limitContinuation?: AgentLimitContinuation;
   limitRefusalUuid?: string;
+  automatic?: boolean;
 };
 
 /**
@@ -1188,7 +1191,11 @@ export async function listAgentSessionSavedTotals() {
 }
 
 export async function listAgentSessions() {
-  return ipc.agent.sessionList();
+  await terminalLimitStore.ensureStarted((handler) => ipc.events.listen(TERMINAL_USAGE_LIMIT_EVENT, handler));
+  const applyLimits = terminalLimitStore.beginSessionList();
+  const sessions = await ipc.agent.sessionList();
+  applyLimits(sessions);
+  return sessions;
 }
 
 export async function listAgentSessionCheckpoints(sessionId: string) {
@@ -1236,6 +1243,7 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       accountId,
       limitContinuation,
       limitRefusalUuid,
+      automatic,
     } = commandInput;
     return ipc.agent.terminalCreate({
       agentKind,
@@ -1257,6 +1265,7 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       accountId,
       limitContinuation,
       limitRefusalUuid,
+      ...(limitContinuation === "resumeAndContinue" && automatic === true ? { automatic: true } : {}),
     });
   }
   if (mode === "terminal_ghostty") {

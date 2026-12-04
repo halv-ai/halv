@@ -328,6 +328,46 @@ pub(super) async fn check_subscription_account(
     check_subscription_account_with(account, extra_usage_is_disabled, false).await
 }
 
+fn read_subscription_credential(
+    directory: &Path,
+    service: &str,
+    strict_keychain: bool,
+) -> Result<Credential, String> {
+    let (contents, source) = match crate::wallet::read_keychain(service) {
+        Ok(Some(contents)) => (contents, CredentialSource::Keychain),
+        // The macOS helper can report an inaccessible item as absent.
+        // Do not substitute another credential for a terminal switch.
+        Ok(None) if strict_keychain && cfg!(target_os = "macos") => {
+            return Err(UNVERIFIED_SUBSCRIPTION.to_string());
+        }
+        Ok(None) => (
+            read_file_credentials(&directory.join(".credentials.json"))
+                .ok()
+                .flatten()
+                .ok_or(UNVERIFIED_SUBSCRIPTION)?,
+            CredentialSource::File,
+        ),
+        Err(()) => return Err(UNVERIFIED_SUBSCRIPTION.to_string()),
+    };
+    subscription_credential(
+        &contents,
+        source,
+        current_unix_millis().ok_or(UNVERIFIED_SUBSCRIPTION)?,
+    )
+}
+
+pub(super) fn terminal_subscription_credential_matches(
+    account: &crate::wallet::SessionAccount,
+    checked: &str,
+) -> bool {
+    account
+        .claude_credential_location()
+        .is_some_and(|(directory, service)| {
+            read_subscription_credential(&directory, &service, true)
+                .is_ok_and(|credential| credential.access_token == checked)
+        })
+}
+
 async fn check_subscription_account_with(
     account: &crate::wallet::SessionAccount,
     eligible: fn(&Value) -> bool,
@@ -337,27 +377,7 @@ async fn check_subscription_account_with(
         .claude_credential_location()
         .ok_or_else(|| UNVERIFIED_SUBSCRIPTION.to_string())?;
     let credential = tokio::task::spawn_blocking(move || {
-        let (contents, source) = match crate::wallet::read_keychain(&service) {
-            Ok(Some(contents)) => (contents, CredentialSource::Keychain),
-            // The macOS helper can report an inaccessible item as absent.
-            // Do not substitute another credential for a terminal switch.
-            Ok(None) if strict_keychain && cfg!(target_os = "macos") => {
-                return Err(UNVERIFIED_SUBSCRIPTION.to_string());
-            }
-            Ok(None) => (
-                read_file_credentials(&directory.join(".credentials.json"))
-                    .ok()
-                    .flatten()
-                    .ok_or(UNVERIFIED_SUBSCRIPTION)?,
-                CredentialSource::File,
-            ),
-            Err(()) => return Err(UNVERIFIED_SUBSCRIPTION.to_string()),
-        };
-        subscription_credential(
-            &contents,
-            source,
-            current_unix_millis().ok_or(UNVERIFIED_SUBSCRIPTION)?,
-        )
+        read_subscription_credential(&directory, &service, strict_keychain)
     })
     .await
     .map_err(|_| UNVERIFIED_SUBSCRIPTION.to_string())??;

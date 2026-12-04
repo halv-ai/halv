@@ -1041,12 +1041,10 @@ fn claude_limit_transcript(projects: &Path, cwd: &Path, cli_session_id: &str) ->
     Some(directory.join(format!("{cli_session_id}.jsonl")))
 }
 
-fn check_current_limit_refusal(
-    app: &AppHandle,
+fn read_current_limit_refusal(
     session: &AgentSession,
     refusal_uuid: &str,
-    automatic: bool,
-) -> AgentSessionResult<()> {
+) -> AgentSessionResult<(claude_limit::LimitRefusal, claude_limit::RefusalChain)> {
     let stale = || "Halv could not confirm that Claude is still at this limit.".to_string();
     let cli_id = session.cli_session_id.as_deref().ok_or_else(stale)?;
     let path = crate::wallet::recorded_claude_projects(&session.id)
@@ -1058,12 +1056,29 @@ fn check_current_limit_refusal(
         .and_then(|time| u64::try_from(time.timestamp_millis()).ok())
         .ok_or_else(stale)?;
     let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
-    let (refusal, chain) = claude_limit::current_refusal(&rows, cli_id, refusal_uuid, started, now)
-        .ok_or_else(stale)?;
-    use crate::agent_status::AgentStatus;
-    let status = crate::agent_status::snapshot(app)
+    claude_limit::current_refusal(&rows, cli_id, refusal_uuid, started, now).ok_or_else(stale)
+}
+
+fn limit_turn_status(app: &AppHandle, id: &str) -> Option<crate::agent_status::AgentStatusEntry> {
+    crate::agent_status::snapshot(app)
         .into_iter()
-        .find(|entry| entry.session_id == session.id);
+        .find(|entry| entry.session_id == id)
+}
+
+fn check_current_limit_refusal(
+    app: &AppHandle,
+    session: &AgentSession,
+    refusal_uuid: &str,
+    automatic: bool,
+    expected_turn: Option<u64>,
+) -> AgentSessionResult<()> {
+    let stale = || "Halv could not confirm that Claude is still at this limit.".to_string();
+    let (refusal, chain) = read_current_limit_refusal(session, refusal_uuid)?;
+    use crate::agent_status::AgentStatus;
+    let status = limit_turn_status(app, &session.id);
+    if expected_turn.is_some_and(|turn| status.as_ref().map(|entry| entry.turn_seq) != Some(turn)) {
+        return Err(stale());
+    }
     if status.as_ref().is_some_and(|entry| match entry.status {
         AgentStatus::Working | AgentStatus::NeedsApproval | AgentStatus::Exited => true,
         AgentStatus::NeedsInput => entry.reason.as_deref() != Some("dialog"),
@@ -1077,15 +1092,26 @@ fn check_current_limit_refusal(
             || !status
                 .and_then(|entry| entry.stop_failure)
                 .is_some_and(|failure| {
-                    failure.error == "rate_limit"
-                        && refusal
-                            .at
-                            .is_some_and(|at| at.abs_diff(failure.at) <= 10_000)
+                    limit_hook_agrees(&failure, session.cli_session_id.as_deref(), refusal.at)
                 }))
     {
         return Err(stale());
     }
     Ok(())
+}
+
+fn limit_hook_agrees(
+    failure: &crate::agent_status::StopFailure,
+    cli_id: Option<&str>,
+    refused_at: Option<u64>,
+) -> bool {
+    failure.error == "rate_limit"
+        && cli_id.is_some()
+        && failure.cli_session_id.as_deref() == cli_id
+        && failure.turn_started_at.is_some_and(|started| {
+            started <= failure.at
+                && refused_at.is_some_and(|at| started <= at && at.abs_diff(failure.at) <= 10_000)
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1282,6 +1308,8 @@ pub struct AgentSession {
     pub last_active_at: String,
     pub exit_code: Option<i32>,
     pub savings_sources: SavingsSources,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) terminal_limit_refusal: Option<transcript_watcher::TerminalUsageLimit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -2172,7 +2200,14 @@ fn conversation_token_usage(usage: &TurnUsage) -> serde_json::Value {
     })
 }
 
+struct ObservedTerminalLimit {
+    event: transcript_watcher::TerminalUsageLimit,
+    input: Option<crate::terminal::TerminalInputStamp>,
+    turn: Option<u64>,
+}
+
 struct ManagedAgentSession {
+    terminal_limit: Mutex<Option<ObservedTerminalLimit>>,
     record: Mutex<AgentSession>,
     adapter: &'static dyn AgentAdapter,
     adapter_state: Mutex<AdapterState>,
@@ -3743,6 +3778,7 @@ impl Drop for HandoffClaim {
 
 #[derive(Clone, Default)]
 pub struct AgentSessionManager {
+    terminal_account_limits: Arc<Mutex<HashMap<String, u64>>>,
     sessions: Arc<Mutex<HashMap<String, Arc<ManagedAgentSession>>>>,
     active_sessions: Arc<AtomicUsize>,
     handoffs: Arc<Mutex<HandoffRegistry>>,
@@ -3850,6 +3886,7 @@ fn rehydrated_agent_session_record(
             created_at: row.created_at.clone(),
             last_active_at: row.last_active_at.clone(),
             exit_code: row.exit_code,
+            terminal_limit_refusal: None,
             savings_sources: SavingsSources::from_paths(
                 &savings_paths.rtk,
                 &savings_paths.crux,
@@ -3926,6 +3963,7 @@ fn build_rehydrated_managed_session(
             shutdown_on_exit: false,
         });
     Arc::new(ManagedAgentSession {
+        terminal_limit: Mutex::new(None),
         record: Mutex::new(record),
         adapter,
         adapter_state: Mutex::new(adapter_state),
@@ -4975,6 +5013,7 @@ impl AgentSessionManager {
             created_at: now.clone(),
             last_active_at: now,
             exit_code: None,
+            terminal_limit_refusal: None,
             savings_sources: SavingsSources::from_paths(
                 &rtk_source_path,
                 &crux_source_path,
@@ -4987,6 +5026,7 @@ impl AgentSessionManager {
             None => (None, None),
         };
         let managed = Arc::new(ManagedAgentSession {
+            terminal_limit: Mutex::new(None),
             restricted_billing: launch.restricts_billing(),
             claude_token_fingerprint: claude_token.as_deref().map(claude_token_fingerprint),
             stopped_turn: Mutex::new(None),
@@ -5109,6 +5149,7 @@ impl AgentSessionManager {
             None => (None, None),
         };
         let managed = Arc::new(ManagedAgentSession {
+            terminal_limit: Mutex::new(None),
             record: Mutex::new(AgentSession {
                 id: id.clone(),
                 agent_kind,
@@ -5132,6 +5173,7 @@ impl AgentSessionManager {
                 created_at: now.clone(),
                 last_active_at: now,
                 exit_code: None,
+                terminal_limit_refusal: None,
                 savings_sources: SavingsSources::from_paths(
                     &rtk_source_path,
                     &crux_source_path,
@@ -7103,6 +7145,7 @@ pub async fn agent_terminal_create(
     account_id: Option<String>,
     limit_continuation: Option<LimitContinuation>,
     limit_refusal_uuid: Option<String>,
+    automatic: Option<bool>,
 ) -> AgentSessionResult<AgentSession> {
     let surface_mode = LaunchSurfaceMode::Embedded {
         cols: cols.unwrap_or(100),
@@ -7139,9 +7182,39 @@ pub async fn agent_terminal_create(
         let refusal = limit_refusal_uuid
             .as_deref()
             .ok_or("The source refusal is missing.")?;
-        let automatic = continuation == LimitContinuation::ResumeAndContinue;
-        check_current_limit_refusal(&app, &old, refusal, automatic)?;
-        Some((old, refusal, automatic))
+        let automatic_expected = continuation == LimitContinuation::ResumeAndContinue;
+        if automatic_expected != automatic.unwrap_or(false) {
+            return Err("The continuation mode does not match the request.".into());
+        }
+        preferences.with_limit_commit_permission(automatic_expected, || Ok(()))?;
+        let managed = manager.get(old_id)?;
+        let (input, turn) = {
+            let mut state = managed
+                .terminal_limit
+                .lock()
+                .map_err(|_| "Terminal limit lock is poisoned")?;
+            let limit = state
+                .as_mut()
+                .filter(|limit| {
+                    limit.event.refusal_uuid == refusal
+                        && Some(limit.event.cli_session_id.as_str())
+                            == old.cli_session_id.as_deref()
+                        && !limit.event.restart_attempted
+                })
+                .ok_or("The current refusal is unavailable or was already attempted.")?;
+            let input = limit
+                .input
+                .ok_or("Could not confirm the terminal input state.")?;
+            check_current_limit_refusal(&app, &old, refusal, automatic_expected, limit.turn)?;
+            limit.event.restart_attempted = true;
+            (input, limit.turn)
+        };
+        let destination = crate::wallet::claude_limit_destination(
+            account_id
+                .as_deref()
+                .ok_or("Missing destination account.")?,
+        )?;
+        Some((old, refusal, automatic_expected, input, turn, destination))
     } else {
         None
     };
@@ -7173,7 +7246,7 @@ pub async fn agent_terminal_create(
             post_register_failure_mode: PostRegisterFailureMode::LeaveRunning,
         })
         .await?;
-    if let Some((old, refusal, automatic)) = source {
+    if let Some((old, refusal, automatic, input, turn, destination)) = source {
         // The launch uses this same account directory. Require the target to
         // see this refusal, not just a file with a matching session id.
         let directory = prepared
@@ -7191,6 +7264,13 @@ pub async fn agent_terminal_create(
                 .ok_or(RESUME_TRANSCRIPT_MISSING_ERROR)?,
         )
         .ok_or(RESUME_TRANSCRIPT_MISSING_ERROR)?;
+        let checked_token = prepared
+            .launch_spec
+            .env
+            .iter()
+            .find(|(key, _)| key == "CLAUDE_CODE_OAUTH_TOKEN")
+            .and_then(|(_, value)| value.to_str().map(str::to_owned))
+            .ok_or("The checked destination credential is missing.")?;
         let old_id = old.id.clone();
         let refusal = refusal.to_string();
         let app = app.clone();
@@ -7207,10 +7287,6 @@ pub async fn agent_terminal_create(
             }
             let result = (|| {
                 terminals.check_isolated_launch(&app.package_info().version.to_string())?;
-                check_current_limit_refusal(&app, &current, &refusal, automatic)?;
-                if terminals.session(&old_id)?.status != "running" {
-                    return Err("The source terminal is no longer running.".to_string());
-                }
                 let rows = claude_limit::read_restart_tail(&target_path)
                     .map_err(|_| RESUME_TRANSCRIPT_MISSING_ERROR.to_string())?;
                 let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
@@ -7225,7 +7301,26 @@ pub async fn agent_terminal_create(
                 {
                     return Err(RESUME_TRANSCRIPT_MISSING_ERROR.to_string());
                 }
-                sessions.kill(&app, &terminals, &old_id)?;
+                crate::wallet::with_current_claude_limit_destination(&destination, |account| {
+                    if account.claude_credential_location().as_ref().map(|(path, _)| path) != Some(&directory)
+                        || !claude::terminal_subscription_credential_matches(account, &checked_token)
+                    {
+                        return Err("The destination login changed. The current pane stays open.".into());
+                    }
+                    let limits = sessions.terminal_account_limits.lock().map_err(|_| "Terminal limits lock is poisoned")?;
+                    // Order the wallet, opt-in, and input against the stop.
+                    app.state::<PreferencesManager>().with_limit_commit_permission(automatic, || {
+                        let _input = terminals.reserve_input_for_commit(&old_id, input)
+                            .ok_or("Terminal input changed. The current pane stays open.")?;
+                        let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
+                        if limits.get(destination.id()).is_some_and(|until| *until > now) {
+                            return Err("The destination account is at its limit. The current pane stays open.".into());
+                        }
+                        check_current_limit_refusal(&app, &current, &refusal, automatic, turn)?;
+                        sessions.kill(&app, &terminals, &old_id)?;
+                        Ok(())
+                    })
+                })?;
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
                 while terminals.session(&old_id)?.status == "running" {
                     if std::time::Instant::now() >= deadline {
@@ -7747,7 +7842,30 @@ pub fn agent_session_pending_handoff(
 pub fn agent_session_list(
     manager: tauri::State<'_, AgentSessionManager>,
 ) -> AgentSessionResult<Vec<AgentSession>> {
-    Ok(manager.list())
+    let mut rows = manager.list();
+    for row in &mut rows {
+        if row.status != "running"
+            || row.mode != SessionMode::TerminalEmbedded
+            || row.agent_kind != AgentKind::Claude
+        {
+            continue;
+        }
+        let Ok(managed) = manager.get(&row.id) else {
+            continue;
+        };
+        let event = managed
+            .terminal_limit
+            .lock()
+            .ok()
+            .and_then(|limit| limit.as_ref().map(|limit| limit.event.clone()));
+        if let Some(event) = event.filter(|event| {
+            row.cli_session_id.as_deref() == Some(event.cli_session_id.as_str())
+                && read_current_limit_refusal(row, &event.refusal_uuid).is_ok()
+        }) {
+            row.terminal_limit_refusal = Some(event);
+        }
+    }
+    Ok(rows)
 }
 
 #[tauri::command]
@@ -7854,6 +7972,7 @@ mod tests {
             created_at: "2026-12-03T12:00:00Z".to_string(),
             last_active_at: "2026-12-03T12:00:00Z".to_string(),
             exit_code: None,
+            terminal_limit_refusal: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Missing,
                 crux: SavingsSourceState::Missing,
@@ -9538,6 +9657,40 @@ mod tests {
     }
 
     #[test]
+    fn the_rate_limit_hook_must_belong_to_the_refused_session_and_current_turn() {
+        let hook = crate::agent_status::StopFailure {
+            error: "rate_limit".into(),
+            cli_session_id: Some("fixture-session".into()),
+            turn_started_at: Some(20_000),
+            at: 23_000,
+        };
+        assert!(limit_hook_agrees(
+            &hook,
+            Some("fixture-session"),
+            Some(22_900)
+        ));
+        assert!(!limit_hook_agrees(
+            &hook,
+            Some("other-session"),
+            Some(22_900)
+        ));
+        assert!(!limit_hook_agrees(
+            &hook,
+            Some("fixture-session"),
+            Some(19_999)
+        ));
+        assert!(!limit_hook_agrees(&hook, Some("fixture-session"), None));
+        assert!(!limit_hook_agrees(
+            &crate::agent_status::StopFailure {
+                turn_started_at: None,
+                ..hook
+            },
+            Some("fixture-session"),
+            Some(22_900)
+        ));
+    }
+
+    #[test]
     fn a_limit_continuation_accepts_only_a_named_claude_resume() {
         let lane = SessionLane::ClaudeSubscription;
         assert!(check_limit_continuation(
@@ -10643,6 +10796,7 @@ mod tests {
             created_at: "2026-10-15T12:00:00Z".to_string(),
             last_active_at: "2026-10-15T12:01:00Z".to_string(),
             exit_code: None,
+            terminal_limit_refusal: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Missing,
                 crux: SavingsSourceState::Missing,
@@ -11430,6 +11584,7 @@ mod tests {
             created_at: "2026-08-16T12:00:00Z".to_string(),
             last_active_at: "2026-08-16T12:01:00Z".to_string(),
             exit_code: None,
+            terminal_limit_refusal: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Present,
                 crux: SavingsSourceState::Missing,
@@ -11458,6 +11613,7 @@ mod tests {
         assert_eq!(event["summaryJson"], "{}");
 
         let event = serde_json::to_value(AgentEvent::SavingsSourcesChanged {
+            terminal_limit_refusal: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Present,
                 crux: SavingsSourceState::Present,

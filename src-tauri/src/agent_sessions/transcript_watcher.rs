@@ -157,6 +157,8 @@ pub(crate) struct TerminalUsageLimit {
     pub tool_activity: bool,
     pub failed_response_had_no_tool_call: Option<bool>,
     pub refusal_uuid: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub restart_attempted: bool,
 }
 
 #[derive(Debug, Default)]
@@ -644,6 +646,22 @@ fn poll_transcripts(
     discover: bool,
 ) {
     let sessions = tracked_sessions(manager);
+    // Stamp before reading transcripts, not after a concurrent input could
+    // have been accepted during the scan.
+    let inputs = app
+        .try_state::<crate::terminal::TerminalManager>()
+        .filter(|_| discover)
+        .map(|terminals| {
+            sessions
+                .iter()
+                .filter(|session| session.group.kind == TranscriptKind::Claude)
+                .filter_map(|session| {
+                    terminals
+                        .input_stamp(&session.id)
+                        .map(|stamp| (session.id.clone(), stamp))
+                })
+                .collect::<HashMap<_, _>>()
+        });
     let result = {
         let Ok(mut state) = state.lock() else {
             return;
@@ -680,20 +698,26 @@ fn poll_transcripts(
         crate::agent_status::note_rollout_activity(app, &output.session_id, output.at);
     }
     for hit in result.usage_limits {
-        emit_usage_limit(app, manager, &hit);
+        let input = inputs
+            .as_ref()
+            .and_then(|inputs| inputs.get(&hit.session_id))
+            .copied();
+        emit_usage_limit(app, manager, &hit, input);
     }
 }
 
 /// Reports a usage limit refusal of a running Claude subscription pane.
 /// The chain before the refusal comes from the end of the transcript only.
-fn emit_usage_limit(app: &AppHandle, manager: &AgentSessionManager, hit: &UsageLimitHit) {
+fn emit_usage_limit(
+    app: &AppHandle,
+    manager: &AgentSessionManager,
+    hit: &UsageLimitHit,
+    input: Option<crate::terminal::TerminalInputStamp>,
+) {
+    let Ok(managed) = manager.get(&hit.session_id) else {
+        return;
+    };
     let account_id = {
-        let Ok(sessions) = manager.sessions.lock() else {
-            return;
-        };
-        let Some(managed) = sessions.get(&hit.session_id).cloned() else {
-            return;
-        };
         let Ok(record) = managed.record.lock() else {
             return;
         };
@@ -710,6 +734,23 @@ fn emit_usage_limit(app: &AppHandle, manager: &AgentSessionManager, hit: &UsageL
     let Some(payload) = usage_limit_payload(hit, account_id) else {
         return;
     };
+    let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
+    if let Ok(mut limits) = manager.terminal_account_limits.lock() {
+        limits.retain(|_, expiry| *expiry > now);
+        if payload.resets_at > now {
+            let blocked = limits
+                .entry(payload.account_id.as_deref().unwrap_or("system").to_owned())
+                .or_default();
+            *blocked = (*blocked).max(payload.resets_at);
+        }
+    }
+    if let Ok(mut observed) = managed.terminal_limit.lock() {
+        *observed = Some(super::ObservedTerminalLimit {
+            event: payload.clone(),
+            input,
+            turn: super::limit_turn_status(app, &hit.session_id).map(|entry| entry.turn_seq),
+        });
+    }
     if let Err(error) = app.emit(TERMINAL_USAGE_LIMIT_EVENT, &payload) {
         eprintln!("transcript watcher could not report a usage limit: {error}");
     }
@@ -732,6 +773,7 @@ fn usage_limit_payload(
         tool_activity: chain.tool_activity,
         failed_response_had_no_tool_call: hit.refusal.failed_response_had_no_tool_call,
         refusal_uuid: hit.refusal.uuid.clone(),
+        restart_attempted: false,
     })
 }
 

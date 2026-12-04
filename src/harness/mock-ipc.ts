@@ -894,6 +894,15 @@ export class FixtureTransport implements Transport {
       this.agentSessions = clone(MARKETING_PRO_SPLIT_AGENT_SESSIONS);
       this.terminalSessions = clone(MARKETING_PRO_SPLIT_TERMINAL_SESSIONS);
     }
+    if (typeof window !== "undefined") {
+      const refusals = (window as Window & {
+        __harnessTerminalLimitRefusals?: Record<string, NonNullable<AgentSession["terminalLimitRefusal"]>>;
+      }).__harnessTerminalLimitRefusals;
+      for (const session of this.agentSessions) {
+        const refusal = refusals?.[session.id];
+        if (refusal && session.status === "running") session.terminalLimitRefusal = refusal;
+      }
+    }
     if (state.fixture.agentStatus) {
       this.terminalSessions.push(...clone(AGENT_STATUS_EXTRA_TERMINALS));
       this.agentStatuses = clone(AGENT_STATUS_ENTRIES);
@@ -1648,6 +1657,10 @@ export class FixtureTransport implements Transport {
         this.setAnalyticsConsent(args.consent, args.consentVersion);
         return clone(this.preferences);
       case "preferences_set_conversation_defaults":
+        if (typeof args.autoContinueAtUsageLimit === "boolean") {
+          this.preferences.autoContinueAtUsageLimit = args.autoContinueAtUsageLimit;
+          return clone(this.preferences);
+        }
         this.preferences = {
           ...this.preferences,
           defaultModel: stringArg(args, "defaultModel"),

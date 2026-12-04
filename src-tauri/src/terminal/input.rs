@@ -15,7 +15,11 @@
 use std::{
     collections::{BTreeMap, HashMap},
     panic::{self, AssertUnwindSafe},
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        Arc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -46,14 +50,144 @@ pub(crate) struct InputOrder {
     pub(crate) sequence: u64,
 }
 
+/// The input state of one terminal when the watcher observed a refusal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TerminalInputStamp {
+    epoch: u64,
+    pending: usize,
+}
+
+// Assign distinct epochs to new sessions too, so a stamp cannot cross an
+// adoption into a different manager or match a different session.
+fn next_input_epoch() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut epoch = NEXT.load(Ordering::Relaxed);
+    loop {
+        let next = epoch.checked_add(1).expect("terminal input epoch overflow");
+        match NEXT.compare_exchange_weak(epoch, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return epoch,
+            Err(current) => epoch = current,
+        }
+    }
+}
+
+pub(super) struct InputGate(Arc<Mutex<InputState>>);
+
+struct InputState {
+    stamp: TerminalInputStamp,
+    reserved: bool,
+    unconfirmed: bool,
+}
+
+impl Default for InputGate {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(InputState {
+            stamp: TerminalInputStamp {
+                epoch: next_input_epoch(),
+                pending: 0,
+            },
+            reserved: false,
+            unconfirmed: false,
+        })))
+    }
+}
+
+impl InputState {
+    fn can_stamp(&self) -> bool {
+        !self.reserved && !self.unconfirmed
+    }
+}
+
+impl InputGate {
+    pub(super) fn stamp(&self) -> Option<TerminalInputStamp> {
+        let state = self.0.lock().expect("terminal input gate lock poisoned");
+        state.can_stamp().then_some(state.stamp)
+    }
+
+    pub(super) fn reserve(&self, expected: TerminalInputStamp) -> Option<TerminalInputReservation> {
+        let mut state = self.0.lock().expect("terminal input gate lock poisoned");
+        if !state.can_stamp() || expected.pending != 0 || state.stamp != expected {
+            return None;
+        }
+        state.reserved = true;
+        Some(TerminalInputReservation(self.0.clone()))
+    }
+
+    fn admit(&self) -> Result<PendingInput, String> {
+        let mut state = self.0.lock().expect("terminal input gate lock poisoned");
+        if state.reserved {
+            return Err("terminal input is reserved for a handoff".to_string());
+        }
+        state.stamp.epoch = next_input_epoch();
+        state.stamp.pending += 1;
+        Ok(PendingInput(self.0.clone()))
+    }
+
+    /// The supervisor may still be writing after the client loses its reply.
+    #[cfg(unix)]
+    pub(super) fn mark_unconfirmed(&self) {
+        self.0
+            .lock()
+            .expect("terminal input gate lock poisoned")
+            .unconfirmed = true;
+    }
+}
+
+/// Rejects new input until dropped. It does not hold a mutex during the stop.
+#[must_use]
+pub(crate) struct TerminalInputReservation(Arc<Mutex<InputState>>);
+
+impl Drop for TerminalInputReservation {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .expect("terminal input gate lock poisoned")
+            .reserved = false;
+    }
+}
+
+// Counts an accepted request until it leaves the queue or the sink returns.
+// This also covers the sequence-gap buffer and a canceled IPC waiter.
+struct PendingInput(Arc<Mutex<InputState>>);
+
+impl Drop for PendingInput {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .expect("terminal input gate lock poisoned")
+            .stamp
+            .pending -= 1;
+    }
+}
+
 pub(crate) struct InputRequest {
-    pub(crate) data: String,
-    pub(crate) order: Option<InputOrder>,
-    pub(crate) done: oneshot::Sender<InputResult>,
+    data: String,
+    order: Option<InputOrder>,
+    done: oneshot::Sender<InputResult>,
+    pending: PendingInput,
 }
 
 impl InputRequest {
+    pub(super) fn new(
+        gate: &InputGate,
+        data: String,
+        order: Option<InputOrder>,
+    ) -> Result<(Self, oneshot::Receiver<InputResult>), String> {
+        let pending = gate.admit()?;
+        let (done, answer) = oneshot::channel();
+        Ok((
+            Self {
+                data,
+                order,
+                done,
+                pending,
+            },
+            answer,
+        ))
+    }
+
     fn answer(self, result: InputResult) {
+        drop(self.pending);
         // The caller can stop waiting, for example when the webview reloads.
         let _ = self.done.send(result);
     }
@@ -369,18 +503,15 @@ mod tests {
         data: &str,
         order: Option<(&str, u64)>,
     ) -> (InputRequest, oneshot::Receiver<InputResult>) {
-        let (done, answer) = oneshot::channel();
-        (
-            InputRequest {
-                data: data.to_string(),
-                order: order.map(|(writer, sequence)| InputOrder {
-                    writer: writer.to_string(),
-                    sequence,
-                }),
-                done,
-            },
-            answer,
+        InputRequest::new(
+            &InputGate::default(),
+            data.to_string(),
+            order.map(|(writer, sequence)| InputOrder {
+                writer: writer.to_string(),
+                sequence,
+            }),
         )
+        .unwrap()
     }
 
     fn data(requests: Vec<InputRequest>) -> Vec<String> {
@@ -589,6 +720,110 @@ mod tests {
             Ok(())
         });
         (sink, written)
+    }
+
+    #[test]
+    fn input_after_the_stamp_invalidates_it_even_after_the_write_finishes() {
+        let gate = InputGate::default();
+        let before = gate.stamp().unwrap();
+        let (sink, written) = collecting_sink();
+        let queue = InputQueue::start(sink).unwrap();
+        let (write, answer) = InputRequest::new(&gate, "x".to_string(), None).unwrap();
+        assert!(queue.push(write).is_ok());
+        assert_eq!(answer.blocking_recv().unwrap(), Ok(()));
+        assert_eq!(*written.lock().unwrap(), ["x"]);
+        assert!(gate.reserve(before).is_none());
+        assert!(gate.reserve(gate.stamp().unwrap()).is_some());
+    }
+
+    #[test]
+    fn a_stamp_taken_in_the_sequence_gap_never_allows_the_stop() {
+        let gate = InputGate::default();
+        let mut sequencer = InputSequencer::default();
+        let now = Instant::now();
+        let (write, answer) = InputRequest::new(
+            &gate,
+            "later".to_string(),
+            Some(InputOrder {
+                writer: "pane".to_string(),
+                sequence: 2,
+            }),
+        )
+        .unwrap();
+        assert!(sequencer.accept(write, now).is_empty());
+        let in_gap = gate.stamp().unwrap();
+        assert_eq!(in_gap.pending, 1);
+        assert!(gate.reserve(in_gap).is_none());
+
+        let (mut sink, written) = collecting_sink();
+        for write in sequencer.expire(now + SEQUENCE_GAP_WAIT) {
+            write_request(&mut sink, write);
+        }
+        assert_eq!(answer.blocking_recv().unwrap(), Ok(()));
+        assert_eq!(*written.lock().unwrap(), ["later"]);
+        assert!(gate.reserve(in_gap).is_none());
+        assert!(gate.reserve(gate.stamp().unwrap()).is_some());
+    }
+
+    #[test]
+    fn a_canceled_waiter_keeps_its_write_pending_until_the_sink_returns() {
+        let gate = InputGate::default();
+        let (started, entered) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let (sink, written) = collecting_sink();
+        let mut sink = sink;
+        let queue = InputQueue::start(Box::new(move |data| {
+            if data == "first" {
+                started.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            sink(data)
+        }))
+        .unwrap();
+        let (first, first_answer) = InputRequest::new(&gate, "first".to_string(), None).unwrap();
+        assert!(queue.push(first).is_ok());
+        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(first_answer);
+        let in_flight = gate.stamp().unwrap();
+        assert_eq!(in_flight.pending, 1);
+        assert!(gate.reserve(in_flight).is_none());
+
+        let (second, second_answer) = InputRequest::new(&gate, "second".to_string(), None).unwrap();
+        assert!(queue.push(second).is_ok());
+        let queued = gate.stamp().unwrap();
+        assert_eq!(queued.pending, 2);
+        assert!(gate.reserve(queued).is_none());
+        release.send(()).unwrap();
+        assert_eq!(second_answer.blocking_recv().unwrap(), Ok(()));
+        assert_eq!(*written.lock().unwrap(), ["first", "second"]);
+        assert!(gate.reserve(queued).is_none());
+        assert!(gate.reserve(gate.stamp().unwrap()).is_some());
+    }
+
+    #[test]
+    fn a_stamp_is_specific_to_the_terminal_instance() {
+        let pane = InputGate::default();
+        let replacement = InputGate::default();
+        assert!(replacement.reserve(pane.stamp().unwrap()).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unconfirmed_supervisor_write_disables_reservations_not_input() {
+        let gate = Arc::new(InputGate::default());
+        let before = gate.stamp().unwrap();
+        let (write, answer) = InputRequest::new(&gate, "x".to_string(), None).unwrap();
+        let sink_gate = gate.clone();
+        let mut sink: InputSink = Box::new(move |_| {
+            sink_gate.mark_unconfirmed();
+            Err("failed to read supervisor response".to_string())
+        });
+        // Simulate the writer losing its reply after the request was sent.
+        write_request(&mut sink, write);
+        assert!(answer.blocking_recv().unwrap().is_err());
+        assert!(gate.stamp().is_none());
+        assert!(gate.reserve(before).is_none());
+        assert!(InputRequest::new(&gate, "y".to_string(), None).is_ok());
     }
 
     #[test]

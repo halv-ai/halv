@@ -34,7 +34,8 @@ use tauri::{AppHandle, Emitter};
 
 mod input;
 
-use input::{InputOrder, InputQueue, InputRequest, InputSink};
+use input::{InputGate, InputOrder, InputQueue, InputRequest, InputSink};
+pub(crate) use input::{TerminalInputReservation, TerminalInputStamp};
 use tokio::sync::oneshot;
 
 // A runaway backstop, not a product limit — Orca runs with no cap at all.
@@ -642,6 +643,8 @@ impl Drop for CloseGuard<'_> {
 struct ManagedTerminal {
     record: Mutex<TerminalSession>,
     output: Mutex<ScrollbackRing>,
+    // Keep the gate when the input queue or output connection changes.
+    input_gate: InputGate,
     // True during a close and after a successful close.
     closing: AtomicBool,
     #[cfg(unix)]
@@ -1532,6 +1535,7 @@ impl TerminalManager {
             closing: AtomicBool::new(false),
             #[cfg(unix)]
             close_gate: CloseGate::default(),
+            input_gate: InputGate::default(),
             stop_requested: AtomicBool::new(false),
             // The prelude lives in memory only. An adopted shell has none.
             prelude: None,
@@ -1805,6 +1809,32 @@ impl TerminalManager {
         Ok(snapshot)
     }
 
+    /// Captures input admitted by this manager, including queued and in-flight writes.
+    pub(crate) fn input_stamp(&self, id: &str) -> Option<TerminalInputStamp> {
+        let session = self.get(id).ok()?;
+        if session.snapshot().status != "running" {
+            return None;
+        }
+        session.input_gate.stamp()
+    }
+
+    /// Rejects new input until the guard drops. A write pending at the time
+    /// of the stamp or admitted since then prevents the reservation.
+    pub(crate) fn reserve_input_for_commit(
+        &self,
+        id: &str,
+        expected: TerminalInputStamp,
+    ) -> Option<TerminalInputReservation> {
+        let session = self.get(id).ok()?;
+        if session.closing.load(Ordering::SeqCst)
+            || session.stop_requested.load(Ordering::SeqCst)
+            || session.snapshot().status != "running"
+        {
+            return None;
+        }
+        session.input_gate.reserve(expected)
+    }
+
     /// Queues input for a session. The receiver gets the result of the write.
     ///
     /// The writes of one `order.writer` reach the PTY in sequence order, and a
@@ -1817,12 +1847,8 @@ impl TerminalManager {
         order: Option<InputOrder>,
         app_version: &str,
     ) -> TerminalResult<oneshot::Receiver<TerminalResult<()>>> {
-        let session = self.get(session_id)?;
-        if session.snapshot().status != "running" {
-            return Err("terminal session is not running".to_string());
-        }
-        self.queue_input_with(session_id, data, order, || {
-            self.input_sink(session_id, &session, app_version)
+        self.queue_input_with(session_id, data, order, |session| {
+            self.input_sink(session_id, session, app_version)
         })
     }
 
@@ -1831,10 +1857,13 @@ impl TerminalManager {
         session_id: &str,
         data: String,
         order: Option<InputOrder>,
-        sink: impl FnOnce() -> TerminalResult<InputSink>,
+        sink: impl FnOnce(&Arc<ManagedTerminal>) -> TerminalResult<InputSink>,
     ) -> TerminalResult<oneshot::Receiver<TerminalResult<()>>> {
-        let (done, written) = oneshot::channel();
-        let mut request = InputRequest { data, order, done };
+        let session = self.get(session_id)?;
+        if session.snapshot().status != "running" {
+            return Err("terminal session is not running".to_string());
+        }
+        let (mut request, written) = InputRequest::new(&session.input_gate, data, order)?;
         let mut inputs = self.inputs.lock().expect("terminal input lock poisoned");
         if let Some(queue) = inputs.get(session_id) {
             match queue.push(request) {
@@ -1843,7 +1872,7 @@ impl TerminalManager {
                 Err(returned) => request = returned,
             }
         }
-        let queue = InputQueue::start(sink()?)?;
+        let queue = InputQueue::start(sink(&session)?)?;
         queue
             .push(request)
             .map_err(|_| "the terminal input writer stopped".to_string())?;
@@ -2648,6 +2677,7 @@ fn spawn_in_process_terminal(
         closing: AtomicBool::new(false),
         #[cfg(unix)]
         close_gate: CloseGate::default(),
+        input_gate: InputGate::default(),
         stop_requested: AtomicBool::new(false),
         prelude,
         continuation: Mutex::new(None),
@@ -2739,6 +2769,7 @@ fn spawn_supervised_terminal(
         closing: AtomicBool::new(false),
         #[cfg(unix)]
         close_gate: CloseGate::default(),
+        input_gate: InputGate::default(),
         stop_requested: AtomicBool::new(false),
         prelude,
         continuation: Mutex::new(None),
@@ -3594,6 +3625,9 @@ fn supervised_input_sink(
             .err()
             .is_some_and(|error| crate::supervisor_link::is_broken_connection(error))
         {
+            // A lost reply does not prove that the supervisor stopped writing.
+            // Keep the session ineligible for a handoff, but allow later input.
+            session.input_gate.mark_unconfirmed();
             client = None;
         }
         result
@@ -4901,6 +4935,7 @@ mod tests {
             closing: AtomicBool::new(false),
             #[cfg(unix)]
             close_gate: CloseGate::default(),
+            input_gate: InputGate::default(),
             stop_requested: AtomicBool::new(false),
             prelude: None,
             continuation: Mutex::new(None),
@@ -5484,6 +5519,7 @@ mod tests {
                 closing: AtomicBool::new(false),
                 #[cfg(unix)]
                 close_gate: CloseGate::default(),
+                input_gate: InputGate::default(),
                 stop_requested: AtomicBool::new(false),
                 prelude: None,
                 continuation: Mutex::new(None),
@@ -5877,6 +5913,10 @@ mod tests {
             let terminal_events = Arc::new(Mutex::new(Vec::new()));
             let recorded_terminal_events = terminal_events.clone();
             let session = insert_supervised_test_session(&manager, &summary.id, "running");
+            let stamp = manager.input_stamp(&summary.id).unwrap();
+            let reservation = manager
+                .reserve_input_for_commit(&summary.id, stamp)
+                .unwrap();
             let mut attach_count = 0;
 
             spawn_supervisor_attach_with(
@@ -5953,6 +5993,9 @@ mod tests {
                     .iter()
                     .any(|event| matches!(event, SupervisorConnectionEvent::Reconnected(_)))
             });
+            assert!(manager.input_stamp(&summary.id).is_none());
+            drop(reservation);
+            assert_eq!(manager.input_stamp(&summary.id), Some(stamp));
             let attached = session.attach();
             assert_eq!(attached.session.status, "running");
             assert_eq!(attached.sequence, 3);
@@ -7324,7 +7367,7 @@ mod tests {
             let id = "input-order";
             open_cat_session(&supervisor, id);
             let manager = TerminalManager::default();
-            let session = insert_supervised_session(&manager, id, "running");
+            insert_supervised_session(&manager, id, "running");
 
             // A close or a supervisor start holds the shared connection.
             let shared_connection = manager
@@ -7342,7 +7385,6 @@ mod tests {
                         .map(|producer| {
                             let manager = manager.clone();
                             let supervisor = supervisor.clone();
-                            let session = session.clone();
                             let start = start.clone();
                             thread::spawn(move || {
                                 start.wait();
@@ -7350,7 +7392,6 @@ mod tests {
                                     .filter(|line| line % PRODUCERS == producer)
                                     .map(|line| {
                                         let supervisor = supervisor.clone();
-                                        let session = session.clone();
                                         manager
                                             .queue_input_with(
                                                 id,
@@ -7359,9 +7400,9 @@ mod tests {
                                                     writer: "pane".to_string(),
                                                     sequence: line,
                                                 }),
-                                                move || {
+                                                move |session| {
                                                     Ok(supervised_input_sink(
-                                                        session,
+                                                        session.clone(),
                                                         id.to_string(),
                                                         move || {
                                                             supervisor.connect(TEST_APP_VERSION)
@@ -7707,8 +7748,50 @@ mod tests {
         }
 
         #[test]
+        fn a_commit_reservation_rejects_local_and_remote_input_until_dropped() {
+            let manager = TerminalManager::default();
+            let id = "input-commit";
+            insert_supervised_session(&manager, id, "running");
+            let written = Arc::new(Mutex::new(Vec::new()));
+            let sink_written = written.clone();
+            let before = manager.input_stamp(id).unwrap();
+            let setup = manager
+                .queue_input_with(id, "before".to_string(), None, move |_| {
+                    Ok(Box::new(move |data| {
+                        sink_written.lock().unwrap().push(data.to_string());
+                        Ok(())
+                    }))
+                })
+                .unwrap();
+            assert_eq!(setup.blocking_recv().unwrap(), Ok(()));
+            assert!(manager.reserve_input_for_commit(id, before).is_none());
+
+            let current = manager.input_stamp(id).unwrap();
+            let guard = manager.reserve_input_for_commit(id, current).unwrap();
+            assert!(manager.reserve_input_for_commit(id, current).is_none());
+            let error = "terminal input is reserved for a handoff";
+            assert_eq!(
+                manager
+                    .queue_input(id, "local".to_string(), None, TEST_APP_VERSION)
+                    .err()
+                    .as_deref(),
+                Some(error)
+            );
+            assert_eq!(
+                manager.remote_write(id, b"remote").err().as_deref(),
+                Some(error)
+            );
+            drop(guard);
+            assert_eq!(manager.remote_write(id, b"after"), Ok(()));
+            assert_eq!(*written.lock().unwrap(), ["before", "after"]);
+            assert!(manager.reserve_input_for_commit(id, current).is_none());
+        }
+
+        #[test]
         fn a_stopped_input_queue_is_replaced() {
             let manager = TerminalManager::default();
+            insert_supervised_session(&manager, "input-restart", "running");
+            let before = manager.input_stamp("input-restart").unwrap();
             manager
                 .inputs
                 .lock()
@@ -7718,7 +7801,7 @@ mod tests {
             let sink_written = written.clone();
 
             let answer = manager
-                .queue_input_with("input-restart", "b".to_string(), None, move || {
+                .queue_input_with("input-restart", "b".to_string(), None, move |_| {
                     Ok(Box::new(move |data: &str| {
                         sink_written.lock().unwrap().push(data.to_string());
                         Ok(())
@@ -7727,6 +7810,9 @@ mod tests {
                 .expect("input should queue on a new writer thread");
             assert_eq!(answer.blocking_recv().unwrap(), Ok(()));
             assert_eq!(*written.lock().unwrap(), ["b"]);
+            assert!(manager
+                .reserve_input_for_commit("input-restart", before)
+                .is_none());
         }
     }
 }

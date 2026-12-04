@@ -3,6 +3,7 @@ import { AGENT_STATUS_SESSION_IDS as IDS } from "../../src/harness/agent-status.
 import { nativeWalletState } from "../../src/harness/wallet-fixtures.ts";
 import { FIXED_VISUAL_NOW } from "../../src/harness/states.ts";
 import type { WalletState } from "../../src/accountWallet.ts";
+import type { TerminalUsageLimit } from "../../src/terminalLimitContinue.ts";
 import { openVisualState } from "./capture";
 
 // The usage limit card of a Claude terminal pane (#126). The harness has no
@@ -21,6 +22,7 @@ type HarnessWindow = Window & {
   __harnessWalletState?: WalletState;
   __harnessRestartChecks?: Array<{ sessionId: string; accountId: string | null; terminalLimit: boolean }>;
   __harnessTerminalLaunches?: Array<Record<string, unknown>>;
+  __harnessTerminalLimitRefusals?: Record<string, TerminalUsageLimit>;
 };
 
 const NOW = Date.parse(FIXED_VISUAL_NOW);
@@ -83,13 +85,8 @@ async function stopFailure(page: Page, sessionId: string) {
   });
 }
 
-async function limit(
-  page: Page,
-  sessionId: string,
-  accountId: string,
-  extra: Record<string, unknown> = {},
-) {
-  await emit(page, "terminal-usage-limit", {
+function refusal(sessionId: string, accountId: string, extra: Partial<TerminalUsageLimit> = {}): TerminalUsageLimit {
+  return {
     sessionId,
     cliSessionId: "claude-plan-api-service",
     accountId,
@@ -101,7 +98,11 @@ async function limit(
     failedResponseHadNoToolCall: true,
     refusalUuid: `refusal-${sessionId}`,
     ...extra,
-  });
+  };
+}
+
+async function limit(page: Page, sessionId: string, accountId: string, extra?: Partial<TerminalUsageLimit>) {
+  await emit(page, "terminal-usage-limit", refusal(sessionId, accountId, extra));
 }
 
 const launches = (page: Page) =>
@@ -157,6 +158,7 @@ test("with the setting off, the card offers each target and a click resumes on t
     limitContinuation: "resume",
   });
   expect(launch?.initialPrompt).toBeUndefined();
+  expect(launch?.automatic).toBeUndefined();
   // The pane resumes on that account only; the active account stays.
   expect(await activeClaudeAccount(page)).toBe("native-claude-work");
   await expect(page.getByText("Continued on auditor.personal@example.com · Claude weekly limit on dev@acme.example")).toHaveCount(0);
@@ -175,6 +177,7 @@ test("with the setting on and two sources, Halv resumes the same session on the 
     accountId: "native-claude-personal",
     resumeCliSessionId: "claude-plan-api-service",
     limitContinuation: "resumeAndContinue",
+    automatic: true,
   });
   expect(await activeClaudeAccount(page)).toBe("native-claude-work");
 });
@@ -286,6 +289,24 @@ test("a destination that loses eligibility before the click leaves Claude runnin
   await expect(limitCard).toContainText("No other Claude account is available. This session stays open.");
   await expect(target).toHaveCount(0);
   await expect(pane(page, IDS.approval).locator(".terminal-exit-card")).toHaveCount(0);
+  expect(await launches(page)).toEqual([]);
+});
+
+test("a claimed native refusal reappears after reload without auto-continuing", async ({ page }) => {
+  await seed(page, wallet(), true);
+  await openVisualState(page, "agent-status-dark");
+  const recovered = refusal(IDS.approval, "native-claude-work", { restartAttempted: true });
+  await page.addInitScript((stop) => {
+    (window as HarnessWindow).__harnessTerminalLimitRefusals = { [stop.sessionId]: stop };
+  }, recovered);
+  await page.reload();
+  const limitCard = card(page, IDS.approval);
+  const target = limitCard.getByRole("button", { name: "Continue on auditor.personal@example.com" });
+  await expect(limitCard).toBeVisible();
+  await expect(target).toHaveCount(0);
+  await stopFailure(page, IDS.approval);
+  await limit(page, IDS.approval, "native-claude-work");
+  await expect(target).toHaveCount(0);
   expect(await launches(page)).toEqual([]);
 });
 

@@ -1689,6 +1689,62 @@ pub(crate) fn shell_environment() -> AccountEnvironment {
     environment
 }
 
+/// Identity and resolved config checked before the async subscription preflight.
+#[derive(PartialEq)]
+pub(crate) struct ClaudeLimitDestination {
+    id: String,
+    record: Option<AccountRecord>,
+    location: (PathBuf, String),
+}
+
+impl ClaudeLimitDestination {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+fn resolve_claude_limit_destination(
+    wallet: &Wallet,
+    id: &str,
+) -> Result<(ClaudeLimitDestination, SessionAccount), String> {
+    let account = resolve_launch(Some(wallet), WalletProvider::Claude, Some(id))?;
+    let location = account
+        .claude_credential_location()
+        .ok_or("The destination subscription folder is missing.")?;
+    let record = wallet.find(WalletProvider::Claude, id).cloned();
+    Ok((
+        ClaudeLimitDestination {
+            id: id.to_string(),
+            record,
+            location,
+        },
+        account,
+    ))
+}
+
+pub(crate) fn claude_limit_destination(id: &str) -> Result<ClaudeLimitDestination, String> {
+    with_wallet(|wallet| resolve_claude_limit_destination(wallet, id).map(|(identity, _)| identity))
+}
+
+pub(crate) fn with_current_claude_limit_destination<T>(
+    expected: &ClaudeLimitDestination,
+    commit: impl FnOnce(&SessionAccount) -> Result<T, String>,
+) -> Result<T, String> {
+    with_wallet(|wallet| commit_current_claude_limit_destination(wallet, expected, commit))
+}
+
+fn commit_current_claude_limit_destination<T>(
+    wallet: &Wallet,
+    expected: &ClaudeLimitDestination,
+    commit: impl FnOnce(&SessionAccount) -> Result<T, String>,
+) -> Result<T, String> {
+    let (current, account) = resolve_claude_limit_destination(wallet, expected.id())?;
+    if current != *expected {
+        return Err("The destination account changed. The current pane stays open.".into());
+    }
+    commit(&account)
+}
+
 /// Resolve a conta da sessão. O outro provedor continua na conta ativa,
 /// inclusive quando a conta primária foi escolhida explicitamente.
 pub(crate) fn session_account(
@@ -2335,6 +2391,37 @@ mod tests {
         // A placeholder is never the active account.
         assert_eq!(registry.codex.active_id, None);
         assert_eq!(registry.version, REGISTRY_VERSION);
+    }
+
+    #[test]
+    fn a_replaced_wallet_identity_cannot_commit_a_terminal_limit_restart() {
+        let scratch = Scratch::new("claude-restart-identity");
+        let mut wallet = scratch.open();
+        let pending = wallet.begin_add(WalletProvider::Claude).unwrap();
+        sign_in_claude(&pending.home, "fixture@example.test", "org-fixture");
+        assert!(wallet
+            .finish_add(WalletProvider::Claude, &pending.id, None)
+            .unwrap());
+        let id = pending.id;
+        let (expected, _) = resolve_claude_limit_destination(&wallet, &id).unwrap();
+        commit_current_claude_limit_destination(&wallet, &expected, |account| {
+            assert_eq!(account.id.as_deref(), Some(id.as_str()));
+            Ok(())
+        })
+        .unwrap();
+        let record = wallet
+            .provider_mut(WalletProvider::Claude)
+            .accounts
+            .iter_mut()
+            .find(|row| row.id == id)
+            .unwrap();
+        record.organization_id = Some("org-changed-during-preflight".into());
+        assert!(
+            commit_current_claude_limit_destination::<()>(&wallet, &expected, |_| panic!(
+                "must not stop"
+            ))
+            .is_err()
+        );
     }
 
     #[test]
