@@ -15,7 +15,7 @@ use tauri::utils::{
 // Use the copies for this Cargo build, not the shared files in gen/schemas.
 const MANIFESTS: &str = include_str!(concat!(env!("OUT_DIR"), "/acl-manifests.json"));
 const CAPABILITIES: &str = include_str!(concat!(env!("OUT_DIR"), "/capabilities.json"));
-const SNAPSHOT: &str = include_str!("snapshots/ipc-acl.txt");
+const SNAPSHOT: &str = include_str!("../snapshots/ipc-acl.txt");
 const LABELS: [&str; 2] = ["main", "tray"];
 
 fn selected_capabilities() -> BTreeMap<String, Capability> {
@@ -86,21 +86,26 @@ fn snapshot_diff(actual: &BTreeSet<String>) -> String {
         .collect()
 }
 
-#[test]
-fn effective_ipc_acl_matches_snapshot() {
-    let diff = snapshot_diff(&effective_lines(selected_capabilities()));
+fn assert_snapshot(capabilities: BTreeMap<String, Capability>) {
+    let diff = snapshot_diff(&effective_lines(capabilities));
     assert!(
         diff.is_empty(),
         "Effective IPC ACL changed on {} (+ added, - removed):\n{diff}\
          Review each addition for security or add a deny-* permission.\n\
          To print the new list, run from src-tauri:\n\
-         cargo test --locked --test ipc_acl_snapshot print_ipc_acl_snapshot -- --ignored --nocapture\n\
+         cargo test --locked --lib print_ipc_acl_snapshot -- --ignored --nocapture\n\
          After review, replace the command lines in tests/snapshots/ipc-acl.txt.",
         std::env::consts::OS,
     );
 }
 
 #[test]
+fn effective_ipc_acl_matches_snapshot() {
+    assert_snapshot(selected_capabilities());
+}
+
+#[test]
+#[should_panic(expected = "+ main plugin:tray|show_menu")]
 fn removing_a_tauri_2_13_deny_reports_the_new_grant() {
     let mut capabilities = selected_capabilities();
     let permissions = &mut capabilities
@@ -111,11 +116,8 @@ fn removing_a_tauri_2_13_deny_reports_the_new_grant() {
     permissions.retain(|entry| entry.identifier().get() != "core:tray:deny-show-menu");
     assert_eq!(permissions.len() + 1, before);
 
-    // Use the same comparison as the gate, but change only this in-memory input.
-    assert_eq!(
-        snapshot_diff(&effective_lines(capabilities)),
-        "+ main plugin:tray|show_menu\n"
-    );
+    // Change only the in-memory input and run the same check as CI.
+    assert_snapshot(capabilities);
 }
 
 #[test]
