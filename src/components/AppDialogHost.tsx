@@ -74,7 +74,7 @@ export function AppDialogFrame({
     <div
       aria-labelledby={labelledBy}
       aria-modal="true"
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-confirm flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onDismiss();
@@ -166,7 +166,7 @@ function ActiveDialog({ dialog }: { dialog: AppDialogRequest }) {
             >
               {details.map((detail, index) => (
                 <div key={index}>
-                  <p className="mb-1 font-mono text-[10px] uppercase tracking-[0.12em] text-content-muted">
+                  <p className="mb-1 text-meta uppercase tracking-[0.12em] text-content-muted">
                     {detail.label}
                   </p>
                   <pre className="whitespace-pre-wrap break-words rounded-lg border border-surface-border/30 bg-surface-base px-3 py-2 font-mono text-xs leading-relaxed text-content-primary">
@@ -180,7 +180,7 @@ function ActiveDialog({ dialog }: { dialog: AppDialogRequest }) {
             <input
               aria-label={dialog.message ?? dialog.title ?? t("Dialog input")}
               autoFocus
-              className="w-full rounded-lg border border-surface-border/35 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none placeholder:text-content-muted focus:border-accent/60 focus:ring-2 focus:ring-accent/20"
+              className="w-full rounded-lg border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary placeholder:text-content-muted"
               onChange={(event) => setPromptValue(event.target.value)}
               placeholder={dialog.placeholder}
               value={promptValue}
@@ -190,7 +190,7 @@ function ActiveDialog({ dialog }: { dialog: AppDialogRequest }) {
         <div className="flex justify-end gap-2 border-t border-surface-border/25 bg-surface-raised/30 px-5 py-3">
           <button
             autoFocus={reviewDetails}
-            className="rounded-md border border-surface-border/35 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="rounded-md border border-surface-border/35 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
             onClick={cancelActiveDialog}
             type="button"
           >
@@ -200,10 +200,10 @@ function ActiveDialog({ dialog }: { dialog: AppDialogRequest }) {
           </button>
           <button
             autoFocus={dialog.kind === "confirm" && !reviewDetails}
-            className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors focus:outline-none focus:ring-2 ${
+            className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
               dialog.kind === "confirm" && dialog.danger
-                ? "border-danger/35 bg-danger/10 text-danger hover:bg-danger/15 focus:ring-danger/30"
-                : "border-accent bg-accent text-accent-contrast hover:bg-accent-strong focus:ring-accent/40"
+                ? "border-danger/35 bg-danger/10 text-danger hover:bg-danger/15"
+                : "border-accent bg-accent text-accent-contrast hover:bg-accent-strong"
             }`}
             type="submit"
           >

@@ -219,7 +219,7 @@ export function CommandPaletteDialog({
       aria-describedby="halv-command-palette-status"
       aria-labelledby="halv-command-palette-title"
       aria-modal="true"
-      className="fixed inset-0 z-[80] flex items-start justify-center bg-black/35 px-2 pt-3 backdrop-blur-sm sm:px-4 sm:pt-[12vh]"
+      className="fixed inset-0 z-palette flex items-start justify-center bg-black/35 px-2 pt-3 backdrop-blur-sm sm:px-4 sm:pt-[12vh]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
@@ -240,7 +240,7 @@ export function CommandPaletteDialog({
             >
               {t("Command palette")}
             </h2>
-            <p className="mt-0.5 text-[10px] text-content-muted">
+            <p className="mt-0.5 text-meta text-content-muted">
               {t(
                 "Search commands and actions across conversations, workspaces, and the app.",
               )}
@@ -248,7 +248,7 @@ export function CommandPaletteDialog({
           </div>
           <button
             aria-label={t("Close command palette")}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary"
             onClick={onClose}
             type="button"
           >
@@ -261,7 +261,7 @@ export function CommandPaletteDialog({
             aria-controls="halv-command-results"
             aria-expanded="true"
             aria-label={t("Search commands")}
-            className="w-full bg-transparent px-2 py-1 text-base text-content-primary outline-none placeholder:text-content-muted"
+            className="w-full bg-transparent px-2 py-1 text-base text-content-primary placeholder:text-content-muted"
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={t("Type a command or action…")}
@@ -278,7 +278,7 @@ export function CommandPaletteDialog({
             {error}
           </div>
         ) : null}
-        <div className="flex items-center justify-between px-4 pb-1 pt-2 text-[10px] text-content-muted">
+        <div className="flex items-center justify-between px-4 pb-1 pt-2 text-meta text-content-muted">
           <span>{query ? t("Search results") : t("All commands")}</span>
           <span>
             {selectableIndexes.length === matches.length
@@ -328,7 +328,7 @@ export function CommandPaletteDialog({
                           ? t("Running…")
                           : commandNameLabel(command, t)}
                       </span>
-                      <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-accent">
+                      <span className="text-meta uppercase tracking-[0.14em] text-accent">
                         {commandCategoryLabel(command.category, t)}
                       </span>
                     </span>
@@ -339,11 +339,11 @@ export function CommandPaletteDialog({
                     </span>
                   </span>
                   {command.argsHint ? (
-                    <span className="shrink-0 font-mono text-[10px] text-content-muted">
+                    <span className="shrink-0 font-mono text-meta text-content-muted">
                       {command.argsHint}
                     </span>
                   ) : shortcut ? (
-                    <kbd className="shrink-0 rounded border border-surface-border/40 bg-surface-sunken px-2 py-0.5 font-mono text-[10px] text-content-muted">
+                    <kbd className="shrink-0 rounded border border-surface-border/40 bg-surface-sunken px-2 py-0.5 font-mono text-meta text-content-muted">
                       {shortcut}
                     </kbd>
                   ) : null}
@@ -368,7 +368,7 @@ export function CommandPaletteDialog({
                 ? t("{count} command found", { count: matches.length })
                 : t("{count} commands found", { count: matches.length })}
         </div>
-        <div className="flex items-center gap-3 border-t border-surface-border/25 px-4 py-2 font-mono text-[9px] uppercase tracking-[0.12em] text-content-muted">
+        <div className="flex items-center gap-3 border-t border-surface-border/25 px-4 py-2 text-meta uppercase tracking-[0.12em] text-content-muted">
           <span>{t("↑↓ navigate")}</span>
           <span>{t("↵ run")}</span>
           <span>{t("esc close")}</span>

@@ -178,7 +178,7 @@ export function AccountGate({
       <section className="w-full max-w-md rounded-lg border border-surface-border/30 bg-surface-panel p-6 shadow-2xl shadow-[rgb(var(--shadow-color)/0.24)]">
         {onBack ? (
           <button
-            className="mb-5 rounded-md border border-surface-border/30 px-2.5 py-1.5 text-xs text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="mb-5 rounded-md border border-surface-border/30 px-2.5 py-1.5 text-xs text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
             onClick={onBack}
             type="button"
           >
@@ -186,7 +186,7 @@ export function AccountGate({
           </button>
         ) : null}
         <div className="mb-6">
-          <p className="font-mono text-xs uppercase tracking-[0.22em] text-accent">
+          <p className="text-xs uppercase tracking-[0.22em] text-accent">
             {t("Halv")}
           </p>
           <h1 className="mt-2 text-2xl font-semibold text-content-primary">
@@ -208,7 +208,7 @@ export function AccountGate({
             <div aria-label={t("Sign in providers")} className="space-y-3">
               {oauthButtons.map((button) => (
                 <button
-                  className="w-full rounded-md border border-surface-border/40 bg-surface-raised px-3 py-2 text-sm font-semibold text-content-primary transition-colors duration-150 hover:border-surface-border/70 hover:bg-surface-panel focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full rounded-md border border-surface-border/40 bg-surface-raised px-3 py-2 text-sm font-semibold text-content-primary transition-colors duration-150 hover:border-surface-border/70 hover:bg-surface-panel disabled:cursor-not-allowed disabled:opacity-60"
                   disabled={pending !== null}
                   key={button.provider}
                   onClick={() => void oauthLogin(button.provider)}
@@ -229,7 +229,7 @@ export function AccountGate({
                   aria-label={t("Cancel {provider} sign-in", {
                     provider: providerName(pendingOauthProvider, t),
                   })}
-                  className="text-sm font-medium text-content-secondary underline decoration-surface-border underline-offset-4 transition-colors duration-150 hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+                  className="text-sm font-medium text-content-secondary underline decoration-surface-border underline-offset-4 transition-colors duration-150 hover:text-content-primary"
                   onClick={cancelOauthLogin}
                   type="button"
                 >
@@ -255,7 +255,7 @@ export function AccountGate({
             </span>
             <input
               autoComplete="email"
-              className="w-full rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none transition-colors duration-150 placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30"
+              className="w-full rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary transition-colors duration-150 placeholder:text-content-muted"
               disabled={pending !== null}
               onChange={(event) => setEmail(event.target.value)}
               placeholder="you@example.com"
@@ -265,7 +265,7 @@ export function AccountGate({
           </label>
 
           <button
-            className="w-full rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
             disabled={pending !== null || email.trim().length === 0}
             type="submit"
           >
@@ -293,7 +293,7 @@ export function AccountGate({
               </span>
               <input
                 autoComplete="one-time-code"
-                className="w-full rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-center font-mono text-lg tracking-[0.22em] text-content-primary outline-none transition-colors duration-150 placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30"
+                className="w-full rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-center text-lg tracking-[0.22em] text-content-primary transition-colors duration-150 placeholder:text-content-muted"
                 disabled={pending !== null}
                 inputMode="numeric"
                 maxLength={6}
@@ -306,7 +306,7 @@ export function AccountGate({
               />
             </label>
             <button
-              className="w-full rounded-md bg-content-primary px-3 py-2 text-sm font-semibold text-surface-base transition-colors duration-150 hover:bg-content-secondary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-60"
+              className="w-full rounded-md bg-content-primary px-3 py-2 text-sm font-semibold text-surface-base transition-colors duration-150 hover:bg-content-secondary disabled:cursor-not-allowed disabled:opacity-60"
               disabled={pending !== null || code.length !== 6}
               type="submit"
             >

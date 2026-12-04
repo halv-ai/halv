@@ -149,14 +149,14 @@ export function SubscriptionPlans({
       >
         <div className="mt-4 flex flex-wrap gap-2">
           <button
-            className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40"
+            className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong"
             onClick={checkout.retryActivation}
             type="button"
           >
             {t("Retry activation")}
           </button>
           <button
-            className="rounded-md border border-surface-border/35 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="rounded-md border border-surface-border/35 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
             onClick={() => void checkout.contactSupport()}
             type="button"
           >
@@ -191,10 +191,10 @@ export function SubscriptionPlans({
       <p className="my-6"><span className="text-4xl font-semibold tracking-tight text-content-primary">{price}</span><span className="ml-1 text-sm text-content-muted">{t("/mo")}</span></p>
       <p className="text-xs leading-5 text-content-secondary">{t("7-day free trial · card required · cancel anytime")}</p>
       <div className="mt-auto pt-6">
-        <button type="button" disabled={busy} onClick={()=>void checkout.start("unlimited","month")} className="w-full rounded-lg border border-surface-border/60 bg-surface-raised px-4 py-3 text-sm font-semibold text-content-primary transition-colors hover:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50">
+        <button type="button" disabled={busy} onClick={()=>void checkout.start("unlimited","month")} className="w-full rounded-lg border border-surface-border/60 bg-surface-raised px-4 py-3 text-sm font-semibold text-content-primary transition-colors hover:border-accent/60 disabled:opacity-50">
           {busy && checkout.activePlan === "unlimited" ? t("Checkout open") : t("Start free trial · {price}/mo", {price})}
         </button>
-        <button type="button" disabled={busy} onClick={()=>void checkout.openInBrowser("unlimited","month")} className="mt-3 w-full rounded text-xs text-content-muted underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50">{t("Open in browser instead")}</button>
+        <button type="button" disabled={busy} onClick={()=>void checkout.openInBrowser("unlimited","month")} className="mt-3 w-full rounded text-xs text-content-muted underline underline-offset-4 disabled:opacity-50">{t("Open in browser instead")}</button>
         {checkout.error && checkout.activePlan === "unlimited" ? <CheckoutError message={checkout.error}/> : null}
       </div>
     </section>;
@@ -235,7 +235,7 @@ export function SubscriptionPlans({
           return (
             <button
               aria-pressed={selectedNow}
-              className={`rounded-lg border p-4 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-70 ${
+              className={`rounded-lg border p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
                 selectedNow
                   ? "border-accent/65 bg-accent/10"
                   : "border-surface-border/30 bg-surface-raised/40 hover:border-surface-border/60 hover:bg-surface-raised/70"
@@ -256,7 +256,7 @@ export function SubscriptionPlans({
                 </div>
                 <span
                   aria-hidden
-                  className={`mt-0.5 flex h-4 w-4 items-center justify-center rounded-full border text-[10px] ${
+                  className={`mt-0.5 flex h-4 w-4 items-center justify-center rounded-full border text-meta ${
                     selectedNow
                       ? "border-accent bg-accent text-accent-contrast"
                       : "border-surface-border/50"
@@ -288,7 +288,7 @@ export function SubscriptionPlans({
       ) : null}
 
       <button
-        className="mt-4 w-full rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+        className="mt-4 w-full rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
         disabled={busy}
         onClick={() =>
           void checkout.start(selectedPlan, billingInterval)
@@ -320,7 +320,7 @@ export function SubscriptionPlans({
             ? t("Opening browser…")
             : t("Open in browser instead")}
         </button>
-        <p className="mt-1 text-[11px] leading-4 text-content-muted">
+        <p className="mt-1 text-meta leading-4 text-content-muted">
           {t(
             "Use your browser for Apple Pay or if embedded checkout does not load.",
           )}

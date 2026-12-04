@@ -14,9 +14,9 @@ import { AppDialogFrame } from "./AppDialogHost";
 // started. The card asks after a launch without a user action.
 
 const secondaryButtonClass =
-  "rounded-md border border-surface-border/35 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-60";
+  "rounded-md border border-surface-border/35 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-60";
 const primaryButtonClass =
-  "rounded-md bg-accent px-3 py-2 text-sm font-medium text-accent-contrast transition-opacity hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-60";
+  "rounded-md bg-accent px-3 py-2 text-sm font-medium text-accent-contrast transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60";
 
 /** The facts of the question. Settings shows the same list. */
 export function BriefSharingFacts({ t }: { t: Translate }) {
@@ -40,7 +40,7 @@ export function BriefSharingFacts({ t }: { t: Translate }) {
 export function BriefSharingLearnMore({ t }: { t: Translate }) {
   return (
     <a
-      className="text-sm text-accent underline-offset-2 hover:underline focus:outline-none focus:ring-2 focus:ring-accent/30"
+      className="text-sm text-accent underline-offset-2 hover:underline"
       href={BRIEF_SHARING_LEARN_MORE_URL}
       onClick={(event) => {
         event.preventDefault();
@@ -191,7 +191,7 @@ function BriefSharingCard({
   return (
     <section
       aria-labelledby="brief-sharing-card-title"
-      className="fixed bottom-12 right-4 z-[70] w-[min(26rem,calc(100vw-2rem))] space-y-3 rounded-xl border border-surface-border/35 bg-surface-glass/95 p-4 shadow-2xl shadow-black/30"
+      className="fixed bottom-12 right-4 z-secondary-dialog w-[min(26rem,calc(100vw-2rem))] space-y-3 rounded-xl border border-surface-border/35 bg-surface-glass/95 p-4 shadow-2xl shadow-black/30"
       data-testid="brief-sharing-card"
       role="region"
     >
@@ -204,7 +204,7 @@ function BriefSharingCard({
         </h2>
         <button
           aria-label={t("Close")}
-          className="rounded-md px-1.5 text-lg leading-none text-content-muted hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+          className="rounded-md px-1.5 text-lg leading-none text-content-muted hover:bg-surface-raised hover:text-content-primary"
           disabled={pending}
           onClick={() => briefSharingGate.dismiss()}
           type="button"

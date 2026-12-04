@@ -97,7 +97,7 @@ export function VerificationGate({
   return (
     <main className="flex min-h-screen items-center justify-center bg-surface-base px-4 py-8 text-content-primary">
       <section className="w-full max-w-lg rounded-lg border border-surface-border/30 bg-surface-panel p-6 shadow-2xl shadow-[rgb(var(--shadow-color)/0.24)]">
-        <p className="font-mono text-xs uppercase tracking-[0.22em] text-accent">
+        <p className="text-xs uppercase tracking-[0.22em] text-accent">
           {t("Halv")}
         </p>
         <h1 className="mt-2 text-2xl font-semibold text-content-primary">
@@ -108,7 +108,7 @@ export function VerificationGate({
         </p>
 
         <div className="mt-5 rounded-md border border-surface-border/30 bg-surface-raised/50 px-3 py-2 text-sm text-content-secondary">
-          <span className="font-mono text-xs uppercase tracking-[0.16em] text-content-muted">
+          <span className="text-xs uppercase tracking-[0.16em] text-content-muted">
             {t("Account")}
           </span>
           <p className="mt-1 text-content-primary">
@@ -124,7 +124,7 @@ export function VerificationGate({
 
         <div className="mt-6 flex flex-col gap-2 sm:flex-row">
           <button
-            className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+            className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
             disabled={pending !== null || autoRefreshing}
             onClick={() => void refreshStatus("manual")}
             type="button"
@@ -134,7 +134,7 @@ export function VerificationGate({
               : t("Retry")}
           </button>
           <button
-            className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
             disabled={pending !== null}
             onClick={() => void signOut()}
             type="button"

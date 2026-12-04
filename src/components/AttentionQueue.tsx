@@ -93,24 +93,24 @@ function QueueRow({
       ) : null}
       <button
         aria-label={`${row.title} · ${row.heading}`}
-        className="flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pl-2.5 pr-2 text-left transition-colors hover:bg-surface-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+        className="focus-inset flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pl-2.5 pr-2 text-left transition-colors hover:bg-surface-raised"
         onClick={() => onOpen(row)}
         title={`${row.title} · ${rowSummary(row)}`}
         type="button"
       >
         <AgentStateGlyph glyph={row.glyph} label={row.heading} size="sm" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] leading-5 text-content-primary">
+          <span className="block truncate text-body leading-5 text-content-primary">
             {row.title}
           </span>
           {variant === "popover" ? (
-            <span className="block truncate text-[11px] leading-4 text-content-muted">
+            <span className="block truncate text-meta leading-4 text-content-muted">
               {rowSummary(row)}
             </span>
           ) : null}
         </span>
         <span
-          className={`shrink-0 font-mono text-[10px] tabular-nums text-content-muted transition-opacity ${
+          className={`shrink-0 font-mono text-meta tabular-nums text-content-muted transition-opacity ${
             // The mark button takes the place of the age on a finished row.
             finished ? "group-focus-within:opacity-0 group-hover:opacity-0" : ""
           }`}
@@ -122,7 +122,7 @@ function QueueRow({
       {finished ? (
         <button
           aria-label={t("Mark as read")}
-          className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-[11px] text-content-muted opacity-0 transition-opacity hover:bg-surface-sunken hover:text-content-primary focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent/40 group-hover:opacity-100"
+          className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-meta text-content-muted opacity-0 transition-opacity hover:bg-surface-sunken hover:text-content-primary focus-visible:opacity-100 group-hover:opacity-100"
           data-attention-mark-read=""
           onClick={() => onMarkRead(row)}
           title={t("Mark as read")}
@@ -158,7 +158,7 @@ function QueuePopover({
   return createPortal(
     <div
       aria-label={t("{count} in queue", { count: rows.length })}
-      className="fixed z-[60] flex w-[360px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden whitespace-normal rounded-lg border border-surface-border/30 bg-surface-panel text-content-primary shadow-2xl shadow-black/25 outline-none"
+      className="fixed z-popover flex w-[360px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden whitespace-normal rounded-lg border border-surface-border/30 bg-surface-panel text-content-primary shadow-2xl shadow-black/25"
       data-attention-queue-popover=""
       id={id}
       ref={popoverRef}
@@ -170,7 +170,7 @@ function QueuePopover({
         <span className="min-w-0 flex-1 truncate text-xs font-semibold">
           {t("{count} in queue", { count: rows.length })}
         </span>
-        <span className="shrink-0 text-[10px] text-content-muted">
+        <span className="shrink-0 text-meta text-content-muted">
           {t("Oldest first")}
         </span>
       </header>
@@ -193,7 +193,7 @@ function QueuePopover({
       {finishedCount >= 2 ? (
         <footer className="border-t border-surface-border/25 px-3 py-1.5">
           <button
-            className="rounded px-1 py-0.5 text-[11px] text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            className="rounded px-1 py-0.5 text-meta text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
             data-attention-mark-all=""
             onClick={() => {
               onMarkAllRead();
@@ -300,7 +300,7 @@ export function AttentionQueueDock({
       data-attention-queue="dock"
     >
       <h2
-        className="px-1 pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted"
+        className="px-1 pb-1 text-meta uppercase tracking-[0.16em] text-content-muted"
         data-attention-title=""
       >
         {t("{count} in queue", { count: rows.length })}
@@ -323,7 +323,7 @@ export function AttentionQueueDock({
           aria-controls={popover.open ? popover.id : undefined}
           aria-expanded={popover.open}
           aria-haspopup="dialog"
-          className="mt-0.5 w-full rounded-md px-2.5 py-1 text-left text-[11px] text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          className="mt-0.5 w-full rounded-md px-2.5 py-1 text-left text-meta text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
           data-attention-more=""
           onClick={popover.toggle}
           ref={moreRef}
@@ -369,7 +369,7 @@ export function AttentionQueueChip({
         aria-controls={popover.open ? popover.id : undefined}
         aria-expanded={popover.open}
         aria-haspopup="dialog"
-        className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1 text-content-primary transition-colors hover:bg-surface-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
+        className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1 text-content-primary transition-colors hover:bg-surface-raised ${
           popover.open ? "bg-surface-raised" : ""
         }`}
         data-attention-queue="chip"

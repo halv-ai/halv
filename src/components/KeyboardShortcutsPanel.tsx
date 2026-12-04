@@ -153,7 +153,7 @@ export function KeyboardShortcutsPanel({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-surface-sunken/75 p-0 backdrop-blur-sm sm:px-4 sm:py-6">
+    <div className="fixed inset-0 z-secondary-dialog flex items-center justify-center bg-surface-sunken/75 p-0 backdrop-blur-sm sm:px-4 sm:py-6">
       <section
         aria-labelledby="keyboard-shortcuts-title"
         aria-modal="true"
@@ -186,7 +186,7 @@ export function KeyboardShortcutsPanel({
 
         <div className="flex flex-wrap items-center gap-2 border-b border-surface-border/25 px-5 py-3">
           <input
-            className="min-w-64 flex-1 rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm text-content-primary outline-none placeholder:text-content-muted focus:border-accent/55 focus:ring-2 focus:ring-accent/15"
+            className="min-w-64 flex-1 rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm text-content-primary placeholder:text-content-muted"
             onChange={(event) => {
               if (!keystrokeSearch) setQuery(event.target.value);
             }}
@@ -240,11 +240,11 @@ export function KeyboardShortcutsPanel({
                       <p className="text-sm font-medium text-content-primary">
                         {shortcutLabel(definition, t)}
                       </p>
-                      <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-content-muted">
+                      <span className="text-meta uppercase tracking-[0.14em] text-content-muted">
                         {shortcutCategoryLabel(definition.category, t)}
                       </span>
                       {customized ? (
-                        <span className="rounded-full bg-accent/10 px-1.5 py-0.5 font-mono text-[9px] text-accent">
+                        <span className="rounded-full bg-accent/10 px-1.5 py-0.5 font-mono text-meta text-accent">
                           {t("custom")}
                         </span>
                       ) : null}
@@ -255,7 +255,7 @@ export function KeyboardShortcutsPanel({
                   </div>
                   {customized ? (
                     <button
-                      className="text-[10px] text-content-muted hover:text-content-primary"
+                      className="text-meta text-content-muted hover:text-content-primary"
                       onClick={() => {
                         setDraft((current) => {
                           const next = { ...current };
@@ -290,7 +290,7 @@ export function KeyboardShortcutsPanel({
                     {recording ? t("Press keys…") : formatShortcut(binding)}
                   </button>
                   <button
-                    className="text-[10px] text-content-muted hover:text-danger"
+                    className="text-meta text-content-muted hover:text-danger"
                     onClick={() => {
                       setDraft((current) => ({
                         ...current,

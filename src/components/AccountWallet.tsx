@@ -123,7 +123,7 @@ export function AccountWalletList({
 
   return (
     <div className="mt-4 space-y-2">
-      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted">
+      <div className="text-meta uppercase tracking-[0.16em] text-content-muted">
         {t("Accounts")}
       </div>
       {/* A fieldset is as wide as its content by default, so a long e-mail
@@ -166,7 +166,7 @@ export function AccountWalletList({
         })}
       </fieldset>
       <button
-        className="w-full rounded-lg border border-dashed border-surface-border/60 px-3 py-1.5 text-xs text-content-secondary transition-colors hover:border-accent/50 hover:text-content-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-50"
+        className="w-full rounded-lg border border-dashed border-surface-border/60 px-3 py-1.5 text-xs text-content-secondary transition-colors hover:border-accent/50 hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
         disabled={busy}
         onClick={() => onAdd(provider)}
         type="button"
@@ -174,19 +174,19 @@ export function AccountWalletList({
         {t("Add account")}
       </button>
       {state.recovered ? (
-        <p className="text-[11px] leading-4 text-warning" role="status">
+        <p className="text-meta leading-4 text-warning" role="status">
           {t(
             "Halv could not read the account list, so it rebuilt the list from the account folders. The active account is System default.",
           )}
         </p>
       ) : null}
       {notice ? (
-        <p className="text-[11px] leading-4 text-content-muted" role="status">
+        <p className="text-meta leading-4 text-content-muted" role="status">
           {notice}
         </p>
       ) : null}
       {error ? (
-        <p className="text-[11px] leading-4 text-danger" role="alert">
+        <p className="text-meta leading-4 text-danger" role="alert">
           {error}
         </p>
       ) : null}
@@ -244,7 +244,7 @@ function AccountRow({
           </span>
           {detail ? (
             <span
-              className={`block truncate text-[10px] ${
+              className={`block truncate text-meta ${
                 blocked ? "text-warning" : "text-content-muted"
               }`}
               title={detail}
@@ -258,7 +258,7 @@ function AccountRow({
         <button
           aria-label={signIn.accessibleLabel}
           // The app scales rem, so the 24 px pointer target is in px, as in the status bar.
-          className="inline-flex min-h-[24px] shrink-0 items-center rounded px-1.5 text-xs text-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          className="inline-flex min-h-[24px] shrink-0 items-center rounded px-1.5 text-xs text-accent hover:underline"
           onClick={signIn.onClick}
           type="button"
         >
@@ -268,7 +268,7 @@ function AccountRow({
       {onRemove ? (
         <button
           aria-label={removeLabel}
-          className="shrink-0 rounded px-1.5 text-sm leading-none text-content-muted transition-colors hover:text-danger focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          className="shrink-0 rounded px-1.5 text-sm leading-none text-content-muted transition-colors hover:text-danger"
           onClick={onRemove}
           title={removeLabel}
           type="button"

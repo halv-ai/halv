@@ -417,7 +417,7 @@ export function MessageList({
 
       {showJump ? (
         <button
-          className="sticky bottom-4 left-1/2 mt-4 -translate-x-1/2 rounded-full border border-surface-border/30 bg-surface-raised/95 px-3 py-2 text-sm text-content-primary shadow-lg shadow-[rgb(var(--shadow-color)/0.18)] backdrop-blur-xl transition-colors duration-150 hover:border-accent/60 hover:bg-surface-panel focus:outline-none focus:ring-2 focus:ring-accent/30"
+          className="sticky bottom-4 left-1/2 mt-4 -translate-x-1/2 rounded-full border border-surface-border/30 bg-surface-raised/95 px-3 py-2 text-sm text-content-primary shadow-lg shadow-[rgb(var(--shadow-color)/0.18)] backdrop-blur-xl transition-colors duration-150 hover:border-accent/60 hover:bg-surface-panel"
           onClick={() => {
             pinnedToBottom.current = true;
             setShowJump(false);
@@ -628,7 +628,7 @@ function CompactionDivider() {
       role="separator"
     >
       <span className="h-px flex-1 bg-surface-border/30" />
-      <span className="font-mono text-[10px]">
+      <span className="font-mono text-meta">
         {t("Context compacted, older messages summarized for the model")}
       </span>
       <span className="h-px flex-1 bg-surface-border/30" />
@@ -649,7 +649,7 @@ function TaskPlanCard({
   ).length;
   return (
     <div
-      className="sticky top-0 z-10 -mx-1 bg-surface-base/95 px-1 py-1 backdrop-blur-xl"
+      className="sticky top-0 z-raised-content -mx-1 bg-surface-base/95 px-1 py-1 backdrop-blur-xl"
       data-task-plan-active={active ? "true" : "false"}
     >
       <section
@@ -660,7 +660,7 @@ function TaskPlanCard({
           <span className="text-xs font-medium text-content-secondary">
             {t("Tasks")}
           </span>
-          <span className="font-mono text-[10px] text-content-muted">
+          <span className="font-mono text-meta text-content-muted">
             {t("{completed}/{total}", {
               completed,
               total: taskPlan.plan.length,
@@ -735,7 +735,7 @@ function EmptyThreadState({
 
   return (
     <div className="flex flex-col items-center text-center">
-      <div className="text-[56px] font-semibold leading-none text-accent opacity-90">
+      <div className="text-mark font-semibold leading-none text-accent opacity-90">
         {"\u00bd"}
       </div>
       <h2 className="mt-5 text-lg font-semibold text-content-primary">
@@ -746,7 +746,7 @@ function EmptyThreadState({
       </p>
       {emptyState.showConnectChatGpt ? (
         <button
-          className="mt-4 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+          className="mt-4 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
           disabled={connectPending}
           onClick={onConnectChatGpt}
           type="button"
@@ -758,7 +758,7 @@ function EmptyThreadState({
       ) : null}
       {emptyState.showRestart ? (
         <button
-          className="mt-4 rounded-md border border-danger/35 bg-danger/10 px-3 py-2 text-sm font-medium text-danger transition-colors duration-150 hover:bg-danger/15 focus:outline-none focus:ring-2 focus:ring-danger/30 disabled:cursor-not-allowed disabled:opacity-45"
+          className="mt-4 rounded-md border border-danger/35 bg-danger/10 px-3 py-2 text-sm font-medium text-danger transition-colors duration-150 hover:bg-danger/15 disabled:cursor-not-allowed disabled:opacity-45"
           disabled={restartPending}
           onClick={onRestart}
           type="button"
@@ -770,7 +770,7 @@ function EmptyThreadState({
         <div className="mt-5 flex flex-wrap justify-center gap-2">
           {suggestions.map((suggestion) => (
             <button
-              className="rounded-full border border-surface-border/30 px-4 py-2 text-sm text-content-secondary transition-colors hover:border-accent/45 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+              className="rounded-full border border-surface-border/30 px-4 py-2 text-sm text-content-secondary transition-colors hover:border-accent/45 hover:bg-surface-raised hover:text-content-primary"
               key={suggestion.label}
               onClick={() => onSuggestion(suggestion.value)}
               type="button"
@@ -809,13 +809,13 @@ const ThreadNoticePill = memo(function ThreadNoticePill({
   if (notice.copyable) {
     return (
       <div className="flex justify-center">
-        <div className="w-full max-w-2xl rounded-lg border border-accent/30 bg-accent/5 px-3 py-2 font-mono text-[11px] text-accent">
+        <div className="w-full max-w-2xl rounded-lg border border-accent/30 bg-accent/5 px-3 py-2 font-mono text-meta text-accent">
           <div className="flex items-start gap-3">
             <pre className="min-w-0 flex-1 whitespace-pre-wrap break-words font-mono">
               {"\u2691"} {notice.text}
             </pre>
             <button
-              className="shrink-0 rounded-full border border-surface-border/30 px-2 py-0.5 text-[11px] text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+              className="shrink-0 rounded-full border border-surface-border/30 px-2 py-0.5 text-meta text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
               onClick={() => void copyNotice()}
               type="button"
             >
@@ -829,7 +829,7 @@ const ThreadNoticePill = memo(function ThreadNoticePill({
 
   return (
     <div className="flex justify-center">
-      <span className="rounded-full border border-accent/30 bg-accent/5 px-3 py-1 font-mono text-[11px] text-accent">
+      <span className="rounded-full border border-accent/30 bg-accent/5 px-3 py-1 font-mono text-meta text-accent">
         {"\u2691"} {notice.text}
       </span>
     </div>
@@ -861,7 +861,7 @@ function ThinkingIndicator({
     <div className="flex justify-start">
       <div className="inline-flex items-center gap-2">
         <span className="thinking-dot" aria-hidden />
-        <span className="font-mono text-[11px] text-content-muted">
+        <span className="font-mono text-meta text-content-muted">
           {label === "Thinking"
             ? t("Thinking · {seconds}s", { seconds: elapsedSeconds })
             : t("Reasoning · {seconds}s", { seconds: elapsedSeconds })}
@@ -938,7 +938,7 @@ function ApprovalCard({
             {approval.command}
           </code>
           {approval.cwd ? (
-            <span className="mt-0.5 block truncate font-mono text-[10px] text-content-muted">
+            <span className="mt-0.5 block truncate font-mono text-meta text-content-muted">
               {approval.cwd}
             </span>
           ) : null}
@@ -954,7 +954,7 @@ function ApprovalCard({
           </label>
         ) : null}
         <button
-          className="shrink-0 rounded-lg border border-surface-border/30 px-4 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:opacity-50"
+          className="shrink-0 rounded-lg border border-surface-border/30 px-4 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary disabled:opacity-50"
           data-approval-action="deny"
           disabled={decisionPending}
           onClick={() =>
@@ -970,7 +970,7 @@ function ApprovalCard({
           {t("Deny")}
         </button>
         <button
-          className="shrink-0 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:opacity-60"
+          className="shrink-0 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong disabled:opacity-60"
           data-approval-action="approve"
           disabled={decisionPending || approveDisabled}
           onClick={() =>
@@ -1042,7 +1042,7 @@ function ApprovalCard({
                   type="checkbox"
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="mr-2 rounded-full border border-surface-border/25 px-1.5 py-0.5 font-mono text-[10px]">
+                  <span className="mr-2 rounded-full border border-surface-border/25 px-1.5 py-0.5 font-mono text-meta">
                     {fileChangeTypeLabel(change.changeType, t)}
                   </span>
                   <code className="break-all font-mono">{change.path}</code>
@@ -1065,7 +1065,7 @@ function ApprovalCard({
         ) : null}
       </div>
 
-      <div className="mt-2 text-right font-mono text-[10px] text-content-muted">
+      <div className="mt-2 text-right font-mono text-meta text-content-muted">
         {t("\u23ce allow \u00b7 \u232b deny - when not typing")}
       </div>
     </section>
@@ -1192,7 +1192,7 @@ function McpElicitationFieldInput({
   const t = useT();
   const label = field.title?.trim() || name;
   const inputClass =
-    "mt-1 w-full rounded-md border border-surface-border/30 bg-surface-base px-2.5 py-2 text-sm text-content-primary outline-none focus:border-accent focus:ring-2 focus:ring-accent/25";
+    "mt-1 w-full rounded-md border border-surface-border/30 bg-surface-base px-2.5 py-2 text-sm text-content-primary";
   return (
     <label className="block text-xs text-content-secondary">
       <span className="font-medium text-content-primary">
@@ -1200,7 +1200,7 @@ function McpElicitationFieldInput({
         {required ? <span className="ml-1 text-warning">*</span> : null}
       </span>
       {field.description ? (
-        <span className="mt-0.5 block text-[11px] text-content-muted">
+        <span className="mt-0.5 block text-meta text-content-muted">
           {field.description}
         </span>
       ) : null}
@@ -1370,7 +1370,7 @@ function ToolCallCard({ toolCall }: { toolCall: ToolCallUi }) {
         </code>
         {toolCall.toolKind === "shell" && toolCall.rtkRoute ? (
           <span
-            className="shrink-0 rounded-full border border-accent/25 bg-accent/5 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wide text-accent"
+            className="shrink-0 rounded-full border border-accent/25 bg-accent/5 px-1.5 py-0.5 text-meta uppercase tracking-wide text-accent"
             title={
               toolCall.rtkRoute === "rewritten"
                 ? t(
@@ -1387,12 +1387,12 @@ function ToolCallCard({ toolCall }: { toolCall: ToolCallUi }) {
           </span>
         ) : null}
         {wallTime ? (
-          <span className="shrink-0 font-mono text-[10px] text-content-muted">
+          <span className="shrink-0 font-mono text-meta text-content-muted">
             {wallTime}
           </span>
         ) : null}
         {toolCall.truncatedOutput ? (
-          <span className="shrink-0 font-mono text-[10px] text-warning">
+          <span className="shrink-0 font-mono text-meta text-warning">
             {t("truncated")}
           </span>
         ) : null}
@@ -1425,7 +1425,7 @@ function ToolCallCard({ toolCall }: { toolCall: ToolCallUi }) {
                 className="flex min-w-0 items-center gap-2 rounded-md border border-surface-border/20 bg-surface-raised px-2 py-1 text-xs text-content-secondary"
                 key={`${change.changeType}-${change.path}`}
               >
-                <span className="rounded-full border border-surface-border/25 px-1.5 py-0.5 font-mono text-[10px]">
+                <span className="rounded-full border border-surface-border/25 px-1.5 py-0.5 font-mono text-meta">
                   {fileChangeTypeLabel(change.changeType, t)}
                 </span>
                 <code className="min-w-0 flex-1 truncate font-mono">
@@ -1572,7 +1572,7 @@ function TurnDiffGroup({
           </span>
         ) : turnDiff.revertible ? (
           <button
-            className="rounded-md border border-danger/35 bg-danger/10 px-2 py-1 text-xs font-medium text-danger transition-colors duration-150 hover:bg-danger/15 focus:outline-none focus:ring-2 focus:ring-danger/30 disabled:cursor-not-allowed disabled:opacity-45"
+            className="rounded-md border border-danger/35 bg-danger/10 px-2 py-1 text-xs font-medium text-danger transition-colors duration-150 hover:bg-danger/15 disabled:cursor-not-allowed disabled:opacity-45"
             disabled={disabled}
             onClick={(event) => {
               event.preventDefault();
@@ -1584,7 +1584,7 @@ function TurnDiffGroup({
             {t("Revert this turn")}
           </button>
         ) : (
-          <span className="max-w-2xl truncate text-right font-mono text-[10px] leading-4 text-content-muted">
+          <span className="max-w-2xl truncate text-right font-mono text-meta leading-4 text-content-muted">
             {findNonRevertibleReason(turnDiff.diffs, t)}
           </span>
         )}
@@ -1601,7 +1601,7 @@ function TurnDiffGroup({
 function TurnFileDiffCard({ fileDiff }: { fileDiff: FileDiffCard }) {
   return (
     <details className="group/file-diff overflow-hidden rounded-md border border-surface-border/25 bg-surface-raised/45" open>
-      <summary className="cursor-pointer list-none border-b border-surface-border/20 px-3 py-2 font-mono text-[11px] text-content-secondary transition-colors duration-150 hover:bg-surface-raised">
+      <summary className="cursor-pointer list-none border-b border-surface-border/20 px-3 py-2 font-mono text-meta text-content-secondary transition-colors duration-150 hover:bg-surface-raised">
         {fileDiff.label}
       </summary>
       <pre className="max-h-80 overflow-auto bg-code-bg p-3 font-mono text-xs leading-5 text-content-primary">

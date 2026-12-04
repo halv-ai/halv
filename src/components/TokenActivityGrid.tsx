@@ -116,11 +116,11 @@ export function TokenActivityGrid({
   return (
     <section className="min-w-0 rounded-md border border-surface-border/25 bg-surface-raised/25 p-3">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h5 className="font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted">
+        <h5 className="text-meta uppercase tracking-[0.16em] text-content-muted">
           {title}
         </h5>
         {controls}
-        <span className="font-mono text-[10px] text-content-muted">
+        <span className="font-mono text-meta text-content-muted">
           {formatTotal(formatValue(grid.total))}
         </span>
       </div>
@@ -130,7 +130,7 @@ export function TokenActivityGrid({
           <div aria-hidden="true" />
           <div
             aria-hidden="true"
-            className="grid h-3 overflow-visible font-mono text-[9px] leading-none text-content-muted"
+            className="grid h-3 overflow-visible font-mono text-meta leading-none text-content-muted"
             style={{
               columnGap: GRID_GAP_PX,
               gridTemplateColumns: GRID_TEMPLATE_COLUMNS,
@@ -154,7 +154,7 @@ export function TokenActivityGrid({
 
           <div
             aria-hidden="true"
-            className="grid font-mono text-[9px] leading-none text-content-muted"
+            className="grid font-mono text-meta leading-none text-content-muted"
             style={{
               gap: GRID_GAP_PX,
               gridTemplateRows:
@@ -198,7 +198,7 @@ export function TokenActivityGrid({
                   return (
                     <div
                       aria-hidden="true"
-                      className="invisible aspect-square w-full rounded-[2px] bg-surface-border/25"
+                      className="invisible aspect-square w-full rounded-sm bg-surface-border/25"
                       key={`pad-${weekIndex}-${dayIndex}`}
                     />
                   );
@@ -211,7 +211,7 @@ export function TokenActivityGrid({
                     aria-colindex={weekIndex + 1}
                     aria-label={label}
                     aria-rowindex={dayIndex + 1}
-                    className={`aspect-square w-full rounded-[2px] focus:outline-none focus-visible:ring-1 focus-visible:ring-accent ${
+                    className={`aspect-square w-full rounded-sm ${
                       cell.value > 0 ? "" : "bg-surface-border/25"
                     }`}
                     key={cell.date}
@@ -237,7 +237,7 @@ export function TokenActivityGrid({
 
         {tooltip ? (
           <div
-            className="pointer-events-none absolute z-10 -mt-1.5 -translate-y-full whitespace-nowrap rounded border border-surface-border/40 bg-surface-raised px-2 py-1 font-mono text-[10px] text-content-primary shadow"
+            className="pointer-events-none absolute z-raised-content -mt-1.5 -translate-y-full whitespace-nowrap rounded border border-surface-border/40 bg-surface-raised px-2 py-1 font-mono text-meta text-content-primary shadow"
             ref={tooltipRef}
             role="tooltip"
             style={{ left: tooltip.left, top: tooltip.top }}
@@ -247,12 +247,12 @@ export function TokenActivityGrid({
         ) : null}
       </div>
 
-      <div className="mt-2 flex items-center justify-end gap-1 font-mono text-[9px] text-content-muted">
+      <div className="mt-2 flex items-center justify-end gap-1 font-mono text-meta text-content-muted">
         <span>Less</span>
         {LEGEND_INTENSITIES.map((intensity) => (
           <span
             aria-hidden="true"
-            className="h-2.5 w-2.5 rounded-[2px]"
+            className="h-2.5 w-2.5 rounded-sm"
             key={intensity}
             style={{ backgroundColor: accentColor(intensity) }}
           />
