@@ -32,6 +32,7 @@ import {
 import { WALLET_PROVIDERS, walletProviderName } from "../accountWallet";
 import { useWalletSnapshot } from "./AccountWallet";
 import { useWalletSignIn, WalletSignInPanel } from "./WalletSignIn";
+import { reconnectTargetForAgent, walletErrorText } from "../walletReconnect";
 import { StepIndicator } from "./StepIndicator";
 import { TerminalPanel } from "./TerminalPanel";
 import { useSignInTerminal } from "../signInTerminal";
@@ -327,6 +328,14 @@ export function ConnectGate({
   }
 
   async function launchLogin(agentKind: AgentKind) {
+    // The active account must sign in again in Halv. A plain login of the
+    // CLI cannot launch with it, so the targeted sign-in runs instead.
+    const reconnect = reconnectTargetForAgent(wallet, agentKind);
+    if (reconnect) {
+      setError(null);
+      void walletSignIn.start(reconnect.provider, reconnect.account);
+      return;
+    }
     setCliLoginPending(agentKind);
     setError(null);
     try {
@@ -334,7 +343,7 @@ export function ConnectGate({
       loginAgentsRef.current.set(sessionId, agentKind);
       loginTerminal.start(sessionId);
     } catch (cause) {
-      setError(errorText(cause));
+      setError(walletErrorText(errorText(cause), t));
     } finally {
       setCliLoginPending(null);
     }
@@ -434,7 +443,9 @@ export function ConnectGate({
           </p>
         </header>
 
-        {gateState === "required" ? WALLET_PROVIDERS.flatMap((provider) =>
+        {/* Both gate states list the accounts that must sign in again. In
+            the optional state, the active account of a provider can be one. */}
+        {WALLET_PROVIDERS.flatMap((provider) =>
           wallet[provider].accounts.filter((account) => account.needsSignIn).map((account) => (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-surface-border/30 bg-surface-panel px-4 py-3" key={`${provider}:${account.id}`}>
               <div className="min-w-0">
@@ -450,7 +461,7 @@ export function ConnectGate({
               >{t("Sign in to account")}</button>
             </div>
           )),
-        ) : null}
+        )}
         {walletSignIn.launching && cliInstallProgress ? (
           <p className="text-xs text-content-muted" role="status">{cliInstallProgress.line}</p>
         ) : null}
@@ -561,11 +572,14 @@ export function ConnectGate({
             const cliProgressPercent = rowInstalling
               ? agentCliInstallProgressPercent(cliInstallProgress)
               : null;
+            const reconnect = connected ? null : reconnectTargetForAgent(wallet, row.agentKind);
             const status = connected
               ? t("Connected")
               : agentNeedsCliToRun(row.agentKind) && cliMissing
                 ? t("CLI not installed")
-                : t("Not connected");
+                : reconnect
+                  ? t("Sign in to this account in Halv")
+                  : t("Not connected");
             return (
               <div className="px-4 py-3" key={row.agentKind}>
                 <div className="flex flex-wrap items-center gap-3">
@@ -630,7 +644,7 @@ export function ConnectGate({
                         }
                         type="button"
                       >
-                        {pending ? t("Opening…") : t("Log in")}
+                        {pending ? t("Opening…") : reconnect ? t("Sign in to account") : t("Log in")}
                       </button>
                     )
                   ) : null}

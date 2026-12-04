@@ -44,6 +44,7 @@ import {
 import type { SidecarStats, TerminalSession } from "../types";
 import { usePlanWindowGroups } from "../usePlanWindowGroups";
 import { accountRestartStore } from "../accountRestart";
+import { activeAccountNeedingSignIn, withReconnectProviders } from "../walletReconnect";
 import { errorText, useWalletSnapshot } from "./AccountWallet";
 import { AccountRestartPrompt } from "./AccountRestartChip";
 import { AccountSwapNotice } from "./AccountSwapNotice";
@@ -98,11 +99,12 @@ export function StatusBar({
   onAddAccount,
 }: StatusBarProps) {
   const t = useT();
+  const wallet = useWalletSnapshot();
+  // A provider whose active account must sign in again keeps its pill.
   const { groups, loadFailed, refresh, refreshing, walletVersions } = usePlanWindowGroups(
-    planProviderConnections,
+    withReconnectProviders(planProviderConnections, wallet.state),
     stats,
   );
-  const wallet = useWalletSnapshot();
   useEffect(() => accountRestartStore.ensureStarted(), []);
   const density = statusBarDensity(useWindowWidth());
   const nowMs = useClock(CLOCK_TICK_MS);
@@ -255,6 +257,11 @@ export function StatusBar({
               open={openProvider === group.id}
               pending={walletProvider !== null && switching?.provider === walletProvider}
               popoverId={popoverId}
+              signInNeeded={
+                walletProvider !== null &&
+                wallet.loaded &&
+                activeAccountNeedingSignIn(wallet.state[walletProvider]) !== null
+              }
               usage={usage}
             />
           );
@@ -370,6 +377,7 @@ function ProviderPill({
   open,
   pending,
   popoverId,
+  signInNeeded,
   usage,
 }: {
   activeLabel: string | null;
@@ -381,6 +389,9 @@ function ProviderPill({
   open: boolean;
   pending: boolean;
   popoverId: string;
+  // The active account must sign in again in Halv. The pill says so, and
+  // its popover lists the account with the sign-in.
+  signInNeeded: boolean;
   usage: StatusProviderUsage;
 }) {
   const t = useT();
@@ -390,8 +401,9 @@ function ProviderPill({
       percent: formatNumber(window.usedPercent),
       reset: window.resetLabel,
     });
-  const summary =
-    usage.windows.length > 0
+  const summary = signInNeeded
+    ? t("Sign in to this account in Halv")
+    : usage.windows.length > 0
       ? usage.windows.map(windowText).join(" · ")
       : "—";
   // Compact and minimal pills show only the tightest window.
@@ -438,7 +450,11 @@ function ProviderPill({
           />
         </span>
       ) : null}
-      {shownWindows.length === 0 ? (
+      {signInNeeded ? (
+        <span className="font-medium text-warning" data-status-sign-in>
+          {t("Sign in again")}
+        </span>
+      ) : shownWindows.length === 0 ? (
         <span className="text-content-muted">{"—"}</span>
       ) : (
         shownWindows.map((window, index) => (
@@ -495,6 +511,8 @@ function ProviderPopover({
   const name = providerName(group);
   const walletProvider = isWalletPlanProvider(group.id) ? group.id : null;
   const providerState = walletProvider ? walletState[walletProvider] : null;
+  const signInAccount =
+    providerState && walletLoaded ? activeAccountNeedingSignIn(providerState) : null;
 
   return (
     <div
@@ -515,10 +533,17 @@ function ProviderPopover({
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="space-y-2.5 px-3 py-2.5">
-          {group.windows.map((window, index) => (
+          {signInAccount ? (
+            // No usage exists until the account signs in again.
+            <p className="text-[11px] leading-4 text-content-secondary" data-status-popover-sign-in>
+              {t("Sign in to {email} again in Halv to use this account. Select it below.", {
+                email: signInAccount.email,
+              })}
+            </p>
+          ) : group.windows.map((window, index) => (
             <UsageRow key={`${window.label}-${index}`} window={window} />
           ))}
-          {group.unavailableReason ? (
+          {!signInAccount && group.unavailableReason ? (
             <p className="text-[10px] leading-relaxed text-content-muted">
               {group.unavailableReason}
             </p>

@@ -77,6 +77,17 @@ export type AccountRestartSummary = {
   pendingCount: number;
 };
 
+/**
+ * True when the pane runs an old sign-in of the same account. A sign-in
+ * again for an account that used an Orca folder keeps the account id and
+ * gives it a new Halv folder, so the old and the new id are the same.
+ */
+export function isAccountSignedInAgain(
+  session: Pick<WalletStaleSession, "previousAccountId" | "nextAccountId">,
+) {
+  return session.previousAccountId !== null && session.previousAccountId === session.nextAccountId;
+}
+
 /** The panes of one provider, for the status bar prompt. */
 export function accountRestartSummary(
   entries: AccountRestartEntries,
@@ -328,9 +339,8 @@ export function createAccountRestartStore(
       );
     },
     /**
-     * Follows the wallet: each change, also a switch in Orca, asks Rust
-     * again. A pane that stops or closes asks Rust again too, so its prompt
-     * goes.
+     * Follows the wallet: each change asks Rust again. A pane that stops or
+     * closes asks Rust again too, so its prompt goes.
      */
     ensureStarted() {
       if (started) return;

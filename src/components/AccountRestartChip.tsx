@@ -2,7 +2,11 @@
 // Orca's CodexRestartChip (stablyai/orca, MIT), but it never blocks input:
 // Halv restarts a pane only while the pane rests between turns.
 import { useEffect, useSyncExternalStore } from "react";
-import { accountRestartStore, accountRestartSummary } from "../accountRestart";
+import {
+  accountRestartStore,
+  accountRestartSummary,
+  isAccountSignedInAgain,
+} from "../accountRestart";
 import {
   walletAccountLabel,
   walletProviderName,
@@ -25,32 +29,48 @@ export function AccountRestartChip({ sessionId }: { sessionId: string }) {
   const provider = walletProviderName(entry.provider);
   const previous = walletAccountLabel(providerState, entry.previousAccountId, t);
   const next = walletAccountLabel(providerState, entry.nextAccountId, t);
+  // The same account signed in again: the pane runs its old sign-in, so
+  // "switched from X to X" would make no sense.
+  const again = isAccountSignedInAgain(entry);
   const body =
     entry.phase === "queued"
-      ? t("Restarts on {account} when the current turn ends.", { account: next })
+      ? again
+        ? t("Restarts with the new sign-in when the current turn ends.")
+        : t("Restarts on {account} when the current turn ends.", { account: next })
       : entry.phase === "restarting"
-        ? t("Restarting on {account}…", { account: next })
+        ? again
+          ? t("Restarting with the new sign-in…")
+          : t("Restarting on {account}…", { account: next })
         : entry.phase === "failed" && entry.error
           ? entry.error
-          : t("Restart this session to use {account}. It resumes the same conversation.", {
-              account: next,
-            });
+          : again
+            ? t("Restart this session to use the new sign-in. It resumes the same conversation.")
+            : t("Restart this session to use {account}. It resumes the same conversation.", {
+                account: next,
+              });
+  const eyebrow = again ? t("Signed in again") : t("Account switched");
 
   return (
     <section
-      aria-label={t("Account switched")}
+      aria-label={eyebrow}
       className="terminal-account-chip"
       data-account-restart={entry.phase}
+      data-account-signed-in-again={again ? "" : undefined}
     >
       <div className="terminal-account-chip-eyebrow">
         <RestartIcon spinning={entry.phase === "restarting"} />
-        {t("Account switched")}
+        {eyebrow}
       </div>
       <p className="terminal-account-chip-title">
-        {t("{provider} is still signed in as {account}", {
-          provider,
-          account: previous,
-        })}
+        {again
+          ? t("You signed in to {provider} again as {account}", {
+              provider,
+              account: next,
+            })
+          : t("{provider} is still signed in as {account}", {
+              provider,
+              account: previous,
+            })}
       </p>
       <p
         className="terminal-account-chip-body"
@@ -64,7 +84,7 @@ export function AccountRestartChip({ sessionId }: { sessionId: string }) {
             onClick={() => accountRestartStore.keep([sessionId])}
             type="button"
           >
-            {t("Keep old account")}
+            {again ? t("Keep old sign-in") : t("Keep old account")}
           </button>
           {entry.phase === "queued" ? null : (
             <button

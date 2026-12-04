@@ -5171,6 +5171,17 @@ a.bg-accent:hover {
   font-size: 10px;
 }
 
+/* An agent whose active account must sign in again. */
+.workspace-tab-menu-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgb(var(--warning) / 0.15);
+  color: rgb(var(--warning));
+  font-size: 10px;
+  font-weight: 600;
+}
+
 .workspace-tab-menu-separator {
   height: 1px;
   margin: 4px 6px;

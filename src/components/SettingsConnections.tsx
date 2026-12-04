@@ -11,6 +11,7 @@ import { AUTO_ROTATION_MAX_PERCENT, AUTO_ROTATION_MIN_START_PERCENT, autoRotatio
 import { cloudAccess } from "../halvCloud.ts";
 import { HalvCloudCard } from "./HalvCloudCard";
 import { AccountWalletList, useWalletSnapshot } from "./AccountWallet";
+import { reconnectTargetForAgent, walletErrorText } from "../walletReconnect";
 import { TerminalPanel } from "./TerminalPanel";
 import { useSignInTerminal } from "../signInTerminal";
 import { useWalletSignIn, WalletSignInPanel } from "./WalletSignIn";
@@ -85,7 +86,8 @@ export function SettingsConnections(props: Props) {
   const [pending, setPending] = useState<ConnectableAgent | null>(null);
   const installer = useAgentCliInstall();
   const [shortcutOverrides, setShortcutOverrides] = useState<KeyboardShortcutOverrides>({});
-  const walletVersion = useWalletSnapshot().version;
+  const walletSnapshot = useWalletSnapshot();
+  const walletVersion = walletSnapshot.version;
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -151,6 +153,14 @@ export function SettingsConnections(props: Props) {
   }, [loading, probe, walletAddRequest, walletSignIn.busy]);
 
   async function connect(agent: ConnectableAgent) {
+    // The active account must sign in again in Halv. A plain login of the
+    // CLI cannot launch with it, so the targeted sign-in runs instead.
+    const reconnect = reconnectTargetForAgent(walletSnapshot.state, agent);
+    if (reconnect) {
+      setError(null);
+      void walletSignIn.start(reconnect.provider, reconnect.account);
+      return;
+    }
     setPending(agent);
     setError(null);
     try {
@@ -168,7 +178,7 @@ export function SettingsConnections(props: Props) {
       await refresh();
       props.onConnectionsChanged();
     } catch (cause) {
-      setError(String(cause));
+      setError(walletErrorText(cause instanceof Error ? cause.message : String(cause), t));
     } finally {
       setPending(null);
     }

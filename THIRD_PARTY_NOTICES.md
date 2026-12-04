@@ -26,7 +26,6 @@ Account wallet:
 - `src-tauri/src/wallet/` keeps one CLI folder for each account.
   It links shared resources and history into each folder.
   It applies the Orca settings filter and the Codex daemon socket guard.
-  `src-tauri/src/wallet/orca.rs` also mirrors the Orca account store schema.
 - `src/accountWallet.ts` and `src/components/AccountWallet.tsx` show the
   account switcher.
 - `src/accountRestart.ts` and `src/components/AccountRestartChip.tsx` adapt

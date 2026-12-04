@@ -21,6 +21,11 @@ env:
   LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
+    - Halv no longer imports or syncs accounts from Orca, and it no longer reads Orca's data. Your Halv accounts stay. An account that used an Orca folder stays in the list until you sign in to it again in Halv.
+    - If your active Claude or Codex account used an Orca folder, Halv shows a notice with a sign-in button. Claude stays in the status bar and in New tab, with "Sign in again". Halv does not read, copy or delete the old folder, and it does not switch your account.
+    - A Codex pane that started in an Orca folder and stays open across the update keeps writing to that folder until you restart it. Until then, its usage meter and transcript watcher read the active account.
+
+    ## 1.0.6
     - When you leave a sign-in panel while its login still runs (close Settings, change the Settings section, or close Agent sessions), Halv now ends that login, and its row no longer stays in the sidebar. On the connection screen, the login of an agent that already shows as connected runs to its end.
     - Resume of a Claude conversation now works when the project path is very long and Claude Code saved the conversation in a folder with another name. Before, the pane opened an empty conversation.
     - After a failed account restart, the terminal count in the status bar now updates at once. Before, it counted the stopped pane until you selected Resume.
