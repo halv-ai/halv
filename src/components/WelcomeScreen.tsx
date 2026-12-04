@@ -77,17 +77,17 @@ export function WelcomeScreen({ onGetStarted, onSkip }: WelcomeScreenProps) {
         data-welcome-titlebar
       />
       <main
-        className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto px-6 pb-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        className="focus-inset flex min-h-0 w-full flex-1 flex-col overflow-y-auto px-6 pb-4"
         tabIndex={0}
       >
         <section
           aria-labelledby="welcome-title"
           className="mx-auto my-auto w-full max-w-[920px] shrink-0"
         >
-          <div className="mb-6 flex items-center gap-3">
+          <div className="mb-4 flex items-center gap-3">
             <span
               aria-hidden="true"
-              className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-xl font-bold text-accent-contrast"
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-xl font-semibold text-accent-contrast"
             >
               h
             </span>
@@ -102,19 +102,19 @@ export function WelcomeScreen({ onGetStarted, onSkip }: WelcomeScreenProps) {
               </p>
               <h1
                 id="welcome-title"
-                className="text-[38px] font-semibold leading-[1.1] tracking-[-0.04em] sm:text-[46px]"
+                className="text-hero font-semibold leading-[1.1] tracking-[-0.04em]"
               >
                 {t("Less setup.")}
                 <br />
                 <span className="text-accent">{t("More getting it done.")}</span>
               </h1>
-              <p className="mt-5 max-w-sm text-[15px] leading-6 text-content-secondary">
+              <p className="mt-5 max-w-sm text-reading leading-6 text-content-secondary">
                 {t(
                   "Bring your AI account. Pick a project. Get a useful answer, with less wasted context along the way.",
                 )}
               </p>
               <button
-                className="mt-7 flex w-full items-center justify-center gap-3 rounded-xl bg-accent px-5 py-3.5 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 focus:ring-offset-2 focus:ring-offset-surface-base sm:w-auto"
+                className="mt-5 flex w-full items-center justify-center gap-3 rounded-xl bg-accent px-5 py-3.5 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong sm:w-auto"
                 onClick={onGetStarted}
                 type="button"
               >
@@ -132,7 +132,7 @@ export function WelcomeScreen({ onGetStarted, onSkip }: WelcomeScreenProps) {
               </ul>
               <HalvPlans />
               <button
-                className="mt-4 rounded text-xs text-content-secondary underline underline-offset-4 hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
+                className="mt-4 rounded text-xs text-content-secondary underline underline-offset-4 hover:text-content-primary"
                 onClick={onSkip}
                 type="button"
               >
@@ -149,7 +149,7 @@ export function WelcomeScreen({ onGetStarted, onSkip }: WelcomeScreenProps) {
                 </span>
               </div>
               <div className="rounded-xl border border-accent/20 bg-accent/5 p-4">
-                <p className="text-[15px] font-medium leading-6 text-content-primary">
+                <p className="text-reading font-medium leading-6 text-content-primary">
                   {t("“Where should I start with this project?”")}
                 </p>
               </div>
@@ -171,7 +171,7 @@ export function WelcomeScreen({ onGetStarted, onSkip }: WelcomeScreenProps) {
                   <li key={title} className="flex gap-3">
                     <span
                       aria-hidden="true"
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/10 font-mono text-[11px] text-accent"
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/10 font-mono text-meta text-accent"
                     >
                       0{index + 1}
                     </span>
@@ -189,7 +189,7 @@ export function WelcomeScreen({ onGetStarted, onSkip }: WelcomeScreenProps) {
               </p>
             </div>
           </div>
-          <div className="mt-5 max-w-[580px] border-t border-surface-border/20 pt-4">
+          <div className="mt-4 max-w-[640px] border-t border-surface-border/20 pt-4">
             <ConsentCard variant="ask" />
           </div>
         </section>

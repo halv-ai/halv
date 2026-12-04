@@ -435,7 +435,7 @@ export function ConnectGate({
       <section className="mx-auto my-auto flex w-full max-w-[560px] flex-col gap-[18px] py-6">
         <header className="flex flex-col gap-3">
           <div className="mb-4"><StepIndicator step={1} /></div>
-          <h1 className="text-[30px] font-semibold leading-tight tracking-[-0.025em] text-content-primary">
+          <h1 className="text-hero font-semibold leading-tight tracking-[-0.025em] text-content-primary">
             {gateState === "optional" ? t("You're connected. Let's use it.") : t("Bring the account you already use.")}
           </h1>
           <p className="text-sm leading-[22px] text-content-secondary">
@@ -462,7 +462,7 @@ export function ConnectGate({
               </div>
               <button
                 aria-label={t("Sign in as {email}", { email: account.email })}
-                className="min-h-[24px] rounded-md border border-surface-border/30 px-3 text-xs font-semibold text-content-secondary hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:opacity-50"
+                className="min-h-[24px] rounded-md border border-surface-border/30 px-3 text-xs font-semibold text-content-secondary hover:text-content-primary disabled:opacity-50"
                 disabled={walletSignIn.busy || oauthPending || cliLoginPending !== null || cliInstallPendingAgent !== null || !!loginTerminal.sessionId}
                 onClick={() => void walletSignIn.start(provider, account)}
                 type="button"
@@ -481,11 +481,11 @@ export function ConnectGate({
         {gateState === "optional" ? (
           <div className="flex items-center justify-between gap-4 rounded-xl border border-accent/30 bg-accent/5 px-4 py-3" role="status">
             <p className="text-sm font-medium text-content-primary">{t("One account connected. You're ready.")}</p>
-            <button className="shrink-0 rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-accent-contrast hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40" onClick={onContinue} type="button">{t("Choose my first task")} →</button>
+            <button className="shrink-0 rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-accent-contrast hover:bg-accent-strong" onClick={onContinue} type="button">{t("Choose my first task")} →</button>
           </div>
         ) : null}
         <div className="relative flex flex-wrap items-center gap-3.5 rounded-xl border border-accent/35 bg-surface-raised px-[18px] py-4">
-          <span className="absolute -top-[9px] left-4 rounded-full bg-accent-muted px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-accent-strong">
+          <span className="absolute -top-[9px] left-4 rounded-full bg-accent-muted px-2 py-0.5 text-meta font-semibold uppercase tracking-[0.14em] text-accent-strong">
             {t("Recommended")}
           </span>
           <span className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full bg-accent-muted text-accent">
@@ -526,7 +526,7 @@ export function ConnectGate({
           {!chatGptConnected ? (
             <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
               <button
-                className="rounded-md bg-content-primary px-4 py-[9px] text-[13px] font-semibold text-surface-base transition-colors hover:bg-content-secondary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-md bg-content-primary px-4 py-[9px] text-body font-semibold text-surface-base transition-colors hover:bg-content-secondary disabled:cursor-not-allowed disabled:opacity-60"
                 disabled={walletSignIn.busy || oauthPending || cliLoginPending !== null}
                 onClick={() => void loginChatGpt()}
                 type="button"
@@ -541,7 +541,7 @@ export function ConnectGate({
                     {t("{seconds}s elapsed", { seconds: oauthElapsedSeconds })}
                   </span>
                   <button
-                    className="px-1 py-1.5 text-xs font-medium text-content-muted underline-offset-2 hover:text-content-primary hover:underline focus:outline-none focus:ring-2 focus:ring-accent/30"
+                    className="px-1 py-1.5 text-xs font-medium text-content-muted underline-offset-2 hover:text-content-primary hover:underline"
                     onClick={cancelChatGptLogin}
                     type="button"
                   >
@@ -560,7 +560,7 @@ export function ConnectGate({
         {oauthPending ? <p className="rounded-lg border border-accent/20 bg-accent/5 px-4 py-3 text-xs leading-5 text-content-secondary" role="status">{t("Finish signing in in your browser, then return here. This screen will update automatically.")}</p> : null}
         <div className="flex items-center justify-between gap-3">
           <p className="text-xs font-medium text-content-secondary">{t("Or use another account")}</p>
-          <button aria-expanded={otherAgentsOpen} className="rounded py-1 text-xs text-accent underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-accent/40" onClick={() => setOtherAgentsOpen(!otherAgentsOpen)} type="button">{otherAgentsOpen ? t("Show fewer options") : t("Kimi, GLM, or Grok")}</button>
+          <button aria-expanded={otherAgentsOpen} className="rounded py-1 text-xs text-accent underline underline-offset-4" onClick={() => setOtherAgentsOpen(!otherAgentsOpen)} type="button">{otherAgentsOpen ? t("Show fewer options") : t("Kimi, GLM, or Grok")}</button>
         </div>
 
         <div className="divide-y divide-surface-border/20 overflow-hidden rounded-lg border border-surface-border/30 bg-surface-panel">
@@ -620,7 +620,7 @@ export function ConnectGate({
                   {!connected ? (
                     row.agentKind === "zai" || row.agentKind === "grok" ? (
                       <button
-                        className="rounded-md border border-surface-border/30 px-3 py-1.5 text-xs font-semibold text-content-secondary transition-colors hover:bg-surface-panel hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+                        className="rounded-md border border-surface-border/30 px-3 py-1.5 text-xs font-semibold text-content-secondary transition-colors hover:bg-surface-panel hover:text-content-primary"
                         onClick={() => {
                           if (row.agentKind === "zai") {
                             setShowZaiKey((current) => !current);
@@ -637,7 +637,7 @@ export function ConnectGate({
                       </button>
                     ) : (
                       <button
-                        className="rounded-md border border-surface-border/30 px-3 py-1.5 text-xs font-semibold text-content-secondary transition-colors hover:bg-surface-panel hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="rounded-md border border-surface-border/30 px-3 py-1.5 text-xs font-semibold text-content-secondary transition-colors hover:bg-surface-panel hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
                         disabled={
                           walletSignIn.busy ||
                           cliMissing ||
@@ -660,7 +660,7 @@ export function ConnectGate({
                 {cliMissing && managedInstall !== null ? (
                   <div className="mt-2 space-y-1.5 pl-9">
                     <button
-                      className="rounded-md border border-surface-border/30 px-3 py-1.5 text-xs font-semibold text-content-secondary transition-colors hover:bg-surface-panel hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="rounded-md border border-surface-border/30 px-3 py-1.5 text-xs font-semibold text-content-secondary transition-colors hover:bg-surface-panel hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
                       disabled={walletSignIn.busy || cliInstallPendingAgent !== null}
                       onClick={() =>
                         void handleAgentCliInstall(
@@ -719,7 +719,7 @@ export function ConnectGate({
                         >
                           {rowInstallError.message}
                         </p>
-                      <p className="font-mono text-[11px] text-content-muted">
+                      <p className="font-mono text-meta text-content-muted">
                         {t("Or install manually: {command}", {
                           command: row.installHint,
                         })}
@@ -733,18 +733,18 @@ export function ConnectGate({
                     <p className="text-xs text-content-muted">
                       {t("Install the CLI before you log in.")}
                     </p>
-                    <code className="block overflow-x-auto rounded bg-surface-base px-2 py-1 text-[11px] text-content-secondary">
+                    <code className="block overflow-x-auto rounded bg-surface-base px-2 py-1 text-meta text-content-secondary">
                       {row.installHint}
                     </code>
                   </div>
                 ) : null}
                 {cliMissing && managedInstall === null ? (
-                  <p className="mt-2 pl-9 font-mono text-[11px] text-content-muted">
+                  <p className="mt-2 pl-9 font-mono text-meta text-content-muted">
                     {t("Install: {command}", { command: row.installHint })}
                   </p>
                 ) : null}
                 {cliMissing && row.agentKind === "claude" ? (
-                  <p className="mt-1 pl-9 text-[11px] text-content-muted">
+                  <p className="mt-1 pl-9 text-meta text-content-muted">
                     {connected
                       ? t(
                           "Claude Code CLI not found — install to run sessions",
@@ -765,7 +765,7 @@ export function ConnectGate({
                     <input
                       aria-label={t("GLM Coding Plan API key")}
                       autoComplete="off"
-                      className="min-w-0 flex-1 rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30"
+                      className="min-w-0 flex-1 rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary placeholder:text-content-muted"
                       disabled={keyPending !== null}
                       onChange={(event) => setZaiApiKey(event.target.value)}
                       placeholder={t("GLM Coding Plan API key")}
@@ -794,7 +794,7 @@ export function ConnectGate({
                   <input
                     aria-label={t("xAI API key")}
                       autoComplete="off"
-                      className="min-w-0 flex-1 rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30"
+                      className="min-w-0 flex-1 rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary placeholder:text-content-muted"
                       disabled={keyPending !== null}
                       onChange={(event) => setGrokApiKey(event.target.value)}
                     placeholder={t("xAI API key")}
@@ -853,7 +853,7 @@ export function ConnectGate({
           onToggle={handleApiKeySectionToggle}
           open={apiKeySectionOpen}
         >
-          <summary className="w-fit cursor-pointer list-none text-xs text-content-secondary underline underline-offset-2 focus:outline-none focus:ring-2 focus:ring-accent/30">
+          <summary className="w-fit cursor-pointer list-none text-xs text-content-secondary underline underline-offset-2">
             {t(
               "Prefer an API key? Add an OpenAI or Anthropic key instead",
             )}
@@ -959,7 +959,7 @@ function ApiKeyRow({
           <input
             aria-label={t("{label} API key", { label })}
             autoComplete="off"
-            className="min-w-0 flex-1 rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30"
+            className="min-w-0 flex-1 rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary placeholder:text-content-muted"
             disabled={disabled}
             onChange={(event) => onChange(event.target.value)}
             placeholder={placeholder}

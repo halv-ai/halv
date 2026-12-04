@@ -1714,7 +1714,7 @@ export function SettingsPanel({
       : t("Plan {plan}", { plan: accountPlanName });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-surface-sunken/70 p-0 backdrop-blur-sm sm:px-4 sm:py-6">
+    <div className="fixed inset-0 z-overlay flex items-center justify-center bg-surface-sunken/70 p-0 backdrop-blur-sm sm:px-4 sm:py-6">
       <section
         aria-labelledby="settings-title"
         aria-modal="true"
@@ -1734,7 +1734,7 @@ export function SettingsPanel({
             </p>
           </div>
           <button
-            className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
             onClick={onClose}
             type="button"
           >
@@ -1749,7 +1749,7 @@ export function SettingsPanel({
           {settingsCategories.map((category) => (
             <button
               aria-current={activeCategory === category.id ? "page" : undefined}
-              className={`shrink-0 rounded-md px-3 py-2 text-left text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-accent/30 ${
+              className={`shrink-0 rounded-md px-3 py-2 text-left text-xs font-medium transition-colors ${
                 activeCategory === category.id
                   ? "bg-accent/10 text-accent"
                   : "text-content-muted hover:bg-surface-raised hover:text-content-primary"
@@ -1771,7 +1771,7 @@ export function SettingsPanel({
             {settingsCategories.map((category) => (
               <button
                 aria-current={activeCategory === category.id ? "page" : undefined}
-                className={`settings-category flex items-start gap-3 rounded-xl px-3 py-3 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-accent/30 ${
+                className={`settings-category flex items-start gap-3 rounded-xl px-3 py-3 text-left transition-colors ${
                   activeCategory === category.id
                     ? "bg-accent/10 text-accent"
                     : "text-content-muted hover:bg-surface-raised hover:text-content-primary"
@@ -1782,7 +1782,7 @@ export function SettingsPanel({
               >
                 <SettingsCategoryIcon category={category.id} />
                 <span><span className="block text-sm font-medium">{category.label}</span>
-                <span className="mt-1 block text-[11px] leading-4 opacity-75">
+                <span className="mt-1 block text-meta leading-4 opacity-75">
                   {category.description}
                 </span></span>
               </button>
@@ -1833,7 +1833,7 @@ export function SettingsPanel({
                     )}
                   </p>
                   <button
-                    className="mt-3 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40"
+                    className="mt-3 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong"
                     onClick={onHalvSignIn}
                     type="button"
                   >
@@ -1868,7 +1868,7 @@ export function SettingsPanel({
                   {paymentIssueMessage(paymentIssue, t)}
                 </p>
                 <button
-                  className="mt-3 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="mt-3 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
                   disabled={billingPending !== null}
                   onClick={() => void openBillingPortal()}
                   type="button"
@@ -1886,7 +1886,7 @@ export function SettingsPanel({
             {accountSignedIn ? (
             <div className="flex flex-wrap gap-2">
               <button
-                className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
                 disabled={accountRefreshPending}
                 onClick={() => void refreshAccount()}
                 type="button"
@@ -1896,7 +1896,7 @@ export function SettingsPanel({
                   : t("Refresh status")}
               </button>
               <button
-                className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
                 disabled={accountSignOutPending}
                 onClick={() => void accountSignOut()}
                 type="button"
@@ -1907,7 +1907,7 @@ export function SettingsPanel({
               </button>
               {billingPortalAvailable ? (
                 <button
-                  className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
                   disabled={billingPending !== null}
                   onClick={() => void openBillingPortal()}
                   type="button"
@@ -1923,14 +1923,14 @@ export function SettingsPanel({
             {billingCancellationAvailable ? (
               <div>
                 <button
-                  className="inline-flex text-xs text-content-muted underline-offset-4 hover:text-content-primary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex text-xs text-content-muted underline-offset-4 hover:text-content-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50"
                   disabled={billingPending !== null}
                   onClick={() => void openBillingPortal()}
                   type="button"
                 >
                   {t("Cancel subscription")}
                 </button>
-                <p className="mt-1 text-[11px] leading-4 text-content-muted">
+                <p className="mt-1 text-meta leading-4 text-content-muted">
                   {t("Review or cancel your subscription securely in Stripe.")}
                 </p>
               </div>
@@ -1942,11 +1942,11 @@ export function SettingsPanel({
                     {t("Invite a friend")}
                   </h5>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <code className="rounded-md bg-surface-sunken px-2 py-1 font-mono text-xs tracking-[0.12em] text-content-primary">
+                    <code className="rounded-md bg-surface-sunken px-2 py-1 text-xs tracking-[0.12em] text-content-primary">
                       {accountReferral.code}
                     </code>
                     <button
-                      className="rounded-md border border-surface-border/30 px-2.5 py-1.5 text-xs text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+                      className="rounded-md border border-surface-border/30 px-2.5 py-1.5 text-xs text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
                       onClick={() =>
                         void copyReferralLink(accountReferral.link)
                       }
@@ -2020,7 +2020,7 @@ export function SettingsPanel({
 
             <button
               aria-pressed={memoriesEnabled}
-              className={`flex w-full items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-accent/30 ${
+              className={`flex w-full items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors ${
                 memoriesEnabled
                   ? "border-accent/60 bg-accent/10 text-content-primary"
                   : "border-surface-border/30 text-content-secondary hover:bg-surface-raised"
@@ -2136,7 +2136,7 @@ export function SettingsPanel({
               </p>
             </div>
             <button
-              className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+              className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
               onClick={onOpenBrowserSettings}
               type="button"
             >
@@ -2159,7 +2159,7 @@ export function SettingsPanel({
               </p>
             </div>
             <button
-              className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+              className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
               onClick={onOpenKeyboardShortcuts}
               type="button"
             >
@@ -2315,7 +2315,7 @@ export function SettingsPanel({
             <label className="space-y-1 text-xs text-content-muted">
               <span>{t("Provider")}</span>
               <select
-                className="w-full rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
+                className="w-full rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary"
                 disabled={credentialProfileAddPending}
                 onChange={(event) =>
                   setCredentialProfileProvider(
@@ -2334,7 +2334,7 @@ export function SettingsPanel({
             <label className="space-y-1 text-xs text-content-muted">
               <span>{t("Name")}</span>
               <input
-                className="w-full rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30"
+                className="w-full rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary placeholder:text-content-muted"
                 disabled={credentialProfileAddPending}
                 onChange={(event) => setCredentialProfileName(event.target.value)}
                 placeholder={t("Work account")}
@@ -2344,7 +2344,7 @@ export function SettingsPanel({
             <label className="space-y-1 text-xs text-content-muted sm:col-span-2">
               <span>{t("API key")}</span>
               <input
-                className="w-full rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30"
+                className="w-full rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary placeholder:text-content-muted"
                 disabled={credentialProfileAddPending}
                 onChange={(event) =>
                   setCredentialProfileSecret(event.target.value)
@@ -2362,7 +2362,7 @@ export function SettingsPanel({
               ) : null}
             </label>
             <button
-              className="w-fit rounded-md bg-content-primary px-3 py-2 text-sm font-semibold text-surface-base transition-colors duration-150 hover:bg-content-secondary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-60 sm:col-span-2"
+              className="w-fit rounded-md bg-content-primary px-3 py-2 text-sm font-semibold text-surface-base transition-colors duration-150 hover:bg-content-secondary disabled:cursor-not-allowed disabled:opacity-60 sm:col-span-2"
               disabled={credentialProfileAddPending}
               type="submit"
             >
@@ -2428,7 +2428,7 @@ export function SettingsPanel({
                         </p>
                       </div>
                       <span
-                        className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] ${
+                        className={`rounded-full border px-2 py-0.5 text-meta font-semibold uppercase tracking-[0.08em] ${
                           profile.status === "active"
                             ? "border-accent/35 bg-accent/10 text-accent"
                             : profile.status === "invalid"
@@ -2447,7 +2447,7 @@ export function SettingsPanel({
                           aria-label={t("Priority for {name}", {
                             name: profile.name,
                           })}
-                          className="w-20 rounded-md border border-surface-border/30 bg-surface-raised px-2 py-1.5 text-content-primary outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
+                          className="w-20 rounded-md border border-line-strong bg-surface-raised px-2 py-1.5 text-content-primary"
                           disabled={busy || anotherProfileBusy}
                           inputMode="numeric"
                           onChange={(event) =>
@@ -2491,7 +2491,7 @@ export function SettingsPanel({
                             name: profile.name,
                           })}
                           autoFocus
-                          className="min-w-0 flex-1 rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
+                          className="min-w-0 flex-1 rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary"
                           disabled={busy}
                           onChange={(event) =>
                             setCredentialProfileRenameName(event.target.value)
@@ -2600,7 +2600,7 @@ export function SettingsPanel({
               </p>
             </div>
             <select
-              className="w-full max-w-xs rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
+              className="w-full max-w-xs rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary"
               id="settings-language"
               onChange={(event) =>
                 onLanguageChange(event.target.value as LanguagePreference)
@@ -2632,7 +2632,7 @@ export function SettingsPanel({
               {themePreferences.map((theme) => (
                 <button
                   aria-pressed={themePreference === theme}
-                  className={`rounded px-3 py-1.5 text-sm capitalize transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-accent/30 ${
+                  className={`rounded px-3 py-1.5 text-sm capitalize transition-colors duration-150 ${
                     themePreference === theme
                       ? "bg-accent text-accent-contrast"
                       : "text-content-secondary hover:bg-surface-panel hover:text-content-primary"
@@ -2701,7 +2701,7 @@ export function SettingsPanel({
               {(["none", "friendly", "pragmatic"] as const).map((option) => (
                 <button
                   aria-pressed={personality === option}
-                  className={`rounded-md border px-3 py-2 text-sm capitalize transition-colors focus:outline-none focus:ring-2 focus:ring-accent/30 ${
+                  className={`rounded-md border px-3 py-2 text-sm capitalize transition-colors ${
                     personality === option
                       ? "border-accent/60 bg-accent/10 text-content-primary"
                       : "border-surface-border/30 text-content-secondary hover:bg-surface-raised"
@@ -2747,7 +2747,7 @@ export function SettingsPanel({
               {(["off", "lite", "full", "ultra"] as const).map((option) => (
                 <button
                   aria-pressed={ponytail === option}
-                  className={`rounded-md border px-3 py-2 text-sm capitalize transition-colors focus:outline-none focus:ring-2 focus:ring-accent/30 ${
+                  className={`rounded-md border px-3 py-2 text-sm capitalize transition-colors ${
                     ponytail === option
                       ? "border-accent/60 bg-accent/10 text-content-primary"
                       : "border-surface-border/30 text-content-secondary hover:bg-surface-raised"
@@ -2780,7 +2780,7 @@ export function SettingsPanel({
             hidden={activeCategory !== "jev"}
           >
             <div className="rounded-xl border border-accent/40 bg-accent/10 p-5">
-              <p className="text-xs font-bold uppercase tracking-[0.24em] text-accent">
+              <p className="text-xs font-semibold uppercase tracking-[0.24em] text-accent">
                 JEV
               </p>
               <h4 className="mt-2 text-xl font-semibold text-content-primary">
@@ -2794,7 +2794,7 @@ export function SettingsPanel({
             </div>
             <button
               aria-pressed={taskRouting}
-              className={`flex w-full items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-accent/30 ${
+              className={`flex w-full items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors ${
                 taskRouting
                   ? "border-accent/60 bg-accent/10 text-content-primary"
                   : "border-surface-border/30 text-content-secondary hover:bg-surface-raised"
@@ -2860,7 +2860,7 @@ export function SettingsPanel({
                 ).map((option) => (
                   <button
                     aria-pressed={briefSharing === option.answer}
-                    className={`rounded-md border px-3 py-2 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-accent/30 ${
+                    className={`rounded-md border px-3 py-2 text-sm transition-colors ${
                       briefSharing === option.answer
                         ? "border-accent/60 bg-accent/10 text-content-primary"
                         : "border-surface-border/30 text-content-secondary hover:bg-surface-raised"
@@ -2914,7 +2914,7 @@ export function SettingsPanel({
             ).map((toggle) => (
               <button
                 aria-pressed={toggle.value}
-                className={`flex w-full items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-accent/30 ${
+                className={`flex w-full items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors ${
                   toggle.value
                     ? "border-accent/60 bg-accent/10 text-content-primary"
                     : "border-surface-border/30 text-content-secondary hover:bg-surface-raised"
@@ -2975,7 +2975,7 @@ export function SettingsPanel({
                       </span>
                       <select
                         aria-label={`${routingTierLabel(tier, t)} ${t("Agent")}`}
-                        className="mt-2 w-full rounded-md border border-surface-border/40 bg-surface-panel px-3 py-2 text-sm font-medium text-content-primary outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
+                        className="mt-2 w-full rounded-md border border-line-strong bg-surface-panel px-3 py-2 text-sm font-medium text-content-primary"
                         disabled={
                           preferencesLoadState !== "loaded" ||
                           routingTierAgentsSavePending ||
@@ -3061,7 +3061,7 @@ export function SettingsPanel({
                   aria-describedby="subagent-concurrency-description"
                   aria-invalid={preferencesError ? true : undefined}
                   autoComplete="off"
-                  className="w-full rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none transition-colors duration-150 placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="w-full rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary transition-colors duration-150 placeholder:text-content-muted disabled:cursor-not-allowed disabled:opacity-50"
                   disabled={
                     preferencesLoadState !== "loaded" || preferencesSavePending
                   }
@@ -3080,7 +3080,7 @@ export function SettingsPanel({
                 />
               </div>
               <button
-                className="rounded-md bg-content-primary px-3 py-2 text-sm font-semibold text-surface-base transition-colors duration-150 hover:bg-content-secondary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-md bg-content-primary px-3 py-2 text-sm font-semibold text-surface-base transition-colors duration-150 hover:bg-content-secondary disabled:cursor-not-allowed disabled:opacity-60"
                 disabled={
                   preferencesLoadState !== "loaded" ||
                   preferencesSavePending ||
@@ -3094,7 +3094,7 @@ export function SettingsPanel({
 
             {preferencesLoadState === "error" ? (
               <button
-                className="w-fit rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+                className="w-fit rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
                 onClick={() =>
                   setPreferencesLoadAttempt((attempt) => attempt + 1)
                 }
@@ -3158,7 +3158,7 @@ export function SettingsPanel({
 
             <div className="flex flex-wrap gap-2">
               <button
-                className="rounded-md bg-content-primary px-3 py-2 text-sm font-semibold text-surface-base transition-colors duration-150 hover:bg-content-secondary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-md bg-content-primary px-3 py-2 text-sm font-semibold text-surface-base transition-colors duration-150 hover:bg-content-secondary disabled:cursor-not-allowed disabled:opacity-60"
                 disabled={diagnosticsPending || diagnosticsExportPending}
                 onClick={() => void runLocalDiagnostics()}
                 type="button"
@@ -3168,7 +3168,7 @@ export function SettingsPanel({
                   : t("Run local diagnostics")}
               </button>
               <button
-                className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
                 disabled={diagnosticsPending || diagnosticsExportPending}
                 onClick={() => void exportSupportReport()}
                 type="button"
@@ -3217,7 +3217,7 @@ export function SettingsPanel({
                           {label}
                         </p>
                         <span
-                          className={`text-[10px] font-semibold uppercase tracking-wide ${diagnosticStatusClass(component.status)}`}
+                          className={`text-meta font-semibold uppercase tracking-wide ${diagnosticStatusClass(component.status)}`}
                         >
                           {diagnosticStatusLabel(component.status, t)}
                         </span>
@@ -3327,7 +3327,7 @@ export function SettingsPanel({
               <div className="flex flex-wrap gap-2">
                 {updateStatus?.state === "ready" && !updateBlockers ? (
                   <button
-                    className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
                     disabled={appUpdate.pending === "restart"}
                     onClick={() => void appUpdateStore.restart(false)}
                     type="button"
@@ -3337,7 +3337,7 @@ export function SettingsPanel({
                 ) : null}
                 {updateStatus?.state === "available" && updateCanInstall ? (
                   <button
-                    className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
                     disabled={appUpdate.pending === "download"}
                     onClick={() => void appUpdateStore.download()}
                     type="button"
@@ -3346,7 +3346,7 @@ export function SettingsPanel({
                   </button>
                 ) : null}
                 <button
-                  className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
                   disabled={
                     updateStatus?.state === "checking" ||
                     updateBusy ||
@@ -3404,7 +3404,7 @@ export function SettingsPanel({
                   {!updateSnapshot.restartWhenIdle &&
                   updateBlockers.chatReplies + updateBlockers.guiAgentSessions > 0 ? (
                     <button
-                      className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+                      className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
                       disabled={appUpdate.pending === "restartWhenIdle"}
                       onClick={() => void appUpdateStore.restartWhenIdle()}
                       type="button"
@@ -3413,7 +3413,7 @@ export function SettingsPanel({
                     </button>
                   ) : null}
                   <button
-                    className="rounded-md border border-surface-border/40 px-3 py-1.5 text-xs text-content-primary transition-colors duration-150 hover:bg-surface-raised focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="rounded-md border border-surface-border/40 px-3 py-1.5 text-xs text-content-primary transition-colors duration-150 hover:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-60"
                     disabled={appUpdate.pending === "restart"}
                     onClick={() => void appUpdateStore.restart(true)}
                     type="button"
@@ -3421,7 +3421,7 @@ export function SettingsPanel({
                     {t("Restart now")}
                   </button>
                   <button
-                    className="rounded-md px-3 py-1.5 text-xs text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+                    className="rounded-md px-3 py-1.5 text-xs text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
                     onClick={() => void appUpdateStore.cancelRestart()}
                     type="button"
                   >
@@ -3506,7 +3506,7 @@ export function SettingsPanel({
               supervisorStatus.supervisorStale &&
               !supervisorRestartConfirmation ? (
                 <button
-                  className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
                   disabled={supervisorRestartPending}
                   onClick={() => void restartSupervisor(false)}
                   type="button"
@@ -3531,7 +3531,7 @@ export function SettingsPanel({
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
-                    className="rounded-md border border-danger/40 bg-danger-surface/55 px-3 py-1.5 text-xs font-semibold text-danger transition-colors duration-150 hover:bg-danger-surface focus:outline-none focus:ring-2 focus:ring-danger/40 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="rounded-md border border-danger/40 bg-danger-surface/55 px-3 py-1.5 text-xs font-semibold text-danger transition-colors duration-150 hover:bg-danger-surface disabled:cursor-not-allowed disabled:opacity-60"
                     disabled={supervisorRestartPending}
                     onClick={() => void restartSupervisor(true)}
                     type="button"
@@ -3541,7 +3541,7 @@ export function SettingsPanel({
                       : t("End sessions and restart")}
                   </button>
                   <button
-                    className="rounded-md px-3 py-1.5 text-xs text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="rounded-md px-3 py-1.5 text-xs text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-60"
                     disabled={supervisorRestartPending}
                     onClick={() => {
                       setSupervisorRestartConfirmation(null);
@@ -3592,7 +3592,7 @@ export function SettingsPanel({
                 <div className="flex flex-wrap gap-2">
                   {headroomEnabled && headroomUpdateAvailable ? (
                     <button
-                      className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
                       disabled={headroomUpdatePending || restartPending}
                       onClick={() => void updateHeadroom()}
                       type="button"
@@ -3603,7 +3603,7 @@ export function SettingsPanel({
                     </button>
                   ) : null}
                   <button
-                    className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
                     disabled={
                       restartPending || sidecarInstalling || headroomUpdatePending
                     }
@@ -3724,7 +3724,7 @@ export function SettingsPanel({
                   </div>
                   {sidecar?.state === "notInstalled" ? (
                     <button
-                      className="shrink-0 rounded-md bg-content-primary px-3 py-2 text-sm font-semibold text-surface-base transition-colors duration-150 hover:bg-content-secondary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-60"
+                      className="shrink-0 rounded-md bg-content-primary px-3 py-2 text-sm font-semibold text-surface-base transition-colors duration-150 hover:bg-content-secondary disabled:cursor-not-allowed disabled:opacity-60"
                       disabled={installPending}
                       onClick={() => void installHeadroom()}
                       type="button"
@@ -3737,7 +3737,7 @@ export function SettingsPanel({
                 </div>
 
                 {installLog.length > 0 ? (
-                  <div className="max-h-44 overflow-y-auto rounded-md border border-surface-border/25 bg-surface-sunken/55 p-3 font-mono text-[11px] leading-relaxed text-content-secondary">
+                  <div className="max-h-44 overflow-y-auto rounded-md border border-surface-border/25 bg-surface-sunken/55 p-3 font-mono text-meta leading-relaxed text-content-secondary">
                     {installLog.map((line, index) => (
                       <div key={`${index}-${line}`}>{line}</div>
                     ))}

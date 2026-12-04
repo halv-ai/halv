@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { UI_FONT_SIZE_STORAGE_KEY } from "../../src/uiFontSize";
 import { openVisualState } from "./capture";
 
 // Usage events are opt-in (ADR 0021). The welcome screen and the first-run
@@ -142,23 +143,116 @@ for (const [width, height, answer, consent] of [
   });
 }
 
-for (const key of ["PageDown", "Space"]) {
-  test(`${key} scrolls the welcome screen at the minimum size`, async ({ page }) => {
+for (const [key, theme, savedSize] of [
+  ["PageDown", "light", null],
+  ["Space", "dark", null],
+  ["PageDown", "dark", 20],
+  ["Space", "light", 20],
+] as const) {
+  const size = savedSize === null ? "default font" : `${savedSize}px font`;
+  test(`${key} scrolls the welcome screen at the minimum size (${theme}, ${size})`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 900, height: 640 });
-    await openVisualState(page, "welcome", "consent=unset");
+    if (savedSize !== null) {
+      await page.addInitScript(({ key, size }) => localStorage.setItem(key, String(size)), {
+        key: UI_FONT_SIZE_STORAGE_KEY, size: savedSize,
+      });
+    }
+    await openVisualState(page, "welcome", `consent=unset&theme=${theme}`);
+    if (savedSize !== null) {
+      await expect(page.locator("html")).toHaveCSS("font-size", `${savedSize}px`);
+    }
     const main = page.getByRole("main");
     const share = askCard(page).getByRole("button", { name: YES, exact: true });
     await page.keyboard.press("Tab");
     await expect(main).toBeFocused();
-    // The focus ring of the scroller shows.
-    expect(await main.evaluate((element) => {
-      const style = getComputedStyle(element);
-      return [style.outlineStyle, style.outlineWidth];
-    })).toEqual(["solid", "2px"]);
+    const outline = await main.evaluate((element) => {
+      const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(element);
+      const { left, top, right, bottom } = element.getBoundingClientRect();
+      const outset = parseFloat(outlineWidth) + parseFloat(outlineOffset);
+      // The scroller touches both sides and the bottom of the viewport.
+      const fits = left - outset >= 0 && top - outset >= 0
+        && right + outset <= innerWidth && bottom + outset <= innerHeight;
+      return { outlineStyle, outlineWidth, outlineOffset, fits };
+    });
+    expect(outline).toEqual({
+      outlineStyle: "solid", outlineWidth: "2px", outlineOffset: "-2px", fits: true,
+    });
+    await testInfo.attach("welcome scroller focus", {
+      body: await page.screenshot(), contentType: "image/png",
+    });
     await expect(share).not.toBeInViewport();
     await page.keyboard.press(key);
     await expect(share).toBeInViewport({ ratio: 1 });
+    await expect(main).toBeFocused();
     await expectWindowControlsClear(page);
+  });
+}
+
+async function renderedChoiceStyle(button: Locator) {
+  return button.evaluate((element) => {
+    function rgba(value: string) {
+      const match = /^rgba?\(([^)]+)\)$/.exec(value);
+      if (!match) throw new Error(`Expected a computed sRGB color, got ${value}`);
+      const [r, g, b, alpha = 1] = match[1].split(",").map(Number);
+      return { rgb: [r, g, b], alpha };
+    }
+    function over(color: ReturnType<typeof rgba>, backdrop: number[]) {
+      return color.rgb.map((channel, i) => color.alpha * channel + (1 - color.alpha) * backdrop[i]);
+    }
+    function luminance(rgb: number[]) {
+      const weights = [0.2126, 0.7152, 0.0722];
+      return rgb.reduce((sum, value, i) => {
+        const channel = value / 255;
+        const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        return sum + weights[i] * linear;
+      }, 0);
+    }
+    function contrast(a: number[], b: number[]) {
+      const [lo, hi] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+      return (hi + 0.05) / (lo + 0.05);
+    }
+    const style = getComputedStyle(element);
+    const panel = rgba(getComputedStyle(element.closest(".consent-card")!).backgroundColor);
+    if (panel.alpha !== 1) throw new Error("Expected an opaque consent panel");
+    const fill = over(rgba(style.backgroundColor), panel.rgb);
+    const backdrop = style.backgroundClip === "border-box" ? fill : panel.rgb;
+    const border = over(rgba(style.borderTopColor), backdrop);
+    return {
+      againstPanel: contrast(border, panel.rgb),
+      againstFill: contrast(border, fill),
+      border: style.borderTop,
+      fill: style.backgroundColor,
+      text: style.color,
+      weight: style.fontWeight,
+    };
+  });
+}
+
+for (const theme of ["light", "dark"]) {
+  test(`both welcome consent choices have contrasting borders (${theme})`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 900, height: 640 });
+    await openVisualState(page, "welcome", `consent=unset&theme=${theme}`);
+    const card = askCard(page);
+    const measurements = [];
+    for (const name of [YES, NO]) {
+      const button = card.getByRole("button", { name, exact: true });
+      await expect(button).toBeEnabled();
+      await button.scrollIntoViewIfNeeded();
+      await page.mouse.move(10, 10);
+      const rest = await renderedChoiceStyle(button);
+      await button.hover();
+      const hover = await renderedChoiceStyle(button);
+      measurements.push({ rest, hover });
+      for (const [state, style] of Object.entries({ rest, hover })) {
+        expect(style.border).toMatch(/^1px solid /);
+        expect.soft(style.againstPanel, `${theme} ${name} ${state}: border against panel`).toBeGreaterThanOrEqual(3);
+        expect.soft(style.againstFill, `${theme} ${name} ${state}: border against fill`).toBeGreaterThanOrEqual(3);
+      }
+    }
+    expect(measurements[1]).toEqual(measurements[0]);
+    await testInfo.attach("consent border measurements", {
+      body: JSON.stringify(measurements, null, 2), contentType: "application/json",
+    });
   });
 }
 

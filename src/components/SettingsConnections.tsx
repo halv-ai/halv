@@ -306,7 +306,7 @@ function RotationPercentField({ field, label, min, value }: { field: "startPerce
       <span>{label}</span>
       <span className="flex items-center gap-1">
         <input
-          className="w-16 rounded-md border border-surface-border/30 bg-surface-raised px-2 py-1 text-xs tabular-nums text-content-primary outline-none transition-colors duration-150 focus:border-accent focus:ring-2 focus:ring-accent/30"
+          className="w-16 rounded-md border border-line-strong bg-surface-raised px-2 py-1 text-xs tabular-nums text-content-primary transition-colors duration-150"
           inputMode="numeric"
           max={AUTO_ROTATION_MAX_PERCENT}
           min={min}

@@ -243,11 +243,11 @@ export function SavingsPanel({
       }
     >
       {drawer ? (
-        <div className="mb-3 flex items-center justify-between gap-3 font-mono text-[10px] text-content-muted">
+        <div className="mb-3 flex items-center justify-between gap-3 font-mono text-meta text-content-muted">
           <span>{t("last 7 days")}</span>
           {(weeklyTokensSaved ?? 0) > 0 ? (
             <button
-              className="rounded-md border border-surface-border/30 px-2 py-1 text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+              className="rounded-md border border-surface-border/30 px-2 py-1 text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
               onClick={() =>
                 setReceiptData(
                   buildReceiptData({
@@ -271,7 +271,7 @@ export function SavingsPanel({
         <button
           aria-controls="live-savings-details"
           aria-expanded={!effectiveCollapsed}
-          className={`flex w-full items-center justify-between gap-3 text-left focus:outline-none focus:ring-2 focus:ring-accent/35 ${
+          className={`flex w-full items-center justify-between gap-3 text-left ${
             effectiveCollapsed ? "rounded-md px-1 py-1" : ""
           }`}
           onClick={() => {
@@ -282,7 +282,7 @@ export function SavingsPanel({
         >
         {effectiveCollapsed ? (
           <>
-            <span className="min-w-0 font-mono text-[11px] text-content-muted">
+            <span className="min-w-0 font-mono text-meta text-content-muted">
               <span className="block truncate">
                 <span className="font-semibold text-accent">
                   {collapsedCaption}
@@ -290,7 +290,7 @@ export function SavingsPanel({
                 {collapsedAllTime ? ` · ${collapsedAllTime}` : ""}
               </span>
               {collapsedWindow ? (
-                <span className="mt-0.5 block truncate text-[10px]">
+                <span className="mt-0.5 block truncate text-meta">
                   {collapsedWindow.window.remainingPercent == null
                     ? t("{provider} {window} —", {
                         provider: collapsedWindow.group.label,
@@ -310,17 +310,17 @@ export function SavingsPanel({
                 </span>
               ) : null}
             </span>
-            <span className="shrink-0 font-mono text-[10px] text-content-muted" aria-hidden>
+            <span className="shrink-0 font-mono text-meta text-content-muted" aria-hidden>
               {"\u25be"}
             </span>
           </>
         ) : (
           <>
-            <span className="flex min-w-0 items-center gap-2 font-mono text-[10px] uppercase tracking-[0.18em] text-accent dark:text-accent">
+            <span className="flex min-w-0 items-center gap-2 text-meta uppercase tracking-[0.18em] text-accent dark:text-accent">
               <span aria-hidden>{"\u25b4"}</span>
               <span className="truncate">{t("LIVE SAVINGS")}</span>
             </span>
-            <span className="shrink-0 font-mono text-[10px] tracking-[0.14em] text-content-muted dark:text-content-muted">
+            <span className="shrink-0 text-meta tracking-[0.14em] text-content-muted dark:text-content-muted">
               {t("last 7 days")}
             </span>
           </>
@@ -350,17 +350,17 @@ export function SavingsPanel({
         <div className={drawer ? "" : "mt-3"} id="live-savings-details">
           <div className="flex items-end justify-between gap-3">
             <div className="min-w-0">
-              <div className="truncate text-3xl font-bold leading-none text-accent dark:text-accent">
+              <div className="truncate text-3xl font-semibold leading-none text-accent dark:text-accent">
                 {weekAmount}
               </div>
-              <div className="mt-1 font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted dark:text-content-muted">
+              <div className="mt-1 text-meta uppercase tracking-[0.16em] text-content-muted dark:text-content-muted">
                 {t("saved at API prices")}
               </div>
-              <div className="mt-1 font-mono text-[10px] text-content-muted dark:text-content-muted">
+              <div className="mt-1 font-mono text-meta text-content-muted dark:text-content-muted">
                 {t("{tokens} tokens kept out of context", { tokens: weekTokens })}
               </div>
               {notMeasured || liveMeasurementNote ? (
-                <div className="mt-1 font-mono text-[10px] text-content-muted dark:text-content-muted">
+                <div className="mt-1 font-mono text-meta text-content-muted dark:text-content-muted">
                   {liveMeasurementNote ?? t("Not measured")}
                 </div>
               ) : null}
@@ -372,7 +372,7 @@ export function SavingsPanel({
 
           <div className="my-3 h-px bg-surface-border/30 dark:bg-surface-border/30" />
 
-          <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.18em] text-content-muted dark:text-content-muted">
+          <div className="mb-2 text-meta uppercase tracking-[0.18em] text-content-muted dark:text-content-muted">
             {t("By source")}
           </div>
           <div className="space-y-2">
@@ -410,12 +410,12 @@ export function SavingsPanel({
               }
             />
             {dollarsSince ? (
-              <div className="text-right font-mono text-[10px] text-content-muted">
+              <div className="text-right font-mono text-meta text-content-muted">
                 {t("since {date}", { date: dollarsSince })}
               </div>
             ) : null}
             {dollarsSince && legacyTokens > 0 ? (
-              <div className="text-right font-mono text-[10px] text-content-muted">
+              <div className="text-right font-mono text-meta text-content-muted">
                 {t("Before {date}: {tokens} tokens saved", {
                   date: dollarsSince,
                   tokens: formatCompactTokens(legacyTokens),
@@ -430,7 +430,7 @@ export function SavingsPanel({
             controls={
               <span
                 aria-label={t("Unit")}
-                className="flex overflow-hidden rounded border border-surface-border/30 font-mono text-[10px]"
+                className="flex overflow-hidden rounded border border-surface-border/30 font-mono text-meta"
                 role="group"
               >
                 {(["dollars", "tokens"] as const).map((unit) => (
@@ -466,12 +466,12 @@ export function SavingsPanel({
             stats={stats}
           />
           <SavingsByAgentSection usageByLane={stats?.usageByLane ?? []} />
-          <p className="mt-4 text-[11px] leading-4 text-content-muted">
+          <p className="mt-4 text-meta leading-4 text-content-muted">
             {t(
               "Savings use API prices for the model that ran. On a subscription plan, they are not a refund.",
             )}{" "}
             <button
-              className="text-accent underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              className="text-accent underline-offset-2 hover:underline"
               onClick={openSavingsMethod}
               type="button"
             >
@@ -540,7 +540,7 @@ function SavingsByAgentSection({ usageByLane }: { usageByLane: LaneUsage[] }) {
   return (
     <div className="mt-3">
       <div className="my-3 h-px bg-surface-border/30 dark:bg-surface-border/30" />
-      <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.18em] text-content-muted dark:text-content-muted">
+      <div className="mb-2 text-meta uppercase tracking-[0.18em] text-content-muted dark:text-content-muted">
         {t("By agent")}
       </div>
       <div className="space-y-3">
@@ -550,7 +550,7 @@ function SavingsByAgentSection({ usageByLane }: { usageByLane: LaneUsage[] }) {
               <span className="truncate text-xs text-content-secondary dark:text-content-secondary">
                 {row.label}
               </span>
-              <span className="shrink-0 whitespace-nowrap text-right font-mono text-[10px] text-content-muted dark:text-content-muted">
+              <span className="shrink-0 whitespace-nowrap text-right font-mono text-meta text-content-muted dark:text-content-muted">
                 {t("{count} requests", {
                   count: formatNumber(row.requests),
                 })}
@@ -597,7 +597,7 @@ function ApiUsageSection({
   return (
     <div className="mt-3">
       <div className="my-3 h-px bg-surface-border/30 dark:bg-surface-border/30" />
-      <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.18em] text-content-muted dark:text-content-muted">
+      <div className="mb-2 text-meta uppercase tracking-[0.18em] text-content-muted dark:text-content-muted">
         {t("API USAGE")}
       </div>
       <div className="space-y-2">
@@ -609,7 +609,7 @@ function ApiUsageSection({
         <MetricRow label={t("Balance")} value={t("Provider console")} />
       </div>
       <UnattributedUsageLine requests={unattributedRequests} />
-      <p className="mt-2 text-[10px] leading-relaxed text-content-muted dark:text-content-muted">
+      <p className="mt-2 text-meta leading-relaxed text-content-muted dark:text-content-muted">
         {t(
           "Proxy-observed traffic. Exact OpenAI and Claude balances require provider Admin credentials.",
         )}
@@ -657,7 +657,7 @@ function UnattributedUsageLine({ requests }: { requests: number }) {
   }
 
   return (
-    <p className="mt-2 text-[10px] leading-relaxed text-content-muted dark:text-content-muted">
+    <p className="mt-2 text-meta leading-relaxed text-content-muted dark:text-content-muted">
       {t("{count} requests not attributed to a session", {
         count: formatNumber(requests),
       })}
@@ -721,7 +721,7 @@ export function SavingsSparkline({
           ))}
       </div>
       {compact ? null : (
-        <div className="mt-1 flex flex-wrap justify-end gap-x-1 font-mono text-[9px] uppercase tracking-[0.04em] text-content-muted">
+        <div className="mt-1 flex flex-wrap justify-end gap-x-1 text-meta uppercase tracking-[0.04em] text-content-muted">
           <span>{t("recent calls")}</span>
         </div>
       )}
@@ -751,13 +751,13 @@ function PlanWindowSection({ groups }: { groups: ProviderPlanWindowGroup[] }) {
   return (
     <div className="mt-3">
       <div className="my-3 h-px bg-surface-border/30 dark:bg-surface-border/30" />
-      <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.18em] text-content-muted dark:text-content-muted">
+      <div className="mb-2 text-meta uppercase tracking-[0.18em] text-content-muted dark:text-content-muted">
         {t("PLAN WINDOWS")}
       </div>
       <div className="space-y-2">
         {groups.map((group) => (
           <div className="space-y-1" key={group.id}>
-            <div className="min-w-0 truncate font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-content-secondary">
+            <div className="min-w-0 truncate text-meta font-semibold uppercase tracking-[0.12em] text-content-secondary">
               {group.label}
             </div>
             {group.windows.map((window) => (
@@ -775,7 +775,7 @@ function PlanWindowSection({ groups }: { groups: ProviderPlanWindowGroup[] }) {
                       })
                 }
               >
-                <span className="font-mono text-[10px] text-content-secondary dark:text-content-secondary">
+                <span className="font-mono text-meta text-content-secondary dark:text-content-secondary">
                   {window.label || "\u2014"}
                 </span>
                 <span className="h-1.5 overflow-hidden rounded-full bg-surface-border/30 dark:bg-surface-border/30">
@@ -786,7 +786,7 @@ function PlanWindowSection({ groups }: { groups: ProviderPlanWindowGroup[] }) {
                     />
                   )}
                 </span>
-                <span className="whitespace-nowrap text-right font-mono text-[10px] text-content-primary dark:text-content-primary">
+                <span className="whitespace-nowrap text-right font-mono text-meta text-content-primary dark:text-content-primary">
                   {window.remainingPercent == null
                     ? t("No activity in this window yet.")
                     : `${formatNumber(window.remainingPercent)}% \u00b7 ${formatResetCountdown(window.resetsAt, t)}`}
@@ -794,7 +794,7 @@ function PlanWindowSection({ groups }: { groups: ProviderPlanWindowGroup[] }) {
               </div>
             ))}
             {group.unavailableReason ? (
-              <p className="text-[10px] leading-relaxed text-content-muted dark:text-content-muted">
+              <p className="text-meta leading-relaxed text-content-muted dark:text-content-muted">
                 {group.unavailableReason}
               </p>
             ) : null}

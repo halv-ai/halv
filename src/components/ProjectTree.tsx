@@ -443,7 +443,7 @@ function AgentRowItem<T extends TreeTerminal>({
           ) : (
             <span className="min-w-0 flex-1">
               <span
-                className={`block truncate text-[13px] ${emphasized ? "font-semibold" : "font-normal"}`}
+                className={`block truncate text-body ${emphasized ? "font-semibold" : "font-normal"}`}
               >
                 {row.title}
               </span>
@@ -494,7 +494,7 @@ function AgentRowItem<T extends TreeTerminal>({
               />
               <span className="project-tree-lane">{rowGlyph(pane.state, t)}</span>
               <AgentGlyph kind={pane.agentKind} />
-              <span className="min-w-0 flex-1 truncate text-[12.5px] text-content-secondary">
+              <span className="min-w-0 flex-1 truncate text-label text-content-secondary">
                 {pane.title}
               </span>
               {pane.ageAt !== null ? (
@@ -1336,7 +1336,7 @@ export function ProjectTree<T extends TreeTerminal>({
             </span>
             <BranchIcon />
             <span
-              className={`min-w-0 flex-1 truncate font-mono text-[12px] ${emphasized ? "font-semibold text-content-primary" : "text-content-secondary"}`}
+              className={`min-w-0 flex-1 truncate font-mono text-label ${emphasized ? "font-semibold text-content-primary" : "text-content-secondary"}`}
             >
               {node.label}
             </span>
@@ -1453,7 +1453,7 @@ export function ProjectTree<T extends TreeTerminal>({
             row={
               <>
                 <span className="project-tree-lane" />
-                <span className="truncate text-[12px] text-content-muted">
+                <span className="truncate text-label text-content-muted">
                   {allShown
                     ? t("Show less")
                     : t("Show {count} more", { count: node.hiddenRows.length })}
@@ -1478,7 +1478,7 @@ export function ProjectTree<T extends TreeTerminal>({
                 <span className="project-tree-lane">
                   <HistoryIcon />
                 </span>
-                <span className="min-w-0 flex-1 truncate text-[12px] text-content-muted">
+                <span className="min-w-0 flex-1 truncate text-label text-content-muted">
                   {t("History")}
                 </span>
                 <span className="project-tree-age">{node.history.length}</span>
@@ -1500,7 +1500,7 @@ export function ProjectTree<T extends TreeTerminal>({
                 row={
                   <>
                     <span className="project-tree-lane" />
-                    <span className="truncate text-[12px] text-content-muted">
+                    <span className="truncate text-label text-content-muted">
                       {historyAll
                         ? t("Show less")
                         : t("Show {count} more", {
@@ -1568,7 +1568,7 @@ export function ProjectTree<T extends TreeTerminal>({
                 {project.avatar.initial}
               </span>
             )}
-            <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-content-primary">
+            <span className="min-w-0 flex-1 truncate text-body font-semibold text-content-primary">
               {project.project.name}
             </span>
             {project.groupFolder ? (
@@ -1642,14 +1642,14 @@ export function ProjectTree<T extends TreeTerminal>({
                   </span>
                   <BranchIcon />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-mono text-[12px] text-content-secondary">
+                    <span className="block truncate font-mono text-label text-content-secondary">
                       {creation.branch ?? t("New worktree")}
                     </span>
                     <span
                       className={
                         creation.status === "failed"
                           ? "project-tree-failed-detail"
-                          : "block truncate text-[11px] text-content-muted"
+                          : "block truncate text-meta text-content-muted"
                       }
                       role="status"
                     >
@@ -1700,7 +1700,7 @@ export function ProjectTree<T extends TreeTerminal>({
           <>
             <Chevron expanded={open} />
             <FolderTreeIcon />
-            <span className="min-w-0 flex-1 truncate text-[12px] font-semibold uppercase tracking-[0.08em] text-content-secondary">
+            <span className="min-w-0 flex-1 truncate text-label font-semibold uppercase tracking-[0.08em] text-content-secondary">
               {node.group.name}
             </span>
             {!open ? <AgentStateGlyph glyph={node.glyph} size="md" summary /> : null}

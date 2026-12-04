@@ -88,7 +88,7 @@ export function WorkspaceSwitcher({
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={t("Workspace: {workspace}", { workspace: selectedLabel })}
-        className="flex max-w-[min(14rem,42vw)] items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-surface-raised focus:outline-none focus:ring-2 focus:ring-accent/30"
+        className="flex max-w-[min(14rem,42vw)] items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-surface-raised"
         onClick={() => setOpen((current) => !current)}
         ref={triggerRef}
         title={t("Workspace: {workspace} - switch or create worktrees", {
@@ -101,13 +101,13 @@ export function WorkspaceSwitcher({
           {selectedLabel}
         </span>
         {selected?.dirty ? (
-          <span className="shrink-0 rounded-full bg-warning-surface/70 px-2 py-0.5 font-mono text-[10px] text-warning">
+          <span className="shrink-0 rounded-full bg-warning-surface/70 px-2 py-0.5 font-mono text-meta text-warning">
             {t("dirty")}
           </span>
         ) : null}
         <span
           aria-hidden
-          className={`shrink-0 text-[9px] text-content-muted transition-transform ${open ? "rotate-180" : ""}`}
+          className={`shrink-0 text-meta text-content-muted transition-transform ${open ? "rotate-180" : ""}`}
         >
           ▾
         </span>
@@ -116,7 +116,7 @@ export function WorkspaceSwitcher({
       {open ? (
         <div
           aria-labelledby="halv-workspace-switcher-title"
-          className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-[min(24rem,calc(100vw-1rem))] overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/25 backdrop-blur-xl"
+          className="absolute right-0 top-[calc(100%+0.5rem)] z-overlay w-[min(24rem,calc(100vw-1rem))] overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/25 backdrop-blur-xl"
           id="halv-workspace-switcher"
           role="dialog"
         >
@@ -128,7 +128,7 @@ export function WorkspaceSwitcher({
               >
                 {t("Workspaces")}
               </p>
-              <p className="mt-0.5 text-[10px] text-content-muted">
+              <p className="mt-0.5 text-meta text-content-muted">
                 {t("Separate worktrees can run independently.")}
               </p>
             </div>
@@ -143,7 +143,7 @@ export function WorkspaceSwitcher({
               </button>
               <button
                 aria-label={t("Close workspace switcher")}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary"
                 onClick={closeAndRestoreFocus}
                 type="button"
               >
@@ -163,13 +163,13 @@ export function WorkspaceSwitcher({
             <button
               aria-controls="halv-worktree-creation-options"
               aria-expanded={creationOptionsOpen}
-              className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+              className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
               onClick={() => setCreationOptionsOpen((current) => !current)}
               type="button"
             >
               <span>
                 {t("Creation options")}
-                <span className="ml-2 text-[10px] text-content-muted">
+                <span className="ml-2 text-meta text-content-muted">
                   {creationOptionsSummary(
                     selectedBaseRef,
                     Boolean(selectedEnvironmentConfigPath),
@@ -184,10 +184,10 @@ export function WorkspaceSwitcher({
                 className="mt-2 grid gap-2 sm:grid-cols-2"
                 id="halv-worktree-creation-options"
               >
-                <label className="min-w-0 text-[10px] text-content-muted">
+                <label className="min-w-0 text-meta text-content-muted">
                   {t("Start from")}
                   <select
-                    className="mt-1 w-full rounded-lg border border-surface-border/30 bg-surface-base px-2.5 py-1.5 text-xs text-content-primary outline-none focus:border-accent/50"
+                    className="mt-1 w-full rounded-lg border border-line-strong bg-surface-base px-2.5 py-1.5 text-xs text-content-primary"
                     disabled={busy || baseRefs.length === 0}
                     onChange={(event) => onSelectBaseRef(event.target.value)}
                     value={selectedBaseRef}
@@ -202,10 +202,10 @@ export function WorkspaceSwitcher({
                     ))}
                   </select>
                 </label>
-                <label className="min-w-0 text-[10px] text-content-muted">
+                <label className="min-w-0 text-meta text-content-muted">
                   {t("Environment")}
                   <select
-                    className="mt-1 w-full rounded-lg border border-surface-border/30 bg-surface-base px-2.5 py-1.5 text-xs text-content-primary outline-none focus:border-accent/50"
+                    className="mt-1 w-full rounded-lg border border-line-strong bg-surface-base px-2.5 py-1.5 text-xs text-content-primary"
                     disabled={busy}
                     onChange={(event) => onSelectEnvironment(event.target.value || null)}
                     value={selectedEnvironmentConfigPath ?? ""}
@@ -269,26 +269,26 @@ export function WorkspaceSwitcher({
                         {workspace.currentBranch ?? workspace.branch ?? workspace.name}
                       </span>
                       {workspace.dirty ? (
-                        <span className="font-mono text-[9px] uppercase text-warning">
+                        <span className="text-meta uppercase text-warning">
                           {t("dirty")}
                         </span>
                       ) : null}
                       {workspace.pinned ? (
-                        <span className="font-mono text-[9px] text-accent">
+                        <span className="font-mono text-meta text-accent">
                           {t("pinned")}
                         </span>
                       ) : null}
                     </span>
-                    <span className="mt-1 block truncate font-mono text-[10px] text-content-muted">
+                    <span className="mt-1 block truncate font-mono text-meta text-content-muted">
                       {workspaceLocationLabel(workspace, t)}
                     </span>
                     {workspace.localEnvironmentConfigPath ? (
-                      <span className="mt-1 block truncate text-[10px] text-accent">
+                      <span className="mt-1 block truncate text-meta text-accent">
                         {workspaceEnvironmentLabel(workspace, environments, t)}
                       </span>
                     ) : null}
                     {conversationBound && !active ? (
-                      <span className="mt-1 block text-[10px] text-content-muted">
+                      <span className="mt-1 block text-meta text-content-muted">
                         {t("Opens a new chat in this workspace")}
                       </span>
                     ) : null}
@@ -296,7 +296,7 @@ export function WorkspaceSwitcher({
                   {workspace.kind === "worktree" ? (
                     <div className="mt-2 flex items-center gap-2 border-t border-surface-border/20 pt-2">
                       <button
-                        className="text-[10px] text-content-muted hover:text-content-primary disabled:opacity-50"
+                        className="text-meta text-content-muted hover:text-content-primary disabled:opacity-50"
                         disabled={busy}
                         onClick={() => onPin(workspace, !workspace.pinned)}
                         type="button"
@@ -304,7 +304,7 @@ export function WorkspaceSwitcher({
                         {workspace.pinned ? t("Unpin") : t("Pin")}
                       </button>
                       <button
-                        className="text-[10px] text-content-muted hover:text-danger disabled:cursor-not-allowed disabled:opacity-35"
+                        className="text-meta text-content-muted hover:text-danger disabled:cursor-not-allowed disabled:opacity-35"
                         disabled={busy || !removable}
                         onClick={() => onRemove(workspace)}
                         title={
@@ -319,7 +319,7 @@ export function WorkspaceSwitcher({
                         {t("Remove")}
                       </button>
                       {workspace.conversationCount > 0 ? (
-                        <span className="ml-auto text-[10px] text-content-muted">
+                        <span className="ml-auto text-meta text-content-muted">
                           {workspace.conversationCount === 1
                             ? t("{count} chat", {
                                 count: workspace.conversationCount,

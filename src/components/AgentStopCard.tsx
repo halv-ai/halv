@@ -34,7 +34,7 @@ type AgentStopCardProps = {
 };
 
 const actionClass =
-  "flex min-h-[32px] w-full min-w-0 items-center justify-between gap-3 rounded-md border px-3 py-1.5 text-left transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-accent/40";
+  "flex min-h-[32px] w-full min-w-0 items-center justify-between gap-3 rounded-md border px-3 py-1.5 text-left transition-colors duration-150";
 const enabledActionClass =
   "border-surface-border/40 bg-surface-panel/60 text-content-primary hover:border-accent/60 hover:bg-surface-panel";
 const disabledActionClass =
@@ -159,7 +159,7 @@ export function AgentStopCard({
                   <span className="min-w-0 truncate">
                     {t("Continue with Claude: {name}", { name: target.email })}
                   </span>
-                  <span className="flex-none text-[11px] text-content-muted">
+                  <span className="flex-none text-meta text-content-muted">
                     {chosen === `claude:${target.accountId}`
                       ? t("Starting…")
                       : (target.plan ?? t("New session"))}
@@ -173,7 +173,7 @@ export function AgentStopCard({
                 data-agent-stop-target="claude:none"
               >
                 <span className="min-w-0 truncate">{t("Another Claude account")}</span>
-                <span className="min-w-0 truncate text-right text-[11px]">
+                <span className="min-w-0 truncate text-right text-meta">
                   {targets.claudeBlocker === "noOtherAccount"
                     ? t("Add one in Settings > AI connections")
                     : t("Loading accounts…")}
@@ -192,7 +192,7 @@ export function AgentStopCard({
                   ? t("Continue with Codex: {model}", { model: targets.codex.label })
                   : t("Continue with Codex")}
               </span>
-              <span className="min-w-0 truncate text-right text-[11px] text-content-muted">
+              <span className="min-w-0 truncate text-right text-meta text-content-muted">
                 {targets.codex.blocker === "codexMissing"
                   ? t("Codex is not installed")
                   : targets.codex.blocker === "codexSubscriptionRequired"
@@ -207,15 +207,15 @@ export function AgentStopCard({
               </span>
             </button>
           </div>
-          <p className="mt-2 text-[11px] text-content-muted">
+          <p className="mt-2 text-meta text-content-muted">
             {t("Each choice starts a new session with the short context below. Your active accounts do not change.")}
           </p>
-          <details className="mt-2 min-w-0 text-[11px] text-content-secondary">
-            <summary className="cursor-pointer select-none font-medium focus:outline-none focus:ring-2 focus:ring-accent/30">
+          <details className="mt-2 min-w-0 text-meta text-content-secondary">
+            <summary className="cursor-pointer select-none font-medium">
               {t("Context that Halv sends")}
             </summary>
             <pre
-              className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md border border-surface-border/25 bg-surface-panel/60 p-2 font-mono text-[11px] text-content-secondary"
+              className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md border border-surface-border/25 bg-surface-panel/60 p-2 font-mono text-meta text-content-secondary"
               data-agent-stop-context
             >
               {contextPreview}

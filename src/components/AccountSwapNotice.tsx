@@ -197,7 +197,7 @@ export function AccountSwapNotice({
 
   if (notices.length === 0 && !autoRotation.notice) return null;
   return (
-    <div className="pointer-events-none fixed bottom-[36px] left-[12px] z-40 flex w-[340px] max-w-[calc(100vw-24px)] select-text flex-col gap-2 whitespace-normal">
+    <div className="pointer-events-none fixed bottom-[36px] left-[12px] z-panel flex w-[340px] max-w-[calc(100vw-24px)] select-text flex-col gap-2 whitespace-normal">
       {autoRotation.notice ? (
         <AutoRotationCard notice={autoRotation.notice} onDismiss={autoRotation.dismiss} />
       ) : null}
@@ -228,7 +228,7 @@ export function AccountSwapNotice({
                 </svg>
               </span>
               <div aria-live="polite" className="min-w-0 flex-1" role="status">
-                <p className="text-[13px] font-semibold leading-5 text-content-primary">
+                <p className="text-body font-semibold leading-5 text-content-primary">
                   {t("{provider} usage is at {percent}%", {
                     provider,
                     percent: formatNumber(notice.usedPercent),
@@ -261,7 +261,7 @@ export function AccountSwapNotice({
             </div>
             <div className="flex flex-wrap items-center gap-2 border-t border-surface-border/20 bg-surface-sunken/40 px-3.5 py-2.5">
               <button
-                className="rounded-md bg-accent px-2.5 py-1 text-xs font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-md bg-accent px-2.5 py-1 text-xs font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
                 disabled={switching !== null}
                 onClick={() => void switchAccount(notice)}
                 type="button"
@@ -269,7 +269,7 @@ export function AccountSwapNotice({
                 {busy ? t("Switching…") : t("Switch account")}
               </button>
               <button
-                className="rounded-md px-2.5 py-1 text-xs font-medium text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-md px-2.5 py-1 text-xs font-medium text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-60"
                 disabled={busy}
                 onClick={() =>
                   setNotices((current) => current.filter((entry) => entry !== notice))
@@ -334,7 +334,7 @@ function AutoRotationCard({
         <div aria-live="polite" className="min-w-0 flex-1" role="status">
           {notice.kind === "switched" ? (
             <>
-              <p className="break-words text-[13px] font-semibold leading-5 text-content-primary">
+              <p className="break-words text-body font-semibold leading-5 text-content-primary">
                 {t("Switched Claude to {account}", { account: notice.to })}
               </p>
               <p className="mt-0.5 text-xs leading-5 text-content-secondary">
@@ -346,7 +346,7 @@ function AutoRotationCard({
             </>
           ) : (
             <>
-              <p className="text-[13px] font-semibold leading-5 text-content-primary">
+              <p className="text-body font-semibold leading-5 text-content-primary">
                 {t("Halv could not switch Claude accounts")}
               </p>
               <p className="mt-0.5 text-xs leading-5 text-danger" role="alert">
@@ -358,7 +358,7 @@ function AutoRotationCard({
       </div>
       <div className="flex flex-wrap items-center gap-2 border-t border-surface-border/20 bg-surface-sunken/40 px-3.5 py-2.5">
         <button
-          className="rounded-md px-2.5 py-1 text-xs font-medium text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          className="rounded-md px-2.5 py-1 text-xs font-medium text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
           onClick={onDismiss}
           type="button"
         >

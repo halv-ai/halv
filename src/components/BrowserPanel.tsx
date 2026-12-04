@@ -52,8 +52,11 @@ const defaultSettings: BrowserSettings = {
   fullCdpAccess: false,
 };
 
+// The value of the annotation color picker, not a UI color.
+const DEFAULT_ANNOTATION_COLOR = "#111111";
+
 const inputClass =
-  "w-full rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm text-content-primary outline-none focus:border-accent/55 focus:ring-2 focus:ring-accent/15";
+  "w-full rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm text-content-primary";
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -599,7 +602,7 @@ export function BrowserPanel({
             <p className="break-all font-medium">
               {t("Could not load {url}", { url: navigationError.url })}
             </p>
-            <p className="mt-0.5 break-words text-[10px] opacity-80">
+            <p className="mt-0.5 break-words text-meta opacity-80">
               {navigationError.message}
             </p>
           </div>
@@ -623,7 +626,7 @@ export function BrowserPanel({
       ) : null}
 
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_auto]">
-        <div className="min-h-0 overflow-auto bg-[#1b1b1b] p-3">
+        <div className="min-h-0 overflow-auto bg-preview-canvas p-3">
           {state && state.url !== "about:blank" ? (
             <div className="relative mx-auto w-full max-w-[1400px] overflow-hidden rounded-lg bg-white shadow-2xl">
               <img
@@ -652,7 +655,7 @@ export function BrowserPanel({
                       height: `${(target.rect.height / state.viewportHeight) * 100}%`,
                     }}
                   >
-                    <span className="absolute -left-1 -top-5 rounded bg-accent px-1.5 py-0.5 font-mono text-[9px] text-accent-contrast">
+                    <span className="absolute -left-1 -top-5 rounded bg-accent px-1.5 py-0.5 font-mono text-meta text-accent-contrast">
                       {index + 1}
                     </span>
                   </div>
@@ -692,7 +695,7 @@ export function BrowserPanel({
             <h3 className="text-sm font-semibold text-content-primary">
               {t("Page annotation")}
             </h3>
-            <p className="mt-1 break-all font-mono text-[10px] text-content-muted">
+            <p className="mt-1 break-all font-mono text-meta text-content-muted">
               {annotationTarget.selector}
             </p>
             {annotationTarget.text ? (
@@ -722,7 +725,7 @@ export function BrowserPanel({
                   }
                   value={annotationStyle.fontSize}
                 />
-                <label className="text-[10px] text-content-muted">
+                <label className="text-meta text-content-muted">
                   {t("Color")}
                   <input
                     className={`${inputClass} mt-1 h-9 p-1`}
@@ -733,7 +736,7 @@ export function BrowserPanel({
                       }))
                     }
                     type="color"
-                    value={annotationStyle.color ?? "#111111"}
+                    value={annotationStyle.color ?? DEFAULT_ANNOTATION_COLOR}
                   />
                 </label>
                 <StyleNumber
@@ -820,7 +823,7 @@ export function BrowserPanel({
                   value={ruleHostname}
                 />
                 <select
-                  className="rounded-lg border border-surface-border/35 bg-surface-base px-2 text-xs text-content-primary"
+                  className="rounded-lg border border-line-strong bg-surface-base px-2 text-xs text-content-primary"
                   onChange={(event) =>
                     setRuleDecision(event.target.value as BrowserSiteRule["decision"])
                   }
@@ -846,10 +849,10 @@ export function BrowserPanel({
                     className="flex items-center gap-2 rounded-lg bg-surface-base/70 px-2.5 py-2"
                     key={rule.hostname}
                   >
-                    <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-content-secondary">
+                    <span className="min-w-0 flex-1 truncate font-mono text-meta text-content-secondary">
                       {rule.hostname}
                     </span>
-                    <span className={rule.decision === "block" ? "text-[10px] text-danger" : "text-[10px] text-accent"}>
+                    <span className={rule.decision === "block" ? "text-meta text-danger" : "text-meta text-accent"}>
                       {browserSiteRuleDecisionStatusLabel(rule.decision, t)}
                     </span>
                     <button
@@ -889,7 +892,7 @@ export function BrowserPanel({
                 <span className="block text-xs font-semibold text-content-primary">
                   {t("Enable full CDP access")}
                 </span>
-                <span className="mt-1 block text-[10px] text-content-muted">
+                <span className="mt-1 block text-meta text-content-muted">
                   {t(
                     "Developer mode exposes sensitive browser internals. Every raw CDP call still requires explicit approval.",
                   )}
@@ -946,8 +949,8 @@ export function BrowserPanel({
                   key={annotation.target.annotationId}
                 >
                   <div className="flex items-start gap-2">
-                    <span className="font-mono text-[10px] text-accent">{index + 1}</span>
-                    <p className="min-w-0 flex-1 break-all font-mono text-[9px] text-content-muted">
+                    <span className="font-mono text-meta text-accent">{index + 1}</span>
+                    <p className="min-w-0 flex-1 break-all font-mono text-meta text-content-muted">
                       {annotation.target.selector}
                     </p>
                     <button
@@ -966,7 +969,7 @@ export function BrowserPanel({
                     <p className="mt-2 text-xs text-content-secondary">{annotation.comment}</p>
                   ) : null}
                   {styleSummary(annotation.style, t) ? (
-                    <p className="mt-2 text-[10px] text-accent">
+                    <p className="mt-2 text-meta text-accent">
                       {styleSummary(annotation.style, t)}
                     </p>
                   ) : null}
@@ -986,7 +989,7 @@ export function BrowserPanel({
       </div>
 
       <div className="flex items-center gap-2 border-t border-surface-border/30 bg-surface-base px-3 py-2">
-        <span className="shrink-0 text-[10px] text-content-muted">
+        <span className="shrink-0 text-meta text-content-muted">
           {t("Click a text field above, then type here")}
         </span>
         <input
@@ -1099,7 +1102,7 @@ function StyleNumber({
   onChange: (value: number | null) => void;
 }) {
   return (
-    <label className="text-[10px] text-content-muted">
+    <label className="text-meta text-content-muted">
       {label}
       <input
         className={`${inputClass} mt-1 h-9 text-xs`}

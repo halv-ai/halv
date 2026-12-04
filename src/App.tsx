@@ -422,6 +422,7 @@ import {
   type Translate,
 } from "./i18n/runtime";
 import { mergeStatus } from "./statusState";
+import { applyUiFontSize, readUiFontSize } from "./uiFontSize";
 import {
   readAgentAccounts,
   readFocusRefresh,
@@ -504,10 +505,6 @@ const WORKSPACE_BUSY_ERROR_TEXT =
   "workspace is busy in another conversation";
 const EMPTY_NOTICES: ThreadNotice[] = [];
 const PROJECT_SELECTION_STORAGE_KEY = "halv.selectedProject";
-const UI_FONT_SIZE_STORAGE_KEY = "halv.uiFontSize";
-const DEFAULT_UI_FONT_SIZE = 16;
-const MIN_UI_FONT_SIZE = 13;
-const MAX_UI_FONT_SIZE = 20;
 
 // The manual continue of a stopped agent turn (#126). It replaces the
 // model and the backend of one send, and it always starts a new native
@@ -548,28 +545,6 @@ type WorkspaceBusyRetryRequest = {
 };
 
 type ProjectSelectionPreference = number | null | undefined;
-
-function readUiFontSize() {
-  try {
-    const value = Number(window.localStorage.getItem(UI_FONT_SIZE_STORAGE_KEY));
-    return Number.isFinite(value)
-      ? Math.min(MAX_UI_FONT_SIZE, Math.max(MIN_UI_FONT_SIZE, value))
-      : DEFAULT_UI_FONT_SIZE;
-  } catch {
-    return DEFAULT_UI_FONT_SIZE;
-  }
-}
-
-function applyUiFontSize(value: number) {
-  const next = Math.min(MAX_UI_FONT_SIZE, Math.max(MIN_UI_FONT_SIZE, value));
-  document.documentElement.style.fontSize = `${next}px`;
-  try {
-    window.localStorage.setItem(UI_FONT_SIZE_STORAGE_KEY, String(next));
-  } catch {
-    // UI scaling still applies for this session when storage is unavailable.
-  }
-  return next;
-}
 
 function currentActionPlatform(): LocalEnvironmentAction["platform"] {
   const platform = navigator.platform.toLowerCase();
@@ -5256,7 +5231,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    applyUiFontSize(readUiFontSize());
+    applyUiFontSize(readUiFontSize(), { persist: false });
   }, []);
 
   // Rust checks for updates (ADR 0012). Before an update restart, the
@@ -11331,7 +11306,7 @@ function App() {
     return (
       <main className="flex min-h-screen items-center justify-center bg-surface-base px-4 text-content-primary">
         <section className="rounded-lg border border-surface-border/30 bg-surface-panel px-5 py-4 shadow-xl shadow-[rgb(var(--shadow-color)/0.18)]">
-          <p className="font-mono text-xs uppercase tracking-[0.22em] text-accent">
+          <p className="text-xs uppercase tracking-[0.22em] text-accent">
             {t("Halv")}
           </p>
           <p className="mt-2 text-sm text-content-secondary">
@@ -11372,7 +11347,7 @@ function App() {
     return (
       <main className="flex min-h-screen items-center justify-center bg-surface-base px-4 text-content-primary">
         <section className="rounded-lg border border-surface-border/30 bg-surface-panel px-5 py-4 shadow-xl shadow-[rgb(var(--shadow-color)/0.18)]">
-          <p className="font-mono text-xs uppercase tracking-[0.22em] text-accent">
+          <p className="text-xs uppercase tracking-[0.22em] text-accent">
             {t("Halv")}
           </p>
           <p className="mt-2 text-sm text-content-secondary">
@@ -11477,7 +11452,7 @@ function App() {
         {!sidebarCollapsed ? (
           <div
             aria-hidden="true"
-            className="absolute inset-0 z-30 bg-black/35 backdrop-blur-[1px] md:hidden"
+            className="absolute inset-0 z-local-menu bg-black/35 backdrop-blur-[1px] md:hidden"
             onClick={() => setSidebarCollapsed(true)}
           />
         ) : null}
@@ -11604,7 +11579,7 @@ function App() {
 
         {savingsDrawerOpen ? (
           <div
-            className="fixed inset-x-0 bottom-[max(1.5rem,24px)] top-9 z-50 bg-black/25"
+            className="fixed inset-x-0 bottom-[max(1.5rem,24px)] top-9 z-overlay bg-black/25"
             onClick={() => setSavingsDrawerOpen(false)}
           >
             <aside
@@ -11629,7 +11604,7 @@ function App() {
                 </div>
                 <button
                   aria-label={t("Close savings")}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-content-muted hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/35"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-content-muted hover:bg-surface-raised hover:text-content-primary"
                   onClick={() => setSavingsDrawerOpen(false)}
                   type="button"
                 >
@@ -11661,7 +11636,7 @@ function App() {
         <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {dotOpen && <DotPanel suspended={settingsOpen || commandPaletteOpen || savingsDrawerOpen || keyboardShortcutsOpen || extensionsOpen || localEnvironmentsOpen || automationsOpen || projectSwitcherOpen || projectModal !== null || trustPrompt !== null || accountFlowOpen !== null} />}
         <header
-          className="z-20 flex-none border-b border-surface-border/20 bg-surface-glass/90 px-3 py-2.5 backdrop-blur-xl md:px-5"
+          className="z-local-actions flex-none border-b border-surface-border/20 bg-surface-glass/90 px-3 py-2.5 backdrop-blur-xl md:px-5"
           data-app-header
         >
           <div className="flex min-h-9 items-center gap-3">
@@ -11671,7 +11646,7 @@ function App() {
                   ? t("Open conversation history")
                   : t("Close conversation history")
               }
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-surface-border/25 text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 md:hidden"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-surface-border/25 text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary md:hidden"
               onClick={() => setSidebarCollapsed((current) => !current)}
               title={t("Conversation history")}
               type="button"
@@ -11791,14 +11766,14 @@ function App() {
                   // Terminal conversations can run several agents at once;
                   // a single model chip in the header is wrong more often
                   // than right.
-                  <span className="hidden shrink-0 font-mono text-[10px] text-content-muted lg:inline">
+                  <span className="hidden shrink-0 font-mono text-meta text-content-muted lg:inline">
                     {resolvedAgentModel}
                   </span>
                 ) : null}
                 {currentConversation.goal ? (
                   <button
                     aria-label={t("Clear pinned goal")}
-                    className="shrink-0 rounded-full bg-accent/10 px-2.5 py-1 font-mono text-[10px] text-accent transition-colors hover:bg-accent/15 focus:outline-none focus:ring-2 focus:ring-accent/30"
+                    className="shrink-0 rounded-full bg-accent/10 px-2.5 py-1 font-mono text-meta text-accent transition-colors hover:bg-accent/15"
                     onClick={() => void handleSetConversationGoal(null)}
                     title={t("{goal} - click to clear", {
                       goal: currentConversation.goal,
@@ -11911,30 +11886,30 @@ function App() {
               Commands
             */}
             <button
-              className="hidden shrink-0 items-center gap-2 rounded-lg border border-surface-border/25 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 sm:flex"
+              className="hidden shrink-0 items-center gap-2 rounded-lg border border-surface-border/25 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary sm:flex"
               onClick={() => setCommandPaletteOpen(true)}
               title={t("Open command palette")}
               type="button"
             >
               {t("Commands")}
-              <kbd className="font-mono text-[10px] text-content-muted">⌘K</kbd>
+              <kbd className="font-mono text-meta text-content-muted">⌘K</kbd>
             </button>
 
             <details className="group/header-menu relative" ref={headerMenuRef}>
               <summary
                 aria-label={t("Workspace and application menu")}
-                className="relative flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-lg border border-surface-border/25 text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+                className="relative flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-lg border border-surface-border/25 text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary"
                 title={t("Workspace and application menu")}
               >
                 <span aria-hidden className="text-base leading-none">{"•••"}</span>
                 {automationUnreadCount > 0 ? (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 font-mono text-[8px] text-accent-contrast">
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 font-mono text-meta text-accent-contrast">
                     {automationUnreadCount}
                   </span>
                 ) : null}
               </summary>
-              <div className="absolute right-0 top-[calc(100%+0.5rem)] z-50 max-h-[70vh] w-64 overflow-y-auto rounded-xl border border-surface-border/30 bg-surface-glass/95 p-1.5 shadow-xl shadow-[rgb(var(--shadow-color)/0.18)] backdrop-blur-xl">
-                <div className="px-2.5 pb-1.5 pt-1 font-mono text-[9px] uppercase tracking-[0.16em] text-content-muted">
+              <div className="absolute right-0 top-[calc(100%+0.5rem)] z-overlay max-h-[70vh] w-64 overflow-y-auto rounded-xl border border-surface-border/30 bg-surface-glass/95 p-1.5 shadow-xl shadow-[rgb(var(--shadow-color)/0.18)] backdrop-blur-xl">
+                <div className="px-2.5 pb-1.5 pt-1 text-meta uppercase tracking-[0.16em] text-content-muted">
                   {t("Workspace")}
                 </div>
                 <button
@@ -11952,7 +11927,7 @@ function App() {
                       ? t("Return to chat")
                       : t("Browser")}
                   </span>
-                  <span className="font-mono text-[10px] text-content-muted">⌘⇧B</span>
+                  <span className="font-mono text-meta text-content-muted">⌘⇧B</span>
                 </button>
                 <button
                   className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm text-content-secondary hover:bg-surface-raised hover:text-content-primary"
@@ -11965,7 +11940,7 @@ function App() {
                   <span>
                     {terminalOpen ? t("Close terminal") : t("Terminal")}
                   </span>
-                  <span className="font-mono text-[10px] text-content-muted">⌘J</span>
+                  <span className="font-mono text-meta text-content-muted">⌘J</span>
                 </button>
                 <button
                   className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm text-content-secondary hover:bg-surface-raised hover:text-content-primary"
@@ -12092,7 +12067,7 @@ function App() {
                 </button>
 
                 <div className="my-1 h-px bg-surface-border/20" />
-                <div className="px-2.5 pb-1.5 pt-1 font-mono text-[9px] uppercase tracking-[0.16em] text-content-muted">
+                <div className="px-2.5 pb-1.5 pt-1 text-meta uppercase tracking-[0.16em] text-content-muted">
                   {t("Application")}
                 </div>
                 <button
@@ -12106,7 +12081,7 @@ function App() {
                   <span className="flex items-center justify-between gap-3">
                     <span>{t("Automations")}</span>
                     {automationUnreadCount > 0 ? (
-                      <span className="rounded-full bg-accent px-1.5 py-0.5 font-mono text-[9px] text-accent-contrast">
+                      <span className="rounded-full bg-accent px-1.5 py-0.5 font-mono text-meta text-accent-contrast">
                         {automationUnreadCount}
                       </span>
                     ) : null}
@@ -12174,7 +12149,7 @@ function App() {
                   type="button"
                 >
                   <span>{t("All commands")}</span>
-                  <span className="font-mono text-[10px] text-content-muted">⌘K</span>
+                  <span className="font-mono text-meta text-content-muted">⌘K</span>
                 </button>
               </div>
             </details>
@@ -12730,10 +12705,10 @@ function App() {
                   </div>
                   {status.sidecar?.state === "error" && messages.length === 0 ? (
                     <details className="mx-auto mb-3 w-[calc(100%-2rem)] max-w-md flex-none rounded-lg border border-surface-border/25 bg-surface-raised/35 px-3 py-2 text-xs text-content-muted">
-                      <summary className="cursor-pointer list-none font-medium text-content-secondary focus:outline-none focus:ring-2 focus:ring-accent/30">
+                      <summary className="cursor-pointer list-none font-medium text-content-secondary">
                         {t("Technical details")}
                       </summary>
-                      <p className="mt-2 break-words font-mono text-[10px] leading-5">
+                      <p className="mt-2 break-words font-mono text-meta leading-5">
                         {status.sidecar.message}
                       </p>
                     </details>
@@ -13166,7 +13141,7 @@ function ProjectPathModal({
           </label>
           <div className="mt-2 flex gap-2">
             <input
-              className="min-w-0 flex-1 rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none transition-colors duration-150 placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30"
+              className="min-w-0 flex-1 rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary transition-colors duration-150 placeholder:text-content-muted"
               disabled={pending}
               id="project-path-input"
               onChange={(event) => onPathChange(event.target.value)}
@@ -13174,7 +13149,7 @@ function ProjectPathModal({
               value={path}
             />
             <button
-              className="shrink-0 rounded-lg border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+              className="shrink-0 rounded-lg border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
               disabled={pending}
               onClick={() => void handleBrowse()}
               type="button"
@@ -13257,7 +13232,7 @@ function ProjectCloneModal({
             {t("Repository")}
           </span>
           <input
-            className="mt-2 w-full rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none transition-colors duration-150 placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30"
+            className="mt-2 w-full rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary transition-colors duration-150 placeholder:text-content-muted"
             disabled={pending}
             onChange={(event) => onUrlChange(event.target.value)}
             placeholder="openai/codex or https://github.com/openai/codex.git"
@@ -13273,7 +13248,7 @@ function ProjectCloneModal({
           </label>
           <div className="mt-2 flex gap-2">
             <input
-              className="min-w-0 flex-1 rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none transition-colors duration-150 placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30"
+              className="min-w-0 flex-1 rounded-md border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary transition-colors duration-150 placeholder:text-content-muted"
               disabled={pending}
               id="clone-dest-parent-input"
               onChange={(event) => onDestParentChange(event.target.value)}
@@ -13281,7 +13256,7 @@ function ProjectCloneModal({
               value={destParent}
             />
             <button
-              className="shrink-0 rounded-lg border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+              className="shrink-0 rounded-lg border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
               disabled={pending}
               onClick={() => void handleBrowse()}
               type="button"
@@ -13350,7 +13325,7 @@ function TrustPromptDialog({
         {error ? <ProjectModalError error={error} /> : null}
         <div className="flex flex-wrap justify-end gap-2">
           <button
-            className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
             disabled={pending}
             onClick={onClose}
             type="button"
@@ -13358,7 +13333,7 @@ function TrustPromptDialog({
             {t("Cancel")}
           </button>
           <button
-            className="rounded-md border border-warning/35 bg-warning-surface/45 px-3 py-2 text-sm font-medium text-warning transition-colors duration-150 hover:bg-warning-surface focus:outline-none focus:ring-2 focus:ring-warning/30 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-md border border-warning/35 bg-warning-surface/45 px-3 py-2 text-sm font-medium text-warning transition-colors duration-150 hover:bg-warning-surface disabled:cursor-not-allowed disabled:opacity-50"
             disabled={pending}
             onClick={() => onDecision("untrusted")}
             type="button"
@@ -13366,7 +13341,7 @@ function TrustPromptDialog({
             {t("Mark untrusted")}
           </button>
           <button
-            className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+            className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
             disabled={pending}
             onClick={() => onDecision("trusted")}
             type="button"
@@ -13398,7 +13373,7 @@ function BranchStatusChip({ status }: { status: BranchStatus | null }) {
         <span className="ml-1 text-accent-strong">{t("auto")}</span>
       ) : null}
       {status?.clean === false ? (
-        <span className="shrink-0 rounded-full bg-warning-surface/70 px-2 py-0.5 font-mono text-[10px] text-warning">
+        <span className="shrink-0 rounded-full bg-warning-surface/70 px-2 py-0.5 font-mono text-meta text-warning">
           {t("dirty")}
         </span>
       ) : null}
@@ -13419,12 +13394,12 @@ function ProjectModalFrame({
 }) {
   const t = useT();
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-surface-sunken/70 px-4">
+    <div className="fixed inset-0 z-overlay flex items-center justify-center bg-surface-sunken/70 px-4">
       <div className="w-full max-w-lg rounded-md border border-surface-border/30 bg-surface-glass p-4 shadow-2xl shadow-[rgb(var(--shadow-color)/0.28)] backdrop-blur-xl">
         <div className="mb-4 flex items-center justify-between gap-3">
           <h2 className="text-base font-semibold text-content-primary">{title}</h2>
           <button
-            className="rounded-md border border-surface-border/30 px-2 py-1 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-md border border-surface-border/30 px-2 py-1 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
             disabled={pending}
             onClick={onClose}
             type="button"
@@ -13463,7 +13438,7 @@ function ProjectModalActions({
   return (
     <div className="flex justify-end gap-2">
       <button
-        className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+        className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
         disabled={pending}
         onClick={onClose}
         type="button"
@@ -13471,7 +13446,7 @@ function ProjectModalActions({
         {t("Cancel")}
       </button>
       <button
-        className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+        className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
         disabled={pending || submitDisabled}
         type="submit"
       >

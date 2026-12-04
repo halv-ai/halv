@@ -396,7 +396,7 @@ export function ThreadSidebar({
         <div className="flex flex-none flex-col items-center gap-2 px-2 py-3">
           <button
             aria-label={t("New conversation")}
-            className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-lg font-semibold text-accent-contrast transition-colors hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40"
+            className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-lg font-semibold text-accent-contrast transition-colors hover:bg-accent-strong"
             onClick={onNewConversation}
             title={t("New conversation")}
             type="button"
@@ -405,7 +405,7 @@ export function ThreadSidebar({
           </button>
           <button
             aria-label={t("Expand sidebar")}
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary"
             onClick={onToggleCollapsed}
             title={t("Expand sidebar")}
             type="button"
@@ -414,7 +414,7 @@ export function ThreadSidebar({
           </button>
           <button
             aria-label={t("Search conversations")}
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary"
             onClick={() => {
               onToggleCollapsed();
               window.requestAnimationFrame(() =>
@@ -468,7 +468,7 @@ export function ThreadSidebar({
         </nav>
         <button
           aria-label={t("Open Settings")}
-          className="mb-3 flex h-9 w-9 items-center justify-center rounded-lg text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+          className="mb-3 flex h-9 w-9 items-center justify-center rounded-lg text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary"
           onClick={onOpenSettings}
           title={t("Settings")}
           type="button"
@@ -482,12 +482,12 @@ export function ThreadSidebar({
   return (
     <aside
       aria-label={t("Conversation navigation")}
-      className="absolute inset-y-0 left-0 z-40 flex h-full w-[min(20rem,calc(100vw-3.5rem))] shrink-0 flex-col overflow-hidden border-r border-surface-border/25 bg-surface-panel shadow-2xl shadow-black/25 md:relative md:w-80 md:shadow-none"
+      className="absolute inset-y-0 left-0 z-panel flex h-full w-[min(20rem,calc(100vw-3.5rem))] shrink-0 flex-col overflow-hidden border-r border-surface-border/25 bg-surface-panel shadow-2xl shadow-black/25 md:relative md:w-80 md:shadow-none"
     >
       <div className="relative flex-none px-4 pb-3 pt-4">
         <div className="flex gap-2">
           <button
-            className="min-w-0 flex-1 rounded-lg bg-accent px-3 py-2.5 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40"
+            className="min-w-0 flex-1 rounded-lg bg-accent px-3 py-2.5 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong"
             onClick={onNewConversation}
             type="button"
           >
@@ -495,7 +495,7 @@ export function ThreadSidebar({
           </button>
           <button
             aria-label={t("Collapse sidebar")}
-            className="flex w-10 shrink-0 items-center justify-center rounded-lg border border-surface-border/25 text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="flex w-10 shrink-0 items-center justify-center rounded-lg border border-surface-border/25 text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary"
             onClick={onToggleCollapsed}
             title={t("Collapse sidebar")}
             type="button"
@@ -508,7 +508,7 @@ export function ThreadSidebar({
         <div className="mt-3">
           <input
             aria-label={t("Search conversations")}
-            className="w-full rounded-lg border border-surface-border/25 bg-transparent px-3 py-2 text-sm text-content-primary outline-none transition-colors placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30"
+            className="w-full rounded-lg border border-line-strong bg-transparent px-3 py-2 text-sm text-content-primary transition-colors placeholder:text-content-muted"
             onChange={(event) => setSearchQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
@@ -531,7 +531,7 @@ export function ThreadSidebar({
               aria-controls="halv-project-switcher"
               aria-expanded={projectSwitcherOpen}
               aria-haspopup="dialog"
-              className="flex w-full items-center justify-between gap-3 rounded-lg border border-surface-border/20 bg-surface-raised/30 px-2 py-2 text-left transition-colors hover:border-accent/40 hover:bg-surface-raised/70 focus:outline-none focus:ring-2 focus:ring-accent/30"
+              className="flex w-full items-center justify-between gap-3 rounded-lg border border-surface-border/20 bg-surface-raised/30 px-2 py-2 text-left transition-colors hover:border-accent/40 hover:bg-surface-raised/70"
               onClick={() => onProjectSwitcherOpenChange(!projectSwitcherOpen)}
               ref={projectSwitcherTriggerRef}
               title={selectedProject?.rootPath ?? t("No project selected")}
@@ -542,13 +542,13 @@ export function ThreadSidebar({
                   {selectedProject ? projectInitials(selectedProject.name) : "\u2014"}
                 </span>
                 <span className="min-w-0">
-                <span className="block font-mono text-[9px] uppercase tracking-[0.14em] text-content-muted">
+                <span className="block text-meta uppercase tracking-[0.14em] text-content-muted">
                   {t("Project")}
                 </span>
                 <span className="block truncate text-sm font-semibold text-content-primary">
                   {selectedProject?.name ?? t("No project")}
                 </span>
-                <span className="mt-0.5 block truncate font-mono text-[10px] text-content-muted">
+                <span className="mt-0.5 block truncate font-mono text-meta text-content-muted">
                   {selectedProject?.rootPath ?? t("Chat without workspace tools")}
                 </span>
                 </span>
@@ -587,7 +587,7 @@ export function ThreadSidebar({
             scrollbarWidth: "thin",
           }}
         >
-        <h2 className="px-1 pt-1 font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted">
+        <h2 className="px-1 pt-1 text-meta uppercase tracking-[0.16em] text-content-muted">
           {projectTree ? t("Projects") : t("Conversations")}
         </h2>
         {activeSearch ? (
@@ -627,7 +627,7 @@ export function ThreadSidebar({
             tree={projectTreeModel}
           />
         ) : activeConversations.length === 0 ? (
-          <p className="px-1 py-3 text-[13px] text-content-muted">
+          <p className="px-1 py-3 text-body text-content-muted">
             {archivedConversations.length > 0
               ? t("Nothing active — restore one from Archived.")
               : t("Nothing here yet.")}
@@ -635,7 +635,7 @@ export function ThreadSidebar({
         ) : (
           conversationBuckets(activeConversations).map((bucket) => (
             <section className="pt-4" key={bucket.label}>
-              <div className="px-1 pb-2 font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted">
+              <div className="px-1 pb-2 text-meta uppercase tracking-[0.16em] text-content-muted">
                 {conversationBucketLabel(bucket.label, t)}
               </div>
               <div className="space-y-0.5">
@@ -676,7 +676,7 @@ export function ThreadSidebar({
                         <div className="flex w-full items-center px-1 py-1.5">
                           <input
                             aria-label={t("Rename conversation")}
-                            className="min-w-0 flex-1 rounded-md border border-accent/45 bg-surface-raised px-2 py-1 text-sm font-medium text-content-primary outline-none focus:ring-2 focus:ring-accent/25"
+                            className="min-w-0 flex-1 rounded-md border border-accent bg-surface-raised px-2 py-1 text-sm font-medium text-content-primary"
                             onBlur={commitInlineRename}
                             onChange={(event) =>
                               setInlineRename((current) =>
@@ -701,7 +701,7 @@ export function ThreadSidebar({
                         </div>
                       ) : (
                         <button
-                          className="flex w-full items-center gap-2 px-1 py-2 text-left focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent/30"
+                          className="flex w-full items-center gap-2 px-1 py-2 text-left focus-inset"
                           onClick={() => loadConversation(conversation.id)}
                           title={t(
                             "{title} - {messageCount} messages - {model}",
@@ -751,7 +751,7 @@ export function ThreadSidebar({
                           ) : null}
                           {conversation.draft.trim() ? (
                             <span
-                              className="shrink-0 rounded border border-warning/35 bg-warning/10 px-1 py-0.5 font-mono text-[9px] uppercase tracking-wide text-warning"
+                              className="shrink-0 rounded border border-warning/35 bg-warning/10 px-1 py-0.5 text-meta uppercase tracking-wide text-warning"
                               title={t("Unsent draft")}
                             >
                               {t("Draft")}
@@ -761,7 +761,7 @@ export function ThreadSidebar({
                             {displayTitle}
                           </span>
                           <span
-                            className={`${boundTerminal ? "mr-16" : "mr-8"} shrink-0 font-mono text-[10px] text-content-muted`}
+                            className={`${boundTerminal ? "mr-16" : "mr-8"} shrink-0 font-mono text-meta text-content-muted`}
                           >
                             {relativeTimeLabel(conversation.updatedAt, t)}
                           </span>
@@ -772,7 +772,7 @@ export function ThreadSidebar({
                           aria-label={t("Focus terminal for {title}", {
                             title: displayTitle,
                           })}
-                          className="absolute right-9 top-1/2 z-20 -translate-y-1/2 rounded border border-accent/30 bg-accent/10 px-1 py-0.5 font-mono text-[9px] text-accent hover:bg-accent/20 focus:outline-none focus:ring-2 focus:ring-accent/30"
+                          className="absolute right-9 top-1/2 z-local-actions -translate-y-1/2 rounded border border-accent/30 bg-accent/10 px-1 py-0.5 font-mono text-meta text-accent hover:bg-accent/20"
                           onClick={() => {
                             terminalActivityStore.markViewed(boundTerminal.id);
                             onFocusTerminal(boundTerminal.id);
@@ -823,7 +823,7 @@ export function ThreadSidebar({
         )}
         {!activeSearch && standaloneTerminals.length > 0 ? (
           <section className="pt-4">
-            <div className="flex items-center justify-between px-1 pb-2 font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted">
+            <div className="flex items-center justify-between px-1 pb-2 text-meta uppercase tracking-[0.16em] text-content-muted">
               <span>{t("Terminals")}</span>
               <span>{t("{count} running", { count: runningTerminalCount })}</span>
             </div>
@@ -844,13 +844,13 @@ export function ThreadSidebar({
                     >
                       {isRenaming ? (
                         <div className="flex min-w-0 flex-1 items-center gap-2 px-1 py-1.5">
-                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-accent/10 font-mono text-[9px] font-bold text-accent">
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-accent/10 font-mono text-meta font-semibold text-accent">
                             {terminalAgentBadge(terminal.agentKind)}
                           </span>
                           <TerminalRowStatus terminal={terminal} />
                           <input
                             aria-label={t("Rename terminal")}
-                            className="min-w-0 flex-1 rounded-md border border-accent/45 bg-surface-raised px-2 py-1 text-sm font-medium text-content-primary outline-none focus:ring-2 focus:ring-accent/25"
+                            className="min-w-0 flex-1 rounded-md border border-accent bg-surface-raised px-2 py-1 text-sm font-medium text-content-primary"
                             onBlur={commitInlineRename}
                             onChange={(event) =>
                               setInlineRename((current) =>
@@ -876,7 +876,7 @@ export function ThreadSidebar({
                       ) : (
                         <>
                           <button
-                            className="flex min-w-0 flex-1 items-center gap-2 px-1 py-2 pr-9 text-left focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent/30"
+                            className="flex min-w-0 flex-1 items-center gap-2 px-1 py-2 pr-9 text-left focus-inset"
                             onClick={() => {
                               terminalActivityStore.markViewed(terminal.id);
                               onFocusTerminal(terminal.id);
@@ -884,7 +884,7 @@ export function ThreadSidebar({
                             title={`${terminal.title} · ${terminal.cwd}`}
                             type="button"
                           >
-                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-accent/10 font-mono text-[9px] font-bold text-accent">
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-accent/10 font-mono text-meta font-semibold text-accent">
                               {terminalAgentBadge(terminal.agentKind)}
                             </span>
                             <TerminalRowStatus terminal={terminal} />
@@ -892,17 +892,17 @@ export function ThreadSidebar({
                               {terminal.title}
                             </span>
                           </button>
-                          <details className="absolute right-1 top-1/2 z-20 -translate-y-1/2 open:z-40">
+                          <details className="absolute right-1 top-1/2 z-local-actions -translate-y-1/2 open:z-panel">
                             <summary
                               aria-label={t("Actions for {title}", {
                                 title: terminal.title,
                               })}
-                              className="flex h-7 w-7 cursor-pointer list-none items-center justify-center rounded-md bg-surface-panel/90 text-content-muted hover:bg-surface-sunken hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+                              className="flex h-7 w-7 cursor-pointer list-none items-center justify-center rounded-md bg-surface-panel/90 text-content-muted hover:bg-surface-sunken hover:text-content-primary"
                               title={t("Terminal actions")}
                             >
                               •••
                             </summary>
-                            <div className="absolute right-0 top-[calc(100%+0.25rem)] z-30 w-44 rounded-lg border border-surface-border/30 bg-surface-glass/95 p-1 shadow-xl shadow-black/25 backdrop-blur-xl">
+                            <div className="absolute right-0 top-[calc(100%+0.25rem)] z-local-menu w-44 rounded-lg border border-surface-border/30 bg-surface-glass/95 p-1 shadow-xl shadow-black/25 backdrop-blur-xl">
                               {onOpenShellInTab &&
                               !terminal.agentKind &&
                               terminal.status === "running" ? (
@@ -950,7 +950,7 @@ export function ThreadSidebar({
           <section className="pt-4">
             <button
               aria-expanded={archivedOpen}
-              className="flex w-full items-center justify-between rounded-md px-1 pb-2 font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted transition-colors hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+              className="flex w-full items-center justify-between rounded-md px-1 pb-2 text-meta uppercase tracking-[0.16em] text-content-muted transition-colors hover:text-content-primary"
               onClick={() => setArchivedOpen((current) => !current)}
               type="button"
             >
@@ -977,7 +977,7 @@ export function ThreadSidebar({
                       key={conversation.id}
                     >
                       <button
-                        className="flex w-full items-center gap-2 px-1 py-2 text-left focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent/30"
+                        className="flex w-full items-center gap-2 px-1 py-2 text-left focus-inset"
                         onClick={() => loadConversation(conversation.id)}
                         title={t("{title} - archived conversation", {
                           title: conversation.title,
@@ -987,7 +987,7 @@ export function ThreadSidebar({
                         <span className="min-w-0 flex-1 truncate text-sm font-medium">
                           {conversation.title}
                         </span>
-                        <span className="mr-8 shrink-0 font-mono text-[10px] text-content-muted">
+                        <span className="mr-8 shrink-0 font-mono text-meta text-content-muted">
                           {relativeTimeLabel(conversation.updatedAt, t)}
                         </span>
                       </button>
@@ -1169,7 +1169,7 @@ function ConversationActions({
   return (
     <div
       className={`absolute right-1 top-1/2 -translate-y-1/2 ${
-        open ? "z-40" : "z-20"
+        open ? "z-panel" : "z-local-actions"
       }`}
       ref={rootRef}
     >
@@ -1178,7 +1178,7 @@ function ConversationActions({
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label={t("Actions for {title}", { title: conversation.title })}
-        className="flex h-7 w-7 items-center justify-center rounded-md bg-surface-panel/90 text-content-muted transition-colors hover:bg-surface-sunken hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+        className="flex h-7 w-7 items-center justify-center rounded-md bg-surface-panel/90 text-content-muted transition-colors hover:bg-surface-sunken hover:text-content-primary"
         onClick={() => setOpen((current) => !current)}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") {
@@ -1195,13 +1195,13 @@ function ConversationActions({
       {open ? (
         <div
           aria-label={t("Actions for {title}", { title: conversation.title })}
-          className="absolute right-0 top-[calc(100%+0.25rem)] z-30 w-44 overflow-hidden rounded-lg border border-surface-border/30 bg-surface-glass/95 p-1 shadow-xl shadow-black/25 backdrop-blur-xl"
+          className="absolute right-0 top-[calc(100%+0.25rem)] z-local-menu w-44 overflow-hidden rounded-lg border border-surface-border/30 bg-surface-glass/95 p-1 shadow-xl shadow-black/25 backdrop-blur-xl"
           id={menuId}
           role="menu"
         >
           {archived && onRestore ? (
             <button
-              className="block w-full rounded-md px-2.5 py-2 text-left text-xs text-content-secondary hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent/30"
+              className="block w-full rounded-md px-2.5 py-2 text-left text-xs text-content-secondary hover:bg-surface-raised hover:text-content-primary focus-inset"
               onClick={() => finishAction(onRestore)}
               ref={firstActionRef}
               role="menuitem"
@@ -1212,7 +1212,7 @@ function ConversationActions({
           ) : null}
           {onTogglePinned ? (
             <button
-              className="block w-full rounded-md px-2.5 py-2 text-left text-xs text-content-secondary hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent/30"
+              className="block w-full rounded-md px-2.5 py-2 text-left text-xs text-content-secondary hover:bg-surface-raised hover:text-content-primary focus-inset"
               onClick={() => finishAction(onTogglePinned)}
               ref={archived ? undefined : firstActionRef}
               role="menuitem"
@@ -1225,7 +1225,7 @@ function ConversationActions({
           ) : null}
           {onRename ? (
             <button
-              className="block w-full rounded-md px-2.5 py-2 text-left text-xs text-content-secondary hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent/30"
+              className="block w-full rounded-md px-2.5 py-2 text-left text-xs text-content-secondary hover:bg-surface-raised hover:text-content-primary focus-inset"
               onClick={() => {
                 setOpen(false);
                 onRename();
@@ -1238,7 +1238,7 @@ function ConversationActions({
             </button>
           ) : null}
           <button
-            className="block w-full rounded-md px-2.5 py-2 text-left text-xs text-content-secondary hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent/30"
+            className="block w-full rounded-md px-2.5 py-2 text-left text-xs text-content-secondary hover:bg-surface-raised hover:text-content-primary focus-inset"
             onClick={() =>
               finishAction(() => onExport(conversation.id, "markdown"))
             }
@@ -1249,7 +1249,7 @@ function ConversationActions({
             {t("Export Markdown")}
           </button>
           <button
-            className="block w-full rounded-md px-2.5 py-2 text-left text-xs text-content-secondary hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent/30"
+            className="block w-full rounded-md px-2.5 py-2 text-left text-xs text-content-secondary hover:bg-surface-raised hover:text-content-primary focus-inset"
             onClick={() => finishAction(() => onExport(conversation.id, "json"))}
             role="menuitem"
             type="button"
@@ -1263,7 +1263,7 @@ function ConversationActions({
                 ? t("Confirm delete {title}", { title: conversation.title })
                 : t("Delete {title}", { title: conversation.title })
             }
-            className={`block w-full rounded-md px-2.5 py-2 text-left text-xs focus:outline-none focus:ring-2 focus:ring-inset focus:ring-danger/30 ${
+            className={`block w-full rounded-md px-2.5 py-2 text-left text-xs focus-inset ${
               deleteConfirmationPending
                 ? "bg-danger/10 font-medium text-danger"
                 : "text-content-secondary hover:bg-danger/10 hover:text-danger"
@@ -1303,7 +1303,7 @@ function SearchResultsList({
     return (
       <div
         aria-live="polite"
-        className="mt-3 rounded-lg border border-surface-border/25 bg-surface-raised/45 px-3 py-4 font-mono text-[11px] text-content-muted"
+        className="mt-3 rounded-lg border border-surface-border/25 bg-surface-raised/45 px-3 py-4 font-mono text-meta text-content-muted"
         role="status"
       >
         {t("Searching...")}
@@ -1347,7 +1347,7 @@ function SearchResultsList({
       {groups.map((group) => (
         <div className="mt-3 rounded-lg border border-surface-border/20 bg-surface-raised/35" key={group.conversationId}>
           <button
-            className="block w-full border-b border-surface-border/15 px-3 py-2 text-left text-sm font-medium text-content-primary transition-colors duration-150 hover:bg-surface-raised focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent/30"
+            className="block w-full border-b border-surface-border/15 px-3 py-2 text-left text-sm font-medium text-content-primary transition-colors duration-150 hover:bg-surface-raised focus-inset"
             onClick={() => onLoadConversation(group.conversationId)}
             title={group.title}
             type="button"
@@ -1357,12 +1357,12 @@ function SearchResultsList({
           <div className="space-y-1 p-1.5">
             {group.results.map((result) => (
               <button
-                className="block w-full rounded-md px-2 py-2 text-left transition-colors duration-150 hover:bg-surface-sunken/45 focus:outline-none focus:ring-2 focus:ring-accent/30"
+                className="block w-full rounded-md px-2 py-2 text-left transition-colors duration-150 hover:bg-surface-sunken/45"
                 key={result.messageId}
                 onClick={() => onLoadConversation(result.conversationId)}
                 type="button"
               >
-                <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-accent">
+                <span className="text-meta uppercase tracking-[0.14em] text-accent">
                   {messageRoleLabel(result.role, t)}
                 </span>
                 <span className="mt-1 block text-xs leading-5 text-content-secondary">
@@ -1480,7 +1480,7 @@ function ProjectSwitcher({
   return (
     <div
       aria-label={t("Project switcher")}
-      className={`absolute z-30 overflow-hidden rounded-xl border border-surface-border/30 bg-surface-glass/95 shadow-2xl shadow-[rgb(var(--shadow-color)/0.22)] backdrop-blur-xl ${
+      className={`absolute z-local-menu overflow-hidden rounded-xl border border-surface-border/30 bg-surface-glass/95 shadow-2xl shadow-[rgb(var(--shadow-color)/0.22)] backdrop-blur-xl ${
         compact ? "left-14 top-12 w-72" : "-mt-1 left-4 right-4 top-full"
       }`}
       id="halv-project-switcher"
@@ -1505,7 +1505,7 @@ function ProjectSwitcher({
           </span>
           <span className="min-w-0">
             <span className="block text-sm font-medium">{t("No project")}</span>
-            <span className="mt-0.5 block text-[10px] text-content-muted">
+            <span className="mt-0.5 block text-meta text-content-muted">
               {t("Plain chat, without workspace tools")}
             </span>
           </span>
@@ -1527,7 +1527,7 @@ function ProjectSwitcher({
                 key={project.id}
               >
                 <button
-                  className="min-w-0 flex-1 text-left focus:outline-none"
+                  className="min-w-0 flex-1 text-left"
                   onClick={() => {
                     onSelectProject(project.id);
                     onClose();
@@ -1538,7 +1538,7 @@ function ProjectSwitcher({
                   <span className="block truncate text-sm font-medium text-content-primary">
                     {project.name}
                   </span>
-                  <span className="mt-0.5 block truncate font-mono text-[11px] text-content-muted">
+                  <span className="mt-0.5 block truncate font-mono text-meta text-content-muted">
                     {project.rootPath}
                   </span>
                 </button>
@@ -1548,7 +1548,7 @@ function ProjectSwitcher({
                       ? t("Confirm remove {name}", { name: project.name })
                       : t("Remove {name}", { name: project.name })
                   }
-                  className={`shrink-0 whitespace-nowrap rounded px-2 py-1 font-mono text-[11px] transition-colors duration-150 hover:bg-danger/10 hover:text-danger focus:outline-none focus:ring-2 focus:ring-danger/30 ${
+                  className={`shrink-0 whitespace-nowrap rounded px-2 py-1 font-mono text-meta transition-colors duration-150 hover:bg-danger/10 hover:text-danger ${
                     removeConfirmationPending
                       ? "bg-danger/10 text-danger opacity-100"
                       : "text-content-muted opacity-70 group-hover:opacity-100"
@@ -1580,14 +1580,14 @@ function ProjectSwitcher({
       </div>
       <div className="grid grid-cols-2 gap-2 border-t border-surface-border/25 p-2">
         <button
-          className="rounded-lg border border-surface-border/30 px-2 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+          className="rounded-lg border border-surface-border/30 px-2 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
           onClick={onAddFolder}
           type="button"
         >
           {t("Add folder...")}
         </button>
         <button
-          className="rounded-lg border border-surface-border/30 px-2 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+          className="rounded-lg border border-surface-border/30 px-2 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
           onClick={onCloneGithub}
           type="button"
         >

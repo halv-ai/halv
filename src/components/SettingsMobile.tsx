@@ -96,7 +96,7 @@ export function ConnectionChip({ status }: { status: RemoteStatus }) {
           : { label: t("Offline"), className: NEUTRAL_CHIP };
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${tone.className}`}
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-meta font-medium ${tone.className}`}
       role="status"
     >
       <span
@@ -308,7 +308,7 @@ export function SettingsMobile() {
             aria-checked={enabled}
             aria-describedby={descriptionId}
             aria-label={t("Mobile remote")}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60 ${
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60 ${
               enabled ? "bg-accent" : "bg-surface-border/50"
             }`}
             disabled={busy !== null}
@@ -542,7 +542,7 @@ export function SettingsMobile() {
             <input
               aria-describedby={relayHintId}
               autoComplete="off"
-              className="min-w-0 flex-1 rounded-md border border-surface-border/30 bg-surface-raised px-3 py-2 font-mono text-xs text-content-primary outline-none placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30"
+              className="min-w-0 flex-1 rounded-md border border-line-strong bg-surface-raised px-3 py-2 font-mono text-xs text-content-primary placeholder:text-content-muted"
               id={relayInputId}
               onChange={(event) => {
                 setRelayDraft(event.target.value);
@@ -609,7 +609,7 @@ export function SettingsMobile() {
           </div>
           <button
             aria-label={t("Reset remote identity")}
-            className="shrink-0 whitespace-nowrap rounded-md border border-danger/40 px-3 py-1.5 text-xs font-medium text-danger transition-colors hover:bg-danger/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-danger/30 disabled:cursor-not-allowed disabled:opacity-50"
+            className="shrink-0 whitespace-nowrap rounded-md border border-danger/40 px-3 py-1.5 text-xs font-medium text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50"
             disabled={busy !== null}
             onClick={() => void resetIdentity()}
             type="button"
@@ -678,7 +678,7 @@ export function DeviceRow({
             ? t("Disconnect {name}", { name: device.name })
             : t("Revoke {name}", { name: device.name })
         }
-        className="shrink-0 rounded-md border border-danger/30 px-2.5 py-1.5 text-xs text-danger transition-colors hover:bg-danger/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-danger/30 disabled:cursor-not-allowed disabled:opacity-50"
+        className="shrink-0 rounded-md border border-danger/30 px-2.5 py-1.5 text-xs text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50"
         disabled={busy}
         onClick={onRevoke}
         type="button"
@@ -768,7 +768,7 @@ function ApprovalDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-confirm flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
       <div
         aria-describedby={descriptionId}
         aria-labelledby={titleId}
@@ -827,7 +827,7 @@ function ApprovalDialog({
         <div className="flex justify-end gap-2 border-t border-surface-border/25 bg-surface-raised/30 px-5 py-3">
           <button
             autoFocus
-            className="rounded-md border border-surface-border/35 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:opacity-50"
+            className="rounded-md border border-surface-border/35 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary disabled:opacity-50"
             disabled={pending}
             onClick={() => void respond(false)}
             type="button"
@@ -835,7 +835,7 @@ function ApprovalDialog({
             {t("Deny pairing")}
           </button>
           <button
-            className="rounded-md border border-accent bg-accent px-3 py-2 text-sm font-medium text-accent-contrast transition-colors hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:opacity-50"
+            className="rounded-md border border-accent bg-accent px-3 py-2 text-sm font-medium text-accent-contrast transition-colors hover:bg-accent-strong disabled:opacity-50"
             disabled={pending}
             onClick={() => void respond(true)}
             type="button"

@@ -66,11 +66,11 @@ export function LifetimeOffer({ account, checkout }: { account: AccountAuthStatu
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="text-xs font-semibold uppercase tracking-wider text-accent-strong">{t("Lifetime membership")}</p>
       <div className="flex items-center gap-2">
-        <span className="rounded-full border border-accent/25 bg-accent/10 px-2.5 py-1 text-[10px] font-medium text-accent-strong">{t("Limited to 100 lifetime members")}</span>
+        <span className="rounded-full border border-accent/25 bg-accent/10 px-2.5 py-1 text-meta font-medium text-accent-strong">{t("Limited to 100 lifetime members")}</span>
         {canDismiss ? (
           <button
             aria-label={t("Dismiss")}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-surface-border/35 text-lg leading-none text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-surface-border/35 text-lg leading-none text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary"
             onClick={dismiss}
             type="button"
           >
@@ -79,33 +79,33 @@ export function LifetimeOffer({ account, checkout }: { account: AccountAuthStatu
         ) : null}
       </div>
     </div>
-    <h2 className="mt-5 max-w-sm text-[28px] font-semibold leading-tight tracking-tight text-content-primary">{t("Pay once. Keep building.")}</h2>
+    <h2 className="mt-5 max-w-sm text-hero font-semibold leading-tight tracking-tight text-content-primary">{t("Pay once. Keep building.")}</h2>
     <div className="mt-5 flex flex-wrap items-end gap-x-3 gap-y-1">
       <p className="text-5xl font-semibold leading-none tracking-tight text-content-primary">{price}</p>
       <p className="pb-1 text-xs leading-5 text-content-secondary">USD · {t("one time")}<br/><span className="text-content-muted">{t("No recurring Halv fee.")}</span></p>
     </div>
     <ul className="my-6 space-y-2.5 text-sm text-content-secondary">
-      {[t("Halv Cloud for life"), t("Task routing and automatic account rotation"), t("One payment. No renewals.")].map(benefit => <li key={benefit} className="flex items-center gap-2.5"><span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[10px] font-bold text-accent-strong">✓</span>{benefit}</li>)}
+      {[t("Halv Cloud for life"), t("Task routing and automatic account rotation"), t("One payment. No renewals.")].map(benefit => <li key={benefit} className="flex items-center gap-2.5"><span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent/15 text-meta font-semibold text-accent-strong">✓</span>{benefit}</li>)}
     </ul>
     <div className="mt-auto">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/20 bg-surface-base/55 px-3 py-2.5 text-xs">
         <span className="font-medium text-content-primary">{t("{available} memberships available", {available:offer.available})}</span>
         <span role="timer" aria-live="off" className="font-mono tabular-nums text-content-secondary">{t("Ends in {days}d {time}",{days,time})}</span>
       </div>
-      <p className="mt-1.5 text-[10px] leading-4 text-content-muted">{t("Availability includes temporary checkout reservations.")}</p>
-      <button type="button" disabled={busy} onClick={()=>void checkout.start("lifetime","month")} className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 py-3 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-panel disabled:cursor-not-allowed disabled:opacity-60">
+      <p className="mt-1.5 text-meta leading-4 text-content-muted">{t("Availability includes temporary checkout reservations.")}</p>
+      <button type="button" disabled={busy} onClick={()=>void checkout.start("lifetime","month")} className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 py-3 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60">
         {waiting ? t("Activating your membership…") : selected && checkout.phase === "checkout" ? t("Checkout open") : selected && checkout.phase === "opening" ? t("Opening secure checkout…") : selected && checkout.phase === "openingExternal" ? t("Opening browser…") : t("Get lifetime access · {price}",{price})}
         {!busy && <span aria-hidden="true">→</span>}
       </button>
-      <p className="mt-2 text-center text-[11px] text-content-muted">{t("Secure checkout with Stripe")}</p>
+      <p className="mt-2 text-center text-meta text-content-muted">{t("Secure checkout with Stripe")}</p>
       <div role="status" className="text-xs leading-5 text-content-secondary">
         {waiting && <p className="mt-3">{t("This usually takes only a moment. You can leave this screen open.")}</p>}
         {selected && checkout.phase === "checkout" && <p className="mt-3">{t("Complete checkout in the secure Halv window. Closing it brings you back here.")}</p>}
         {timedOut && <div className="mt-3 rounded-lg border border-surface-border/40 bg-surface-panel p-3"><p>{t("Activation is taking longer than expected")}</p><div className="mt-2 flex flex-wrap gap-3"><button type="button" className="font-semibold text-accent-strong underline underline-offset-4" onClick={checkout.retryActivation}>{t("Retry activation")}</button><button type="button" className="underline underline-offset-4" onClick={()=>void checkout.contactSupport()}>{t("Contact support at halv.ai")}</button><button type="button" className="underline underline-offset-4" onClick={checkout.reset}>{t("Choose a plan again")}</button></div></div>}
       </div>
       {selected && checkout.error && <p role="alert" className="mt-3 rounded-lg border border-danger/30 bg-danger-surface/30 p-3 text-xs text-danger">{checkout.error}</p>}
-      <button type="button" disabled={busy} className="mt-3 w-full rounded text-xs text-content-muted underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50" onClick={()=>void checkout.openInBrowser("lifetime","month")}>{t("Open in browser instead")}</button>
-      <p className="mt-4 border-t border-surface-border/25 pt-3 text-[11px] leading-5 text-content-muted">{t("After payment, your existing Halv subscription will stop renewing. Your agent subscriptions remain separate.")}</p>
+      <button type="button" disabled={busy} className="mt-3 w-full rounded text-xs text-content-muted underline underline-offset-4 disabled:opacity-50" onClick={()=>void checkout.openInBrowser("lifetime","month")}>{t("Open in browser instead")}</button>
+      <p className="mt-4 border-t border-surface-border/25 pt-3 text-meta leading-5 text-content-muted">{t("After payment, your existing Halv subscription will stop renewing. Your agent subscriptions remain separate.")}</p>
     </div>
   </section>;
 }

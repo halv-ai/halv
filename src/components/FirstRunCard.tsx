@@ -71,7 +71,7 @@ export function FirstRunCard({
       </div>
       <h1
         id="first-task-title"
-        className="mt-3 text-[30px] font-semibold leading-tight tracking-[-0.025em] text-content-primary"
+        className="mt-3 text-hero font-semibold leading-tight tracking-[-0.025em] text-content-primary"
       >
         {t("Make this useful for you.")}
       </h1>
@@ -85,7 +85,7 @@ export function FirstRunCard({
         {goals.map((option) => (
           <label
             key={option.id}
-            className={`flex cursor-pointer items-center gap-3 rounded-xl border px-4 py-3.5 transition-colors focus-within:ring-2 focus-within:ring-accent/40 ${goal === option.id ? "border-accent/55 bg-accent/5" : "border-surface-border/25 bg-surface-panel hover:bg-surface-raised"}`}
+            className={`flex cursor-pointer items-center gap-3 rounded-xl border px-4 py-3.5 transition-colors ${goal === option.id ? "border-accent/55 bg-accent/5" : "border-surface-border/25 bg-surface-panel hover:bg-surface-raised"}`}
           >
             <input
               className="order-last h-4 w-4 shrink-0 accent-accent"
@@ -115,7 +115,7 @@ export function FirstRunCard({
       </fieldset>
       <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-3">
         <button
-          className="flex items-center justify-center gap-4 rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-wait disabled:opacity-60"
+          className="flex items-center justify-center gap-4 rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong disabled:cursor-wait disabled:opacity-60"
           disabled={pending}
           onClick={onPickProject}
           type="button"
@@ -124,7 +124,7 @@ export function FirstRunCard({
           <span aria-hidden="true">→</span>
         </button>
         <button
-          className="rounded py-2 text-xs text-content-secondary underline underline-offset-4 hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
+          className="rounded py-2 text-xs text-content-secondary underline underline-offset-4 hover:text-content-primary"
           disabled={pending}
           onClick={onDismiss}
           type="button"
@@ -139,7 +139,7 @@ export function FirstRunCard({
       <footer className="mt-6 space-y-2 border-t border-surface-border/20 pt-4">
         <ConsentCard variant="ask" />
         <button
-          className="rounded text-xs text-content-muted underline underline-offset-4 hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
+          className="rounded text-xs text-content-muted underline underline-offset-4 hover:text-content-primary"
           onClick={onOpenPrivacySettings}
           type="button"
         >
@@ -222,7 +222,7 @@ export function GuidedTaskStatus({
       <div className="flex flex-wrap items-center gap-3">
         {complete || failed ? (
           <button
-            className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-contrast hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40"
+            className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-contrast hover:bg-accent-strong"
             disabled={pending || (nextTask !== null && !nextTask.trim())}
             onClick={() => void continueTask()}
             type="button"
@@ -236,7 +236,7 @@ export function GuidedTaskStatus({
         ) : null}
         {complete ? (
           <button
-            className="rounded py-1 text-xs font-medium text-content-secondary underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-accent/40"
+            className="rounded py-1 text-xs font-medium text-content-secondary underline underline-offset-4"
             onClick={onInspectSavings}
             type="button"
           >
@@ -245,7 +245,7 @@ export function GuidedTaskStatus({
         ) : null}
         <button
           aria-label={t("Hide guide")}
-          className="rounded px-2 py-1 text-content-muted hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
+          className="rounded px-2 py-1 text-content-muted hover:text-content-primary"
           onClick={onDismiss}
           type="button"
         >
@@ -269,7 +269,7 @@ export function GuidedTaskStatus({
         <div className="w-full text-xs text-content-secondary">
           <label>
             {t("Next task")}
-            <textarea autoFocus className="mt-2 min-h-[90px] w-full rounded-lg border border-surface-border/30 bg-surface-panel p-3 text-sm text-content-primary focus:ring-2 focus:ring-accent/40"
+            <textarea autoFocus className="mt-2 min-h-[90px] w-full rounded-lg border border-line-strong bg-surface-panel p-3 text-sm text-content-primary"
               value={nextTask} disabled={pending} onChange={event => setNextTask(event.target.value)} />
           </label>
           <p className="mt-2">{t("Review it in your terminal. Press Enter when you're ready to send.")}</p>
@@ -318,7 +318,7 @@ export function PreparedFirstTask({
         <p className="text-xs font-semibold text-accent">
           {t("Ready when you are")}
         </p>
-        <h1 className="mt-2 text-[30px] font-semibold leading-tight tracking-[-0.025em] text-content-primary">
+        <h1 className="mt-2 text-hero font-semibold leading-tight tracking-[-0.025em] text-content-primary">
           {t("Let's put {project} to work.", { project: projectName })}
         </h1>
         <p className="mt-3 text-sm leading-6 text-content-secondary">
@@ -345,7 +345,7 @@ export function PreparedFirstTask({
           {projectPath}
         </span>
         <button
-          className="shrink-0 rounded text-xs text-accent underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:opacity-50"
+          className="shrink-0 rounded text-xs text-accent underline underline-offset-4 disabled:opacity-50"
           disabled={pending}
           onClick={onChangeFolder}
           type="button"
@@ -362,7 +362,7 @@ export function PreparedFirstTask({
         </label>
         <textarea
           id="first-task-prompt"
-          className="min-h-[160px] w-full resize-y rounded-xl border border-surface-border/30 bg-surface-panel px-4 py-3 text-sm leading-6 text-content-primary outline-none transition-colors focus:border-accent/60 focus:ring-2 focus:ring-accent/15"
+          className="min-h-[160px] w-full resize-y rounded-xl border border-line-strong bg-surface-panel px-4 py-3 text-sm leading-6 text-content-primary transition-colors"
           value={draft}
           onChange={(event) => onDraftChange(event.target.value)}
           disabled={pending}
@@ -372,7 +372,7 @@ export function PreparedFirstTask({
         </p>
       </div>
       <details className="rounded-lg border border-surface-border/20 px-3 py-2 text-xs text-content-secondary">
-        <summary className="cursor-pointer rounded focus:outline-none focus:ring-2 focus:ring-accent/40">
+        <summary className="cursor-pointer rounded">
           {t("Run in {mode} · change", {
             mode: mode === "chat" ? t("Chat mode") : t("Pro mode"),
           })}
@@ -427,7 +427,7 @@ export function PreparedFirstTask({
       ) : null}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <button
-          className="flex items-center gap-4 rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-accent-contrast hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex items-center gap-4 rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-accent-contrast hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-50"
           disabled={!draft.trim() || !engineReady || pending}
           onClick={onSend}
           type="button"
@@ -436,7 +436,7 @@ export function PreparedFirstTask({
           <span aria-hidden="true">→</span>
         </button>
         <button
-          className="rounded py-2 text-xs text-content-secondary underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-accent/40"
+          className="rounded py-2 text-xs text-content-secondary underline underline-offset-4"
           disabled={pending}
           onClick={onDismiss}
           type="button"

@@ -36,7 +36,7 @@ class AppBoundary extends Component<BoundaryProps, BoundaryState> {
           className="w-full max-w-md rounded-2xl border border-surface-border/40 bg-surface-panel p-6 shadow-xl shadow-black/20"
           role="alert"
         >
-          <span className="text-xs font-bold tracking-[0.2em] text-accent-strong">
+          <span className="text-xs font-semibold tracking-[0.2em] text-accent-strong">
             HALV
           </span>
           <h1 className="mt-3 text-xl font-semibold">{this.props.title}</h1>

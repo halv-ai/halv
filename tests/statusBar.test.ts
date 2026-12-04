@@ -146,7 +146,7 @@ test("the app mounts the status line below the body and keeps it uncovered", () 
   assert.ok(app.indexOf("<StatusBar") > app.indexOf("<ThreadSidebar"));
   assert.ok(app.indexOf("<StatusBar") < app.indexOf("<SettingsPanel"));
   // The drawer stops at the top edge of the status line.
-  assert.match(app, /fixed inset-x-0 bottom-\[max\(1\.5rem,24px\)\] top-9 z-50/);
+  assert.match(app, /fixed inset-x-0 bottom-\[max\(1\.5rem,24px\)\] top-9 z-overlay/);
   assert.doesNotMatch(sidebar, /SavingsStrip/);
   assert.match(statusBar, /flex h-6 min-h-\[24px\]/);
   assert.match(statusBar, /aria-haspopup="dialog"/);

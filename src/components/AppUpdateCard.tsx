@@ -131,13 +131,13 @@ export function AppUpdateCard() {
   // Pixels, not rem: the UI font size setting scales rem.
   return (
     <div
-      className="app-update-card-region pointer-events-none fixed right-[16px] z-40 flex w-[360px] max-w-[calc(100vw-32px)] flex-col items-end max-[480px]:left-[16px] max-[480px]:w-auto"
+      className="app-update-card-region pointer-events-none fixed right-[16px] z-panel flex w-[360px] max-w-[calc(100vw-32px)] flex-col items-end max-[480px]:left-[16px] max-[480px]:w-auto"
       data-yielded={yielded ? "true" : "false"}
       style={{ bottom }}
     >
       <section
         aria-label={t("Halv update")}
-        className="app-update-card pointer-events-auto w-full overflow-hidden rounded-lg border border-surface-border/30 bg-surface-panel text-content-primary shadow-2xl shadow-black/25 focus:outline-none"
+        className="app-update-card pointer-events-auto w-full overflow-hidden rounded-lg border border-surface-border/30 bg-surface-panel text-content-primary shadow-2xl shadow-black/25"
         data-app-update-card={card.kind}
         data-leaving={leaving ? "true" : undefined}
         ref={sectionRef}
@@ -155,7 +155,7 @@ export function AppUpdateCard() {
           <CardIcon busy={card.busy} tone={card.tone} />
           <div aria-live="polite" className="min-w-0 flex-1" role="status">
             {card.title ? (
-              <p className="text-[13px] font-semibold leading-5 text-content-primary">
+              <p className="text-body font-semibold leading-5 text-content-primary">
                 {card.title}
               </p>
             ) : null}
@@ -177,7 +177,7 @@ export function AppUpdateCard() {
               aria-label={
                 card.close === "dismissPostUpdate" ? t("Dismiss") : t("Hide update")
               }
-              className="-mr-1 -mt-0.5 flex h-6 w-6 flex-none items-center justify-center rounded text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              className="-mr-1 -mt-0.5 flex h-6 w-6 flex-none items-center justify-center rounded text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary"
               onClick={close}
               title={card.close === "dismissPostUpdate" ? t("Dismiss") : t("Hide update")}
               type="button"
@@ -234,7 +234,7 @@ export function AppUpdateCard() {
                 }
               />
             </div>
-            <p className="mt-1.5 font-mono text-[11px] tabular-nums text-content-muted">
+            <p className="mt-1.5 font-mono text-meta tabular-nums text-content-muted">
               {card.progress.label}
             </p>
           </div>
@@ -259,7 +259,7 @@ export function AppUpdateCard() {
             ))}
             {card.link ? (
               <button
-                className="ml-auto rounded px-1 text-xs font-medium text-accent underline-offset-4 transition-colors hover:text-accent-strong hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                className="ml-auto rounded px-1 text-xs font-medium text-accent underline-offset-4 transition-colors hover:text-accent-strong hover:underline"
                 onClick={() => {
                   const url = card.link?.url;
                   if (url) void ipc.app.openExternalUrl({ url }).catch(() => undefined);
@@ -433,7 +433,7 @@ function useAutoHide(model: AppUpdateCardModel | null) {
 
 function actionClass(emphasis: AppUpdateCardAction["emphasis"]) {
   const base =
-    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60";
+    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60";
   switch (emphasis) {
     case "primary":
       return `${base} bg-accent font-semibold text-accent-contrast hover:bg-accent-strong`;

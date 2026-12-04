@@ -15,6 +15,8 @@ import {
   onboardingReplayEnabled,
 } from "./onboarding";
 import "./styles.css";
+import "./focus.css";
+import { applyUiFontSize, readUiFontSize } from "./uiFontSize";
 
 if (onboardingReplayEnabled()) {
   try {
@@ -25,6 +27,9 @@ if (onboardingReplayEnabled()) {
     // Development replay still works in memory when storage is unavailable.
   }
 }
+
+// Size the root before the first paint, so rem text does not jump.
+applyUiFontSize(readUiFontSize(), { persist: false });
 
 // No StrictMode: its dev-only double mount re-ran the terminal
 // auto-resume from a ghost instance whose results never rendered, and the

@@ -21,7 +21,7 @@ type LocalEnvironmentsPanelProps = {
 };
 
 const inputClass =
-  "mt-1 w-full rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm text-content-primary outline-none focus:border-accent/55 focus:ring-2 focus:ring-accent/15";
+  "mt-1 w-full rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm text-content-primary";
 const scriptClass = `${inputClass} min-h-24 resize-y font-mono text-xs leading-relaxed`;
 
 function errorMessage(error: unknown) {
@@ -194,7 +194,7 @@ export function LocalEnvironmentsPanel({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[78] flex justify-end bg-black/30 backdrop-blur-sm">
+    <div className="fixed inset-0 z-environments flex justify-end bg-black/30 backdrop-blur-sm">
       <section
         aria-label={t("Local environments")}
         aria-modal="true"
@@ -239,7 +239,7 @@ export function LocalEnvironmentsPanel({
 
         <div className="grid min-h-0 flex-1 grid-cols-[17rem_minmax(0,1fr)]">
           <aside className="overflow-y-auto border-r border-surface-border/25 p-3">
-            <p className="px-2 pb-2 font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted">
+            <p className="px-2 pb-2 text-meta uppercase tracking-[0.16em] text-content-muted">
               {project?.name ?? t("No project")}
             </p>
             {environments.length === 0 ? (
@@ -264,12 +264,12 @@ export function LocalEnvironmentsPanel({
                         {environment.config?.name ?? fileName(environment.configPath)}
                       </span>
                       {environment.configPath === selectedConfigPath ? (
-                        <span className="font-mono text-[9px] text-accent">
+                        <span className="font-mono text-meta text-accent">
                           {t("selected")}
                         </span>
                       ) : null}
                     </span>
-                    <span className="mt-1 block truncate font-mono text-[9px] text-content-muted">
+                    <span className="mt-1 block truncate font-mono text-meta text-content-muted">
                       {environmentScopeFileLabel(
                         environment.inherited,
                         fileName(environment.configPath),
@@ -277,7 +277,7 @@ export function LocalEnvironmentsPanel({
                       )}
                     </span>
                     {environment.error ? (
-                      <span className="mt-1 block text-[10px] text-danger">
+                      <span className="mt-1 block text-meta text-danger">
                         {environment.error}
                       </span>
                     ) : null}

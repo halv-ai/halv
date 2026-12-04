@@ -137,15 +137,15 @@ export function AccountRestartPrompt({ provider }: { provider: WalletProvider })
       data-account-restart-prompt={provider}
       data-account-signed-in-again={signedInAgain ? "" : undefined}
     >
-      <p className="text-[11px] leading-4 text-content-secondary">{summary}</p>
-      <p className="mt-0.5 text-[10px] leading-4 text-content-muted">
+      <p className="text-meta leading-4 text-content-secondary">{summary}</p>
+      <p className="mt-0.5 text-meta leading-4 text-content-muted">
         {signedInAgain
           ? t("When its current turn ends, each session tries to resume with the new sign-in. A session that cannot resume stays as it is.")
           : t("Each session restarts when its current turn ends.")}
       </p>
       {askIds.length > 0 ? (
         <button
-          className="mt-2 inline-flex w-full items-center justify-center rounded-md border border-surface-border/50 px-2.5 py-1.5 text-xs font-medium text-content-primary transition-colors hover:bg-surface-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          className="mt-2 inline-flex w-full items-center justify-center rounded-md border border-surface-border/50 px-2.5 py-1.5 text-xs font-medium text-content-primary transition-colors hover:bg-surface-raised"
           onClick={() => accountRestartStore.queue(askIds)}
           type="button"
         >
