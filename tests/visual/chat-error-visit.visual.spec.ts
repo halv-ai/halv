@@ -138,3 +138,31 @@ test("a stream error that arrives with B open does not show on B or on reopening
   await expect(failedReply(page)).toContainText("This response ended with an error.");
   await expect(banner(page)).toHaveCount(0);
 });
+
+
+test("a project open error from A does not replace B's view", async ({ page }) => {
+  await start(page);
+  await page.evaluate(async (error) => {
+    const { ipc } = await import("/src/ipc.ts");
+    const request = Object.assign(window, { releaseProjectOpen: undefined as (() => void) | undefined });
+    const openProject = ipc.project.open;
+    ipc.project.open = async (...args: Parameters<typeof openProject>) => {
+      if (request.releaseProjectOpen) return openProject(...args);
+      return new Promise<never>((_resolve, reject) => {
+        request.releaseProjectOpen = () => reject(new Error(error));
+      });
+    };
+  }, ERROR);
+  await open(page, "Proxy restart investigation");
+  await expect.poll(() => page.evaluate(() => Boolean(
+    (window as unknown as { releaseProjectOpen?: () => void }).releaseProjectOpen,
+  ))).toBe(true);
+  await open(page, B);
+  await expect(bPrompt(page)).toBeVisible();
+  await page.evaluate(async () => {
+    (window as unknown as { releaseProjectOpen: () => void }).releaseProjectOpen();
+    // Let the IPC rejection and React render settle before the negative assertion.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  });
+  await expect(banner(page)).toHaveCount(0);
+});

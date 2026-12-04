@@ -1493,22 +1493,27 @@ function App() {
   const workspaceBusyRetryRef = useRef<WorkspaceBusyRetryRequest | null>(null);
   const [chatBanner, setChatBanner] = useState<{
     visit: number;
-    message: string;
-  } | null>(null);
+    message: string | null;
+  }>({ visit: 0, message: null });
   const chatError =
-    chatBanner?.visit === chatVisitRef.current.visit &&
+    chatBanner.visit === chatVisitRef.current.visit &&
     chatVisitRef.current.key === visibleChatView
       ? chatBanner.message
       : null;
 
+  function resetChatVisit(key: string) {
+    const visit = chatVisitRef.current.visit + 1;
+    chatVisitRef.current = { key, visit };
+    workspaceBusyRetryRef.current = null;
+    // Refresh the handlers even when the old visit had no banner.
+    setChatBanner({ visit, message: null });
+  }
+
   function updateChatVisit(key: string, preserve = false) {
     const current = chatVisitRef.current;
     if (current.key === key) return;
-    chatVisitRef.current = { key, visit: current.visit + (preserve ? 0 : 1) };
-    if (!preserve) {
-      setChatBanner(null);
-      workspaceBusyRetryRef.current = null;
-    }
+    if (preserve) chatVisitRef.current = { key, visit: current.visit };
+    else resetChatVisit(key);
   }
 
   function currentChatVisit() {
@@ -1519,7 +1524,9 @@ function App() {
   function publishChatError(visit: number | undefined, message: string | null) {
     if (visit === undefined || visit !== currentChatVisit()) return;
     if (message === null) workspaceBusyRetryRef.current = null;
-    setChatBanner(message === null ? null : { visit, message });
+    setChatBanner((current) =>
+      current.visit === visit && current.message === message ? current : { visit, message },
+    );
   }
 
   function captureChatError(conversationId?: string | null) {
@@ -1531,7 +1538,7 @@ function App() {
 
   // Most UI handlers start from this render. Long-lived callbacks and turn
   // dispatch capture their visit when the operation starts instead.
-  const renderedChatVisit = chatVisitRef.current.visit;
+  const renderedChatVisit = chatBanner.visit;
   const setChatError = (message: string | null) => publishChatError(renderedChatVisit, message);
 
   useLayoutEffect(() => {
@@ -9408,9 +9415,7 @@ function App() {
     setDotOpen(false);
     beginNavigation();
     // An explicit New task also ends a visit from an empty composer.
-    chatVisitRef.current.visit += 1;
-    setChatBanner(null);
-    workspaceBusyRetryRef.current = null;
+    resetChatVisit(chatVisitRef.current.key);
     textDraftRef.current = options.text === true;
     setTextDraft(textDraftRef.current);
     pendingConversationNavigationRef.current = null;
