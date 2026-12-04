@@ -331,10 +331,30 @@ export function isResumeTranscriptMissing(cause: unknown) {
   return message.startsWith(RESUME_TRANSCRIPT_MISSING_ERROR);
 }
 
+// The exact texts of a held or failed limit continuation launch
+// (`src-tauri/src/terminal.rs`). A test keeps both sides equal.
+export const CONTINUATION_UNCONFIRMED_ERROR =
+  "Halv is waiting for the terminal supervisor to confirm whether the continued Claude session started. Its history is saved. Select Resume to check again; Halv starts it only once.";
+export const CONTINUATION_CANCELLED_ERROR =
+  "The continued Claude session did not start. Its history is saved. Select Resume to try again.";
+export const CONTINUATION_RUNNING_ERROR =
+  "The continued Claude session still runs in another Halv pane. Close it there before you resume this conversation.";
+
 export function resumeErrorMessage(cause: unknown, t: Translate) {
-  return isResumeTranscriptMissing(cause)
-    ? t("This conversation is not available on the active account. Switch to the account that started it, then select Resume.")
-    : errorMessage(cause);
+  if (isResumeTranscriptMissing(cause)) {
+    return t("This conversation is not available on the active account. Switch to the account that started it, then select Resume.");
+  }
+  const message = errorMessage(cause);
+  switch (message) {
+    case CONTINUATION_UNCONFIRMED_ERROR:
+      return t("Halv is waiting for the terminal supervisor to confirm whether the continued Claude session started. Its history is saved. Select Resume to check again; Halv starts it only once.");
+    case CONTINUATION_CANCELLED_ERROR:
+      return t("The continued Claude session did not start. Its history is saved. Select Resume to try again.");
+    case CONTINUATION_RUNNING_ERROR:
+      return t("The continued Claude session still runs in another Halv pane. Close it there before you resume this conversation.");
+    default:
+      return message;
+  }
 }
 
 export type AgentSessionCreateInput = {

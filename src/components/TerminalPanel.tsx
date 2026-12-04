@@ -2550,7 +2550,7 @@ export function TerminalPanel({
         if (!listed.some((row) => row.id === sessionId && row.status === "running")) {
           base.keepForRetry(paneId, pane.saved);
         }
-        throw failure;
+        throw new Error(resumeErrorMessage(failure, t));
       }
       return "gone";
     } finally {

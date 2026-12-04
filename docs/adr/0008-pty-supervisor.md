@@ -119,7 +119,19 @@ These rules keep that adoption safe.
    Each agent pane keeps the manual Resume / Start fresh choice.
    `terminal_supervisor_status` reports `protocolMismatch: true`.
    With rules 1 and 2, only a downgrade or a defect reaches this path.
-6. The session metadata keeps its shape.
+6. Revision 2 adds two requests for the usage limit continuation (#126).
+   `open` with `clean_environment: true` starts the program without the supervisor environment.
+   `cancel_open` settles an open whose reply the app lost.
+   The supervisor answers with the session that the open started.
+   Otherwise it records the id and refuses every later open of it.
+   The cancel and the open take the sessions lock, and the open checks for a cancel right before it spawns.
+   So the answer is final, even for an open that the supervisor reads late.
+   The app keeps the unsettled ids in `terminal-unconfirmed-opens.json` in the app data folder, before each isolated open.
+   A launch of the same Claude conversation waits until the supervisor that received the open answers, or until that supervisor process is gone.
+   Elapsed time or an absent `list` entry settles nothing.
+   Other conversations, Codex panes and shells do not wait.
+   A revision 1 supervisor keeps its sessions; the app refuses the continuation before it stops the source pane.
+7. The session metadata keeps its shape.
    A new `TerminalSession` field must be an `Option` or use `#[serde(default)]`.
    A frozen 0.7.1 metadata fixture must decode.
 

@@ -6371,6 +6371,7 @@ pub(crate) fn spawn_login_terminal(
                 clean_environment: false,
             }),
             shell_tab_id: None,
+            agent_cli_session_id: None,
         },
     )?;
     Ok(terminal.id)
@@ -6994,6 +6995,16 @@ impl SessionLauncher<'_> {
                             clean_environment: prepared.clean_environment,
                         }),
                         shell_tab_id: None,
+                        // A Claude launch waits for an unconfirmed
+                        // continuation of the same conversation.
+                        agent_cli_session_id: (prepared.agent_kind == AgentKind::Claude)
+                            .then(|| {
+                                prepared
+                                    .resume_cli_session_id
+                                    .clone()
+                                    .or_else(|| prepared.assigned_cli_session_id.clone())
+                            })
+                            .flatten(),
                     },
                 )?;
                 SpawnedSurface {

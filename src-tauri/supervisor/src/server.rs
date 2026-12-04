@@ -6,7 +6,7 @@ use crate::{
 };
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     env,
     ffi::OsString,
     fs::{self, File, OpenOptions},
@@ -40,6 +40,9 @@ const HOUSEKEEPING_INTERVAL: Duration = Duration::from_millis(25);
 const ATTACH_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(4);
 const SOCKET_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The most open ids that a supervisor refuses after a cancel. Each one is a
+/// lost reply to a continuation, so a real run has very few.
+const MAX_CANCELLED_OPENS: usize = 1024;
 
 struct Config {
     socket_path: PathBuf,
@@ -273,6 +276,13 @@ impl Drop for SocketGuard {
 
 struct SupervisorState {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// Open ids that a client cancelled before they started. Read and
+    /// written only while the sessions lock is held, so a cancel and an open
+    /// of the same id have one order.
+    cancelled_opens: Mutex<HashSet<String>>,
+    /// A test holds this lock to stop an open after it was read and before
+    /// it takes the sessions lock, as a slow `cwd` check does.
+    open_stall: Mutex<()>,
     clients: AtomicUsize,
     stopping: AtomicBool,
     next_subscriber: AtomicU64,
@@ -282,6 +292,8 @@ impl SupervisorState {
     fn new() -> Self {
         Self {
             sessions: Mutex::new(HashMap::new()),
+            cancelled_opens: Mutex::new(HashSet::new()),
+            open_stall: Mutex::new(()),
             clients: AtomicUsize::new(0),
             stopping: AtomicBool::new(false),
             next_subscriber: AtomicU64::new(1),
@@ -401,6 +413,15 @@ impl InProcessSupervisor {
         id: &str,
     ) -> Result<(crate::Snapshot, crate::AttachEvents), String> {
         SupervisorClient::attach_stream(self.raw_connection()?, app_version, id, None)
+    }
+
+    /// Stops each open after the supervisor read it and before it takes the
+    /// sessions lock, until the guard drops.
+    pub fn stall_opens(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.state
+            .open_stall
+            .lock()
+            .expect("supervisor open stall lock poisoned")
     }
 
     pub fn raw_connection(&self) -> Result<UnixStream, String> {
@@ -635,6 +656,10 @@ fn dispatch_control(request: RequestFrame, state: &Arc<SupervisorState>) -> (Res
             close_session(state, &id).map(|session| ResponseFrame::Session { session })
         }
         RequestFrame::Remove { id } => remove_session(state, &id).map(|()| ResponseFrame::Ok),
+        RequestFrame::CancelOpen { id } => cancel_open(state, &id).map(|session| match session {
+            Some(session) => ResponseFrame::Session { session },
+            None => ResponseFrame::Ok,
+        }),
         RequestFrame::List => Ok(ResponseFrame::List {
             sessions: state.list(),
         }),
@@ -668,12 +693,28 @@ fn open_session(
     if request.program.is_empty() {
         return Err("failed to start terminal program: program cannot be empty".to_string());
     }
+    drop(
+        state
+            .open_stall
+            .lock()
+            .expect("supervisor open stall lock poisoned"),
+    );
     let mut sessions = state
         .sessions
         .lock()
         .expect("supervisor sessions lock poisoned");
     if sessions.contains_key(&request.id) {
         return Err(format!("terminal session `{}` already exists", request.id));
+    }
+    // The decision is made under the sessions lock, right before the spawn.
+    // A cancel that came first refuses this open for good.
+    if state
+        .cancelled_opens
+        .lock()
+        .expect("supervisor cancelled opens lock poisoned")
+        .contains(&request.id)
+    {
+        return Err(format!("terminal session `{}` was cancelled", request.id));
     }
     let running = sessions
         .values()
@@ -781,6 +822,30 @@ fn open_session(
         })
         .map_err(|error| format!("failed to start terminal wait thread: {error}"))?;
     Ok(summary)
+}
+
+/// Returns the session that an open of `id` started. Without one, records
+/// `id` so that no later open of it starts. Both happen under the sessions
+/// lock, which an open holds from its last check until its insert.
+fn cancel_open(state: &SupervisorState, id: &str) -> Result<Option<SessionSummary>, String> {
+    let sessions = state
+        .sessions
+        .lock()
+        .expect("supervisor sessions lock poisoned");
+    if let Some(session) = sessions.get(id) {
+        return Ok(Some(session.summary()));
+    }
+    let mut cancelled = state
+        .cancelled_opens
+        .lock()
+        .expect("supervisor cancelled opens lock poisoned");
+    if !cancelled.contains(id) && cancelled.len() >= MAX_CANCELLED_OPENS {
+        return Err(format!(
+            "at most {MAX_CANCELLED_OPENS} terminal opens can be cancelled"
+        ));
+    }
+    cancelled.insert(id.to_string());
+    Ok(None)
 }
 
 fn read_pty(session: Arc<Session>, mut reader: Box<dyn Read + Send>) {
@@ -1238,6 +1303,79 @@ mod tests {
             ));
         }
         assert!(receiver.try_recv().is_err());
+    }
+
+    fn idle_shell(id: &str) -> OpenRequest {
+        OpenRequest {
+            id: id.to_string(),
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), "exec /bin/cat".to_string()],
+            cwd: "/tmp".to_string(),
+            env: Vec::new(),
+            env_remove: Vec::new(),
+            clean_environment: true,
+            cols: 80,
+            rows: 24,
+            meta: serde_json::Value::Null,
+        }
+    }
+
+    fn stop(supervisor: &InProcessSupervisor, id: &str) {
+        let mut client = supervisor.connect("cancel-test").unwrap();
+        let _ = client.close(id);
+        let _ = client.remove(id);
+    }
+
+    #[test]
+    fn a_cancel_refuses_every_later_open_of_its_id() {
+        let supervisor = InProcessSupervisor::new();
+        let mut client = supervisor.connect("cancel-test").unwrap();
+        assert_eq!(client.cancel_open("late").unwrap(), None);
+        // A repeated cancel gives the same answer.
+        assert_eq!(client.cancel_open("late").unwrap(), None);
+        let error = client.open(idle_shell("late")).unwrap_err();
+        assert!(error.contains("was cancelled"), "{error}");
+        assert!(client.list().unwrap().is_empty());
+        // Other ids still open.
+        assert_eq!(client.open(idle_shell("other")).unwrap().id, "other");
+        stop(&supervisor, "other");
+    }
+
+    #[test]
+    fn a_cancel_after_the_open_returns_the_started_session() {
+        let supervisor = InProcessSupervisor::new();
+        let mut client = supervisor.connect("cancel-test").unwrap();
+        let started = client.open(idle_shell("started")).unwrap();
+        let found = client
+            .cancel_open("started")
+            .unwrap()
+            .expect("the started session should be returned");
+        assert_eq!(found.id, "started");
+        assert_eq!(found.pid, started.pid);
+        assert_eq!(found.status, SessionStatus::Running);
+        stop(&supervisor, "started");
+    }
+
+    #[test]
+    fn an_open_stalled_before_the_sessions_lock_does_not_start_after_a_cancel() {
+        let supervisor = Arc::new(InProcessSupervisor::new());
+        let stall = supervisor.stall_opens();
+        let opener = supervisor.connect("cancel-test").unwrap();
+        let open = thread::spawn(move || {
+            let mut opener = opener;
+            opener.open(idle_shell("stalled"))
+        });
+        // Give the supervisor time to read the open and stop at the stall.
+        // If it has not read it yet, this is the late read case instead;
+        // both must end the same way.
+        thread::sleep(Duration::from_millis(200));
+        let mut client = supervisor.connect("cancel-test").unwrap();
+        assert!(client.list().unwrap().is_empty());
+        assert_eq!(client.cancel_open("stalled").unwrap(), None);
+        drop(stall);
+        let error = open.join().unwrap().unwrap_err();
+        assert!(error.contains("was cancelled"), "{error}");
+        assert!(client.list().unwrap().is_empty());
     }
 
     #[test]

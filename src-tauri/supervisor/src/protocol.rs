@@ -139,6 +139,13 @@ pub enum RequestFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from_sequence: Option<u64>,
     },
+    /// Revision 2. Settles an open whose reply the client lost. The
+    /// supervisor answers with the session when the open already started it.
+    /// Otherwise it answers `ok` and refuses every later open of that id, so
+    /// a late open can never start after this answer.
+    CancelOpen {
+        id: String,
+    },
 }
 
 impl RequestFrame {
@@ -150,7 +157,8 @@ impl RequestFrame {
             Self::Open {
                 clean_environment: true,
                 ..
-            } => 2,
+            }
+            | Self::CancelOpen { .. } => 2,
             Self::Hello { .. }
             | Self::Open { .. }
             | Self::Write { .. }
@@ -371,6 +379,17 @@ mod tests {
         assert!(!serde_json::to_string(&request)
             .unwrap()
             .contains("clean_environment"));
+    }
+
+    #[test]
+    fn a_cancel_open_requires_protocol_2() {
+        let request: RequestFrame =
+            serde_json::from_str(r#"{"type":"cancel_open","id":"fixture"}"#).unwrap();
+        assert_eq!(request.min_protocol(), 2);
+        assert_eq!(
+            serde_json::to_string(&request).unwrap(),
+            r#"{"type":"cancel_open","id":"fixture"}"#
+        );
     }
 
     #[test]
