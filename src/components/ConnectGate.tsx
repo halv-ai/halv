@@ -55,6 +55,7 @@ type ConnectGateProps = {
   probe: AgentSessionProbe | null;
   shortcutOverrides: KeyboardShortcutOverrides;
   sidecar: SidecarStatus | null;
+  statusError: string | null;
 };
 
 // Matches LOGIN_TIMEOUT in src-tauri/src/auth/mod.rs. A first ChatGPT
@@ -122,6 +123,7 @@ export function ConnectGate({
   probe,
   shortcutOverrides,
   sidecar,
+  statusError,
 }: ConnectGateProps) {
   const t = useT();
   const {
@@ -442,6 +444,12 @@ export function ConnectGate({
             )}
           </p>
         </header>
+
+        {statusError ? (
+          <p className="rounded-md border border-danger/40 bg-danger-surface/55 px-3 py-2 text-sm text-danger" role="alert">
+            {t("IPC error: {error}", { error: statusError })}
+          </p>
+        ) : null}
 
         {/* Both gate states list the accounts that must sign in again. In
             the optional state, the active account of a provider can be one. */}
@@ -888,7 +896,7 @@ export function ConnectGate({
         </footer>
 
         {loginTerminal.sessionId ? (
-          <div className="flex h-[26rem] min-h-0 overflow-hidden rounded-lg border border-surface-border/30 bg-surface-sunken">
+          <div className="flex h-[26rem] min-h-0 w-[min(800px,calc(100vw-3rem))] self-center overflow-hidden rounded-lg border border-surface-border/30 bg-surface-sunken [&>.terminal-panel]:w-full">
             <TerminalPanel
               focusSessionId={loginTerminal.sessionId}
               onClose={loginTerminal.end}

@@ -1,5 +1,11 @@
 import { DotPanel } from "./components/DotPanel";
 import { stopTerminalSessionForTabClose } from "./terminalClose";
+import { dismissSignInTerminal } from "./signInTerminal";
+import {
+  clearPreviousPanelLogins,
+  isPanelLoginTerminal,
+  resolvePanelLoginIds,
+} from "./signInTerminalOwnership";
 import { terminalDraftBridge, TerminalDraftError } from "./terminalDraft";
 import {
   ConsentAskBanner,
@@ -3719,6 +3725,7 @@ function App() {
   }, [currentConversation, proMode]);
   const refreshTerminalSessions = useCallback(async () => {
     const sessions = await ipc.terminal.list();
+    await resolvePanelLoginIds(sessions);
     setTerminalSessions(sessions);
     return sessions;
   }, []);
@@ -3743,9 +3750,10 @@ function App() {
     );
   }, [refreshTerminalSessions]);
   useEffect(() => {
-    void refreshTerminalSessions().catch((error) =>
-      console.error("Terminal session refresh failed", error),
-    );
+    void refreshTerminalSessions()
+      .then((rows) => clearPreviousPanelLogins(rows, dismissSignInTerminal))
+      .then((cleared) => cleared ? refreshTerminalSessions() : undefined)
+      .catch((error) => console.error("Terminal session refresh failed", error));
     let disposed = false;
     let unlisten: UnlistenFn | undefined;
     void ipc.events.listen<TerminalEvent>("terminal_event", (payload) => {
@@ -3853,8 +3861,9 @@ function App() {
   }, [agentSessionsState.entries.length, refreshTerminalSessions]);
   const sidebarTerminals = useMemo<SidebarTerminalSession[]>(
     () => {
-      const managedIds = new Set(terminalSessions.map((terminal) => terminal.id));
-      const managed = terminalSessions.map((terminal) => {
+      const publicTerminals = terminalSessions.filter((terminal) => !isPanelLoginTerminal(terminal.id));
+      const managedIds = new Set(publicTerminals.map((terminal) => terminal.id));
+      const managed = publicTerminals.map((terminal) => {
         const entry = agentSessionsState.entries.find(
           (candidate) => candidate.session.id === terminal.id,
         );
@@ -3893,6 +3902,7 @@ function App() {
         .filter(
           (entry) =>
             entry.session.mode === "terminal_ghostty" &&
+            !isPanelLoginTerminal(entry.session.id) &&
             !managedIds.has(entry.session.id),
         )
         .map((entry) => ({
@@ -3969,6 +3979,7 @@ function App() {
     () => undefined,
   );
   focusNotifiedTerminalRef.current = (sessionId) => {
+    if (isPanelLoginTerminal(sessionId)) return;
     setDotOpen(false);
     if (settingsOpen) closeSettings();
     setWorkspaceView("chat");
@@ -5068,14 +5079,8 @@ function App() {
       const nextStatus = await read;
       setStatus((current) => mergeStatusState(current, nextStatus));
     } catch (error) {
-      setStatus({
-        account: null,
-        auth: null,
-        anthropic: null,
-        sidecar: null,
-        sidecarStats: null,
-        error: errorMessage(error),
-      });
+      // A failed read does not change the known account or connection state.
+      setStatus((current) => ({ ...current, error: errorMessage(error) }));
     }
   }
 
@@ -5617,15 +5622,11 @@ function App() {
           setStatus((current) => mergeStatusState(current, nextStatus));
         }
       } catch (error) {
+        // Like refreshStatus: a failed read on startup or on the 5 s timer
+        // keeps the last good state and only shows the error. A cleared
+        // account unmounts the connection screen and stops an active login.
         if (!cancelled) {
-          setStatus({
-            account: null,
-            auth: null,
-            anthropic: null,
-            sidecar: null,
-            sidecarStats: null,
-            error: errorMessage(error),
-          });
+          setStatus((current) => ({ ...current, error: errorMessage(error) }));
         }
       }
     }
@@ -6048,7 +6049,7 @@ function App() {
   const adoptionPaused = (terminalOpen && !showProTerminalSurface) || agentSessionsOpen;
   adoptionInputRef.current = adoptionReady
     ? {
-        terminals: terminalSessions,
+        terminals: terminalSessions.filter((terminal) => !isPanelLoginTerminal(terminal.id)),
         workspaces: workspaceOverview,
         shellTabs: shellTabsOn,
         conversationHomes: new Map(
@@ -11066,6 +11067,7 @@ function App() {
         probe={connectGateProbe}
         shortcutOverrides={shortcutOverrides}
         sidecar={status.sidecar}
+        statusError={status.error}
       />
     );
   }
@@ -11150,6 +11152,7 @@ function App() {
             }
           }}
           onFocusTerminal={(sessionId) => {
+            if (isPanelLoginTerminal(sessionId)) return;
             setDotOpen(false);
             const entry = agentSessionsState.entries.find(
               (candidate) => candidate.session.id === sessionId,

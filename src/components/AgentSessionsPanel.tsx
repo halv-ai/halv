@@ -690,7 +690,7 @@ export function AgentSessionsPanel({
           </div>
         </aside>
 
-        <main className="agent-sessions-main">
+        <main className="agent-sessions-main [&>.terminal-panel:not(.terminal-panel-agent)]:h-full">
           {loginTerminal.sessionId ? (
             <TerminalPanel
               focusSessionId={loginTerminal.sessionId}

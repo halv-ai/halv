@@ -1,7 +1,7 @@
 import { ipc } from "../ipc";
 import type { KeyboardShortcutOverrides } from "../shortcuts";
 import type { AccountAuthStatus } from "../types";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { launchAgentLogin, listAgentSessionLaneOptions, probeAgentSessions, probeForAgent, type AgentSessionProbe, type AgentSessionLaneOptions } from "../agentSessions";
 import { useT } from "../i18n/runtime";
 import { useAgentCliInstall } from "../useAgentCliInstall";
@@ -88,6 +88,11 @@ export function SettingsConnections(props: Props) {
   const [shortcutOverrides, setShortcutOverrides] = useState<KeyboardShortcutOverrides>({});
   const walletSnapshot = useWalletSnapshot();
   const walletVersion = walletSnapshot.version;
+  const mountedRef = useRef(false);
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -173,6 +178,8 @@ export function SettingsConnections(props: Props) {
           return;
         }
       }
+      // The install can finish just before this panel unmounts.
+      if (!mountedRef.current) return;
       const result = await launchAgentLogin(agent);
       if (result) connectLogin.start(result);
       await refresh();

@@ -1,4 +1,5 @@
 import { ipc } from "./ipc.ts";
+import { launchPanelLogin } from "./signInTerminalOwnership.ts";
 import type { Translate } from "./i18n/runtime.tsx";
 import { deriveSavingsMeasurement } from "./savingsMeasurement.ts";
 import type {
@@ -1199,7 +1200,7 @@ export async function listAgentSessionLaneOptions() {
 }
 
 export async function launchAgentLogin(agentKind: AgentKind) {
-  return ipc.agent.loginLaunch({ agentKind });
+  return launchPanelLogin(agentKind, () => ipc.agent.loginLaunch({ agentKind }), (id) => id);
 }
 
 export async function createAgentSession(input: AgentSessionCreateInput) {

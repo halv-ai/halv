@@ -294,6 +294,31 @@ async function expectLoginGone(page: Page, loginId: string, before: Row[], userS
   expect((await terminalRows(page)).find((row) => row.id === userShellId)?.status).toBe("running");
 }
 
+function sidebarLogin(page: Page, agentKind: string) {
+  return page.getByRole("complementary", { name: "Conversation navigation" })
+    .locator(`button[title^="${agentKind} login · "]`);
+}
+
+async function publishLoginOutput(page: Page, id: string) {
+  // The native CLI prints during sign-in. The mock needs an explicit event
+  // to make the app discover the running row, also when the gate hid CHATS.
+  await page.evaluate(async (sessionId) => {
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const { emitHarnessEvent } = await import(modulePath);
+    await emitHarnessEvent("terminal_event", {
+      sessionId, kind: "data", sequence: 10_000, data: "Waiting for sign-in\r\n",
+    });
+  }, id);
+}
+
+async function expectPrivateLogin(page: Page, pane: Locator, id: string, agentKind: string) {
+  await publishLoginOutput(page, id);
+  // Wait for xterm to paint the same event that triggers the sidebar read.
+  await pane.scrollIntoViewIfNeeded();
+  await expect(pane.locator(".xterm-rows")).toContainText("Waiting for sign-in");
+  await expect(sidebarLogin(page, agentKind)).toHaveCount(0);
+}
+
 async function openSettingsConnections(page: Page) {
   await page.getByLabel("Workspace and application menu", { exact: true }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -314,6 +339,7 @@ for (const supervised of [false, true]) {
     await recordLoginCalls(page);
     await dialog.getByRole("region", { name: "Codex", exact: true }).getByRole("button", { name: "Reconnect", exact: true }).click();
     const loginId = await openLoginPane(dialog, "codex");
+    await expectPrivateLogin(page, dialog.locator(`[data-terminal-session-id="${loginId}"]`), loginId, "codex");
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await expect(dialog).toBeHidden();
     await expectLoginGone(page, loginId, before, userShellId);
@@ -350,6 +376,7 @@ for (const supervised of [false, true]) {
       }, added);
       await dialog.getByRole("region", { name: "Codex", exact: true }).getByRole("button", { name: "Add account", exact: true }).click();
       const loginId = await openLoginPane(dialog.getByRole("region", { name: "Add Codex account", exact: true }), "codex");
+      await expectPrivateLogin(page, dialog.locator(`[data-terminal-session-id="${loginId}"]`), loginId, "codex");
       await dialog.getByRole("button", { name: "Close", exact: true }).click();
       await expect(dialog).toBeHidden();
       await expectLoginGone(page, loginId, before, userShellId);
@@ -399,6 +426,7 @@ for (const supervised of [false, true]) {
     }).toPass();
     await login.click();
     const loginId = await openLoginPane(overlay.locator(".agent-sessions-main"), "kimi");
+    await expectPrivateLogin(page, overlay.locator(`[data-terminal-session-id="${loginId}"]`), loginId, "kimi");
     await overlay.locator(".agent-sessions-close").click();
     await expect(overlay).toBeHidden();
     await expectLoginGone(page, loginId, before, userShellId);
@@ -427,10 +455,19 @@ test("a login that runs when the user leaves the connection screen ends, unless 
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.getByRole("button", { name: /Choose my first task/ }).click();
   await expect(page.getByRole("complementary", { name: "Conversation navigation" })).toBeVisible();
+  await publishLoginOutput(page, loginId);
   // Halv does not stop the login in the middle.
   await page.waitForTimeout(300);
   expect(await loginCalls(page)).toEqual([]);
   expect((await terminalRows(page)).find((row) => row.id === loginId)?.status).toBe("running");
+  await expect(sidebarLogin(page, "claude")).toHaveCount(0);
+  // A stale focus request must not open it in the workspace terminal.
+  await page.evaluate(async (sessionId) => {
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const { emitHarnessEvent } = await import(modulePath);
+    await emitHarnessEvent("terminal-notification-clicked", { sessionId });
+  }, loginId);
+  await expect(page.locator(`[data-terminal-session-id="${loginId}"]`)).toHaveCount(0);
   // After its exit, its row goes, and the sidebar does not show it.
   await exitLogin(page, loginId);
   await expectLoginGone(page, loginId, before, userShellId);
@@ -453,6 +490,72 @@ test("a login whose agent does not show as connected ends when the user leaves t
   await expect(page.getByRole("complementary", { name: "Conversation navigation" })).toBeVisible();
   await expectLoginGone(page, loginId, before, userShellId);
   expect(await loginCalls(page)).toEqual([`close ${loginId}`, `forget ${loginId}`]);
+});
+
+test("login output before the launch reply does not publish a chat row", async ({ page }) => {
+  await openApp(page);
+  const delayed = await page.evaluateHandle(async () => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath);
+    const launch = ipc.agent.loginLaunch;
+    let id: string | null = null;
+    let release = () => {};
+    const reply = new Promise<void>((resolve) => { release = resolve; });
+    ipc.agent.loginLaunch = async (args: unknown) => {
+      id = await launch(args);
+      await reply;
+      return id;
+    };
+    return { get id() { return id; }, release };
+  });
+  const dialog = await openSettingsConnections(page);
+  await dialog.getByRole("region", { name: "Codex", exact: true }).getByRole("button", { name: "Reconnect", exact: true }).click();
+  await expect.poll(() => delayed.evaluate(({ id }) => id)).toMatch(/^audit-codex-login-/);
+  const id = (await delayed.evaluate(({ id }) => id))!;
+  await publishLoginOutput(page, id);
+  // Let the terminal list reply and the next frame run with the launch held.
+  await page.evaluate(() => new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  ));
+  await expect(sidebarLogin(page, "codex")).toHaveCount(0);
+  await delayed.evaluate(({ release }) => release());
+  expect(await openLoginPane(dialog, "codex")).toBe(id);
+  await expect(sidebarLogin(page, "codex")).toHaveCount(0);
+});
+
+test("a warm reopen clears a panel login and preserves the user's shell", async ({ page }) => {
+  // The fixture transport normally starts empty on reload. Recreate the
+  // supervisor's rows before App mounts. Login IDs are deterministic.
+  await page.route("**/src/harness/entry.ts", async (route) => {
+    const response = await route.fetch();
+    const source = await response.text();
+    await route.fulfill({ response, body: source.replace(
+      "installUxAuditHarness(selection);",
+      `installUxAuditHarness(selection);
+      if (sessionStorage.getItem("audit.warm-reopen")) {
+        const { ipc } = await import("/src/ipc.ts");
+        const shell = await ipc.terminal.open({ projectId: 1, workspaceId: null, cols: 80, rows: 24, executionProfile: "full_access" });
+        await ipc.terminal.rename({ sessionId: shell.id, title: "codex login" });
+        sessionStorage.setItem("audit.reopened-shell", shell.id);
+        await ipc.agent.loginLaunch({ agentKind: "codex" });
+        window.__harnessSupervisedClose = true;
+      }`,
+    ) });
+  });
+  await openApp(page);
+  const dialog = await openSettingsConnections(page);
+  await dialog.getByRole("region", { name: "Codex", exact: true }).getByRole("button", { name: "Reconnect", exact: true }).click();
+  const loginId = await openLoginPane(dialog, "codex");
+  expect((await terminalRows(page)).find((row) => row.id === loginId)?.status).toBe("running");
+  await page.evaluate(() => sessionStorage.setItem("audit.warm-reopen", "1"));
+  await page.reload();
+  await expect(page.getByRole("complementary", { name: "Conversation navigation" })).toBeVisible();
+  await expect.poll(async () => (await terminalRows(page)).find((row) => row.id === loginId)).toBeUndefined();
+  const shellId = await page.evaluate(() => sessionStorage.getItem("audit.reopened-shell"));
+  expect((await terminalRows(page)).find((row) => row.id === shellId)?.status).toBe("running");
+  // A user terminal with the same title still has its own row.
+  await expect(sidebarLogin(page, "codex")).toHaveCount(1);
+  await expect(page.locator(`[data-terminal-session-id="${loginId}"]`)).toHaveCount(0);
 });
 
 // Settings › AI connections: the Connect panel is below the cards. When it

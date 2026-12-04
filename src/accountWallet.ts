@@ -2,6 +2,7 @@
 // per provider. Rust owns the registry; this store mirrors the last state it
 // reported. The design adapts Orca's managed accounts (stablyai/orca, MIT).
 import { ipc } from "./ipc.ts";
+import { launchPanelLogin } from "./signInTerminalOwnership.ts";
 import type { Translate } from "./i18n/runtime.tsx";
 
 export type WalletProvider = "claude" | "codex";
@@ -208,7 +209,7 @@ export class WalletStore {
   }
 
   async startAdd(provider: WalletProvider) {
-    return ipc.wallet.addLaunch({ provider });
+    return launchPanelLogin(provider, () => ipc.wallet.addLaunch({ provider }), (result) => result.terminalId);
   }
 
   async finishAdd(provider: WalletProvider, pendingId: string, targetAccountId?: string) {

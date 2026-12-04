@@ -26,6 +26,7 @@ import {
 } from "../terminalFocusBridge";
 import { AgentStateGlyph } from "./AgentStateGlyph";
 import { ipc, type TerminalOpenArgs } from "../ipc.ts";
+import { isPanelLoginTerminal, resolvePanelLoginIds } from "../signInTerminalOwnership";
 import {
   agentSessionTitle,
   agentSessionStore,
@@ -1304,6 +1305,7 @@ export function TerminalPanel({
       const scopeKey = storageKeyRef.current;
       if (resumeGuardRef.current.active() || closingGuardRef.current) return [];
       const listedRows = await ipc.terminal.list();
+      await resolvePanelLoginIds(listedRows);
       if (
         storageKeyRef.current !== scopeKey ||
         resumeGuardRef.current.active() ||
@@ -1392,6 +1394,7 @@ export function TerminalPanel({
               : { kind: "classic" };
       let rows = listedRows.filter((session) => {
         if (dismissedSessionIdsRef.current.has(session.id)) return false;
+        if (!signInSessionId && isPanelLoginTerminal(session.id)) return false;
         const paneId = paneIdForSession(paneSessionIdsRef.current, session.id);
         return panelListsSession(binding, session, {
           inLayout: Boolean(paneId && storedLeafIds.has(paneId)),
@@ -1399,7 +1402,9 @@ export function TerminalPanel({
         });
       });
       const listedIds = new Set(rows.map((session) => session.id));
-      rows.push(...detachedRows.filter((session) => !listedIds.has(session.id)));
+      rows.push(...detachedRows.filter((session) =>
+        !listedIds.has(session.id) && !isPanelLoginTerminal(session.id),
+      ));
       const agentEntries = agentSessionStore.getSnapshot().entries;
       const reconciledPanes = reconcileListedTerminalPanes(
         rows,
