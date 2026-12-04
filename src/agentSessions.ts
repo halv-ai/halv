@@ -1352,10 +1352,14 @@ const defaultDependencies: AgentSessionStoreDependencies = {
 
 type ConnectionReadField = "models" | "accounts" | "profiles" | "terminalLanes";
 
-/** One clock for reads, with the newest ticket tracked for each output. */
+/**
+ * One clock for reads, with the newest ticket tracked for each output.
+ * Each output also keeps the ticket of the read that last wrote it.
+ */
 class ConnectionReadOrder {
   private generation = 0;
   private latest = new Map<ConnectionReadField, number>();
+  private published = new Map<ConnectionReadField, number>();
 
   start(...fields: ConnectionReadField[]) {
     const ticket = ++this.generation;
@@ -1365,6 +1369,16 @@ class ConnectionReadOrder {
 
   isLatest(field: ConnectionReadField, ticket: number) {
     return this.latest.get(field) === ticket;
+  }
+
+  /** Records that the read with this ticket wrote the output. */
+  publish(field: ConnectionReadField, ticket: number) {
+    if (ticket > (this.published.get(field) ?? 0)) this.published.set(field, ticket);
+  }
+
+  /** True when a read that started after this ticket wrote the output. */
+  publishedAfter(field: ConnectionReadField, ticket: number) {
+    return (this.published.get(field) ?? 0) > ticket;
   }
 }
 
@@ -1442,6 +1456,7 @@ export class AgentSessionStore {
     if (this.connectionReads.isLatest("terminalLanes", laneTicket)) {
       if (laneOptions.status === "fulfilled") {
         next = { ...next, laneOptions: laneOptions.value };
+        this.connectionReads.publish("terminalLanes", laneTicket);
       } else if (!next.error) {
         next = { ...next, error: errorMessage(laneOptions.reason) };
       }
@@ -1456,18 +1471,32 @@ export class AgentSessionStore {
     ticket = this.connectionReads.start("terminalLanes"),
   ) {
     if (!this.connectionReads.isLatest("terminalLanes", ticket)) return;
+    this.connectionReads.publish("terminalLanes", ticket);
     this.commit({ ...this.state, laneOptions });
   }
 
+  // Gives the lanes of the newest read that has ended. A launch acts on
+  // the result, so it must not get lanes that are older than its own read.
   async refreshLaneOptions() {
     const ticket = this.connectionReads.start("terminalLanes");
     try {
       const laneOptions = await this.dependencies.laneOptions();
+      // Only the newest read writes the store.
       this.applyLaneOptions(laneOptions, ticket);
-      return this.state.laneOptions;
+      // A newer read that already wrote the store is newer than this read.
+      // A newer read that has not ended does not make the store newer:
+      // this read is then the newest that ended.
+      return this.connectionReads.publishedAfter("terminalLanes", ticket)
+        ? this.state.laneOptions
+        : laneOptions;
     } catch (error) {
       if (!this.connectionReads.isLatest("terminalLanes", ticket)) {
-        return this.state.laneOptions;
+        if (this.connectionReads.publishedAfter("terminalLanes", ticket)) {
+          return this.state.laneOptions;
+        }
+        // The newer read has not ended. The store has no lanes that are
+        // newer than this read, so the caller gets the error.
+        throw error;
       }
       this.commit({ ...this.state, error: errorMessage(error) });
       throw error;

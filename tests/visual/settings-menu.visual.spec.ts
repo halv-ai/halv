@@ -586,11 +586,11 @@ for (const order of ["exit, then ×", "×, then exit"] as const) {
   });
 }
 
-// Settings > AI connections can connect an agent (Connect, Install,
-// Import from Orca). The composer shows its models without a window focus.
+// Settings > AI connections can connect an agent (Connect, Install, Add
+// account). The composer shows its models without a window focus.
 test("a Claude Code login from Settings adds the Claude models, and the open chat keeps its model", async ({ page }) => {
   // A profile with ChatGPT only: Claude Code is installed, with no login.
-  await page.goto("/ux-audit.html?state=orca-import-failed");
+  await page.goto("/ux-audit.html?state=chat-chatgpt-only");
   // A cold dev server can take a while to serve the first page.
   await expect(responseOptions(page)).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: /^Audit agent refactor/ }).first().click();

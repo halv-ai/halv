@@ -1402,10 +1402,10 @@ function App() {
     walletAccountsSeenRef.current = walletAccounts;
     if (walletVersionSeenRef.current === walletVersion) return;
     walletVersionSeenRef.current = walletVersion;
-    // A new account (Add account, an Orca import, also the retry of the
-    // Orca import on a window focus) can connect an agent. A switch alone
-    // only refreshes accounts. If it overtakes a model read, carry that
-    // refresh forward with the new lanes instead of losing it.
+    // A new account or a sign-in (Add account, the sign-in to a listed
+    // account) can connect an agent. A switch alone only refreshes
+    // accounts. If it overtakes a model read, carry that refresh forward
+    // with the new lanes instead of losing it.
     if (accountsChanged || pendingModelReadRef.current !== null) {
       void refreshConnectGateAndModels(accountsChanged ? "connections" : "account-switch");
     } else {
@@ -1471,6 +1471,12 @@ function App() {
   const selectedEffortRef = useRef(defaultModels[0].defaultEffort);
   const modelsRef = useRef(defaultModels);
   const modelContextRef = useRef<Pick<ModelInputsRead, "laneOptions" | "auth"> | null>(null);
+  // Set when a model read publishes its catalog. Until then the list is
+  // the fallback list, which can lack the saved model of a conversation.
+  const modelCatalogAcceptedRef = useRef(false);
+  // The open conversation whose settings came from the fallback list. The
+  // first published catalog resolves its saved model again.
+  const provisionalConversationSettingsRef = useRef<string | null>(null);
   const conversationRequestSettingsRef = useRef(
     new Map<string, ConversationRequestSettings>(),
   );
@@ -4909,7 +4915,7 @@ function App() {
   }
 
   // Settings > AI connections can connect an agent (Connect, Install &
-  // connect, Import from Orca, Add account), so the models reload too.
+  // connect, Add account, Sign in to account), so the models reload too.
   function refreshCredentialProfilesAfterSettingsChange() {
     void Promise.all([refreshConnectGateAndModels(), loadConversations()]).catch(
       () => undefined,
@@ -5238,10 +5244,18 @@ function App() {
       );
       if (conversation) {
         const requestSettings = requestSettingsForConversation(conversation, false);
-        conversationRequestSettingsRef.current.set(
-          conversationId,
-          requestSettings,
-        );
+        if (modelCatalogAcceptedRef.current) {
+          conversationRequestSettingsRef.current.set(
+            conversationId,
+            requestSettings,
+          );
+          provisionalConversationSettingsRef.current = null;
+        } else {
+          // No model read has published a catalog yet. Do not store a
+          // model of the fallback list: the catalog resolves the saved
+          // model when it comes.
+          provisionalConversationSettingsRef.current = conversationId;
+        }
         setSelectedModel(requestSettings.model);
         setSelectedEffort(requestSettings.effort);
         // Follow the conversation's project on screen, but do not persist:
@@ -5307,7 +5321,24 @@ function App() {
     modelContextRef.current = { laneOptions, auth };
     modelsRef.current = nextModels;
     setModels(nextModels);
+    modelCatalogAcceptedRef.current = true;
+    resolveProvisionalConversationSettings();
     return true;
+  }
+
+  // A conversation that opened before the first catalog keeps its saved
+  // model until a catalog can resolve it. A choice of the user in the
+  // composer stores settings for the conversation, and these win here.
+  function resolveProvisionalConversationSettings() {
+    const conversationId = provisionalConversationSettingsRef.current;
+    provisionalConversationSettingsRef.current = null;
+    if (!conversationId || conversationId !== currentConversationIdRef.current) return;
+    const conversation = conversationsRef.current.find((item) => item.id === conversationId);
+    if (!conversation) return;
+    const requestSettings = requestSettingsForConversation(conversation, false);
+    conversationRequestSettingsRef.current.set(conversationId, requestSettings);
+    setSelectedModel(requestSettings.model);
+    setSelectedEffort(requestSettings.effort);
   }
 
   function reconcileModelDefaults(keepDraftModel = false) {

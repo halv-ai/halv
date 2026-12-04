@@ -88,7 +88,7 @@ test("fixture signs in to a retained external account without changing its id or
 
 test("fixture Add account signs the CLI lane in, as Rust does", async () => {
   // A profile with ChatGPT only: no Claude login before the first account.
-  const mock = createUxAuditHarnessMock(readHarnessSelection("?state=orca-import-failed"));
+  const mock = createUxAuditHarnessMock(readHarnessSelection("?state=chat-chatgpt-only"));
   type Lanes = { agentKind: string; lanes: { kind: string; loggedIn: boolean | null }[] }[];
   const claudeLogin = async () =>
     (await mock.invoke<Lanes>("agent_session_lane_options"))

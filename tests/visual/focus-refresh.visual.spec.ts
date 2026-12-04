@@ -59,7 +59,7 @@ test("a window focus runs each refresh command once", async ({ page }) => {
 // Two model reads can end out of order: a focus read that started first
 // can end after a newer read. Only the newest read may write the models.
 test("an older model read that ends last does not bring back the old list", async ({ page }) => {
-  await page.goto("/ux-audit.html?state=orca-import-failed");
+  await page.goto("/ux-audit.html?state=chat-chatgpt-only");
   // A cold dev server can take a while to serve the first page.
   await expect(responseOptions(page)).toBeVisible({ timeout: 30_000 });
   expect(await composerModelIds(page)).toContain("gpt-5.6-luna");
@@ -116,7 +116,7 @@ test("an older model read that ends last does not bring back the old list", asyn
 // A failed profile read is not an empty list. The focus read keeps the
 // last profiles, and the composer keeps its profile menu.
 test("a focus read with a failed profile read keeps the last profiles", async ({ page }) => {
-  await page.goto("/ux-audit.html?state=orca-import-failed");
+  await page.goto("/ux-audit.html?state=chat-chatgpt-only");
   // A cold dev server can take a while to serve the first page.
   await expect(responseOptions(page)).toBeVisible({ timeout: 30_000 });
   expect(await composerCredentialProfiles(page)).toContain("API work key");
@@ -147,7 +147,7 @@ test("a focus read with a failed profile read keeps the last profiles", async ({
   expect(await composerCredentialProfiles(page)).toContain("API work key");
 });
 
-for (const trigger of ["window focus", "Orca wallet-changed"] as const) {
+for (const trigger of ["window focus", "Add account wallet-changed"] as const) {
   test(`startup keeps the newer catalog from ${trigger} when preferences arrive last`, async ({ page }) => {
     const startup = await openStartup(page, { holdPreferences: true });
     const watch = await watchModelReads(page);
@@ -155,13 +155,15 @@ for (const trigger of ["window focus", "Orca wallet-changed"] as const) {
     if (isFocus) {
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     } else {
-      // The native retry notifies the app through the wallet, not through
-      // a focus refresh or an import button in the app.
+      // The native sign-in notifies the app through the wallet, not
+      // through a focus refresh or a button handler in the app.
       await page.evaluate(async () => {
         const harness = window as Window & {
           __TAURI_INTERNALS__?: { invoke: (command: string, args: object) => Promise<unknown> };
         };
-        await harness.__TAURI_INTERNALS__!.invoke("wallet_orca_import", {});
+        const invoke = harness.__TAURI_INTERNALS__!.invoke;
+        const { pendingId } = await invoke("wallet_add_launch", { provider: "claude" }) as { pendingId: string };
+        await invoke("wallet_add_finish", { provider: "claude", pendingId, targetAccountId: null });
       });
     }
 
@@ -193,6 +195,115 @@ for (const trigger of ["window focus", "Orca wallet-changed"] as const) {
   });
 }
 
+// Startup ends first, while a newer catalog read is still out. The chat
+// that startup restores must keep its saved model (gpt-5.6-terra), not a
+// model of the fallback list. The newer catalog then resolves it.
+test("startup that ends before a newer catalog keeps the saved model of the restored chat", async ({ page }) => {
+  const startup = await openStartup(page, { holdPreferences: true });
+  const watch = await watchModelReads(page);
+  const focus = await holdFocusCatalog(page);
+
+  // Startup ends and restores the chat before the focus catalog comes.
+  // The gate waits for the newer read, so the chat is not on screen yet.
+  await startup.releasePreferences();
+  await expect.poll(() => focus.restoredMessages()).toBe(true);
+  await page.evaluate(
+    () => new Promise((resolve) => window.setTimeout(resolve, 300)),
+  );
+
+  await focus.release();
+  await expectRestoredConversation(page);
+  await expect
+    .poll(async () => {
+      const modelIds = await composerModelIds(page);
+      return {
+        refreshed: modelIds.includes(REFRESH_MODEL),
+        stale: modelIds.includes(STARTUP_ONLY_MODEL),
+      };
+    })
+    .toEqual({ refreshed: true, stale: false });
+  await expect(responseOptions(page)).toHaveAccessibleName(
+    /^Response options: gpt-5\.6-terra .*high/i,
+  );
+  expect(await watch.focusEvents()).toBe(1);
+  await expectHydratedDraftDefaults(page);
+});
+
+// The startup catalog read fails, so the restored chat shows a model of
+// the fallback list. The next catalog resolves the saved model, unless
+// the user made a choice in the composer before it came.
+for (const choice of ["no choice", "an effort choice"] as const) {
+  test(`after a failed startup catalog, the restored chat with ${choice} gets the right model from the next catalog`, async ({ page }) => {
+    await openStartup(page, { holdPreferences: false, failCatalog: true });
+    // A cold dev server can take a while to serve the first page.
+    await expect(restoredMessage(page)).toBeVisible({ timeout: 30_000 });
+    await expectRestoredConversation(page);
+    await expect(responseOptions(page)).toHaveAccessibleName(/^Response options: gpt-5\.5 /i);
+    if (choice === "an effort choice") {
+      await responseOptions(page).focus();
+      await page.keyboard.press("Enter");
+      const menu = page.getByRole("dialog", { name: "Response options", exact: true });
+      await menu.getByLabel("Reasoning effort").selectOption("low");
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(responseOptions(page)).toHaveAccessibleName(/^Response options: gpt-5\.5 .*low/i);
+    }
+
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(async () => (await composerModelIds(page)).includes(REFRESH_MODEL)).toBe(true);
+    await expect(responseOptions(page)).toHaveAccessibleName(
+      choice === "no choice"
+        ? /^Response options: gpt-5\.6-terra .*high/i
+        : /^Response options: gpt-5\.5 .*low/i,
+    );
+    await expect(restoredMessage(page)).toBeVisible();
+  });
+}
+
+/**
+ * Holds the model read of the next window focus, and tells when the
+ * restore of the saved chat has read its messages.
+ */
+async function holdFocusCatalog(page: Page) {
+  await page.evaluate(async () => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath);
+    const harness = window as Window & {
+      __releaseFocusModels?: () => void;
+      __restoredMessages?: boolean;
+    };
+    const getMessages = ipc.storage.getMessages;
+    ipc.storage.getMessages = async (args: { conversationId: string }) => {
+      const rows = await getMessages(args);
+      if (args.conversationId === "audit-markdown") harness.__restoredMessages = true;
+      return rows;
+    };
+    const listModels = ipc.chat.listModels;
+    let held = false;
+    ipc.chat.listModels = async (...args: unknown[]) => {
+      if (!held) {
+        held = true;
+        await new Promise<void>((resolve) => {
+          harness.__releaseFocusModels = resolve;
+        });
+      }
+      return listModels(...args);
+    };
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect
+    .poll(() => page.evaluate(() => "__releaseFocusModels" in window))
+    .toBe(true);
+  return {
+    restoredMessages: () =>
+      page.evaluate(() => (window as Window & { __restoredMessages?: boolean }).__restoredMessages === true),
+    release: () =>
+      page.evaluate(() => {
+        (window as Window & { __releaseFocusModels?: () => void }).__releaseFocusModels!();
+      }),
+  };
+}
+
 test("startup without a refresh publishes its catalog and restores the saved chat", async ({ page }) => {
   await openStartup(page, { holdPreferences: false });
   await expectRestoredConversation(page);
@@ -212,8 +323,11 @@ type StartupWindow = Window & {
   };
 };
 
-async function openStartup(page: Page, { holdPreferences }: { holdPreferences: boolean }) {
-  await page.addInitScript(({ holdPreferences, startupOnlyModel, refreshModel }) => {
+async function openStartup(
+  page: Page,
+  { holdPreferences, failCatalog = false }: { holdPreferences: boolean; failCatalog?: boolean },
+) {
+  await page.addInitScript(({ holdPreferences, failCatalog, startupOnlyModel, refreshModel }) => {
     const harness = window as StartupWindow;
     harness.__installStartupProbe = async () => {
       const modulePath = "/src/ipc.ts";
@@ -232,6 +346,7 @@ async function openStartup(page: Page, { holdPreferences }: { holdPreferences: b
         const models = await listModels();
         if (call !== 1) return models;
         startup.catalogRead = true;
+        if (failCatalog) throw new Error("model list read failed");
         // Replace one row so neither a later read nor the fallback catalog
         // can look like the startup catalog.
         return models.map((model) => model.id === refreshModel
@@ -253,7 +368,7 @@ async function openStartup(page: Page, { holdPreferences }: { holdPreferences: b
         return { ...preferences, defaultModel: "gpt-5.6-luna", defaultEffort: "high", showDotShortcut: true };
       };
     };
-  }, { holdPreferences, startupOnlyModel: STARTUP_ONLY_MODEL, refreshModel: REFRESH_MODEL });
+  }, { holdPreferences, failCatalog, startupOnlyModel: STARTUP_ONLY_MODEL, refreshModel: REFRESH_MODEL });
 
   // The app uses the harness IPC transport, not window.invoke. Install the
   // wrappers after that transport exists and before the real app mounts.
@@ -267,7 +382,7 @@ async function openStartup(page: Page, { holdPreferences }: { holdPreferences: b
       body: body.replace(install, `${install}\n  await window.__installStartupProbe();`),
     });
   });
-  await page.goto("/ux-audit.html?state=orca-import-failed");
+  await page.goto("/ux-audit.html?state=chat-chatgpt-only");
   if (holdPreferences) {
     await page.waitForFunction(() => {
       const probe = (window as StartupWindow).__startupProbe;
