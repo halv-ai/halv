@@ -7849,7 +7849,7 @@ function App() {
         const launch = target && handoffLaunch(target, provider === "claude" ? requestModel : modelsRef.current.find((model) => model.agentBackend === "claude_session")?.id ?? "");
         const model = launch && modelsRef.current.find((model) => model.agentBackend === launch.agentBackend && requestModelForChatModel(model, model.id) === launch.model);
         if (!launch || !model) {
-          setChatError(t("No connected subscription is available. Check the usage limits in AI connections."));
+          reportChatError(t("No connected subscription is available. Check the usage limits in AI connections."));
           return;
         }
         requestModelInfo = model;
