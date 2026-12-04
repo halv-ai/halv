@@ -1,8 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { activeTab, openFromSearch, TABS_QUERY, treeRow } from "./workspaceTabsProbe";
 
-const A = "Onboarding copy ideas";
-const B = "Model capability notes";
+// Search matches message content. The result button uses the conversation title.
+const A = { title: "Onboarding copy ideas", query: "first-run checklist prioritize" };
+const B = { title: "Model capability notes", query: "Which reasoning levels" };
+const PROJECT_CHAT = {
+  title: "Proxy restart investigation",
+  query: "managed proxy stop restarting",
+  projectId: 1,
+};
+const PROMPT = "Fixture prompt A";
 const aPrompt = (page: Page) => page.locator('[data-message-id="onboarding-user-1"]');
 const bPrompt = (page: Page) => page.locator('[data-message-id="api-user-1"]');
 const ERROR = "Fixture A: provider returned 500";
@@ -12,8 +19,8 @@ const SIDECAR = "managed proxy exited (exit status: 1) on port 8787";
 const banner = (page: Page) => page.locator("div.border-danger\\/40").filter({ hasText: ERROR });
 const failedReply = (page: Page) => page.locator("article[data-message-id]", { hasText: PARTIAL });
 
-function open(page: Page, title: string) {
-  return openFromSearch(page, title, title);
+function open(page: Page, { query, title }: { query: string; title: string }) {
+  return openFromSearch(page, query, title);
 }
 
 async function start(page: Page, scenario = "normal") {
@@ -24,8 +31,8 @@ async function start(page: Page, scenario = "normal") {
   await expect(pro).toHaveAttribute("aria-checked", "false");
 }
 
-async function openEmptyComposer(page: Page) {
-  await treeRow(page, "project:2").click();
+async function openEmptyComposer(page: Page, projectId = 2) {
+  await treeRow(page, `project:${projectId}`).click();
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await expect(activeTab(page)).toHaveText("New task");
 }
@@ -61,7 +68,7 @@ async function sendFailure(page: Page, hold: boolean) {
     };
   }, { error: ERROR, partial: PARTIAL, hold });
   const composer = page.getByRole("textbox", { name: "Message" });
-  await composer.fill("Fixture prompt A");
+  await composer.fill(PROMPT);
   await page.getByRole("button", { name: "Send message", exact: true }).first().click();
   await expect(composer).toHaveValue("");
 }
@@ -90,7 +97,7 @@ test("closing the failed tab leaves New task clean; Retry still targets A", asyn
   await expect(page.locator("article[data-message-id]")).toHaveCount(0);
   await expect(banner(page)).toHaveCount(0);
 
-  await open(page, title);
+  await open(page, { query: PROMPT, title });
   await expect(failedReply(page)).toContainText("This response ended with an error.");
   await expect(banner(page)).toHaveCount(0);
   await failedReply(page).getByRole("button", { name: "Retry", exact: true }).click();
@@ -114,19 +121,23 @@ test("switching to B clears only the transient chat banner", async ({ page }) =>
 test("the sidecar notice stays independent of the selected chat", async ({ page }) => {
   await start(page, "proxy-error");
   const details = page.locator("details", { has: page.getByText("Technical details", { exact: true }) });
-  async function expectEmptyViewWithSidecarError() {
-    await openEmptyComposer(page);
+  async function expectEmptyViewWithSidecarError(projectId: number) {
+    await openEmptyComposer(page, projectId);
     await expect(page.locator("article[data-message-id]")).toHaveCount(0);
     await expect(banner(page)).toHaveCount(0);
-    await details.getByText("Technical details", { exact: true }).click();
+    await expect(details).toHaveJSProperty("open", false);
+    // Blurring the composer moves the summary between pointerdown and pointerup.
+    // Enter activates the native disclosure without that layout shift.
+    await details.locator("summary").press("Enter");
+    await expect(details).toHaveJSProperty("open", true);
     await expect(details.getByText(SIDECAR, { exact: true })).toBeVisible();
   }
 
-  await expectEmptyViewWithSidecarError();
+  await expectEmptyViewWithSidecarError(2);
   await open(page, B);
   await expect(bPrompt(page)).toBeVisible();
   await expect(details).toHaveCount(0);
-  await expectEmptyViewWithSidecarError();
+  await expectEmptyViewWithSidecarError(1);
 });
 
 test("removing an unsent draft discards its save error", async ({ page }) => {
@@ -153,7 +164,7 @@ test("a stream error that arrives with B open does not show on B or on reopening
   await open(page, A);
   await expect(aPrompt(page)).toBeVisible();
   await sendFailure(page, true);
-  await expect.poll(async () => (await probe(page)).sent).toBeTruthy();
+  await expect.poll(async () => (await probe(page)).sent).toBe("audit-onboarding");
   await open(page, B);
   await expect(bPrompt(page)).toBeVisible();
   await page.evaluate(() => {
@@ -170,27 +181,35 @@ test("a stream error that arrives with B open does not show on B or on reopening
 
 test("a project open error from A does not replace B's view", async ({ page }) => {
   await start(page);
-  await page.evaluate(async (error) => {
+  await page.evaluate(async ({ error, projectId }) => {
     const { ipc } = await import("/src/ipc.ts");
     const request = Object.assign(window, { releaseProjectOpen: undefined as (() => void) | undefined });
     const openProject = ipc.project.open;
-    ipc.project.open = async (...args: Parameters<typeof openProject>) => {
-      if (request.releaseProjectOpen) return openProject(...args);
+    ipc.project.open = async (args: { id: number }) => {
+      if (args.id !== projectId || request.releaseProjectOpen) return openProject(args);
       return new Promise<never>((_resolve, reject) => {
         request.releaseProjectOpen = () => reject(new Error(error));
       });
     };
-  }, ERROR);
-  await open(page, "Proxy restart investigation");
+  }, { error: ERROR, projectId: PROJECT_CHAT.projectId });
+  await open(page, PROJECT_CHAT);
+  await expect(page.locator('[data-message-id="proxy-user-1"]')).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(
     (window as unknown as { releaseProjectOpen?: () => void }).releaseProjectOpen,
   ))).toBe(true);
   await open(page, B);
   await expect(bPrompt(page)).toBeVisible();
-  await page.evaluate(async () => {
-    (window as unknown as { releaseProjectOpen: () => void }).releaseProjectOpen();
-    // Let the IPC rejection and React render settle before the negative assertion.
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-  });
+  await Promise.all([
+    page.waitForEvent("console", (message) =>
+      message.type() === "error" && message.text().includes("project_open failed on conversation load") &&
+      message.text().includes(ERROR),
+    ),
+    page.evaluate(async () => {
+      (window as unknown as { releaseProjectOpen: () => void }).releaseProjectOpen();
+      // Let the IPC rejection and React render settle before the negative assertion.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    }),
+  ]);
+  await expect(bPrompt(page)).toBeVisible();
   await expect(banner(page)).toHaveCount(0);
 });
