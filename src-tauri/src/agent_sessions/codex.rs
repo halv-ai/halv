@@ -33,6 +33,9 @@ const EXECUTION_DEVELOPER_INSTRUCTIONS: &str = include_str!("execution_instructi
 const HALV_PROVIDER_NAME: &str = "halv_headroom";
 const INITIALIZE_REQUEST_ID: u64 = 1;
 const THREAD_REQUEST_ID: u64 = 2;
+const RESTART_FRESH_THREAD_REQUEST_ID: u64 = u32::MAX as u64;
+const RESTART_ACCOUNT_REQUEST_ID: u64 = RESTART_FRESH_THREAD_REQUEST_ID - 1;
+const RESTART_LIMITS_REQUEST_ID: u64 = RESTART_FRESH_THREAD_REQUEST_ID - 2;
 const ACCOUNT_REQUEST_ID: u64 = 0;
 const RATE_LIMITS_REQUEST_ID: u64 = 1_000_000_000;
 const SUBSCRIPTION_REQUIRED: &str =
@@ -375,11 +378,14 @@ struct CodexEventParser {
     subscription_recheck: Option<SubscriptionRecheck>,
     expected_resume_thread: Option<String>,
     subscription_check: SubscriptionCheck,
+    require_subscription: bool,
     require_no_credits: bool,
     no_credits_verified: bool,
     subscription_verified: bool,
     deny_permission_requests: bool,
     session_init_emitted: bool,
+    restart_resume: Option<(String, String)>,
+    restarting_fresh_thread: bool,
     tool_names: HashMap<String, String>,
     pending_turn: Option<PendingTurnStart>,
     active_turn: Option<CodexTurn>,
@@ -408,6 +414,25 @@ impl CodexEventParser {
         }
     }
 
+    fn allow_fresh_thread_after_resume(
+        &mut self,
+        cwd: &Path,
+        permission: &str,
+        id: &str,
+        model: Option<&str>,
+    ) {
+        self.restart_resume = Some((
+            id.to_owned(),
+            thread_startup_request(
+                cwd,
+                permission,
+                None,
+                model,
+                RESTART_FRESH_THREAD_REQUEST_ID,
+            ),
+        ));
+    }
+
     fn parse_line(&mut self, line: &str) -> CodexParseResult {
         let value = match serde_json::from_str::<Value>(line) {
             Ok(value) => value,
@@ -433,6 +458,46 @@ impl CodexEventParser {
             };
         }
 
+        // A thread/resume rejection is a reply to startup, not a failed turn.
+        // The manager has not released the queued prompt to this process yet.
+        if request_id(value.get("id")) == Some(THREAD_REQUEST_ID) {
+            if self.restarting_fresh_thread || self.session_init_emitted {
+                return CodexParseResult::default();
+            }
+            if let Some((expected, fresh)) = self.restart_resume.take() {
+                if !matches!(self.subscription_check, SubscriptionCheck::Rejected(_))
+                    && value.get("error").is_some()
+                {
+                    self.restarting_fresh_thread = true;
+                    self.expected_resume_thread = None;
+                    let mut responses = Vec::new();
+                    if self.require_subscription {
+                        self.subscription_check = SubscriptionCheck::Pending(None);
+                        self.subscription_verified = false;
+                        self.no_credits_verified = false;
+                        responses.push(account_read_request(RESTART_ACCOUNT_REQUEST_ID));
+                        if self.require_no_credits {
+                            responses.push(rate_limits_request(RESTART_LIMITS_REQUEST_ID));
+                        }
+                    }
+                    responses.push(fresh);
+                    return CodexParseResult {
+                        responses,
+                        ..CodexParseResult::default()
+                    };
+                }
+                if value.pointer("/result/thread/id").and_then(Value::as_str)
+                    != Some(expected.as_str())
+                {
+                    return CodexParseResult {
+                        events: vec![
+                            self.reject_subscription("Codex did not confirm the requested thread")
+                        ],
+                        ..CodexParseResult::default()
+                    };
+                }
+            }
+        }
         CodexParseResult {
             events: self.parse_response(&value),
             responses: Vec::new(),
@@ -502,12 +567,18 @@ impl CodexEventParser {
         }
         // Errors from old requests must not stop the current turn.
         match id {
-            INITIALIZE_REQUEST_ID | THREAD_REQUEST_ID if value.get("error").is_some() => {
+            INITIALIZE_REQUEST_ID if value.get("error").is_some() => {
+                self.restart_resume = None;
                 vec![Self::rpc_error(&value["error"])]
             }
-            ACCOUNT_REQUEST_ID => self.confirm_subscription(value),
-            RATE_LIMITS_REQUEST_ID
-                if self.require_no_credits
+            ACCOUNT_REQUEST_ID | RESTART_ACCOUNT_REQUEST_ID
+                if (id == RESTART_ACCOUNT_REQUEST_ID) == self.restarting_fresh_thread =>
+            {
+                self.confirm_subscription(value)
+            }
+            RATE_LIMITS_REQUEST_ID | RESTART_LIMITS_REQUEST_ID
+                if (id == RESTART_LIMITS_REQUEST_ID) == self.restarting_fresh_thread
+                    && self.require_no_credits
                     && matches!(self.subscription_check, SubscriptionCheck::Pending(_)) =>
             {
                 if !codex_credits_unavailable(value) {
@@ -516,7 +587,15 @@ impl CodexEventParser {
                 self.no_credits_verified = true;
                 self.release_subscription_gate()
             }
-            THREAD_REQUEST_ID => {
+            THREAD_REQUEST_ID | RESTART_FRESH_THREAD_REQUEST_ID
+                if id == THREAD_REQUEST_ID || self.restarting_fresh_thread =>
+            {
+                if self.session_init_emitted {
+                    return Vec::new();
+                }
+                if let Some(error) = value.get("error") {
+                    return vec![Self::rpc_error(error)];
+                }
                 let Some(result) = value.get("result") else {
                     return Vec::new();
                 };
@@ -971,6 +1050,14 @@ impl CodexAdapterState {
         }
     }
 
+    pub(super) fn take_native_context_reset(&mut self) -> bool {
+        if self.parser.session_init_emitted {
+            std::mem::take(&mut self.parser.restarting_fresh_thread)
+        } else {
+            false
+        }
+    }
+
     pub(super) fn init_started_at(&self) -> Option<std::time::Instant> {
         self.init.as_ref().map(|init| init.started_at)
     }
@@ -1157,6 +1244,17 @@ impl AgentAdapter for CodexAdapter {
             ctx.subscription_only,
             ctx.automatic_continuation,
         )?;
+        if ctx.restart_resume {
+            if let (AdapterState::Codex(state), Some(id)) = (&mut *state, ctx.resume_cli_session_id)
+            {
+                state.parser.allow_fresh_thread_after_resume(
+                    ctx.cwd,
+                    ctx.permission_mode.as_str(),
+                    id,
+                    ctx.model,
+                );
+            }
+        }
         let child = spawn(
             ctx.cwd,
             ctx.lane,
@@ -1632,6 +1730,7 @@ pub(super) fn app_server_startup(
             return Err("Codex adapter received incompatible parser state".to_string());
         };
         state.parser.subscription_check = SubscriptionCheck::Pending(None);
+        state.parser.require_subscription = true;
         state.parser.require_no_credits = require_no_credits;
         state.parser.deny_permission_requests = deny_permission_requests;
         lines.insert(2, account_read_request(ACCOUNT_REQUEST_ID));
@@ -1905,7 +2004,6 @@ pub(super) fn startup_lines(
     resume_cli_session_id: Option<&str>,
     model: Option<&str>,
 ) -> Vec<String> {
-    let settings = approval_settings(permission_mode);
     let initialize = json!({
         "id": INITIALIZE_REQUEST_ID,
         "method": "initialize",
@@ -1919,6 +2017,27 @@ pub(super) fn startup_lines(
         }
     });
     let initialized = json!({ "method": "initialized" });
+    vec![
+        initialize.to_string(),
+        initialized.to_string(),
+        thread_startup_request(
+            cwd,
+            permission_mode,
+            resume_cli_session_id,
+            model,
+            THREAD_REQUEST_ID,
+        ),
+    ]
+}
+
+fn thread_startup_request(
+    cwd: &Path,
+    permission_mode: &str,
+    resume_cli_session_id: Option<&str>,
+    model: Option<&str>,
+    id: u64,
+) -> String {
+    let settings = approval_settings(permission_mode);
     let (method, mut params) = match resume_cli_session_id {
         Some(thread_id) => (
             "thread/resume",
@@ -1941,16 +2060,7 @@ pub(super) fn startup_lines(
     if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
         params["model"] = Value::String(model.to_string());
     }
-    let thread = json!({
-        "id": THREAD_REQUEST_ID,
-        "method": method,
-        "params": params
-    });
-    vec![
-        initialize.to_string(),
-        initialized.to_string(),
-        thread.to_string(),
-    ]
+    json!({ "id": id, "method": method, "params": params }).to_string()
 }
 
 fn approval_settings(permission_mode: &str) -> CodexApprovalSettings {
@@ -2325,7 +2435,7 @@ pub(super) fn rollout_created_at_and_session_id(
     Some((created_at, session_id.to_string()))
 }
 
-fn is_uuid(value: &str) -> bool {
+pub(super) fn is_uuid(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == ROLLOUT_UUID_LENGTH
         && bytes.iter().enumerate().all(|(index, byte)| match index {
@@ -3861,6 +3971,137 @@ mod tests {
         assert_eq!(request_id(Some(&json!(2))), Some(2));
         assert_eq!(request_id(Some(&json!("2"))), Some(2));
         assert_eq!(request_id(Some(&json!("not-a-number"))), None);
+    }
+
+    #[test]
+    fn rejected_cold_resume_requests_one_fresh_thread_before_dispatch() {
+        let mut parser = CodexEventParser::with_permission_mode("ask");
+        parser.allow_fresh_thread_after_resume(
+            Path::new("."),
+            "ask",
+            "stale-thread",
+            Some("gpt-5.6-sol"),
+        );
+        let rejected = json!({"id": THREAD_REQUEST_ID, "error": {"code": -32602, "message": "thread not found"}}).to_string();
+        let first = parser.parse_line(&rejected);
+        assert!(first.events.is_empty());
+        assert_eq!(first.responses.len(), 1);
+        let fresh: Value = serde_json::from_str(&first.responses[0]).unwrap();
+        assert_eq!(fresh["method"], "thread/start");
+        assert_eq!(fresh["params"]["model"], "gpt-5.6-sol");
+        assert!(fresh["params"].get("threadId").is_none());
+        assert_ne!(fresh["id"], THREAD_REQUEST_ID);
+        assert!(parser.parse_line(&rejected).responses.is_empty());
+        assert!(!parser.session_init_emitted);
+        // A late success for the old ID cannot release the queued prompt.
+        let late = json!({"id": THREAD_REQUEST_ID, "result": {"thread": {"id": "stale-thread"}}});
+        assert!(parser.parse_line(&late.to_string()).events.is_empty());
+        let success = json!({"id": fresh["id"], "result": {"thread": {"id": "fresh-thread"}}});
+        assert!(
+            matches!(parser.parse_line(&success.to_string()).events.as_slice(),
+            [AgentEvent::SessionInit { cli_session_id, .. }] if cli_session_id == "fresh-thread")
+        );
+        assert!(parser.parse_line(&success.to_string()).events.is_empty());
+    }
+
+    #[test]
+    fn restricted_restart_rechecks_account_and_billing_before_fresh_thread_init() {
+        let account = |id| {
+            json!({"id": id, "result": {
+                "requiresOpenaiAuth": true, "account": {"type": "chatgpt", "planType": "plus"}
+            }})
+            .to_string()
+        };
+        let limits = |id, has_credits| {
+            json!({"id": id, "result": {
+                "rateLimits": {"credits": {"hasCredits": has_credits, "unlimited": false}}
+            }})
+            .to_string()
+        };
+        for (has_credits, provider) in [(false, "openai"), (true, "openai"), (false, "other")] {
+            let mut parser = CodexEventParser {
+                require_subscription: true,
+                require_no_credits: true,
+                expected_resume_thread: Some("old-thread".into()),
+                subscription_check: SubscriptionCheck::Pending(None),
+                ..CodexEventParser::default()
+            };
+            parser.allow_fresh_thread_after_resume(Path::new("."), "ask", "old-thread", None);
+            assert!(parser
+                .parse_line(&account(ACCOUNT_REQUEST_ID))
+                .events
+                .is_empty());
+            assert!(parser
+                .parse_line(&limits(RATE_LIMITS_REQUEST_ID, false))
+                .events
+                .is_empty());
+            let refused = json!({"id": THREAD_REQUEST_ID, "error": {"message": "not found"}});
+            let next = parser.parse_line(&refused.to_string());
+            let methods: Vec<Value> = next
+                .responses
+                .iter()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(methods[0]["id"], RESTART_ACCOUNT_REQUEST_ID);
+            assert_eq!(methods[0]["method"], "account/read");
+            assert_eq!(methods[1]["id"], RESTART_LIMITS_REQUEST_ID);
+            assert_eq!(methods[1]["method"], "account/rateLimits/read");
+            assert_eq!(methods[2]["id"], RESTART_FRESH_THREAD_REQUEST_ID);
+            assert_eq!(methods[2]["method"], "thread/start");
+            assert_eq!(methods.len(), 3);
+            let fresh = json!({"id": RESTART_FRESH_THREAD_REQUEST_ID, "result": {
+                "thread": {"id": "new-thread", "modelProvider": provider}
+            }});
+            assert!(parser.parse_line(&fresh.to_string()).events.is_empty());
+            // Replayed responses from the failed startup cannot open the gate.
+            assert!(parser
+                .parse_line(&account(ACCOUNT_REQUEST_ID))
+                .events
+                .is_empty());
+            assert!(parser
+                .parse_line(&limits(RATE_LIMITS_REQUEST_ID, false))
+                .events
+                .is_empty());
+            assert!(parser
+                .parse_line(&account(RESTART_ACCOUNT_REQUEST_ID))
+                .events
+                .is_empty());
+            let result = parser.parse_line(&limits(RESTART_LIMITS_REQUEST_ID, has_credits));
+            if !has_credits && provider == "openai" {
+                assert!(
+                    matches!(result.events.as_slice(), [AgentEvent::SessionInit { cli_session_id, .. }] if cli_session_id == "new-thread")
+                );
+            } else {
+                assert!(matches!(
+                    result.events.as_slice(),
+                    [AgentEvent::ProtocolError { .. }]
+                ));
+                assert!(!parser.session_init_emitted);
+            }
+        }
+    }
+
+    #[test]
+    fn rejected_fresh_thread_is_not_retried() {
+        let mut parser = CodexEventParser::with_permission_mode("ask");
+        parser.allow_fresh_thread_after_resume(Path::new("."), "ask", "stale-thread", None);
+        let rejection = |id| {
+            json!({"id": id, "error": {"code": -32602, "message": "thread rejected"}}).to_string()
+        };
+        assert_eq!(
+            parser
+                .parse_line(&rejection(THREAD_REQUEST_ID))
+                .responses
+                .len(),
+            1
+        );
+        let failed = parser.parse_line(&rejection(RESTART_FRESH_THREAD_REQUEST_ID));
+        assert!(failed.responses.is_empty());
+        assert!(matches!(
+            failed.events.as_slice(),
+            [AgentEvent::ProtocolError { .. }]
+        ));
+        assert!(!parser.session_init_emitted);
     }
 
     #[test]

@@ -1782,6 +1782,7 @@
   "The agent and how you signed in (app, API key, or CLI)": "エージェントとサインイン方法 (アプリ、APIキー、CLI)",
   "The agent process stopped. Check the terminal output, then retry in the same folder and lane.": "エージェントのプロセスが停止しました。ターミナルの出力を確認し、同じフォルダーと接続で再試行してください。",
   "The agent ran on {models}, not on the routed model.": "エージェントはルーティングされたモデルではなく {models} で実行されました。",
+  "The agent could not restore the previous context after restart. Your chat history is still here.": "再起動後、エージェントは以前のコンテキストを復元できませんでした。チャット履歴はそのまま残っています。",
   "The agent terminal did not become ready to receive the message.": "エージェント端末でメッセージを受信する準備ができませんでした。",
   "The agent terminal exited before the message could be delivered.": "The agent terminal exited before the message could be delivered.",
   "The agent terminal exited while opening.": "The agent terminal exited while opening.",

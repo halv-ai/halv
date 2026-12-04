@@ -589,6 +589,62 @@ test("reduces every chat delta kind", async (t) => {
   });
 });
 
+test("a native context reset is one notice for its conversation and has no turn effects", () => {
+  const state = emptyConversationTurnStoreState();
+  const resetConversationId = "conversation-reset";
+  state.conversationTurnStates.set(NEW_THREAD, {
+    startedAt: 1,
+    pendingNewTurn: {
+      conversationId: null,
+      freshViewRequested: false,
+      cancelDispatched: false,
+      navigationGeneration: 1,
+      knownConversationIds: new Set(),
+    },
+    cancelRequested: false,
+    normalCancelRequested: false,
+    cancelAndRevertRequested: false,
+    cancelAndRevertDispatched: false,
+    cancelAndRevertPending: false,
+    cancelAndRevertTurn: false,
+    cancelAndRevertDrain: false,
+    stopAndRevertAvailable: true,
+  });
+  state.runningConversationIds.add(NEW_THREAD);
+  const notice = {
+    conversationId: resetConversationId,
+    kind: "delta",
+    nativeContextReset: true,
+  } satisfies ChatDeltaPayload;
+
+  const result = reduceChatDelta(state, notice, context());
+  assert.deepEqual(result.effects, []);
+  assert.deepEqual(
+    result.state.nativeContextResetConversationIds,
+    new Set([resetConversationId]),
+  );
+  assert.equal(result.state.conversationTurnStates, state.conversationTurnStates);
+  assert.equal(result.state.runningConversationIds, state.runningConversationIds);
+  assert.equal(result.state.streamBuffersByConversation, state.streamBuffersByConversation);
+
+  const viewResetConversation = {
+    ...context(),
+    currentConversationId: resetConversationId,
+  };
+  const duplicate = reduceChatDelta(result.state, notice, viewResetConversation);
+  assert.equal(duplicate.state, result.state);
+  assert.deepEqual(duplicate.effects, []);
+
+  const deletedContext = {
+    ...context(),
+    deletedConversationIds: new Set([resetConversationId]),
+  };
+  assert.deepEqual(reduceChatDelta(state, notice, deletedContext), {
+    state,
+    effects: [],
+  });
+});
+
 test("adopts the first unknown delta for a pending new turn", () => {
   const state = emptyConversationTurnStoreState();
   const pendingNewTurn: PendingNewTurn = {

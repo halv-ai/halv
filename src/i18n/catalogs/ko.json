@@ -1782,6 +1782,7 @@
   "The agent and how you signed in (app, API key, or CLI)": "에이전트와 로그인 방식 (앱, API 키 또는 CLI)",
   "The agent process stopped. Check the terminal output, then retry in the same folder and lane.": "에이전트 프로세스가 중지되었습니다. 터미널 출력을 확인한 후 같은 폴더와 연결에서 다시 시도하세요.",
   "The agent ran on {models}, not on the routed model.": "에이전트가 라우팅된 모델이 아닌 {models}에서 실행되었습니다.",
+  "The agent could not restore the previous context after restart. Your chat history is still here.": "재시작 후 에이전트가 이전 컨텍스트를 복원하지 못했습니다. 채팅 기록은 그대로 남아 있습니다.",
   "The agent terminal did not become ready to receive the message.": "에이전트 터미널이 메시지를 받을 준비가 되지 않았습니다.",
   "The agent terminal exited before the message could be delivered.": "The agent terminal exited before the message could be delivered.",
   "The agent terminal exited while opening.": "The agent terminal exited while opening.",
