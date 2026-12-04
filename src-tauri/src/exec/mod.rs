@@ -682,6 +682,81 @@ impl RtkRoute {
     }
 }
 
+/// The hook notices that RTK 0.42.4 writes to stderr at the start of each
+/// run. RTK writes one when a Claude Code folder exists and has no current
+/// RTK hook, at most once a day. The sandbox prevents RTK from updating the
+/// marker file of that limit, so a sandboxed RTK writes the notice on each
+/// run. Halv does not install the hook, and the notice is not output of the
+/// command. See `rtk_hook_notices_match_reviewed_pin` before updating RTK.
+const RTK_HOOK_NOTICES: [&[u8]; 2] = [
+    "[rtk] /!\\ No hook installed — run `rtk init -g` for automatic token savings\n".as_bytes(),
+    "[rtk] /!\\ Hook outdated — run `rtk init -g` to update\n".as_bytes(),
+];
+
+/// Removes the RTK hook notices from the stderr stream of a command that
+/// runs through RTK. The filter removes only a complete line that is equal to
+/// a notice. It holds back bytes only while the current line can still become
+/// a notice, so other output streams without a wait.
+#[derive(Debug, Default)]
+struct RtkHookNoticeFilter {
+    /// The start of the current line, while it is a prefix of a notice.
+    pending: Vec<u8>,
+    /// True when the current line can no longer be a notice.
+    mid_line: bool,
+}
+
+impl RtkHookNoticeFilter {
+    fn push(&mut self, chunk: &[u8]) -> Vec<u8> {
+        let mut output = Vec::with_capacity(chunk.len());
+        for &byte in chunk {
+            if self.mid_line {
+                output.push(byte);
+                self.mid_line = byte != b'\n';
+                continue;
+            }
+            self.pending.push(byte);
+            if RTK_HOOK_NOTICES.contains(&self.pending.as_slice()) {
+                self.pending.clear();
+            } else if !RTK_HOOK_NOTICES
+                .iter()
+                .any(|notice| notice.starts_with(&self.pending))
+            {
+                output.append(&mut self.pending);
+                self.mid_line = byte != b'\n';
+            }
+        }
+        output
+    }
+
+    /// Gives the held bytes at the end of the stream. They are the start of
+    /// a notice without its line end, so they are not a notice.
+    fn finish(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.pending)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test sets this value to give the RTK and shell processes that it
+    /// starts on this thread a synthetic `HOME`.
+    static TEST_CHILD_HOME: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Sets the test `HOME` and clears any Claude config override on `command`.
+/// Outside tests, the function does nothing.
+fn apply_test_child_home(command: &mut Command) {
+    #[cfg(test)]
+    TEST_CHILD_HOME.with(|home| {
+        if let Some(home) = home.borrow().as_ref() {
+            // RTK checks CLAUDE_CONFIG_DIR before falling back to HOME/.claude.
+            command.env("HOME", home).env_remove("CLAUDE_CONFIG_DIR");
+        }
+    });
+    #[cfg(not(test))]
+    let _ = command;
+}
+
 #[derive(Debug)]
 struct Capture {
     bytes: Vec<u8>,
@@ -2396,6 +2471,7 @@ fn try_rewrite_shell_command_with_rtk(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     host_env::apply_to_command(&mut command);
+    apply_test_child_home(&mut command);
     crate::process::hide_console(&mut command);
     configure_process_group(&mut command);
 
@@ -2873,6 +2949,7 @@ fn run_shell_command_blocking(
         .stderr(Stdio::piped());
 
     host_env::apply_to_command(&mut command);
+    apply_test_child_home(&mut command);
     crate::process::hide_console(&mut command);
     configure_process_group(&mut command);
 
@@ -2900,7 +2977,16 @@ fn run_shell_command_blocking(
         ));
     }
     if let Some(stderr) = child.stderr.take() {
-        readers.push(spawn_reader(stderr, captured.clone(), output_callback));
+        // RTK writes its hook notice to the stderr of the command. The notice
+        // is not output of the command, so the agent and the chat must not
+        // get it.
+        let rtk_notice_filter = rtk_route.is_some().then(RtkHookNoticeFilter::default);
+        readers.push(spawn_reader_with_rtk_notice_filter(
+            stderr,
+            captured.clone(),
+            output_callback,
+            rtk_notice_filter,
+        ));
     }
 
     let timeout = Duration::from_millis(plan.timeout_ms);
@@ -3026,11 +3112,65 @@ fn sandboxed_shell_command(
     ))
 }
 
+/// Gives the bytes that a reader thread reads to the capture and to the
+/// output callback. An RTK notice filter first removes the RTK hook notices.
+struct ReaderSink {
+    captured: Arc<Mutex<Capture>>,
+    output_callback: OutputCallback,
+    rtk_notice_filter: Option<RtkHookNoticeFilter>,
+}
+
+impl ReaderSink {
+    fn push(&mut self, chunk: &[u8]) {
+        match self.rtk_notice_filter.as_mut() {
+            Some(filter) => {
+                let filtered = filter.push(chunk);
+                self.deliver(&filtered);
+            }
+            None => self.deliver(chunk),
+        }
+    }
+
+    fn finish(&mut self) {
+        if let Some(held) = self
+            .rtk_notice_filter
+            .as_mut()
+            .map(RtkHookNoticeFilter::finish)
+        {
+            self.deliver(&held);
+        }
+    }
+
+    fn deliver(&self, chunk: &[u8]) {
+        if chunk.is_empty() {
+            return;
+        }
+        let keep = self
+            .captured
+            .lock()
+            .expect("capture lock poisoned")
+            .push(chunk);
+        if keep > 0 {
+            self.output_callback.emit(&chunk[..keep]);
+        }
+    }
+}
+
 #[cfg(unix)]
 fn spawn_reader<R: std::os::fd::IntoRawFd + Send + 'static>(
     reader: R,
     captured: Arc<Mutex<Capture>>,
     output_callback: OutputCallback,
+) -> ReaderHandle {
+    spawn_reader_with_rtk_notice_filter(reader, captured, output_callback, None)
+}
+
+#[cfg(unix)]
+fn spawn_reader_with_rtk_notice_filter<R: std::os::fd::IntoRawFd + Send + 'static>(
+    reader: R,
+    captured: Arc<Mutex<Capture>>,
+    output_callback: OutputCallback,
+    rtk_notice_filter: Option<RtkHookNoticeFilter>,
 ) -> ReaderHandle {
     use std::os::fd::FromRawFd;
 
@@ -3038,19 +3178,18 @@ fn spawn_reader<R: std::os::fd::IntoRawFd + Send + 'static>(
     set_fd_nonblocking(fd);
     let stop = Arc::new(AtomicBool::new(false));
     let stop_for_thread = stop.clone();
+    let mut sink = ReaderSink {
+        captured,
+        output_callback,
+        rtk_notice_filter,
+    };
     let handle = thread::spawn(move || {
         let mut reader = unsafe { File::from_raw_fd(fd) };
         let mut buffer = [0_u8; 8192];
         while !stop_for_thread.load(Ordering::SeqCst) {
             match reader.read(&mut buffer) {
                 Ok(0) => break,
-                Ok(count) => {
-                    let chunk = &buffer[..count];
-                    let keep = captured.lock().expect("capture lock poisoned").push(chunk);
-                    if keep > 0 {
-                        output_callback.emit(&chunk[..keep]);
-                    }
-                }
+                Ok(count) => sink.push(&buffer[..count]),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(10));
@@ -3058,34 +3197,45 @@ fn spawn_reader<R: std::os::fd::IntoRawFd + Send + 'static>(
                 Err(_) => break,
             }
         }
+        sink.finish();
     });
     ReaderHandle { stop, handle }
 }
 
 #[cfg(not(unix))]
 fn spawn_reader<R: Read + Send + 'static>(
-    mut reader: R,
+    reader: R,
     captured: Arc<Mutex<Capture>>,
     output_callback: OutputCallback,
 ) -> ReaderHandle {
+    spawn_reader_with_rtk_notice_filter(reader, captured, output_callback, None)
+}
+
+#[cfg(not(unix))]
+fn spawn_reader_with_rtk_notice_filter<R: Read + Send + 'static>(
+    mut reader: R,
+    captured: Arc<Mutex<Capture>>,
+    output_callback: OutputCallback,
+    rtk_notice_filter: Option<RtkHookNoticeFilter>,
+) -> ReaderHandle {
     let stop = Arc::new(AtomicBool::new(false));
     let stop_for_thread = stop.clone();
+    let mut sink = ReaderSink {
+        captured,
+        output_callback,
+        rtk_notice_filter,
+    };
     let handle = thread::spawn(move || {
         let mut buffer = [0_u8; 8192];
         while !stop_for_thread.load(Ordering::SeqCst) {
             match reader.read(&mut buffer) {
                 Ok(0) => break,
-                Ok(count) => {
-                    let chunk = &buffer[..count];
-                    let keep = captured.lock().expect("capture lock poisoned").push(chunk);
-                    if keep > 0 {
-                        output_callback.emit(&chunk[..keep]);
-                    }
-                }
+                Ok(count) => sink.push(&buffer[..count]),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         }
+        sink.finish();
     });
     ReaderHandle { stop, handle }
 }
@@ -7574,6 +7724,7 @@ mod tests {
         let Some(rtk) = staged_rtk_binary_path().and_then(executable_rtk_file) else {
             panic!("the pinned RTK external binary must be staged before Rust tests");
         };
+        let _home = SyntheticRtkHome::with_claude_folder_and_stale_notice_marker();
         let cwd = std::env::current_dir().expect("current dir should resolve");
         let before = rtk_command_count();
         let result = run_shell_command_blocking(
@@ -7609,19 +7760,267 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rtk_hook_notices_match_reviewed_pin() {
+        // This pin controls the binary that the build stages on all platforms.
+        let fetch_script = include_str!("../../../scripts/fetch-rtk.mjs");
+        let bundled_version = fetch_script
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("const RTK_VERSION = "))
+            .and_then(|value| value.strip_prefix('"')?.strip_suffix("\";"))
+            .expect("read the authoritative RTK pin from scripts/fetch-rtk.mjs");
+        let reviewed_version = "0.42.4";
+        assert_eq!(
+            bundled_version, reviewed_version,
+            "Review both RTK_HOOK_NOTICES against the new RTK version before updating the reviewed version"
+        );
+    }
+
+    fn filter_rtk_hook_notices(chunks: &[&[u8]]) -> Vec<u8> {
+        let mut filter = RtkHookNoticeFilter::default();
+        let mut output = Vec::new();
+        for chunk in chunks {
+            output.extend(filter.push(chunk));
+        }
+        output.extend(filter.finish());
+        output
+    }
+
+    #[test]
+    fn rtk_hook_notice_filter_removes_only_complete_notice_lines() {
+        let missing = RTK_HOOK_NOTICES[0];
+        let outdated = RTK_HOOK_NOTICES[1];
+        let joined = |parts: &[&[u8]]| parts.concat();
+
+        assert_eq!(filter_rtk_hook_notices(&[missing]), b"");
+        assert_eq!(filter_rtk_hook_notices(&[outdated]), b"");
+        assert_eq!(
+            filter_rtk_hook_notices(&[&joined(&[missing, b"error: x\n"])]),
+            b"error: x\n"
+        );
+        // A rewritten command can start RTK more than once.
+        assert_eq!(
+            filter_rtk_hook_notices(&[&joined(&[b"a\n", missing, b"b\n", missing, b"c"])]),
+            b"a\nb\nc"
+        );
+
+        // Lines that are not exactly a notice stay.
+        let not_at_line_start = joined(&[b"x", missing]);
+        assert_eq!(
+            filter_rtk_hook_notices(&[&not_at_line_start]),
+            not_at_line_start
+        );
+        let without_line_end = &missing[..missing.len() - 1];
+        assert_eq!(
+            filter_rtk_hook_notices(&[without_line_end]),
+            without_line_end
+        );
+        let longer = joined(&[without_line_end, b" now\n"]);
+        assert_eq!(filter_rtk_hook_notices(&[&longer]), longer);
+        assert_eq!(
+            filter_rtk_hook_notices(&[b"[rtk] /!\\ other\n[rtk]\n"]),
+            b"[rtk] /!\\ other\n[rtk]\n"
+        );
+    }
+
+    #[test]
+    fn rtk_hook_notice_filter_handles_any_chunk_boundary() {
+        let input = [
+            b"warning: first\n".as_slice(),
+            RTK_HOOK_NOTICES[0],
+            "é — last".as_bytes(),
+        ]
+        .concat();
+        let expected = "warning: first\né — last".as_bytes();
+        for split in 0..=input.len() {
+            let (first, second) = input.split_at(split);
+            assert_eq!(
+                filter_rtk_hook_notices(&[first, second]),
+                expected,
+                "split at {split}"
+            );
+        }
+        let bytes = input.iter().map(std::slice::from_ref).collect::<Vec<_>>();
+        assert_eq!(filter_rtk_hook_notices(&bytes), expected);
+    }
+
+    #[test]
+    fn rtk_hook_notice_filter_holds_back_only_a_possible_notice() {
+        let mut filter = RtkHookNoticeFilter::default();
+        assert_eq!(filter.push(b"[rtk] /!\\ No"), b"");
+        assert_eq!(filter.push(b"t a notice"), b"[rtk] /!\\ Not a notice");
+        assert_eq!(filter.push(b"\nplain"), b"\nplain");
+        assert_eq!(filter.finish(), b"");
+    }
+
+    /// A synthetic `HOME` for the RTK and shell processes that a test starts on
+    /// its thread. It has a Claude Code folder without the RTK hook and an
+    /// RTK notice marker that is two days old. Thus the pinned RTK writes its
+    /// hook notice on each sandboxed run, as for a user of Claude Code who did
+    /// not install the RTK hook. The real `HOME` is not read or changed.
+    #[cfg(target_os = "macos")]
+    struct SyntheticRtkHome {
+        root: PathBuf,
+    }
+
+    #[cfg(target_os = "macos")]
+    impl SyntheticRtkHome {
+        fn with_claude_folder_and_stale_notice_marker() -> Self {
+            // Not under the temp folder: the sandbox lets commands write
+            // there, and the real marker is in a folder that it protects.
+            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/halv-test-fixtures")
+                .join(format!("rtk-home-{}", new_uuid_v4()));
+            std::fs::create_dir_all(root.join(".claude")).expect("Claude folder should create");
+            let home = Self { root };
+            home.make_notice_marker_stale();
+            TEST_CHILD_HOME.with(|child_home| *child_home.borrow_mut() = Some(home.root.clone()));
+            home
+        }
+
+        fn make_notice_marker_stale(&self) {
+            let marker_dir = self.root.join("Library/Application Support/rtk");
+            std::fs::create_dir_all(&marker_dir).expect("RTK data folder should create");
+            let marker = std::fs::File::create(marker_dir.join(".hook_warn_last"))
+                .expect("RTK notice marker should write");
+            marker
+                .set_modified(std::time::SystemTime::now() - Duration::from_secs(48 * 3600))
+                .expect("RTK notice marker time should set");
+        }
+
+        /// Proves that the pinned RTK writes `RTK_HOOK_NOTICES[0]` in this
+        /// `HOME`. Thus a test that uses this `HOME` cannot pass only because
+        /// RTK found no reason for a notice.
+        fn assert_rtk_writes_the_hook_notice(&self, rtk: &Path) {
+            let mut command = Command::new(rtk);
+            command
+                .args(["proxy", "--", "/usr/bin/true"])
+                .env(RTK_DB_PATH_ENV, self.root.join("probe-history.db"))
+                .env(RTK_TELEMETRY_DISABLED_ENV, "1")
+                .stdin(Stdio::null());
+            // This path would suppress the notice if it reached RTK.
+            command.env("CLAUDE_CONFIG_DIR", self.root.join("missing-claude-config"));
+            apply_test_child_home(&mut command);
+            let output = command.output().expect("RTK probe should run");
+            assert!(output.status.success());
+            assert_eq!(
+                output.stderr, RTK_HOOK_NOTICES[0],
+                "the pinned RTK must write its hook notice in the synthetic HOME"
+            );
+            // The unsandboxed probe renewed the marker. Make it stale again.
+            self.make_notice_marker_stale();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    impl Drop for SyntheticRtkHome {
+        fn drop(&mut self) {
+            TEST_CHILD_HOME.with(|child_home| *child_home.borrow_mut() = None);
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn bundled_rtk_tracks_an_unsupported_first_prompt_command() {
         let Some(rtk) = staged_rtk_binary_path().and_then(executable_rtk_file) else {
             panic!("the pinned RTK external binary must be staged before Rust tests");
         };
+        let home = SyntheticRtkHome::with_claude_folder_and_stale_notice_marker();
+        home.assert_rtk_writes_the_hook_notice(&rtk);
         let cwd = std::env::current_dir().expect("current dir should resolve");
-        let before = rtk_command_count();
+        // The sandbox prevents RTK from renewing its notice marker, so each
+        // run must keep the notice out of the command output.
+        for run in 1..=2 {
+            let before = rtk_command_count();
+            let result = run_shell_command_blocking(
+                ExecPlan {
+                    // `printf` uses the tracked proxy. Its output also proves
+                    // the execution child did not inherit CLAUDE_CONFIG_DIR.
+                    command: r#"printf '%s' "${CLAUDE_CONFIG_DIR-FIRST_PROMPT_RTK}""#.to_string(),
+                    cwd: cwd.clone(),
+                    timeout_ms: 10_000,
+                    login: false,
+                    rtk_binary: Some(rtk.clone()),
+                    rtk_database_path: rtk_database_path(),
+                },
+                SandboxMode::ReadOnly,
+                WorkspaceRoots::for_cwd(&cwd),
+                Arc::new(AtomicBool::new(false)),
+                OutputCallback::new(|_| {}),
+            )
+            .expect("unsupported first-prompt command should execute through RTK proxy");
+            if result.exit_code == 71
+                && result
+                    .captured_output
+                    .contains("sandbox_apply: Operation not permitted")
+            {
+                eprintln!(
+                    "sandbox-exec is blocked by the outer test environment; RTK accounting assertion skipped"
+                );
+                return;
+            }
+            assert_eq!(result.exit_code, 0, "output={:?}", result.captured_output);
+            assert_eq!(result.rtk_route, Some(RtkRouteKind::Tracked));
+            assert_eq!(result.captured_output, "FIRST_PROMPT_RTK", "run {run}");
+            assert!(
+                rtk_command_count() > before,
+                "RTK must track unsupported commands from the first prompt"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rtk_hook_notice_text_stays_in_stderr_without_rtk() {
+        let notice = std::str::from_utf8(RTK_HOOK_NOTICES[0]).expect("notice should use UTF-8");
+        let cwd = std::env::current_dir().expect("current dir should resolve");
+        let streamed = Arc::new(Mutex::new(Vec::new()));
+        let streamed_for_callback = streamed.clone();
         let result = run_shell_command_blocking(
             ExecPlan {
-                // `printf` has no lossy RTK rewrite, so this exercises the
-                // lossless tracked-proxy route used from the first prompt.
-                command: "printf FIRST_PROMPT_RTK".to_string(),
+                command: format!("printf '%s' {} >&2", shell_single_quote(notice)),
+                cwd: cwd.clone(),
+                timeout_ms: 10_000,
+                login: false,
+                rtk_binary: None,
+                rtk_database_path: rtk_database_path(),
+            },
+            SandboxMode::DangerFullAccess,
+            WorkspaceRoots::for_cwd(&cwd),
+            Arc::new(AtomicBool::new(false)),
+            OutputCallback::new(move |chunk| {
+                streamed_for_callback
+                    .lock()
+                    .unwrap()
+                    .extend_from_slice(chunk);
+            }),
+        )
+        .expect("command without RTK should execute");
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(result.rtk_route, None);
+        assert_eq!(result.captured_output, notice);
+        assert_eq!(streamed.lock().unwrap().as_slice(), notice.as_bytes());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bundled_rtk_keeps_its_hook_notice_out_of_rewritten_command_output() {
+        let Some(rtk) = staged_rtk_binary_path().and_then(executable_rtk_file) else {
+            panic!("the pinned RTK external binary must be staged before Rust tests");
+        };
+        let home = SyntheticRtkHome::with_claude_folder_and_stale_notice_marker();
+        home.assert_rtk_writes_the_hook_notice(&rtk);
+        let cwd = home.root.join("repo");
+        std::fs::create_dir(&cwd).expect("fixture repo folder should create");
+        run_fixture_git(&cwd, &["init", "-q", "--template="]);
+        std::fs::write(cwd.join("rtk-visible.txt"), "fixture\n")
+            .expect("fixture file should write");
+        let streamed = Arc::new(Mutex::new(Vec::new()));
+        let streamed_for_callback = streamed.clone();
+        let result = run_shell_command_blocking(
+            ExecPlan {
+                command: "git status --short".to_string(),
                 cwd: cwd.clone(),
                 timeout_ms: 10_000,
                 login: false,
@@ -7631,26 +8030,33 @@ mod tests {
             SandboxMode::ReadOnly,
             WorkspaceRoots::for_cwd(&cwd),
             Arc::new(AtomicBool::new(false)),
-            OutputCallback::new(|_| {}),
+            OutputCallback::new(move |chunk| {
+                streamed_for_callback
+                    .lock()
+                    .expect("stream lock poisoned")
+                    .extend_from_slice(chunk);
+            }),
         )
-        .expect("unsupported first-prompt command should execute through RTK proxy");
+        .expect("rewritten command should execute");
         if result.exit_code == 71
             && result
                 .captured_output
                 .contains("sandbox_apply: Operation not permitted")
         {
             eprintln!(
-                "sandbox-exec is blocked by the outer test environment; RTK accounting assertion skipped"
+                "sandbox-exec is blocked by the outer test environment; RTK notice assertion skipped"
             );
             return;
         }
         assert_eq!(result.exit_code, 0, "output={:?}", result.captured_output);
-        assert_eq!(result.rtk_route, Some(RtkRouteKind::Tracked));
-        assert_eq!(result.captured_output, "FIRST_PROMPT_RTK");
-        assert!(
-            rtk_command_count() > before,
-            "RTK must track unsupported commands from the first prompt"
-        );
+        assert_eq!(result.rtk_route, Some(RtkRouteKind::Rewritten));
+        let streamed = streamed.lock().unwrap();
+        let streamed = String::from_utf8_lossy(&streamed);
+        // The system Git shim can also emit unrelated xcrun diagnostics.
+        for output in [result.captured_output.as_str(), streamed.as_ref()] {
+            assert!(output.contains("?? rtk-visible.txt"), "output={output:?}");
+            assert!(!output.contains("[rtk] /!\\"), "output={output:?}");
+        }
     }
 
     #[cfg(target_os = "macos")]
