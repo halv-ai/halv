@@ -185,6 +185,15 @@ import {
   type WalletAccount,
   type WalletProvider,
 } from "./accountWallet";
+import {
+  buildHandoffMessage,
+  handoffLaunch,
+  handoffTargets,
+  parseTurnStop,
+  stoppedAccountEmail,
+  type TurnStop,
+} from "./agentHandoff";
+import { AgentStopCard, type AgentStopTarget } from "./components/AgentStopCard";
 import { useWalletSnapshot } from "./components/AccountWallet";
 import { WalletReconnectNotice } from "./components/WalletReconnectNotice";
 import { reconnectTargetForAgent } from "./walletReconnect";
@@ -484,7 +493,22 @@ const DEFAULT_UI_FONT_SIZE = 16;
 const MIN_UI_FONT_SIZE = 13;
 const MAX_UI_FONT_SIZE = 20;
 
+// The manual continue of a stopped agent turn (#126). It replaces the
+// model and the backend of one send, and it always starts a new native
+// session in the GUI, never in a terminal.
+type HandoffSend = {
+  agentBackend: AgentBackend;
+  // The model id of the agent session.
+  model: string;
+  // The id of the composer model.
+  modelId: string;
+  effort: string;
+  // A wallet account for this conversation only.
+  accountId?: string;
+};
+
 type SendMessageOptions = {
+  handoff?: HandoffSend;
   guidedTask?: boolean;
   origin?: "user" | "goal";
   queueIfPending?: boolean;
@@ -1482,6 +1506,12 @@ function App() {
   const conversationRequestSettingsRef = useRef(
     new Map<string, ConversationRequestSettings>(),
   );
+  // A Claude account that a manual continue chose for one conversation
+  // (#126). It never changes the active account. It lives until restart.
+  const conversationAccountOverridesRef = useRef(new Map<string, string>());
+  // The typed stop of the last agent turn of each conversation (#126).
+  const [turnStops, setTurnStops] = useState<Record<string, TurnStop>>({});
+  const [handoffPending, setHandoffPending] = useState(false);
   const conversationDefaultsRef = useRef<ConversationDefaults>({
     model: defaultModels[0].id,
     effort: defaultModels[0].defaultEffort,
@@ -3005,6 +3035,134 @@ function App() {
       const message = errorMessage(error);
       if (conversationId) updateTerminalOpening(conversationId, { type: "fail", message });
       setTabCloseError(message);
+    }
+  }
+
+  function clearTurnStop(conversationId: string) {
+    setTurnStops((current) => {
+      if (!(conversationId in current)) return current;
+      const next = { ...current };
+      delete next[conversationId];
+      return next;
+    });
+  }
+
+  // New Agent Here with the agentChat Labs flag (#126): a Halv chat with
+  // the default agent in the workspace root, through the official adapter
+  // (Claude Code stream-json or the Codex app-server). No terminal opens;
+  // "+" > agent still opens the official CLI. Without a model of the agent,
+  // the terminal path runs as before.
+  async function startAgentChat(agentKind: AgentKind) {
+    const backend: AgentBackend | null =
+      agentKind === "claude" ? "claude_session" : agentKind === "codex" ? "codex_session" : null;
+    const modelInfo = backend
+      ? (modelsRef.current.find(
+          (model) => model.agentBackend === backend && model.id === selectedModelRef.current,
+        ) ?? modelsRef.current.find((model) => model.agentBackend === backend))
+      : undefined;
+    if (!backend || !modelInfo) {
+      await startAgentTab(agentKind);
+      return;
+    }
+    const nav = navigationRef.current;
+    const facts = workspaceTabsStore.getSnapshot().facts;
+    const workspaceId = nav.kind === "workspace" ? nav.workspaceId : composingWorkspaceId();
+    const workspace = workspaceId ? facts.workspaces.get(workspaceId) : undefined;
+    const project = projects.find((item) => item.id === workspace?.projectId);
+    if (!workspaceId || !workspace || !project) {
+      setTabCloseError(t("Open a project before you start an agent."));
+      return;
+    }
+    setTabCloseError(null);
+    try {
+      let summary = await ipc.storage.setConversationGoal({
+        conversationId: null,
+        goal: null,
+        model: modelInfo.id,
+        projectId: project.id,
+        workspaceId,
+      });
+      summary = await ipc.storage.setConversationMode({ conversationId: summary.id, mode: "chat" });
+      summary = await ipc.storage.setConversationAgentBackend({
+        conversationId: summary.id,
+        agentBackend: backend,
+        agentSessionModel: requestModelForChatModel(modelInfo, modelInfo.id),
+      });
+      upsertConversationSummary(summary);
+      await openConversation(summary.id, { summary });
+      setComposerFocusSignal((current) => current + 1);
+      void loadConversations().catch(() => undefined);
+    } catch (error) {
+      setTabCloseError(errorMessage(error));
+    }
+  }
+
+  // One click of the stop card (#126): one new message in the same
+  // conversation, on a new native session of the chosen target. The text
+  // holds the short context that the card shows. Nothing else is sent.
+  async function continueAfterStop(
+    conversationId: string,
+    stop: TurnStop,
+    target: AgentStopTarget,
+    transcript: readonly UiMessage[],
+  ) {
+    const conversation = conversationsRef.current.find((item) => item.id === conversationId);
+    const claudeModel =
+      conversation?.agentBackend === "claude_session"
+        ? (conversation.agentSessionModel ?? conversation.model)
+        : null;
+    const launch = handoffLaunch(target, claudeModel ?? "");
+    const text = buildHandoffMessage(transcript, stop);
+    if (!launch || !text || (launch.agentBackend === "claude_session" && !claudeModel)) {
+      return;
+    }
+    const modelInfo =
+      launch.agentBackend === "claude_session"
+        ? (modelsRef.current.find((model) => model.id === conversation?.model) ??
+          modelsRef.current.find(
+            (model) =>
+              model.agentBackend === "claude_session" &&
+              requestModelForChatModel(model, model.id) === launch.model,
+          ))
+        : modelsRef.current.find(
+            (model) =>
+              model.agentBackend === "codex_session" &&
+              requestModelForChatModel(model, model.id) === launch.model,
+          );
+    const modelId = modelInfo?.id ?? launch.model;
+    const effort = modelInfo?.reasoningEfforts.includes(selectedEffortRef.current)
+      ? selectedEffortRef.current
+      : (modelInfo?.defaultEffort ?? selectedEffortRef.current);
+    if (launch.accountId) {
+      conversationAccountOverridesRef.current.set(conversationId, launch.accountId);
+    } else {
+      conversationAccountOverridesRef.current.delete(conversationId);
+    }
+    // Later turns of this conversation use the target too.
+    conversationRequestSettingsRef.current.set(conversationId, {
+      model: modelId,
+      effort,
+      agentBackend: launch.agentBackend,
+      agentSessionModel: launch.model,
+    });
+    if (currentConversationIdRef.current === conversationId) {
+      setSelectedModel(modelId);
+      setSelectedEffort(effort);
+    }
+    setHandoffPending(true);
+    try {
+      await sendMessageRef.current(text, conversationId, {
+        origin: "user",
+        handoff: {
+          agentBackend: launch.agentBackend,
+          model: launch.model,
+          modelId,
+          effort,
+          accountId: launch.accountId,
+        },
+      });
+    } finally {
+      setHandoffPending(false);
     }
   }
 
@@ -4541,6 +4699,10 @@ function App() {
     setConversationUnread,
     newAgentHere: async (workspaceId) => {
       showWorkspace(workspaceId);
+      if (featureFlags.agentChat) {
+        await startAgentChat(defaultAgentKind);
+        return;
+      }
       await startAgentTab(defaultAgentKind);
     },
     newTerminalHere: newTerminalInWorkspace,
@@ -7279,6 +7441,11 @@ function App() {
       }
     }
 
+    // A new request hides the stop card. A continue keeps it, so that a
+    // continue that cannot start leaves the other choices.
+    if (startingConversationId && !options.handoff) {
+      clearTurnStop(startingConversationId);
+    }
     const turnNavigationGeneration = navigationGenerationRef.current;
     const startingConversation = startingConversationId
       ? (conversationsRef.current.find(
@@ -7310,11 +7477,13 @@ function App() {
             model: selectedModelRef.current,
             effort: selectedEffortRef.current,
           };
-    const requestModelSelection = requestSettings.model;
+    const handoff = options.handoff ?? null;
+    const requestModelSelection = handoff?.modelId ?? requestSettings.model;
     const requestModelInfo = modelsRef.current.find(
       (model) => model.id === requestModelSelection,
     );
     const requestModel =
+      handoff?.model ??
       requestSettings.agentSessionModel ??
       requestModelForChatModel(requestModelInfo, requestModelSelection);
     const targetsProjectFreeDraft =
@@ -7326,12 +7495,20 @@ function App() {
         ? modeForConversationSelection(startingConversation)
         : modeForComposerDraft(proMode, textDraftRef.current);
     const requestAgentBackend =
+      handoff?.agentBackend ??
       requestSettings.agentBackend ??
       agentBackendForModel(
         requestModelInfo,
         requestConversationMode === "agent",
       );
-    const requestEffort = requestSettings.effort;
+    const requestEffort = handoff?.effort ?? requestSettings.effort;
+    // A continue on another Claude account keeps that account for the
+    // later turns of this conversation only (#126).
+    const requestAccountId =
+      handoff?.accountId ??
+      (startingConversationId && requestAgentBackend === "claude_session"
+        ? conversationAccountOverridesRef.current.get(startingConversationId)
+        : undefined);
     const requestAgentSessionEffort =
       (requestModelInfo?.reasoningEfforts.length ?? 0) > 1
         ? requestEffort
@@ -7361,10 +7538,12 @@ function App() {
     if (options.clearComposerDraft) {
       clearComposerDraftLocally(startingConversationId);
     }
-    const requestSessionMode = agentSessionModeForProMode(
-      requestConversationMode === "agent",
-      probeForGhostty(connectGateProbe),
-    );
+    const requestSessionMode = handoff
+      ? "gui"
+      : agentSessionModeForProMode(
+          requestConversationMode === "agent",
+          probeForGhostty(connectGateProbe),
+        );
     const opensTerminalForSend =
       inputRoute.kind === "chat" &&
       isSessionBackend(requestAgentBackend) &&
@@ -7549,6 +7728,8 @@ function App() {
                 startingConversationId === null
                   ? requestConversationMode
                   : undefined,
+              ...(requestAccountId ? { accountId: requestAccountId } : {}),
+              ...(handoff ? { freshSession: true } : {}),
         });
       responseConversationId = response.conversationId;
       if (options.guidedTask) {
@@ -10345,6 +10526,38 @@ function App() {
     todaySavings?.dollarsUsd ?? 0,
     formatMoney,
   );
+  // The typed stop of a GUI agent turn (#126). A later turn of the same
+  // conversation hides it. Only the agentChat Labs flag shows the card.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
+    void ipc.events
+      .listen<ChatDeltaPayload>("chat_delta", (payload) => {
+        if (disposed) return;
+        // The send path repeats the error without a stop; that copy keeps
+        // the card.
+        if (payload.kind === "error") {
+          const stop = parseTurnStop(payload.turnStop);
+          if (stop) {
+            setTurnStops((current) => ({ ...current, [payload.conversationId]: stop }));
+          }
+        } else if (payload.kind === "delta" || payload.kind === "done") {
+          clearTurnStop(payload.conversationId);
+        }
+      })
+      .then((cleanup) => {
+        if (disposed) cleanup();
+        else unlisten = cleanup;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+  const currentTurnStop =
+    featureFlags.agentChat && currentConversationId && !streaming
+      ? (turnStops[currentConversationId] ?? null)
+      : null;
   // A completed chat turn in any conversation is a first result (ADR 0018).
   useEffect(() => {
     let disposed = false;
@@ -11966,6 +12179,34 @@ function App() {
                       selectedIsForegroundTurn ? turnStartedAt : null
                     }
                     turnDiffs={turnDiffs}
+                    stopCard={
+                      currentTurnStop && currentConversationId ? (
+                        <AgentStopCard
+                          accountEmail={stoppedAccountEmail(
+                            currentTurnStop,
+                            walletSnapshot.state,
+                          )}
+                          contextPreview={buildHandoffMessage(messages, currentTurnStop)}
+                          errorText={chatError}
+                          key={`${currentConversationId}:${currentTurnStop.agentSessionId}`}
+                          onContinue={(target) =>
+                            void continueAfterStop(
+                              currentConversationId,
+                              currentTurnStop,
+                              target,
+                              messages,
+                            ).catch((error) => setChatError(errorMessage(error)))
+                          }
+                          pending={handoffPending || selectedSendPending}
+                          stop={currentTurnStop}
+                          targets={handoffTargets({
+                            stop: currentTurnStop,
+                            wallet: walletSnapshot.state,
+                            models,
+                          })}
+                        />
+                      ) : null
+                    }
                   />
                   {status.sidecar?.state === "error" && messages.length === 0 ? (
                     <details className="mx-auto mb-3 w-[calc(100%-2rem)] max-w-md flex-none rounded-lg border border-surface-border/25 bg-surface-raised/35 px-3 py-2 text-xs text-content-muted">

@@ -790,6 +790,12 @@ export class FixtureTransport implements Transport {
         ? null
         : new URLSearchParams(window.location.search).get("remote"),
     );
+    // A spec can seed Halv's own wallet before the app starts (#126).
+    const seededWallet =
+      typeof window === "undefined"
+        ? undefined
+        : (window as HarnessWalletSeedWindow).__harnessWalletState;
+    if (seededWallet) this.wallet = clone(seededWallet);
     if (state.fixture.agentClis === "claude-missing") this.claudeCliInstalled = false;
     switch (state.fixture.wallet) {
       case "native":
@@ -3794,6 +3800,36 @@ export class FixtureTransport implements Transport {
         "A chat request is already running for this conversation",
       );
     }
+    // Mirrors Rust (#126): a chosen account or a fresh session needs an
+    // agent session backend. Specs read the launches from __harnessChatSends.
+    const requestedBackend = nullableStringArg(args, "agentBackend");
+    const sessionBackend =
+      requestedBackend !== null && requestedBackend.endsWith("_session");
+    const accountId = nullableStringArg(args, "accountId");
+    const freshSession = args.freshSession === true;
+    if ((accountId !== null || freshSession) && !sessionBackend && !regenerate) {
+      return Promise.reject(
+        "A chosen account or a new session needs an agent session model.",
+      );
+    }
+    if (!regenerate) {
+      const sendLog = window as HarnessChatSendWindow;
+      (sendLog.__harnessChatSends ??= []).push({
+        conversationId: conversation.id,
+        agentBackend: requestedBackend,
+        model: stringArg(args, "model"),
+        accountId,
+        freshSession,
+        text: stringArg(args, "text"),
+      });
+    }
+    // Rust always saves the backend; the mock does it for the continue
+    // only, so that the older specs keep their fixtures.
+    if (sessionBackend && (accountId !== null || freshSession)) {
+      conversation.agentBackend =
+        requestedBackend as ConversationSummary["agentBackend"];
+      conversation.agentSessionModel = stringArg(args, "model");
+    }
 
     conversation.model = stringArg(args, "model");
     if (conversation.id === HISTORICAL_AGENT_CONVERSATION_ID) {
@@ -3906,6 +3942,7 @@ export class FixtureTransport implements Transport {
         conversationId,
         kind: "error",
         text: failure.error,
+        ...(failure.turnStop ? { turnStop: failure.turnStop } : {}),
       });
       this.activeStreams.delete(conversationId);
       task.reject(failure.error);
@@ -4969,11 +5006,30 @@ export const fixtureCommandHandlers: Record<
   notification_open_system_settings: routeFixtureCommand("notification_open_system_settings"),
 };
 
-// `turnDiff` is a diff that the turn writes before it fails.
+// `turnDiff` is written before the turn fails. `turnStop` mirrors the
+// typed stop that Rust adds to the `error` delta of a GUI agent turn.
 type HarnessChatStreamFailure = {
   deltas: string[];
   error: string;
   turnDiff?: string;
+  turnStop?: unknown;
+};
+
+type HarnessChatSend = {
+  conversationId: string;
+  agentBackend: string | null;
+  model: string;
+  accountId: string | null;
+  freshSession: boolean;
+  text: string;
+};
+
+type HarnessChatSendWindow = typeof window & {
+  __harnessChatSends?: HarnessChatSend[];
+};
+
+type HarnessWalletSeedWindow = typeof window & {
+  __harnessWalletState?: WalletState;
 };
 
 // A spec can make the next chat_send turns stream `deltas` and then fail.

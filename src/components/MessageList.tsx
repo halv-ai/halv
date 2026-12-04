@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { copyText } from "../clipboard";
 import { useT, type Translate } from "../i18n/runtime";
@@ -83,6 +84,9 @@ type MessageListProps = {
   streaming: boolean;
   turnStartedAt: number | null;
   emptyState: EmptyStateContent;
+  // The card of a stopped agent turn (#126). It takes the place of the
+  // chat error box, and it shows the error text itself.
+  stopCard?: ReactNode;
 };
 
 const EMPTY_TOOL_CALLS: ToolCallUi[] = [];
@@ -122,6 +126,7 @@ export function MessageList({
   streaming,
   turnStartedAt,
   emptyState,
+  stopCard = null,
 }: MessageListProps) {
   const t = useT();
   const handleRevertTurnDiff = useStableCallback(onRevertTurnDiff);
@@ -136,6 +141,7 @@ export function MessageList({
     onInterruptAllSubagents,
   );
   const handleSendSubagentMessage = useStableCallback(onSendSubagentMessage);
+  const hasStopCard = Boolean(stopCard);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
   const persistFrameRef = useRef<number | null>(null);
@@ -305,6 +311,7 @@ export function MessageList({
     streamItems,
     taskPlan,
     chatError,
+    hasStopCard,
     turnDiffs,
     pendingApproval?.callId,
     showThinkingIndicator,
@@ -388,7 +395,9 @@ export function MessageList({
           )
         )}
 
-        {chatError ? (
+        {stopCard ? (
+          stopCard
+        ) : chatError ? (
           <div className="rounded-lg border border-danger/40 bg-danger-surface/55 p-4 text-sm text-danger">
             {chatError}
             <ErrorRecoveryActions

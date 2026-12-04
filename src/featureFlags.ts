@@ -10,6 +10,7 @@ export const FEATURE_FLAG_NAMES = [
   "workspaceTabs",
   "shellTabs",
   "mobileRemote",
+  "agentChat",
 ] as const;
 
 export type FeatureFlagName = (typeof FEATURE_FLAG_NAMES)[number];
@@ -24,6 +25,9 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = Object.freeze({
   // The phone remote (ADR 0009) is on in development builds. It stays off in
   // releases until the phone app ships.
   mobileRemote: import.meta.env?.DEV === true,
+  // New Agent Here opens a Halv chat, and a stopped agent turn offers a
+  // manual continue (#126). Off until the native QA passes.
+  agentChat: false,
 });
 
 export function isFeatureFlagName(value: string): value is FeatureFlagName {
@@ -88,6 +92,7 @@ export const NO_FEATURE_FLAGS: FeatureFlags = Object.freeze({
   workspaceTabs: false,
   shellTabs: false,
   mobileRemote: false,
+  agentChat: false,
 });
 
 /**

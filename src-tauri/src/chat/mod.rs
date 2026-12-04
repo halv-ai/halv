@@ -1790,9 +1790,17 @@ pub async fn chat_send(
     attachments: Option<Vec<ImageAttachmentInput>>,
     agent_backend: Option<String>,
     conversation_mode: Option<String>,
+    account_id: Option<String>,
+    fresh_session: Option<bool>,
 ) -> Result<ChatSendResponse, String> {
     // Keep the IPC field for compatibility. Sends no longer use a local counter.
     let _ = user_initiated;
+    // The manual continue of a stopped turn (#126). The account is for this
+    // conversation only, and the session starts without a resume.
+    let launch = agent_sessions::ConversationLaunch {
+        account_id: account_id.filter(|id| !id.trim().is_empty()),
+        fresh_session: fresh_session.unwrap_or(false),
+    };
     let text = text.trim().to_string();
     let attachments = normalize_image_attachments(attachments.unwrap_or_default())?;
     if text.is_empty() && attachments.is_empty() {
@@ -1884,6 +1892,7 @@ pub async fn chat_send(
                 &mentions,
                 !attachments.is_empty(),
                 runtime.project.as_ref(),
+                &launch,
             )
             .await;
         }
@@ -1926,8 +1935,14 @@ pub async fn chat_send(
                 &mentions,
                 !attachments.is_empty(),
                 runtime.project.as_ref(),
+                &launch,
             )
             .await;
+        }
+        _ if launch != agent_sessions::ConversationLaunch::default() => {
+            return Err(
+                "A chosen account or a new session needs an agent session model.".to_string(),
+            );
         }
         ConversationBackendRoute::Native if stored_backend.is_some() => {
             storage
@@ -2161,6 +2176,7 @@ async fn run_agent_session_chat_turn(
     mentions: &[String],
     has_attachments: bool,
     project: Option<&storage::Project>,
+    launch: &agent_sessions::ConversationLaunch,
 ) -> Result<ChatSendResponse, String> {
     if has_attachments {
         return Err(
@@ -2205,6 +2221,7 @@ async fn run_agent_session_chat_turn(
             approval_policy_storage_name(permission_mode),
             ponytail_mode,
             text,
+            launch,
         )
         .await;
     let result = match result {
@@ -2261,13 +2278,14 @@ fn approval_policy_storage_name(policy: exec::ApprovalPolicy) -> &'static str {
 }
 
 fn persist_agent_backend_error(storage: &Storage, conversation_id: &str, model: &str, error: &str) {
+    // The turn stored the user message first. An assistant error row after
+    // it is the row of this turn; it can hold the partial answer instead of
+    // the error text.
     let already_persisted = storage
         .get_messages(conversation_id)
         .ok()
         .and_then(|messages| messages.last().cloned())
-        .is_some_and(|message| {
-            message.role == "assistant" && message.error && message.content == error
-        });
+        .is_some_and(|message| message.role == "assistant" && message.error);
     if already_persisted {
         return;
     }
@@ -2686,6 +2704,7 @@ pub async fn chat_regenerate(
             last_user_message.mentions.as_deref().unwrap_or(&[]),
             false,
             runtime.project.as_ref(),
+            &agent_sessions::ConversationLaunch::default(),
         )
         .await;
     }

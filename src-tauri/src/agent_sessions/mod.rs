@@ -13,6 +13,7 @@ pub(crate) mod model_catalog;
 mod probe_cache;
 pub(crate) mod session_files;
 mod transcript_watcher;
+pub(crate) mod turn_stop;
 pub(crate) mod usage_meter;
 
 pub(crate) use transcript_watcher::spawn_transcript_watcher;
@@ -1260,6 +1261,11 @@ pub enum AgentEvent {
     ProtocolError {
         message: String,
     },
+    /// A structured usage limit signal of the provider (#126). The bridge
+    /// ties it to the active conversation turn.
+    UsageLimit {
+        signal: turn_stop::UsageLimitSignal,
+    },
 }
 
 #[derive(Clone, Serialize)]
@@ -1555,6 +1561,37 @@ struct TurnPriceContext {
     cache_write_1h_tokens: u64,
 }
 
+/// How a GUI conversation turn picks its agent session (#126). The default
+/// keeps the session of the conversation on the active account.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ConversationLaunch {
+    /// A wallet account for this conversation only. It never changes the
+    /// active account or the account of other sessions.
+    pub account_id: Option<String>,
+    /// Start a new native session: no reuse and no resume of an earlier
+    /// session of the conversation.
+    pub fresh_session: bool,
+}
+
+impl ConversationLaunch {
+    /// True when `session` runs the account that this launch asks for.
+    fn runs_account_of(&self, session: &ManagedAgentSession) -> bool {
+        self.runs_account(
+            session.account_pinned,
+            session.snapshot().account_id.as_deref(),
+        )
+    }
+
+    /// Without a chosen account, only a session on the active account
+    /// matches. With one, only a session pinned to that account matches.
+    fn runs_account(&self, pinned: bool, session_account_id: Option<&str>) -> bool {
+        match self.account_id.as_deref() {
+            None => !pinned,
+            Some(account_id) => pinned && session_account_id == Some(account_id),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct ConversationAgentTurnResult {
     pub assistant_message: String,
@@ -1565,6 +1602,8 @@ struct ConversationTurnBridge {
     conversation_id: String,
     model: String,
     assistant_message: String,
+    /// Text, tool activity and limit signals of this turn only.
+    activity: turn_stop::TurnActivity,
     completion: Option<oneshot::Sender<AgentSessionResult<ConversationAgentTurnResult>>>,
 }
 
@@ -1669,6 +1708,16 @@ fn map_agent_event_to_conversation(
                 .unwrap_or_default()
         )),
         _ => ConversationEventMapping::Ignore,
+    }
+}
+
+/// The content of the error row of a stopped turn. It keeps the partial
+/// answer, as the native chat path does; the `error` delta tells the error.
+fn stopped_turn_content<'a>(assistant_message: &'a str, message: &'a str) -> &'a str {
+    if assistant_message.trim().is_empty() {
+        message
+    } else {
+        assistant_message
     }
 }
 
@@ -1979,6 +2028,7 @@ impl ManagedAgentSession {
             conversation_id: conversation_id.to_string(),
             model: model.to_string(),
             assistant_message: String::new(),
+            activity: turn_stop::TurnActivity::default(),
             completion: Some(completion),
         });
         Ok(receiver)
@@ -2011,6 +2061,7 @@ impl ManagedAgentSession {
         savings: Option<MeasuredSavings>,
         crux_tokens_saved: u64,
     ) -> bool {
+        self.note_turn_activity(event);
         match map_agent_event_to_conversation(self.snapshot().agent_kind, event) {
             ConversationEventMapping::Delta(text) => {
                 let conversation_id = {
@@ -2104,10 +2155,70 @@ impl ManagedAgentSession {
                 }
             }
             ConversationEventMapping::Error(message) => {
-                self.finish_conversation_error(app, &message);
+                let cause = if matches!(event, AgentEvent::SessionExited { .. }) {
+                    turn_stop::StopCause::Exited
+                } else {
+                    turn_stop::StopCause::ProviderError
+                };
+                self.finish_conversation_error(app, &message, cause);
                 false
             }
             ConversationEventMapping::Ignore => false,
+        }
+    }
+
+    /// Records what the active turn did. Only events of the adapter count,
+    /// never terminal text.
+    fn note_turn_activity(&self, event: &AgentEvent) {
+        if let Some(turn) = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned")
+            .as_mut()
+        {
+            turn.activity.note(event);
+        }
+    }
+
+    /// Ends the active turn with an error and gives its typed stop.
+    fn take_stopped_turn(
+        &self,
+        cause: turn_stop::StopCause,
+    ) -> Option<(ConversationTurnBridge, turn_stop::TurnStop)> {
+        let turn = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned")
+            .take()?;
+        let stop = self.turn_stop(&turn.activity, cause);
+        Some((turn, stop))
+    }
+
+    /// The typed stop of the active turn, tied to this session, its launch
+    /// account and the provider turn.
+    fn turn_stop(
+        &self,
+        activity: &turn_stop::TurnActivity,
+        cause: turn_stop::StopCause,
+    ) -> turn_stop::TurnStop {
+        let snapshot = self.snapshot();
+        let (reason, window, resets_at) = activity.classify(cause);
+        let turn_id = self
+            .adapter_state
+            .lock()
+            .expect("agent adapter state lock poisoned")
+            .active_turn_id()
+            .map(str::to_string);
+        turn_stop::TurnStop {
+            reason,
+            window,
+            resets_at,
+            progress: activity.progress(),
+            agent_kind: snapshot.agent_kind,
+            lane_kind: snapshot.lane_kind,
+            account_id: snapshot.account_id,
+            agent_session_id: snapshot.id,
+            turn_id,
         }
     }
 
@@ -2189,21 +2300,22 @@ impl ManagedAgentSession {
         Ok(has_message_snapshot)
     }
 
-    fn finish_conversation_error(&self, app: &AppHandle, message: &str) {
-        let turn = self
-            .conversation_turn
-            .lock()
-            .expect("conversation turn lock poisoned")
-            .take();
-        let Some(mut turn) = turn else {
+    fn finish_conversation_error(
+        &self,
+        app: &AppHandle,
+        message: &str,
+        cause: turn_stop::StopCause,
+    ) {
+        let Some((mut turn, stop)) = self.take_stopped_turn(cause) else {
             return;
         };
+        let content = stopped_turn_content(&turn.assistant_message, message);
         if let Some(storage) = app.try_state::<Storage>() {
             let _ = storage.insert_message_with_ponytail(
                 NewMessage {
                     conversation_id: &turn.conversation_id,
                     role: "assistant",
-                    content: message,
+                    content,
                     model: Some(&turn.model),
                     input_tokens: None,
                     output_tokens: None,
@@ -2219,6 +2331,7 @@ impl ManagedAgentSession {
                 "conversationId": turn.conversation_id,
                 "kind": "error",
                 "text": message,
+                "turnStop": stop,
             }),
         );
         if let Some(completion) = turn.completion.take() {
@@ -3585,48 +3698,68 @@ impl AgentSessionManager {
         permission_mode: &str,
         ponytail_mode: PonytailMode,
         text: &str,
+        launch: &ConversationLaunch,
     ) -> AgentSessionResult<ConversationAgentTurnResult> {
         validate_conversation_agent(agent_kind, &lane, model)?;
         let permission_mode = canonical_permission_mode(permission_mode)?.to_string();
         let lane = resolve_lane_credentials(storage, lane)?;
         let lane_kind = lane.kind();
+        crate::wallet::check_launch_account(agent_kind, lane_kind, launch.account_id.as_deref())?;
+        let is_live = |session: &ManagedAgentSession| {
+            matches!(
+                session.snapshot().status.as_str(),
+                "starting" | "running" | "waiting_input"
+            )
+        };
 
-        let candidates = self
+        let conversation_sessions = self
             .sessions
             .lock()
             .expect("agent sessions lock poisoned")
             .values()
             .filter(|session| {
                 let snapshot = session.snapshot();
-                !session.account_pinned
-                    && snapshot.mode == SessionMode::Gui
+                snapshot.mode == SessionMode::Gui
                     && snapshot.conversation_id.as_deref() == Some(conversation_id)
             })
             .cloned()
             .collect::<Vec<_>>();
+        // A chosen account ends the other live sessions of this conversation
+        // only. Sessions of other conversations keep their account.
+        if launch.account_id.is_some() {
+            for session in &conversation_sessions {
+                if !launch.runs_account_of(session) && is_live(session) {
+                    let _ = session.kill(&app);
+                }
+            }
+        }
+        let candidates = conversation_sessions
+            .into_iter()
+            .filter(|session| launch.runs_account_of(session))
+            .collect::<Vec<_>>();
 
         for session in &candidates {
             let snapshot = session.snapshot();
-            if (snapshot.agent_kind != agent_kind
+            if (launch.fresh_session
+                || snapshot.agent_kind != agent_kind
                 || snapshot.lane_kind != lane_kind
                 || session.lane != lane
                 || session.permission_mode != permission_mode
                 || snapshot.ponytail_mode != Some(ponytail_mode)
                 || snapshot.model.as_deref() != Some(model))
-                && matches!(
-                    snapshot.status.as_str(),
-                    "starting" | "running" | "waiting_input"
-                )
+                && is_live(session)
             {
                 let _ = session.kill(&app);
             }
         }
 
+        // A fresh session never reuses or resumes a native session id.
         let matching = candidates
             .into_iter()
             .filter(|session| {
                 let snapshot = session.snapshot();
-                snapshot.agent_kind == agent_kind
+                !launch.fresh_session
+                    && snapshot.agent_kind == agent_kind
                     && snapshot.lane_kind == lane_kind
                     && session.lane == lane
                     && session.permission_mode == permission_mode
@@ -3636,12 +3769,7 @@ impl AgentSessionManager {
             .max_by_key(|session| session.snapshot().created_at);
         let managed = if let Some(session) = matching
             .as_ref()
-            .filter(|session| {
-                matches!(
-                    session.snapshot().status.as_str(),
-                    "starting" | "running" | "waiting_input"
-                )
-            })
+            .filter(|session| is_live(session))
             .cloned()
         {
             session
@@ -3664,7 +3792,7 @@ impl AgentSessionManager {
                     resume_cli_session_id,
                     Some(model.to_string()),
                     effort.map(str::to_string),
-                    None,
+                    launch.account_id.clone(),
                 )
                 .map_err(|error| actionable_agent_error(agent_kind, error))?;
             let managed = self.get(&session.id)?;
@@ -6618,6 +6746,237 @@ mod tests {
 
     struct FakeAdapter;
     static FAKE_ADAPTER: FakeAdapter = FakeAdapter;
+
+    fn gui_session_for_stop_tests(
+        agent_kind: AgentKind,
+        lane: SessionLane,
+        account_id: Option<&str>,
+    ) -> Arc<ManagedAgentSession> {
+        let record = AgentSession {
+            id: "gui-stop".to_string(),
+            agent_kind,
+            lane_kind: lane.kind(),
+            mode: SessionMode::Gui,
+            ponytail_mode: None,
+            project_id: Some(1),
+            conversation_id: Some("conversation-stop".to_string()),
+            conversation_title: None,
+            default_title: "Agent 1".to_string(),
+            generated_title: None,
+            ai_vault_title: None,
+            custom_title: None,
+            generation: 0,
+            model: Some("model-1".to_string()),
+            cwd: "/tmp/project".to_string(),
+            pid: 123,
+            status: "running".to_string(),
+            cli_session_id: Some("native-1".to_string()),
+            account_id: account_id.map(str::to_string),
+            created_at: "2026-12-03T12:00:00Z".to_string(),
+            last_active_at: "2026-12-03T12:00:00Z".to_string(),
+            exit_code: None,
+            savings_sources: SavingsSources {
+                rtk: SavingsSourceState::Missing,
+                crux: SavingsSourceState::Missing,
+                proxy: false,
+            },
+        };
+        build_rehydrated_managed_session(
+            record,
+            lane,
+            SessionSavingsPaths::from_paths("gui-stop", None, None),
+            Arc::new(AtomicUsize::new(0)),
+            None,
+        )
+    }
+
+    /// Feeds adapter lines to the bridge of one GUI turn, as `handle_event`
+    /// does, and returns the stop and the stored content of the error row.
+    fn stop_after_lines(
+        session: &ManagedAgentSession,
+        lines: &[String],
+    ) -> Option<(turn_stop::TurnStop, String, String)> {
+        let _completion = session
+            .begin_conversation_turn("conversation-stop", "model-1")
+            .expect("turn should begin");
+        for line in lines {
+            let events = session.adapter.parse_line(
+                &mut session
+                    .adapter_state
+                    .lock()
+                    .expect("agent adapter state lock poisoned"),
+                line,
+            );
+            for event in events.events {
+                session.note_turn_activity(&event);
+                match map_agent_event_to_conversation(session.snapshot().agent_kind, &event) {
+                    ConversationEventMapping::Delta(text) => session
+                        .conversation_turn
+                        .lock()
+                        .expect("conversation turn lock poisoned")
+                        .as_mut()
+                        .expect("turn should be active")
+                        .assistant_message
+                        .push_str(&text),
+                    ConversationEventMapping::Error(message) => {
+                        let cause = if matches!(event, AgentEvent::SessionExited { .. }) {
+                            turn_stop::StopCause::Exited
+                        } else {
+                            turn_stop::StopCause::ProviderError
+                        };
+                        let (turn, stop) = session.take_stopped_turn(cause)?;
+                        let content =
+                            stopped_turn_content(&turn.assistant_message, &message).to_string();
+                        return Some((stop, content, message));
+                    }
+                    ConversationEventMapping::Completed(_) | ConversationEventMapping::Ignore => {}
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_stopped_claude_gui_turn_reports_each_failure_class() {
+        use turn_stop::{TurnProgress, TurnStopReason, UsageLimitWindow};
+        let reset = chrono::Utc::now().timestamp() + 3600;
+        let weekly = format!(
+            r#"{{"type":"rate_limit_event","rate_limit_info":{{"status":"rejected","rateLimitType":"seven_day","resetsAt":{reset}}},"uuid":"u","session_id":"s"}}"#
+        );
+        let failed =
+            r#"{"type":"result","subtype":"success","is_error":true,"result":"Weekly limit reached"}"#
+                .to_string();
+        let partial = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Partial answer"}]}}"#.to_string();
+        let tool_use = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tool-1","name":"Write","input":{"file_path":"notes.md"}}]}}"#.to_string();
+        let tool_result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-1"}]}}"#.to_string();
+        let notice = r#"{"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"You've hit your limit"}]}}"#.to_string();
+        let ordinary =
+            r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom"}"#
+                .to_string();
+        let cases = [
+            (
+                "limit before any output",
+                vec![weekly.clone(), failed.clone()],
+                TurnStopReason::UsageLimit,
+                Some(UsageLimitWindow::Weekly),
+                TurnProgress::None,
+                "Claude Code turn failed: Weekly limit reached",
+            ),
+            (
+                "ordinary error",
+                vec![ordinary],
+                TurnStopReason::Error,
+                None,
+                TurnProgress::None,
+                "Claude Code turn failed: boom",
+            ),
+            (
+                "limit after partial text",
+                vec![partial, weekly.clone(), failed.clone()],
+                TurnStopReason::UsageLimit,
+                Some(UsageLimitWindow::Weekly),
+                TurnProgress::PartialText,
+                "Partial answer",
+            ),
+            (
+                "limit after a tool effect",
+                vec![tool_use, tool_result, weekly, failed.clone()],
+                TurnStopReason::UsageLimit,
+                Some(UsageLimitWindow::Weekly),
+                TurnProgress::ToolActivity,
+                "\n\n_Write: notes.md._\n\n",
+            ),
+            (
+                "unknown signal",
+                vec![notice, failed],
+                TurnStopReason::Unavailable,
+                None,
+                TurnProgress::None,
+                "Claude Code turn failed: Weekly limit reached",
+            ),
+        ];
+        for (name, lines, reason, window, progress, content) in cases {
+            let session = gui_session_for_stop_tests(
+                AgentKind::Claude,
+                SessionLane::ClaudeSubscription,
+                Some("account-a"),
+            );
+            let (stop, stored, _message) =
+                stop_after_lines(&session, &lines).unwrap_or_else(|| panic!("{name}: no stop"));
+            assert_eq!(stop.reason, reason, "{name}");
+            assert_eq!(stop.window, window, "{name}");
+            assert_eq!(stop.progress, progress, "{name}");
+            assert_eq!(stored, content, "{name}");
+            assert_eq!(
+                stop.resets_at,
+                (reason == TurnStopReason::UsageLimit).then_some(reset * 1000),
+                "{name}"
+            );
+            assert_eq!(stop.agent_kind, AgentKind::Claude, "{name}");
+            assert_eq!(stop.account_id.as_deref(), Some("account-a"), "{name}");
+            assert_eq!(stop.agent_session_id, "gui-stop", "{name}");
+            // The turn is over: a late event cannot end it a second time.
+            assert!(session
+                .take_stopped_turn(turn_stop::StopCause::ProviderError)
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn a_stopped_codex_gui_turn_carries_the_provider_turn_id() {
+        let session = gui_session_for_stop_tests(
+            AgentKind::Codex,
+            SessionLane::CodexChatGpt { proxied: false },
+            None,
+        );
+        session
+            .adapter_state
+            .lock()
+            .expect("agent adapter state lock poisoned")
+            .set_active_turn(Some("turn-9".to_string()));
+        let (stop, stored, message) = stop_after_lines(
+            &session,
+            &[r#"{"method":"error","params":{"threadId":"t","turnId":"turn-9","willRetry":false,"error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}"#.to_string()],
+        )
+        .expect("the error should stop the turn");
+        assert_eq!(stop.reason, turn_stop::TurnStopReason::UsageLimit);
+        assert_eq!(stop.window, Some(turn_stop::UsageLimitWindow::Unknown));
+        assert_eq!(stop.turn_id.as_deref(), Some("turn-9"));
+        assert_eq!(stop.account_id, None);
+        assert_eq!(stored, message);
+    }
+
+    #[test]
+    fn a_stopped_turn_after_the_cli_exits_has_no_known_reason() {
+        let session =
+            gui_session_for_stop_tests(AgentKind::Claude, SessionLane::ClaudeSubscription, None);
+        let _completion = session
+            .begin_conversation_turn("conversation-stop", "model-1")
+            .expect("turn should begin");
+        session.note_turn_activity(&AgentEvent::SessionExited { code: Some(1) });
+        let (_, stop) = session
+            .take_stopped_turn(turn_stop::StopCause::Exited)
+            .expect("the turn should stop");
+        assert_eq!(stop.reason, turn_stop::TurnStopReason::Unavailable);
+        assert_eq!(stop.progress, turn_stop::TurnProgress::None);
+    }
+
+    #[test]
+    fn a_chosen_account_matches_only_a_session_pinned_to_it() {
+        let active = ConversationLaunch::default();
+        assert!(active.runs_account(false, Some("account-a")));
+        assert!(active.runs_account(false, None));
+        assert!(!active.runs_account(true, Some("account-b")));
+        let chosen = ConversationLaunch {
+            account_id: Some("account-b".to_string()),
+            fresh_session: true,
+        };
+        assert!(chosen.runs_account(true, Some("account-b")));
+        // The session of the active account is never reused for the
+        // chosen account, even when it runs the same account id.
+        assert!(!chosen.runs_account(false, Some("account-b")));
+        assert!(!chosen.runs_account(true, Some("account-a")));
+    }
 
     #[test]
     fn a_launch_asks_the_brief_question_only_while_the_answer_is_unset() {

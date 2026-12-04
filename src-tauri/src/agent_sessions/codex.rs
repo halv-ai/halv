@@ -8,7 +8,7 @@ use super::{
     cli_binary::{self, HostOs},
     command_environment,
     install::{self, ManagedAgent},
-    session_files, AgentEvent, AgentKind, CodexInitState, CodexInitTimeout,
+    session_files, turn_stop, AgentEvent, AgentKind, CodexInitState, CodexInitTimeout,
     CodexMessageDisposition, LaunchSpec, SessionLane, TurnUsage, RTK_DEVELOPER_INSTRUCTIONS,
 };
 use crate::{
@@ -340,6 +340,12 @@ struct CodexEventParser {
     tool_names: HashMap<String, String>,
     turn_usage: HashMap<String, TurnUsage>,
     hold_permission_requests: bool,
+    /// The last `account/rateLimits/updated` snapshot of this app-server
+    /// process. The process runs one account, so the snapshot is of the
+    /// account of the turn.
+    rate_limits: Option<Value>,
+    /// The current turn already reported its terminal error.
+    turn_error_reported: bool,
 }
 
 impl CodexEventParser {
@@ -406,13 +412,22 @@ impl CodexEventParser {
         let method = value.get("method").and_then(Value::as_str);
         let params = value.get("params").unwrap_or(&Value::Null);
         match method {
-            Some("turn/started") => vec![AgentEvent::TurnStarted {
-                turn_id: params
-                    .get("turn")
-                    .and_then(|turn| turn.get("id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-            }],
+            Some("turn/started") => {
+                self.turn_error_reported = false;
+                vec![AgentEvent::TurnStarted {
+                    turn_id: params
+                        .get("turn")
+                        .and_then(|turn| turn.get("id"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                }]
+            }
+            Some("account/rateLimits/updated") => {
+                if let Some(snapshot) = params.get("rateLimits") {
+                    self.rate_limits = Some(snapshot.clone());
+                }
+                Vec::new()
+            }
             Some("item/agentMessage/delta") => params
                 .get("delta")
                 .and_then(Value::as_str)
@@ -428,19 +443,56 @@ impl CodexEventParser {
                 self.remember_turn_usage(params);
                 Vec::new()
             }
-            Some("turn/completed") => vec![self.parse_turn_completed(params)],
-            Some("error") => params
-                .get("error")
-                .and_then(|error| error.get("message"))
-                .and_then(Value::as_str)
-                .map(|message| {
-                    vec![AgentEvent::ProtocolError {
-                        message: message.to_string(),
-                    }]
-                })
-                .unwrap_or_default(),
+            Some("turn/completed") => {
+                let turn = params.get("turn").unwrap_or(params);
+                let mut events = Vec::new();
+                // A failed turn that sent no `error` notification still ends
+                // with an error, not with an empty answer.
+                if turn.get("status").and_then(Value::as_str) == Some("failed") {
+                    if let Some(error) = turn.get("error") {
+                        events.extend(self.turn_error_events(error));
+                    }
+                }
+                events.push(self.parse_turn_completed(params));
+                events
+            }
+            Some("error") => {
+                // The app-server retries a transient error itself, and the
+                // turn goes on.
+                if params.get("willRetry").and_then(Value::as_bool) == Some(true) {
+                    return Vec::new();
+                }
+                params
+                    .get("error")
+                    .map(|error| self.turn_error_events(error))
+                    .unwrap_or_default()
+            }
             _ => Vec::new(),
         }
+    }
+
+    /// The events of a terminal `TurnError`, once per turn. A usage limit
+    /// comes only from `codexErrorInfo`, never from the message text.
+    fn turn_error_events(&mut self, error: &Value) -> Vec<AgentEvent> {
+        let Some(message) = error.get("message").and_then(Value::as_str) else {
+            return Vec::new();
+        };
+        if std::mem::replace(&mut self.turn_error_reported, true) {
+            return Vec::new();
+        }
+        let mut events = Vec::new();
+        if turn_stop::codex_usage_limit_error(error) {
+            events.push(AgentEvent::UsageLimit {
+                signal: turn_stop::codex_limit_signal(
+                    self.rate_limits.as_ref(),
+                    turn_stop::now_ms(),
+                ),
+            });
+        }
+        events.push(AgentEvent::ProtocolError {
+            message: message.to_string(),
+        });
+        events
     }
 
     fn session_init(&mut self, value: &Value) -> Option<AgentEvent> {
@@ -2543,6 +2595,105 @@ mod tests {
             }]
         );
         assert!(parsed.responses.is_empty());
+    }
+
+    fn usage_limit_error_line(will_retry: bool) -> String {
+        format!(
+            r#"{{"method":"error","params":{{"threadId":"thread-1","turnId":"turn-1","willRetry":{will_retry},"error":{{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}}}}"#
+        )
+    }
+
+    #[test]
+    fn a_retried_error_does_not_end_the_turn() {
+        let mut parser = CodexEventParser::default();
+        assert!(parser
+            .parse_line(&usage_limit_error_line(true))
+            .events
+            .is_empty());
+    }
+
+    #[test]
+    fn a_usage_limit_error_reads_the_window_of_the_last_rate_limit_snapshot() {
+        use turn_stop::{UsageLimitSignal, UsageLimitWindow};
+        let mut parser = CodexEventParser::default();
+        let reset = chrono::Utc::now().timestamp() + 7200;
+        parser.parse_line(
+            r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1"}}}"#,
+        );
+        let snapshot = parser.parse_line(&format!(
+            r#"{{"method":"account/rateLimits/updated","params":{{"rateLimits":{{"primary":{{"usedPercent":40,"windowDurationMins":300,"resetsAt":{reset}}},"secondary":{{"usedPercent":100,"windowDurationMins":10080,"resetsAt":{reset}}}}}}}}}"#
+        ));
+        assert!(snapshot.events.is_empty());
+        let error = parser.parse_line(&usage_limit_error_line(false));
+        assert_eq!(
+            error.events,
+            vec![
+                AgentEvent::UsageLimit {
+                    signal: UsageLimitSignal::Reached {
+                        window: UsageLimitWindow::Weekly,
+                        resets_at: Some(reset * 1000),
+                    },
+                },
+                AgentEvent::ProtocolError {
+                    message: "You've hit your usage limit.".to_string(),
+                },
+            ]
+        );
+        // The failed turn/completed of the same turn does not repeat the error.
+        let completed = parser.parse_line(
+            r#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","items":[],"status":"failed","error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}}"#,
+        );
+        assert!(matches!(
+            completed.events.as_slice(),
+            [AgentEvent::TurnCompleted { .. }]
+        ));
+    }
+
+    #[test]
+    fn a_failed_turn_without_an_error_notification_ends_with_an_error() {
+        let mut parser = CodexEventParser::default();
+        parser.parse_line(
+            r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-2"}}}"#,
+        );
+        let completed = parser.parse_line(
+            r#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-2","items":[],"status":"failed","error":{"message":"Upstream failed","codexErrorInfo":"internalServerError"}}}}"#,
+        );
+        assert!(matches!(
+            completed.events.as_slice(),
+            [
+                AgentEvent::ProtocolError { message },
+                AgentEvent::TurnCompleted { .. }
+            ] if message == "Upstream failed"
+        ));
+    }
+
+    #[test]
+    fn a_usage_limit_without_a_snapshot_has_an_unknown_window() {
+        let mut parser = CodexEventParser::default();
+        let error = parser.parse_line(&usage_limit_error_line(false));
+        assert_eq!(
+            error.events.first(),
+            Some(&AgentEvent::UsageLimit {
+                signal: turn_stop::UsageLimitSignal::Reached {
+                    window: turn_stop::UsageLimitWindow::Unknown,
+                    resets_at: None,
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn a_rate_limit_text_without_the_error_code_is_an_ordinary_error() {
+        let mut parser = CodexEventParser::default();
+        let error = parser.parse_line(
+            r#"{"method":"error","params":{"threadId":"thread-1","turnId":"turn-1","willRetry":false,"error":{"message":"You've hit your usage limit.","codexErrorInfo":null}}}"#,
+        );
+        assert_eq!(
+            error.events,
+            vec![AgentEvent::ProtocolError {
+                message: "You've hit your usage limit.".to_string(),
+            }]
+        );
     }
 
     #[test]

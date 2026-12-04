@@ -8,8 +8,8 @@ use super::{
     cli_binary::{self, HostOs},
     command_environment,
     install::{self, ManagedAgent},
-    session_files, AgentEvent, AgentKind, LaunchSpec, ResumeMissing, SessionLane, TurnUsage,
-    RESUME_TRANSCRIPT_MISSING_ERROR,
+    session_files, turn_stop, AgentEvent, AgentKind, LaunchSpec, ResumeMissing, SessionLane,
+    TurnUsage, RESUME_TRANSCRIPT_MISSING_ERROR,
 };
 use crate::{
     host_env,
@@ -1499,6 +1499,9 @@ fn user_message_line(text: &str) -> Result<String, String> {
 struct ClaudeEventParser {
     tool_names: HashMap<String, String>,
     previous_total_cost_usd: Option<f64>,
+    /// The current turn got an assistant message with `"error":"rate_limit"`.
+    /// Its text is a notice of the CLI, not an answer of the model.
+    rate_limited_message: bool,
 }
 
 impl ClaudeEventParser {
@@ -1517,6 +1520,12 @@ impl ClaudeEventParser {
             Some("assistant") => self.parse_assistant(&value),
             Some("user") => self.parse_user(&value),
             Some("result") => vec![self.parse_result(&value)],
+            Some("rate_limit_event") => {
+                turn_stop::claude_rate_limit_signal(&value, turn_stop::now_ms())
+                    .map(|signal| AgentEvent::UsageLimit { signal })
+                    .into_iter()
+                    .collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -1538,6 +1547,15 @@ impl ClaudeEventParser {
     }
 
     fn parse_assistant(&mut self, value: &Value) -> Vec<AgentEvent> {
+        // The CLI writes a rate limit notice as an assistant message with an
+        // `error` field. Its text is not a partial answer, and the field alone
+        // does not tell a plan limit from an HTTP 429.
+        if value.get("error").and_then(Value::as_str) == Some("rate_limit") {
+            self.rate_limited_message = true;
+            return vec![AgentEvent::UsageLimit {
+                signal: turn_stop::UsageLimitSignal::Ambiguous,
+            }];
+        }
         let Some(content) = value
             .get("message")
             .and_then(|message| message.get("content"))
@@ -1601,10 +1619,14 @@ impl ClaudeEventParser {
     }
 
     fn parse_result(&mut self, value: &Value) -> AgentEvent {
-        if value.get("is_error").and_then(Value::as_bool) == Some(true) {
+        let rate_limited_message = std::mem::take(&mut self.rate_limited_message);
+        // A turn whose only answer was the rate limit notice did not
+        // complete, even when the CLI does not mark the result as an error.
+        if value.get("is_error").and_then(Value::as_bool) == Some(true) || rate_limited_message {
             let result = value
                 .get("result")
                 .and_then(Value::as_str)
+                .filter(|result| !result.trim().is_empty())
                 .unwrap_or("Claude Code returned an error");
             let message = if result.to_ascii_lowercase().contains("not logged in") {
                 "Open Agent Sessions and sign in to Claude Code before sending.".to_string()
@@ -4329,6 +4351,82 @@ mod tests {
         assert_eq!(usage.cache_read_tokens, 33);
         assert_eq!(usage.cache_creation_tokens, 44);
         fs::remove_dir_all(home).expect("transcript fixture should be removed");
+    }
+
+    #[test]
+    fn a_rejected_rate_limit_event_is_a_typed_usage_limit_signal() {
+        use turn_stop::{UsageLimitSignal, UsageLimitWindow};
+        let mut parser = ClaudeEventParser::default();
+        let reset = chrono::Utc::now().timestamp() + 3600;
+        let rejected = parser.parse_line(&format!(
+            r#"{{"type":"rate_limit_event","rate_limit_info":{{"status":"rejected","rateLimitType":"seven_day","resetsAt":{reset}}},"uuid":"u-1","session_id":"s-1"}}"#
+        ));
+        assert_eq!(
+            rejected,
+            vec![AgentEvent::UsageLimit {
+                signal: UsageLimitSignal::Reached {
+                    window: UsageLimitWindow::Weekly,
+                    resets_at: Some(reset * 1000),
+                },
+            }]
+        );
+        let warning = parser.parse_line(
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"seven_day"},"uuid":"u-2","session_id":"s-1"}"#,
+        );
+        assert!(warning.is_empty());
+        let allowed = parser.parse_line(
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"},"uuid":"u-3","session_id":"s-1"}"#,
+        );
+        assert_eq!(
+            allowed,
+            vec![AgentEvent::UsageLimit {
+                signal: UsageLimitSignal::Cleared,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_rate_limit_notice_is_not_answer_text_and_ends_the_turn_with_an_error() {
+        let mut parser = ClaudeEventParser::default();
+        let notice = parser.parse_line(
+            r#"{"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"You've hit your limit"}]}}"#,
+        );
+        assert_eq!(
+            notice,
+            vec![AgentEvent::UsageLimit {
+                signal: turn_stop::UsageLimitSignal::Ambiguous,
+            }]
+        );
+        // The CLI can mark the result as a success. The turn still failed.
+        let result = parser.parse_line(
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"You've hit your limit"}"#,
+        );
+        assert_eq!(
+            result,
+            vec![AgentEvent::ProtocolError {
+                message: "Claude Code turn failed: You've hit your limit".to_string(),
+            }]
+        );
+        // The next turn starts clean.
+        let next = parser.parse_line(r#"{"type":"result","subtype":"success","is_error":false}"#);
+        assert!(matches!(
+            next.as_slice(),
+            [AgentEvent::TurnCompleted { .. }]
+        ));
+    }
+
+    #[test]
+    fn other_assistant_errors_keep_their_text() {
+        let mut parser = ClaudeEventParser::default();
+        let events = parser.parse_line(
+            r#"{"type":"assistant","error":"server_error","message":{"content":[{"type":"text","text":"API Error"}]}}"#,
+        );
+        assert_eq!(
+            events,
+            vec![AgentEvent::TextDelta {
+                text: "API Error".to_string(),
+            }]
+        );
     }
 
     #[test]

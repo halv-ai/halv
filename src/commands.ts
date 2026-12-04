@@ -865,6 +865,17 @@ export const commandRegistry: CommandRegistryEntry[] = [
       featureFlagStore.toggle("mobileRemote");
     },
   },
+  {
+    id: "labs.agent_chat",
+    name: "labs-agent-chat",
+    argsHint: "",
+    description: "Open a Halv chat from New agent here, with a manual continue after a usage limit.",
+    category: "Labs",
+    keywords: ["labs", "experimental", "agent", "chat", "limit", "codex", "claude"],
+    handler() {
+      featureFlagStore.toggle("agentChat");
+    },
+  },
 ];
 
 export function commandDescriptionLabel(
@@ -960,6 +971,8 @@ export function commandDescriptionLabel(
       return t("Turn shell tabs on or off.");
     case "Turn the phone remote on or off.":
       return t("Turn the phone remote on or off.");
+    case "Open a Halv chat from New agent here, with a manual continue after a usage limit.":
+      return t("Open a Halv chat from New agent here, with a manual continue after a usage limit.");
     case "Show the QR code that connects your phone.":
       return t("Show the QR code that connects your phone.");
     default:
