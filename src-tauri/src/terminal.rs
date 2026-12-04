@@ -8960,7 +8960,7 @@ mod tests {
         }
 
         #[test]
-        fn a_live_process_is_not_gone() {
+        fn a_running_process_is_not_gone() {
             assert!(!supervisor_process_is_gone(std::process::id()));
             assert!(!supervisor_process_is_gone(0));
             assert!(!supervisor_process_is_gone(u32::MAX));
