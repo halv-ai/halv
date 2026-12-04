@@ -672,18 +672,72 @@ fn parse_changes(output: &[u8]) -> CheckpointResult<ChangeSet> {
     Ok(changes)
 }
 
+fn add_index_checkout_candidates(
+    root: &Path,
+    target_tree: &str,
+    changes: &ChangeSet,
+    blobs: &mut std::collections::BTreeMap<String, String>,
+) -> CheckpointResult<std::collections::BTreeSet<String>> {
+    // read-tree uses the real index, not the snapshot of the worktree.
+    // Reverse the cached diff so that its new mode and OID describe the target.
+    let output = run_git(
+        root,
+        [
+            "diff-index",
+            "--cached",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--no-abbrev",
+            "--ita-invisible-in-index",
+            "--raw",
+            "-R",
+            "-z",
+            target_tree,
+            "--",
+        ],
+        None,
+    )?;
+    let fields = output.stdout.split(|byte| *byte == 0).collect::<Vec<_>>();
+    let mut untracked = std::collections::BTreeSet::new();
+    for [metadata, path] in fields.as_chunks::<2>().0 {
+        let (Ok(metadata), Ok(path)) = (std::str::from_utf8(metadata), std::str::from_utf8(path))
+        else {
+            continue;
+        };
+        let mut fields = metadata.split_ascii_whitespace();
+        let (Some("100644" | "100755"), Some(oid), Some(status)) =
+            (fields.nth(1), fields.nth(1), fields.next())
+        else {
+            continue;
+        };
+        let path = path.to_string();
+        // Do not inspect missing files or paths now replaced by a symlink.
+        if changes.created.binary_search(&path).is_ok()
+            || (changes.modified.binary_search(&path).is_ok() && !blobs.contains_key(&path))
+            || validate_relative_path(&path).is_err()
+        {
+            continue;
+        }
+        validate_object_id("checkpoint blob", oid)?;
+        if status == "A" {
+            untracked.insert(path.clone());
+        }
+        blobs.insert(path, oid.to_string());
+    }
+    Ok(untracked)
+}
+
 /// A best-effort comparison of the checkout form with the worktree now.
-/// Only modified files can have both an old and a new line-ending form.
 fn line_ending_changes(
     root: &Path,
     target_tree: &str,
     changes: &ChangeSet,
 ) -> CheckpointResult<Vec<String>> {
-    if changes.modified_blobs.is_empty()
-        || [&changes.modified, &changes.created, &changes.deleted]
-            .into_iter()
-            .flatten()
-            .any(|path| path.rsplit('/').next() == Some(".gitattributes"))
+    if [&changes.modified, &changes.created, &changes.deleted]
+        .into_iter()
+        .flatten()
+        .any(|path| path.rsplit('/').next() == Some(".gitattributes"))
     {
         // Checkout uses the target index's attributes first. Do not predict
         // from the current worktree rules if the restore changes those rules.
@@ -732,12 +786,9 @@ fn line_ending_changes(
                 _ => cfg!(windows),
             });
 
-    let paths = changes
-        .modified_blobs
-        .keys()
-        .map(String::as_str)
-        .collect::<Vec<_>>();
-    let with_tree = format!("--with-tree={target_tree}");
+    let mut blobs = changes.modified_blobs.clone();
+    let untracked = add_index_checkout_candidates(root, target_tree, changes, &mut blobs)?;
+    let paths = blobs.keys().map(String::as_str).collect::<Vec<_>>();
     let mut candidates = std::collections::BTreeMap::new();
     let mut start = 0;
     while start < paths.len() {
@@ -754,20 +805,16 @@ fn line_ending_changes(
             .max(1);
         let batch = &paths[start..start + count];
         start += count;
-        // --with-tree supplies paths that are not in the real index, such
-        // as files the checkpoint captured before the user staged them.
+        // Ask for untracked files only when a candidate is absent from the
+        // real index. Do not overlay the target tree onto the real index.
+        let others = batch.iter().any(|path| untracked.contains(*path));
         let output = run_git(
             root,
-            [
-                "--literal-pathspecs",
-                "ls-files",
-                &with_tree,
-                "--eol",
-                "-z",
-                "--",
-            ]
-            .into_iter()
-            .chain(batch.iter().copied()),
+            ["--literal-pathspecs", "ls-files", "--cached", "--eol", "-z"]
+                .into_iter()
+                .chain(others.then_some("--others"))
+                .chain(["--"])
+                .chain(batch.iter().copied()),
             None,
         )?;
         for record in output.stdout.split(|b| *b == 0) {
@@ -801,11 +848,11 @@ fn line_ending_changes(
             candidates.insert(path.to_string(), (disk.to_string(), mode));
         }
     }
-    let forms = checkpoint_blob_line_endings(root, &candidates, &changes.modified_blobs)?;
+    let forms = checkpoint_blob_line_endings(root, &candidates, &blobs)?;
     let mut warnings = candidates
         .into_iter()
         .filter_map(|(path, (disk, mode))| {
-            let blob = *forms.get(changes.modified_blobs[&path].as_str())?;
+            let blob = *forms.get(blobs[&path].as_str())?;
             let checkout = match (mode, blob) {
                 (CheckoutEol::Crlf, _) | (CheckoutEol::AutoCrlf, "lf") => "crlf",
                 _ => blob,
@@ -1540,6 +1587,8 @@ mod tests {
         ] {
             fs::write(root.join(path), "saved\nstate\n").unwrap();
         }
+        // Keep these entries in the real index so restore need not write them.
+        git(root, &["add", "--", ".gitattributes", "untouched.txt"]);
         let saved = checkpoint(&storage.storage, &repository, "session-eol");
         fs::write(root.join("tracked.txt"), "new content\n").unwrap();
         fs::write(root.join("-mixed [file].txt"), "another\r\nchange\n").unwrap();
@@ -1556,10 +1605,39 @@ mod tests {
         for path in ["tracked.txt", "-mixed [file].txt", "gone.txt"] {
             assert_eq!(fs::read(root.join(path)).unwrap(), b"saved\r\nstate\r\n");
         }
-        assert_eq!(
-            fs::read(root.join("stay-lf.txt")).unwrap(),
-            b"saved\nstate\n"
+        for path in ["stay-lf.txt", "untouched.txt"] {
+            assert_eq!(fs::read(root.join(path)).unwrap(), b"saved\nstate\n");
+        }
+    }
+
+    #[test]
+    fn preview_and_restore_report_line_endings_when_only_the_index_differs() {
+        let repository = TestRepository::new("restore-eol-index");
+        let storage = TestStorage::new("restore-eol-index");
+        let root = &repository.root;
+        git(root, &["config", "--local", "core.autocrlf", "true"]);
+        git(root, &["add", "--", "tracked.txt"]);
+        fs::write(root.join("removed-from-index.txt"), b"checkpoint\n").unwrap();
+        git(root, &["add", "--", "removed-from-index.txt"]);
+        let saved = checkpoint(&storage.storage, &repository, "session-eol-index");
+
+        fs::write(root.join("tracked.txt"), b"different staged content\n").unwrap();
+        git(root, &["add", "--", "tracked.txt"]);
+        fs::write(root.join("tracked.txt"), b"initial\n").unwrap();
+        git(root, &["rm", "--cached", "--", "removed-from-index.txt"]);
+        let expected = ["removed-from-index.txt", "tracked.txt"];
+        let preview = preview_checkpoint(&storage.storage, &saved.id).unwrap();
+        assert!(
+            preview.modified.is_empty() && preview.created.is_empty() && preview.deleted.is_empty()
         );
+        let restored = restore_checkpoint(&storage.storage, &saved.id).unwrap();
+        assert_eq!(fs::read(root.join("tracked.txt")).unwrap(), b"initial\r\n");
+        assert_eq!(
+            fs::read(root.join("removed-from-index.txt")).unwrap(),
+            b"checkpoint\r\n"
+        );
+        assert_eq!(preview.line_ending_changes, expected);
+        assert_eq!(restored.line_ending_changes, expected);
     }
 
     #[test]
