@@ -475,6 +475,100 @@ test("the PR negative control requires a failed step and the exact report", {
   }
 });
 
+const RELEASE_REPOSITORY_GUARD = "github.repository == 'halv-ai/halv'";
+
+type WorkflowJob = { if: string | null; needs: string[] };
+
+// Reads the "if" and "needs" keys of each job. It knows only the layout of
+// package-smoke.yml: two spaces before a job name, four before a job key.
+function workflowJobs(workflow: string): Map<string, WorkflowJob> {
+  const start = workflow.search(/^jobs:\r?$/m);
+  assert.notEqual(start, -1, "the workflow must have jobs");
+  const jobs = new Map<string, WorkflowJob>();
+  let job: WorkflowJob | null = null;
+  let inNeeds = false;
+  for (const line of workflow.slice(start).split(/\r?\n/).slice(1)) {
+    let match = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line);
+    if (match) {
+      job = { if: null, needs: [] };
+      jobs.set(match[1], job);
+      inNeeds = false;
+      continue;
+    }
+    if (!job) continue;
+    if ((match = /^ {4}if:\s*(.+?)\s*$/.exec(line))) {
+      job.if = match[1].replace(/^\$\{\{\s*(.*?)\s*\}\}$/, "$1");
+      inNeeds = false;
+    } else if ((match = /^ {4}needs:\s*(.*?)\s*$/.exec(line))) {
+      job.needs = match[1].replace(/^\[|\]$/g, "").split(",").map((name) => name.trim()).filter(Boolean);
+      inNeeds = match[1] === "";
+    } else if (inNeeds && (match = /^ {6}- ([A-Za-z0-9_-]+)\s*$/.exec(line))) {
+      job.needs.push(match[1]);
+    } else if (/^ {4}\S/.test(line)) {
+      inNeeds = false;
+    }
+  }
+  return jobs;
+}
+
+// Tells for each job if GitHub skips it when github.repository is not
+// halv-ai/halv. A job is skipped when its condition has the repository
+// guard as an "&&" term, or when it keeps the implicit success() check and
+// one of its needed jobs is skipped. A status function (always(),
+// cancelled(), failure()) removes the implicit check.
+function skippedOutsideReleaseRepository(jobs: Map<string, WorkflowJob>): Map<string, boolean> {
+  const skipped = new Map<string, boolean>();
+  const visit = (name: string): boolean => {
+    const known = skipped.get(name);
+    if (known !== undefined) return known;
+    const job = jobs.get(name);
+    if (!job) throw new Error(`unknown job ${name}`);
+    const condition = job.if ?? "";
+    const terms = condition.includes("||") ? [] : condition.split("&&").map((term) => term.trim());
+    let result: boolean;
+    if (terms.includes(RELEASE_REPOSITORY_GUARD)) result = true;
+    else if (/\b(always|cancelled|failure)\(\)/.test(condition)) result = false;
+    else result = job.needs.some(visit);
+    skipped.set(name, result);
+    return result;
+  };
+  for (const name of jobs.keys()) visit(name);
+  return skipped;
+}
+
+test("package smoke runs only in the repository that publishes the releases", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/package-smoke.yml", import.meta.url), "utf8");
+  const jobs = workflowJobs(workflow);
+  assert.deepEqual([...jobs.keys()], [
+    "releases",
+    "smoke-pass",
+    "sentinel-pass",
+    "smoke-fail",
+    "sentinel-fail",
+    "smoke-skipped",
+    "sentinel-skipped",
+    "controls",
+  ]);
+  // In halv-ai/halv the guard is true, so the conditions act as before.
+  assert.equal(jobs.get("releases")?.if, RELEASE_REPOSITORY_GUARD);
+  assert.equal(jobs.get("controls")?.if, `always() && ${RELEASE_REPOSITORY_GUARD}`);
+  // In another repository no job runs, so no job can fail.
+  for (const [name, skipped] of skippedOutsideReleaseRepository(jobs)) {
+    assert.equal(skipped, true, `${name} must be skipped outside halv-ai/halv`);
+  }
+  // Without the guard, the always() of the controls job runs it.
+  const unguarded = new Map(jobs);
+  unguarded.set("controls", { ...jobs.get("controls")!, if: "always()" });
+  assert.equal(skippedOutsideReleaseRepository(unguarded).get("controls"), false);
+  // The workflow reads the releases of its own repository only.
+  const reads = [...workflow.matchAll(/gh (?:api|release download)\b[^\n]*/g)].map((m) => m[0]);
+  assert.equal(reads.length, 6, `release reads:\n${reads.join("\n")}`);
+  for (const read of reads) {
+    const sources = [...read.matchAll(/--repo\s+"([^"]+)"|"repos\/([^/"]+)\//g)].map((m) => m[1] ?? m[2]);
+    assert.deepEqual(sources, ["$GITHUB_REPOSITORY"], read);
+  }
+});
+
 test("signedByTeam needs the Developer ID Application of the Halv team", () => {
   const output = [
     "Executable=/x/Halv.app/Contents/MacOS/halv",

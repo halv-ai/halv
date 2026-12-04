@@ -10,7 +10,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ipc } from "../ipc.ts";
 import {
   activeWalletLabel,
   formatWalletPlan,
@@ -18,8 +17,7 @@ import {
   walletAccountProblem,
   walletProviderName,
   walletStore,
-  walletSyncedWithOrca,
-  type WalletAccountUsage,
+  type WalletAccount,
   type WalletProvider,
   type WalletState,
 } from "../accountWallet";
@@ -31,7 +29,6 @@ import type {
 } from "../providerPlanWindows";
 import {
   canRefreshUsage,
-  findWalletUsage,
   isWalletPlanProvider,
   popoverLeft,
   providerLetter,
@@ -39,7 +36,6 @@ import {
   statusBarProviderGroups,
   statusProviderUsage,
   usageTone,
-  walletUsageWindows,
   type StatusBarDensity,
   type StatusProviderUsage,
   type StatusUsageWindow,
@@ -48,7 +44,7 @@ import {
 import type { SidecarStats, TerminalSession } from "../types";
 import { usePlanWindowGroups } from "../usePlanWindowGroups";
 import { accountRestartStore } from "../accountRestart";
-import { errorText, useOrcaImportFailure, useWalletSnapshot } from "./AccountWallet";
+import { errorText, useWalletSnapshot } from "./AccountWallet";
 import { AccountRestartPrompt } from "./AccountRestartChip";
 import { AccountSwapNotice } from "./AccountSwapNotice";
 import { AppUpdateSegment } from "./AppUpdateSegment";
@@ -79,7 +75,7 @@ type StatusBarProps = {
   onOpenUsageDetails: () => void;
   /** `null` opens the connections without a provider. */
   onManageAccounts: (provider: WalletProvider | null) => void;
-  onAddAccount: (provider: WalletProvider) => void;
+  onAddAccount: (provider: WalletProvider, target?: WalletAccount) => void;
 };
 
 type SwitchMessage = { kind: "notice" | "error"; text: string };
@@ -123,9 +119,6 @@ export function StatusBar({
   const [switchMessages, setSwitchMessages] = useState<
     Partial<Record<WalletProvider, SwitchMessage>>
   >({});
-  const [walletUsage, setWalletUsage] = useState<WalletAccountUsage[]>([]);
-  const [walletUsageLoaded, setWalletUsageLoaded] = useState(false);
-
   const visibleGroups = statusBarProviderGroups(groups);
   const openGroup =
     visibleGroups.find((group) => group.id === openProvider) ?? null;
@@ -163,10 +156,6 @@ export function StatusBar({
     }
     setAnchor(measureAnchor(provider));
     setOpenProvider(provider);
-    // The switcher shows the accounts as Orca has them now.
-    if (isWalletPlanProvider(provider)) {
-      void walletStore.refresh().catch(() => undefined);
-    }
   }
 
   // Outside clicks and Escape close the popover. The resize handler keeps
@@ -205,36 +194,6 @@ export function StatusBar({
     if (openProvider && !openGroup) setOpenProvider(null);
   }, [openGroup, openProvider]);
 
-  // Usage of the accounts that are not active loads when the switcher opens,
-  // and again when the wallet changes while it is open.
-  const openWalletProvider =
-    openProvider && isWalletPlanProvider(openProvider) ? openProvider : null;
-  const openWalletHasAccounts = openWalletProvider
-    ? wallet.state[openWalletProvider].accounts.length > 0
-    : false;
-  useEffect(() => {
-    if (!openWalletProvider || !openWalletHasAccounts) {
-      setWalletUsageLoaded(true);
-      return;
-    }
-    let cancelled = false;
-    setWalletUsageLoaded(false);
-    ipc.wallet
-      .usage()
-      .then(
-        (usage) => {
-          if (!cancelled) setWalletUsage(usage);
-        },
-        () => undefined,
-      )
-      .finally(() => {
-        if (!cancelled) setWalletUsageLoaded(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [openWalletHasAccounts, openWalletProvider, wallet.version]);
-
   function handleRefresh() {
     const now = Date.now();
     if (!canRefreshUsage(lastRefreshRef.current, now)) return;
@@ -271,9 +230,6 @@ export function StatusBar({
       {leading}
       {/* Padding inside the clipped row leaves room for focus rings. */}
       <div className="-mx-1 flex min-w-0 flex-1 items-center gap-3 self-stretch overflow-hidden px-1">
-        {wallet.loaded ? (
-          <OrcaImportFailureChip onOpen={() => onManageAccounts(null)} />
-        ) : null}
         {visibleGroups.map((group) => {
           const usage = statusProviderUsage(group, nowMs, labels);
           const walletProvider = isWalletPlanProvider(group.id) ? group.id : null;
@@ -376,10 +332,9 @@ export function StatusBar({
               ? switchMessages[openGroup.id]
               : undefined
           }
-          nowMs={nowMs}
-          onAddAccount={(provider) => {
+          onAddAccount={(provider, target) => {
             closePopover(false);
-            onAddAccount(provider);
+            onAddAccount(provider, target);
           }}
           onManageAccounts={(provider) => {
             closePopover(false);
@@ -399,8 +354,6 @@ export function StatusBar({
           switchBusy={switching !== null}
           walletLoaded={wallet.loaded}
           walletState={wallet.state}
-          walletUsage={walletUsage}
-          walletUsageLoaded={walletUsageLoaded}
         />
       ) : null}
     </div>
@@ -514,7 +467,6 @@ function ProviderPopover({
   group,
   id,
   message,
-  nowMs,
   onAddAccount,
   onManageAccounts,
   onOpenUsageDetails,
@@ -524,15 +476,12 @@ function ProviderPopover({
   switchingKey,
   walletLoaded,
   walletState,
-  walletUsage,
-  walletUsageLoaded,
 }: {
   anchor: PopoverAnchor;
   group: ProviderPlanWindowGroup;
   id: string;
   message: SwitchMessage | undefined;
-  nowMs: number;
-  onAddAccount: (provider: WalletProvider) => void;
+  onAddAccount: (provider: WalletProvider, target?: WalletAccount) => void;
   onManageAccounts: (provider: WalletProvider) => void;
   onOpenUsageDetails: () => void;
   onSelectAccount: (provider: WalletProvider, accountId: string | null) => void;
@@ -541,21 +490,17 @@ function ProviderPopover({
   switchingKey: string | null;
   walletLoaded: boolean;
   walletState: WalletState;
-  walletUsage: WalletAccountUsage[];
-  walletUsageLoaded: boolean;
 }) {
   const t = useT();
   const name = providerName(group);
   const walletProvider = isWalletPlanProvider(group.id) ? group.id : null;
   const providerState = walletProvider ? walletState[walletProvider] : null;
-  const usageLabels = { week: t("wk"), fable: "Fable" };
 
   return (
     <div
       aria-label={t("{provider} usage and accounts", { provider: name })}
       className="fixed z-[60] flex max-h-[calc(100vh-5rem)] w-[360px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden whitespace-normal rounded-lg border border-surface-border/30 bg-surface-panel text-content-primary shadow-2xl shadow-black/25 outline-none"
       data-status-popover={group.id}
-      data-wallet-usage={walletUsageLoaded ? "loaded" : "loading"}
       id={id}
       ref={popoverRef}
       role="dialog"
@@ -567,11 +512,6 @@ function ProviderPopover({
         <span className="min-w-0 flex-1 truncate text-xs font-semibold">
           {group.label}
         </span>
-        {walletProvider && walletSyncedWithOrca(walletState) ? (
-          <span className="shrink-0 text-[10px] text-content-muted">
-            {t("Synced with Orca")}
-          </span>
-        ) : null}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="space-y-2.5 px-3 py-2.5">
@@ -614,38 +554,29 @@ function ProviderPopover({
                 label={t("System default")}
                 onSelect={() => onSelectAccount(walletProvider, null)}
                 pending={switchingKey === SYSTEM_DEFAULT_KEY}
-                usage={[]}
               />
               {providerState.accounts.map((account) => {
                 const active = providerState.activeId === account.id;
-                const problem = walletAccountProblem(account, walletState.store, t);
+                const problem = walletAccountProblem(account, t);
+                const signIn = account.needsSignIn;
                 return (
                   <AccountRow
                     active={active}
-                    blocked={problem !== null}
+                    blocked={problem !== null && !signIn}
+                    accessibleLabel={signIn ? t("Sign in as {email}", { email: account.email }) : undefined}
                     busy={switchBusy}
                     detail={problem ?? walletAccountDetail(account)}
                     key={account.id}
                     label={account.email}
-                    onSelect={() => onSelectAccount(walletProvider, account.id)}
+                    onSelect={() => signIn
+                      ? onAddAccount(walletProvider, account)
+                      : onSelectAccount(walletProvider, account.id)}
                     pending={switchingKey === account.id}
-                    usage={
-                      active
-                        ? []
-                        : walletUsageWindows(
-                            findWalletUsage(walletUsage, walletProvider, account.id),
-                            nowMs,
-                            usageLabels,
-                          )
-                    }
                   />
                 );
               })}
             </div>
           </div>
-        ) : null}
-        {walletProvider && walletLoaded ? (
-          <OrcaImportFailureNotice busy={switchBusy} />
         ) : null}
         {walletProvider ? <AccountRestartPrompt provider={walletProvider} /> : null}
         {message ? (
@@ -675,61 +606,6 @@ function ProviderPopover({
         </span>
       </footer>
     </div>
-  );
-}
-
-/**
- * The automatic Orca import at startup failed. The switcher says why the
- * accounts from Orca are not in the list and offers the import again.
- */
-function OrcaImportFailureNotice({ busy }: { busy: boolean }) {
-  const t = useT();
-  const { reason, pending, retry } = useOrcaImportFailure();
-  if (!reason) return null;
-
-  return (
-    <div
-      className="space-y-1.5 border-t border-surface-border/25 px-3 py-2.5"
-      data-orca-import-failure
-      role="alert"
-    >
-      <p className="text-[11px] font-medium leading-4 text-warning">
-        {t("Halv could not import your Orca accounts.")}
-      </p>
-      <p className="text-[11px] leading-4 text-content-muted">{reason}</p>
-      <button
-        className="min-h-[24px] rounded border border-surface-border/40 px-2 py-1 text-[11px] text-content-primary transition-colors hover:bg-surface-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50"
-        disabled={busy || pending}
-        onClick={() => void retry()}
-        type="button"
-      >
-        {pending ? t("Importing…") : t("Import from Orca")}
-      </button>
-    </div>
-  );
-}
-
-/**
- * The status bar shows a failed Orca import at startup also when Claude or
- * Codex has no pill, because the provider has no connection. A click opens
- * Settings › AI connections, which shows the reason and "Import from Orca".
- */
-function OrcaImportFailureChip({ onOpen }: { onOpen: () => void }) {
-  const t = useT();
-  const { reason } = useOrcaImportFailure();
-  if (!reason) return null;
-  return (
-    <button
-      aria-label={`${t("Orca import failed")}. ${reason}`}
-      className="inline-flex h-5 min-h-[20px] shrink-0 items-center gap-1 rounded px-1 text-warning transition-colors hover:bg-surface-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-      data-orca-import-failure-chip
-      onClick={onOpen}
-      title={reason}
-      type="button"
-    >
-      <span aria-hidden className="text-[10px]">{"⚠"}</span>
-      <span className="font-medium">{t("Orca import failed")}</span>
-    </button>
   );
 }
 
@@ -777,6 +653,7 @@ function UsageRow({ window }: { window: ProviderPlanWindowGroup["windows"][numbe
 }
 
 function AccountRow({
+  accessibleLabel,
   active,
   blocked = false,
   busy,
@@ -784,8 +661,8 @@ function AccountRow({
   label,
   onSelect,
   pending,
-  usage,
 }: {
+  accessibleLabel?: string;
   active: boolean;
   // The account cannot be picked now. The detail tells why.
   blocked?: boolean;
@@ -794,16 +671,16 @@ function AccountRow({
   label: string;
   onSelect: () => void;
   pending: boolean;
-  usage: StatusUsageWindow[];
 }) {
   const t = useT();
   return (
     <button
       aria-current={active ? "true" : undefined}
+      aria-label={accessibleLabel}
       className={`block w-full rounded-md px-2 py-1.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed ${
         active ? "bg-accent/[0.08]" : "hover:bg-surface-raised"
       } ${busy && !pending ? "opacity-60" : ""} ${blocked ? "opacity-60" : ""}`}
-      disabled={busy || (blocked && !active)}
+      disabled={busy || blocked}
       onClick={onSelect}
       type="button"
     >
@@ -832,30 +709,6 @@ function AccountRow({
           title={detail}
         >
           {detail}
-        </span>
-      ) : null}
-      {usage.length > 0 ? (
-        <span
-          className="mt-1 grid w-full items-center gap-1.5"
-          data-account-usage
-          style={{ gridTemplateColumns: `repeat(${usage.length}, minmax(0, 1fr))` }}
-        >
-          {usage.map((window) => (
-            <span className="flex min-w-0 items-center gap-1" key={window.key}>
-              <span
-                aria-hidden
-                className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-border/30"
-              >
-                <span
-                  className={`block h-full rounded-full ${usageBarClass(window.tone)}`}
-                  style={{ width: `${window.usedPercent}%` }}
-                />
-              </span>
-              <span className="shrink-0 text-[10px] tabular-nums text-content-muted">
-                {`${formatNumber(window.usedPercent)}% ${window.resetLabel}`}
-              </span>
-            </span>
-          ))}
         </span>
       ) : null}
     </button>

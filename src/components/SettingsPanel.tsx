@@ -46,7 +46,6 @@ import {
   formatEngineStatus,
 } from "../format";
 import { parseSubagentConcurrencyLimit } from "../preferences";
-import type { WalletProvider } from "../accountWallet";
 import { setNotificationPreferencesCache } from "../notifications";
 import {
   DEFAULT_CATALOG,
@@ -423,7 +422,7 @@ export function SettingsPanel({
   const credentialProfilesSectionRef = useRef<HTMLElement>(null);
   const handledConnectionsSignalRef = useRef(0);
   const [pendingWalletAdd, setPendingWalletAdd] =
-    useState<WalletProvider | null>(null);
+    useState<SettingsConnectionsRequest["add"]>(null);
   const memoriesSectionRef = useRef<HTMLElement>(null);
   const privacySectionRef = useRef<HTMLElement>(null);
   const [completionNotifications, setCompletionNotifications] = useState<
@@ -671,7 +670,7 @@ export function SettingsPanel({
     }
     handledConnectionsSignalRef.current = connectionsRequest.signal;
     setActiveCategory("connections");
-    setPendingWalletAdd(connectionsRequest.addProvider);
+    setPendingWalletAdd(connectionsRequest.add);
   }, [connectionsRequest, open]);
 
   useEffect(() => {

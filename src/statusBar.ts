@@ -1,11 +1,6 @@
 // Pure logic for the status line at the bottom of the window. The layout
 // adapts Orca's StatusBar (stablyai/orca, MIT).
 import type {
-  WalletAccountUsage,
-  WalletUsageWindow,
-  WalletUsageWindowKind,
-} from "./accountWallet.ts";
-import type {
   PlanProviderId,
   ProviderPlanWindowGroup,
 } from "./providerPlanWindows.ts";
@@ -131,63 +126,6 @@ export function isWalletPlanProvider(
 
 export function providerLetter(id: PlanProviderId) {
   return PROVIDER_LETTERS[id];
-}
-
-/**
- * The usage windows of an account that is not active. Wallet resets are Unix
- * milliseconds. A window whose reset is in the past has no current data.
- */
-export function walletUsageWindows(
-  usage: WalletAccountUsage | undefined,
-  nowMs: number,
-  labels: StatusUsageLabels & { fable: string },
-): StatusUsageWindow[] {
-  if (!usage) return [];
-  const order: WalletUsageWindowKind[] = ["session", "weekly", "fableWeekly"];
-  // One window per kind. A live window wins over one that already reset.
-  // Orca caches an inactive account, so its session window often reset
-  // since the last fetch. That window starts again at zero, so the row
-  // keeps it at 0% instead of hiding the limit.
-  const byKind = new Map<WalletUsageWindowKind, WalletUsageWindow>();
-  for (const window of usage.windows) {
-    if (!Number.isFinite(window.usedPercent)) continue;
-    const current = byKind.get(window.kind);
-    const live = window.resetsAt == null || window.resetsAt > nowMs;
-    const currentLive =
-      current !== undefined && (current.resetsAt == null || current.resetsAt > nowMs);
-    if (!current || (live && !currentLive)) byKind.set(window.kind, window);
-  }
-  return [...byKind.values()]
-    .sort((left, right) => order.indexOf(left.kind) - order.indexOf(right.kind))
-    .map((window) => {
-      const reset = window.resetsAt != null && window.resetsAt <= nowMs;
-      const usedPercent = reset ? 0 : clampPercent(window.usedPercent);
-      // Orca shows the session countdown and names the weekly windows.
-      const resetLabel =
-        window.kind === "session"
-          ? window.resetsAt == null || reset
-            ? "5h"
-            : formatStatusCountdown(window.resetsAt, nowMs)
-          : window.kind === "weekly"
-            ? labels.week
-            : labels.fable;
-      return {
-        key: window.kind,
-        usedPercent,
-        resetLabel,
-        tone: usageTone(usedPercent),
-      };
-    });
-}
-
-export function findWalletUsage(
-  usage: readonly WalletAccountUsage[],
-  provider: "claude" | "codex",
-  accountId: string,
-) {
-  return usage.find(
-    (entry) => entry.provider === provider && entry.accountId === accountId,
-  );
 }
 
 /** True when the last manual refresh is older than the throttle. */

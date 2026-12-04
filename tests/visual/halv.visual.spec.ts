@@ -6,7 +6,7 @@ import { openVisualState } from "./capture";
 // open Claude popover one device pixel apart: about 700 pixels on the
 // fills of the 5h and 7d bars. This state allows a little more than that.
 const MAX_DIFF_PIXELS: Partial<Record<(typeof VISUAL_STATE_NAMES)[number], number>> = {
-  "status-bar-orca": 800,
+  "status-bar-wallet": 800,
 };
 
 // A first launch has no usage events answer yet (ADR 0021), so the welcome

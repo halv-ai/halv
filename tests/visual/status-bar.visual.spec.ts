@@ -28,33 +28,33 @@ test("the status line sits under the whole window and the drawer leaves it visib
   await page.screenshot({ path: testInfo.outputPath("status-bar-drawer.png") });
 });
 
-test("the Orca popover switches accounts, shows the pending state, and closes", async ({ page }, testInfo) => {
-  await openVisualState(page, "status-bar-orca");
+test("the native popover switches accounts, shows the pending state, and closes", async ({ page }, testInfo) => {
+  await openVisualState(page, "status-bar-wallet");
   const pill = page.locator('[data-status-provider="claude"]');
   await expect(pill).toHaveAttribute("aria-expanded", "true");
   await expect(pill).toContainText("13% used 3h 54m");
   await expect(pill).toContainText("41% used 6d 7h");
 
   const popover = page.getByRole("dialog", { name: "Claude usage and accounts" });
-  await expect(popover).toContainText("Synced with Orca");
-  // Claude panes follow a switch through Orca's shared default folder, so
-  // the popover asks for no restart.
-  await expect(popover).not.toContainText("Restart");
   const active = popover.locator('button[aria-current="true"]');
   await expect(active).toContainText("dev@acme.example");
   await expect(active).toContainText("Active", { useInnerText: true });
 
-  const research = popover.getByRole("button", { name: /research@lab\.example/ });
-  await expect(research).toContainText("86% 41m");
-  await expect(research).toContainText("92% wk");
-  await research.click();
-  await expect(research).toContainText("Switching…");
-  await expect(popover.locator('button[aria-current="true"]')).toContainText(
-    "research@lab.example",
-  );
-  await expect(popover.getByRole("button", { name: /dev@acme\.example/ })).toContainText(
-    "13% 3h 54m",
-  );
+  // Hold the native switch long enough to assert the pending state.
+  await page.evaluate(async () => {
+    // @ts-expect-error The dev server serves the source module.
+    const { ipc } = await import("/src/ipc.ts");
+    const select = ipc.wallet.select;
+    ipc.wallet.select = async (args: unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return select(args);
+    };
+  });
+  const personal = popover.getByRole("button", { name: /auditor\.personal@example\.com/ });
+  await personal.click();
+  await expect(personal).toContainText("Switching…");
+  await expect(personal).toHaveAttribute("aria-current", "true");
+  await expect(pill).toContainText("8% used");
   await popover.screenshot({ path: testInfo.outputPath("status-bar-switched.png") });
 
   await page.keyboard.press("Escape");
@@ -68,8 +68,23 @@ test("the Orca popover switches accounts, shows the pending state, and closes", 
   await expect(popover).toBeHidden();
 });
 
+test("a status bar account that needs sign-in opens targeted Settings sign-in", async ({ page }) => {
+  await openVisualState(page, "wallet-legacy");
+  await page.locator('[data-status-provider="claude"]').click();
+  const popover = page.getByRole("dialog", { name: "Claude usage and accounts" });
+  await popover.getByRole("button", { name: "Sign in as research@lab.example" }).click({ timeout: 4000 });
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  const signIn = settings.getByRole("region", { name: "Add Claude account" });
+  await expect(signIn).toContainText("In the terminal, sign in to Claude as research@lab.example.");
+  await signIn.getByRole("button", { name: "Save account" }).click();
+  await expect(signIn).toHaveCount(0);
+  await settings.getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator('[data-status-provider="claude"]').click();
+  await expect(popover.getByRole("button", { name: /^research@lab\.example active/ })).toBeVisible();
+});
+
 test("popover links open Settings connections and start the add flow", async ({ page }) => {
-  await openVisualState(page, "status-bar-orca");
+  await openVisualState(page, "status-bar-wallet");
   const popover = page.getByRole("dialog", { name: "Claude usage and accounts" });
   await popover.getByRole("button", { name: "Manage accounts…", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings", exact: true });
@@ -77,7 +92,7 @@ test("popover links open Settings connections and start the add flow", async ({ 
     "aria-current",
     "page",
   );
-  await expect(settings.getByText("Synced with Orca").first()).toBeVisible();
+  await expect(settings.getByRole("group", { name: "Claude accounts" })).toContainText("dev@acme.example");
   await settings.getByRole("button", { name: "Close", exact: true }).click();
 
   await page.locator('[data-status-provider="codex"]').click();
@@ -91,7 +106,7 @@ test("popover links open Settings connections and start the add flow", async ({ 
 });
 
 test("narrow windows step the pills down to compact and letter badges", async ({ page }, testInfo) => {
-  await openVisualState(page, "status-bar-orca");
+  await openVisualState(page, "status-bar-wallet");
   await page.keyboard.press("Escape");
   const pill = page.locator('[data-status-provider="claude"]');
 

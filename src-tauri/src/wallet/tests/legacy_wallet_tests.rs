@@ -96,7 +96,13 @@ fn a_wallet_of_1_0_4_loads_with_the_same_accounts_and_folders() {
     let ids = |accounts: &[WalletAccount]| {
         accounts
             .iter()
-            .map(|account| (account.id.clone(), account.email.clone(), account.missing))
+            .map(|account| {
+                (
+                    account.id.clone(),
+                    account.email.clone(),
+                    account.folder_missing,
+                )
+            })
             .collect::<Vec<_>>()
     };
     assert_eq!(

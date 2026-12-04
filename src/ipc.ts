@@ -4,7 +4,6 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen } from "@tauri-apps/api/event";
 import type {
   AccountAuthStatus,
-  AccountsOwner,
   AgentBackend,
   AgentCapabilities,
   AgentMemory,
@@ -95,9 +94,7 @@ import type {
 import type { AgentCliInstallOutcome, AgentCliKind } from "./useAgentCliInstall";
 import type {
   WalletAccountArgs,
-  WalletAccountUsage,
   WalletAddFinishResult,
-  WalletOrcaImportResult,
   WalletPendingAdd,
   WalletPendingArgs,
   WalletProviderArgs,
@@ -400,7 +397,6 @@ export type BriefSharingArgs = {
 };
 export type ClaudeUltracodeArgs = { claudeUltracode: boolean };
 export type ShowDotShortcutArgs = { showDotShortcut: boolean };
-export type AccountsOwnerArgs = { owner: AccountsOwner };
 export type WorkerLaneArgs = { workerLane: AppPreferences["workerLane"] };
 export type RoutingTierAgentsArgs = {
   routingTierAgents: AppPreferences["routingTierAgents"];
@@ -672,13 +668,11 @@ export interface IpcContract {
   agent_ghostty_launch: { args: AgentGhosttyLaunchArgs; result: AgentSession };
   agent_login_launch: { args: AgentLoginLaunchArgs; result: string };
   wallet_list: { args: undefined; result: WalletState };
-  wallet_orca_import: { args: undefined; result: WalletOrcaImportResult };
   wallet_select: { args: WalletSelectArgs; result: WalletSelectResult };
   wallet_add_launch: { args: WalletProviderArgs; result: WalletPendingAdd };
   wallet_add_finish: { args: WalletPendingArgs & { targetAccountId?: string }; result: WalletAddFinishResult };
   wallet_add_cancel: { args: WalletPendingArgs; result: void };
   wallet_remove: { args: WalletAccountArgs; result: WalletState };
-  wallet_usage: { args: undefined; result: WalletAccountUsage[] };
   wallet_stale_sessions: { args: undefined; result: WalletStaleSession[] };
   wallet_keep_sessions: { args: WalletKeepSessionsArgs; result: void };
   wallet_restart_check: { args: WalletRestartCheckArgs; result: WalletRestartCheck };
@@ -824,7 +818,6 @@ export interface IpcContract {
   preferences_set_brief_sharing: { args: BriefSharingArgs; result: AppPreferences };
   preferences_set_claude_ultracode: { args: ClaudeUltracodeArgs; result: AppPreferences };
   preferences_set_show_dot_shortcut: { args: ShowDotShortcutArgs; result: AppPreferences };
-  preferences_set_accounts_owner: { args: AccountsOwnerArgs; result: AppPreferences };
   preferences_set_routing_tier_agents: { args: RoutingTierAgentsArgs; result: AppPreferences };
   project_add_local: { args: ProjectPathArgs; result: Project };
   project_adoption_root: { args: ProjectPathArgs; result: string | null };
@@ -1006,13 +999,11 @@ export const commandNames = [
   "agent_ghostty_launch",
   "agent_login_launch",
   "wallet_list",
-  "wallet_orca_import",
   "wallet_select",
   "wallet_add_launch",
   "wallet_add_finish",
   "wallet_add_cancel",
   "wallet_remove",
-  "wallet_usage",
   "wallet_stale_sessions",
   "wallet_keep_sessions",
   "wallet_restart_check",
@@ -1154,7 +1145,6 @@ export const commandNames = [
   "preferences_set_brief_sharing",
   "preferences_set_claude_ultracode",
   "preferences_set_show_dot_shortcut",
-  "preferences_set_accounts_owner",
   "preferences_set_routing_tier_agents",
   "project_add_local",
   "project_adoption_root",

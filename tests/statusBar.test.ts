@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import type { WalletAccountUsage } from "../src/accountWallet.ts";
 import type { ProviderPlanWindowGroup } from "../src/providerPlanWindows.ts";
 import {
   canRefreshUsage,
-  findWalletUsage,
   formatStatusCountdown,
   popoverLeft,
   providerLetter,
@@ -14,7 +12,6 @@ import {
   statusBarProviderGroups,
   statusProviderUsage,
   usageTone,
-  walletUsageWindows,
   windowLengthLabel,
 } from "../src/statusBar.ts";
 
@@ -122,64 +119,6 @@ test("letters match the sidebar terminal badges", () => {
   assert.equal(providerLetter("grok"), "Gr");
 });
 
-test("wallet usage orders windows and skips windows that already reset", () => {
-  const usage: WalletAccountUsage = {
-    provider: "claude",
-    accountId: "work",
-    windows: [
-      { kind: "fableWeekly", usedPercent: 35, resetsAt: NOW_MS + 60_000 },
-      { kind: "weekly", usedPercent: 92.4, resetsAt: NOW_MS + 60_000 },
-      { kind: "session", usedPercent: 64, resetsAt: NOW_MS + 41 * 60_000 },
-      { kind: "session", usedPercent: 5, resetsAt: NOW_MS - 60_000 },
-    ],
-    updatedAt: NOW_MS,
-  };
-
-  assert.deepEqual(
-    walletUsageWindows(usage, NOW_MS, { week: "wk", fable: "Fable" }),
-    [
-      { key: "session", usedPercent: 64, resetLabel: "41m", tone: "warning" },
-      { key: "weekly", usedPercent: 92, resetLabel: "wk", tone: "danger" },
-      { key: "fableWeekly", usedPercent: 35, resetLabel: "Fable", tone: "normal" },
-    ],
-  );
-  assert.deepEqual(walletUsageWindows(undefined, NOW_MS, { week: "wk", fable: "Fable" }), []);
-});
-
-test("wallet usage shows a window that already reset as empty instead of hiding it", () => {
-  // Orca cached this inactive account hours ago: the 5h window reset
-  // since, the weekly windows did not.
-  const usage: WalletAccountUsage = {
-    provider: "claude",
-    accountId: "work-2",
-    windows: [
-      { kind: "session", usedPercent: 71, resetsAt: NOW_MS - 3 * 3_600_000 },
-      { kind: "weekly", usedPercent: 18, resetsAt: NOW_MS + 2 * 86_400_000 },
-      { kind: "fableWeekly", usedPercent: 44, resetsAt: NOW_MS + 86_400_000 },
-    ],
-    updatedAt: NOW_MS - 4 * 3_600_000,
-  };
-
-  assert.deepEqual(
-    walletUsageWindows(usage, NOW_MS, { week: "wk", fable: "Fable" }),
-    [
-      { key: "session", usedPercent: 0, resetLabel: "5h", tone: "normal" },
-      { key: "weekly", usedPercent: 18, resetLabel: "wk", tone: "normal" },
-      { key: "fableWeekly", usedPercent: 44, resetLabel: "Fable", tone: "normal" },
-    ],
-  );
-});
-
-test("wallet usage lookup matches provider and account", () => {
-  const entries: WalletAccountUsage[] = [
-    { provider: "codex", accountId: "a", windows: [], updatedAt: NOW_MS },
-    { provider: "claude", accountId: "a", windows: [], updatedAt: NOW_MS },
-  ];
-
-  assert.equal(findWalletUsage(entries, "claude", "a"), entries[1]);
-  assert.equal(findWalletUsage(entries, "claude", "b"), undefined);
-});
-
 test("manual refresh runs at most once per 30 seconds", () => {
   assert.equal(canRefreshUsage(null, NOW_MS), true);
   assert.equal(canRefreshUsage(NOW_MS - 29_999, NOW_MS), false);
@@ -212,5 +151,5 @@ test("the app mounts the status line below the body and keeps it uncovered", () 
   assert.match(statusBar, /flex h-6 min-h-\[24px\]/);
   assert.match(statusBar, /aria-haspopup="dialog"/);
   assert.match(statusBar, /aria-expanded=\{open\}/);
-  assert.match(statusBar, /ipc\.wallet\s*\.usage\(\)/);
+  assert.match(statusBar, /usePlanWindowGroups\(/);
 });

@@ -402,8 +402,7 @@ export async function runAutoRotation<Result>(
   deps: {
     // The Claude wallet state now.
     claude: () => WalletProviderState;
-    // The usage of all accounts. Only Orca knows the usage of the accounts
-    // that are not active.
+    // Usage samples for rotation candidates, if available.
     loadUsage: () => Promise<readonly WalletAccountUsage[]>;
     // False when the setting or the access ended.
     active: () => boolean;

@@ -20,7 +20,7 @@ use std::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RestartBlocker {
-    /// The folder of the active account is gone, or Orca has not set it up.
+    /// The folder of the active account is gone.
     AccountFolderMissing,
     /// The folder of the active account holds no login.
     SignedOut,
@@ -51,20 +51,18 @@ impl WalletRestartCheck {
 /// Checks the folder, the login, and the transcript of the active account.
 /// `previous` is the folder that the pane got at launch, or `None` when
 /// Halv has no record. `transcript` tells if a folder of the provider holds
-/// the transcript of the pane. `adoptable` is true when the transcript is in
-/// the folder of an account that is no longer in the wallet. The launch
-/// copies that transcript into the folder of the active account.
+/// the transcript of the pane.
 pub(super) fn check(
     active: &ActiveHome,
     system: &SystemFolders,
     provider: WalletProvider,
     previous: Option<&LaunchHome>,
     transcript: impl Fn(&Path) -> bool,
-    adoptable: bool,
 ) -> WalletRestartCheck {
     let target = match active {
-        ActiveHome::Missing(_) | ActiveHome::NotReady(_) => None,
-        ActiveHome::Managed(home) | ActiveHome::Linked(home) => Some(home.clone()),
+        ActiveHome::Missing(_) => None,
+        ActiveHome::NeedsSignIn => return WalletRestartCheck::blocked(RestartBlocker::SignedOut),
+        ActiveHome::Managed(home) => Some(home.clone()),
         ActiveHome::System => system_home(provider, system),
     };
     let Some(target) = target.filter(|home| home.is_dir()) else {
@@ -77,7 +75,7 @@ pub(super) fn check(
     if !signed_in {
         return WalletRestartCheck::blocked(RestartBlocker::SignedOut);
     }
-    if transcript(&target) || adoptable {
+    if transcript(&target) {
         return WalletRestartCheck {
             blocker: None,
             fresh: false,
@@ -119,7 +117,7 @@ fn system_home(provider: WalletProvider, system: &SystemFolders) -> Option<PathB
     }
 }
 
-/// A Halv or Orca account folder. Halv keeps the login of a Codex account
+/// A Halv account folder. Halv keeps the login of a Codex account
 /// in `auth.json`.
 fn account_signed_in(provider: WalletProvider, home: &Path) -> bool {
     match provider {
@@ -270,23 +268,9 @@ mod tests {
         system: &SystemFolders,
         pane: &RestartPane<'_>,
     ) -> WalletRestartCheck {
-        run_with(active, system, pane, false)
-    }
-
-    fn run_with(
-        active: &ActiveHome,
-        system: &SystemFolders,
-        pane: &RestartPane<'_>,
-        adoptable: bool,
-    ) -> WalletRestartCheck {
-        check(
-            active,
-            system,
-            pane.provider,
-            pane.previous,
-            |home| transcript_exists(pane.provider, home, pane.cwd, SESSION),
-            adoptable,
-        )
+        check(active, system, pane.provider, pane.previous, |home| {
+            transcript_exists(pane.provider, home, pane.cwd, SESSION)
+        })
     }
 
     fn ready() -> WalletRestartCheck {
@@ -323,11 +307,8 @@ mod tests {
         let pane = claude_pane(&cwd, None);
         for active in [
             ActiveHome::Missing(gone.clone()),
-            ActiveHome::NotReady(Some(gone.clone())),
-            ActiveHome::NotReady(None),
             // The folder went away after the wallet read it.
             ActiveHome::Managed(gone.clone()),
-            ActiveHome::Linked(gone.clone()),
         ] {
             assert_eq!(
                 run(&active, &system, &pane).blocker,
@@ -390,29 +371,16 @@ mod tests {
         assert_eq!(result.blocker, Some(RestartBlocker::TranscriptMissing));
     }
 
-    /// The old account is no longer in the wallet. The launch copies the
-    /// transcript, so the restart can continue. The other checks stay.
     #[test]
-    fn a_transcript_of_a_removed_account_does_not_block_the_restart() {
-        let scratch = Scratch::new("claude-adoptable");
-        let cwd = scratch.folder("project");
-        let old = scratch.folder("orca/claude-profiles/a1/home");
-        let next = scratch.folder("accounts/next/home");
-        write_claude_transcript(&old, &cwd);
-        let previous = LaunchHome::Folder(old);
-        let pane = claude_pane(&cwd, Some(&previous));
-        let active = ActiveHome::Managed(next.clone());
-
-        assert_eq!(
-            run_with(&active, &scratch.system(), &pane, true).blocker,
-            Some(RestartBlocker::SignedOut)
+    fn a_legacy_account_blocks_restart_without_looking_for_transcripts() {
+        let result = check(
+            &ActiveHome::NeedsSignIn,
+            &SystemFolders::default(),
+            WalletProvider::Claude,
+            None,
+            |_| panic!("a legacy account cannot restart"),
         );
-        sign_in_claude(&next.join(".claude.json"));
-        assert_eq!(
-            run_with(&active, &scratch.system(), &pane, false).blocker,
-            Some(RestartBlocker::TranscriptMissing)
-        );
-        assert_eq!(run_with(&active, &scratch.system(), &pane, true), ready());
+        assert_eq!(result.blocker, Some(RestartBlocker::SignedOut));
     }
 
     #[test]

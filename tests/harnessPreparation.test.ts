@@ -69,7 +69,6 @@ import {
   readHarnessSelection,
 } from "../src/harness/states.ts";
 // @ts-expect-error Node's test runner needs source extensions.
-import type { WalletState } from "../src/accountWallet.ts";
 // @ts-expect-error Node's test runner needs source extensions.
 import type {
   AppPreferences,
@@ -115,50 +114,6 @@ test("harness preferences persist Claude subscription proxy opt-out", async () =
       .claudeSubscriptionProxy,
     false,
   );
-});
-
-test("harness accounts owner swaps the Orca and Halv account lists", async () => {
-  const mock = createUxAuditHarnessMock(
-    readHarnessSelection("?state=status-bar-orca"),
-  );
-  const initial = await mock.invoke<AppPreferences>("preferences_get");
-  // As in Rust: Orca owns the accounts only after an explicit `orca`.
-  assert.equal(initial.accounts.owner, "orca");
-  const orca = await mock.invoke<{ store: string }>("wallet_list");
-  assert.equal(orca.store, "orca");
-
-  const saved = await mock.invoke<AppPreferences>(
-    "preferences_set_accounts_owner",
-    { owner: "halv" },
-  );
-  assert.equal(saved.accounts.owner, "halv");
-  assert.equal((await mock.invoke<{ store: string }>("wallet_list")).store, "halv");
-
-  await mock.invoke("preferences_set_accounts_owner", { owner: "orca" });
-  assert.deepEqual(await mock.invoke("wallet_list"), orca);
-  await assert.rejects(
-    mock.invoke("preferences_set_accounts_owner", { owner: "nobody" }),
-  );
-});
-
-test("harness failed Orca import at startup keeps Halv as the owner until a new import", async () => {
-  const mock = createUxAuditHarnessMock(
-    readHarnessSelection("?state=orca-import-failed"),
-  );
-  assert.equal((await mock.invoke<AppPreferences>("preferences_get")).accounts.owner, null);
-  const failed = await mock.invoke<{ store: string; orcaImport?: boolean; orcaImportError?: string }>("wallet_list");
-  assert.equal(failed.store, "halv");
-  assert.equal(failed.orcaImport, true);
-  assert.equal(failed.orcaImportError, "Halv could not read Orca's accounts. Quit Orca, then try again.");
-
-  const imported = await mock.invoke<{ state: WalletState }>("wallet_orca_import");
-  assert.equal(imported.state.store, "halv");
-  assert.equal(imported.state.orcaImportError, undefined);
-  assert.equal((await mock.invoke<AppPreferences>("preferences_get")).accounts.owner, "halv");
-  // As in Rust: the import takes the place of the failed startup import,
-  // so it keeps the account that Orca had active.
-  assert.equal(imported.state.claude.activeId, "imported-orca-claude-work");
-  assert.equal(imported.state.codex.activeId, null);
 });
 
 test("harness new installs start with Halv Engine off", async () => {

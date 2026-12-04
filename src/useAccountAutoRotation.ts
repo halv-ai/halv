@@ -23,7 +23,6 @@ import type { AccountSwapReading } from "./accountSwap.ts";
 import { activeWalletAccount, walletStore } from "./accountWallet.ts";
 import { agentSessionStore } from "./agentSessions.ts";
 import type { CloudAccess } from "./halvCloud.ts";
-import { ipc } from "./ipc.ts";
 import type { ProviderPlanWindow } from "./providerPlanWindows.ts";
 import { terminalActivityStore } from "./terminalActivityStore.ts";
 import { errorText } from "./components/AccountWallet";
@@ -158,11 +157,8 @@ export function useAccountAutoRotation({
         { accountKey, usedPercent, settings: thresholds },
         {
           claude: () => walletStore.getSnapshot().state.claude,
-          // Only Orca knows the usage of the accounts that are not active.
-          loadUsage: () =>
-            walletStore.getSnapshot().state.store === "orca"
-              ? ipc.wallet.usage().catch(() => [])
-              : Promise.resolve([]),
+          // Native usage reports only the active account.
+          loadUsage: () => Promise.resolve([]),
           active: () => activeRef.current,
           busy: claudePanesBusyNow,
           usedPercent: () => {

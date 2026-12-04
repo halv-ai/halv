@@ -43,7 +43,7 @@ export function accountSwapTarget(input: {
   const unknown: Candidate[] = [];
   for (const account of input.state.accounts) {
     if (account.id === input.state.activeId) continue;
-    if (account.missing || account.needsSignIn) continue;
+    if (account.folderMissing || account.needsSignIn) continue;
     const usage = input.usage.find(
       (entry) => entry.provider === input.provider && entry.accountId === account.id,
     );
