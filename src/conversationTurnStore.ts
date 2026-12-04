@@ -23,6 +23,7 @@ export type PendingNewTurn = {
 
 export type TurnState = {
   startedAt: number;
+  chatErrorVisit?: number;
   pendingNewTurn: PendingNewTurn | null;
   cancelRequested: boolean;
   normalCancelRequested: boolean;
@@ -53,6 +54,7 @@ export type ConversationTurnContext = {
   currentConversationId: string | null;
   deletedConversationIds: ReadonlySet<string>;
   navigationGeneration: number;
+  chatErrorVisit?: number;
   chatRequestFailedText: string;
   now: string;
 };
@@ -475,6 +477,7 @@ export function reduceChatDelta(
     );
     if (
       !pendingNewTurn.freshViewRequested &&
+      resolvedTurnState?.chatErrorVisit === context.chatErrorVisit &&
       context.navigationGeneration === pendingNewTurn.navigationGeneration &&
       context.currentConversationId === null &&
       (!terminal || resolvedTurnState?.cancelAndRevertRequested)
@@ -720,10 +723,8 @@ export function reduceChatDelta(
 
   if (delta.kind === "error") {
     effects.push({ type: "finishStreamingAssistant" });
-    if (
-      !nextState.conversationTurnStates.get(delta.conversationId)
-        ?.cancelAndRevertTurn
-    ) {
+    const turn = nextState.conversationTurnStates.get(delta.conversationId);
+    if (!turn?.cancelAndRevertTurn && turn?.chatErrorVisit === context.chatErrorVisit) {
       effects.push({
         type: "setChatError",
         message: delta.text ?? context.chatRequestFailedText,

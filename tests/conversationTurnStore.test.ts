@@ -411,6 +411,29 @@ test("reduces every chat delta kind", async (t) => {
     ]);
   });
 
+  await t.test("an error from an earlier visit does not publish a banner", () => {
+    const state = emptyConversationTurnStoreState();
+    state.conversationTurnStates.set(conversationId, {
+      startedAt: 1,
+      pendingNewTurn: null,
+      cancelRequested: false,
+      normalCancelRequested: false,
+      cancelAndRevertRequested: false,
+      cancelAndRevertDispatched: false,
+      cancelAndRevertPending: false,
+      cancelAndRevertTurn: false,
+      cancelAndRevertDrain: false,
+      stopAndRevertAvailable: true,
+      chatErrorVisit: 1,
+    });
+    const delta = { conversationId, kind: "error", text: "Failure" } as const;
+    const sameVisit = reduceChatDelta(state, delta, { ...context(), chatErrorVisit: 1 });
+    const laterVisit = reduceChatDelta(state, delta, { ...context(), chatErrorVisit: 2 });
+    assert.ok(sameVisit.effects.some((effect) => effect.type === "setChatError"));
+    assert.ok(laterVisit.effects.some((effect) => effect.type === "finishStreamingAssistant"));
+    assert.ok(!laterVisit.effects.some((effect) => effect.type === "setChatError"));
+  });
+
   await t.test("tool_call", () => {
     const result = reduceChatDelta(
       emptyConversationTurnStoreState(),
