@@ -252,6 +252,65 @@ code, under the MIT license.
 `licenses/THIRD_PARTY_LICENSES.md` does not list these crates.
 The `Cargo.lock` file in the RTK 0.42.4 source lists them.
 
+## Tauri Asset GStreamer Plugin
+
+- Project: [tauri-apps/tauri-gstreamer-plugin](https://github.com/tauri-apps/tauri-gstreamer-plugin)
+- Release: [gst-plugin-tauri-v0.0.2](https://github.com/tauri-apps/tauri-gstreamer-plugin/releases/tag/gst-plugin-tauri-v0.0.2)
+- License: MIT OR Apache-2.0
+- `LICENSE-MIT`: Copyright (c) 2017 - Present Tauri Apps Contributors
+- Source files: Copyright 2026-2026 Tauri Programme within The Commons Conservancy
+- `LICENSE.spdx`: 2026-2026 The Tauri Programme in the Commons Conservancy
+
+Tauri CLI 2.13.0 adds the prebuilt plugin to Halv's Linux DEB and RPM
+packages, even with the `protocol-asset` feature disabled.
+The packages install it at `/usr/lib/Halv/gstreamer-1.0/libgsttauriasset.so`,
+outside `headroom-runtime/`. Halv's AppImage does not include this plugin.
+The x86-64 asset, `libgsttauriasset-x86_64.so`, has this SHA-256:
+
+```text
+7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8
+```
+
+This ELF contains code from the GStreamer Rust bindings
+[`gstreamer` 0.25.4](https://crates.io/crates/gstreamer/0.25.4) and
+[`gstreamer-base` 0.25.4](https://crates.io/crates/gstreamer-base/0.25.4).
+Both crates use MIT OR Apache-2.0. They ship the same `COPYRIGHT` notice:
+
+```text
+The gstreamer-rs project is dual-licensed under Apache 2.0 and MIT terms, with
+the exception of the sys crates which are licensed only under the terms of the
+MIT license.
+
+Copyrights in the gstreamer-rs project are retained by their contributors. No
+copyright assignment is required to contribute to the gstreamer-rs project.
+
+Some files include explicit copyright notices and/or license notices. For full
+authorship information, see the version control history.
+
+Except as otherwise noted (below and/or in individual files), gstreamer-rs is
+licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
+<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license <LICENSE-MIT>
+or <http://opensource.org/licenses/MIT>, at your option.
+
+All the sys crates (e.g. gstreamer/sys and gstreamer-base/sys) are licensed
+only under the terms of the MIT license.
+
+This project provides interoperability with various GStreamer libraries but
+doesn't distribute any parts of them. Distributing compiled libraries and
+executables that link to those libraries may be subject to terms of the GNU
+LGPL or other licenses. For more information check the license of each
+GStreamer library.
+```
+
+The bundled `licenses/THIRD_PARTY_LICENSES.md` already contains the MIT and
+Apache-2.0 texts. Halv's Cargo and npm report does not attribute the plugin
+or the Rust crates in it. See the plugin's [upstream `Cargo.lock`](https://github.com/tauri-apps/tauri-gstreamer-plugin/blob/gst-plugin-tauri-v0.0.2/Cargo.lock)
+for its Rust dependency resolution, including build and test dependencies.
+For direct shared-library dependencies, inspect the extracted ELF without
+running it. Use `readelf -d libgsttauriasset.so` and check the `NEEDED` entries.
+These list native libraries such as `libgstreamer-1.0.so.0` and
+`libgstbase-1.0.so.0`, not the Rust crates compiled into the plugin.
+
 ## Headroom
 
 - License: Apache-2.0
