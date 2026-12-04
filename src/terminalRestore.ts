@@ -8,6 +8,7 @@ import {
   type AgentSessionLaneOptions,
   type AgentSessionTitleState,
 } from "./agentSessions.ts";
+import { isPanelLoginTerminal } from "./signInTerminalOwnership.ts";
 import {
   closeTerminalLeaf,
   collectTerminalLeafIds,
@@ -150,6 +151,7 @@ export function restoreTerminalPanel(
   const layout = deserializeTerminalPanelLayout(JSON.stringify(saved.layout));
   const scopedPanes = saved.panes
     .filter(validTerminalPane)
+    .filter((pane) => !isPanelLoginTerminal(pane.sessionId))
     .map((pane) => ({
       ...pane,
       paneId:

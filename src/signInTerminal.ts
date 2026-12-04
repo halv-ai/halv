@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ipc } from "./ipc";
 import { closeOrphanTerminalSession } from "./terminalClose";
+import { removeRecordedPanelLogin } from "./signInTerminalOwnership";
 import type { TerminalEvent } from "./types";
 import {
   createSignInTerminalController,
@@ -17,7 +18,9 @@ export async function dismissSignInTerminal(sessionId: string) {
   await closeOrphanTerminalSession(sessionId, {
     closeTerminal: (id) => ipc.terminal.close({ sessionId: id }),
     forgetTerminal: (id) => ipc.terminal.forget({ sessionId: id }),
-  }).catch(() => undefined);
+  }).then(() => removeRecordedPanelLogin(sessionId)).catch((error) => {
+    console.error("Failed to dismiss the sign-in terminal", error);
+  });
 }
 
 /** Calls `onExit` with the exit code when the login terminal `sessionId`
