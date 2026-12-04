@@ -134,8 +134,7 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
     TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "linux"))
-        .icon(tauri::include_image!("./icons/tray/32x32.png"))
-        .icon_as_template(cfg!(target_os = "macos"))
+        .icon_templated(tauri::include_image!("./icons/tray/32x32.png"))
         .tooltip("Halv")
         .on_menu_event(|app, event| handle_menu_action(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {

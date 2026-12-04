@@ -5,8 +5,8 @@ description = "Halv desktop app"
 authors = ["Halv"]
 edition = "2021"
 license = "Apache-2.0"
-# The highest rust-version among the dependencies (sysinfo 0.40.1 asks for
-# 1.95; the Tauri 2.12 crates ask for 1.90).
+# sysinfo requires Rust 1.95. The Tauri 2.13 app and build crates require
+# 1.92, and the dialog plugin requires 1.94.
 rust-version = "1.95"
 
 [lib]
@@ -18,7 +18,7 @@ name = "macos_patch_helper"
 harness = false
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
 base64 = "0.23.1"
@@ -51,11 +51,11 @@ serde_json = "1"
 sha2 = "0.11.1"
 sysinfo = { version = "0.40.1", default-features = false, features = ["system"] }
 tar = "0.4"
-tauri = { version = "2", features = ["image-png", "tray-icon", "macos-private-api", "unstable"] }
+tauri = { version = "2.13.0", features = ["image-png", "tray-icon", "macos-private-api", "unstable"] }
 # Opens halv://welcome?d=<download_id> from the Halv site (ADR 0021).
 # 2.6.3 or later: 2.6.0 to 2.6.2 do not build on Linux with rust-ini 0.21.3.
 tauri-plugin-deep-link = "2.6.3"
-tauri-plugin-dialog = "2.8.3"
+tauri-plugin-dialog = "2.9.0"
 tauri-plugin-notification = "2.8.0"
 tauri-plugin-opener = "2.5.4"
 tauri-plugin-process = "2.4.0"
@@ -83,8 +83,8 @@ block2 = "0.6"
 objc2 = "0.6"
 
 # Sends a halv:// link from a second launch to the running app (ADR 0021).
-# macOS gives links to the running app without it. The 2.5 line uses
-# tauri 2.12 and tauri-plugin-deep-link 2.6.
+# macOS gives links to the running app without it. The 2.5 line works with
+# Tauri 2.13 and tauri-plugin-deep-link 2.6.
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "~2.5.4", features = ["deep-link"] }
 

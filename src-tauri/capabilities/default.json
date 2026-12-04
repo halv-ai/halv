@@ -1,10 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main Halv window can call every app command except the tray panel commands.",
+  "description": "The main Halv window can call every app command except the tray panel commands. The core commands that Tauri 2.13 added to core:default stay denied.",
   "webviews": ["main"],
   "permissions": [
     "core:default",
+    "core:path:deny-resolve-external-bin",
+    "core:tray:deny-set-icon-templated",
+    "core:tray:deny-set-native-icon",
+    "core:tray:deny-set-show-menu-on-right-click",
+    "core:tray:deny-show-menu",
     "deep-link:default",
     "dialog:allow-open",
     "dialog:allow-save",

@@ -256,28 +256,10 @@ jobs:
       - name: Build the halv-supervisor sidecar
         run: node scripts/build-supervisor.mjs
 
-      # tauri-build embeds the app manifest only in the halv binary. Without a
-      # manifest, Windows loads Common Controls 5, and the lib test binary
-      # stops at start with STATUS_ENTRYPOINT_NOT_FOUND. The linker embeds
-      # this manifest in the test binary. Only this job uses it, so the
-      # release build does not change.
-      - name: Write the Common Controls 6 manifest for the test binary
-        shell: pwsh
-        run: |
-          Set-Content -Encoding utf8 -Path (Join-Path $env:RUNNER_TEMP 'halv-tests.manifest') -Value @'
-          <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-            <dependency>
-              <dependentAssembly>
-                <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*" />
-              </dependentAssembly>
-            </dependency>
-          </assembly>
-          '@
-
-      # Only --lib: the halv binary already has the Tauri manifest, and a
-      # second one does not link. On Linux, src/main.rs has no tests and the
-      # crate has no doc tests, so --lib runs every Rust test.
+      # tauri-build 2.8 embeds the app manifest, including Common Controls 6,
+      # in the lib test binary. Do not embed a second manifest: the linker
+      # rejects the duplicate resource (CVT1100).
+      # Use --lib: src/main.rs has no tests and the crate has no doc tests.
       # The tests in .github/windows-known-test-failures.txt fail on Windows
       # today and are skipped, so a new failure stands out.
       # Each name in that file must match exactly one test. A name that
@@ -286,8 +268,6 @@ jobs:
       - name: Run Rust tests
         working-directory: src-tauri
         shell: pwsh
-        env:
-          RUSTFLAGS: -C link-arg=/MANIFEST:EMBED -C link-arg=/MANIFESTINPUT:${{ runner.temp }}\halv-tests.manifest
         run: |
           $known = @(Get-Content (Join-Path $env:GITHUB_WORKSPACE '.github/windows-known-test-failures.txt') |
             ForEach-Object { $_.Trim() } |
