@@ -183,6 +183,8 @@ import {
 import type { SettingsConnectionsRequest } from "./components/SettingsConnections";
 import { WALLET_PROVIDERS, type WalletAccount, type WalletProvider } from "./accountWallet";
 import { useWalletSnapshot } from "./components/AccountWallet";
+import { WalletReconnectNotice } from "./components/WalletReconnectNotice";
+import { reconnectTargetForAgent } from "./walletReconnect";
 import { TaskFindBar } from "./components/TaskFindBar";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import {
@@ -4103,12 +4105,15 @@ function App() {
   const stripAgents = useMemo(
     () =>
       (["claude", "codex", "gemini", "antigravity", "kimi", "zai", "grok"] as const).map(
-        (kind) => ({
-          kind,
-          ready: terminalSplitAgentChoice(agentSessionsState.laneOptions, kind).ready,
-        }),
+        (kind) => {
+          const ready = terminalSplitAgentChoice(agentSessionsState.laneOptions, kind).ready;
+          // An active account that must sign in again keeps its agent in
+          // the "+" menu, with the sign-in as its action.
+          const signIn = !ready && reconnectTargetForAgent(walletSnapshot.state, kind) !== null;
+          return { kind, ready, signIn };
+        },
       ),
-    [agentSessionsState.laneOptions],
+    [agentSessionsState.laneOptions, walletSnapshot.state],
   );
   const launcherChoices = useMemo(
     () =>
@@ -10968,6 +10973,10 @@ function App() {
                     }}
                     onPlusAgent={(kind) => void startAgentTab(kind as AgentKind)}
                     onPlusAgentSettings={() => openConnectionsSettings(null)}
+                    onPlusAgentSignIn={(kind) => {
+                      const target = reconnectTargetForAgent(walletSnapshot.state, kind);
+                      if (target) openConnectionsSettings(target.provider, target.account);
+                    }}
                     onPlusTextConversation={startTextConversation}
                     onPlusNewTerminal={shellTabsOn ? () => void openShellTab() : undefined}
                     onPlusReopen={reopenClosedTab}
@@ -11448,6 +11457,8 @@ function App() {
               </button>
             </div>
           ) : null}
+
+          <WalletReconnectNotice onSignIn={openConnectionsSettings} />
         </header>
 
         {showConsentBanner ? <ConsentAskBanner /> : null}

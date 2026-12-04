@@ -530,6 +530,24 @@ test("'+' menu: terminal first, default agent first with Option+Cmd+T on macOS o
   assert.ok(early.some((item) => item.type === "item" && item.id === "no-agents" && item.disabled));
 });
 
+test("plus menu: an agent whose active account must sign in again stays, with the sign-in as its action", () => {
+  const items = (agents: { kind: string; ready: boolean; signIn?: boolean }[]) =>
+    plusMenuItems({ platform: "mac", agents, defaultAgent: "claude", shellTabs: false, reopen: { shown: false, available: false } })
+      .map((item) => (item.type === "item" ? item.id : item.type === "separator" ? "-" : `${item.type}:${item.agentKind}`));
+  // The sign-in comes after the ready agents and takes no chord.
+  assert.deepEqual(
+    items([{ kind: "claude", ready: false, signIn: true }, { kind: "codex", ready: true }, { kind: "kimi", ready: false }]),
+    ["agent:codex", "agent-sign-in:claude", "-", "text-conversation", "-", "agent-settings"],
+  );
+  // Only a sign-in: "No agents ready" does not show.
+  assert.deepEqual(
+    items([{ kind: "claude", ready: false, signIn: true }]),
+    ["agent-sign-in:claude", "-", "text-conversation", "-", "agent-settings"],
+  );
+  // A ready agent never shows a sign-in.
+  assert.deepEqual(items([{ kind: "claude", ready: true, signIn: true }]).slice(0, 1), ["agent:claude"]);
+});
+
 test("reveal: the tab of the session, else open the conversation, else background; reveal never writes", () => {
   const facts = makeFacts([conv("a", 1, "wt-a"), conv("closed", 1, "primary-1"), conv("arch", 1, "primary-1", { archived: true })], baseWorkspaces);
   const { state } = run(

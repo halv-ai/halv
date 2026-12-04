@@ -150,3 +150,68 @@ export function nativeRestartStaleSessions(ids: {
     },
   ];
 }
+
+/**
+ * The wallet of `src-tauri/src/wallet/tests/fixtures/wallet-1.0.6.json`
+ * after an upgrade: the active Claude account used an Orca folder, so it
+ * must sign in again. With `otherConnected`, the native Codex account stays
+ * active. Without it, Codex runs no account.
+ */
+export function wallet106State(otherConnected: boolean): WalletState {
+  const createdAt = "2026-11-20T14:03:11+00:00";
+  const legacy = {
+    email: "legacy@example.com",
+    folderMissing: false,
+    managed: false,
+    needsSignIn: true,
+    createdAt,
+  };
+  return {
+    claude: {
+      activeId: "legacy-claude",
+      systemDefault: { email: null, plan: null },
+      accounts: [{ ...legacy, id: "legacy-claude", organizationName: "Legacy Org", plan: null }],
+    },
+    codex: {
+      activeId: otherConnected ? "native-codex" : null,
+      systemDefault: { email: null, plan: null },
+      accounts: [
+        {
+          id: "native-codex",
+          email: "native@example.com",
+          organizationName: null,
+          plan: "plus",
+          folderMissing: false,
+          managed: true,
+          createdAt,
+        },
+        { ...legacy, id: "legacy-codex", organizationName: null, plan: null },
+      ],
+    },
+    recovered: false,
+  };
+}
+
+/** `wallet106State` after the Claude account signed in again in Halv. */
+export function wallet106SignedInAgainState(): WalletState {
+  const state = wallet106State(true);
+  state.claude.accounts = state.claude.accounts.map((account) => ({
+    ...account,
+    plan: "max",
+    managed: true,
+    needsSignIn: false,
+  }));
+  return state;
+}
+
+/** The pane that still runs the old sign-in of the same Claude account. */
+export function wallet106SignedInAgainStaleSessions(claudeSessionId: string): WalletStaleSession[] {
+  return [
+    {
+      sessionId: claudeSessionId,
+      provider: "claude",
+      previousAccountId: "legacy-claude",
+      nextAccountId: "legacy-claude",
+    },
+  ];
+}

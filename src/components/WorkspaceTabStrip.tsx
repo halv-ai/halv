@@ -96,6 +96,8 @@ type WorkspaceTabStripProps = {
   /** "Text conversation": the composer for a chat conversation (ADR 0020). */
   onPlusTextConversation: () => void;
   onPlusAgentSettings: () => void;
+  /** An agent whose active account must sign in again: open that sign-in. */
+  onPlusAgentSignIn?: (agentKind: string) => void;
   onPlusNewTerminal?: () => void;
   /** A new title for a tab. For a shell tab, an empty title restores the
    *  default. The strip calls it only when the title changed. */
@@ -144,6 +146,7 @@ export function WorkspaceTabStrip({
   onPlusAgent,
   onPlusTextConversation,
   onPlusAgentSettings,
+  onPlusAgentSignIn,
   onPlusNewTerminal,
   onRename,
   onMove,
@@ -618,6 +621,7 @@ export function WorkspaceTabStrip({
         items={plusItems}
         onAgent={onPlusAgent}
         onAgentSettings={onPlusAgentSettings}
+        onAgentSignIn={onPlusAgentSignIn}
         onTextConversation={onPlusTextConversation}
         onNewTerminal={onPlusNewTerminal}
         onReopen={onPlusReopen}
@@ -907,6 +911,7 @@ function PlusMenu({
   onAgent,
   onTextConversation,
   onAgentSettings,
+  onAgentSignIn,
   onNewTerminal,
   onReopen,
 }: {
@@ -915,6 +920,7 @@ function PlusMenu({
   onAgent: (agentKind: string) => void;
   onTextConversation: () => void;
   onAgentSettings: () => void;
+  onAgentSignIn?: (agentKind: string) => void;
   onNewTerminal?: () => void;
   onReopen?: () => void;
 }) {
@@ -1008,6 +1014,26 @@ function PlusMenu({
                   <AgentGlyph kind={item.agentKind} size={12} />
                   <span className="workspace-tab-menu-label">{agentLabel(item.agentKind)}</span>
                   {item.shortcut ? <kbd>{item.shortcut}</kbd> : null}
+                </button>
+              );
+            }
+            if (item.type === "agent-sign-in") {
+              return (
+                <button
+                  aria-label={t("{agent}: sign in again", { agent: agentLabel(item.agentKind) })}
+                  className="workspace-tab-menu-item"
+                  data-agent-sign-in={item.agentKind}
+                  disabled={!onAgentSignIn}
+                  key={`agent-sign-in-${item.agentKind}`}
+                  onClick={() => {
+                    if (onAgentSignIn) choose(() => onAgentSignIn(item.agentKind));
+                  }}
+                  role="menuitem"
+                  type="button"
+                >
+                  <AgentGlyph kind={item.agentKind} size={12} />
+                  <span className="workspace-tab-menu-label">{agentLabel(item.agentKind)}</span>
+                  <span className="workspace-tab-menu-badge">{t("Sign in again")}</span>
                 </button>
               );
             }

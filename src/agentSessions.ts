@@ -325,18 +325,7 @@ export function isResumeTranscriptMissing(cause: unknown) {
   return message.startsWith(RESUME_TRANSCRIPT_MISSING_ERROR);
 }
 
-/**
- * The error prefix of a resume when only the folder of an account that is
- * no longer in the wallet has the transcript, and Halv could not copy it.
- */
-export const RESUME_TRANSCRIPT_ORPHANED_ERROR = "resume-transcript-orphaned:";
-
 export function resumeErrorMessage(cause: unknown, t: Translate) {
-  const message = cause instanceof Error ? cause.message : String(cause);
-  // The user cannot switch back to an account that is gone.
-  if (message.startsWith(RESUME_TRANSCRIPT_ORPHANED_ERROR)) {
-    return t("Halv could not copy this conversation from an account that is no longer in Halv. Select Start fresh to start a new conversation.");
-  }
   return isResumeTranscriptMissing(cause)
     ? t("This conversation is not available on the active account. Switch to the account that started it, then select Resume.")
     : errorMessage(cause);

@@ -897,7 +897,13 @@ export function bulkCloseConfirm(tabs: ReadonlyArray<readonly ClosePaneFact[]>) 
 
 export type MenuPlatform = "mac" | "windows" | "linux";
 
-export type PlusMenuAgent = { kind: string; ready: boolean };
+export type PlusMenuAgent = {
+  kind: string;
+  ready: boolean;
+  // The agent cannot start because its active account must sign in again
+  // in Halv. The menu shows it with the sign-in as its action.
+  signIn?: boolean;
+};
 
 export type PlusMenuItem =
   | {
@@ -907,6 +913,7 @@ export type PlusMenuItem =
       disabled: boolean;
     }
   | { type: "agent"; agentKind: string; shortcut: string | null }
+  | { type: "agent-sign-in"; agentKind: string }
   | { type: "separator" };
 
 /** The chord of a new shell tab (ADR 0010). */
@@ -931,7 +938,9 @@ export function readyAgentsInOrder(
 }
 
 /** The "+" menu of a strip. The default agent comes first, and only macOS
- *  gets its Option+Cmd+T chord. Agents that are not ready stay out.
+ *  gets its Option+Cmd+T chord. Agents that are not ready stay out, except
+ *  an agent whose active account must sign in again: it shows after the
+ *  ready agents and opens the sign-in.
  *  `shellTabs` (S5b) and `reopen` (S7) show their items. "Text
  *  conversation" opens the composer for a chat conversation, also in Pro
  *  mode (ADR 0020). */
@@ -956,7 +965,8 @@ export function plusMenuItems(input: {
     );
   }
   const ready = readyAgentsInOrder(input.agents, input.defaultAgent);
-  if (ready.length === 0) {
+  const signIn = input.agents.filter((agent) => !agent.ready && agent.signIn);
+  if (ready.length === 0 && signIn.length === 0) {
     items.push({ type: "item", id: "no-agents", shortcut: null, disabled: true });
   }
   for (const agent of ready) {
@@ -965,6 +975,9 @@ export function plusMenuItems(input: {
       agentKind: agent.kind,
       shortcut: agent.kind === input.defaultAgent ? newAgentShortcut(input.platform) : null,
     });
+  }
+  for (const agent of signIn) {
+    items.push({ type: "agent-sign-in", agentKind: agent.kind });
   }
   items.push({ type: "separator" }, {
     type: "item",

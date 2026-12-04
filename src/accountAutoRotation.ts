@@ -3,7 +3,7 @@
 // active Claude account between the start percent and the latest percent of
 // the binding window. Below the latest percent, Halv waits until no Claude
 // pane is busy. At the latest percent, Halv switches at once. The switch
-// uses the normal select path, so Orca stays the single writer (ADR 0013).
+// uses the normal select path, so the wallet stays the single writer.
 import {
   ACCOUNT_SWAP_NOTICE_PERCENT,
   accountSwapTarget,

@@ -58,6 +58,14 @@ export const FEATURE_STATE_NAMES = [
   "account-restart-light",
   "wallet-legacy",
   "wallet-legacy-gate",
+  "wallet-106-active-legacy-dark",
+  "wallet-106-active-legacy-light",
+  "wallet-106-gate-optional-dark",
+  "wallet-106-gate-optional-light",
+  "wallet-106-gate-alone-dark",
+  "wallet-106-gate-alone-light",
+  "wallet-106-signed-in-again-dark",
+  "wallet-106-signed-in-again-light",
   "connect-gate-claude-missing",
   "connect-gate-claude-signed-out",
   "account-swap-dark",
@@ -119,7 +127,19 @@ export type HarnessFixtureConfig = {
   // The 0.8.0 hero of halv.ai: a folder group, workspace tabs and a split
   // of Claude Code and Codex (marketing-workspace.ts).
   marketingWorkspace?: boolean;
-  wallet?: "native" | "native-limit" | "native-restart" | "legacy" | "legacy-gate";
+  // "wallet-1.0.6": the wallet of the Rust fixture `wallet-1.0.6.json`, with
+  // an active Claude account that must sign in again and a native Codex
+  // account. "-alone": no other provider is connected. "-signed-in-again":
+  // the Claude account signed in again while a pane runs its old sign-in.
+  wallet?:
+    | "native"
+    | "native-limit"
+    | "native-restart"
+    | "legacy"
+    | "legacy-gate"
+    | "wallet-1.0.6"
+    | "wallet-1.0.6-alone"
+    | "wallet-1.0.6-signed-in-again";
   // "none" starts with no project, as a new viewer does.
   projects?: "none";
   update?: AppUpdateHarnessState;
@@ -255,6 +275,59 @@ const NEW_CONNECT_FIXTURE = {
   account: "signed-out",
   projects: "none",
 } as const satisfies HarnessFixtureConfig;
+
+type Wallet106StateName = `wallet-106-${
+  | "active-legacy"
+  | "gate-optional"
+  | "gate-alone"
+  | "signed-in-again"}-${"dark" | "light"}`;
+
+// An upgrade from 1.0.6 with the wallet of the Rust fixture
+// `wallet-1.0.6.json`: the active Claude account must sign in again.
+function wallet106States(): Record<Wallet106StateName, HarnessStateDefinition> {
+  const states: Partial<Record<Wallet106StateName, HarnessStateDefinition>> = {};
+  for (const theme of ["dark", "light"] as const) {
+    // The running app, with the native Codex account active. The mock has
+    // no saved Anthropic key here, so only the wallet decides whether
+    // Claude can launch.
+    states[`wallet-106-active-legacy-${theme}`] = {
+      fixture: { ...WORKSPACE_TABS_FIXTURE, wallet: "wallet-1.0.6" },
+      onboarding: "dismissed",
+      bootstrap: "none",
+      readyText: "Docs refresh sweep",
+      theme,
+      agentSessionProMode: true,
+    };
+    // The gate when Codex is connected: the optional state.
+    states[`wallet-106-gate-optional-${theme}`] = {
+      fixture: { ...NEW_CONNECT_FIXTURE, wallet: "wallet-1.0.6", agentClis: "claude-signed-out" },
+      onboarding: "available",
+      bootstrap: "none",
+      readyText: "You're connected. Let's use it.",
+      welcome: "unseen",
+      theme,
+    };
+    // The gate when no provider is connected: the required state.
+    states[`wallet-106-gate-alone-${theme}`] = {
+      fixture: { ...NEW_CONNECT_FIXTURE, wallet: "wallet-1.0.6-alone", agentClis: "claude-signed-out" },
+      onboarding: "available",
+      bootstrap: "none",
+      readyText: "Bring the account you already use.",
+      welcome: "unseen",
+      theme,
+    };
+    // A Claude pane still runs the old sign-in of the same account.
+    states[`wallet-106-signed-in-again-${theme}`] = {
+      fixture: { ...AGENT_STATUS_FIXTURE, wallet: "wallet-1.0.6-signed-in-again" },
+      onboarding: "dismissed",
+      bootstrap: "open-agent-status",
+      readyText: null,
+      theme,
+      agentSessionProMode: true,
+    };
+  }
+  return states as Record<Wallet106StateName, HarnessStateDefinition>;
+}
 
 export const HARNESS_STATES = {
   welcome: {
@@ -621,6 +694,7 @@ export const HARNESS_STATES = {
     readyText: "Bring the account you already use.",
     welcome: "unseen",
   },
+  ...wallet106States(),
   // A new user with no project who connects Claude Code from the gate, then
   // starts the first task (the onboarding specs).
   "connect-gate-claude-missing": {

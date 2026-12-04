@@ -51,6 +51,9 @@ import {
   nativeRestartWalletState,
   nativeWalletState,
   walletWithLegacyAccounts,
+  wallet106SignedInAgainStaleSessions,
+  wallet106SignedInAgainState,
+  wallet106State,
 } from "./wallet-fixtures.ts";
 import {
   setIpcTransport,
@@ -799,11 +802,28 @@ export class FixtureTransport implements Transport {
       case "legacy-gate":
         this.wallet = walletWithLegacyAccounts(state.fixture.wallet === "legacy");
         break;
+      case "wallet-1.0.6":
+      case "wallet-1.0.6-alone":
+        this.wallet = wallet106State(state.fixture.wallet === "wallet-1.0.6");
+        break;
+      case "wallet-1.0.6-signed-in-again":
+        this.wallet = wallet106SignedInAgainState();
+        this.walletStale = wallet106SignedInAgainStaleSessions(
+          MARKETING_PRO_SPLIT_SESSION_IDS.bypass,
+        );
+        break;
     }
     this.credentialProfiles =
       state.fixture.credentials === "none"
         ? []
         : clone(AGENT_SESSION_CREDENTIAL_PROFILES);
+    // An upgrade from 1.0.6 without an Anthropic key: only the wallet
+    // decides whether Claude can launch.
+    if (state.fixture.wallet === "wallet-1.0.6") {
+      this.credentialProfiles = this.credentialProfiles.filter(
+        (profile) => profile.provider !== "anthropic",
+      );
+    }
     if (
       state.fixture.credentials === "chatgpt" ||
       state.fixture.credentials === "codex"
@@ -2650,7 +2670,7 @@ export class FixtureTransport implements Transport {
                   lane.loggedIn === null
                     ? null
                     : this.agentLogins.has(agent.agentKind) ||
-                      ((agent.agentKind === "claude" || agent.agentKind === "codex") && this.wallet[agent.agentKind].activeId !== null),
+                      ((agent.agentKind === "claude" || agent.agentKind === "codex") && this.walletActiveSignedIn(agent.agentKind)),
                 credentialProfiles: provider
                   ? this.credentialProfiles.filter(
                       (profile) =>
@@ -2749,6 +2769,16 @@ export class FixtureTransport implements Transport {
         };
       case "agent_login_launch": {
         const agentKind = stringArg(args, "agentKind");
+        // As Rust `sign_in_required`: no CLI launches with an active account
+        // that must sign in again in Halv.
+        if (
+          (agentKind === "claude" || agentKind === "codex") &&
+          this.walletActiveNeedsSignIn(agentKind)
+        ) {
+          throw new Error(
+            `Sign in to this ${agentKind === "claude" ? "Claude" : "Codex"} account in Halv before you use it. Select Sign in beside the account.`,
+          );
+        }
         if (this.state.fixture.chatGptLogin === "pending") {
           return new Promise<never>(() => undefined);
         }
@@ -3556,6 +3586,16 @@ export class FixtureTransport implements Transport {
 
   /** Marks the finished turns of a pane as read, as the Rust store does. */
   // A stopped pane no longer runs the old account.
+  /** As Rust: the active account has a native login. */
+  private walletActiveSignedIn(provider: WalletProvider) {
+    return this.wallet[provider].activeId !== null && !this.walletActiveNeedsSignIn(provider);
+  }
+
+  private walletActiveNeedsSignIn(provider: WalletProvider) {
+    const { activeId, accounts } = this.wallet[provider];
+    return accounts.some((account) => account.id === activeId && account.needsSignIn === true);
+  }
+
   private liveStaleSessions() {
     return clone(
       this.walletStale.filter((stale) =>

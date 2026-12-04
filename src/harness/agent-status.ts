@@ -13,7 +13,7 @@ import { FIXED_VISUAL_NOW } from "./states.ts";
 
 // The account restart and account rotation states reuse these panes.
 export function isAgentStatusStateName(stateName: string) {
-  return /^(agent-status|account-restart|account-rotation-busy)-(dark|light)$/.test(stateName);
+  return /^(agent-status|account-restart|account-rotation-busy|wallet-106-signed-in-again)-(dark|light)$/.test(stateName);
 }
 
 export const AGENT_STATUS_SESSION_IDS = {
