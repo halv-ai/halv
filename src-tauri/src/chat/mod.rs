@@ -16619,7 +16619,7 @@ mod tests {
     #[test]
     fn handoff_background_title_leaves_an_untitled_chat_available_for_an_ordinary_send() {
         let fixture = TestPreferences::new("handoff-background-title");
-        let storage = Storage::open(&fixture.directory.join("chat.sqlite3")).unwrap();
+        let storage = Storage::open(fixture.directory.join("chat.sqlite3")).unwrap();
         let model = "gpt-5.5";
         let conversation_id = storage.ensure_conversation(None, "", model, None).unwrap();
         let default_title = storage
@@ -17090,7 +17090,7 @@ mod tests {
     fn handoff_background_memory_never_loads_or_sends_the_exchange() {
         let fixture = TestPreferences::new("handoff-background-memory");
         fixture.set_memories_enabled(true).unwrap();
-        let storage = Storage::open(&fixture.directory.join("chat.sqlite3")).unwrap();
+        let storage = Storage::open(fixture.directory.join("chat.sqlite3")).unwrap();
         let project = storage
             .upsert_project("Fixture", &fixture.directory.to_string_lossy())
             .unwrap();
