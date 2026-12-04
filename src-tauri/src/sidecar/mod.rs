@@ -5801,7 +5801,7 @@ exit 23
     }
 
     #[test]
-    fn occupied_requested_port_selects_unused_loopback_port_and_updates_manager() {
+    fn occupied_requested_port_selects_a_different_port_and_updates_manager() {
         let Some(fake) = FakeStatsServer::start(None) else {
             return;
         };
@@ -5811,11 +5811,10 @@ exit 23
             .select_start_port(manager.requested_port())
             .expect("occupied preferred port should fall back");
 
+        // Selection releases the listener. It does not reserve the port for the child.
+        assert_ne!(selected, 0);
         assert_ne!(selected, fake.port);
         assert_eq!(manager.port(), selected);
-        let probe = TcpListener::bind(("127.0.0.1", selected))
-            .expect("selected port should still be unused before child spawn");
-        drop(probe);
         assert_eq!(fake.request_count(), 0);
     }
 
