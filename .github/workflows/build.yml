@@ -288,6 +288,9 @@ jobs:
           $skips = @($known | ForEach-Object { '--skip'; $_ })
           cargo test --locked --lib -- --skip live_ @skips
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check effective IPC permissions
+        working-directory: src-tauri
+        run: cargo test --locked --test ipc_acl_snapshot
 
   validate-release:
     name: Validate release
