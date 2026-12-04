@@ -53,14 +53,13 @@ async function waitForClaudeUsage(page: Page) {
 }
 
 for (const theme of ["dark", "light"] as const) {
-  test(`the swap notice offers the account with the most room in ${theme} mode`, async ({ page }) => {
+  test(`the swap notice offers an eligible native account in ${theme} mode`, async ({ page }) => {
     await openVisualState(page, `account-swap-${theme}`);
     const notice = swapNotice(page);
     await expect(notice).toContainText("Claude usage is at 92%");
     await expect(notice).toContainText("dev@acme.example · resets in 41m");
-    // research@ is at 92 % too, so personal@ (64 % at most) has the most room.
     await expect(notice).toContainText(
-      "Switch to auditor.personal@example.com? It has used 64% of its limits.",
+      "Switch to auditor.personal@example.com? Halv does not know its usage yet.",
     );
     await expect(notice.getByRole("button", { name: "Switch account", exact: true })).toBeVisible();
 
@@ -492,27 +491,20 @@ test("below the start percent, nothing rotates and the assisted card stays away"
   await waitForClaudeUsage(page);
   const pill = page.locator('[data-status-provider="claude"]');
   await expect(pill).toContainText("92% used");
-  // Give a rotation or a card the time that a switch takes in Orca mode.
+  // Leave time for a rotation or an assisted notice to appear.
   await page.waitForTimeout(1_000);
   await expect(pill).toHaveAttribute("title", "Claude · dev@acme.example");
   await expect(rotationCard(page)).toHaveCount(0);
   await expect(swapNotice(page)).toHaveCount(0);
 });
 
-test("without a target below the start percent, the assisted card is the fallback", async ({ page }) => {
-  // personal@ is at 64 % and research@ at 92 %: none is below 50 %.
+test("rotation can move through native accounts with no inactive usage samples", async ({ page }) => {
   await turnOnRotation(page, { startPercent: 50, latestPercent: 99 });
   await openVisualState(page, "account-swap-dark");
-  const notice = swapNotice(page);
-  await expect(notice).toContainText("Claude usage is at 92%");
-  await expect(notice).toContainText(
-    "Switch to auditor.personal@example.com? It has used 64% of its limits.",
-  );
-  await expect(rotationCard(page)).toHaveCount(0);
-  await expect(page.locator('[data-status-provider="claude"]')).toHaveAttribute(
-    "title",
-    "Claude · dev@acme.example",
-  );
+  // After the first switch, the native 64% weekly sample triggers another rotation.
+  await expect(rotationCard(page)).toContainText("Switched Claude to research@lab.example");
+  await expect(rotationCard(page)).toContainText("auditor.personal@example.com reached 64% of its limit.");
+  await expect(swapNotice(page)).toHaveCount(0);
 });
 
 test("the rotation waits for the Claude turns to end", async ({ page }) => {
@@ -577,123 +569,26 @@ async function openConnections(page: Page, state: string) {
   return dialog;
 }
 
-test("the account owner switch moves the accounts from Orca to Halv and back", async ({ page }) => {
-  const dialog = await openConnections(page, "status-bar-orca");
-  const owner = dialog.locator("[data-accounts-owner-setting]");
-  const toggle = owner.getByRole("checkbox", { name: /^Manage accounts in Halv only/ });
-  // Orca owns the accounts only after an explicit `orca` choice.
-  await expect(toggle).not.toBeChecked();
-  await expect(owner).toContainText("Halv stops syncing accounts with Orca.");
-  await expect(dialog.getByText("Synced with Orca").first()).toBeVisible();
-  const importar = owner.getByRole("button", { name: "Import accounts from Orca" });
-  await expect(importar).toHaveCount(0);
-
-  // The change applies at once, without a restart.
-  await toggle.check();
-  await expect(toggle).toBeChecked();
-  await expect(dialog.getByText("Synced with Orca")).toHaveCount(0);
-  await expect(importar).toBeVisible();
-
-  await toggle.uncheck();
-  await expect(toggle).not.toBeChecked();
-  await expect(dialog.getByText("Synced with Orca").first()).toBeVisible();
-});
-
-test("without Orca and without a choice, the account owner switch stays away", async ({ page }) => {
-  const dialog = await openConnections(page, "marketing-app-dark");
-  await expect(dialog.getByRole("checkbox", { name: /^Rotate Claude accounts automatically/ })).toBeVisible();
-  await expect(dialog.locator("[data-accounts-owner-setting]")).toHaveCount(0);
-});
-
-
-test("a failed Orca import at startup says why and offers Import from Orca", async ({ page }) => {
-  const dialog = await openConnections(page, "orca-import-failed");
-  const failure = dialog.locator("[data-orca-import-failure]");
-  await expect(failure).toContainText("Halv could not import your Orca accounts.");
-  await expect(failure).toContainText("Halv could not read Orca's accounts. Quit Orca, then try again.");
-  // Halv owns the accounts by default, also with Orca on the computer.
-  await expect(dialog.getByText("Synced with Orca")).toHaveCount(0);
-  await expect(dialog.getByRole("checkbox", { name: /^Manage accounts in Halv only/ })).toBeChecked();
-
-  await failure.getByRole("button", { name: "Import from Orca" }).click();
-  await expect(failure).toHaveCount(0);
-  const claude = dialog.getByRole("group", { name: "Claude accounts" });
-  const codex = dialog.getByRole("group", { name: "Codex accounts" });
-  await expect(claude.getByText("dev@acme.example")).toBeVisible();
-  await expect(codex.getByText("ops@acme.example")).toBeVisible();
-});
-
-test("a failed Orca import at startup shows in the status bar switcher", async ({ page }, testInfo) => {
-  await page.goto("/ux-audit.html?state=orca-import-failed");
-  for (const provider of ["claude", "codex"] as const) {
-    const name = provider === "claude" ? "Claude" : "Codex";
-    await page.locator(`[data-status-provider="${provider}"]`).click();
-    const popover = page.getByRole("dialog", { name: `${name} usage and accounts` });
-    const failure = popover.locator("[data-orca-import-failure]");
-    await expect(failure).toContainText("Halv could not import your Orca accounts.");
-    await expect(failure).toContainText("Halv could not read Orca's accounts. Quit Orca, then try again.");
-    await expect(failure.getByRole("button", { name: "Import from Orca", exact: true })).toBeEnabled();
-    await expect(popover).not.toContainText("Synced with Orca");
-    await popover.screenshot({ path: testInfo.outputPath(`orca-import-failed-${provider}.png`) });
-    await page.keyboard.press("Escape");
-    await expect(popover).toBeHidden();
-  }
-
-  await page.locator('[data-status-provider="claude"]').click();
-  const claude = page.getByRole("dialog", { name: "Claude usage and accounts" });
-  await claude.locator("[data-orca-import-failure]").getByRole("button", { name: "Import from Orca" }).click();
-  await expect(claude.locator("[data-orca-import-failure]")).toHaveCount(0);
-  await expect(claude.getByRole("group", { name: "Claude accounts" })).toContainText("dev@acme.example");
-  // As at startup, the import keeps the account that Orca had active.
-  await expect(claude.getByRole("button", { name: /^dev@acme\.example active/ })).toBeVisible();
-  await page.keyboard.press("Escape");
-
-  // The import fills both lists, so the Codex switcher has no failure left.
-  await page.locator('[data-status-provider="codex"]').click();
-  const codex = page.getByRole("dialog", { name: "Codex usage and accounts" });
-  await expect(codex.getByRole("group", { name: "Codex accounts" })).toContainText("ops@acme.example");
-  await expect(codex.locator("[data-orca-import-failure]")).toHaveCount(0);
-});
-
-test("a failed Orca import with no connection shows on the connect gate, not the welcome screen", async ({ page }, testInfo) => {
-  await page.goto("/ux-audit.html?state=orca-import-failed-gate");
-  // The user had accounts in Orca, so Halv does not greet a new user.
+test("the connect gate signs in to a retained wallet account", async ({ page }) => {
+  await page.goto("/ux-audit.html?state=wallet-legacy-gate");
   await expect(page.getByRole("heading", { name: "Bring the account you already use." })).toBeVisible();
-  await expect(page.getByText("More getting it done.", { exact: true })).toHaveCount(0);
-  const failure = page.locator("[data-orca-import-failure]");
-  await expect(failure).toContainText("Halv could not import your Orca accounts.");
-  await expect(failure).toContainText("Halv could not read Orca's accounts. Quit Orca, then try again.");
-  await page.screenshot({ path: testInfo.outputPath("orca-import-failed-gate.png") });
-
-  await failure.getByRole("button", { name: "Import from Orca", exact: true }).click();
-  await expect(failure).toHaveCount(0);
-  // The import keeps Orca's active Claude account, so Claude is connected
-  // and the gate lets the user go on without a new sign-in.
+  await expect(page.getByRole("button", { name: "Sign in as ops@acme.example" })).toBeEnabled();
+  await page.getByRole("button", { name: "Sign in as research@lab.example" }).click();
+  const signIn = page.getByRole("region", { name: "Add Claude account" });
+  await expect(signIn).toContainText("In the terminal, sign in to Claude as research@lab.example.");
+  await signIn.getByRole("button", { name: "Save account" }).click();
   await expect(page.getByText("One account connected. You're ready.")).toBeVisible();
   await page.getByRole("button", { name: /^Choose my first task/ }).click();
   await page.locator('[data-status-provider="claude"]').click();
   const claude = page.getByRole("dialog", { name: "Claude usage and accounts" });
-  await expect(claude.getByRole("button", { name: /^dev@acme\.example active/ })).toBeVisible();
+  await expect(claude.getByRole("button", { name: /^research@lab\.example active/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "I'll start with my own question", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^Response options: Opus 5\.5/ })).toBeVisible();
 });
 
-test("the status bar shows a failed Orca import also for a provider without a pill", async ({ page }, testInfo) => {
-  await page.goto("/ux-audit.html?state=orca-import-failed");
-  const failureChip = page.locator("[data-orca-import-failure-chip]");
-  await expect(failureChip).toHaveText(/Orca import failed/);
-  await page.getByRole("region", { name: "Status bar" }).screenshot({ path: testInfo.outputPath("orca-import-failed-status-bar.png") });
-  await expect(failureChip).toHaveAttribute("title", "Halv could not read Orca's accounts. Quit Orca, then try again.");
-  await failureChip.click();
-  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
-  const failure = dialog.locator("[data-orca-import-failure]");
-  await expect(failure).toContainText("Halv could not import your Orca accounts.");
-  await failure.getByRole("button", { name: "Import from Orca" }).click();
-  await expect(failure).toHaveCount(0);
-  await expect(failureChip).toHaveCount(0);
-});
-
-test("Halv mode adds Claude and Codex accounts with its own sign-in", async ({ page }) => {
-  const dialog = await openConnections(page, "orca-import-failed");
-  await expect(dialog.getByText("Synced with Orca")).toHaveCount(0);
+test("adds Claude and Codex accounts with native sign-in", async ({ page }) => {
+  const dialog = await openConnections(page, "status-bar-wallet");
   for (const [provider, group] of [["Claude", "Claude accounts"], ["Codex", "Codex accounts"]] as const) {
     const accounts = dialog.getByRole("group", { name: group });
     const before = await accounts.getByRole("radio").count();
@@ -705,28 +600,10 @@ test("Halv mode adds Claude and Codex accounts with its own sign-in", async ({ p
     await expect(add).toHaveCount(0);
     await expect(accounts.getByRole("radio")).toHaveCount(before + 1);
   }
-  // No add goes through Orca.
-  await expect(dialog.getByText(/Orca now adds Claude accounts|could not (find|reach) (the )?Orca/)).toHaveCount(0);
-});
-
-test("importa as pastas do Orca e pede login para o Claude legado", async ({ page }) => {
-  const dialog = await openConnections(page, "orca-import");
-  const importar = dialog.getByRole("button", { name: "Import accounts from Orca" });
-  await importar.click();
-  await expect(dialog.getByText("Linked: 3 · Need sign-in: 1 · Unchanged: 0")).toBeVisible();
-  const claude = dialog.getByRole("group", { name: "Claude accounts" });
-  const codex = dialog.getByRole("group", { name: "Codex accounts" });
-  await expect(claude.getByText("dev@acme.example")).toBeVisible();
-  await expect(codex.getByText("ops@acme.example")).toBeVisible();
-  await expect(claude.getByRole("button", { name: "Sign in as research@lab.example" })).toBeVisible();
-  await importar.click();
-  await expect(dialog.getByText("Linked: 0 · Need sign-in: 0 · Unchanged: 4")).toBeVisible();
-  await expect(claude.getByText("research@lab.example")).toHaveCount(1);
 });
 
 test("a wallet row shows its full text in a tooltip, and its sign-in link is a 24 px target", async ({ page }) => {
-  const dialog = await openConnections(page, "orca-import");
-  await dialog.getByRole("button", { name: "Import accounts from Orca" }).click();
+  const dialog = await openConnections(page, "wallet-legacy");
   const claude = dialog.getByRole("group", { name: "Claude accounts" });
   // The row truncates a long email and reason. The tooltip has all of it.
   await expect(claude.getByText("research@lab.example")).toHaveAttribute("title", "research@lab.example");

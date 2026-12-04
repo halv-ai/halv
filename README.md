@@ -20,6 +20,12 @@ Download the latest release from
 Releases before 1.0.2 are in [pedr0v/halv-releases](https://github.com/pedr0v/halv-releases/releases).
 The app updates itself. It checks this repository first and pedr0v/halv-releases second.
 
+## Claude Code and Codex accounts
+
+Open **Settings → AI connections** to connect Claude Code or Codex, add another login, or remove an account from the Halv wallet. You can switch accounts from Settings or the status bar. Choose **System default** to use the CLI login outside the Halv wallet. Switching accounts does not stop running terminals.
+
+Halv no longer syncs or imports accounts from Orca. If an account already in your Halv wallet was linked to an Orca folder, choose **Sign in** on that account and use the same provider login. This keeps the wallet entry and sets up a new login in Halv. Halv does not read or move the old folder. An account that was only in Orca stays there; use **Add account** to connect it separately in Halv.
+
 ## Building from source
 
 You need:

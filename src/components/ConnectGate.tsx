@@ -29,7 +29,9 @@ import {
   type AgentCliInstallProgress,
   type AgentCliKind,
 } from "../useAgentCliInstall";
-import { useOrcaImportFailure } from "./AccountWallet";
+import { WALLET_PROVIDERS, walletProviderName } from "../accountWallet";
+import { useWalletSnapshot } from "./AccountWallet";
+import { useWalletSignIn, WalletSignInPanel } from "./WalletSignIn";
 import { StepIndicator } from "./StepIndicator";
 import { TerminalPanel } from "./TerminalPanel";
 import { useSignInTerminal } from "../signInTerminal";
@@ -148,6 +150,12 @@ export function ConnectGate({
         ? "detach"
         : "end";
     },
+  });
+  const { state: wallet } = useWalletSnapshot();
+  const walletSignIn = useWalletSignIn({
+    prepare: async (provider) => !!probeForAgent(probe, provider)?.found || !!(await installAgentCli(provider)),
+    onConnectionsChanged,
+    onTerminalSessionsChanged,
   });
   const [apiKeySectionOpen, setApiKeySectionOpen] = useState(false);
   const [otherAgentsOpen, setOtherAgentsOpen] = useState(false);
@@ -426,7 +434,30 @@ export function ConnectGate({
           </p>
         </header>
 
-        <OrcaImportFailureCard onImported={onConnectionsChanged} />
+        {gateState === "required" ? WALLET_PROVIDERS.flatMap((provider) =>
+          wallet[provider].accounts.filter((account) => account.needsSignIn).map((account) => (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-surface-border/30 bg-surface-panel px-4 py-3" key={`${provider}:${account.id}`}>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-content-primary" title={account.email}>{account.email}</p>
+                <p className="text-xs text-content-muted">{walletProviderName(provider)} · {t("Sign in to this account in Halv")}</p>
+              </div>
+              <button
+                aria-label={t("Sign in as {email}", { email: account.email })}
+                className="min-h-[24px] rounded-md border border-surface-border/30 px-3 text-xs font-semibold text-content-secondary hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:opacity-50"
+                disabled={walletSignIn.busy || oauthPending || cliLoginPending !== null || cliInstallPendingAgent !== null || !!loginTerminal.sessionId}
+                onClick={() => void walletSignIn.start(provider, account)}
+                type="button"
+              >{t("Sign in to account")}</button>
+            </div>
+          )),
+        ) : null}
+        {walletSignIn.launching && cliInstallProgress ? (
+          <p className="text-xs text-content-muted" role="status">{cliInstallProgress.line}</p>
+        ) : null}
+        {cliInstallError && cliInstallRow === null ? (
+          <p className="text-xs text-danger" role="alert">{cliInstallError.message}</p>
+        ) : null}
+        <WalletSignInPanel signIn={walletSignIn} shortcutOverrides={shortcutOverrides} />
 
         {gateState === "optional" ? (
           <div className="flex items-center justify-between gap-4 rounded-xl border border-accent/30 bg-accent/5 px-4 py-3" role="status">
@@ -477,7 +508,7 @@ export function ConnectGate({
             <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
               <button
                 className="rounded-md bg-content-primary px-4 py-[9px] text-[13px] font-semibold text-surface-base transition-colors hover:bg-content-secondary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-60"
-                disabled={oauthPending || cliLoginPending !== null}
+                disabled={walletSignIn.busy || oauthPending || cliLoginPending !== null}
                 onClick={() => void loginChatGpt()}
                 type="button"
               >
@@ -586,6 +617,7 @@ export function ConnectGate({
                       <button
                         className="rounded-md border border-surface-border/30 px-3 py-1.5 text-xs font-semibold text-content-secondary transition-colors hover:bg-surface-panel hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
                         disabled={
+                          walletSignIn.busy ||
                           cliMissing ||
                           oauthPending ||
                           cliLoginPending !== null
@@ -607,7 +639,7 @@ export function ConnectGate({
                   <div className="mt-2 space-y-1.5 pl-9">
                     <button
                       className="rounded-md border border-surface-border/30 px-3 py-1.5 text-xs font-semibold text-content-secondary transition-colors hover:bg-surface-panel hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
-                      disabled={cliInstallPendingAgent !== null}
+                      disabled={walletSignIn.busy || cliInstallPendingAgent !== null}
                       onClick={() =>
                         void handleAgentCliInstall(
                           row.agentKind,
@@ -1029,48 +1061,4 @@ function probeErrorText(binary: AgentBinaryProbe | null): string | null {
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * The automatic Orca import at startup failed, so the accounts that the user
- * had in Orca are not in Halv yet. The gate says why and offers the same
- * read-only import, so the user does not sign in again. Why: a user who
- * updates with Orca open lands here with no connection, and the gate is the
- * only screen they can reach.
- */
-function OrcaImportFailureCard({
-  onImported,
-}: {
-  onImported: () => Promise<void>;
-}) {
-  const t = useT();
-  const { reason, pending, retry } = useOrcaImportFailure();
-  if (!reason) return null;
-
-  async function importFromOrca() {
-    if (await retry()) await onImported();
-  }
-
-  return (
-    <div
-      className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/35 bg-warning-surface/45 px-4 py-3"
-      data-orca-import-failure
-      role="alert"
-    >
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-content-primary">
-          {t("Halv could not import your Orca accounts.")}
-        </p>
-        <p className="mt-1 text-sm leading-5 text-content-secondary">{reason}</p>
-      </div>
-      <button
-        className="shrink-0 rounded-lg border border-surface-border/50 bg-surface-raised px-4 py-2.5 text-sm font-semibold text-content-primary hover:bg-surface-panel focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:opacity-50"
-        disabled={pending}
-        onClick={() => void importFromOrca()}
-        type="button"
-      >
-        {pending ? t("Importing…") : t("Import from Orca")}
-      </button>
-    </div>
-  );
 }

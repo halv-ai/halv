@@ -27,7 +27,8 @@ function account(id: string, extra: Partial<WalletAccount> = {}): WalletAccount 
     email: `${id}@example.com`,
     organizationName: null,
     plan: "max",
-    missing: false,
+    folderMissing: false,
+    managed: true,
     createdAt: "2026-10-01T00:00:00Z",
     ...extra,
   };
@@ -100,7 +101,7 @@ test("a full week, a sign-in, a missing folder, or more use rule an account out"
     [
       account("full-week"),
       account("needs-sign-in", { needsSignIn: true }),
-      account("missing", { missing: true }),
+      account("missing", { folderMissing: true }),
       account("worse"),
     ],
     [

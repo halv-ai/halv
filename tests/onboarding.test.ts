@@ -111,14 +111,14 @@ test("onboarding replay shows welcome with existing connections", () => {
   );
 });
 
-test("a failed Orca import at startup skips the welcome screen", () => {
-  // The user had accounts in Orca. The connect gate shows the failure.
+test("a saved wallet skips the welcome screen", () => {
+  // The connect gate lets a returning user sign in to a saved account.
   assert.equal(
     shouldShowWelcomeScreen({
       welcomeSeen: false,
       connectionRequired: true,
       replayOnboarding: false,
-      orcaImportFailed: true,
+      hasSavedWalletAccounts: true,
     }),
     false,
   );
@@ -127,7 +127,7 @@ test("a failed Orca import at startup skips the welcome screen", () => {
       welcomeSeen: false,
       connectionRequired: true,
       replayOnboarding: false,
-      orcaImportFailed: false,
+      hasSavedWalletAccounts: false,
     }),
     true,
   );

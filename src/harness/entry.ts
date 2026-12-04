@@ -432,7 +432,7 @@ async function bootstrapState(
       });
       pill.click();
       await waitForElement(
-        '[data-status-popover="claude"][data-wallet-usage="loaded"] [data-account-usage]',
+        '[data-status-popover="claude"] [aria-current="true"]',
       );
       return;
     }

@@ -366,8 +366,8 @@ for (const viewport of [{ width: 1200, height: 800 }, { width: 390, height: 740 
 
 for (const [language, width] of [["en", 1200], ["en", 640], ["pt-BR", 640]] as const) {
   test(`account rows and their buttons stay in the card (${language}, ${width} px)`, async ({ page }, testInfo) => {
-    // Orca's accounts after an import: a Claude row needs a new sign-in.
-    await page.goto("/ux-audit.html?state=orca-import");
+    // A saved Claude account needs a new sign-in.
+    await page.goto("/ux-audit.html?state=wallet-legacy");
     await page.getByLabel("Workspace and application menu", { exact: true }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const dialog = page.getByRole("dialog").first();
@@ -376,7 +376,6 @@ for (const [language, width] of [["en", 1200], ["en", 640], ["pt-BR", 640]] as c
       await dialog.locator("#settings-language").selectOption(language);
     }
     await dialog.locator("nav.settings-navigation button").nth(1).click();
-    await dialog.locator("[data-accounts-owner-setting]").getByRole("button").first().click();
     const signIn = dialog.getByRole("button", { name: language === "en" ? "Sign in as research@lab.example" : "Entrar como research@lab.example", exact: true });
     await expect(signIn).toBeVisible();
     await page.setViewportSize({ width, height: 800 });

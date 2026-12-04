@@ -40,20 +40,17 @@ import type {
   AgentSessionEvent,
 } from "../agentSessions";
 import type {
-  WalletOrcaImportCounts,
   WalletProvider,
   WalletStaleSession,
   WalletState,
 } from "../accountWallet";
 import {
   halvWalletState,
-  orcaClaudeUsageWindows,
-  orcaClaudeWindowsFor,
-  orcaLimitWalletUsage,
-  orcaRestartStaleSessions,
-  orcaRestartWalletState,
-  orcaWalletState,
-  orcaWalletUsage,
+  nativeClaudeUsageWindows,
+  nativeRestartStaleSessions,
+  nativeRestartWalletState,
+  nativeWalletState,
+  walletWithLegacyAccounts,
 } from "./wallet-fixtures.ts";
 import {
   setIpcTransport,
@@ -643,9 +640,6 @@ export class FixtureTransport implements Transport {
   // False until agent_cli_install in the "claude-missing" fixture.
   private claudeCliInstalled = true;
   private wallet: WalletState = halvWalletState();
-  // The wallet that the other owner shows. `accounts.owner` swaps the two,
-  // as the native command does. Null when the fixture has no Orca.
-  private otherWallet: WalletState | null = null;
   private walletPendingCount = 0;
   private agentLoginCount = 0;
   // Agent panes that still run an old account (wallet_stale_sessions).
@@ -726,7 +720,6 @@ export class FixtureTransport implements Transport {
     briefSharing: "unset",
     claudeUltracode: false,
     showDotShortcut: false,
-    accounts: { owner: null },
     workerLane: "auto",
     routingTierAgents: {
       cheapest: { lane: "auto", model: null, effort: null },
@@ -789,31 +782,23 @@ export class FixtureTransport implements Transport {
         ? null
         : new URLSearchParams(window.location.search).get("remote"),
     );
-    if (state.fixture.wallet === "orca-import") this.wallet.orcaImport = true;
-    if (state.fixture.agentClis === "claude-missing") {
-      this.claudeCliInstalled = false;
-    }
-    if (state.fixture.wallet === "orca-import-failed") {
-      // As in Rust: the startup import could not read Orca's store.
-      this.wallet.orcaImport = true;
-      this.wallet.orcaImportError = "Halv could not read Orca's accounts. Quit Orca, then try again.";
-    }
-    if (state.fixture.wallet === "orca" || state.fixture.wallet === "orca-limit") {
-      this.otherWallet = this.wallet;
-      this.wallet = orcaWalletState();
-    }
-    if (state.fixture.wallet === "orca-restart") {
-      this.otherWallet = this.wallet;
-      this.wallet = orcaRestartWalletState();
-      this.walletStale = orcaRestartStaleSessions({
-        codex: MARKETING_PRO_SPLIT_SESSION_IDS.codex,
-        claude: MARKETING_PRO_SPLIT_SESSION_IDS.bypass,
-      });
-    }
-    if (this.otherWallet) {
-      this.otherWallet.orcaImport = true;
-      // As in Rust: Orca owns the accounts only after an explicit `orca`.
-      this.preferences.accounts = { owner: "orca" };
+    if (state.fixture.agentClis === "claude-missing") this.claudeCliInstalled = false;
+    switch (state.fixture.wallet) {
+      case "native":
+      case "native-limit":
+        this.wallet = nativeWalletState();
+        break;
+      case "native-restart":
+        this.wallet = nativeRestartWalletState();
+        this.walletStale = nativeRestartStaleSessions({
+          codex: MARKETING_PRO_SPLIT_SESSION_IDS.codex,
+          claude: MARKETING_PRO_SPLIT_SESSION_IDS.bypass,
+        });
+        break;
+      case "legacy":
+      case "legacy-gate":
+        this.wallet = walletWithLegacyAccounts(state.fixture.wallet === "legacy");
+        break;
     }
     this.credentialProfiles =
       state.fixture.credentials === "none"
@@ -1588,20 +1573,6 @@ export class FixtureTransport implements Transport {
       case "preferences_set_show_dot_shortcut":
         this.preferences.showDotShortcut = Boolean(args.showDotShortcut);
         return clone(this.preferences);
-      case "preferences_set_accounts_owner": {
-        if (args.owner !== "halv" && args.owner !== "orca") {
-          throw new Error("The account owner must be halv or orca");
-        }
-        this.preferences.accounts = { owner: args.owner };
-        // As in Rust: Halv's own list for `halv`, Orca's list for `orca`
-        // when the fixture has Orca. The change applies without a restart.
-        const wantOrca = args.owner === "orca";
-        if (this.otherWallet && (this.wallet.store === "orca") !== wantOrca) {
-          [this.wallet, this.otherWallet] = [this.otherWallet, this.wallet];
-          void this.emit("wallet-changed", clone(this.wallet));
-        }
-        return clone(this.preferences);
-      }
       case "preferences_set_routing_tier_agents":
         this.preferences.routingTierAgents = clone(
           args.routingTierAgents as AppPreferences["routingTierAgents"],
@@ -2637,18 +2608,11 @@ export class FixtureTransport implements Transport {
         );
       case "agent_claude_usage_windows":
         return {
-          // The limit wallet wins over the marketing windows, so the
-          // rotation state can pair it with busy agent panes.
-          windows: this.state.fixture.wallet === "orca-limit"
-            ? orcaClaudeWindowsFor(
-                orcaLimitWalletUsage(Date.now()),
-                this.wallet.claude.activeId,
-              )
+          windows: this.state.fixture.wallet === "native-limit" || this.state.fixture.wallet === "native" || this.state.fixture.wallet === "legacy"
+            ? nativeClaudeUsageWindows(this.wallet.claude.activeId, this.state.fixture.wallet === "native-limit", Date.now())
             : isMarketingRealismFixture(this.state.fixture)
               ? clone(MARKETING_CLAUDE_USAGE_WINDOWS)
-              : this.wallet.store === "orca"
-                ? orcaClaudeUsageWindows(Date.now())
-                : [],
+              : [],
           unavailableReason: null,
         };
       case "agent_codex_usage_windows":
@@ -2685,7 +2649,8 @@ export class FixtureTransport implements Transport {
                 loggedIn:
                   lane.loggedIn === null
                     ? null
-                    : this.agentLogins.has(agent.agentKind),
+                    : this.agentLogins.has(agent.agentKind) ||
+                      ((agent.agentKind === "claude" || agent.agentKind === "codex") && this.wallet[agent.agentKind].activeId !== null),
                 credentialProfiles: provider
                   ? this.credentialProfiles.filter(
                       (profile) =>
@@ -2806,52 +2771,6 @@ export class FixtureTransport implements Transport {
       }
       case "wallet_list":
         return clone(this.wallet);
-      case "wallet_orca_import": {
-        if (this.wallet.store === "orca") {
-          throw new Error("Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.");
-        }
-        const fixtureImport = this.state.fixture.wallet === "orca-import" || this.state.fixture.wallet === "orca-import-failed";
-        const saved = this.otherWallet ?? (fixtureImport ? orcaWalletState() : null);
-        if (!saved) throw new Error("Halv found no Orca accounts on this computer.");
-        const counts: WalletOrcaImportCounts = { linked: 0, needsSignIn: 0, unchanged: 0 };
-        // As in Rust: an import that takes the place of a failed startup
-        // import keeps the accounts that Orca had active.
-        const replacesStartImport =
-          Boolean(this.wallet.orcaImportError) && !this.preferences.accounts?.owner;
-        for (const provider of ["claude", "codex"] as const) {
-          const accounts = this.wallet[provider].accounts;
-          for (const account of saved[provider].accounts) {
-            if (accounts.some((current) => current.email === account.email)) {
-              counts.unchanged += 1;
-              continue;
-            }
-            // A conta Claude legada não tem uma pasta própria na fixture.
-            const needsSignIn = account.needsSignIn || account.missing ||
-              (fixtureImport && account.id === "orca-claude-research");
-            accounts.push({
-              ...account,
-              id: `imported-${account.id}`,
-              missing: false,
-              ...(needsSignIn ? { needsSignIn: true } : { linked: true }),
-            });
-            if (needsSignIn) counts.needsSignIn += 1; else counts.linked += 1;
-          }
-          const orcaActive = accounts.find((account) =>
-            account.id === `imported-${saved[provider].activeId}` && account.linked === true,
-          );
-          if (replacesStartImport && orcaActive && this.wallet[provider].activeId === null) {
-            this.wallet[provider].activeId = orcaActive.id;
-            // The active account signs the provider in, as its folder does.
-            this.agentLogins.add(provider);
-          }
-        }
-        this.preferences.accounts = { owner: "halv" };
-        // As in Rust: a finished import clears the startup failure.
-        delete this.wallet.orcaImportError;
-        const state = clone(this.wallet);
-        void this.emit("wallet-changed", state);
-        return { state, counts };
-      }
       case "wallet_select": {
         const provider = stringArg(args, "provider") as WalletProvider;
         const nextId = nullableStringArg(args, "accountId");
@@ -2859,18 +2778,12 @@ export class FixtureTransport implements Transport {
           const account = this.wallet[provider].accounts.find((account) => account.id === nextId);
           if (!account) throw new Error("That account is no longer in the wallet.");
           if (account.needsSignIn) throw new Error("Sign in to this account before selecting it.");
+          if (account.folderMissing) throw new Error("The account folder is missing.");
         }
-        const commit = () => {
-          this.wallet[provider].activeId = nextId;
-          const state = clone(this.wallet);
-          void this.emit("wallet-changed", state);
-          return { state, staleSessions: this.liveStaleSessions() };
-        };
-        if (this.wallet.store !== "orca") return commit();
-        // Orca mode can start Orca first, so a switch takes a moment.
-        return new Promise((resolve) => {
-          window.setTimeout(() => resolve(commit()), 400);
-        });
+        this.wallet[provider].activeId = nextId;
+        const state = clone(this.wallet);
+        void this.emit("wallet-changed", state);
+        return { state, staleSessions: this.liveStaleSessions() };
       }
       case "wallet_add_launch": {
         const provider = stringArg(args, "provider") as WalletProvider;
@@ -2898,12 +2811,16 @@ export class FixtureTransport implements Transport {
         const provider = stringArg(args, "provider") as WalletProvider;
         const pendingId = stringArg(args, "pendingId");
         const accounts = this.wallet[provider].accounts;
-        // Esta fixture simula o login com a identidade pedida na lista.
+        // By default the fixture signs in with the selected account.
         const targetAccountId = nullableStringArg(args, "targetAccountId");
         const placeholder = accounts.findIndex((account) => account.needsSignIn && account.id === targetAccountId);
+        if (targetAccountId !== null && placeholder < 0) throw new Error("wallet-sign-in-mismatch");
         // A test can set the e-mail of the next new account.
         const nextEmail = (globalThis as typeof globalThis & { __harnessWalletAddEmail?: string }).__harnessWalletAddEmail;
-        const email = placeholder < 0 ? (nextEmail ?? `work${accounts.length + 1}@example.com`) : accounts[placeholder].email;
+        const email = nextEmail ?? (placeholder < 0 ? `work${accounts.length + 1}@example.com` : accounts[placeholder].email);
+        if (placeholder >= 0 && email.toLowerCase() !== accounts[placeholder].email.toLowerCase()) {
+          throw new Error("wallet-sign-in-mismatch");
+        }
         // As in Rust, a sign-in for a listed account keeps its id and place.
         const id = placeholder < 0 ? pendingId : accounts[placeholder].id;
         const signedIn = {
@@ -2911,7 +2828,8 @@ export class FixtureTransport implements Transport {
           email,
           organizationName: null,
           plan: provider === "codex" ? "plus" : "max",
-          missing: false,
+          folderMissing: false,
+          managed: true,
           createdAt: new Date(0).toISOString(),
         };
         if (placeholder < 0) accounts.push(signedIn);
@@ -2949,21 +2867,6 @@ export class FixtureTransport implements Transport {
           (session) => !kept.has(session.sessionId),
         );
         return null;
-      }
-      case "wallet_usage": {
-        if (this.wallet.store !== "orca") return [];
-        const wallet = this.wallet;
-        const usage =
-          this.state.fixture.wallet === "orca-limit"
-            ? orcaLimitWalletUsage(Date.now())
-            : orcaWalletUsage(Date.now());
-        return usage.filter(
-          (usage) =>
-            usage.accountId !== wallet[usage.provider].activeId &&
-            wallet[usage.provider].accounts.some(
-              (account) => account.id === usage.accountId,
-            ),
-        );
       }
       case "agent_terminal_duplicate": {
         const source = this.agentSessions.find(
@@ -4680,13 +4583,11 @@ export const fixtureCommandHandlers: Record<
   agent_ghostty_launch: routeFixtureCommand("agent_ghostty_launch"),
   agent_login_launch: routeFixtureCommand("agent_login_launch"),
   wallet_list: routeFixtureCommand("wallet_list"),
-  wallet_orca_import: routeFixtureCommand("wallet_orca_import"),
   wallet_select: routeFixtureCommand("wallet_select"),
   wallet_add_launch: routeFixtureCommand("wallet_add_launch"),
   wallet_add_finish: routeFixtureCommand("wallet_add_finish"),
   wallet_add_cancel: routeFixtureCommand("wallet_add_cancel"),
   wallet_remove: routeFixtureCommand("wallet_remove"),
-  wallet_usage: routeFixtureCommand("wallet_usage"),
   wallet_stale_sessions: routeFixtureCommand("wallet_stale_sessions"),
   wallet_keep_sessions: routeFixtureCommand("wallet_keep_sessions"),
   wallet_restart_check: routeFixtureCommand("wallet_restart_check"),
@@ -4832,7 +4733,6 @@ export const fixtureCommandHandlers: Record<
   preferences_set_brief_sharing: routeFixtureCommand("preferences_set_brief_sharing"),
   preferences_set_claude_ultracode: routeFixtureCommand("preferences_set_claude_ultracode"),
   preferences_set_show_dot_shortcut: routeFixtureCommand("preferences_set_show_dot_shortcut"),
-  preferences_set_accounts_owner: routeFixtureCommand("preferences_set_accounts_owner"),
   preferences_set_routing_tier_agents: routeFixtureCommand("preferences_set_routing_tier_agents"),
   project_add_local: routeFixtureCommand("project_add_local"),
   project_clone_github: routeFixtureCommand("project_clone_github"),

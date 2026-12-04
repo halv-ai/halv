@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "claude": {
+    "activeId": "legacy-claude",
+    "accounts": [
+      {
+        "id": "legacy-claude",
+        "email": "legacy@example.com",
+        "organizationId": "org-legacy",
+        "organizationName": "Legacy Org",
+        "plan": null,
+        "createdAt": "2026-11-20T14:03:11+00:00",
+        "updatedAt": "2026-11-20T14:03:11+00:00",
+        "linkedHome": "$LEGACY_CLAUDE_HOME",
+        "orcaId": "a1"
+      }
+    ]
+  },
+  "codex": {
+    "activeId": "native-codex",
+    "accounts": [
+      {
+        "id": "native-codex",
+        "email": "native@example.com",
+        "organizationId": "acct-native",
+        "organizationName": null,
+        "plan": "plus",
+        "createdAt": "2026-11-20T14:03:11+00:00",
+        "updatedAt": "2026-11-20T14:03:11+00:00"
+      },
+      {
+        "id": "legacy-codex",
+        "email": "legacy@example.com",
+        "organizationId": "acct-legacy",
+        "organizationName": null,
+        "plan": null,
+        "createdAt": "2026-11-20T14:03:11+00:00",
+        "updatedAt": "2026-11-20T14:03:11+00:00",
+        "linkedHome": "$LEGACY_CODEX_HOME",
+        "orcaId": "c1",
+        "needsSignIn": true
+      }
+    ]
+  }
+}

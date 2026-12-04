@@ -5,9 +5,7 @@
 //! The launch records the folder of each subscription pane in a small file,
 //! so Halv can find these panes also after an app restart.
 //!
-//! The folder decides, not the account id. Older Orca builds copy each
-//! selected Claude login into the default folder, so every Claude pane
-//! follows a switch there. Such a pane never needs a restart.
+//! The folder decides, not the account ID.
 
 use super::{files, WalletProvider};
 use serde::{Deserialize, Serialize};
@@ -108,23 +106,6 @@ impl LaunchRegistry {
     /// The folder that a pane got at launch, when Halv recorded it.
     pub(super) fn home(&self, session_id: &str) -> Option<&LaunchHome> {
         self.records.get(session_id).map(|record| &record.home)
-    }
-
-    /// The folders that the panes of `provider` got at launch, each one
-    /// time, in a stable order.
-    pub(super) fn folders(&self, provider: WalletProvider) -> Vec<PathBuf> {
-        let mut folders = self
-            .records
-            .values()
-            .filter(|record| record.provider == provider)
-            .filter_map(|record| match &record.home {
-                LaunchHome::Folder(folder) => Some(folder.clone()),
-                LaunchHome::System => None,
-            })
-            .collect::<Vec<_>>();
-        folders.sort();
-        folders.dedup();
-        folders
     }
 
     pub(super) fn pinned_home(

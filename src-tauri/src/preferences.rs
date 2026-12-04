@@ -102,28 +102,6 @@ impl WorkerLanePreference {
     }
 }
 
-/// The owner of the Claude and Codex account list (`accounts.owner`).
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum AccountsOwner {
-    /// Halv's own registry. Halv never reads Orca's store, never calls
-    /// Orca, and never starts Orca.
-    Halv,
-    /// Orca's store when the Orca app is on this computer, else Halv's own
-    /// registry.
-    Orca,
-}
-
-/// The account preferences, saved as the `accounts` object.
-#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(default, rename_all = "camelCase")]
-pub struct AccountsPreferences {
-    /// `None` keeps the default: Halv owns the accounts. Only an explicit
-    /// `Orca` keeps Orca as the owner. At the first start without a value,
-    /// Halv imports Orca's saved accounts once and saves `Halv`.
-    pub owner: Option<AccountsOwner>,
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentPreferences {
@@ -181,9 +159,6 @@ pub struct AgentPreferences {
     /// Shows the Dot pin in the sidebar and the Dot entries in the command
     /// palette. Off until the user turns it on. A missing key reads `false`.
     pub show_dot_shortcut: bool,
-    /// The owner of the account list. A file without the key keeps the
-    /// default of `AccountsPreferences`.
-    pub accounts: AccountsPreferences,
 }
 
 impl AgentPreferences {
@@ -238,7 +213,6 @@ impl Default for AgentPreferences {
             remote_relay_url: None,
             remote_relay_url_dev: None,
             show_dot_shortcut: false,
-            accounts: AccountsPreferences::default(),
         }
     }
 }
@@ -247,16 +221,28 @@ impl Default for AgentPreferences {
 pub struct PreferencesManager {
     path: PathBuf,
     preferences: RwLock<AgentPreferences>,
+    /// Keep this legacy JSON for older releases. Do not expose it to IPC.
+    legacy_accounts: Option<serde_json::Value>,
 }
 
 impl PreferencesManager {
     pub fn open(app_data_dir: &Path) -> io::Result<Self> {
         fs::create_dir_all(app_data_dir)?;
-        let path = app_data_dir.join(PREFERENCES_FILE_NAME);
-        let mut preferences = match fs::read(&path) {
-            Ok(contents) => parse_preferences(&contents)
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => AgentPreferences::default(),
+        let path = preferences_path(app_data_dir);
+        let (mut preferences, legacy_accounts) = match fs::read(&path) {
+            Ok(contents) => {
+                let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
+                let mut value: serde_json::Value =
+                    serde_json::from_slice(&contents).map_err(invalid)?;
+                let accounts = value
+                    .as_object_mut()
+                    .and_then(|object| object.remove("accounts"));
+                let preferences = parse_preferences(value).map_err(invalid)?;
+                (preferences, accounts)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                (AgentPreferences::default(), None)
+            }
             Err(error) => return Err(error),
         };
         // A "no" that Halv could not write to the file stays a "no".
@@ -275,7 +261,12 @@ impl PreferencesManager {
         Ok(Self {
             path,
             preferences: RwLock::new(preferences),
+            legacy_accounts,
         })
+    }
+
+    fn write_preferences(&self, preferences: &AgentPreferences) -> io::Result<()> {
+        write_preferences_atomically(&self.path, preferences, self.legacy_accounts.as_ref())
     }
 
     pub fn get(&self) -> Result<AgentPreferences, String> {
@@ -383,7 +374,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.subagent_concurrency_limit = limit;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -402,7 +394,8 @@ impl PreferencesManager {
         next.completion_notifications = completion_notifications;
         next.permission_notifications = permission_notifications;
         next.question_notifications = question_notifications;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -418,7 +411,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.keyboard_shortcuts = shortcuts;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -430,7 +424,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.personality = personality;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -442,7 +437,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.ponytail = ponytail;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -457,7 +453,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.claude_subscription_proxy = claude_subscription_proxy;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -469,7 +466,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.headroom_enabled = headroom_enabled;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -481,7 +479,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.memories_enabled = memories_enabled;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -493,7 +492,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.task_routing = task_routing;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -505,7 +505,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.workflow_routing = workflow_routing;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -517,7 +518,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.claude_ultracode = claude_ultracode;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -532,20 +534,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.show_dot_shortcut = show_dot_shortcut;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
-        *current = next.clone();
-        Ok(next)
-    }
-
-    /// Saves the owner of the account list while the wallet excludes Orca I/O.
-    pub fn set_accounts_owner(&self, owner: AccountsOwner) -> Result<AgentPreferences, String> {
-        let mut current = self
-            .preferences
-            .write()
-            .map_err(|_| "Preferences lock is poisoned".to_string())?;
-        let mut next = current.clone();
-        next.accounts.owner = Some(owner);
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -560,7 +550,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.worker_lane = worker_lane;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -577,7 +568,8 @@ impl PreferencesManager {
         let mut next = current.clone();
         next.routing_tier_agents = routing_tier_agents;
         next.worker_lane = WorkerLanePreference::Auto;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -615,7 +607,8 @@ impl PreferencesManager {
         if sharing_rank(&next) < sharing_rank(&current) {
             *current = next.clone();
         }
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -648,12 +641,13 @@ impl PreferencesManager {
         let declined_path = brief_sharing_declined_path(&self.path);
         if brief_sharing == BriefSharing::Declined {
             *current = next.clone();
-            if let Err(error) = write_preferences_atomically(&self.path, &next) {
+            if let Err(error) = self.write_preferences(&next) {
                 fs::write(&declined_path, b"").map_err(|_| error.to_string())?;
             }
             return Ok(next);
         }
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         match fs::remove_file(&declined_path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -675,7 +669,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.app_update_auto_download = app_update_auto_download;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -687,7 +682,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.remote_enabled = remote_enabled;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -703,7 +699,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.remote_relay_url = remote_relay_url;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -719,7 +716,8 @@ impl PreferencesManager {
             .map_err(|_| "Preferences lock is poisoned".to_string())?;
         let mut next = current.clone();
         next.remote_relay_url_dev = remote_relay_url_dev;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -744,7 +742,8 @@ impl PreferencesManager {
         next.default_agent_mode = default_agent_mode;
         next.default_approval_policy = default_approval_policy;
         next.default_fast_mode = default_fast_mode;
-        write_preferences_atomically(&self.path, &next).map_err(|error| error.to_string())?;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
         *current = next.clone();
         Ok(next)
     }
@@ -757,8 +756,7 @@ impl PreferencesManager {
 /// older. It reads `false`: 1.0.1 turns the Halv Engine off for every install,
 /// because the engine kept crashing. A file without `claudeSubscriptionProxy`
 /// reads `true`, the old default. It has no effect while the engine is off.
-fn parse_preferences(contents: &[u8]) -> serde_json::Result<AgentPreferences> {
-    let mut value = serde_json::from_slice::<serde_json::Value>(contents)?;
+fn parse_preferences(mut value: serde_json::Value) -> serde_json::Result<AgentPreferences> {
     let has_consent = value.get("analyticsConsent").is_some();
     let legacy_analytics_enabled = value
         .get("analyticsEnabled")
@@ -790,22 +788,6 @@ fn parse_preferences(contents: &[u8]) -> serde_json::Result<AgentPreferences> {
             .is_some_and(|value| brief_sharing_from_value(value).is_none())
         {
             object.remove(BRIEF_SHARING_KEY);
-        }
-        // A damaged account owner reads as missing, so the default owner
-        // applies and the app still starts.
-        match object.get_mut(ACCOUNTS_KEY) {
-            Some(serde_json::Value::Object(accounts)) => {
-                if accounts
-                    .get(ACCOUNTS_OWNER_KEY)
-                    .is_some_and(|value| accounts_owner_from_value(value).is_none())
-                {
-                    accounts.remove(ACCOUNTS_OWNER_KEY);
-                }
-            }
-            Some(_) => {
-                object.remove(ACCOUNTS_KEY);
-            }
-            None => {}
         }
     }
     let has_asked = value.get("analyticsConsentAsked").is_some();
@@ -840,28 +822,6 @@ fn brief_sharing_from_value(value: &serde_json::Value) -> Option<BriefSharing> {
 /// The path of the preferences file in the app data folder.
 pub(crate) fn preferences_path(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(PREFERENCES_FILE_NAME)
-}
-
-const ACCOUNTS_KEY: &str = "accounts";
-const ACCOUNTS_OWNER_KEY: &str = "owner";
-
-/// The owner of a JSON value, or `None` for a value that is not an owner
-/// name.
-fn accounts_owner_from_value(value: &serde_json::Value) -> Option<AccountsOwner> {
-    match value.as_str()? {
-        "halv" => Some(AccountsOwner::Halv),
-        "orca" => Some(AccountsOwner::Orca),
-        _ => None,
-    }
-}
-
-/// Reads `accounts.owner` from a preferences file, for the wallet. The
-/// wallet opens before the `PreferencesManager`. A missing file, a damaged
-/// file, or a damaged value reads `None`, the default owner.
-pub(crate) fn accounts_owner_in_file(path: &Path) -> Option<AccountsOwner> {
-    let contents = fs::read(path).ok()?;
-    let value = serde_json::from_slice::<serde_json::Value>(&contents).ok()?;
-    accounts_owner_from_value(value.get(ACCOUNTS_KEY)?.get(ACCOUNTS_OWNER_KEY)?)
 }
 
 /// The path of the "no" file next to a preferences file.
@@ -939,9 +899,17 @@ fn validate_keyboard_shortcuts(shortcuts: &BTreeMap<String, String>) -> Result<(
     Ok(())
 }
 
-fn write_preferences_atomically(path: &Path, preferences: &AgentPreferences) -> io::Result<()> {
-    let mut serialized = serde_json::to_vec_pretty(preferences)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+fn write_preferences_atomically(
+    path: &Path,
+    preferences: &AgentPreferences,
+    legacy_accounts: Option<&serde_json::Value>,
+) -> io::Result<()> {
+    let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
+    let mut object = serde_json::to_value(preferences).map_err(invalid)?;
+    if let Some(accounts) = legacy_accounts {
+        object["accounts"] = accounts.clone();
+    }
+    let mut serialized = serde_json::to_vec_pretty(&object).map_err(invalid)?;
     serialized.push(b'\n');
 
     let temporary_path = path.with_extension("json.tmp");
@@ -1131,19 +1099,6 @@ pub fn preferences_set_show_dot_shortcut(
     manager.set_show_dot_shortcut(show_dot_shortcut)
 }
 
-/// Saves the owner of the account list and applies it now, without a
-/// restart. With `halv`, Halv stops the Orca watcher and never reads Orca's
-/// store, calls Orca, or starts Orca. Running panes keep their account; the
-/// stale-session prompt offers a restart on the new active account.
-#[tauri::command]
-pub fn preferences_set_accounts_owner(
-    app: tauri::AppHandle,
-    manager: tauri::State<'_, PreferencesManager>,
-    owner: AccountsOwner,
-) -> Result<AgentPreferences, String> {
-    crate::wallet::set_accounts_owner(&app, owner, || manager.set_accounts_owner(owner))
-}
-
 #[tauri::command]
 pub fn preferences_set_worker_lane(
     manager: tauri::State<'_, PreferencesManager>,
@@ -1241,6 +1196,10 @@ pub fn preferences_set_conversation_defaults(
 mod tests {
     use super::*;
 
+    fn parse_preferences(contents: &[u8]) -> serde_json::Result<AgentPreferences> {
+        super::parse_preferences(serde_json::from_slice(contents)?)
+    }
+
     struct TestDirectory(PathBuf);
 
     impl TestDirectory {
@@ -1259,70 +1218,29 @@ mod tests {
     }
 
     #[test]
-    fn accounts_owner_defaults_to_none_and_roundtrips() {
-        assert_eq!(AgentPreferences::default().accounts.owner, None);
-        let saved = serde_json::to_value(AgentPreferences::default()).unwrap();
-        assert_eq!(saved["accounts"], serde_json::json!({ "owner": null }));
-
-        let directory = TestDirectory::new("accounts-owner");
-        let path = preferences_path(&directory.0);
-        assert_eq!(accounts_owner_in_file(&path), None, "no file");
-        let manager = PreferencesManager::open(&directory.0).expect("open preferences");
-        assert_eq!(manager.get().unwrap().accounts.owner, None);
-        manager.set_memories_enabled(false).unwrap();
-        assert_eq!(
-            accounts_owner_in_file(&path),
-            None,
-            "a file without a choice"
-        );
-
-        let saved = manager
-            .set_accounts_owner(AccountsOwner::Halv)
-            .expect("make Halv the owner");
-        assert_eq!(saved.accounts.owner, Some(AccountsOwner::Halv));
-        assert!(!saved.memories_enabled, "other preferences stay");
-        let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(file["accounts"]["owner"], "halv");
-        assert_eq!(accounts_owner_in_file(&path), Some(AccountsOwner::Halv));
-        let reopened = PreferencesManager::open(&directory.0).expect("reopen preferences");
-        assert_eq!(
-            reopened.get().unwrap().accounts.owner,
-            Some(AccountsOwner::Halv)
-        );
-
-        reopened
-            .set_accounts_owner(AccountsOwner::Orca)
-            .expect("make Orca the owner");
-        assert_eq!(accounts_owner_in_file(&path), Some(AccountsOwner::Orca));
-        let reopened = PreferencesManager::open(&directory.0).expect("reopen preferences");
-        assert_eq!(
-            reopened.get().unwrap().accounts.owner,
-            Some(AccountsOwner::Orca)
-        );
-    }
-
-    #[test]
-    fn a_damaged_accounts_owner_reads_the_default_and_the_app_starts() {
-        for contents in [
-            r#"{ "accounts": { "owner": "HALV" } }"#,
-            r#"{ "accounts": { "owner": true } }"#,
-            r#"{ "accounts": { "owner": null } }"#,
-            r#"{ "accounts": "halv" }"#,
-            r#"{ "accounts": null }"#,
-            r#"{ "accounts": {} }"#,
-            r#"{ "memoriesEnabled": false }"#,
+    fn unrelated_saves_keep_opaque_legacy_accounts_json() {
+        for accounts in [
+            serde_json::json!({"owner":"orca","unknown":{"keep":true}}),
+            serde_json::json!({"owner":"unknown"}),
+            serde_json::Value::Null,
         ] {
-            let directory = TestDirectory::new("accounts-owner-damaged");
-            let path = preferences_path(&directory.0);
-            fs::write(&path, contents).expect("write preferences");
-            let manager = PreferencesManager::open(&directory.0).expect(contents);
-            assert_eq!(manager.get().unwrap().accounts.owner, None, "{contents}");
-            assert_eq!(accounts_owner_in_file(&path), None, "{contents}");
+            let dir = TestDirectory::new("legacy-accounts");
+            let path = preferences_path(&dir.0);
+            fs::write(
+                &path,
+                serde_json::to_vec(&serde_json::json!({"accounts": accounts})).unwrap(),
+            )
+            .unwrap();
+            let manager = PreferencesManager::open(&dir.0).unwrap();
+            let saved = manager.set_show_dot_shortcut(true).unwrap();
+            assert!(serde_json::to_value(saved)
+                .unwrap()
+                .get("accounts")
+                .is_none());
+            let disk: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(disk.get("accounts"), Some(&accounts));
         }
-        let directory = TestDirectory::new("accounts-owner-not-json");
-        let path = preferences_path(&directory.0);
-        fs::write(&path, b"{ not json").unwrap();
-        assert_eq!(accounts_owner_in_file(&path), None);
     }
 
     #[test]

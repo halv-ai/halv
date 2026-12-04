@@ -3,7 +3,6 @@
 // reported. The design adapts Orca's managed accounts (stablyai/orca, MIT).
 import { ipc } from "./ipc.ts";
 import type { Translate } from "./i18n/runtime.tsx";
-import type { AccountsOwner } from "./types.ts";
 
 export type WalletProvider = "claude" | "codex";
 
@@ -15,10 +14,10 @@ export type WalletAccount = {
   email: string;
   organizationName: string | null;
   plan: string | null;
-  missing: boolean;
-  // A conta só pode ser escolhida depois do login no app que a gerencia.
+  folderMissing: boolean;
+  managed: boolean;
+  // The account cannot be selected until the user signs in again.
   needsSignIn?: boolean;
-  linked?: boolean;
   createdAt: string;
 };
 
@@ -33,30 +32,11 @@ export type WalletProviderState = {
   accounts: WalletAccount[];
 };
 
-// "halv" keeps the accounts in Halv's own registry. "orca" reads the
-// accounts, the active account, and switches from the shared Orca store.
-export type WalletStoreKind = "halv" | "orca";
-
 export type WalletState = {
   claude: WalletProviderState;
   codex: WalletProviderState;
   // Halv could not read the registry at startup and rebuilt it from disk.
   recovered: boolean;
-  store: WalletStoreKind;
-  orcaImport?: boolean;
-  // The automatic Orca import at startup failed. The text tells why.
-  orcaImportError?: string;
-};
-
-export type WalletOrcaImportCounts = {
-  linked: number;
-  needsSignIn: number;
-  unchanged: number;
-};
-
-export type WalletOrcaImportResult = {
-  state: WalletState;
-  counts: WalletOrcaImportCounts;
 };
 
 export type WalletUsageWindowKind = "session" | "weekly" | "fableWeekly";
@@ -116,7 +96,7 @@ export type WalletRestartCheckArgs = { sessionId: string };
 
 /** Why a pane cannot restart on the active account now. */
 export type WalletRestartBlocker =
-  // The folder of the active account is gone, or Orca has not set it up.
+  // The folder of the active account is gone.
   | "accountFolderMissing"
   // The folder of the active account holds no login.
   | "signedOut"
@@ -136,7 +116,6 @@ export const EMPTY_WALLET_STATE: WalletState = {
   claude: { activeId: null, systemDefault: { email: null, plan: null }, accounts: [] },
   codex: { activeId: null, systemDefault: { email: null, plan: null }, accounts: [] },
   recovered: false,
-  store: "halv",
 };
 
 type WalletListener = () => void;
@@ -164,7 +143,6 @@ export class WalletStore {
   private listening = false;
   private refreshingOnFocus = false;
   private loadRequest = 0;
-  private walletChangeEvent = 0;
 
   subscribe = (listener: WalletListener) => {
     this.listeners.add(listener);
@@ -196,14 +174,13 @@ export class WalletStore {
         .listen<WalletState>(WALLET_CHANGED_EVENT, (state) => {
           // The event is newer than any refresh still in flight.
           this.loadRequest += 1;
-          this.walletChangeEvent += 1;
           this.commit(state);
         })
         .catch(() => {
           this.listening = false;
         });
     }
-    // The user can switch accounts in Orca while Halv is in the background.
+    // A system-default CLI login can change outside Halv.
     if (!this.refreshingOnFocus && typeof window !== "undefined") {
       this.refreshingOnFocus = true;
       window.addEventListener("focus", () => {
@@ -225,16 +202,6 @@ export class WalletStore {
     this.loadRequest += 1;
     const result = await ipc.wallet.select({ provider, accountId });
     this.commit(result.state);
-    return result;
-  }
-
-  async importOrca() {
-    this.loadRequest += 1;
-    const event = this.walletChangeEvent;
-    const result = await ipc.wallet.orcaImport();
-    this.loadRequest += 1;
-    if (event === this.walletChangeEvent) this.commit(result.state);
-    else void this.refresh().catch(() => undefined);
     return result;
   }
 
@@ -310,20 +277,15 @@ export function walletAccountDetail(account: WalletAccount) {
 }
 
 /** Why the user cannot pick the account now, or null when they can. */
-export function walletAccountProblem(account: WalletAccount, store: WalletStoreKind, t: Translate) {
-  if (account.missing) {
-    return t("Account folder missing. Remove it and add it again.");
-  }
-  if (account.needsSignIn) {
-    return store === "halv" ? t("Sign in to this account in Halv") : t("Sign in again in Orca");
-  }
+export function walletAccountProblem(account: WalletAccount, t: Translate) {
+  if (account.needsSignIn) return t("Sign in to this account in Halv");
+  if (account.folderMissing) return t("Account folder missing. Remove it and add it again.");
   return null;
 }
 
 /**
  * Non-blocking notice after a switch. It counts the agent panes of the
- * provider that still run the old account. Panes that follow the switch
- * (Claude in Orca's shared default folder) never count.
+ * provider that still run the old account.
  */
 export function walletSwitchNotice(
   provider: WalletProvider,
@@ -361,62 +323,4 @@ export function walletAccountLabel(
 
 export function hasManagedAccounts(state: WalletState, provider: WalletProvider) {
   return state[provider].accounts.length > 0;
-}
-
-/** True when the accounts come from the shared Orca store. */
-export function walletSyncedWithOrca(state: WalletState) {
-  return state.store === "orca";
-}
-
-/**
- * The error of the automatic Orca import at startup, or `null`. Halv shows
- * it wherever the accounts are listed, so Orca's accounts never go away
- * without a word.
- */
-export function walletOrcaImportFailure(state: Pick<WalletState, "store" | "orcaImportError">) {
-  return state.store === "halv" && state.orcaImportError ? state.orcaImportError : null;
-}
-
-export function walletOrcaImportError(cause: unknown, t: Translate) {
-  const message = cause instanceof Error ? cause.message : String(cause);
-  switch (message) {
-    case "Halv found no Orca accounts on this computer.":
-      return t("Halv found no Orca accounts on this computer.");
-    case "Halv could not read Orca's accounts. Quit Orca, then try again.":
-      return t("Halv could not read Orca's accounts. Quit Orca, then try again.");
-    case "Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.":
-      return t("Orca manages the accounts now. Turn on Manage accounts in Halv only, then import.");
-    default:
-      return t("Halv could not import accounts from Orca. Try again.");
-  }
-}
-
-/**
- * The saved `accounts.owner`. A missing key, a damaged value, or a failed
- * load reads `null`: the default, where Halv owns the accounts.
- */
-export function accountsOwnerPreference(
-  preferences: { accounts?: { owner?: unknown } | null } | null | undefined,
-): AccountsOwner | null {
-  const owner = preferences?.accounts?.owner;
-  return owner === "halv" || owner === "orca" ? owner : null;
-}
-
-/**
- * True when Halv owns the accounts. Only an explicit `orca` keeps Orca as
- * the owner; without a saved choice, Halv owns them.
- */
-export function halvOwnsAccounts(owner: AccountsOwner | null) {
-  return owner !== "orca";
-}
-
-/**
- * The owner switch shows only where Orca matters: Orca owns the accounts
- * now, the user already chose an owner, or Halv found Orca's saved store.
- */
-export function accountsOwnerSwitchVisible(
-  state: Pick<WalletState, "store" | "orcaImport">,
-  owner: AccountsOwner | null,
-) {
-  return state.store === "orca" || owner !== null || state.orcaImport === true;
 }

@@ -181,7 +181,7 @@ import {
   type AttentionQueueRow,
 } from "./useAttentionQueue";
 import type { SettingsConnectionsRequest } from "./components/SettingsConnections";
-import { walletOrcaImportFailure, type WalletProvider } from "./accountWallet";
+import { WALLET_PROVIDERS, type WalletAccount, type WalletProvider } from "./accountWallet";
 import { useWalletSnapshot } from "./components/AccountWallet";
 import { TaskFindBar } from "./components/TaskFindBar";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
@@ -6280,7 +6280,7 @@ function App() {
   }
 
   // The gate connects an agent in this session: a CLI install, a CLI login
-  // or an Orca import. One read feeds the model list and the gate. The
+  // or a wallet sign-in. One read feeds the model list and the gate. The
   // models land in the same render as the lanes that pass the gate, so the
   // first composer has the new agent's models.
   async function refreshConnectGateAndModels() {
@@ -8422,12 +8422,11 @@ function App() {
     setSettingsOpen(true);
   }
 
-  // Opens Settings > AI connections. With addProvider, the sign-in of a new
-  // wallet account starts there.
-  function openConnectionsSettings(addProvider: WalletProvider | null) {
+  // Open AI connections and optionally start a wallet sign-in.
+  function openConnectionsSettings(provider: WalletProvider | null, target?: WalletAccount) {
     setSettingsConnectionsRequest((current) => ({
       signal: (current?.signal ?? 0) + 1,
-      addProvider,
+      add: provider ? { provider, target } : null,
     }));
     setSavingsDrawerOpen(false);
     setSettingsOpen(true);
@@ -10402,7 +10401,7 @@ function App() {
     welcomeSeen,
     connectionRequired: connectGateState === "required",
     replayOnboarding: ONBOARDING_REPLAY_ENABLED,
-    orcaImportFailed: walletOrcaImportFailure(walletSnapshot.state) !== null,
+    hasSavedWalletAccounts: WALLET_PROVIDERS.some((provider) => walletSnapshot.state[provider].accounts.length > 0),
   });
   // An install without a consent answer sees one banner (ADR 0021). The
   // welcome screen and the first-task cards ask in their own place.
@@ -12041,7 +12040,7 @@ function App() {
             />
           ) : null
         }
-        onAddAccount={(provider) => openConnectionsSettings(provider)}
+        onAddAccount={openConnectionsSettings}
         onManageAccounts={() => openConnectionsSettings(null)}
         onOpenUsageDetails={() => setSavingsDrawerOpen(true)}
         onToggleSavingsDrawer={() =>

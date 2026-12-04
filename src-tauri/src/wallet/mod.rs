@@ -8,24 +8,17 @@
 //! the CLI uses the user's own folder, as before the wallet.
 //!
 //! The design adapts the managed accounts of Orca (stablyai/orca, MIT).
-//! Halv owns the accounts by default. Only the `accounts.owner` preference
-//! set to `orca` makes Halv use Orca's account store when Orca is
-//! installed. See `orca.rs`. Without a saved preference, Halv imports
-//! Orca's saved accounts once at startup (read-only, see `orca_import.rs`)
-//! and then never reads, calls, or watches Orca.
+//! Legacy links stay in the registry until the user signs in again or removes them.
 
 mod claude;
 mod codex;
 mod files;
 mod launches;
-mod orca;
-mod orca_import;
 mod restart_check;
 
 pub(crate) use claude::read_keychain;
 
 use crate::agent_sessions::{AgentKind, AgentSessionManager, SessionLaneKind, SessionMode};
-use crate::preferences::AccountsOwner;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -33,9 +26,9 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
 const ROOT_DIR: &str = "accounts";
 const REGISTRY_FILE: &str = "wallet.json";
@@ -51,16 +44,10 @@ pub(crate) const WALLET_CHANGED_EVENT: &str = "wallet-changed";
 pub(crate) const SYSTEM_ACCOUNT_ID: &str = "system";
 
 static WALLET: Mutex<Option<Wallet>> = Mutex::new(None);
-/// Sign-ins that Halv gave to Orca, or is giving now. The UI can finish a
-/// sign-in twice: on the terminal exit and on "Save account".
-static ORCA_ADDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Parsed Claude state files, keyed by path. See `cached_identity`.
 static CLAUDE_IDENTITIES: Mutex<Option<HashMap<PathBuf, CachedIdentity>>> = Mutex::new(None);
 /// The account folder of each agent pane. See `launches.rs`.
 static LAUNCHES: Mutex<Option<launches::LaunchRegistry>> = Mutex::new(None);
-/// True while the Orca watcher thread runs. See `spawn_orca_watcher`.
-static ORCA_WATCHER_RUNNING: Mutex<bool> = Mutex::new(false);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WalletProvider {
@@ -158,7 +145,7 @@ impl ProviderRegistry {
     /// account in place. The account keeps its id and its import source, so
     /// a pane or a session that names the id stays valid. Only the folder
     /// is new. Any other login becomes a new account with the folder name
-    /// as its id.
+    /// as its id. Only a sign-in with a target can replace a legacy link.
     ///
     /// The second value is the old folder of the account that the login
     /// replaced, when Halv kept that login in its own folder. It is never
@@ -171,7 +158,8 @@ impl ProviderRegistry {
         target: Option<&str>,
     ) -> (String, Option<String>) {
         let mut matches = self.accounts.iter().enumerate().filter(|(_, account)| {
-            target.is_none_or(|id| id == account.id) && account.waits_for(&identity)
+            target.map_or_else(|| account.linked_home.is_none(), |id| id == account.id)
+                && account.waits_for(&identity)
         });
         let matching = matches.next().map(|(index, _)| index);
         let unique = matching.filter(|_| matches.next().is_none());
@@ -189,7 +177,9 @@ impl ProviderRegistry {
         let waiting = &self.accounts[index];
         let old_folder = (waiting.linked_home.is_none() && waiting.folder_name() != folder)
             .then(|| waiting.folder_name().to_string());
-        let mut record = AccountRecord::new(waiting.id.clone(), identity, now);
+        let mut record =
+            AccountRecord::new(waiting.id.clone(), identity, waiting.created_at.clone());
+        record.updated_at = now;
         record.orca_id = waiting.orca_id.clone();
         record.folder = Some(folder);
         let id = record.id.clone();
@@ -211,14 +201,13 @@ struct AccountRecord {
     plan: Option<String>,
     created_at: String,
     updated_at: String,
-    /// Pasta de CLI externa. O Halv aponta o CLI para ela, sem provisionar
-    /// a pasta. `None` representa uma pasta gerenciada pelo próprio Halv.
+    /// Legacy link. Keep its value for compatibility, but never use it as a CLI folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     linked_home: Option<PathBuf>,
-    /// ID da conta de origem, usado para evitar duplicatas no reimporte.
+    /// Legacy import ID. Keep it for compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     orca_id: Option<String>,
-    /// Conta importada que precisa de um novo login no Halv.
+    /// An account that already needed a new sign-in in the old registry.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     needs_sign_in: bool,
     /// The name of the managed folder, when it is not the id. A sign-in
@@ -251,12 +240,16 @@ impl AccountRecord {
 
     /// True when Halv keeps the login of the account in its own folder.
     fn managed(&self) -> bool {
-        self.linked_home.is_none() && !self.needs_sign_in
+        !self.requires_sign_in()
     }
 
-    /// Indica se este é o pedido de login para a identidade informada.
+    fn requires_sign_in(&self) -> bool {
+        self.needs_sign_in || self.linked_home.is_some()
+    }
+
+    /// True when this login can satisfy the sign-in request.
     fn waits_for(&self, identity: &AccountIdentity) -> bool {
-        self.needs_sign_in
+        self.requires_sign_in()
             && self
                 .email
                 .trim()
@@ -295,45 +288,6 @@ pub struct WalletState {
     /// True when Halv could not read the registry at startup and rebuilt it
     /// from the account folders.
     pub recovered: bool,
-    /// Where the accounts live.
-    pub store: WalletStoreKind,
-    /// Indica se a interface pode oferecer a importação do Orca.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub orca_import: bool,
-    /// Why the automatic Orca import at startup failed. The UI shows it and
-    /// offers the import again, so Orca's accounts never go away silently.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub orca_import_error: Option<String>,
-}
-
-/// The owner of the account list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum WalletStoreKind {
-    /// Halv's own registry below the app data folder.
-    Halv,
-    /// Orca's account store. Orca also owns the active account.
-    Orca,
-}
-
-/// The usage of one window of an account that is not active.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WalletUsageWindow {
-    pub kind: &'static str,
-    pub used_percent: f64,
-    /// Unix milliseconds.
-    pub resets_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WalletAccountUsage {
-    pub provider: WalletProvider,
-    pub account_id: String,
-    pub windows: Vec<WalletUsageWindow>,
-    /// Unix milliseconds.
-    pub updated_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -359,13 +313,12 @@ pub struct WalletAccount {
     pub organization_name: Option<String>,
     pub plan: Option<String>,
     /// The account folder is gone from disk. The account cannot launch.
-    pub missing: bool,
-    /// A conta precisa de um novo login no app que a gerencia.
+    pub folder_missing: bool,
+    /// Halv owns the login folder.
+    pub managed: bool,
+    /// The account needs a new sign-in in Halv.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub needs_sign_in: bool,
-    /// A conta usa uma pasta externa, que o Halv não remove.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub linked: bool,
     pub created_at: String,
 }
 
@@ -413,13 +366,8 @@ pub(crate) enum ActiveHome {
     /// The active account folder is gone. Halv refuses to launch with it,
     /// because a fallback would run the wrong account.
     Missing(PathBuf),
-    /// A folder that Orca owns. Halv points the CLI at it, but never
-    /// changes it.
-    Linked(PathBuf),
-    /// An Orca account that Halv cannot use yet: Orca has not set up its
-    /// folder, or Halv cannot read Orca's choice now. Halv refuses to
-    /// launch, because a fallback would run another account.
-    NotReady(Option<PathBuf>),
+    /// The selected account needs a new sign-in in Halv.
+    NeedsSignIn,
 }
 
 /// Environment changes that point a CLI at an account folder.
@@ -484,82 +432,19 @@ impl SystemFolders {
     }
 }
 
-pub(crate) struct Wallet {
+struct Wallet {
     root: PathBuf,
     registry: Registry,
     recovered: bool,
     /// Tests replace the user's folders. `None` reads the environment.
     system: Option<SystemFolders>,
-    /// Orca's data folder. Orca owns the accounts when the Orca app is on
-    /// this computer and its active profile holds Orca's store. `None`
-    /// turns the Orca store off.
-    orca: Option<PathBuf>,
-    /// Finds the Orca app. Tests replace it.
-    orca_installed: fn(&Path) -> bool,
-    /// The `accounts.owner` preference. Only `Some(Orca)` uses the Orca
-    /// store, when Orca is installed. `None` and `Some(Halv)` keep Halv's
-    /// own registry.
-    owner: Option<AccountsOwner>,
-    orca_access: orca::Access,
-    /// The error of the automatic Orca import at startup. A later import
-    /// that succeeds clears it.
-    orca_import_error: Option<String>,
 }
 
 impl Wallet {
     /// Opens the wallet below `root`. An unreadable registry is moved aside,
     /// and Halv rebuilds the account list from the account folders on disk.
-    pub(crate) fn open(root: PathBuf, owner: Option<AccountsOwner>) -> Self {
-        let mut wallet = Self::open_with(root, None);
-        wallet.orca = orca::data_root();
-        wallet
-            .set_owner(owner, || Ok(()))
-            .expect("infallible owner setup");
-        wallet
-    }
-
-    /// Why: the first check for the Orca app can start a slow lookup on its
-    /// own thread. Halv starts it before a launch needs the answer. Unless
-    /// the user chose Orca, Halv does not look for the Orca app at all.
-    fn prepare_orca_check(&self) {
-        if !self.orca_enabled() {
-            return;
-        }
-        if let Some(root) = self
-            .orca
-            .as_deref()
-            .filter(|root| orca::store_file(root).is_some())
-        {
-            orca::installed(root);
-        }
-    }
-
-    /// True only when the user chose Orca as the owner of the accounts.
-    /// Without a saved choice, Halv owns the accounts: it never reads Orca's
-    /// store for the account list, never calls Orca, and never watches it.
-    fn orca_enabled(&self) -> bool {
-        self.owner == Some(AccountsOwner::Orca)
-    }
-
-    /// Applies a new `accounts.owner`. Halv's registry stays as it is, so a
-    /// change back shows the earlier accounts again.
-    fn set_owner<T>(
-        &mut self,
-        owner: Option<AccountsOwner>,
-        save: impl FnOnce() -> Result<T, String>,
-    ) -> Result<T, String> {
-        let saved = if owner == Some(AccountsOwner::Orca) {
-            let saved = save()?;
-            if !self.orca_enabled() {
-                self.orca_access = orca::Access::new(true);
-            }
-            saved
-        } else {
-            self.orca_access.revoke_on_success(save)?
-        };
-        self.owner = owner;
-        self.prepare_orca_check();
-        Ok(saved)
+    fn open(root: PathBuf) -> Self {
+        Self::open_with(root, None)
     }
 
     fn open_with(root: PathBuf, system: Option<SystemFolders>) -> Self {
@@ -589,11 +474,6 @@ impl Wallet {
             registry,
             recovered,
             system,
-            orca: None,
-            orca_installed: orca::installed,
-            owner: None,
-            orca_access: orca::Access::new(false),
-            orca_import_error: None,
         };
         if wallet.sweep_orphans() {
             if let Err(error) = wallet.save() {
@@ -609,45 +489,9 @@ impl Wallet {
             .unwrap_or_else(SystemFolders::from_environment)
     }
 
-    /// Orca's data folder when Orca owns the accounts. A new Orca profile
-    /// keeps its store only in SQLite, so either store file counts.
-    ///
-    /// The owner check comes first: with Halv as the owner, Halv does not
-    /// look at Orca's files or for the Orca app. This also applies outside
-    /// macOS, where Orca's data alone would turn the Orca store on.
-    fn orca_root(&self) -> Option<&Path> {
-        if !self.orca_enabled() {
-            return None;
-        }
-        self.orca
-            .as_deref()
-            .filter(|root| orca::store_file(root).is_some() && (self.orca_installed)(root))
-    }
-
-    fn orca_store(&self) -> Option<orca::OrcaStore> {
-        orca::read_store(self.orca_root()?)
-    }
-
     /// The id of the active account, without the rest of the state.
     fn active_id(&self, provider: WalletProvider) -> Option<String> {
-        match self.orca_root() {
-            Some(root) => orca::read_store(root).and_then(|store| {
-                let state = store.provider(provider);
-                state
-                    .active_id
-                    .clone()
-                    .filter(|id| state.find(id).is_some())
-            }),
-            None => self.provider(provider).active_id.clone(),
-        }
-    }
-
-    /// The folder of a sign-in that `begin_add` prepared.
-    fn pending_home(&self, provider: WalletProvider, id: &str) -> Result<PathBuf, String> {
-        if !valid_account_id(id) || !self.owns_folder(provider, id) {
-            return Err("Halv could not find this sign-in. Start the sign-in again.".to_string());
-        }
-        Ok(self.home(provider, id))
+        self.provider(provider).active_id.clone()
     }
 
     fn provider(&self, provider: WalletProvider) -> &ProviderRegistry {
@@ -676,12 +520,8 @@ impl Wallet {
         self.account_dir(provider, id).join(HOME_DIR)
     }
 
-    /// Pasta externa de uma conta ligada ou pasta gerenciada pelo Halv.
     fn account_home(&self, provider: WalletProvider, record: &AccountRecord) -> PathBuf {
-        record
-            .linked_home
-            .clone()
-            .unwrap_or_else(|| self.home(provider, record.folder_name()))
+        self.home(provider, record.folder_name())
     }
 
     /// The managed account that keeps its login in the folder `name`.
@@ -709,10 +549,7 @@ impl Wallet {
             .map_err(|error| format!("Halv could not save the account list: {error}"))
     }
 
-    pub(crate) fn active_home(&self, provider: WalletProvider) -> ActiveHome {
-        if let Some(root) = self.orca_root() {
-            return orca_active_home(root, provider);
-        }
+    fn active_home(&self, provider: WalletProvider) -> ActiveHome {
         self.local_home(provider, self.provider(provider).active_id.as_deref())
     }
 
@@ -731,30 +568,19 @@ impl Wallet {
         provider: WalletProvider,
         record: &AccountRecord,
     ) -> ActiveHome {
+        if record.requires_sign_in() {
+            return ActiveHome::NeedsSignIn;
+        }
         let home = self.account_home(provider, record);
-        match (home.is_dir(), record.linked_home.is_some()) {
-            (true, true) => ActiveHome::Linked(home),
-            (true, false) => ActiveHome::Managed(home),
-            (false, _) => ActiveHome::Missing(home),
+        if home.is_dir() {
+            ActiveHome::Managed(home)
+        } else {
+            ActiveHome::Missing(home)
         }
     }
 
-    /// Resolve a pasta e o ID sob o mesmo lock da carteira. Para Claude no
-    /// Orca, o ponteiro de pasta e a seleção mudam separadamente. Sem uma
-    /// associação verificável, não gravamos um ID no histórico da sessão.
+    /// Resolve the folder and ID under the same lock.
     fn active_launch(&self, provider: WalletProvider) -> (ActiveHome, Option<String>) {
-        if let Some(root) = self.orca_root() {
-            return match provider {
-                WalletProvider::Codex => {
-                    let (home, id) = orca_codex_launch(root);
-                    let id = id.or_else(|| {
-                        matches!(home, ActiveHome::System).then(|| SYSTEM_ACCOUNT_ID.to_owned())
-                    });
-                    (home, id)
-                }
-                WalletProvider::Claude => (orca_active_home(root, provider), None),
-            };
-        }
         let id = self.provider(provider).active_id.as_deref();
         (
             self.local_home(provider, id),
@@ -762,16 +588,11 @@ impl Wallet {
         )
     }
 
-    /// A escolha explícita é do Halv. Um login em uma pasta controlada
-    /// pelo Orca pode mudar sem que o pane mude de pasta.
     fn selected_home(
         &self,
         provider: WalletProvider,
         account_id: &str,
     ) -> Result<ActiveHome, String> {
-        if self.orca_root().is_some() {
-            return Err("To launch with a chosen account, let Halv manage the accounts in Settings > Connections.".to_string());
-        }
         if account_id == SYSTEM_ACCOUNT_ID {
             return Ok(ActiveHome::System);
         }
@@ -784,67 +605,43 @@ impl Wallet {
                 provider.display_name()
             ));
         };
-        if record.needs_sign_in {
+        if record.requires_sign_in() {
             return Err(sign_in_required(provider));
         }
         Ok(self.launch_home_for_record(provider, record))
     }
 
-    /// The Claude folders in `recorded` that no account owns now. A pane
-    /// started in such a folder, and then the user removed the account, or
-    /// a sign-in in Halv replaced its link to the folder.
-    ///
-    /// The transcripts of these panes are only in that folder. A resume
-    /// copies the transcript into the folder of the launch, because the
-    /// user cannot switch back to the account.
-    fn orphaned_claude_folders(&self, recorded: Vec<PathBuf>) -> Vec<PathBuf> {
-        if self.orca_root().is_some() {
-            // Orca owns the accounts, and the user can select each of them.
-            return Vec::new();
+    /// Accept historical paths only for native accounts and System default.
+    /// Check the path text before any code looks at the folder on disk.
+    fn allows_recorded_home(&self, provider: WalletProvider, home: &Path) -> bool {
+        if self.is_legacy_home(provider, home) {
+            return false;
         }
-        let system = self.system_folders().claude;
-        let accounts = &self.provider(WalletProvider::Claude).accounts;
-        recorded
-            .into_iter()
-            .filter(|folder| {
-                folder.is_absolute()
-                    // Halv deletes the folder of a removed managed account.
-                    && !folder.starts_with(&self.root)
-                    && system.as_ref() != Some(folder)
-                    && !accounts
-                        .iter()
-                        .any(|account| &self.account_home(WalletProvider::Claude, account) == folder)
-            })
-            .collect()
+        let system = self.system_folders();
+        let system_home = match provider {
+            WalletProvider::Claude => system.claude,
+            WalletProvider::Codex => system.codex,
+        };
+        system_home.as_deref() == Some(home)
+            || home
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| valid_account_id(name) && self.home(provider, name) == home)
     }
 
-    pub(crate) fn state(&self) -> WalletState {
-        if let Some(root) = self.orca_root() {
-            // Why an empty list when Halv cannot read Orca's store: Halv's own
-            // registry would show accounts that no launch uses.
-            let store = orca::read_store(root).unwrap_or_default();
-            return WalletState {
-                claude: orca_provider_state(
-                    WalletProvider::Claude,
-                    store.provider(WalletProvider::Claude),
-                ),
-                codex: orca_provider_state(
-                    WalletProvider::Codex,
-                    store.provider(WalletProvider::Codex),
-                ),
-                recovered: false,
-                store: WalletStoreKind::Orca,
-                orca_import: false,
-                orca_import_error: None,
-            };
-        }
+    fn is_legacy_home(&self, provider: WalletProvider, home: &Path) -> bool {
+        self.provider(provider)
+            .accounts
+            .iter()
+            .any(|account| account.linked_home.as_deref() == Some(home))
+    }
+
+    fn state(&self) -> WalletState {
         WalletState {
             claude: self.provider_state(WalletProvider::Claude),
             codex: self.provider_state(WalletProvider::Codex),
             recovered: self.recovered,
-            store: WalletStoreKind::Halv,
-            orca_import: self.orca_import_offered(),
-            orca_import_error: self.orca_import_error.clone(),
         }
     }
 
@@ -852,17 +649,18 @@ impl Wallet {
         let registry = self.provider(provider);
         WalletProviderState {
             active_id: registry.active_id.clone(),
-            system_default: system_default_account(provider),
+            system_default: system_default_account(provider, &self.system_folders()),
             accounts: registry
                 .accounts
                 .iter()
                 .map(|account| {
+                    let needs_sign_in = account.requires_sign_in();
                     let home = self.account_home(provider, account);
-                    // A conta que pede login ainda não tem pasta própria.
-                    let missing = !account.needs_sign_in && !home.is_dir();
-                    // The folder is the truth after a re-login. The registry
-                    // keeps the plan, which only the add step reads for Claude.
-                    let live = (!missing).then(|| live_identity(provider, &home)).flatten();
+                    let missing = !needs_sign_in && !home.is_dir();
+                    // Read the current login only from a native account folder.
+                    let live = (!needs_sign_in && !missing)
+                        .then(|| live_identity(provider, &home))
+                        .flatten();
                     WalletAccount {
                         id: account.id.clone(),
                         email: live
@@ -876,9 +674,9 @@ impl Wallet {
                         plan: live
                             .and_then(|identity| identity.plan)
                             .or_else(|| account.plan.clone()),
-                        missing,
-                        needs_sign_in: account.needs_sign_in,
-                        linked: account.linked_home.is_some(),
+                        folder_missing: missing,
+                        managed: account.managed(),
+                        needs_sign_in,
                         created_at: account.created_at.clone(),
                     }
                 })
@@ -886,11 +684,7 @@ impl Wallet {
         }
     }
 
-    pub(crate) fn select(
-        &mut self,
-        provider: WalletProvider,
-        account_id: Option<&str>,
-    ) -> Result<(), String> {
+    fn select(&mut self, provider: WalletProvider, account_id: Option<&str>) -> Result<(), String> {
         if let Some(id) = account_id {
             let Some(record) = self.find(provider, id) else {
                 return Err(format!(
@@ -898,7 +692,7 @@ impl Wallet {
                     provider.display_name()
                 ));
             };
-            if record.needs_sign_in {
+            if record.requires_sign_in() {
                 return Err(sign_in_required(provider));
             }
             if !self.account_home(provider, record).is_dir() {
@@ -920,7 +714,10 @@ impl Wallet {
     fn begin_add(&self, provider: WalletProvider) -> Result<PendingAccount, String> {
         let mut id = new_account_id();
         // Why: the id can become an account id, so it must be free.
-        while self.find(provider, &id).is_some() || self.account_dir(provider, &id).exists() {
+        while self.find(provider, &id).is_some()
+            || self.is_legacy_home(provider, &self.home(provider, &id))
+            || self.account_dir(provider, &id).exists()
+        {
             id = new_account_id();
         }
         let account_dir = self.account_dir(provider, &id);
@@ -953,7 +750,10 @@ impl Wallet {
         id: &str,
         target_account_id: Option<&str>,
     ) -> Result<bool, String> {
-        if !valid_account_id(id) || !self.owns_folder(provider, id) {
+        if !valid_account_id(id)
+            || self.is_legacy_home(provider, &self.home(provider, id))
+            || !self.owns_folder(provider, id)
+        {
             return Err("Halv could not find this sign-in. Start the sign-in again.".to_string());
         }
         if self.folder_owner(provider, id).is_some() {
@@ -1018,7 +818,7 @@ impl Wallet {
         self.provider(provider)
             .accounts
             .iter()
-            .find(|account| !account.needs_sign_in && identity.same_account(account))
+            .find(|account| account.managed() && identity.same_account(account))
     }
 
     /// Deletes a sign-in folder that never became an account.
@@ -1026,6 +826,7 @@ impl Wallet {
         if !valid_account_id(id)
             || self.find(provider, id).is_some()
             || self.folder_owner(provider, id).is_some()
+            || self.is_legacy_home(provider, &self.home(provider, id))
         {
             return Ok(());
         }
@@ -1050,7 +851,7 @@ impl Wallet {
 
     /// Removes an account, its folder, and the keychain items it owns. An
     /// active account falls back to System default.
-    pub(crate) fn remove(&mut self, provider: WalletProvider, id: &str) -> Result<(), String> {
+    fn remove(&mut self, provider: WalletProvider, id: &str) -> Result<(), String> {
         let Some(record) = self.find(provider, id) else {
             return Err(format!(
                 "That {} account is no longer in the wallet.",
@@ -1225,6 +1026,7 @@ impl Wallet {
             for id in ids {
                 if self.find(provider, &id).is_some()
                     || self.folder_owner(provider, &id).is_some()
+                    || self.is_legacy_home(provider, &self.home(provider, &id))
                     || !self.owns_folder(provider, &id)
                 {
                     continue;
@@ -1272,70 +1074,6 @@ impl Wallet {
     }
 }
 
-/// The folder that Orca gives to a new launch.
-///
-/// Claude follows Orca's pointer file. Without it, Orca copies the selected
-/// login into the default Claude Code slots, so a Claude launch keeps the
-/// user's own folder. Orca switches Codex per launch through `CODEX_HOME`.
-fn orca_active_home(root: &Path, provider: WalletProvider) -> ActiveHome {
-    match provider {
-        WalletProvider::Claude => match orca::claude_route(root) {
-            orca::ClaudeRoute::System => ActiveHome::System,
-            orca::ClaudeRoute::Profile(home) => ActiveHome::Linked(home),
-            orca::ClaudeRoute::NotSetUp(home) => ActiveHome::NotReady(Some(home)),
-            orca::ClaudeRoute::Unreadable => ActiveHome::NotReady(None),
-        },
-        WalletProvider::Codex => orca_codex_launch(root).0,
-    }
-}
-
-fn orca_codex_launch(root: &Path) -> (ActiveHome, Option<String>) {
-    let Some(store) = orca::read_store(root) else {
-        return (ActiveHome::NotReady(None), None);
-    };
-    let codex = store.provider(WalletProvider::Codex);
-    match codex.active_id.as_deref().and_then(|id| codex.find(id)) {
-        Some(account) => {
-            let home = if account.path.is_dir() {
-                ActiveHome::Linked(account.path.clone())
-            } else {
-                ActiveHome::Missing(account.path.clone())
-            };
-            (home, Some(account.id.clone()))
-        }
-        None => (ActiveHome::System, None),
-    }
-}
-
-fn orca_provider_state(
-    provider: WalletProvider,
-    store: &orca::OrcaProvider,
-) -> WalletProviderState {
-    WalletProviderState {
-        active_id: store
-            .active_id
-            .clone()
-            .filter(|id| store.find(id).is_some()),
-        system_default: system_default_account(provider),
-        accounts: store
-            .accounts
-            .iter()
-            .map(|account| WalletAccount {
-                id: account.id.clone(),
-                email: account.email.clone(),
-                organization_name: account.organization_name.clone(),
-                plan: None,
-                missing: !account.path.is_dir(),
-                needs_sign_in: account.needs_sign_in,
-                linked: false,
-                created_at: chrono::DateTime::from_timestamp_millis(account.created_at)
-                    .unwrap_or_default()
-                    .to_rfc3339(),
-            })
-            .collect(),
-    }
-}
-
 fn folder_time(path: &Path) -> Option<SystemTime> {
     fs::metadata(path.join(MARKER_FILE))
         .and_then(|metadata| metadata.modified())
@@ -1348,17 +1086,15 @@ fn sanitize(mut registry: Registry) -> Registry {
         let mut folders = std::collections::HashSet::new();
         provider.accounts.retain(|account| {
             valid_account_id(&account.id)
-                && account.linked_home.as_deref().is_none_or(Path::is_absolute)
                 // The folder name becomes a path below the provider folder.
                 && account.folder.as_deref().is_none_or(valid_account_id)
                 && seen.insert(account.id.clone())
                 && (!account.managed() || folders.insert(account.folder_name().to_string()))
         });
         if provider.active_id.as_ref().is_some_and(|id| {
-            !provider
-                .accounts
-                .iter()
-                .any(|account| &account.id == id && !account.needs_sign_in)
+            !provider.accounts.iter().any(|account| {
+                &account.id == id && (account.linked_home.is_some() || !account.needs_sign_in)
+            })
         }) {
             provider.active_id = None;
         }
@@ -1408,12 +1144,13 @@ fn read_identity(provider: WalletProvider, home: &Path) -> Option<AccountIdentit
     }
 }
 
-fn system_default_account(provider: WalletProvider) -> SystemDefaultAccount {
+fn system_default_account(
+    provider: WalletProvider,
+    system: &SystemFolders,
+) -> SystemDefaultAccount {
     let identity = match provider {
-        WalletProvider::Claude => {
-            claude::system_state_file().and_then(|path| cached_identity(&path))
-        }
-        WalletProvider::Codex => codex::system_home().and_then(|home| codex::read_identity(&home)),
+        WalletProvider::Claude => system.claude_state.as_deref().and_then(cached_identity),
+        WalletProvider::Codex => system.codex.as_deref().and_then(codex::read_identity),
     };
     SystemDefaultAccount {
         email: identity.as_ref().map(|identity| identity.email.clone()),
@@ -1460,40 +1197,11 @@ fn live_identity(provider: WalletProvider, home: &Path) -> Option<AccountIdentit
 }
 
 /// Loads the wallet from the Halv app data folder. Call once at startup.
-/// The wallet reads `accounts.owner` from the preferences file, because it
-/// opens before the preferences manager.
 pub(crate) fn init(app_data_dir: &Path) {
     let root = app_data_dir.join(ROOT_DIR);
     *LAUNCHES.lock().expect("wallet launch lock poisoned") =
         Some(launches::LaunchRegistry::open(&root, now_ms()));
-    let owner = crate::preferences::accounts_owner_in_file(&crate::preferences::preferences_path(
-        app_data_dir,
-    ));
-    let wallet = Wallet::open(root, owner);
-    *WALLET.lock().expect("wallet lock poisoned") = Some(wallet);
-}
-
-/// Applies a new `accounts.owner` without a restart. Views get the new
-/// account list. The wallet lock excludes foreground store reads while
-/// the preference is saved; the Orca permission excludes background I/O.
-pub(crate) fn set_accounts_owner<T>(
-    app: &AppHandle,
-    owner: AccountsOwner,
-    save: impl FnOnce() -> Result<T, String>,
-) -> Result<T, String> {
-    let (saved, state) = with_wallet(|wallet| {
-        let saved = wallet.set_owner(Some(owner), save)?;
-        Ok((saved, wallet.state()))
-    })?;
-    emit_changed(app, &state);
-    spawn_orca_watcher(app.clone());
-    Ok(saved)
-}
-
-fn orca_watch_route() -> Option<(PathBuf, orca::Access)> {
-    let wallet = WALLET.lock().expect("wallet lock poisoned");
-    let wallet = wallet.as_ref().filter(|wallet| wallet.orca_enabled())?;
-    Some((wallet.orca.clone()?, wallet.orca_access.clone()))
+    *WALLET.lock().expect("wallet lock poisoned") = Some(Wallet::open(root));
 }
 
 fn now_ms() -> u64 {
@@ -1543,12 +1251,14 @@ pub(crate) fn record_launch(
 
 /// Conserva a pasta efetiva do Codex se o supervisor manteve o pane vivo.
 pub(crate) fn pinned_codex_launch_home(session_id: &str) -> Option<PathBuf> {
-    let guard = LAUNCHES.lock().expect("wallet launch lock poisoned");
-    match guard
+    let home = LAUNCHES
+        .lock()
+        .expect("wallet launch lock poisoned")
         .as_ref()?
         .pinned_home(session_id, WalletProvider::Codex)?
-    {
-        launches::LaunchHome::Folder(home) => Some(home.clone()),
+        .clone();
+    match native_recorded_home(WalletProvider::Codex, home)? {
+        launches::LaunchHome::Folder(home) => Some(home),
         launches::LaunchHome::System => None,
     }
 }
@@ -1578,10 +1288,8 @@ pub(crate) fn check_launch_account(
 fn current_launch_home(provider: WalletProvider) -> Option<launches::LaunchHome> {
     match active_home(provider) {
         ActiveHome::System => Some(launches::LaunchHome::System),
-        ActiveHome::Managed(home) | ActiveHome::Linked(home) => {
-            Some(launches::LaunchHome::Folder(home))
-        }
-        ActiveHome::Missing(_) | ActiveHome::NotReady(_) => None,
+        ActiveHome::Managed(home) => Some(launches::LaunchHome::Folder(home)),
+        ActiveHome::Missing(_) | ActiveHome::NeedsSignIn => None,
     }
 }
 
@@ -1670,10 +1378,8 @@ pub(crate) fn active_home(provider: WalletProvider) -> ActiveHome {
 /// `CLAUDE_CONFIG_DIR`, else `~/.claude`.
 pub(crate) fn claude_config_dir() -> Option<PathBuf> {
     match active_home(WalletProvider::Claude) {
-        ActiveHome::Managed(home) | ActiveHome::Missing(home) | ActiveHome::Linked(home) => {
-            Some(home)
-        }
-        ActiveHome::NotReady(home) => home,
+        ActiveHome::Managed(home) | ActiveHome::Missing(home) => Some(home),
+        ActiveHome::NeedsSignIn => None,
         ActiveHome::System => claude::system_config_dir(),
     }
 }
@@ -1681,10 +1387,8 @@ pub(crate) fn claude_config_dir() -> Option<PathBuf> {
 /// The Claude state file (`.claude.json`) of the active account.
 pub(crate) fn claude_state_file() -> Option<PathBuf> {
     match active_home(WalletProvider::Claude) {
-        ActiveHome::Managed(home) | ActiveHome::Missing(home) | ActiveHome::Linked(home) => {
-            claude::state_file(Some(&home))
-        }
-        ActiveHome::NotReady(home) => home.and_then(|home| claude::state_file(Some(&home))),
+        ActiveHome::Managed(home) | ActiveHome::Missing(home) => claude::state_file(Some(&home)),
+        ActiveHome::NeedsSignIn => None,
         ActiveHome::System => claude::system_state_file(),
     }
 }
@@ -1693,8 +1397,7 @@ pub(crate) fn claude_state_file() -> Option<PathBuf> {
 /// read order.
 ///
 /// A managed account reads only its own item, so Halv never shows the usage
-/// of another account. An Orca account folder reads the item that a launch
-/// in it uses. System default also tries the plain item name, which Claude
+/// of another account. System default also tries the plain item name, which Claude
 /// Code before 2.1 used for a custom `CLAUDE_CONFIG_DIR`.
 pub(crate) fn claude_active_keychain_services() -> Vec<String> {
     claude_keychain_services_for(
@@ -1708,13 +1411,10 @@ fn claude_keychain_services_for(
     system_service: impl FnOnce() -> String,
 ) -> Vec<String> {
     match active {
-        ActiveHome::Managed(home)
-        | ActiveHome::Missing(home)
-        | ActiveHome::Linked(home)
-        | ActiveHome::NotReady(Some(home)) => {
+        ActiveHome::Managed(home) | ActiveHome::Missing(home) => {
             vec![claude::keychain_service(Some(home))]
         }
-        ActiveHome::NotReady(None) => Vec::new(),
+        ActiveHome::NeedsSignIn => Vec::new(),
         ActiveHome::System => {
             let service = system_service();
             let plain = claude::KEYCHAIN_SERVICE.to_string();
@@ -1731,10 +1431,8 @@ fn claude_keychain_services_for(
 /// `CODEX_HOME`, else `~/.codex`.
 pub(crate) fn codex_home() -> Option<PathBuf> {
     match active_home(WalletProvider::Codex) {
-        ActiveHome::Managed(home) | ActiveHome::Missing(home) | ActiveHome::Linked(home) => {
-            Some(home)
-        }
-        ActiveHome::NotReady(home) => home,
+        ActiveHome::Managed(home) | ActiveHome::Missing(home) => Some(home),
+        ActiveHome::NeedsSignIn => None,
         ActiveHome::System => codex::system_home(),
     }
 }
@@ -1742,13 +1440,10 @@ pub(crate) fn codex_home() -> Option<PathBuf> {
 /// A cache key that changes when the active account changes.
 pub(crate) fn usage_cache_key(provider: WalletProvider) -> String {
     match provider {
-        // An Orca switch changes the login in the same folder and keychain
-        // item, so the Orca account id is part of the key.
         WalletProvider::Claude => format!(
-            "{:?}|{:?}|{:?}",
+            "{:?}|{:?}",
             claude_config_dir(),
-            claude_active_keychain_services(),
-            orca_active_id(WalletProvider::Claude)
+            claude_active_keychain_services()
         ),
         WalletProvider::Codex => format!("{:?}", codex_home()),
     }
@@ -1771,26 +1466,6 @@ fn environment_for(provider: WalletProvider, home: &Path) -> AccountEnvironment 
     }
 }
 
-/// Environment changes for a folder that Orca owns. For Claude, Halv sets
-/// the same variables as Orca's own launches. The folder text stays exactly
-/// as Orca wrote it, because Claude Code names the keychain item of the
-/// folder from that text.
-fn linked_environment(provider: WalletProvider, home: &Path) -> AccountEnvironment {
-    let mut environment = environment_for(provider, home);
-    if provider == WalletProvider::Claude {
-        environment.set.push((
-            OsString::from(orca::CLAUDE_INJECTED_CONFIG_DIR_ENV),
-            home.as_os_str().to_os_string(),
-        ));
-        environment.remove.extend(
-            orca::claude_auth_env_remove()
-                .into_iter()
-                .map(OsString::from),
-        );
-    }
-    environment
-}
-
 fn environment_for_active(
     provider: WalletProvider,
     active: &ActiveHome,
@@ -1801,43 +1476,21 @@ fn environment_for_active(
             "The folder of the active {} account is missing. Choose another account in Settings > Connections.",
             provider.display_name()
         )),
-        ActiveHome::NotReady(home) => Err(match (provider, home) {
-            (WalletProvider::Claude, Some(_)) => "Orca has not finished setting up the selected Claude account. Wait a moment, then try again. If this continues, select the account again in Orca.",
-            (WalletProvider::Claude, None) => "Halv could not read the selected Claude account from Orca. Select the account again in Orca, then try again.",
-            (WalletProvider::Codex, _) => "Halv could not read the active Codex account from Orca. Open Orca, then try again.",
-        }
-        .to_string()),
+        ActiveHome::NeedsSignIn => Err(sign_in_required(provider)),
         ActiveHome::Managed(home) => Ok(environment_for(provider, home)),
-        ActiveHome::Linked(home) => Ok(linked_environment(provider, home)),
     }
 }
 
 /// Environment changes that a shell or a session of the other provider
-/// gives to a CLI that the user starts in it later. A folder that Orca is
-/// still setting up counts, because Orca usually finishes before the CLI
-/// starts. The changes keep the user's login variables.
+/// gives to a CLI that the user starts in it later. Keep the user's login variables.
 fn inherited_environment(provider: WalletProvider, active: &ActiveHome) -> AccountEnvironment {
-    let mut environment = match active {
-        ActiveHome::Managed(home) => environment_for(provider, home),
-        ActiveHome::Linked(home) | ActiveHome::NotReady(Some(home)) => {
-            linked_environment(provider, home)
-        }
-        ActiveHome::System | ActiveHome::Missing(_) | ActiveHome::NotReady(None) => {
-            AccountEnvironment::default()
-        }
-    };
-    environment.remove.clear();
-    environment
-}
-
-/// The active Orca account of a provider, when Orca owns the accounts.
-fn orca_active_id(provider: WalletProvider) -> Option<String> {
-    WALLET
-        .lock()
-        .expect("wallet lock poisoned")
-        .as_ref()
-        .and_then(Wallet::orca_store)
-        .and_then(|store| store.provider(provider).active_id.clone())
+    if let ActiveHome::Managed(home) = active {
+        let mut environment = environment_for(provider, home);
+        environment.remove.clear();
+        environment
+    } else {
+        AccountEnvironment::default()
+    }
 }
 
 /// Environment changes for a new CLI launch of `provider` with the active
@@ -2054,22 +1707,14 @@ pub fn wallet_restart_check(
         .expect("wallet launch lock poisoned")
         .as_ref()
         .and_then(|registry| registry.home(&session.id).cloned());
+    let previous = previous.and_then(|home| native_recorded_home(provider, home));
     let cwd = PathBuf::from(&session.cwd);
-    // The launch copies the transcript of a removed account into the folder
-    // of the active account. Only Claude panes have this copy.
-    let adoptable = provider == WalletProvider::Claude
-        && crate::agent_sessions::claude_transcript_adoptable(
-            &orphaned_claude_folders(),
-            &cwd,
-            cli_session_id,
-        );
     Ok(restart_check::check(
         &active,
         &system,
         provider,
         previous.as_ref(),
         |home| restart_check::transcript_exists(provider, home, &cwd, cli_session_id),
-        adoptable,
     ))
 }
 
@@ -2088,24 +1733,6 @@ pub fn wallet_keep_sessions(session_ids: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
-/// Orca's data folder when Orca owns the accounts. Orca calls can take
-/// seconds, so the commands run them without the wallet lock.
-fn orca_route() -> Result<Option<(PathBuf, orca::Access)>, String> {
-    with_wallet(|wallet| {
-        Ok(wallet
-            .orca_root()
-            .map(|root| (root.to_path_buf(), wallet.orca_access.clone())))
-    })
-}
-
-async fn run_blocking<T: Send + 'static>(
-    task: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(task)
-        .await
-        .map_err(|error| format!("Halv could not finish the account change: {error}"))?
-}
-
 #[tauri::command]
 pub async fn wallet_select(
     app: AppHandle,
@@ -2113,17 +1740,10 @@ pub async fn wallet_select(
     provider: WalletProvider,
     account_id: Option<String>,
 ) -> Result<WalletSelectResult, String> {
-    let state = match orca_route()? {
-        Some((root, access)) => {
-            run_blocking(move || orca::select(&root, &access, provider, account_id.as_deref()))
-                .await?;
-            current_state()?
-        }
-        None => with_wallet(|wallet| {
-            wallet.select(provider, account_id.as_deref())?;
-            Ok(wallet.state())
-        })?,
-    };
+    let state = with_wallet(|wallet| {
+        wallet.select(provider, account_id.as_deref())?;
+        Ok(wallet.state())
+    })?;
     emit_changed(&app, &state);
     Ok(WalletSelectResult {
         stale_sessions: stale_sessions(manager.inner()),
@@ -2138,13 +1758,6 @@ pub fn wallet_add_launch(
     terminals: State<'_, crate::terminal::TerminalManager>,
     provider: WalletProvider,
 ) -> Result<WalletPendingAdd, String> {
-    // Why before the login: an Orca with per-account Claude folders refuses
-    // a Claude login from Halv, so the sign-in would be lost work.
-    if provider == WalletProvider::Claude
-        && with_wallet(|wallet| Ok(wallet.orca_root().is_some_and(orca::claude_profiles_in_use)))?
-    {
-        return Err(orca::CLAUDE_ADD_IN_ORCA.to_string());
-    }
     let pending = with_wallet(|wallet| wallet.begin_add(provider))?;
     let environment = environment_for(provider, &pending.home);
     match crate::agent_sessions::spawn_login_terminal(
@@ -2165,9 +1778,6 @@ pub fn wallet_add_launch(
 }
 
 /// Saves the login of a finished sign-in terminal as a wallet account.
-///
-/// With Orca, Halv gives the signed-in folder to Orca, makes the new Orca
-/// account active, and deletes the folder. Orca keeps its own copy.
 #[tauri::command]
 pub async fn wallet_add_finish(
     app: AppHandle,
@@ -2175,71 +1785,6 @@ pub async fn wallet_add_finish(
     pending_id: String,
     target_account_id: Option<String>,
 ) -> Result<WalletAddFinishResult, String> {
-    if let Some((root, access)) = orca_route()? {
-        if target_account_id.is_some() {
-            with_wallet(|wallet| wallet.discard_pending(provider, &pending_id))?;
-            return Err("wallet-sign-in-mismatch".to_string());
-        }
-        if ORCA_ADDS
-            .lock()
-            .expect("orca add lock poisoned")
-            .contains(&pending_id)
-        {
-            return Ok(WalletAddFinishResult {
-                state: current_state()?,
-                added: true,
-            });
-        }
-        let home = with_wallet(|wallet| wallet.pending_home(provider, &pending_id))?;
-        if read_identity(provider, &home).is_none() {
-            return Ok(WalletAddFinishResult {
-                state: current_state()?,
-                added: false,
-            });
-        }
-        {
-            let mut adds = ORCA_ADDS.lock().expect("orca add lock poisoned");
-            if adds.contains(&pending_id) {
-                drop(adds);
-                return Ok(WalletAddFinishResult {
-                    state: current_state()?,
-                    added: true,
-                });
-            }
-            adds.push(pending_id.clone());
-        }
-        let folder = home.clone();
-        let result = run_blocking(move || {
-            if let Some(id) = orca::add_from_folder(&root, &access, provider, &folder)? {
-                orca::select(&root, &access, provider, Some(&id))?;
-            }
-            Ok(())
-        })
-        .await;
-        if let Err(error) = result {
-            // Why: a failed hand-over keeps the folder, so "Save account" can retry.
-            ORCA_ADDS
-                .lock()
-                .expect("orca add lock poisoned")
-                .retain(|id| id != &pending_id);
-            if error == orca::CLAUDE_ADD_IN_ORCA {
-                // Why: Orca never takes this login. The startup sweep would
-                // adopt the folder into Halv's own registry.
-                with_wallet(|wallet| {
-                    wallet.discard_folder(provider, &pending_id);
-                    Ok(())
-                })?;
-            }
-            return Err(error);
-        }
-        with_wallet(|wallet| {
-            wallet.discard_folder(provider, &pending_id);
-            Ok(())
-        })?;
-        let state = current_state()?;
-        emit_changed(&app, &state);
-        return Ok(WalletAddFinishResult { state, added: true });
-    }
     let (added, state) = with_wallet(|wallet| {
         let added = wallet.finish_add(provider, &pending_id, target_account_id.as_deref())?;
         Ok((added, wallet.state()))
@@ -2261,116 +1806,16 @@ pub async fn wallet_remove(
     provider: WalletProvider,
     account_id: String,
 ) -> Result<WalletState, String> {
-    let state = match orca_route()? {
-        Some((root, access)) => {
-            run_blocking(move || orca::remove(&root, &access, provider, &account_id)).await?;
-            current_state()?
-        }
-        None => with_wallet(|wallet| {
-            wallet.remove(provider, &account_id)?;
-            Ok(wallet.state())
-        })?,
-    };
+    let state = with_wallet(|wallet| {
+        wallet.remove(provider, &account_id)?;
+        Ok(wallet.state())
+    })?;
     emit_changed(&app, &state);
     Ok(state)
 }
 
-/// Importa o store salvo do Orca e registra o Halv como dono da carteira.
-#[tauri::command]
-pub async fn wallet_orca_import(
-    app: AppHandle,
-) -> Result<orca_import::WalletOrcaImportResult, String> {
-    run_blocking(move || {
-        let preferences = app.state::<crate::preferences::PreferencesManager>();
-        let (counts, state) = with_wallet(|wallet| {
-            let counts = import_orca_and_take_ownership(wallet, || {
-                preferences.set_accounts_owner(AccountsOwner::Halv)
-            })?;
-            Ok((counts, wallet.state()))
-        })?;
-        emit_changed(&app, &state);
-        Ok(orca_import::WalletOrcaImportResult { state, counts })
-    })
-    .await
-}
-
-/// Só grava o Halv como dono depois de importar. Uma falha de importação
-/// mantém a preferência anterior.
-fn import_orca_and_take_ownership<T>(
-    wallet: &mut Wallet,
-    save: impl FnOnce() -> Result<T, String>,
-) -> Result<orca_import::WalletOrcaImportCounts, String> {
-    let previous = (wallet.owner != Some(AccountsOwner::Halv)).then(|| wallet.registry.clone());
-    let counts = wallet.import_from_orca()?;
-    if let Some(previous) = previous {
-        if let Err(error) = wallet.set_owner(Some(AccountsOwner::Halv), save) {
-            if wallet.registry != previous {
-                wallet.registry = previous;
-                wallet.save()?;
-            }
-            return Err(error);
-        }
-    }
-    wallet.orca_import_error = None;
-    Ok(counts)
-}
-
-/// Runs the read-only Orca import once, at the first start without a saved
-/// `accounts.owner`. Call it after the preferences manager is managed.
-///
-/// Why: before 1.0.5, Orca owned the accounts when it was installed and no
-/// owner was saved. Halv owns them now, so it copies Orca's accounts into
-/// its own registry. The import reads Orca's saved store only: no RPC, no
-/// Orca start, and no write to Orca's files. A success saves `halv` as the
-/// owner, so the import does not run again. A failure saves nothing; the
-/// UI shows the error and offers the import again.
-pub(crate) fn import_orca_at_start(app: &AppHandle) {
-    let preferences = app.state::<crate::preferences::PreferencesManager>();
-    let outcome = with_wallet(|wallet| {
-        let outcome =
-            wallet.import_orca_at_start(|| preferences.set_accounts_owner(AccountsOwner::Halv));
-        Ok((outcome, wallet.state()))
-    });
-    match outcome {
-        Ok((orca_import::StartImport::Skipped, _)) => {}
-        Ok((outcome, state)) => {
-            if let orca_import::StartImport::Failed(error) = &outcome {
-                eprintln!("wallet: the Orca import at startup failed: {error}");
-            }
-            emit_changed(app, &state);
-        }
-        Err(error) => eprintln!("wallet: could not run the Orca import at startup: {error}"),
-    }
-}
-
-/// The shortest time between two retries of a failed Orca import.
-const ORCA_IMPORT_RETRY_INTERVAL: Duration = Duration::from_secs(10);
-
-/// Runs the failed Orca import at startup again when the main window gets
-/// the focus, until it succeeds.
-///
-/// Why: the usual cause of the failure is a running Orca, which keeps a
-/// write-ahead log next to its store. When the user quits Orca and comes
-/// back to Halv, Orca's accounts come back without a click. The retry uses
-/// the same read-only import as the start. It runs on a blocking thread, at
-/// most once in `ORCA_IMPORT_RETRY_INTERVAL`.
-pub(crate) fn retry_orca_import_on_focus(app: &AppHandle) {
-    static LAST_RETRY: Mutex<Option<Instant>> = Mutex::new(None);
-    let mut last = LAST_RETRY.lock().unwrap_or_else(|error| error.into_inner());
-    if last.is_some_and(|at| at.elapsed() < ORCA_IMPORT_RETRY_INTERVAL) {
-        return;
-    }
-    if !with_wallet(|wallet| Ok(wallet.start_import_retry_due())).unwrap_or(false) {
-        return;
-    }
-    *last = Some(Instant::now());
-    drop(last);
-    let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || import_orca_at_start(&app));
-}
-
-/// Consulta a pasta gravada no launch, mesmo se a conta foi desvinculada.
-pub(crate) fn previous_claude_transcript_exists(
+/// Require a transcript if the previous launch has one or used an external link.
+pub(crate) fn previous_claude_requires_strict_resume(
     session_id: &str,
     cwd: &Path,
     cli_session_id: &str,
@@ -2380,6 +1825,14 @@ pub(crate) fn previous_claude_transcript_exists(
         .expect("wallet launch lock poisoned")
         .as_ref()
         .and_then(|registry| registry.home(session_id).cloned());
+    let Some(previous) = previous else {
+        return false;
+    };
+    let previous = native_recorded_home(WalletProvider::Claude, previous);
+    if previous.is_none() {
+        // Halv cannot know if the external folder holds a transcript.
+        return true;
+    }
     let home = match previous {
         Some(launches::LaunchHome::Folder(home)) => Some(home),
         Some(launches::LaunchHome::System) => {
@@ -2394,118 +1847,42 @@ pub(crate) fn previous_claude_transcript_exists(
     })
 }
 
-/// The Claude folders of earlier launches that no account owns now. See
-/// `Wallet::orphaned_claude_folders`.
-pub(crate) fn orphaned_claude_folders() -> Vec<PathBuf> {
-    let recorded = LAUNCHES
-        .lock()
-        .expect("wallet launch lock poisoned")
-        .as_ref()
-        .map(|registry| registry.folders(WalletProvider::Claude))
-        .unwrap_or_default();
-    if recorded.is_empty() {
-        return recorded;
+fn native_recorded_home(
+    provider: WalletProvider,
+    home: launches::LaunchHome,
+) -> Option<launches::LaunchHome> {
+    match &home {
+        launches::LaunchHome::System => Some(home),
+        launches::LaunchHome::Folder(folder)
+            if with_wallet(|wallet| Ok(wallet.allows_recorded_home(provider, folder)))
+                .unwrap_or(false) =>
+        {
+            Some(home)
+        }
+        _ => None,
     }
-    with_wallet(|wallet| Ok(wallet.orphaned_claude_folders(recorded))).unwrap_or_default()
 }
 
-/// Pastas de configuração do Claude que podem conter transcrições fora
-/// da pasta de destino da retomada.
+/// Native Claude folders that can hold transcripts outside the launch folder.
 pub(crate) fn claude_history_folders() -> Vec<PathBuf> {
-    with_wallet(|wallet| {
-        let accounts = &wallet.provider(WalletProvider::Claude).accounts;
-        if wallet.orca_enabled() || !accounts.iter().any(|account| account.linked_home.is_some()) {
-            return Ok(Vec::new());
-        }
-        Ok(wallet
-            .system_folders()
+    with_wallet(|wallet| Ok(wallet.claude_history_folders())).unwrap_or_default()
+}
+
+impl Wallet {
+    fn claude_history_folders(&self) -> Vec<PathBuf> {
+        let provider = WalletProvider::Claude;
+        self.system_folders()
             .claude
             .into_iter()
             .chain(
-                accounts
+                self.provider(provider)
+                    .accounts
                     .iter()
-                    // A signed-out link still owns the location of its transcripts.
-                    .filter(|account| !account.needs_sign_in || account.linked_home.is_some())
-                    .map(|account| wallet.account_home(WalletProvider::Claude, account)),
+                    .filter(|account| account.managed())
+                    .map(|account| self.account_home(provider, account)),
             )
-            .collect())
-    })
-    .unwrap_or_default()
-}
-
-/// The usage of the accounts that are not active. Only Orca knows it; with
-/// Halv's own registry the list is empty.
-#[tauri::command]
-pub async fn wallet_usage() -> Result<Vec<WalletAccountUsage>, String> {
-    let Some((root, access)) = orca_route()? else {
-        return Ok(Vec::new());
-    };
-    let usage = run_blocking(move || orca::inactive_usage(&root, &access)).await?;
-    Ok(usage
-        .into_iter()
-        .map(|account| WalletAccountUsage {
-            provider: account.provider,
-            account_id: account.account_id,
-            windows: account
-                .windows
-                .into_iter()
-                .map(|window| WalletUsageWindow {
-                    kind: window.kind,
-                    used_percent: window.used_percent,
-                    resets_at: window.resets_at,
-                })
-                .collect(),
-            updated_at: account.updated_at,
-        })
-        .collect())
-}
-
-/// Announces account changes that the user makes in Orca, so Halv's views
-/// follow Orca within seconds. One thread keeps the live mirror of Orca's
-/// accounts. Orca's store changes for many other reasons, so Halv announces
-/// only a changed account state.
-///
-/// With `accounts.owner` set to `halv`, no thread starts. A running thread
-/// stops when the user makes Halv the owner. A later change back calls this
-/// function again. At most one thread runs.
-pub(crate) fn spawn_orca_watcher(app: AppHandle) {
-    let mut running = ORCA_WATCHER_RUNNING
-        .lock()
-        .expect("orca watcher lock poisoned");
-    if *running {
-        return;
-    }
-    let Some((mut root, mut access)) = orca_watch_route() else {
-        return;
-    };
-    let spawned = std::thread::Builder::new()
-        .name("halv-orca-accounts".to_string())
-        .spawn(move || loop {
-            let mut last_state = current_state().ok();
-            orca::watch(&root, &access, || {
-                let Ok(state) = current_state() else {
-                    return;
-                };
-                if last_state.as_ref() != Some(&state) {
-                    emit_changed(&app, &state);
-                    last_state = Some(state);
-                }
-            });
-            // Why the check under the lock: a change back to Orca while the
-            // thread stops finds the flag still set and starts no thread.
-            let mut running = ORCA_WATCHER_RUNNING
-                .lock()
-                .expect("orca watcher lock poisoned");
-            if let Some(route) = orca_watch_route() {
-                (root, access) = route;
-                continue;
-            }
-            *running = false;
-            return;
-        });
-    match spawned {
-        Ok(_) => *running = true,
-        Err(error) => eprintln!("wallet: could not watch Orca's accounts: {error}"),
+            .filter(|folder| !self.is_legacy_home(provider, folder))
+            .collect()
     }
 }
 
@@ -2514,7 +1891,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     mod legacy_wallet_tests;
-    mod orca_import_tests;
+    mod linked_reconnect_tests;
 
     struct Scratch(PathBuf);
 
@@ -2764,7 +2141,11 @@ mod tests {
         assert!(matches!(active, ActiveHome::Missing(_)));
         assert!(environment_for_active(WalletProvider::Codex, &active).is_err());
         let state = wallet.state();
-        assert!(state.codex.accounts.iter().any(|account| account.missing));
+        assert!(state
+            .codex
+            .accounts
+            .iter()
+            .any(|account| account.folder_missing));
 
         files::remove_tree(&wallet.home(WalletProvider::Codex, &first)).unwrap();
         wallet.select(WalletProvider::Codex, None).unwrap();
@@ -2814,7 +2195,7 @@ mod tests {
             codex: ProviderRegistry {
                 active_id: Some("waiting".to_string()),
                 accounts: vec![
-                    // A linked folder is always absolute.
+                    // Legacy path text does not become a path Halv can use.
                     AccountRecord {
                         linked_home: Some(PathBuf::from("codex-accounts/c1/home")),
                         ..record("relative")
@@ -2846,7 +2227,7 @@ mod tests {
                 .iter()
                 .map(|account| account.id.as_str())
                 .collect::<Vec<_>>(),
-            ["waiting", "first"]
+            ["relative", "waiting", "first"]
         );
         // A placeholder is never the active account.
         assert_eq!(registry.codex.active_id, None);
@@ -2944,343 +2325,6 @@ mod tests {
         assert!(!valid_account_id("a/b"));
     }
 
-    fn orca_wallet(scratch: &Scratch, codex_home_exists: bool) -> Wallet {
-        let root = scratch.0.join("orca");
-        let codex_home = root.join("codex-accounts").join("c1").join("home");
-        if codex_home_exists {
-            fs::create_dir_all(&codex_home).unwrap();
-        }
-        fs::create_dir_all(root.join("claude-accounts").join("a1").join("auth")).unwrap();
-        fs::write(
-            root.join("orca-data.json"),
-            json!({ "settings": {
-                "claudeManagedAccounts": [{
-                    "id": "a1", "email": "one@example.com",
-                    "managedAuthPath": root.join("claude-accounts/a1/auth"),
-                    "managedAuthRuntime": "host", "createdAt": 1700000000000_i64
-                }],
-                "activeClaudeManagedAccountIdsByRuntime": { "host": "a1", "wsl": {} },
-                "codexManagedAccounts": [{
-                    "id": "c1", "email": "codex@example.com",
-                    "managedHomePath": codex_home, "createdAt": 1
-                }],
-                "activeCodexManagedAccountIdsByRuntime": { "host": "c1", "wsl": {} }
-            }})
-            .to_string(),
-        )
-        .unwrap();
-        let mut wallet = scratch.open();
-        wallet.orca = Some(root);
-        wallet.orca_installed = |_| true;
-        choose_orca(&mut wallet);
-        wallet
-    }
-
-    /// Orca owns the accounts only after the user chose it.
-    fn choose_orca(wallet: &mut Wallet) {
-        wallet
-            .set_owner(Some(AccountsOwner::Orca), || Ok(()))
-            .unwrap();
-    }
-
-    #[test]
-    fn orca_accounts_replace_the_halv_registry() {
-        let scratch = Scratch::new("orca-state");
-        let mut wallet = scratch.open();
-        add_codex(&mut wallet, "halv@example.com", "acct-h").unwrap();
-        let wallet = orca_wallet(&scratch, true);
-
-        let state = wallet.state();
-        assert_eq!(state.store, WalletStoreKind::Orca);
-        assert_eq!(state.claude.active_id.as_deref(), Some("a1"));
-        assert_eq!(state.claude.accounts.len(), 1);
-        assert_eq!(state.claude.accounts[0].email, "one@example.com");
-        assert!(!state.claude.accounts[0].missing);
-        assert_eq!(state.codex.accounts.len(), 1);
-        assert_eq!(state.codex.accounts[0].email, "codex@example.com");
-    }
-
-    #[test]
-    fn an_orca_claude_account_uses_the_default_claude_folder() {
-        let scratch = Scratch::new("orca-claude");
-        let wallet = orca_wallet(&scratch, true);
-        assert_eq!(
-            wallet.active_home(WalletProvider::Claude),
-            ActiveHome::System
-        );
-    }
-
-    #[test]
-    fn an_orca_codex_account_points_the_cli_at_orca_folder() {
-        let scratch = Scratch::new("orca-codex");
-        let wallet = orca_wallet(&scratch, true);
-        let home = scratch
-            .0
-            .join("orca")
-            .join("codex-accounts")
-            .join("c1")
-            .join("home");
-        let active = wallet.active_home(WalletProvider::Codex);
-        assert_eq!(active, ActiveHome::Linked(home.clone()));
-        let environment = environment_for_active(WalletProvider::Codex, &active).unwrap();
-        assert_eq!(
-            environment.set,
-            vec![(OsString::from("CODEX_HOME"), home.clone().into_os_string())]
-        );
-        // Halv never writes into a folder that Orca owns.
-        assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn a_missing_orca_codex_folder_blocks_the_launch() {
-        let scratch = Scratch::new("orca-missing");
-        let wallet = orca_wallet(&scratch, false);
-        let active = wallet.active_home(WalletProvider::Codex);
-        assert!(matches!(active, ActiveHome::Missing(_)));
-        assert!(environment_for_active(WalletProvider::Codex, &active).is_err());
-        assert!(wallet.state().codex.accounts[0].missing);
-    }
-
-    #[test]
-    fn without_orca_data_the_halv_registry_stays_in_use() {
-        let scratch = Scratch::new("orca-absent");
-        let mut wallet = scratch.open();
-        wallet.orca = Some(scratch.0.join("no-orca"));
-        assert_eq!(wallet.state().store, WalletStoreKind::Halv);
-    }
-
-    #[test]
-    fn a_sqlite_only_orca_profile_needs_the_orca_app() {
-        let scratch = Scratch::new("orca-sqlite");
-        let root = scratch.0.join("orca");
-        let codex_home = root.join("codex-accounts/c1/home");
-        fs::create_dir_all(&codex_home).unwrap();
-        orca::write_sqlite_profile(
-            &root,
-            &json!({
-                "claudeManagedAccounts": [
-                    { "id": "a1", "email": "one@example.com", "managedAuthRuntime": "host", "createdAt": 1 },
-                    { "id": "a2", "email": "two@example.com", "managedAuthRuntime": "host", "createdAt": 2 }
-                ],
-                "activeClaudeManagedAccountId": "a1",
-                "activeClaudeManagedAccountIdsByRuntime": { "host": "a2", "wsl": {} },
-                "codexManagedAccounts": [
-                    { "id": "c1", "email": "codex@example.com", "managedHomePath": codex_home, "createdAt": 3 }
-                ],
-                "activeCodexManagedAccountIdsByRuntime": { "host": "c1", "wsl": {} }
-            }),
-        );
-        let mut wallet = scratch.open();
-        wallet.orca = Some(root);
-        wallet.orca_installed = |_| true;
-        choose_orca(&mut wallet);
-
-        let state = wallet.state();
-        assert_eq!(state.store, WalletStoreKind::Orca);
-        assert_eq!(state.claude.active_id.as_deref(), Some("a2"));
-        assert_eq!(state.claude.accounts.len(), 2);
-        assert_eq!(state.codex.active_id.as_deref(), Some("c1"));
-        assert_eq!(
-            wallet.active_home(WalletProvider::Codex),
-            ActiveHome::Linked(codex_home)
-        );
-
-        // Orca's data without the Orca app does not own the accounts.
-        wallet.orca_installed = |_| false;
-        assert_eq!(wallet.state().store, WalletStoreKind::Halv);
-        assert_eq!(
-            wallet.active_home(WalletProvider::Codex),
-            ActiveHome::System
-        );
-    }
-
-    /// Writes Orca's Claude pointer to the folder of `id`. `marker` adds the
-    /// file that Orca writes when it finished the setup of the folder.
-    fn point_claude_at(root: &Path, id: &str, marker: bool) -> PathBuf {
-        let account = root.join("claude-profiles").join(id);
-        let home = account.join("home");
-        fs::create_dir_all(&home).unwrap();
-        if marker {
-            fs::write(account.join("profile.json"), "{}").unwrap();
-        }
-        fs::write(
-            root.join("claude-profiles/selected-host"),
-            home.to_string_lossy().as_bytes(),
-        )
-        .unwrap();
-        home
-    }
-
-    #[test]
-    fn a_routed_orca_claude_account_points_claude_at_its_folder() {
-        let scratch = Scratch::new("orca-routed");
-        let wallet = orca_wallet(&scratch, true);
-        let home = point_claude_at(&scratch.0.join("orca"), "a1", true);
-
-        let active = wallet.active_home(WalletProvider::Claude);
-        assert_eq!(active, ActiveHome::Linked(home.clone()));
-        let environment = environment_for_active(WalletProvider::Claude, &active).unwrap();
-        let text = home.clone().into_os_string();
-        assert_eq!(
-            environment.set,
-            vec![
-                (OsString::from("CLAUDE_CONFIG_DIR"), text.clone()),
-                (OsString::from("ORCA_CLAUDE_INJECTED_CONFIG_DIR"), text),
-            ]
-        );
-        for name in [
-            "ANTHROPIC_API_KEY",
-            "ANTHROPIC_AUTH_TOKEN",
-            "CLAUDE_CODE_OAUTH_TOKEN",
-            "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-            "AWS_BEARER_TOKEN_BEDROCK",
-        ] {
-            assert!(environment.remove.contains(&OsString::from(name)), "{name}");
-        }
-        // The plan pill reads the keychain item of the folder that the
-        // launch uses.
-        assert_eq!(
-            claude_keychain_services_for(&active, || {
-                unreachable!("a routed account never reads the system item")
-            }),
-            vec![claude::keychain_service(Some(&home))]
-        );
-        // A shell keeps the user's login variables.
-        let shell = inherited_environment(WalletProvider::Claude, &active);
-        assert_eq!(shell.set.len(), 2);
-        assert!(shell.remove.is_empty());
-    }
-
-    #[test]
-    fn an_orca_claude_folder_without_setup_blocks_the_launch() {
-        let scratch = Scratch::new("orca-unready");
-        let wallet = orca_wallet(&scratch, true);
-        let root = scratch.0.join("orca");
-        let home = point_claude_at(&root, "a1", false);
-
-        let active = wallet.active_home(WalletProvider::Claude);
-        assert_eq!(active, ActiveHome::NotReady(Some(home.clone())));
-        let error = environment_for_active(WalletProvider::Claude, &active).unwrap_err();
-        assert!(
-            error.contains("select the account again in Orca"),
-            "{error}"
-        );
-        // A `claude` that the user types in a shell later finds the folder
-        // that Orca sets up, not another account.
-        let shell = inherited_environment(WalletProvider::Claude, &active);
-        assert_eq!(
-            shell.set[0],
-            (OsString::from("CLAUDE_CONFIG_DIR"), home.into_os_string())
-        );
-
-        // A missing folder blocks the launch too.
-        fs::remove_dir_all(root.join("claude-profiles/a1")).unwrap();
-        assert!(matches!(
-            wallet.active_home(WalletProvider::Claude),
-            ActiveHome::NotReady(Some(_))
-        ));
-
-        // An empty pointer means System default.
-        fs::write(root.join("claude-profiles/selected-host"), "").unwrap();
-        assert_eq!(
-            wallet.active_home(WalletProvider::Claude),
-            ActiveHome::System
-        );
-    }
-
-    #[test]
-    fn an_orca_pointer_without_an_absolute_folder_blocks_claude() {
-        let scratch = Scratch::new("orca-pointer");
-        let wallet = orca_wallet(&scratch, true);
-        let profiles = scratch.0.join("orca/claude-profiles");
-        fs::create_dir_all(&profiles).unwrap();
-        // Orca never writes a relative folder. A shell would find it below
-        // its own working folder.
-        fs::write(profiles.join("selected-host"), "claude-profiles/a1/home").unwrap();
-
-        let active = wallet.active_home(WalletProvider::Claude);
-        assert_eq!(active, ActiveHome::NotReady(None));
-        let error = environment_for_active(WalletProvider::Claude, &active).unwrap_err();
-        assert!(
-            error.contains("could not read the selected Claude account"),
-            "{error}"
-        );
-        assert_eq!(
-            inherited_environment(WalletProvider::Claude, &active),
-            AccountEnvironment::default()
-        );
-        assert!(claude_keychain_services_for(&active, || {
-            unreachable!("Halv reads no keychain item for an unknown account")
-        })
-        .is_empty());
-    }
-
-    #[test]
-    fn orca_accounts_that_need_a_sign_in_are_marked() {
-        let scratch = Scratch::new("orca-sign-in");
-        let wallet = orca_wallet(&scratch, true);
-        orca::mirror_snapshot(
-            &scratch.0.join("orca"),
-            &json!({
-                "claude": {
-                    "accounts": [
-                        { "id": "a1", "email": "one@example.com", "createdAt": 1 },
-                        { "id": "a2", "email": "two@example.com", "createdAt": 2, "needsSignIn": true }
-                    ],
-                    "activeAccountId": "a1",
-                    "activeAccountIdsByRuntime": { "host": "a1", "wsl": {} }
-                },
-                "codex": {
-                    "accounts": [],
-                    "activeAccountId": null,
-                    "activeAccountIdsByRuntime": { "host": null, "wsl": {} }
-                }
-            }),
-        );
-
-        let state = wallet.state();
-        assert_eq!(state.claude.active_id.as_deref(), Some("a1"));
-        assert!(!state.claude.accounts[0].needs_sign_in);
-        assert!(state.claude.accounts[1].needs_sign_in);
-        // The UI gets the field only when it is set.
-        let accounts = serde_json::to_value(&state.claude.accounts).unwrap();
-        assert!(accounts[0].get("needsSignIn").is_none());
-        assert_eq!(accounts[1]["needsSignIn"], json!(true));
-    }
-
-    #[test]
-    fn an_unreadable_orca_store_blocks_codex_launches() {
-        let scratch = Scratch::new("orca-unreadable");
-        let root = scratch.0.join("orca");
-        let profile = root.join("profiles/work");
-        fs::create_dir_all(&profile).unwrap();
-        fs::write(
-            root.join("orca-profile-index.json"),
-            r#"{"activeProfileId":"work"}"#,
-        )
-        .unwrap();
-        // Halv does not open a write-ahead log without its index.
-        fs::write(profile.join("profile-state.db-wal"), b"").unwrap();
-        let mut wallet = scratch.open();
-        wallet.orca = Some(root);
-        wallet.orca_installed = |_| true;
-        choose_orca(&mut wallet);
-
-        let active = wallet.active_home(WalletProvider::Codex);
-        assert_eq!(active, ActiveHome::NotReady(None));
-        assert!(environment_for_active(WalletProvider::Codex, &active).is_err());
-        let state = wallet.state();
-        assert_eq!(state.store, WalletStoreKind::Orca);
-        assert!(state.codex.accounts.is_empty());
-        assert!(!profile.join("profile-state.db").exists());
-        assert!(!profile.join("profile-state.db-shm").exists());
-    }
-
-    /// Fails a test that looks for the Orca app.
-    fn orca_app_never_checked(_: &Path) -> bool {
-        panic!("Halv must not look for the Orca app when Halv owns the accounts")
-    }
-
     fn codex_home_variable(environment: &AccountEnvironment) -> Option<&OsString> {
         environment
             .set
@@ -3358,39 +2402,6 @@ mod tests {
     }
 
     #[test]
-    fn an_explicit_linked_launch_pins_the_external_folder_without_provisioning() {
-        for provider in WalletProvider::ALL {
-            let scratch = Scratch::new("named-linked-account");
-            let mut wallet = scratch.open();
-            let id = "linked";
-            let home = scratch.0.join("orca/profile/home");
-            fs::create_dir_all(&home).unwrap();
-            let mut record =
-                AccountRecord::new(id.into(), AccountIdentity::default(), String::new());
-            record.linked_home = Some(home.clone());
-            wallet.provider_mut(provider).accounts.push(record);
-
-            let launch = resolve_launch(Some(&wallet), provider, Some(id)).unwrap();
-            assert_eq!(launch.id.as_deref(), Some(id));
-            assert!(launch.pinned);
-            assert_eq!(launch.environment, linked_environment(provider, &home));
-            if provider == WalletProvider::Codex {
-                assert_eq!(launch.codex_home().as_deref(), Some(home.as_path()));
-            }
-            assert_eq!(wallet.active_launch(provider).0, ActiveHome::System);
-            assert!(!wallet.account_dir(provider, id).exists());
-            assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
-            assert_eq!(fs::read_dir(home.parent().unwrap()).unwrap().count(), 1);
-
-            wallet.provider_mut(provider).active_id = Some(id.into());
-            let active = resolve_launch(Some(&wallet), provider, None).unwrap();
-            assert_eq!(active.id.as_deref(), Some(id));
-            assert!(!active.pinned);
-            assert_eq!(active.environment, launch.environment);
-        }
-    }
-
-    #[test]
     fn an_explicit_launch_refuses_an_account_that_needs_sign_in_even_with_a_folder() {
         let scratch = Scratch::new("named-needs-sign-in");
         let mut wallet = scratch.open();
@@ -3421,46 +2432,6 @@ mod tests {
             vec![("CLAUDE_CONFIG_DIR".into(), "/tmp/system-claude".into())]
         );
         assert!(environment.remove.is_empty());
-    }
-
-    #[test]
-    fn a_named_account_never_reads_orca_when_halv_owns_the_accounts() {
-        let scratch = Scratch::new("named-account-halv-owner");
-        let mut wallet = scratch.open();
-        let id = add_codex(&mut wallet, "halv@example.com", "acct-h").unwrap();
-        let mut wallet = orca_wallet(&scratch, true);
-        wallet
-            .set_owner(Some(AccountsOwner::Halv), || Ok(()))
-            .unwrap();
-        // O store do Orca ainda aponta para `c1`. Consultar o app causaria pânico.
-        wallet.orca_installed = orca_app_never_checked;
-
-        assert_eq!(
-            wallet.selected_home(WalletProvider::Codex, &id).unwrap(),
-            ActiveHome::Managed(wallet.home(WalletProvider::Codex, &id))
-        );
-        // A conta do Orca não está no registro do Halv.
-        assert!(wallet.selected_home(WalletProvider::Codex, "c1").is_err());
-        assert_eq!(wallet.active_launch(WalletProvider::Codex).1, Some(id));
-        assert_eq!(
-            wallet.active_launch(WalletProvider::Claude).1.as_deref(),
-            Some(SYSTEM_ACCOUNT_ID)
-        );
-    }
-
-    #[test]
-    fn an_orca_launch_follows_the_active_account_without_pinning() {
-        let scratch = Scratch::new("named-account-orca-owner");
-        let wallet = orca_wallet(&scratch, true);
-        let (home, id) = wallet.active_launch(WalletProvider::Codex);
-        assert_eq!(
-            home,
-            ActiveHome::Linked(scratch.0.join("orca/codex-accounts/c1/home"))
-        );
-        assert_eq!(id.as_deref(), Some("c1"));
-        assert!(wallet.selected_home(WalletProvider::Codex, "c1").is_err());
-        // O perfil Claude do Orca pode mudar de login na própria pasta.
-        assert_eq!(wallet.active_launch(WalletProvider::Claude).1, None);
     }
 
     #[test]
@@ -3502,198 +2473,5 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-    }
-
-    #[test]
-    fn without_a_saved_owner_halv_owns_the_accounts_also_with_orca_installed() {
-        let scratch = Scratch::new("owner-default");
-        let mut wallet = orca_wallet(&scratch, true);
-        wallet.set_owner(None, || Ok(())).unwrap();
-        wallet.orca_installed = orca_app_never_checked;
-        assert_eq!(wallet.owner, None, "no saved preference");
-        assert!(!wallet.orca_enabled());
-        assert_eq!(wallet.orca_root(), None);
-        assert!(!wallet.orca_access.active());
-
-        let state = wallet.state();
-        assert_eq!(state.store, WalletStoreKind::Halv);
-        assert!(state.orca_import, "Orca's saved store offers the import");
-        assert_eq!(state.orca_import_error, None);
-        assert_eq!(
-            wallet.active_home(WalletProvider::Codex),
-            ActiveHome::System
-        );
-        // Serialized, the Halv view never says "Synced with Orca".
-        assert_eq!(serde_json::to_value(&state).unwrap()["store"], "halv");
-    }
-
-    #[test]
-    fn an_explicit_orca_owner_keeps_the_orca_store() {
-        let scratch = Scratch::new("owner-orca");
-        let wallet = orca_wallet(&scratch, true);
-        assert_eq!(wallet.owner, Some(AccountsOwner::Orca));
-        assert!(wallet.orca_enabled());
-        let state = wallet.state();
-        assert_eq!(state.store, WalletStoreKind::Orca);
-        assert!(!state.orca_import);
-        assert_eq!(
-            wallet.active_home(WalletProvider::Codex),
-            ActiveHome::Linked(scratch.0.join("orca/codex-accounts/c1/home"))
-        );
-    }
-
-    #[test]
-    fn halv_as_the_owner_uses_the_halv_registry_and_never_reads_orca() {
-        let scratch = Scratch::new("owner-halv");
-        let mut wallet = scratch.open();
-        let id = add_codex(&mut wallet, "halv@example.com", "acct-h").unwrap();
-        let mut wallet = orca_wallet(&scratch, true);
-        // Orca's Claude pointer is unreadable. In Orca mode this blocks the
-        // Claude launch.
-        fs::create_dir_all(scratch.0.join("orca/claude-profiles")).unwrap();
-        fs::write(scratch.0.join("orca/claude-profiles/selected-host"), "").unwrap();
-        wallet
-            .set_owner(Some(AccountsOwner::Halv), || Ok(()))
-            .unwrap();
-        wallet.orca_installed = orca_app_never_checked;
-
-        assert!(!wallet.orca_enabled());
-        assert_eq!(wallet.orca_root(), None);
-        assert!(wallet.orca_store().is_none());
-        let state = wallet.state();
-        assert_eq!(state.store, WalletStoreKind::Halv);
-        assert_eq!(state.codex.active_id.as_deref(), Some(id.as_str()));
-        assert_eq!(state.codex.accounts.len(), 1);
-        assert_eq!(state.codex.accounts[0].email, "halv@example.com");
-        assert!(state.claude.accounts.is_empty());
-        assert_eq!(wallet.active_id(WalletProvider::Codex), Some(id.clone()));
-
-        // Both launches work without Orca.
-        let claude = wallet.active_home(WalletProvider::Claude);
-        assert_eq!(claude, ActiveHome::System);
-        assert!(environment_for_active(WalletProvider::Claude, &claude).is_ok());
-        let codex = wallet.active_home(WalletProvider::Codex);
-        assert_eq!(
-            codex,
-            ActiveHome::Managed(wallet.home(WalletProvider::Codex, &id))
-        );
-        assert!(environment_for_active(WalletProvider::Codex, &codex).is_ok());
-
-        // A switch changes only Halv's registry.
-        wallet.select(WalletProvider::Codex, None).unwrap();
-        assert_eq!(wallet.state().codex.active_id, None);
-    }
-
-    #[test]
-    fn halv_as_the_owner_ignores_orca_data_outside_macos() {
-        // Outside macOS, Orca's data alone counts as an installed Orca.
-        let scratch = Scratch::new("owner-halv-other-os");
-        let mut wallet = orca_wallet(&scratch, true);
-        assert_eq!(wallet.state().store, WalletStoreKind::Orca);
-        wallet
-            .set_owner(Some(AccountsOwner::Halv), || Ok(()))
-            .unwrap();
-        assert_eq!(wallet.state().store, WalletStoreKind::Halv);
-        assert_eq!(
-            wallet.active_home(WalletProvider::Codex),
-            ActiveHome::System
-        );
-    }
-
-    #[test]
-    fn halv_as_the_owner_launches_with_an_unreadable_orca_store() {
-        let scratch = Scratch::new("owner-halv-unreadable");
-        let root = scratch.0.join("orca");
-        let profile = root.join("profiles/work");
-        fs::create_dir_all(&profile).unwrap();
-        fs::write(
-            root.join("orca-profile-index.json"),
-            r#"{"activeProfileId":"work"}"#,
-        )
-        .unwrap();
-        fs::write(profile.join("profile-state.db-wal"), b"").unwrap();
-        let mut wallet = scratch.open();
-        wallet.orca = Some(root);
-        wallet.orca_installed = orca_app_never_checked;
-        wallet
-            .set_owner(Some(AccountsOwner::Halv), || Ok(()))
-            .unwrap();
-
-        let active = wallet.active_home(WalletProvider::Codex);
-        assert_eq!(active, ActiveHome::System);
-        assert!(environment_for_active(WalletProvider::Codex, &active).is_ok());
-        assert_eq!(wallet.state().store, WalletStoreKind::Halv);
-    }
-
-    #[test]
-    fn only_a_saved_opt_out_revokes_the_current_orca_route() {
-        use crate::preferences::{accounts_owner_in_file, preferences_path, PreferencesManager};
-
-        let scratch = Scratch::new("owner-persistence");
-        let mut wallet = orca_wallet(&scratch, true);
-        let prefs = PreferencesManager::open(&scratch.0).unwrap();
-        let path = preferences_path(&scratch.0);
-        let queued = wallet.orca_access.clone();
-
-        // A directory in place of the destination makes the atomic rename fail.
-        fs::create_dir(&path).unwrap();
-        assert!(wallet
-            .set_owner(Some(AccountsOwner::Halv), || prefs
-                .set_accounts_owner(AccountsOwner::Halv))
-            .is_err());
-        assert!(queued.active());
-        assert!(wallet.orca_enabled());
-        fs::remove_dir(&path).unwrap();
-
-        wallet
-            .set_owner(Some(AccountsOwner::Halv), || {
-                prefs.set_accounts_owner(AccountsOwner::Halv)
-            })
-            .unwrap();
-        assert_eq!(accounts_owner_in_file(&path), Some(AccountsOwner::Halv));
-        assert!(!queued.active());
-        assert!(!wallet.orca_enabled());
-
-        wallet
-            .set_owner(Some(AccountsOwner::Orca), || {
-                prefs.set_accounts_owner(AccountsOwner::Orca)
-            })
-            .unwrap();
-        assert_eq!(accounts_owner_in_file(&path), Some(AccountsOwner::Orca));
-        assert!(wallet.orca_access.active());
-        assert!(
-            !queued.active(),
-            "opt-in must not revive previously queued work"
-        );
-    }
-
-    #[test]
-    fn a_change_of_owner_keeps_both_stores_byte_for_byte() {
-        let scratch = Scratch::new("owner-round-trip");
-        let mut wallet = scratch.open();
-        add_codex(&mut wallet, "halv@example.com", "acct-h").unwrap();
-        let mut wallet = orca_wallet(&scratch, true);
-        let registry = scratch.0.join(ROOT_DIR).join(REGISTRY_FILE);
-        let orca_file = scratch.0.join("orca/orca-data.json");
-        let registry_before = fs::read(&registry).unwrap();
-        let orca_before = fs::read(&orca_file).unwrap();
-        let orca_view = wallet.state();
-        assert_eq!(orca_view.store, WalletStoreKind::Orca);
-
-        wallet
-            .set_owner(Some(AccountsOwner::Halv), || Ok(()))
-            .unwrap();
-        let halv_view = wallet.state();
-        assert_eq!(halv_view.store, WalletStoreKind::Halv);
-        wallet
-            .set_owner(Some(AccountsOwner::Orca), || Ok(()))
-            .unwrap();
-        assert_eq!(wallet.state(), orca_view);
-        // No saved owner is Halv's own registry again.
-        wallet.set_owner(None, || Ok(())).unwrap();
-        assert_eq!(wallet.state(), halv_view);
-
-        assert_eq!(fs::read(&registry).unwrap(), registry_before);
-        assert_eq!(fs::read(&orca_file).unwrap(), orca_before);
     }
 }

@@ -26,7 +26,6 @@ import {
 import { accountStatusStore } from "../gate";
 import { cloudAccess } from "../halvCloud.ts";
 import { formatNumber, useT } from "../i18n/runtime";
-import { ipc } from "../ipc.ts";
 import type { ProviderPlanWindowGroup } from "../providerPlanWindows";
 import { statusProviderUsage } from "../statusBar";
 import {
@@ -151,16 +150,13 @@ export function AccountSwapNotice({
       }
       if (!show || reading.usedPercent === null) continue;
       const { provider, accountKey, usedPercent, resetLabel } = reading;
-      void loadTarget(provider, usedPercent).then((target) => {
-        // The active account or its use can change while the usage loads.
-        const watch = watches.current[provider];
-        if (!target || watch.accountKey !== accountKey || watch.armed) return;
-        setErrors((current) => ({ ...current, [provider]: undefined }));
-        setNotices((current) => [
-          ...current.filter((notice) => notice.provider !== provider),
-          { provider, accountKey, usedPercent, resetLabel, target },
-        ]);
-      });
+      const target = findTarget(provider, usedPercent);
+      if (!target) continue;
+      setErrors((current) => ({ ...current, [provider]: undefined }));
+      setNotices((current) => [
+        ...current.filter((notice) => notice.provider !== provider),
+        { provider, accountKey, usedPercent, resetLabel, target },
+      ]);
     }
   }, [enabled, readingKey, wallet.loaded]);
 
@@ -173,15 +169,12 @@ export function AccountSwapNotice({
     };
   }, [enabled]);
 
-  async function loadTarget(provider: WalletProvider, activeUsedPercent: number) {
+  function findTarget(provider: WalletProvider, activeUsedPercent: number) {
     const state = walletStore.getSnapshot().state;
-    // Only Orca knows the usage of the accounts that are not active.
-    const usage =
-      state.store === "orca" ? await ipc.wallet.usage().catch(() => []) : [];
     return accountSwapTarget({
       state: state[provider],
       provider,
-      usage,
+      usage: [],
       activeUsedPercent,
       nowMs: Date.now(),
     });
