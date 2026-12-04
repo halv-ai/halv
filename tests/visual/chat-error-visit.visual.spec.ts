@@ -1,30 +1,33 @@
 import { expect, test, type Page } from "@playwright/test";
+import { activeTab, openFromSearch, TABS_QUERY, treeRow } from "./workspaceTabsProbe";
 
-const URL = "/ux-audit.html?scenario=normal&flags=projectTree,workspaceTabs&sidebar=projects&ghostty=off";
 const A = "Onboarding copy ideas";
 const B = "Model capability notes";
 const aPrompt = (page: Page) => page.locator('[data-message-id="onboarding-user-1"]');
 const bPrompt = (page: Page) => page.locator('[data-message-id="api-user-1"]');
 const ERROR = "Fixture A: provider returned 500";
 const PARTIAL = "Fixture A: partial reply";
-const SIDECAR = "Fixture: local sidecar unavailable";
+const SIDECAR = "managed proxy exited (exit status: 1) on port 8787";
 
-const activeTab = (page: Page) => page.locator('.workspace-tab[data-active="true"]');
 const banner = (page: Page) => page.locator("div.border-danger\\/40").filter({ hasText: ERROR });
 const failedReply = (page: Page) => page.locator("article[data-message-id]", { hasText: PARTIAL });
 
-async function open(page: Page, title: string) {
-  await page.getByRole("searchbox", { name: "Search conversations" }).fill(title);
-  await page.getByRole("complementary", { name: "Conversation navigation" })
-    .getByRole("button", { name: title, exact: true }).first().click();
+function open(page: Page, title: string) {
+  return openFromSearch(page, title, title);
 }
 
-async function start(page: Page) {
-  await page.goto(URL);
+async function start(page: Page, scenario = "normal") {
+  await page.goto(`/ux-audit.html?scenario=${scenario}&${TABS_QUERY}`);
   await page.locator('main[data-workspace-tabs="ready"]').waitFor();
   const pro = page.getByRole("switch", { name: "New conversations open in Pro mode" });
   if (await pro.getAttribute("aria-checked") === "true") await pro.click();
   await expect(pro).toHaveAttribute("aria-checked", "false");
+}
+
+async function openEmptyComposer(page: Page) {
+  await treeRow(page, "project:2").click();
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await expect(activeTab(page)).toHaveText("New task");
 }
 
 async function sendFailure(page: Page, hold: boolean) {
@@ -74,8 +77,7 @@ async function probe(page: Page) {
 
 test("closing the failed tab leaves New task clean; Retry still targets A", async ({ page }) => {
   await start(page);
-  await page.getByRole("button", { name: "New chat", exact: true }).click();
-  await expect(activeTab(page)).toHaveText("New task");
+  await openEmptyComposer(page);
   await sendFailure(page, false);
   await expect(banner(page)).toBeVisible();
   await expect(failedReply(page)).toContainText("This response ended with an error.");
@@ -97,27 +99,53 @@ test("closing the failed tab leaves New task clean; Retry still targets A", asyn
   await expect(failedReply(page)).toHaveCount(0);
 });
 
-test("switching to B clears the chat banner but not the global sidecar notice", async ({ page }) => {
-  await page.route("**/src/harness/mock-ipc.ts", async (route) => {
-    const response = await route.fetch();
-    const source = await response.text();
-    const branch = 'case "sidecar_status":';
-    expect(source).toContain(branch);
-    await route.fulfill({ response, body: source.replace(branch, `${branch} return {state:"error",message:${JSON.stringify(SIDECAR)},port:8787};`) });
-  });
+test("switching to B clears only the transient chat banner", async ({ page }) => {
   await start(page);
   await open(page, A);
   await expect(aPrompt(page)).toBeVisible();
   await sendFailure(page, false);
   await expect(banner(page)).toBeVisible();
-  const details = page.locator("details", { has: page.getByText("Technical details", { exact: true }) });
-  await expect(details).toBeVisible();
   await open(page, B);
   await expect(bPrompt(page)).toBeVisible();
   await expect(banner(page)).toHaveCount(0);
   await expect(failedReply(page)).toHaveCount(0);
-  await details.getByText("Technical details", { exact: true }).click();
-  await expect(details.getByText(SIDECAR, { exact: true })).toBeVisible();
+});
+
+test("the sidecar notice stays independent of the selected chat", async ({ page }) => {
+  await start(page, "proxy-error");
+  const details = page.locator("details", { has: page.getByText("Technical details", { exact: true }) });
+  async function expectEmptyViewWithSidecarError() {
+    await openEmptyComposer(page);
+    await expect(page.locator("article[data-message-id]")).toHaveCount(0);
+    await expect(banner(page)).toHaveCount(0);
+    await details.getByText("Technical details", { exact: true }).click();
+    await expect(details.getByText(SIDECAR, { exact: true })).toBeVisible();
+  }
+
+  await expectEmptyViewWithSidecarError();
+  await open(page, B);
+  await expect(bPrompt(page)).toBeVisible();
+  await expect(details).toHaveCount(0);
+  await expectEmptyViewWithSidecarError();
+});
+
+test("removing an unsent draft discards its save error", async ({ page }) => {
+  await start(page);
+  await openEmptyComposer(page);
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.fill("Unsent draft");
+  await expect(activeTab(page)).toHaveText("Unsent draft");
+  await page.evaluate(async (error) => {
+    const { ipc } = await import("/src/ipc.ts");
+    const save = ipc.storage.setConversationDraft;
+    ipc.storage.setConversationDraft = (request: Parameters<typeof save>[0]) =>
+      request.draft ? Promise.reject(new Error(error)) : save(request);
+  }, ERROR);
+  await composer.fill("Edited draft");
+  await expect(banner(page)).toBeVisible();
+  await composer.fill("");
+  await expect(activeTab(page)).toHaveText("New task");
+  await expect(banner(page)).toHaveCount(0);
 });
 
 test("a stream error that arrives with B open does not show on B or on reopening A", async ({ page }) => {

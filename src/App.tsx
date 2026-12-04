@@ -1929,7 +1929,7 @@ function App() {
     draftAttachmentsByConversationRef.current.delete(conversationId);
     conversationRequestSettingsRef.current.delete(conversationId);
     if (currentConversationIdRef.current === conversationId) {
-      startComposing(undefined, true);
+      startComposing();
       setMessages([]);
       setDraftAgentMode(agentModeForNewDraft());
     }
@@ -2033,6 +2033,7 @@ function App() {
       agentSessionModel,
     });
 
+    const draftVisit = currentChatVisit();
     const operation = ipc.storage.createConversationDraft({
         conversationId,
         draft: value,
@@ -2048,7 +2049,12 @@ function App() {
         approvalPolicy: draftApprovalPolicy,
         fastMode: draftFastMode,
       }).catch((error) => {
+      const draftIsVisible = currentConversationIdRef.current === conversationId &&
+        draftVisit === currentChatVisit();
       removeDraftConversation(conversationId);
+      // Report a failed creation in the composer that initiated it. A normal
+      // draft removal does not carry the draft's banner into that composer.
+      if (draftIsVisible) publishChatError(currentChatVisit(), errorMessage(error));
       throw error;
     });
     trackDraftSave(conversationId, operation);
@@ -2289,17 +2295,14 @@ function App() {
 
   // The new-task composer: no conversation is current. With workspace tabs
   // this is the draft tab of a strip, or the loose view without a project.
-  function startComposing(
-    projectId: number | null = selectedProjectIdRef.current,
-    preserveChatVisit = false,
-  ) {
+  function startComposing(projectId: number | null = selectedProjectIdRef.current) {
     if (!featureFlagStore.getSnapshot().workspaceTabs) {
-      navigate(legacyNavigation(null), preserveChatVisit);
+      navigate(legacyNavigation(null));
       return;
     }
     const workspaceId = composingWorkspaceId(projectId);
     markMessagesConversation(null);
-    navigate(workspaceId ? workspaceNavigation(workspaceId, true) : looseNavigation(null), preserveChatVisit);
+    navigate(workspaceId ? workspaceNavigation(workspaceId, true) : looseNavigation(null));
   }
 
   // The scope of the conversation panel in the mount registry.
