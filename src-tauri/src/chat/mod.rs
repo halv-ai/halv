@@ -1731,12 +1731,13 @@ fn conversation_backend_route(
         });
     }
     let requested_claude = requested == Some(ConversationAgentBackend::Claude);
+    let requested_model = agent_sessions::claude_conversation_model(requested_model);
     match stored_backend {
         Some("claude_session") if requested_claude => {
             let model = if agent_sessions::is_claude_code_model(requested_model) {
                 requested_model
             } else {
-                stored_model.unwrap_or_default()
+                agent_sessions::claude_conversation_model(stored_model.unwrap_or_default())
             };
             if !agent_sessions::is_claude_code_model(model) {
                 return Err(format!("unsupported Claude Code model `{model}`"));
@@ -13567,6 +13568,39 @@ mod tests {
             .expect("resolved Claude route should resolve"),
             ConversationBackendRoute::ClaudeSession {
                 model: "claude-fable-5-20260801".to_string(),
+            },
+        );
+    }
+
+    #[test]
+    fn claude_chat_send_routes_both_catalog_spellings_to_the_same_model() {
+        let bare = "claude-opus-5-5";
+        let catalog = "claude-cli/claude-opus-5-5";
+        let claude = Some("claude_session");
+        let expected = ConversationBackendRoute::ClaudeSession {
+            model: bare.to_string(),
+        };
+        for (first, second) in [(bare, catalog), (catalog, bare)] {
+            // New turn, follow-up, then the stored-model fallback used by
+            // explicit Claude requests without a valid requested model.
+            assert_eq!(
+                conversation_backend_route(None, None, first, claude).unwrap(),
+                expected,
+            );
+            assert_eq!(
+                conversation_backend_route(claude, Some(first), second, claude).unwrap(),
+                expected,
+            );
+            assert_eq!(
+                conversation_backend_route(claude, Some(first), "gpt-5.5", claude).unwrap(),
+                expected,
+            );
+        }
+        assert_eq!(
+            conversation_backend_route(claude, Some(catalog), "claude-cli/claude-sonnet-5", claude)
+                .unwrap(),
+            ConversationBackendRoute::ClaudeSession {
+                model: "claude-sonnet-5".to_string(),
             },
         );
     }

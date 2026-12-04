@@ -387,6 +387,11 @@ pub const CLAUDE_CODE_MODELS: [(&str, &str); 4] = [
     ("haiku", "Haiku 4.5"),
 ];
 
+/// The `claude-cli/` prefix belongs to the composer catalog, not to Claude Code.
+pub(crate) fn claude_conversation_model(model: &str) -> &str {
+    model.strip_prefix("claude-cli/").unwrap_or(model)
+}
+
 pub(crate) fn is_claude_code_model(model: &str) -> bool {
     let model = model.trim();
     CLAUDE_CODE_MODELS.iter().any(|(alias, _)| *alias == model)
@@ -1622,6 +1627,13 @@ impl ConversationLaunch {
     }
 }
 
+fn gui_conversation_session_is_live(snapshot: &AgentSession) -> bool {
+    matches!(
+        snapshot.status.as_str(),
+        "starting" | "running" | "waiting_input"
+    )
+}
+
 /// The facts of one session of the conversation that decide if a GUI turn
 /// reuses it or ends it.
 #[derive(Debug, Clone, Copy)]
@@ -2074,6 +2086,35 @@ impl ManagedAgentSession {
             event,
         };
         let _ = app.emit(AGENT_SESSION_EVENT, payload);
+    }
+
+    fn conversation_facts<'a>(
+        &self,
+        snapshot: &'a AgentSession,
+        agent_kind: AgentKind,
+        lane: &SessionLane,
+        permission_mode: &str,
+        ponytail_mode: PonytailMode,
+        model: &str,
+    ) -> ConversationSessionFacts<'a> {
+        let same_model = if agent_kind == AgentKind::Claude {
+            // Older snapshots can still have the catalog prefix.
+            snapshot.model.as_deref().map(claude_conversation_model)
+                == Some(claude_conversation_model(model))
+        } else {
+            snapshot.model.as_deref() == Some(model)
+        };
+        ConversationSessionFacts {
+            pinned: self.account_pinned,
+            account_id: snapshot.account_id.as_deref(),
+            live: gui_conversation_session_is_live(snapshot),
+            same_launch: snapshot.agent_kind == agent_kind
+                && snapshot.lane_kind == lane.kind()
+                && &self.lane == lane
+                && self.permission_mode == permission_mode
+                && snapshot.ponytail_mode == Some(ponytail_mode)
+                && same_model,
+        }
     }
 
     fn tag_conversation(&self, conversation_id: &str, conversation_title: &str, model: &str) {
@@ -3844,14 +3885,7 @@ impl AgentSessionManager {
         validate_conversation_agent(agent_kind, &lane, model)?;
         let permission_mode = canonical_permission_mode(permission_mode)?.to_string();
         let lane = resolve_lane_credentials(storage, lane)?;
-        let lane_kind = lane.kind();
-        crate::wallet::check_launch_account(agent_kind, lane_kind, launch.account_id.as_deref())?;
-        let is_live = |session: &ManagedAgentSession| {
-            matches!(
-                session.snapshot().status.as_str(),
-                "starting" | "running" | "waiting_input"
-            )
-        };
+        crate::wallet::check_launch_account(agent_kind, lane.kind(), launch.account_id.as_deref())?;
 
         let conversation_sessions = self
             .sessions
@@ -3868,17 +3902,14 @@ impl AgentSessionManager {
         let mut matching: Option<Arc<ManagedAgentSession>> = None;
         for session in conversation_sessions {
             let snapshot = session.snapshot();
-            let facts = ConversationSessionFacts {
-                pinned: session.account_pinned,
-                account_id: snapshot.account_id.as_deref(),
-                live: is_live(&session),
-                same_launch: snapshot.agent_kind == agent_kind
-                    && snapshot.lane_kind == lane_kind
-                    && session.lane == lane
-                    && session.permission_mode == permission_mode
-                    && snapshot.ponytail_mode == Some(ponytail_mode)
-                    && snapshot.model.as_deref() == Some(model),
-            };
+            let facts = session.conversation_facts(
+                &snapshot,
+                agent_kind,
+                &lane,
+                &permission_mode,
+                ponytail_mode,
+                model,
+            );
             // Only sessions of this conversation end here. Sessions of
             // other conversations keep their account.
             if launch.displaces(facts) {
@@ -3894,7 +3925,7 @@ impl AgentSessionManager {
         }
         let managed = if let Some(session) = matching
             .as_ref()
-            .filter(|session| is_live(session))
+            .filter(|session| gui_conversation_session_is_live(&session.snapshot()))
             .cloned()
         {
             session
@@ -7212,6 +7243,81 @@ mod tests {
     }
 
     #[test]
+    fn consecutive_codex_chat_turns_target_the_same_thread() {
+        let lane = SessionLane::CodexChatGpt { proxied: false };
+        let session = gui_session_for_stop_tests(AgentKind::Codex, lane.clone(), None);
+        let model = "gpt-5.6-sol";
+        let ponytail = PonytailMode::default();
+        {
+            let mut record = session.record.lock().unwrap();
+            record.ponytail_mode = Some(ponytail);
+            record.cli_session_id = None;
+        }
+        session.tag_conversation("conversation-stop", "Fixture chat", model);
+        let thread_reply = session.adapter.parse_line(
+            &mut session.adapter_state.lock().unwrap(),
+            r#"{"id":2,"result":{"thread":{"id":"native-thread"},"model":"gpt-5.6-sol"}}"#,
+        );
+        let [AgentEvent::SessionInit { cli_session_id, .. }] = thread_reply.events.as_slice()
+        else {
+            panic!("Codex did not initialize a thread");
+        };
+        session.set_cli_session_id(cli_session_id);
+
+        let launch = ConversationLaunch::default();
+        let mut last_id = None;
+        for (turn_id, prompt) in [("turn-1", "First prompt"), ("turn-2", "Follow-up")] {
+            let snapshot = session.snapshot();
+            assert!(launch.reuses(session.conversation_facts(
+                &snapshot,
+                AgentKind::Codex,
+                &lane,
+                DEFAULT_PERMISSION_MODE,
+                ponytail,
+                model,
+            )));
+            let _completion = session
+                .begin_conversation_turn("conversation-stop", model, false, None)
+                .unwrap();
+            let request = session
+                .adapter
+                .encode_user_message(
+                    &mut session.adapter_state.lock().unwrap(),
+                    prompt,
+                    TurnKind::Start {
+                        cli_session_id: snapshot.cli_session_id.as_deref(),
+                    },
+                )
+                .unwrap()
+                .unwrap();
+            let request: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let id = request["id"].as_u64().unwrap();
+            assert_ne!(last_id, Some(id));
+            last_id = Some(id);
+            assert_eq!(request["method"], "turn/start");
+            assert_eq!(request["params"]["threadId"], "native-thread");
+            assert_eq!(
+                request["params"]["input"],
+                serde_json::json!([{"type": "text", "text": prompt}]),
+            );
+            let ack = serde_json::json!({"id": id, "result": {
+                "turn": {"id": turn_id, "items": [], "status": "inProgress", "error": null}
+            }});
+            codex_fixture_line(&session, &ack.to_string());
+            let done = serde_json::json!({"method": "turn/completed", "params": {
+                "threadId": "native-thread",
+                "turn": {"id": turn_id, "items": [], "status": "completed", "error": null}
+            }});
+            assert_eq!(
+                codex_fixture_line(&session, &done.to_string()),
+                vec![ConversationEventMapping::Completed(TurnUsage::default())],
+            );
+            session.conversation_turn.lock().unwrap().take().unwrap();
+            session.set_status("waiting_input");
+        }
+    }
+
+    #[test]
     fn late_codex_events_cannot_stop_or_complete_the_next_gui_turn() {
         let session = gui_session_for_stop_tests(
             AgentKind::Codex,
@@ -7311,6 +7417,56 @@ mod tests {
             .expect("the turn should stop");
         assert_eq!(stop.reason, turn_stop::TurnStopReason::Unavailable);
         assert_eq!(stop.progress, turn_stop::TurnProgress::None);
+    }
+
+    #[test]
+    fn claude_conversation_reuses_the_session_across_catalog_spellings() {
+        let bare = "claude-opus-5-5";
+        let catalog = "claude-cli/claude-opus-5-5";
+        let lane = SessionLane::ClaudeSubscription;
+        let ponytail = PonytailMode::default();
+        let mut session = gui_session_for_stop_tests(AgentKind::Claude, lane.clone(), Some("a"));
+        Arc::get_mut(&mut session).unwrap().account_pinned = true;
+        let chosen = ConversationLaunch {
+            account_id: Some("a".to_string()),
+            fresh_session: false,
+        };
+        let other_account = ConversationLaunch {
+            account_id: Some("b".to_string()),
+            ..chosen.clone()
+        };
+        let fresh = ConversationLaunch {
+            fresh_session: true,
+            ..chosen.clone()
+        };
+        for (saved, requested) in [(bare, catalog), (catalog, bare)] {
+            for status in ["waiting_input", "exited"] {
+                let snapshot = {
+                    let mut record = session.record.lock().unwrap();
+                    record.model = Some(saved.to_string());
+                    record.ponytail_mode = Some(ponytail);
+                    record.status = status.to_string();
+                    record.clone()
+                };
+                let facts_for = |model| {
+                    session.conversation_facts(
+                        &snapshot,
+                        AgentKind::Claude,
+                        &lane,
+                        DEFAULT_PERMISSION_MODE,
+                        ponytail,
+                        model,
+                    )
+                };
+                let facts = facts_for(requested);
+                assert_eq!(facts.live, status == "waiting_input");
+                assert!(chosen.reuses(facts), "{saved} -> {requested}, {status}");
+                assert!(!chosen.displaces(facts));
+                assert!(!chosen.reuses(facts_for("claude-cli/claude-sonnet-5")));
+                assert!(!other_account.reuses(facts));
+                assert!(!fresh.reuses(facts));
+            }
+        }
     }
 
     #[test]
