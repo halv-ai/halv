@@ -36,6 +36,39 @@ test("settings separates billing and AI connections and preserves provider acces
   await expect(dialog).toBeHidden();
 });
 
+test("turning off agent chat hides the auto-continue setting without resetting it", async ({ page, context, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  await page.goto("/ux-audit.html?state=marketing-app-dark");
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("button", { name: /^AI connections/ }).click();
+  const checkbox = dialog.getByRole("checkbox", { name: "Continue automatically after a usage limit", exact: true });
+  const toggleAgentChat = () => page.evaluate(async () => {
+    const modulePath = "/src/featureFlags.ts";
+    const { featureFlagStore } = await import(modulePath);
+    featureFlagStore.toggle("agentChat");
+  });
+  const readPreference = () => page.evaluate(() => localStorage.getItem("halv.agent-auto-continue.v1"));
+
+  await expect(checkbox).toHaveCount(0);
+  await toggleAgentChat();
+  await expect(checkbox).toBeVisible();
+  await expect(checkbox).not.toBeChecked();
+  await checkbox.check();
+  const saved = await readPreference();
+  expect(JSON.parse(saved ?? "null")).toEqual({ enabled: true, offered: false });
+
+  await toggleAgentChat();
+  await expect(checkbox).toHaveCount(0);
+  expect(await readPreference()).toBe(saved);
+  await toggleAgentChat();
+  await expect(checkbox).toBeChecked();
+});
+
 test("JEV appears above Preferences and saves an agent for each tier", async ({ page }, testInfo) => {
   await page.goto("/ux-audit.html?state=marketing-app-dark");
   await page.getByLabel("Workspace and application menu", { exact: true }).click();

@@ -16,6 +16,7 @@ main agent_session_forget
 main agent_session_kill
 main agent_session_lane_options
 main agent_session_list
+main agent_session_pending_handoff
 main agent_session_probe
 main agent_session_rename
 main agent_session_respond_permission

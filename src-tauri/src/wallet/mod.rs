@@ -1523,6 +1523,32 @@ pub(crate) struct SessionAccount {
 }
 
 impl SessionAccount {
+    /// The exact credential store of the resolved Claude account. Never
+    /// consult the active account or an inherited keychain override here.
+    pub(crate) fn claude_credential_location(&self) -> Option<(PathBuf, String)> {
+        if self.provider != WalletProvider::Claude {
+            return None;
+        }
+        let variable = self.provider.home_variable();
+        let config = self
+            .environment
+            .set
+            .iter()
+            .find(|(name, _)| name == variable)
+            .map(|(_, value)| PathBuf::from(value));
+        let config =
+            if config.is_some() || self.environment.remove.iter().any(|name| name == variable) {
+                config
+            } else {
+                std::env::var_os(variable)
+                    .filter(|value| !value.is_empty())
+                    .map(PathBuf::from)
+            };
+        let service = claude::keychain_service(config.as_deref());
+        let directory = config.or_else(claude::default_config_dir)?;
+        directory.is_absolute().then_some((directory, service))
+    }
+
     pub(crate) fn codex_home(&self) -> Option<PathBuf> {
         if !self.pinned || self.provider != WalletProvider::Codex {
             return None;

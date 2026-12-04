@@ -30,6 +30,7 @@ const APP_COMMANDS: &[&str] = &[
     "agent_terminal_duplicate",
     "agent_ghostty_launch",
     "agent_session_list",
+    "agent_session_pending_handoff",
     "agent_session_rename",
     "agent_session_send",
     "agent_session_respond_permission",

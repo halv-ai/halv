@@ -87,6 +87,7 @@ type MessageListProps = {
   // The card of a stopped agent turn (#126). It takes the place of the
   // chat error box, and it shows the error text itself.
   stopCard?: ReactNode;
+  continuationNotice?: ReactNode;
 };
 
 const EMPTY_TOOL_CALLS: ToolCallUi[] = [];
@@ -127,6 +128,7 @@ export function MessageList({
   turnStartedAt,
   emptyState,
   stopCard = null,
+  continuationNotice = null,
 }: MessageListProps) {
   const t = useT();
   const handleRevertTurnDiff = useStableCallback(onRevertTurnDiff);
@@ -312,6 +314,7 @@ export function MessageList({
     taskPlan,
     chatError,
     hasStopCard,
+    continuationNotice ? true : false,
     turnDiffs,
     pendingApproval?.callId,
     showThinkingIndicator,
@@ -395,6 +398,7 @@ export function MessageList({
           )
         )}
 
+        {continuationNotice}
         {stopCard ? (
           stopCard
         ) : chatError ? (

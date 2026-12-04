@@ -12,6 +12,8 @@ pub(crate) mod memories;
 pub(crate) mod model_catalog;
 mod probe_cache;
 pub(crate) mod session_files;
+#[cfg(test)]
+mod subscription_tests;
 mod transcript_watcher;
 pub(crate) mod turn_stop;
 pub(crate) mod usage_meter;
@@ -39,6 +41,7 @@ use crate::{
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     ffi::OsString,
@@ -1582,12 +1585,56 @@ pub(crate) struct ConversationLaunch {
     /// A wallet account for this conversation only. It never changes the
     /// active account or the account of other sessions.
     pub account_id: Option<String>,
-    /// Start the manual handoff in a new native session. Do not reuse or
+    /// Start a handoff in a new native session. Do not reuse or
     /// resume an earlier session, or add implicit memories to this session.
     pub fresh_session: bool,
+    /// Replay a native usage stop without reusing approvals or escalation.
+    pub automatic_continuation: bool,
+    /// Verify billing without changing the ordinary prompt into a preview.
+    pub subscription_only: bool,
 }
 
 impl ConversationLaunch {
+    pub(crate) fn restricts_billing(&self) -> bool {
+        self.subscription_only || self.automatic_continuation
+    }
+
+    pub(crate) fn validate_request(&self, has_conversation: bool) -> AgentSessionResult<()> {
+        if self.automatic_continuation
+            && (!has_conversation || !self.fresh_session || self.account_id.is_none())
+        {
+            return Err("Automatic continuation requires a conversation, a chosen account and a fresh session.".to_string());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_lane(
+        &self,
+        agent: AgentKind,
+        lane: &SessionLane,
+    ) -> AgentSessionResult<()> {
+        if self.restricts_billing()
+            && !matches!(
+                (agent, lane),
+                (AgentKind::Claude, SessionLane::ClaudeSubscription)
+                    | (AgentKind::Codex, SessionLane::CodexChatGpt { .. })
+            )
+        {
+            return Err(
+                "Subscription-only sends require a Claude or Codex subscription session."
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    fn permission_mode(&self, requested: &str) -> AgentSessionResult<String> {
+        if self.fresh_session && self.restricts_billing() {
+            return Ok("read_only".to_string());
+        }
+        canonical_permission_mode(requested).map(|mode| mode.to_string())
+    }
+
     fn memory_prefix_pending(&self) -> AtomicBool {
         AtomicBool::new(!self.fresh_session)
     }
@@ -1626,7 +1673,8 @@ impl ConversationLaunch {
     /// session that a continue pinned. A chosen account never falls back to
     /// an API key.
     fn requires_codex_subscription(&self, agent_kind: AgentKind) -> bool {
-        agent_kind == AgentKind::Codex && (self.fresh_session || self.account_id.is_some())
+        agent_kind == AgentKind::Codex
+            && (self.restricts_billing() || self.fresh_session || self.account_id.is_some())
     }
 }
 
@@ -1662,16 +1710,87 @@ enum ConversationTransport<'a> {
         sidecar: &'a SidecarManager,
     },
     #[cfg(test)]
-    InMemory(&'a tests::CodexChatTransport),
+    InMemory(&'a subscription_tests::FakeTransport),
 }
 
 impl ConversationTransport<'_> {
-    fn desktop_app(&self) -> Option<&AppHandle> {
+    fn app(&self) -> Option<&AppHandle> {
         match self {
             Self::Desktop { app, .. } => Some(app),
             #[cfg(test)]
             Self::InMemory(_) => None,
         }
+    }
+
+    fn close(&self, session: &ManagedAgentSession) -> AgentSessionResult<()> {
+        match self {
+            Self::Desktop { app, .. } => session.kill(app).map(|_| ()),
+            #[cfg(test)]
+            Self::InMemory(_) => {
+                session.writer.lock().unwrap().take();
+                session.set_status("exited");
+                Ok(())
+            }
+        }
+    }
+
+    async fn verify_codex(
+        &self,
+        session: &ManagedAgentSession,
+        account_id: Option<&str>,
+    ) -> AgentSessionResult<()> {
+        if self.app().is_some() {
+            let account = crate::wallet::session_account(
+                AgentKind::Codex,
+                SessionLaneKind::CodexChatGpt,
+                account_id,
+                None,
+            )?;
+            if !account.is_some_and(|account| {
+                account.pinned && account.codex_home() == session.codex_launch_home
+            }) {
+                return Err("The selected Codex account does not match this session.".to_string());
+            }
+        }
+        let (requests, reply) = {
+            let mut state = session
+                .adapter_state
+                .lock()
+                .expect("agent adapter state lock poisoned");
+            let AdapterState::Codex(state) = &mut *state else {
+                return Err("Codex adapter received incompatible session state".to_string());
+            };
+            state.recheck_subscription()
+        };
+        for request in requests {
+            session.write_protocol_line(&request)?;
+        }
+        let unavailable =
+            || "Codex did not confirm subscription billing on this session.".to_string();
+        match self {
+            Self::Desktop { .. } => tokio::time::timeout(CODEX_INIT_TIMEOUT, reply)
+                .await
+                .map_err(|_| unavailable())?,
+            #[cfg(test)]
+            Self::InMemory(_) => reply.await,
+        }
+        .map_err(|_| unavailable())?
+    }
+}
+
+fn claude_token_fingerprint(token: &str) -> [u8; 32] {
+    Sha256::digest(token.as_bytes()).into()
+}
+
+#[derive(Debug)]
+pub(crate) enum ConversationSendError {
+    Other(String),
+    PreSubmitRejected(String),
+}
+
+impl From<String> for ConversationSendError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
     }
 }
 
@@ -1684,11 +1803,13 @@ struct ConversationTurnBridge {
     provider_turn_id: Option<String>,
     /// Text, tool activity and limit signals of this turn only.
     activity: turn_stop::TurnActivity,
-    completion: Option<oneshot::Sender<AgentSessionResult<ConversationAgentTurnResult>>>,
+    automatic_source: Option<turn_stop::TurnStop>,
+    completion: Option<oneshot::Sender<Result<ConversationAgentTurnResult, ConversationSendError>>>,
 }
 
 struct PendingHandoff {
     backend: &'static str,
+    subscription_account_id: Option<String>,
     prompt: String,
 }
 
@@ -1704,7 +1825,13 @@ fn finish_conversation_reply(
         // route, and reply. Do not write even an error row with the target model.
         Some(_) if stopped_progress == Some(turn_stop::TurnProgress::None) => Ok(None),
         Some(handoff) => storage
-            .insert_agent_handoff_reply(handoff.backend, &handoff.prompt, reply, ponytail_mode)
+            .insert_agent_handoff_reply(
+                handoff.backend,
+                handoff.subscription_account_id.as_deref(),
+                &handoff.prompt,
+                reply,
+                ponytail_mode,
+            )
             .map(Some)
             .map_err(|error| error.to_string()),
         None => storage
@@ -1854,6 +1981,8 @@ struct ManagedAgentSession {
     lane: SessionLane,
     credentials_rehydrated: bool,
     account_pinned: bool,
+    restricted_billing: bool,
+    claude_token_fingerprint: Option<[u8; 32]>,
     codex_launch_home: Option<PathBuf>,
     permission_mode: String,
     writer: Mutex<Option<ProtocolWriter>>,
@@ -1879,6 +2008,7 @@ struct ManagedAgentSession {
     memory_generation_effort: String,
     memory_prefix_pending: AtomicBool,
     conversation_turn: Mutex<Option<ConversationTurnBridge>>,
+    stopped_turn: Mutex<Option<turn_stop::TurnStop>>,
     nested_codex_usage_before: Mutex<Option<TurnUsage>>,
     nested_codex_home: Option<PathBuf>,
     // The transcript reader of ADR 0015, and the window that the current
@@ -2132,13 +2262,24 @@ impl ManagedAgentSession {
         } else {
             snapshot.model.as_deref() == Some(model)
         };
+        let live = gui_conversation_session_is_live(snapshot);
+        let same_lane = &self.lane == lane
+            || (self.restricted_billing
+                && live
+                && matches!(
+                    (&self.lane, lane),
+                    (
+                        SessionLane::CodexChatGpt { proxied: false },
+                        SessionLane::CodexChatGpt { proxied: true }
+                    )
+                ));
         ConversationSessionFacts {
             pinned: self.account_pinned,
             account_id: snapshot.account_id.as_deref(),
-            live: gui_conversation_session_is_live(snapshot),
+            live,
             same_launch: snapshot.agent_kind == agent_kind
                 && snapshot.lane_kind == lane.kind()
-                && &self.lane == lane
+                && same_lane
                 && self.permission_mode == permission_mode
                 && snapshot.ponytail_mode == Some(ponytail_mode)
                 && same_model,
@@ -2168,8 +2309,10 @@ impl ManagedAgentSession {
         model: &str,
         preview_only: bool,
         handoff: Option<PendingHandoff>,
-    ) -> AgentSessionResult<oneshot::Receiver<AgentSessionResult<ConversationAgentTurnResult>>>
-    {
+        automatic_source: Option<turn_stop::TurnStop>,
+    ) -> AgentSessionResult<
+        oneshot::Receiver<Result<ConversationAgentTurnResult, ConversationSendError>>,
+    > {
         let mut bridge = self
             .conversation_turn
             .lock()
@@ -2189,6 +2332,7 @@ impl ManagedAgentSession {
             assistant_message: String::new(),
             provider_turn_id: None,
             activity: turn_stop::TurnActivity::default(),
+            automatic_source,
             completion: Some(completion),
         });
         Ok(receiver)
@@ -2209,7 +2353,7 @@ impl ManagedAgentSession {
             .expect("conversation turn lock poisoned");
         if let Some(mut turn) = bridge.take() {
             if let Some(completion) = turn.completion.take() {
-                let _ = completion.send(Err(message.to_string()));
+                let _ = completion.send(Err(message.to_string().into()));
             }
         }
     }
@@ -2309,7 +2453,7 @@ impl ManagedAgentSession {
                     }
                     Err(error) => {
                         if let Some(completion) = turn.completion.take() {
-                            let _ = completion.send(Err(error));
+                            let _ = completion.send(Err(error.into()));
                         }
                         false
                     }
@@ -2502,12 +2646,57 @@ impl ManagedAgentSession {
         Ok(id)
     }
 
+    /// End an automatic handoff only if its native Codex startup gate rejected it.
+    /// The gate cannot send the queued prompt after this rejection.
+    fn finish_codex_pre_submit_rejection(&self) -> bool {
+        let message = {
+            let state = self
+                .adapter_state
+                .lock()
+                .expect("agent adapter state lock poisoned");
+            let AdapterState::Codex(state) = &*state else {
+                return false;
+            };
+            let Some(message) = state.subscription_rejection() else {
+                return false;
+            };
+            message
+        };
+        let mut bridge = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned");
+        if !bridge.as_ref().is_some_and(|turn| {
+            turn.automatic_source.is_some()
+                && turn.provider_turn_id.is_none()
+                && turn.activity.progress() == turn_stop::TurnProgress::None
+        }) {
+            return false;
+        }
+        let mut turn = bridge.take().expect("active rejected turn");
+        // The next attempt checks the latest session. Keep the original stop,
+        // not a new stop from the candidate that did not receive a prompt.
+        *self
+            .stopped_turn
+            .lock()
+            .expect("stopped turn lock poisoned") = turn.automatic_source.take();
+        if let Some(completion) = turn.completion.take() {
+            let _ = completion.send(Err(ConversationSendError::PreSubmitRejected(
+                message.to_string(),
+            )));
+        }
+        true
+    }
+
     fn finish_conversation_error(
         &self,
         app: &AppHandle,
         message: &str,
         cause: turn_stop::StopCause,
     ) {
+        if self.finish_codex_pre_submit_rejection() {
+            return;
+        }
         let Some((mut turn, stop)) = self.take_stopped_turn(cause) else {
             return;
         };
@@ -2527,6 +2716,10 @@ impl ManagedAgentSession {
                 );
             }
         }
+        *self
+            .stopped_turn
+            .lock()
+            .expect("stopped turn lock poisoned") = Some(stop.clone());
         let _ = app.emit(
             "chat_delta",
             serde_json::json!({
@@ -2537,7 +2730,7 @@ impl ManagedAgentSession {
             }),
         );
         if let Some(completion) = turn.completion.take() {
-            let _ = completion.send(Err(message.to_string()));
+            let _ = completion.send(Err(message.to_string().into()));
         }
     }
 
@@ -3003,7 +3196,10 @@ impl ManagedAgentSession {
         }
         if self.adapter.is_per_turn() {
             return self
-                .send_per_turn_user_message(app.expect("per-turn sessions need an app"), text)
+                .send_per_turn_user_message(
+                    app.expect("per-turn adapter requires the desktop app"),
+                    text,
+                )
                 .await;
         }
 
@@ -3312,10 +3508,46 @@ impl ManagedAgentSession {
     }
 }
 
+pub(crate) const HANDOFF_IN_PROGRESS: &str =
+    "This conversation is still continuing in another session. Wait for its reply, then send or retry.";
+
+/// The handoffs that hold a conversation, by conversation ID.
+#[derive(Default)]
+struct HandoffRegistry {
+    next_claim: u64,
+    active: HashMap<String, (u64, String)>,
+}
+
+/// Holds one conversation for one handoff. The claim starts before the
+/// manager ends or opens a session and ends when the turn returns: after its
+/// reply commits, or after an error or a cancel. Drop releases it on every path.
+pub(crate) struct HandoffClaim {
+    handoffs: Arc<Mutex<HandoffRegistry>>,
+    conversation_id: String,
+    claim: u64,
+}
+
+impl Drop for HandoffClaim {
+    fn drop(&mut self) {
+        let mut handoffs = self
+            .handoffs
+            .lock()
+            .expect("handoff registry lock poisoned");
+        if handoffs
+            .active
+            .get(&self.conversation_id)
+            .is_some_and(|(claim, _)| *claim == self.claim)
+        {
+            handoffs.active.remove(&self.conversation_id);
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct AgentSessionManager {
     sessions: Arc<Mutex<HashMap<String, Arc<ManagedAgentSession>>>>,
     active_sessions: Arc<AtomicUsize>,
+    handoffs: Arc<Mutex<HandoffRegistry>>,
     #[cfg(test)]
     in_memory_sessions: Arc<Mutex<HashMap<String, InMemoryAdapterSession>>>,
 }
@@ -3502,6 +3734,9 @@ fn build_rehydrated_managed_session(
         lane,
         credentials_rehydrated: true,
         account_pinned: false,
+        restricted_billing: false,
+        claude_token_fingerprint: None,
+        stopped_turn: Mutex::new(None),
         codex_launch_home,
         permission_mode: DEFAULT_PERMISSION_MODE.to_string(),
         writer: Mutex::new(None),
@@ -3643,6 +3878,50 @@ impl AgentSessionManager {
             .get(id)
             .cloned()
             .ok_or_else(|| format!("agent session `{id}` was not found"))
+    }
+
+    /// The prompt of the handoff that holds this conversation. It stays set
+    /// until the handoff turn returns, so it also covers the reply commit.
+    fn pending_handoff_prompt(&self, conversation_id: &str) -> Option<String> {
+        self.handoffs
+            .lock()
+            .expect("handoff registry lock poisoned")
+            .active
+            .get(conversation_id)
+            .map(|(_, prompt)| prompt.clone())
+    }
+
+    fn claim_handoff(
+        &self,
+        conversation_id: &str,
+        prompt: &str,
+    ) -> AgentSessionResult<HandoffClaim> {
+        let mut handoffs = self
+            .handoffs
+            .lock()
+            .expect("handoff registry lock poisoned");
+        if handoffs.active.contains_key(conversation_id) {
+            return Err(HANDOFF_IN_PROGRESS.to_string());
+        }
+        handoffs.next_claim += 1;
+        let claim = handoffs.next_claim;
+        handoffs
+            .active
+            .insert(conversation_id.to_string(), (claim, prompt.to_string()));
+        Ok(HandoffClaim {
+            handoffs: Arc::clone(&self.handoffs),
+            conversation_id: conversation_id.to_string(),
+            claim,
+        })
+    }
+
+    /// Rejects a turn or a history change while a handoff holds the
+    /// conversation. Call it before any change to storage or sessions.
+    pub(crate) fn ensure_no_active_handoff(&self, conversation_id: &str) -> AgentSessionResult<()> {
+        if self.pending_handoff_prompt(conversation_id).is_some() {
+            return Err(HANDOFF_IN_PROGRESS.to_string());
+        }
+        Ok(())
     }
 
     pub fn list(&self) -> Vec<AgentSession> {
@@ -3913,7 +4192,7 @@ impl AgentSessionManager {
         launch: &ConversationLaunch,
         preview_only: bool,
         handoff_backend: Option<&'static str>,
-    ) -> AgentSessionResult<ConversationAgentTurnResult> {
+    ) -> Result<ConversationAgentTurnResult, ConversationSendError> {
         self.send_conversation_message_through(
             ConversationTransport::Desktop { app: &app, sidecar },
             storage,
@@ -3954,15 +4233,37 @@ impl AgentSessionManager {
         launch: &ConversationLaunch,
         preview_only: bool,
         handoff_backend: Option<&'static str>,
-    ) -> AgentSessionResult<ConversationAgentTurnResult> {
-        let app = transport.desktop_app();
-        // Only the desktop transport needs an installed and signed-in CLI.
+    ) -> Result<ConversationAgentTurnResult, ConversationSendError> {
+        // A handoff holds the conversation until this turn returns. Any other
+        // turn stops here, before it can end or replace the handoff session.
+        let _handoff_claim = if handoff_backend.is_some() {
+            Some(self.claim_handoff(conversation_id, text)?)
+        } else {
+            self.ensure_no_active_handoff(conversation_id)?;
+            None
+        };
+        let app = transport.app();
         if app.is_some() {
-            validate_conversation_agent(agent_kind, &lane, model)?;
+            validate_conversation_agent(
+                agent_kind,
+                &lane,
+                model,
+                launch.restricts_billing() || launch.requires_codex_subscription(agent_kind),
+            )?;
         }
-        let permission_mode = canonical_permission_mode(permission_mode)?.to_string();
+        launch.validate_request(true)?;
+        launch.validate_lane(agent_kind, &lane)?;
+        let permission_mode = launch.permission_mode(permission_mode)?;
+        // Only a direct subscription launch can take a restricted turn.
+        let lane = match lane {
+            SessionLane::CodexChatGpt { .. } if launch.restricts_billing() => {
+                SessionLane::CodexChatGpt { proxied: false }
+            }
+            lane => lane,
+        };
         let lane = resolve_lane_credentials(storage, lane)?;
-        crate::wallet::check_launch_account(agent_kind, lane.kind(), launch.account_id.as_deref())?;
+        let lane_kind = lane.kind();
+        crate::wallet::check_launch_account(agent_kind, lane_kind, launch.account_id.as_deref())?;
 
         let conversation_sessions = self
             .sessions
@@ -3976,8 +4277,52 @@ impl AgentSessionManager {
             })
             .cloned()
             .collect::<Vec<_>>();
+        let automatic_source = if launch.automatic_continuation {
+            if conversation_sessions
+                .iter()
+                .any(|session| session.has_active_conversation_turn(conversation_id))
+            {
+                return Err("The conversation still has an active turn."
+                    .to_string()
+                    .into());
+            }
+            let source = conversation_sessions
+                .iter()
+                .max_by_key(|session| session.snapshot().created_at);
+            let source = source.and_then(|session| {
+                let stop = session
+                    .stopped_turn
+                    .lock()
+                    .expect("stopped turn lock poisoned")
+                    .take()?;
+                stop.permits_automatic_continuation(launch.account_id.as_deref(), agent_kind)
+                    .then(|| (Arc::clone(session), stop))
+            });
+            Some(source.ok_or_else(|| {
+                "The last turn is not eligible for automatic continuation.".to_string()
+            })?)
+        } else {
+            None
+        };
+        let reject_candidate = |message: String| {
+            if let Some((session, stop)) = &automatic_source {
+                session
+                    .stopped_turn
+                    .lock()
+                    .expect("stopped turn lock poisoned")
+                    .get_or_insert_with(|| stop.clone());
+                ConversationSendError::PreSubmitRejected(message)
+            } else {
+                ConversationSendError::Other(message)
+            }
+        };
         let mut matching: Option<Arc<ManagedAgentSession>> = None;
         for session in conversation_sessions {
+            session
+                .stopped_turn
+                .lock()
+                .expect("stopped turn lock poisoned")
+                .take();
             let snapshot = session.snapshot();
             let facts = session.conversation_facts(
                 &snapshot,
@@ -3987,18 +4332,20 @@ impl AgentSessionManager {
                 ponytail_mode,
                 model,
             );
+            let facts = ConversationSessionFacts {
+                same_launch: facts.same_launch
+                    && (!launch.restricts_billing()
+                        || (launch.account_id.is_some()
+                            && session.restricted_billing
+                            && snapshot.cli_session_id.is_some())),
+                ..facts
+            };
             // Only sessions of this conversation end here. Sessions of
             // other conversations keep their account.
             if launch.displaces(facts) {
-                match &transport {
-                    ConversationTransport::Desktop { app, .. } => {
-                        let _ = session.kill(app);
-                    }
-                    #[cfg(test)]
-                    ConversationTransport::InMemory(_) => {
-                        session.writer.lock().unwrap().take();
-                        session.set_status("exited");
-                    }
+                let result = transport.close(&session);
+                if launch.restricts_billing() && facts.live {
+                    result?;
                 }
             }
             if launch.reuses(facts)
@@ -4009,19 +4356,62 @@ impl AgentSessionManager {
                 matching = Some(session.clone());
             }
         }
-        let managed = if let Some(session) = matching
+        let (verified_account, verified_token) = match &transport {
+            ConversationTransport::Desktop { .. } if launch.restricts_billing() => {
+                let account = crate::wallet::session_account(
+                    agent_kind,
+                    lane_kind,
+                    launch.account_id.as_deref(),
+                    None,
+                )
+                .map_err(reject_candidate)?
+                .ok_or_else(|| {
+                    reject_candidate("The subscription account could not be resolved.".to_string())
+                })?;
+                if agent_kind == AgentKind::Claude {
+                    let token = claude::check_subscription_account(&account)
+                        .await
+                        .map_err(reject_candidate)?;
+                    let fingerprint = claude_token_fingerprint(&token);
+                    (Some((account, Some(token))), Some(fingerprint))
+                } else {
+                    (Some((account, None)), None)
+                }
+            }
+            #[cfg(test)]
+            ConversationTransport::InMemory(fixture)
+                if agent_kind == AgentKind::Claude && launch.restricts_billing() =>
+            {
+                (
+                    None,
+                    Some(fixture.verify_claude().map_err(reject_candidate)?),
+                )
+            }
+            _ => (None, None),
+        };
+        let live = matching
             .as_ref()
-            .filter(|session| gui_conversation_session_is_live(&session.snapshot()))
-            .cloned()
-        {
-            session
+            .filter(|session| gui_conversation_session_is_live(&session.snapshot()));
+        let needs_new_token = live.is_some_and(|session| {
+            verified_token.is_some() && verified_token != session.claude_token_fingerprint
+        });
+        let reuse_live = live.is_some() && !needs_new_token;
+        let managed = if let Some(session) = live.filter(|_| reuse_live) {
+            session.clone()
         } else {
+            if let Some(session) = live {
+                transport.close(session)?;
+            }
             let resume_cli_session_id = matching
                 .as_ref()
                 .and_then(|session| session.snapshot().cli_session_id);
             let managed = match &transport {
                 ConversationTransport::Desktop { app, sidecar } => {
-                    let session_proxy = session_proxy_context(agent_kind, &lane, sidecar).await?;
+                    let session_proxy = if launch.restricts_billing() {
+                        None
+                    } else {
+                        session_proxy_context(agent_kind, &lane, sidecar).await?
+                    };
                     let session = self
                         .spawn_internal(
                             (*app).clone(),
@@ -4037,6 +4427,7 @@ impl AgentSessionManager {
                             Some(model.to_string()),
                             effort.map(str::to_string),
                             launch,
+                            verified_account,
                         )
                         .map_err(|error| actionable_agent_error(agent_kind, error))?;
                     self.get(&session.id)?
@@ -4044,12 +4435,14 @@ impl AgentSessionManager {
                 #[cfg(test)]
                 ConversationTransport::InMemory(fixture) => fixture.open(
                     self,
+                    agent_kind,
                     lane,
-                    Path::new(cwd),
+                    model,
                     &permission_mode,
                     ponytail_mode,
+                    launch,
                     resume_cli_session_id.as_deref(),
-                    model,
+                    verified_token,
                 )?,
             };
             managed.tag_conversation(conversation_id, conversation_title, model);
@@ -4063,10 +4456,32 @@ impl AgentSessionManager {
         managed.tag_conversation(conversation_id, conversation_title, model);
         let handoff = handoff_backend.map(|backend| PendingHandoff {
             backend,
+            subscription_account_id: if launch.restricts_billing() {
+                launch.account_id.clone()
+            } else {
+                None
+            },
             prompt: text.to_string(),
         });
-        let completion =
-            managed.begin_conversation_turn(conversation_id, model, preview_only, handoff)?;
+        let mut completion = managed.begin_conversation_turn(
+            conversation_id,
+            model,
+            preview_only || launch.restricts_billing(),
+            handoff,
+            automatic_source.map(|(_, stop)| stop),
+        )?;
+        if reuse_live && agent_kind == AgentKind::Codex && launch.restricts_billing() {
+            tokio::select! {
+                biased;
+                result = &mut completion => return result.map_err(|_| "Codex turn ended without a result".to_string())?,
+                verified = transport.verify_codex(&managed, launch.account_id.as_deref()) => {
+                    if let Err(error) = verified {
+                        managed.cancel_conversation_turn(&error);
+                        return Err(error.into());
+                    }
+                }
+            }
+        }
         let cli_text = if preview_only {
             text.to_string()
         } else {
@@ -4076,10 +4491,13 @@ impl AgentSessionManager {
                 })
             })
         };
-        if let Err(error) = managed.send_user_message(app, &cli_text).await {
-            let message = actionable_agent_error(agent_kind, error);
-            managed.cancel_conversation_turn(&message);
-            return Err(message);
+        if !managed.finish_codex_pre_submit_rejection() {
+            if let Err(error) = managed.send_user_message(app, &cli_text).await {
+                if !managed.finish_codex_pre_submit_rejection() {
+                    let message = actionable_agent_error(agent_kind, error);
+                    managed.cancel_conversation_turn(&message);
+                }
+            }
         }
         completion
             .await
@@ -4141,6 +4559,7 @@ impl AgentSessionManager {
                 account_id,
                 ..ConversationLaunch::default()
             },
+            None,
         )
     }
 
@@ -4181,6 +4600,7 @@ impl AgentSessionManager {
                 account_id,
                 ..ConversationLaunch::default()
             },
+            None,
         )
     }
 
@@ -4200,6 +4620,7 @@ impl AgentSessionManager {
         model: Option<String>,
         effort: Option<String>,
         launch: &ConversationLaunch,
+        verified_account: Option<(crate::wallet::SessionAccount, Option<String>)>,
     ) -> AgentSessionResult<AgentSession> {
         reserve_session_slot(&self.active_sessions)?;
         let session_id = new_uuid_v4();
@@ -4224,6 +4645,7 @@ impl AgentSessionManager {
             effort,
             session_id,
             launch,
+            verified_account,
         );
         if result.is_err() {
             self.active_sessions.fetch_sub(1, Ordering::SeqCst);
@@ -4249,6 +4671,7 @@ impl AgentSessionManager {
         effort: Option<String>,
         session_id: String,
         launch: &ConversationLaunch,
+        verified_account: Option<(crate::wallet::SessionAccount, Option<String>)>,
     ) -> AgentSessionResult<AgentSession> {
         let cwd_path = PathBuf::from(&cwd);
         if !cwd_path.is_dir() {
@@ -4263,12 +4686,19 @@ impl AgentSessionManager {
         let nested_codex_home = session_proxy
             .as_ref()
             .and_then(|proxy| proxy.nested_codex_home.as_deref());
-        let launch_account = crate::wallet::session_account(
-            agent_kind,
-            lane.kind(),
-            launch.account_id.as_deref(),
-            nested_codex_home,
-        )?;
+        let (launch_account, claude_token) = if let Some((account, token)) = verified_account {
+            (Some(account), token)
+        } else {
+            (
+                crate::wallet::session_account(
+                    agent_kind,
+                    lane.kind(),
+                    launch.account_id.as_deref(),
+                    nested_codex_home,
+                )?,
+                None,
+            )
+        };
         let spawn_started_at = Instant::now();
         let extension_manager = app.state::<extensions::ExtensionManager>().inner().clone();
         let adapter = adapter_for(agent_kind);
@@ -4294,6 +4724,9 @@ impl AgentSessionManager {
                 extension_manager: &extension_manager,
                 account_environment: launch_account.as_ref().map(|account| &account.environment),
                 require_codex_subscription: launch.requires_codex_subscription(agent_kind),
+                subscription_only: launch.restricts_billing(),
+                verified_claude_token: claude_token.as_deref(),
+                automatic_continuation: launch.fresh_session && launch.restricts_billing(),
             },
             &mut adapter_state,
         )?;
@@ -4332,7 +4765,12 @@ impl AgentSessionManager {
             cwd,
             pid,
             status: "starting".to_string(),
-            cli_session_id: resume_cli_session_id,
+            // A restricted resume is not verified until the adapter reports init.
+            cli_session_id: if launch.restricts_billing() {
+                None
+            } else {
+                resume_cli_session_id
+            },
             account_id: launch_account
                 .as_ref()
                 .and_then(|account| account.id.clone()),
@@ -4351,6 +4789,9 @@ impl AgentSessionManager {
             None => (None, None),
         };
         let managed = Arc::new(ManagedAgentSession {
+            restricted_billing: launch.restricts_billing(),
+            claude_token_fingerprint: claude_token.as_deref().map(claude_token_fingerprint),
+            stopped_turn: Mutex::new(None),
             record: Mutex::new(session),
             adapter,
             adapter_state: Mutex::new(adapter_state),
@@ -4505,6 +4946,9 @@ impl AgentSessionManager {
             lane,
             credentials_rehydrated: false,
             account_pinned: launch_account.is_some_and(|account| account.pinned),
+            restricted_billing: false,
+            claude_token_fingerprint: None,
+            stopped_turn: Mutex::new(None),
             codex_launch_home: launch_account.and_then(crate::wallet::SessionAccount::codex_home),
             permission_mode,
             writer: Mutex::new(None),
@@ -5566,6 +6010,7 @@ fn validate_conversation_agent(
     agent_kind: AgentKind,
     lane: &SessionLane,
     model: &str,
+    verifies_selected_subscription: bool,
 ) -> AgentSessionResult<()> {
     if model.trim().is_empty() {
         return Err("the agent session model cannot be empty".to_string());
@@ -5576,7 +6021,11 @@ fn validate_conversation_agent(
                 return Err(format!("unsupported Claude Code model `{model}`"));
             }
             let claude_probe = adapter_for(agent_kind).probe();
-            let claude_login = claude_login_present();
+            let claude_login = if verifies_selected_subscription {
+                Some(true)
+            } else {
+                claude_login_present()
+            };
             if !claude_probe.found && claude_login == Some(true) {
                 return Err(
                     "Claude account found, but the Claude Code CLI is not installed. Install it to run sessions."
@@ -5590,7 +6039,9 @@ fn validate_conversation_agent(
             }
         }
         (AgentKind::Codex, SessionLane::CodexChatGpt { .. }) => {
-            if !adapter_for(agent_kind).probe().found || codex_login_present() != Some(true) {
+            if !adapter_for(agent_kind).probe().found
+                || (!verifies_selected_subscription && codex_login_present() != Some(true))
+            {
                 return Err(
                     "Open Agent Sessions and sign in to Codex CLI before sending.".to_string(),
                 );
@@ -6940,6 +7391,17 @@ fn shared_proxy_port_from_status(
     }
 }
 
+// Resume display after a webview reload, never a provider request. The
+// handoff claim owns the prompt until the turn returns, after its reply commits.
+// While it holds, Send, Retry and Edit of the conversation stay off.
+#[tauri::command]
+pub fn agent_session_pending_handoff(
+    manager: tauri::State<'_, AgentSessionManager>,
+    conversation_id: String,
+) -> Option<String> {
+    manager.pending_handoff_prompt(&conversation_id)
+}
+
 #[tauri::command]
 pub fn agent_session_list(
     manager: tauri::State<'_, AgentSessionManager>,
@@ -7023,7 +7485,7 @@ mod tests {
     struct FakeAdapter;
     static FAKE_ADAPTER: FakeAdapter = FakeAdapter;
 
-    fn gui_session_for_stop_tests(
+    pub(super) fn gui_session_for_stop_tests(
         agent_kind: AgentKind,
         lane: SessionLane,
         account_id: Option<&str>,
@@ -7073,7 +7535,7 @@ mod tests {
         lines: &[String],
     ) -> Option<(turn_stop::TurnStop, String, String)> {
         let _completion = session
-            .begin_conversation_turn("conversation-stop", "model-1", false, None)
+            .begin_conversation_turn("conversation-stop", "model-1", false, None, None)
             .expect("turn should begin");
         for line in lines {
             let events = session.adapter.parse_line(
@@ -7166,8 +7628,10 @@ mod tests {
                     true,
                     Some(PendingHandoff {
                         backend: "codex_session",
+                        subscription_account_id: Some("fixture-codex-account".into()),
                         prompt: "Approved preview".to_string(),
                     }),
+                    None,
                 )
                 .unwrap();
             let turn = session.conversation_turn.lock().unwrap().take().unwrap();
@@ -7194,6 +7658,8 @@ mod tests {
             if stopped_progress == Some(TurnProgress::None) {
                 assert_eq!(summary.agent_backend.as_deref(), Some("claude_session"));
                 assert_eq!(summary.agent_session_model.as_deref(), Some("opus"));
+                assert!(summary.subscription_account_id.is_none());
+                assert!(!summary.subscription_read_only);
                 assert_eq!(summary.model, "opus");
                 assert!(reply_id.is_none());
                 assert_eq!(messages.len(), 2);
@@ -7205,6 +7671,32 @@ mod tests {
             } else {
                 assert_eq!(summary.agent_backend.as_deref(), Some("codex_session"));
                 assert_eq!(summary.agent_session_model.as_deref(), Some("gpt-5.5"));
+                assert_eq!(
+                    summary.subscription_account_id.as_deref(),
+                    Some("fixture-codex-account")
+                );
+                assert!(summary.subscription_read_only);
+                let same_provider = storage
+                    .set_conversation_agent_backend(
+                        &conversation_id,
+                        Some("codex_session"),
+                        Some("gpt-5.6-sol"),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    same_provider.subscription_account_id,
+                    summary.subscription_account_id
+                );
+                assert!(same_provider.subscription_read_only);
+                let switched = storage
+                    .set_conversation_agent_backend(
+                        &conversation_id,
+                        Some("claude_session"),
+                        Some("sonnet"),
+                    )
+                    .unwrap();
+                assert!(switched.subscription_account_id.is_none());
+                assert!(!switched.subscription_read_only);
                 assert_eq!(summary.model, "gpt-5.5");
                 assert_eq!(messages.len(), 4);
                 assert_eq!(messages[2].content, "Approved preview");
@@ -7346,231 +7838,6 @@ mod tests {
             .collect()
     }
 
-    #[derive(Default)]
-    pub(super) struct CodexChatTransport {
-        connections: Mutex<Vec<CodexChatConnection>>,
-    }
-
-    type CodexChatConnection = (Arc<ManagedAgentSession>, mpsc::Receiver<String>);
-
-    impl CodexChatTransport {
-        #[allow(clippy::too_many_arguments)]
-        pub(super) fn open(
-            &self,
-            manager: &AgentSessionManager,
-            lane: SessionLane,
-            cwd: &Path,
-            permission_mode: &str,
-            ponytail_mode: PonytailMode,
-            resume_thread: Option<&str>,
-            model: &str,
-        ) -> AgentSessionResult<Arc<ManagedAgentSession>> {
-            let mut session = gui_session_for_stop_tests(AgentKind::Codex, lane, None);
-            let session_data = Arc::get_mut(&mut session).unwrap();
-            let record = session_data.record.get_mut().unwrap();
-            record.id = new_uuid_v4();
-            record.cwd = cwd.to_string_lossy().into_owned();
-            record.conversation_id = None;
-            record.project_id = None;
-            record.ponytail_mode = Some(ponytail_mode);
-            record.status = "starting".to_string();
-            record.cli_session_id = None;
-            session_data.permission_mode = permission_mode.to_string();
-            session_data.terminal_savings = None;
-            *session_data.adapter_state.get_mut().unwrap() = session_data.adapter.new_state(
-                resume_thread.is_some(),
-                canonical_permission_mode(permission_mode)?,
-                Instant::now(),
-                true,
-            );
-
-            // Use the real writer queue with a receiver in place of child stdin.
-            let (sender, wire) = mpsc::sync_channel(PROTOCOL_WRITE_QUEUE_CAPACITY);
-            *session_data.writer.get_mut().unwrap() = Some(ProtocolWriter {
-                sender,
-                failure: Arc::new(Mutex::new(None)),
-                enqueue_timeout: PROTOCOL_WRITE_ENQUEUE_TIMEOUT,
-            });
-            for line in codex::startup_lines(cwd, permission_mode, resume_thread, Some(model)) {
-                session.write_protocol_line(&line)?;
-            }
-            manager
-                .sessions
-                .lock()
-                .unwrap()
-                .insert(session.snapshot().id, session.clone());
-            self.connections
-                .lock()
-                .unwrap()
-                .push((session.clone(), wire));
-            Ok(session)
-        }
-    }
-
-    fn read_codex_request(wire: &mpsc::Receiver<String>) -> serde_json::Value {
-        let line = wire
-            .try_recv()
-            .expect("Codex request should be on the wire");
-        serde_json::from_str(&line).unwrap()
-    }
-
-    fn feed_codex_chat_line(session: &ManagedAgentSession, line: serde_json::Value) {
-        let parsed = session.adapter.parse_line(
-            &mut session.adapter_state.lock().unwrap(),
-            &line.to_string(),
-        );
-        dispatch_parsed_turn(
-            parsed,
-            |_, event| panic!("unexpected permission event: {event:?}"),
-            |event| {
-                // Simulate the desktop reader's lifecycle updates without Tauri.
-                // The manager still selects the session and sends the turn itself.
-                let (event, turn_id) = split_codex_turn_event(event);
-                if let AgentEvent::SessionInit { cli_session_id, .. } = &event {
-                    assert!(session.begin_codex_init_flush());
-                    session.set_cli_session_id(cli_session_id);
-                    session.set_status("running");
-                    session.flush_codex_init_messages(cli_session_id).unwrap();
-                }
-                if let ConversationEventMapping::Completed(usage) =
-                    session.match_conversation_event(&event, turn_id.as_deref())
-                {
-                    session.set_status("waiting_input");
-                    session.adapter_state.lock().unwrap().set_active_turn(None);
-                    let mut bridge = session.conversation_turn.lock().unwrap().take().unwrap();
-                    bridge
-                        .completion
-                        .take()
-                        .unwrap()
-                        .send(Ok(ConversationAgentTurnResult {
-                            assistant_message: String::new(),
-                            usage,
-                        }))
-                        .unwrap();
-                }
-            },
-            |response| session.write_protocol_line(&response).unwrap(),
-        );
-    }
-
-    #[test]
-    fn consecutive_codex_chat_turns_target_the_same_thread() {
-        use serde_json::json;
-        use std::{
-            future::Future,
-            task::{Context, Poll, Waker},
-        };
-
-        let database = rusqlite::Connection::open_in_memory().unwrap();
-        crate::storage::run_migrations(&database).unwrap();
-        let storage = Storage::from_test_connection(database, "2026-12-03T12:00:00Z");
-        let conversation = storage
-            .ensure_conversation(None, "First prompt", "gpt-5.6-sol", None)
-            .unwrap();
-        let manager = AgentSessionManager::default();
-        let transport = CodexChatTransport::default();
-        let launch = ConversationLaunch::default();
-        let mut cx = Context::from_waker(Waker::noop());
-        let mut first_thread = None;
-        let mut first_request_id = None;
-
-        for (index, (requested_model, prompt)) in [
-            ("gpt-5.6-sol", "First prompt"),
-            ("codex-cli/gpt-5.6-sol", "Follow-up"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let (model, kind, lane) =
-                chat::codex_chat_route_for_test(&storage, &conversation, requested_model);
-            let mut send = std::pin::pin!(manager.send_conversation_message_through(
-                ConversationTransport::InMemory(&transport),
-                &storage,
-                kind,
-                lane,
-                &conversation,
-                "Fixture chat",
-                &model,
-                None,
-                ".",
-                None,
-                DEFAULT_PERMISSION_MODE,
-                PonytailMode::default(),
-                prompt,
-                &launch,
-                false,
-                None,
-            ));
-            if let Poll::Ready(result) = send.as_mut().poll(&mut cx) {
-                panic!("Codex send completed before the transport replied: {result:?}");
-            }
-
-            let connections = transport.connections.lock().unwrap();
-            // A replacement server writes its startup commands even before it
-            // can send a turn. Check every connection, not just the old one.
-            assert_eq!(
-                connections.len(),
-                1,
-                "follow-up opened another Codex transport: {:?}",
-                connections
-                    .iter()
-                    .skip(1)
-                    .flat_map(|(_, wire)| wire.try_iter())
-                    .collect::<Vec<_>>()
-            );
-            let (session, wire) = &connections[0];
-            if index == 0 {
-                let initialize = read_codex_request(wire);
-                assert_eq!(initialize["method"], "initialize");
-                feed_codex_chat_line(session, json!({"id": initialize["id"], "result": {}}));
-                assert_eq!(read_codex_request(wire)["method"], "initialized");
-                let start = read_codex_request(wire);
-                assert_eq!(start["method"], "thread/start");
-                assert_eq!(start["params"]["model"], "gpt-5.6-sol");
-                feed_codex_chat_line(
-                    session,
-                    json!({"id": start["id"], "result": {
-                        "thread": {"id": "fixture-thread"}, "model": "gpt-5.6-sol"
-                    }}),
-                );
-            }
-            let request = read_codex_request(wire);
-            assert_eq!(request["method"], "turn/start");
-            let thread = request["params"]["threadId"].as_str().unwrap();
-            let id = request["id"].as_u64().unwrap();
-            if index == 0 {
-                assert_eq!(thread, "fixture-thread");
-                first_thread = Some(thread.to_string());
-                first_request_id = Some(id);
-            } else {
-                assert_eq!(Some(thread), first_thread.as_deref());
-                assert_ne!(Some(id), first_request_id);
-            }
-            assert_eq!(
-                request["params"]["input"],
-                json!([{"type": "text", "text": prompt}]),
-            );
-            let turn = format!("turn-{index}");
-            feed_codex_chat_line(
-                session,
-                json!({"id": id, "result": {"turn": {
-                    "id": turn, "items": [], "status": "inProgress", "error": null
-                }}}),
-            );
-            feed_codex_chat_line(
-                session,
-                json!({"method": "turn/completed", "params": {"threadId": thread, "turn": {
-                    "id": turn, "items": [], "status": "completed", "error": null
-                }}}),
-            );
-            let Poll::Ready(result) = send.as_mut().poll(&mut cx) else {
-                panic!("Codex did not complete turn {turn}");
-            };
-            result.unwrap();
-            assert_eq!(wire.try_recv(), Err(mpsc::TryRecvError::Empty));
-        }
-    }
-
     #[test]
     fn late_codex_events_cannot_stop_or_complete_the_next_gui_turn() {
         let session = gui_session_for_stop_tests(
@@ -7591,7 +7858,7 @@ mod tests {
         assert_eq!(stored, message);
 
         let _second_completion = session
-            .begin_conversation_turn("conversation-stop", "model-1", false, None)
+            .begin_conversation_turn("conversation-stop", "model-1", false, None, None)
             .unwrap();
         // The old completion is still useful for session accounting, but it
         // must not consume the second bridge before the new request is sent.
@@ -7663,7 +7930,7 @@ mod tests {
         let session =
             gui_session_for_stop_tests(AgentKind::Claude, SessionLane::ClaudeSubscription, None);
         let _completion = session
-            .begin_conversation_turn("conversation-stop", "model-1", false, None)
+            .begin_conversation_turn("conversation-stop", "model-1", false, None, None)
             .expect("turn should begin");
         session.match_conversation_event(&AgentEvent::SessionExited { code: Some(1) }, None);
         let (_, stop) = session
@@ -7683,7 +7950,7 @@ mod tests {
         Arc::get_mut(&mut session).unwrap().account_pinned = true;
         let chosen = ConversationLaunch {
             account_id: Some("a".to_string()),
-            fresh_session: false,
+            ..Default::default()
         };
         let other_account = ConversationLaunch {
             account_id: Some("b".to_string()),
@@ -7734,6 +8001,37 @@ mod tests {
     }
 
     #[test]
+    fn automatic_launch_requires_a_fresh_pinned_session_and_discards_approval_mode() {
+        let mut launch = ConversationLaunch {
+            automatic_continuation: true,
+            ..Default::default()
+        };
+        assert!(launch.validate_request(true).is_err());
+        launch.account_id = Some("target".to_string());
+        assert!(launch.validate_request(true).is_err());
+        launch.fresh_session = true;
+        assert!(launch.validate_request(false).is_err());
+        assert!(launch.validate_request(true).is_ok());
+        assert_eq!(launch.permission_mode("skip_all").unwrap(), "read_only");
+        assert!(launch
+            .validate_lane(AgentKind::Codex, &SessionLane::Custom { env: Vec::new() })
+            .is_err());
+        assert!(launch.requires_codex_subscription(AgentKind::Codex));
+    }
+
+    #[test]
+    fn subscription_only_does_not_turn_an_ordinary_prompt_into_a_preview() {
+        let launch = ConversationLaunch {
+            subscription_only: true,
+            ..Default::default()
+        };
+        assert!(launch.validate_request(false).is_ok());
+        assert!(launch.memory_prefix_pending().load(Ordering::Relaxed));
+        assert_eq!(launch.permission_mode("skip_all").unwrap(), "skip_all");
+        assert!(launch.requires_codex_subscription(AgentKind::Codex));
+    }
+
+    #[test]
     fn a_chosen_account_matches_only_a_session_pinned_to_it() {
         let active = ConversationLaunch::default();
         assert!(active.runs_account(false, Some("account-a")));
@@ -7742,6 +8040,7 @@ mod tests {
         let chosen = ConversationLaunch {
             account_id: Some("account-b".to_string()),
             fresh_session: true,
+            ..ConversationLaunch::default()
         };
         assert!(chosen.runs_account(true, Some("account-b")));
         // The session of the active account is never reused for the
@@ -7765,6 +8064,7 @@ mod tests {
             let follow_up = ConversationLaunch {
                 account_id: Some(account.to_string()),
                 fresh_session: false,
+                ..ConversationLaunch::default()
             };
             assert!(follow_up.reuses(handoff));
             assert!(!follow_up.displaces(handoff));
@@ -7799,6 +8099,7 @@ mod tests {
             ConversationLaunch {
                 account_id: Some("claude-b".to_string()),
                 fresh_session: false,
+                ..ConversationLaunch::default()
             },
         ] {
             assert!(claude.displaces(codex));
@@ -7818,6 +8119,7 @@ mod tests {
         let fresh = ConversationLaunch {
             account_id: Some("codex-1".to_string()),
             fresh_session: true,
+            ..ConversationLaunch::default()
         };
         assert!(!fresh.reuses(same));
         assert!(fresh.displaces(same));

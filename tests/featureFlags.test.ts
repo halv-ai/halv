@@ -34,7 +34,7 @@ const throwingStorage = {
   },
 };
 
-test("the shipped projectTree and tab flags are on by default", () => {
+test("the shipped project tree and tabs are on by default, but agent chat is off", () => {
   assert.deepEqual(readFeatureFlags(memoryStorage()), {
     projectTree: true,
     workspaceTabs: true,
@@ -90,6 +90,18 @@ test("flags round-trip and only values that differ from the defaults are stored"
   assert.equal(storage.values.get(FEATURE_FLAGS_STORAGE_KEY), "{\"workspaceTabs\":false}");
   assert.equal(readFeatureFlags(storage).workspaceTabs, false);
   assert.equal(readFeatureFlags(storage).shellTabs, true);
+});
+
+test("a viewer can explicitly enable agent chat and turn it off again", () => {
+  const storage = memoryStorage();
+  const store = createFeatureFlagStore(() => storage);
+  store.toggle("agentChat");
+  assert.equal(storage.values.get(FEATURE_FLAGS_STORAGE_KEY), "{\"agentChat\":true}");
+  assert.equal(createFeatureFlagStore(() => storage).getSnapshot().agentChat, true);
+
+  store.toggle("agentChat");
+  assert.equal(storage.values.get(FEATURE_FLAGS_STORAGE_KEY), "{}");
+  assert.equal(createFeatureFlagStore(() => storage).getSnapshot().agentChat, false);
 });
 
 test("a viewer who turned the tabs on before 0.8.0 keeps them on", () => {

@@ -289,6 +289,8 @@ for (const scenario of SCENARIOS) {
           model: "gpt-5.4",
           accountId: "system",
           freshSession: true,
+          automaticContinuation: false,
+          subscriptionOnly: false,
           text,
         },
       );

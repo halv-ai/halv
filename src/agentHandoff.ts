@@ -94,7 +94,7 @@ export type CodexTarget = {
   // The active Codex login of the wallet, for the card. Null is unknown.
   email: string | null;
   plan: string | null;
-  blocker: "codexMissing" | "codexSubscriptionRequired" | "codexModelUnavailable" | null;
+  blocker: "codexMissing" | "codexSubscriptionRequired" | "codexModelUnavailable" | "codexLimited" | null;
 };
 
 export type HandoffTargets = {
@@ -133,15 +133,19 @@ export function handoffTargets({
   models,
   codexInstalled,
   earlierStops = [],
+  includeCodexStops = false,
+  allClaudeAccounts = false,
 }: {
   stop: TurnStop;
   wallet: WalletState | null;
-  models: readonly ChatModel[];
+  models: readonly Pick<ChatModel, "id" | "label" | "agentBackend" | "agentSessionModel">[];
   // Undefined when the CLI probe has no result for Codex.
   codexInstalled?: boolean;
   earlierStops?: readonly TurnStop[];
+  includeCodexStops?: boolean;
+  allClaudeAccounts?: boolean;
 }): HandoffTargets | null {
-  if (stop.reason !== "usageLimit" || stop.agentKind !== "claude") return null;
+  if (stop.reason !== "usageLimit" || !(stop.agentKind === "claude" || (includeCodexStops && stop.agentKind === "codex"))) return null;
   const codexModel = models.find((model) => model.agentBackend === "codex_session") ?? null;
   const codexAccount = wallet?.codex.activeId
     ? wallet.codex.accounts.find((account) => account.id === wallet.codex.activeId)
@@ -168,7 +172,7 @@ export function handoffTargets({
     return { claudeAccounts: [], claudeBlocker: "walletLoading", codex };
   }
   const stops = [
-    stop,
+    ...(stop.agentKind === "claude" ? [stop] : []),
     ...earlierStops.filter(
       (earlier) => earlier.reason === "usageLimit" && earlier.agentKind === "claude",
     ),
@@ -194,7 +198,7 @@ export function handoffTargets({
       email: account.email,
       plan: account.plan,
     }))
-    .slice(0, MAX_CLAUDE_TARGETS);
+    .slice(0, allClaudeAccounts ? undefined : MAX_CLAUDE_TARGETS);
   return { claudeAccounts, claudeBlocker: null, codex };
 }
 
@@ -283,6 +287,20 @@ function originalRequest(content: string) {
   if (!content.startsWith(HANDOFF_HEAD)) return content;
   const start = content.indexOf(HANDOFF_REQUEST);
   return start < 0 ? content : content.slice(start + HANDOFF_REQUEST.length);
+}
+
+/** An explicit return sends only recent, successful chat text after the handoff anchor. */
+export function buildReturnMessage(messages: readonly StoredMessage[], anchor: string, from: "claude" | "codex") {
+  const index = messages.findIndex((message) => message.id === anchor);
+  if (index < 0) return null;
+  const intervening = messages.slice(index + 1)
+    .filter((message) => !message.error && (message.role === "assistant" || (message.role === "user" && !message.content.startsWith(HANDOFF_HEAD))))
+    .slice(-4)
+    .map((message) => `${message.role}: ${clip(message.content, 650)}`)
+    .join("\n\n");
+  if (!intervening) return null;
+  const agent = from === "codex" ? "Codex" : "Claude Code";
+  return `${HANDOFF_HEAD} ${agent} stopped before it finished.\n\nRecent messages from the intervening session (shortened, for context only):\n${intervening}${HANDOFF_REQUEST}Acknowledge this context for the next turn. Do not do work, run tools, or repeat any earlier action.`;
 }
 
 const AGENT_NAMES: Partial<Record<AgentKind, string>> = {

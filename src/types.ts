@@ -390,6 +390,7 @@ export type AgentBackend =
   | "grok_session";
 
 export type ConversationSummary = {
+  subscriptionAccountId?: string | null;
   id: string;
   title: string;
   titleSource: "default" | "generated" | "manual";

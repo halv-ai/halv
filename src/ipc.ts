@@ -237,6 +237,7 @@ export type ChatRegenerateArgs = ConversationIdArgs & {
   agentSessionEffort?: string;
   // A wallet account that a continue chose for this conversation (#126).
   accountId?: string;
+  subscriptionOnly?: boolean;
 };
 export type ChatRunShellArgs = {
   conversationId: string | null;
@@ -270,6 +271,10 @@ export type ChatSendArgs = {
   // conversation only, and a new native session without a resume.
   accountId?: string;
   freshSession?: boolean;
+  // A replay needs a chosen account and a fresh, restricted native session.
+  automaticContinuation?: boolean;
+  // Restrict billing on an ordinary send without making it a handoff.
+  subscriptionOnly?: boolean;
 };
 export type ChatSubagentArgs = ConversationIdArgs & { agentId: string };
 export type ChatSubagentMessageArgs = ChatSubagentArgs & { message: string };
@@ -690,6 +695,7 @@ export interface IpcContract {
   agent_session_kill: { args: AgentSessionIdArgs; result: AgentSession };
   agent_session_lane_options: { args: undefined; result: AgentSessionLaneOptions };
   agent_session_list: { args: undefined; result: AgentSession[] };
+  agent_session_pending_handoff: { args: ConversationIdArgs; result: string | null };
   agent_session_probe: { args: undefined; result: AgentSessionProbe };
   agent_session_rename: { args: AgentSessionRenameArgs; result: AgentSession };
   agent_session_respond_permission: { args: AgentSessionPermissionArgs; result: void };
@@ -1021,6 +1027,7 @@ export const commandNames = [
   "agent_session_kill",
   "agent_session_lane_options",
   "agent_session_list",
+  "agent_session_pending_handoff",
   "agent_session_probe",
   "agent_session_rename",
   "agent_session_respond_permission",

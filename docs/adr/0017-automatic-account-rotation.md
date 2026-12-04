@@ -12,6 +12,8 @@ During long work, the user does not always see the card, and the CLI stops at th
 The maintainer asked on 2026-10-15 for an opt-in setting: "rotate when usage is between 92–99% (default, configurable), for Claude."
 Orca has no automatic rotation, so Halv has no Orca code to adapt.
 
+This ADR does not apply to a stopped turn in Halv chat. [ADR 0024](0024-agent-chat-auto-continue.md) covers that separate setting, which does not rotate the wallet or need Halv Cloud.
+
 ## Decision
 
 ### The setting

@@ -79,6 +79,7 @@ const MIGRATION_LOCAL_ENVIRONMENT_APPROVALS: &str = "0055_local_environment_appr
 const MIGRATION_TASK_ROUTE_RECEIPTS: &str = "0056_task_route_receipts";
 const MIGRATION_AGENT_SESSION_HEADROOM_ROUTE: &str = "0060_agent_session_headroom_route";
 const MIGRATION_AGENT_SESSION_ACCOUNT: &str = "0061_agent_session_account";
+const MIGRATION_CONVERSATION_SUBSCRIPTION: &str = "0062_conversation_subscription";
 const DEFAULT_STORAGE_MODEL: &str = "gpt-5.5";
 const MAX_CONVERSATION_DRAFT_CHARS: usize = 100_000;
 const MAX_AGENT_MEMORIES_PER_SCOPE: usize = 50;
@@ -919,6 +920,9 @@ pub struct ConversationSummary {
     pub credential_profile_id: Option<String>,
     pub agent_backend: Option<String>,
     pub agent_session_model: Option<String>,
+    pub subscription_account_id: Option<String>,
+    #[serde(skip)]
+    pub subscription_read_only: bool,
     pub project_id: Option<i64>,
     pub project_name: Option<String>,
     pub project_root_path: Option<String>,
@@ -2341,6 +2345,16 @@ impl Storage {
         agent_backend: Option<&str>,
         agent_session_model: Option<&str>,
     ) -> StorageResult<ConversationSummary> {
+        self.set_conversation_agent_route(conversation_id, agent_backend, agent_session_model, None)
+    }
+
+    pub(crate) fn set_conversation_agent_route(
+        &self,
+        conversation_id: &str,
+        agent_backend: Option<&str>,
+        agent_session_model: Option<&str>,
+        subscription_account_id: Option<&str>,
+    ) -> StorageResult<ConversationSummary> {
         let backend = agent_backend
             .map(str::trim)
             .filter(|value| !value.is_empty());
@@ -2374,8 +2388,13 @@ impl Storage {
         };
         let connection = self.connection.lock().expect("storage lock poisoned");
         let updated = connection.execute(
-            "UPDATE conversations SET agent_backend = ?1, agent_session_model = ?2 WHERE id = ?3",
-            params![backend, model, conversation_id],
+            "UPDATE conversations SET agent_backend = ?1, agent_session_model = ?2,
+               subscription_account_id = CASE WHEN agent_backend IS ?1
+                   THEN COALESCE(subscription_account_id, ?3) ELSE ?3 END,
+               subscription_read_only = CASE WHEN agent_backend IS ?1
+                   THEN subscription_read_only ELSE 0 END
+             WHERE id = ?4",
+            params![backend, model, subscription_account_id, conversation_id],
         )?;
         if updated == 0 {
             return Err(StorageError::Sql(rusqlite::Error::QueryReturnedNoRows));
@@ -3063,6 +3082,7 @@ impl Storage {
     pub(crate) fn insert_agent_handoff_reply(
         &self,
         backend: &str,
+        subscription_account_id: Option<&str>,
         prompt: &str,
         reply: NewMessage<'_>,
         ponytail_mode: Option<PonytailMode>,
@@ -3106,9 +3126,16 @@ impl Storage {
         transaction.execute(
             "UPDATE conversations
              SET updated_at = ?1, model = ?2, agent_session_model = ?2, agent_backend = ?3,
+                 subscription_account_id = ?4, subscription_read_only = (?4 IS NOT NULL),
                  draft_only = 0
-             WHERE id = ?4",
-            params![reply_at, model, backend, reply.conversation_id],
+             WHERE id = ?5",
+            params![
+                reply_at,
+                model,
+                backend,
+                subscription_account_id,
+                reply.conversation_id
+            ],
         )?;
         transaction.commit()?;
         Ok(reply_id)
@@ -4223,7 +4250,7 @@ impl Storage {
             c.pinned,
             c.draft,
             c.draft_only,
-            c.workspace_id
+            c.workspace_id, c.subscription_account_id, c.subscription_read_only
              FROM conversations c
              LEFT JOIN projects p ON p.id = c.project_id
              LEFT JOIN workspaces w ON w.id = c.workspace_id
@@ -4266,6 +4293,8 @@ impl Storage {
                 agent_session_model: row.get(18)?,
                 message_count: message_count.max(0) as u32,
                 workspace_id: row.get(25)?,
+                subscription_account_id: row.get(26)?,
+                subscription_read_only: row.get(27)?,
             })
         })?;
 
@@ -5160,7 +5189,7 @@ fn conversation_summary(
                 c.pinned,
                 c.draft,
                 c.draft_only,
-                c.workspace_id
+                c.workspace_id, c.subscription_account_id, c.subscription_read_only
          FROM conversations c
          LEFT JOIN projects p ON p.id = c.project_id
          LEFT JOIN workspaces w ON w.id = c.workspace_id
@@ -5199,6 +5228,8 @@ fn conversation_summary(
                 agent_session_model: row.get(18)?,
                 message_count: message_count.max(0) as u32,
                 workspace_id: row.get(25)?,
+                subscription_account_id: row.get(26)?,
+                subscription_read_only: row.get(27)?,
             })
         },
     )
@@ -5896,9 +5927,18 @@ pub async fn storage_clear_agent_memories(
 pub async fn storage_truncate_from(
     chat: tauri::State<'_, crate::chat::ChatManager>,
     storage: tauri::State<'_, Storage>,
+    agent_sessions: tauri::State<'_, crate::agent_sessions::AgentSessionManager>,
     conversation_id: String,
     message_id: String,
 ) -> Result<ConversationSummary, StorageTruncateError> {
+    // A handoff commits its prompt and reply at the end of the turn. An
+    // Edit must not delete messages before that commit.
+    agent_sessions
+        .ensure_no_active_handoff(&conversation_id)
+        .map_err(|message| StorageTruncateError {
+            code: StorageTruncateErrorCode::Storage,
+            message,
+        })?;
     crate::chat::truncate_conversation_from(
         chat.inner(),
         storage.inner(),
@@ -6174,6 +6214,7 @@ pub(crate) fn run_migrations(connection: &Connection) -> StorageResult<()> {
         apply_task_route_receipts_migration(connection)?;
         apply_agent_session_headroom_route_migration(connection)?;
         apply_agent_session_account_migration(connection)?;
+        apply_conversation_subscription_migration(connection)?;
         savings_dollars::apply_savings_dollars_migration(connection)?;
         routing_savings::apply_routing_savings_migration(connection)?;
         session_token::apply_auth_session_token_account_migration(connection)?;
@@ -7452,6 +7493,21 @@ fn apply_ponytail_mode_migration(connection: &Connection) -> StorageResult<()> {
     connection.execute(
         "INSERT OR IGNORE INTO migrations (version, applied_at) VALUES (?1, ?2)",
         params![MIGRATION_PONYTAIL_MODE, now_string()],
+    )?;
+    Ok(())
+}
+
+fn apply_conversation_subscription_migration(connection: &Connection) -> StorageResult<()> {
+    if !column_exists(connection, "conversations", "subscription_account_id")? {
+        connection
+            .execute_batch("ALTER TABLE conversations ADD COLUMN subscription_account_id TEXT;")?;
+    }
+    if !column_exists(connection, "conversations", "subscription_read_only")? {
+        connection.execute_batch("ALTER TABLE conversations ADD COLUMN subscription_read_only INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    connection.execute(
+        "INSERT OR IGNORE INTO migrations (version, applied_at) VALUES (?1, ?2)",
+        params![MIGRATION_CONVERSATION_SUBSCRIPTION, now_string()],
     )?;
     Ok(())
 }
@@ -12115,14 +12171,41 @@ mod tests {
     fn migration_is_idempotent_when_opening_db_twice() {
         let path = test_db_path("migration");
         let first = Storage::open(&path).expect("first open should migrate");
+        let conversation_id = first
+            .ensure_conversation(None, "Fixture", "sonnet", None)
+            .unwrap();
+        first
+            .set_conversation_agent_route(
+                &conversation_id,
+                Some("claude_session"),
+                Some("sonnet"),
+                Some("fixture-account"),
+            )
+            .unwrap();
+        let migration_marker = |connection: &Connection| -> String {
+            connection
+                .query_row(
+                    "SELECT applied_at FROM migrations WHERE version = ?1",
+                    params![MIGRATION_CONVERSATION_SUBSCRIPTION],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        let first_applied_at = migration_marker(&first.connection.lock().unwrap());
         drop(first);
 
         let second = Storage::open(&path).expect("second open should not rerun migration");
+        let restored = second.conversation_summary(&conversation_id).unwrap();
+        assert_eq!(
+            restored.subscription_account_id.as_deref(),
+            Some("fixture-account")
+        );
         let connection = second.connection.lock().expect("storage lock poisoned");
+        assert_eq!(migration_marker(&connection), first_applied_at);
         let migration_count: i64 = connection
             .query_row("SELECT COUNT(*) FROM migrations", [], |row| row.get(0))
             .expect("migration count should query");
-        assert_eq!(migration_count, 61);
+        assert_eq!(migration_count, 62);
         assert!(column_exists(&connection, "agent_sessions", "account_id").unwrap());
         assert!(
             table_exists(&connection, "task_hierarchies").expect("hierarchy table should exist")
@@ -15769,7 +15852,8 @@ mod tests {
             }
             let reply_id = storage
                 .insert_agent_handoff_reply(
-                    "codex",
+                    "codex_session",
+                    Some("fixture-codex-account"),
                     "Context from the stopped turn",
                     NewMessage {
                         conversation_id: &conversation_id,

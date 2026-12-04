@@ -85,7 +85,11 @@ fn non_empty_env(name: &str) -> Option<PathBuf> {
 
 /// The user's own Claude Code folder: `CLAUDE_CONFIG_DIR`, else `~/.claude`.
 pub(super) fn system_config_dir() -> Option<PathBuf> {
-    non_empty_env("CLAUDE_CONFIG_DIR").or_else(|| user_home().map(|home| home.join(".claude")))
+    non_empty_env("CLAUDE_CONFIG_DIR").or_else(default_config_dir)
+}
+
+pub(super) fn default_config_dir() -> Option<PathBuf> {
+    user_home().map(|home| home.join(".claude"))
 }
 
 /// Claude Code's global state file for a config folder. `None` is the system
