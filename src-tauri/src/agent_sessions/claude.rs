@@ -3758,6 +3758,46 @@ mod tests {
     }
 
     #[test]
+    fn claude_chat_catalog_spelling_does_not_change_gui_argv() {
+        let bare = "claude-opus-5-5";
+        let catalog = "claude-cli/claude-opus-5-5";
+        let native_id = "22222222-2222-4222-8222-222222222222";
+        let args_for = |model, resume| {
+            let model = super::super::claude_conversation_model(model).unwrap();
+            gui_command_with_program(
+                PathBuf::from("/tmp/claude"),
+                Path::new("/tmp"),
+                &SessionLane::ClaudeSubscription,
+                "ask",
+                resume,
+                None,
+                "session-123",
+                Path::new("/tmp/halv.sqlite3"),
+                Some(model),
+                Some("high"),
+                None,
+                PonytailMode::Off,
+            )
+            .unwrap()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+        };
+        let first = args_for(bare, None);
+        let resumed = args_for(catalog, Some(native_id));
+        assert_eq!(first, args_for(catalog, None));
+        assert_eq!(resumed, args_for(bare, Some(native_id)));
+        let model_pos = first.iter().position(|arg| arg == "--model").unwrap();
+        assert_eq!(first[model_pos + 1], bare);
+        let mut expected = first;
+        expected.splice(
+            model_pos..model_pos,
+            ["--resume".to_string(), native_id.to_string()],
+        );
+        assert_eq!(resumed, expected);
+    }
+
+    #[test]
     fn requested_effort_adds_the_claude_cli_effort_flag() {
         let command = gui_command_with_program(
             PathBuf::from("/tmp/claude"),

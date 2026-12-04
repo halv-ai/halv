@@ -1673,14 +1673,13 @@ impl ConversationAgentBackend {
         }
     }
 
-    fn accepts_model(self, model: &str) -> bool {
-        let model = bare_model_id(model);
+    fn session_model(self, model: &str) -> Option<&str> {
+        let bare = bare_model_id(model);
         match self {
-            Self::Claude => agent_sessions::is_claude_code_model(model),
-            Self::Codex => model.starts_with("gpt-"),
-            Self::Kimi => model == "kimi-for-coding",
-            Self::Zai => matches!(model, "sonnet" | "opus" | "haiku"),
-            Self::Grok => matches!(model, "sonnet" | "opus" | "haiku"),
+            Self::Claude => agent_sessions::claude_conversation_model(model),
+            Self::Codex => bare.starts_with("gpt-").then_some(bare),
+            Self::Kimi => (bare == "kimi-for-coding").then_some(bare),
+            Self::Zai | Self::Grok => matches!(bare, "sonnet" | "opus" | "haiku").then_some(bare),
         }
     }
 
@@ -1712,14 +1711,13 @@ fn conversation_backend_route(
         })
         .transpose()?
         .or_else(|| {
-            agent_sessions::is_claude_code_model(requested_model)
-                .then_some(ConversationAgentBackend::Claude)
+            (agent_sessions::claude_conversation_model(requested_model).is_some()
+                || requested_model.starts_with("claude-cli/"))
+            .then_some(ConversationAgentBackend::Claude)
         });
     if let Some(backend) = requested.filter(|backend| *backend != ConversationAgentBackend::Claude)
     {
-        let model = if backend.accepts_model(requested_model) {
-            bare_model_id(requested_model)
-        } else {
+        let Some(model) = backend.session_model(requested_model) else {
             return Err(format!(
                 "unsupported {} model `{requested_model}`",
                 backend.label()
@@ -1733,14 +1731,18 @@ fn conversation_backend_route(
     let requested_claude = requested == Some(ConversationAgentBackend::Claude);
     match stored_backend {
         Some("claude_session") if requested_claude => {
-            let model = if agent_sessions::is_claude_code_model(requested_model) {
-                requested_model
-            } else {
+            // Keep the saved-model fallback for requests without a Claude model,
+            // but do not silently replace a malformed catalog ID.
+            let candidate = if agent_sessions::claude_conversation_model(requested_model).is_none()
+                && !requested_model.contains(['/', '\\'])
+                && !requested_model.starts_with("claude-")
+            {
                 stored_model.unwrap_or_default()
+            } else {
+                requested_model
             };
-            if !agent_sessions::is_claude_code_model(model) {
-                return Err(format!("unsupported Claude Code model `{model}`"));
-            }
+            let model = agent_sessions::claude_conversation_model(candidate)
+                .ok_or_else(|| format!("unsupported Claude Code model `{candidate}`"))?;
             Ok(ConversationBackendRoute::ClaudeSession {
                 model: model.to_string(),
             })
@@ -1753,11 +1755,10 @@ fn conversation_backend_route(
             "unsupported conversation agent backend `{backend}`"
         )),
         None if requested_claude => {
-            if !agent_sessions::is_claude_code_model(requested_model) {
-                return Err(format!("unsupported Claude Code model `{requested_model}`"));
-            }
+            let model = agent_sessions::claude_conversation_model(requested_model)
+                .ok_or_else(|| format!("unsupported Claude Code model `{requested_model}`"))?;
             Ok(ConversationBackendRoute::ClaudeSession {
-                model: requested_model.to_string(),
+                model: model.to_string(),
             })
         }
         None => Ok(ConversationBackendRoute::Native),
@@ -2667,13 +2668,10 @@ pub async fn chat_regenerate(
         .as_deref()
         .and_then(ConversationAgentBackend::from_storage)
     {
-        let session_model = bare_model_id(stored_agent_model.as_deref().unwrap_or(&model));
-        if !backend.accepts_model(session_model) {
-            return Err(format!(
-                "unsupported {} model `{session_model}`",
-                backend.label()
-            ));
-        }
+        let stored_model = stored_agent_model.as_deref().unwrap_or(&model);
+        let session_model = backend
+            .session_model(stored_model)
+            .ok_or_else(|| format!("unsupported {} model `{stored_model}`", backend.label()))?;
         let messages = storage
             .get_messages(&conversation_id)
             .map_err(|error| error.to_string())?;
@@ -13227,6 +13225,31 @@ fn savings_delta(
     (savings.0, savings.1)
 }
 
+#[cfg(test)]
+pub(crate) fn codex_chat_route_for_test(
+    storage: &Storage,
+    conversation_id: &str,
+    requested_model: &str,
+) -> (String, AgentKind, SessionLane) {
+    let (stored_backend, stored_model) =
+        storage.conversation_agent_backend(conversation_id).unwrap();
+    let ConversationBackendRoute::AgentSession { backend, model } = conversation_backend_route(
+        stored_backend.as_deref(),
+        stored_model.as_deref(),
+        &normalize_model(requested_model),
+        Some("codex_session"),
+    )
+    .unwrap() else {
+        panic!("ordinary Codex turn did not route to an agent session");
+    };
+    assert_eq!(backend, ConversationAgentBackend::Codex);
+    let (kind, lane) = conversation_agent_lane(storage, conversation_id, backend).unwrap();
+    storage
+        .set_conversation_agent_backend(conversation_id, Some(backend.storage_name()), Some(&model))
+        .unwrap();
+    (model, kind, lane)
+}
+
 fn normalize_model(model: &str) -> String {
     let model = model.trim();
     if model.is_empty() {
@@ -13572,6 +13595,93 @@ mod tests {
     }
 
     #[test]
+    fn claude_chat_send_routes_both_catalog_spellings_to_the_same_model() {
+        let bare = "claude-opus-5-5";
+        let catalog = "claude-cli/claude-opus-5-5";
+        let claude = Some("claude_session");
+        let expected = ConversationBackendRoute::ClaudeSession {
+            model: bare.to_string(),
+        };
+        let database = rusqlite::Connection::open_in_memory().unwrap();
+        crate::storage::run_migrations(&database).unwrap();
+        let storage = Storage::from_test_connection(database, "2026-12-03T12:00:00Z");
+        let conversation = storage
+            .ensure_conversation(None, "Fixture", bare, None)
+            .unwrap();
+        for (first, second) in [(bare, catalog), (catalog, bare)] {
+            // New turn, follow-up, then the stored-model fallback used by
+            // explicit Claude requests without a valid requested model.
+            assert_eq!(
+                conversation_backend_route(None, None, first, claude).unwrap(),
+                expected,
+            );
+            storage
+                .set_conversation_agent_backend(&conversation, claude, Some(first))
+                .unwrap();
+            let (saved_backend, saved_model) =
+                storage.conversation_agent_backend(&conversation).unwrap();
+            let route = conversation_backend_route(
+                saved_backend.as_deref(),
+                saved_model.as_deref(),
+                second,
+                claude,
+            )
+            .unwrap();
+            assert_eq!(route, expected);
+            let ConversationBackendRoute::ClaudeSession { model } = route else {
+                unreachable!()
+            };
+            storage
+                .set_conversation_agent_backend(&conversation, claude, Some(&model))
+                .unwrap();
+            assert_eq!(
+                storage
+                    .conversation_agent_backend(&conversation)
+                    .unwrap()
+                    .1
+                    .as_deref(),
+                Some(bare)
+            );
+            assert_eq!(
+                conversation_backend_route(claude, Some(first), "gpt-5.5", claude).unwrap(),
+                expected,
+            );
+        }
+        assert_eq!(
+            conversation_backend_route(claude, Some(catalog), "claude-cli/claude-sonnet-5", claude)
+                .unwrap(),
+            ConversationBackendRoute::ClaudeSession {
+                model: "claude-sonnet-5".to_string(),
+            },
+        );
+    }
+
+    #[test]
+    fn claude_chat_rejects_models_that_are_not_bare_or_single_catalog_ids() {
+        let claude = Some("claude_session");
+        for invalid in [
+            "claude-cli/claude-cli/claude-opus-5-5",
+            "codex-cli/claude-opus-5-5",
+            "claude-opus-5-5/extra",
+            "claude-cli/-fixture",
+            "claude-cli/claude-opus 5",
+        ] {
+            assert!(
+                conversation_backend_route(None, None, invalid, claude).is_err(),
+                "{invalid}"
+            );
+            assert!(
+                conversation_backend_route(claude, Some("opus"), invalid, claude).is_err(),
+                "{invalid} must not silently select the saved model"
+            );
+            assert!(conversation_backend_route(claude, Some(invalid), "gpt-5.5", claude).is_err());
+            assert!(ConversationAgentBackend::Claude
+                .session_model(invalid)
+                .is_none());
+        }
+    }
+
+    #[test]
     fn bare_model_id_uses_the_last_path_segment() {
         assert_eq!(bare_model_id("gpt-5.6-sol"), "gpt-5.6-sol");
         assert_eq!(bare_model_id("a/b/c"), "c");
@@ -13579,11 +13689,21 @@ mod tests {
 
     #[test]
     fn agent_backends_accept_bare_and_prefixed_models() {
-        assert!(ConversationAgentBackend::Codex.accepts_model("codex-cli/gpt-5.6-sol"));
-        assert!(ConversationAgentBackend::Codex.accepts_model("gpt-5.6-sol"));
-        assert!(!ConversationAgentBackend::Codex.accepts_model("codex-cli/claude-opus-5"));
-        assert!(!ConversationAgentBackend::Codex.accepts_model("not-a-model"));
-        assert!(ConversationAgentBackend::Kimi.accepts_model("kimi-cli/kimi-for-coding"));
+        assert!(ConversationAgentBackend::Codex
+            .session_model("codex-cli/gpt-5.6-sol")
+            .is_some());
+        assert!(ConversationAgentBackend::Codex
+            .session_model("gpt-5.6-sol")
+            .is_some());
+        assert!(ConversationAgentBackend::Codex
+            .session_model("codex-cli/claude-opus-5")
+            .is_none());
+        assert!(ConversationAgentBackend::Codex
+            .session_model("not-a-model")
+            .is_none());
+        assert!(ConversationAgentBackend::Kimi
+            .session_model("kimi-cli/kimi-for-coding")
+            .is_some());
     }
 
     #[test]
