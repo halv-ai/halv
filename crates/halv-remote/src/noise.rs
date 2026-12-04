@@ -1201,6 +1201,189 @@ mod tests {
         assert!(!device_side.versions_overlap());
     }
 
+    /// Known-answer tests of the two handshakes, with fixed static and ephemeral keys.
+    ///
+    /// The expected bytes come from snow 0.10.0 with curve25519-dalek 4.1.3.
+    /// A dependency update must not change one byte: a change is a change of the wire format.
+    /// `snow` does not show the transport keys, so the tests lock the first transport
+    /// message of each direction. ChaChaPoly is deterministic, so these bytes lock the keys.
+    mod known_answers {
+        use super::*;
+
+        const DEVICE_STATIC: [u8; 32] = [0x44; 32];
+        const DEVICE_EPHEMERAL: [u8; 32] = [0x55; 32];
+        const HOST_EPHEMERAL: [u8; 32] = [0x66; 32];
+        const PAIRING_SECRET: [u8; 32] = [0x42; 32];
+
+        fn hex(bytes: &[u8]) -> String {
+            bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+        }
+
+        /// The same handshake state as [`build`], but with a fixed ephemeral key.
+        fn fixed_state(
+            mode: Mode,
+            host_id: &HostId,
+            local_secret: &[u8; 32],
+            remote_public: Option<&[u8; 32]>,
+            psk: Option<&Psk>,
+            ephemeral: &[u8; 32],
+        ) -> HandshakeState {
+            let prologue = prologue(mode, host_id);
+            let mut builder = snow::Builder::new(mode.protocol().parse().unwrap())
+                .prologue(&prologue)
+                .unwrap()
+                .local_private_key(local_secret)
+                .unwrap()
+                .fixed_ephemeral_key_for_testing_only(ephemeral);
+            if let Some(psk) = psk {
+                builder = builder.psk(PSK_POSITION, psk.as_bytes()).unwrap();
+            }
+            match remote_public {
+                Some(remote) => builder
+                    .remote_public_key(remote)
+                    .unwrap()
+                    .build_initiator()
+                    .unwrap(),
+                None => builder.build_responder().unwrap(),
+            }
+        }
+
+        struct Transcript {
+            message_1: Vec<u8>,
+            message_2: Vec<u8>,
+            handshake_hash: [u8; 32],
+            confirmation_code: ConfirmationCode,
+            device_to_host: Vec<u8>,
+            host_to_device: Vec<u8>,
+        }
+
+        /// Runs a handshake with the fixed keys through the functions of this module.
+        fn run(mode: Mode) -> Transcript {
+            let identity = host();
+            let device = DeviceKeys::from_parts(
+                DEVICE_STATIC,
+                crate::keys::RelayToken::from_bytes([0x66; 32]),
+            );
+            let offer = offer_for(&identity, PAIRING_SECRET);
+            let psk = (mode == Mode::Pair).then(|| offer.psk());
+            let host_id = identity.host_id();
+            let host_public = identity.noise_public();
+
+            let mut initiator = fixed_state(
+                mode,
+                &host_id,
+                device.noise_secret(),
+                Some(&host_public),
+                psk.as_ref(),
+                &DEVICE_EPHEMERAL,
+            );
+            let message_1 = write_message(&mut initiator, &p1()).unwrap();
+
+            // A host with a random ephemeral key reads the same message 1.
+            let check = match mode {
+                Mode::Pair => PairingResponder::new(&identity, psk.as_ref().unwrap())
+                    .unwrap()
+                    .read_message_1(&message_1),
+                Mode::Session => SessionResponder::new(&identity)
+                    .unwrap()
+                    .read_message_1(&message_1),
+            };
+            assert_eq!(check.unwrap().remote_static(), &device.noise_public());
+
+            let responder = fixed_state(
+                mode,
+                &host_id,
+                identity.noise_secret(),
+                None,
+                psk.as_ref(),
+                &HOST_EPHEMERAL,
+            );
+            let incoming = read_message_1(responder, mode, &message_1).unwrap();
+            assert_eq!(incoming.remote_static(), &device.noise_public());
+            assert_eq!(incoming.peer_payload(), &p1());
+            let (message_2, mut host_side) = incoming.accept(p2()).unwrap();
+
+            let device_state = InitiatorState {
+                state: initiator,
+                local_payload: p1(),
+                host_noise_public: host_public,
+            };
+            let mut device_side = device_state.read_message_2(&message_2).unwrap();
+            assert_eq!(device_side.peer_payload, p2());
+            assert_eq!(device_side.handshake_hash, host_side.handshake_hash);
+
+            let mut device_to_host = device_side.transport.seal(b"hello").unwrap();
+            assert_eq!(device_to_host.len(), 1);
+            assert_eq!(
+                host_side.transport.open(&device_to_host[0]).unwrap(),
+                Some(b"hello".to_vec())
+            );
+            let mut host_to_device = host_side.transport.seal(b"answer").unwrap();
+            assert_eq!(host_to_device.len(), 1);
+            assert_eq!(
+                device_side.transport.open(&host_to_device[0]).unwrap(),
+                Some(b"answer".to_vec())
+            );
+
+            Transcript {
+                message_1,
+                message_2,
+                handshake_hash: device_side.handshake_hash,
+                confirmation_code: device_side.confirmation_code(),
+                device_to_host: device_to_host.remove(0),
+                host_to_device: host_to_device.remove(0),
+            }
+        }
+
+        #[test]
+        fn pairing_handshake_matches_the_known_answer() {
+            let transcript = run(Mode::Pair);
+            assert_eq!(hex(&transcript.message_1), PAIR_MESSAGE_1);
+            assert_eq!(hex(&transcript.message_2), PAIR_MESSAGE_2);
+            assert_eq!(hex(&transcript.handshake_hash), PAIR_HASH);
+            assert_eq!(transcript.confirmation_code.to_string(), PAIR_CODE);
+            assert_eq!(hex(&transcript.device_to_host), PAIR_DEVICE_TO_HOST);
+            assert_eq!(hex(&transcript.host_to_device), PAIR_HOST_TO_DEVICE);
+        }
+
+        #[test]
+        fn session_handshake_matches_the_known_answer() {
+            let transcript = run(Mode::Session);
+            assert_eq!(hex(&transcript.message_1), SESSION_MESSAGE_1);
+            assert_eq!(hex(&transcript.message_2), SESSION_MESSAGE_2);
+            assert_eq!(hex(&transcript.handshake_hash), SESSION_HASH);
+            assert_eq!(hex(&transcript.device_to_host), SESSION_DEVICE_TO_HOST);
+            assert_eq!(hex(&transcript.host_to_device), SESSION_HOST_TO_DEVICE);
+        }
+
+        const PAIR_MESSAGE_1: &str =
+            "38ab664bd86f77d7e66bdd9ae0792913a94fd8b33a1260027e4b46c1f4884c67\
+            45e0ac4212ac6bf4d208cfb32518fb365a35b619e80d459b2e5cfb32d92b2cef\
+            82e28ce70570ac71e37729d93de3d4088ccae2f15e9620ea7ea07e935a4ab2d2\
+            b6cf151dc738508ed8a8c319afe0625bc3b0da64ea99933f5050d680392475";
+        const PAIR_MESSAGE_2: &str =
+            "219e4d800da968d2a5fcb009c784f4746c7138edb9ee4844b739e830b05cf424\
+            824b64e350b0d42d5939927be2d6daf9836bdcbfb9ebc79605efac66b5e6a2e6\
+            331604b26a72655dbe2539aa33b7ca19";
+        const PAIR_HASH: &str = "aa7ed695cab3c6508097ad88ad3f4eac89077e4b8e458fda2ff77b2f985896dc";
+        const PAIR_CODE: &str = "022266";
+        const PAIR_DEVICE_TO_HOST: &str = "89546f5383b223465055ed55d4ad6a92e387f0d5c9d5";
+        const PAIR_HOST_TO_DEVICE: &str = "4c5378ebeae144120c174425d84063f6a058213ad514ba";
+        const SESSION_MESSAGE_1: &str =
+            "38ab664bd86f77d7e66bdd9ae0792913a94fd8b33a1260027e4b46c1f4884c67\
+            ef3dbd974dfd53900206d5ea0fe3e1dbf2352c4b31ce4e9355b4ff1d55fb889f\
+            a16e7d533718ceb892069ef598a6fbe06113a43b7aa13ba53bea01b378e01f07\
+            c9b0414ad0fe54331e0f099d495eea12391a2466cfcdfb284fcfd0bcd3121b";
+        const SESSION_MESSAGE_2: &str =
+            "219e4d800da968d2a5fcb009c784f4746c7138edb9ee4844b739e830b05cf424\
+            5618d9ed1aaeb3f59335cdaf9134541bcf1bcf287066c922ca2780b9f9d50496\
+            579b11a308f750d2b454b94e24c8d7bc";
+        const SESSION_HASH: &str =
+            "68b69eb9652685ff88e2847f6609316ba8e7694d70c2d568a20c72a14982b3de";
+        const SESSION_DEVICE_TO_HOST: &str = "1d24b8370bc8dd46d69c9054598729a9e68e4d2d7fc9";
+        const SESSION_HOST_TO_DEVICE: &str = "5997058bab0a29ef478829dc120e3ba3497c08fb7635cc";
+    }
+
     #[test]
     fn debug_output_has_no_secrets() {
         let identity = host();
