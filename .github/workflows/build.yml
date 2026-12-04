@@ -1168,6 +1168,22 @@ jobs:
           done
           rm -f "$response"
 
+      # The smoke-signed-macos job tests these files. The tar.gz is the
+      # updater archive. The publish job checks that the draft release has
+      # the same bytes.
+      - name: Keep the signed macOS packages for the smoke test
+        if: startsWith(matrix.platform, 'macos')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-macos-${{ matrix.target }}
+          path: |
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/Halv_*.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/macos/Halv.app.tar.gz
+            src-tauri/target/${{ matrix.target }}/release/bundle/macos/Halv.app.tar.gz.sig
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
       # The SBOM tool runs after this job uploaded its release files, and
       # without the release token. The publish job attaches the SBOM.
       - name: Generate Headroom runtime SBOM
@@ -1195,14 +1211,147 @@ jobs:
           overwrite: true
           retention-days: 30
 
+  smoke-signed-macos:
+    # Installs the signed DMG of this run like a user and makes the first
+    # agent Send on a new profile, and updates a profile of the latest
+    # published release with the updater archive of this run. See
+    # scripts/smoke-signed-macos.mjs and RELEASING.md. The publish job needs
+    # every leg. This job gets no secrets and no environment.
+    # Limit: the first-Send crash of 1.0.4 did not occur on the GitHub macOS
+    # images (7 tries on macOS 15, 26 and 27: 5 in the pilot, 2 more with the
+    # app out of App Translocation), so this job does not replace the test of
+    # the signed draft on a real Mac.
+    name: Smoke-test signed macOS package (${{ matrix.target }}, ${{ matrix.scenario }} ${{ matrix.profile }})
+    if: github.event_name == 'repository_dispatch' && github.actor_id == '34296734' && github.repository == 'halv-ai/halv'
+    needs:
+      - validate-release
+      - prepare-release
+      - build-artifacts
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-15
+            target: aarch64-apple-darwin
+            arch: aarch64
+            scenario: fresh
+            profile: a1
+          - platform: macos-15
+            target: aarch64-apple-darwin
+            arch: aarch64
+            scenario: fresh
+            profile: a2
+          - platform: macos-15
+            target: aarch64-apple-darwin
+            arch: aarch64
+            scenario: update
+            profile: au
+          - platform: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: x64
+            scenario: fresh
+            profile: x1
+          - platform: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: x64
+            scenario: update
+            profile: xu
+    steps:
+      - name: Checkout tested release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-release.outputs.release_sha }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Download the signed macOS packages of this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-macos-${{ matrix.target }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Download the latest published release for the update test
+        if: matrix.scenario == 'update'
+        id: stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+          TAG_NAME: ${{ needs.validate-release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          # The newest published release that is not this one.
+          stable_tag="$(gh api "repos/$RELEASE_REPOSITORY/releases?per_page=30" \
+            --jq "[.[] | select(.draft == false and .prerelease == false and .tag_name != \"$TAG_NAME\")][0].tag_name")"
+          if [[ ! "$stable_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "No published stable release found."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/stable"
+          gh release download "$stable_tag" --repo "$RELEASE_REPOSITORY" --dir "$RUNNER_TEMP/stable" \
+            --pattern "Halv_${stable_tag#v}_${ARCH}.dmg" --pattern SHA256SUMS
+          echo "tag=$stable_tag" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke-test the signed package
+        env:
+          ARCH: ${{ matrix.arch }}
+          PROFILE: ${{ matrix.profile }}
+          SCENARIO: ${{ matrix.scenario }}
+          STABLE_TAG: ${{ steps.stable.outputs.tag }}
+          TAG_NAME: ${{ needs.validate-release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          export EXPECTED_VERSION="${TAG_NAME#v}"
+          export DMG="$RUNNER_TEMP/candidate/dmg/Halv_${EXPECTED_VERSION}_${ARCH}.dmg"
+          export TARBALL="$RUNNER_TEMP/candidate/macos/Halv.app.tar.gz"
+          if [[ "$SCENARIO" == "update" ]]; then
+            export STABLE_VERSION="${STABLE_TAG#v}"
+            export STABLE_DMG="$RUNNER_TEMP/stable/Halv_${STABLE_VERSION}_${ARCH}.dmg"
+            export STABLE_SUMS="$RUNNER_TEMP/stable/SHA256SUMS"
+          fi
+          # Writes the sha256 of the tested file only after a pass. The
+          # publish job compares it with the draft release.
+          bash .github/scripts/smoke-signed-macos-leg.sh
+
+      - name: Keep the smoke report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-report-${{ matrix.profile }}
+          path: ${{ runner.temp }}/smoke-${{ matrix.profile }}
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 30
+
+      - name: Keep the hashes of the tested packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-tested-${{ matrix.profile }}
+          path: ${{ runner.temp }}/smoke-tested/${{ matrix.profile }}.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
   publish-release:
     name: Verify and publish release
+    # No always(): when a needed job fails or is skipped, this job is skipped
+    # and the release stays a draft.
     if: github.event_name == 'repository_dispatch'
     runs-on: ubuntu-22.04
     needs:
       - app-sbom
       - build-artifacts
       - prepare-release
+      - smoke-signed-macos
       - validate-release
     environment: release
     permissions:
@@ -1448,6 +1597,23 @@ jobs:
             cat SHA256SUMS
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download the hashes of the smoke-tested packages
+        if: steps.state.outputs.state == 'draft'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: smoke-tested-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/smoke-tested
+
+      - name: Check that the smoke test tested the release bytes
+        # The smoke test got the packages as workflow artifacts. Each macOS
+        # DMG and updater archive in the draft must have the bytes that the
+        # smoke test passed.
+        if: steps.state.outputs.state == 'draft'
+        run: |
+          set -euo pipefail
+          bash .github/scripts/check-smoke-tested.sh "$RUNNER_TEMP/smoke-tested" SHA256SUMS a1 a2 au x1 xu
 
       - name: Attest build provenance
         if: steps.state.outputs.state == 'draft'

@@ -104,6 +104,7 @@ permissions that it needs:
 | Authorize and prepare draft release | contents: write | none |
 | Generate app SBOM | contents: read | none |
 | Build | contents: write | Tauri, Apple, and Azure signing |
+| Smoke-test signed macOS package | contents: read | none |
 | Verify and publish release | contents: write, id-token: write, attestations: write | `RELEASE_REPO_TOKEN`, `WEBSITE_REPO_TOKEN` |
 
 The SBOM tool (syft, through `anchore/sbom-action`) gets no token. The workflow
@@ -261,11 +262,18 @@ Do these checks before each release:
    `runtime-files-<target>.sha256.json` and
    `runtime-files-<target>.signed.sha256.json`. Then it makes
    `sbom-headroom-runtime-<target>.cdx.json` and keeps it as a workflow
-   artifact.
+   artifact. A macOS build job also keeps its signed DMG, updater archive,
+   and `.sig` file as a workflow artifact for the smoke test.
 9. The app SBOM job makes `sbom-halv-app.cdx.json`, the SBOM of the Rust
    crates and npm packages of the app. It keeps the file as a workflow
    artifact.
-10. The publish job revalidates the protected tag. Then it does these steps on
+10. The smoke test job (`smoke-signed-macos`) tests the signed macOS packages
+    of the run. See "Smoke test of the signed macOS package" below. The
+    publish job needs each leg of this job. When a leg fails or GitHub skips
+    it, GitHub skips the publish job: the release stays a draft, without
+    `latest.json`, and CI does not change `pedr0v/halv-releases` or the
+    website.
+11. The publish job revalidates the protected tag. Then it does these steps on
     the draft:
     1. It makes `latest.json` from the release assets and the `.sig` files.
        Publication fails closed unless the manifest contains macOS arm64 and
@@ -275,23 +283,120 @@ Do these checks before each release:
     3. It checks that each target uploaded its runtime manifests and that both
        DMG installers are present.
     4. It downloads each asset of the draft and writes `SHA256SUMS`.
-    5. It makes one build provenance attestation for the installers, the
+    5. It checks that each macOS DMG and updater archive in `SHA256SUMS` has
+       the sha256 that the smoke test recorded after a pass
+       (`.github/scripts/check-smoke-tested.sh`). It stops when a file is
+       different or a smoke leg has no record.
+    6. It makes one build provenance attestation for the installers, the
        updater archives, the runtime manifests, the SBOMs, and `SHA256SUMS`.
-    6. It publishes the release. It stops when an asset changed after it wrote
+    7. It publishes the release. It stops when an asset changed after it wrote
        `SHA256SUMS`.
-    7. It makes sure that GitHub marks the release as the latest one. The
+    8. It makes sure that GitHub marks the release as the latest one. The
        updater reads `/releases/latest`. CI does not take the mark from a newer
        release.
-11. CI puts the same `latest.json` into a release with the same tag in
+12. CI puts the same `latest.json` into a release with the same tag in
     `pedr0v/halv-releases`, and marks that release as the latest one. It
     replaces the file only when the content changed. It uploads the new file
     under a temporary name first, then renames it.
-12. Older releases stay public in both repositories. CI does not change them.
-13. CI dispatches `halv-release-published` to `WEBSITE_REPOSITORY`. The website
+13. Older releases stay public in both repositories. CI does not change them.
+14. CI dispatches `halv-release-published` to `WEBSITE_REPOSITORY`. The website
     refreshes its checked-in fallback metadata and Cloudflare redeploys it,
     while the live page also reads the newest complete release directly from
     GitHub for immediate version, size, filename, and direct-installer links.
-14. Clients check the GitHub Releases `latest.json`, download the matching signed artifact, install it, and relaunch.
+15. Clients check the GitHub Releases `latest.json`, download the matching signed artifact, install it, and relaunch.
+
+### Smoke test of the signed macOS package
+
+The `smoke-signed-macos` job runs `scripts/smoke-signed-macos.mjs` (through
+`.github/scripts/smoke-signed-macos-leg.sh`) on the GitHub macOS runners of
+the build: `macos-15` for arm64 and `macos-15-intel` for x64. It has five
+legs: two new profiles and one update on arm64, and one new profile and one
+update on x64. It gets no secrets and no environment, and its token can only
+read.
+
+A new-profile leg does what a user does with the DMG of this run:
+
+1. It gives the DMG the quarantine attribute, mounts it, and copies the app to
+   `/Applications` with Finder. Gatekeeper stays on.
+2. It checks the app with `codesign --verify --deep --strict`,
+   `spctl -a -vv -t exec` (must accept a Notarized Developer ID app), and
+   `xcrun stapler validate`. The signature must be a Developer ID
+   Application of team `5M27ARB5C9`.
+3. It opens the app with `open` and a new `HOME` in `$RUNNER_TEMP`, answers
+   the Gatekeeper prompt, declines the usage events, chooses the first task,
+   and makes the first agent Send. A test CLI
+   (`scripts/smoke-signed-macos/fake-claude.sh`, no network) takes the place
+   of Claude Code: it runs the SessionStart hook that Halv configures and
+   records the hook and the prompt.
+
+The leg passes only when all of these are true:
+
+- The hook ran and the prompt arrived at the test CLI.
+- The same app process is alive 20 s or more after the hook.
+- There is no new crash report (`.ips`) of Halv or its helpers.
+- `log show` has no `revoked access` line of the kernel or syspolicyd about
+  the profile files.
+- The window does not show "Halv could not open this window".
+- The app version in `Info.plist` is the version of the tag.
+
+An update leg makes a profile with the DMG of the latest published release
+(sha256 checked against its `SHA256SUMS`), with one first Send. Then it
+replaces the app with the bundle of the updater archive of this run (the file
+that the updater installs, its `.sig` checked with the public key of
+`tauri.conf.json`), opens it on the same profile, and checks the new version,
+the earlier conversation, and one Send under the same rules. The leg fails
+when the stable release cannot be downloaded, its tag is not `vX.Y.Z`, or its
+DMG does not match its `SHA256SUMS`. What the stable version does on the
+runner is recorded and never fails the leg, so a broken stable release cannot
+block the release that fixes it:
+
+- When the stable version did not give its prompt to an agent session (it
+  crashed, or the prompt did not arrive), the earlier conversation is not
+  checked. The report has `historyPresent: null` and the note "history not
+  checked: the stable version did not create an agent session". When the
+  stable version made the session, the updated app must reopen it, or the leg
+  fails with `history-missing`.
+- A crash report that names the stable version is recorded and does not
+  count for the updated app.
+- On the updater bundle, `xcrun stapler validate` is recorded and does not
+  fail the leg: the updater installs the bundle without quarantine, so it
+  needs no stapled ticket. `codesign`, the team, and `spctl` still fail it.
+
+During the test, `/etc/hosts` points the production hosts of Halv and the
+GitHub release download hosts to `0.0.0.0`, and the usage events are
+declined. The app gets no test flag: only `HOME`, `TMPDIR`, and `PATH`
+change. On a failure, the job fails with the reason and keeps the report
+(crash reports, the `log show` excerpt, the test CLI log, and screen
+captures) as a workflow artifact.
+
+The job does not cover these:
+
+- The first-Send crash of 1.0.4 (SIGBUS in SQLite after Gatekeeper revoked
+  access to the profile files). The official 1.0.4 DMG passed this test in 7
+  tries on the GitHub images (macOS 15.8.2, 26.7.2, and 27.0.1): 5 in the
+  pilot, and 2 more with the app out of App Translocation. The crash occurred
+  on a Mac with macOS 27.2. So this job does not replace the test of the
+  signed draft on a real Mac before the publication.
+- Windows and Linux packages.
+- The real updater: the app cannot download `latest.json` of a release that
+  is not published. The update legs install the updater archive directly.
+
+The `Package smoke` workflow (`.github/workflows/package-smoke.yml`) tests
+published packages. On pull requests that change the smoke test, it checks
+that a dependent job runs after a passing smoke and is skipped after a
+skipped smoke. The negative control gives the real smoke a wrong expected
+version. The job passes only when the smoke fails and its report names
+`version-mismatch` as the only failure.
+
+A manual run (`workflow_dispatch`) also checks that a dependent job is
+skipped after a failed smoke. The negative job stays red in this mode.
+Dispatch from a separate branch with a different commit SHA, not the head
+of a pull request. `tests/smokeSignedMacos.test.ts` covers the PR check with
+test reports.
+
+If GitHub cancels a smoke leg because no runner took it ("The job was not
+acquired by Runner"), re-run only the failed jobs of the run
+(`gh run rerun <run-id> --failed`). The release stays a draft until then.
 
 If the publish job fails after publication, for example because
 `RELEASE_REPO_TOKEN` expired, fix the cause and re-run the failed job. For a
