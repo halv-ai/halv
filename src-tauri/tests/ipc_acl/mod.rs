@@ -19,7 +19,10 @@ const SNAPSHOT: &str = include_str!("../snapshots/ipc-acl.txt");
 const LABELS: [&str; 2] = ["main", "tray"];
 
 fn selected_capabilities() -> BTreeMap<String, Capability> {
-    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    // `test = true` skips only the macOS Info.plist embed. Without it, this
+    // second expansion in the lib test build defines `_EMBED_INFO_PLIST` again
+    // (lib.rs has the first) and the crate does not compile on macOS.
+    let context: tauri::Context<tauri::Wry> = tauri::generate_context!(test = true);
     let files = serde_json::from_str(CAPABILITIES).expect("parse generated capabilities.json");
     get_capabilities(context.config(), files, None).expect("select Tauri capabilities")
 }
