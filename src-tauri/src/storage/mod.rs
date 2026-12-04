@@ -3072,7 +3072,12 @@ impl Storage {
         })?;
         let prompt_id = new_uuid_v4();
         let reply_id = new_uuid_v4();
-        let now = now_string();
+        // Edit and the transcript order messages by (created_at, id). With
+        // one time for both rows, the random ids decide the order, and Edit
+        // of the prompt can leave the reply behind. The reply must be later.
+        let prompt_at = Utc::now();
+        let now = prompt_at.to_rfc3339();
+        let reply_at = (prompt_at + Duration::microseconds(1)).to_rfc3339();
         let mut connection = self.connection.lock().expect("storage lock poisoned");
         let transaction = connection.transaction()?;
         transaction.execute(
@@ -3090,7 +3095,7 @@ impl Storage {
                 reply_id,
                 reply.conversation_id,
                 reply.content,
-                now,
+                reply_at,
                 model,
                 reply.input_tokens,
                 reply.output_tokens,
@@ -3103,7 +3108,7 @@ impl Storage {
              SET updated_at = ?1, model = ?2, agent_session_model = ?2, agent_backend = ?3,
                  draft_only = 0
              WHERE id = ?4",
-            params![now, model, backend, reply.conversation_id],
+            params![reply_at, model, backend, reply.conversation_id],
         )?;
         transaction.commit()?;
         Ok(reply_id)
@@ -15722,6 +15727,103 @@ mod tests {
 
         drop(storage);
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn editing_a_handoff_prompt_also_removes_its_reply() {
+        let path = test_db_path("edit-handoff-prompt");
+        let storage = Storage::open(&path).expect("storage should open");
+        // With equal times, the random ids decided the order: about half of
+        // the runs kept the reply. Many conversations make a pass by luck
+        // practically impossible.
+        for attempt in 0..64 {
+            let conversation_id = storage
+                .ensure_conversation(None, "Continue after a limit", "claude-opus-4-1", None)
+                .expect("conversation should insert");
+            for (role, content, created_at) in [
+                ("user", "First", "2026-07-03T10:00:00+00:00"),
+                ("assistant", "First reply", "2026-07-03T10:01:00+00:00"),
+            ] {
+                let message = storage
+                    .insert_message(NewMessage {
+                        conversation_id: &conversation_id,
+                        role,
+                        content,
+                        model: Some("claude-opus-4-1"),
+                        input_tokens: None,
+                        output_tokens: None,
+                        error: false,
+                        mentions: None,
+                    })
+                    .expect("first turn should insert");
+                // Fixed earlier times keep the first turn out of the test.
+                storage
+                    .connection
+                    .lock()
+                    .expect("storage lock poisoned")
+                    .execute(
+                        "UPDATE messages SET created_at = ?1 WHERE id = ?2",
+                        params![created_at, message.id],
+                    )
+                    .expect("created_at should update");
+            }
+            let reply_id = storage
+                .insert_agent_handoff_reply(
+                    "codex",
+                    "Context from the stopped turn",
+                    NewMessage {
+                        conversation_id: &conversation_id,
+                        role: "assistant",
+                        content: "Codex reply",
+                        model: Some("gpt-5.5"),
+                        input_tokens: Some(10),
+                        output_tokens: Some(5),
+                        error: false,
+                        mentions: None,
+                    },
+                    None,
+                )
+                .expect("handoff should insert");
+
+            let messages = storage
+                .get_messages(&conversation_id)
+                .expect("messages should load");
+            let contents = messages
+                .iter()
+                .map(|message| message.content.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                contents,
+                [
+                    "First",
+                    "First reply",
+                    "Context from the stopped turn",
+                    "Codex reply"
+                ],
+                "attempt {attempt}: the reply must show after its prompt"
+            );
+            let prompt = &messages[2];
+            let reply = &messages[3];
+            assert_eq!(reply.id, reply_id);
+            assert!(
+                prompt.created_at < reply.created_at,
+                "attempt {attempt}: reply time {} must be after prompt time {}",
+                reply.created_at,
+                prompt.created_at
+            );
+
+            let deleted = storage
+                .delete_messages_from(&conversation_id, &prompt.id)
+                .expect("edit should truncate");
+            assert_eq!(deleted, 2, "attempt {attempt}: Edit must remove the reply");
+            let remaining = storage
+                .get_messages(&conversation_id)
+                .expect("messages should load")
+                .into_iter()
+                .map(|message| message.content)
+                .collect::<Vec<_>>();
+            assert_eq!(remaining, ["First", "First reply"], "attempt {attempt}");
+        }
     }
 
     #[test]
