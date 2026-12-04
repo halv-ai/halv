@@ -29,11 +29,11 @@ components.
 
 To make this file again, run `pnpm licenses:collect`.
 
-- Rust crates: 622
+- Rust crates: 613
 - npm packages: 121
 - Entries with a standard SPDX text: 37
 - Entries without license text (exceptions): 0
-- License texts: 386
+- License texts: 378
 
 ## Rust crates
 
@@ -42,12 +42,6 @@ To make this file again, run `pnpm licenses:collect`.
 - License: 0BSD OR MIT OR Apache-2.0
 - Source: https://github.com/oyvindln/adler2
 - License texts: [t-a21c914647d3](#t-a21c914647d3) (`LICENSE-0BSD`), [t-3c160092b803](#t-3c160092b803) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
-
-### aead 0.5.2
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/RustCrypto/traits
-- License texts: [t-59013a5c8d3a](#t-59013a5c8d3a) (`LICENSE-APACHE`), [t-b38f573d5bc8](#t-b38f573d5bc8) (`LICENSE-MIT`)
 
 ### aead 0.6.1
 
@@ -230,11 +224,11 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/bitflags/bitflags
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-14435fbcd271](#t-14435fbcd271) (`LICENSE-MIT`)
 
-### blake2 0.10.6
+### blake2 0.11.0
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/RustCrypto/hashes
-- License texts: [t-59013a5c8d3a](#t-59013a5c8d3a) (`LICENSE-APACHE`), [t-fa3da53430ea](#t-fa3da53430ea) (`LICENSE-MIT`)
+- License texts: [t-59013a5c8d3a](#t-59013a5c8d3a) (`LICENSE-APACHE`), [t-ed4bb482ffa4](#t-ed4bb482ffa4) (`LICENSE-MIT`)
 
 ### block-buffer 0.10.4
 
@@ -394,23 +388,11 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/katharostech/cfg_aliases
 - License texts: [t-48513346d335](#t-48513346d335) (`LICENSE`), [t-bc56efd19e4d](#t-bc56efd19e4d) (`NOTICES.md`)
 
-### chacha20 0.9.1
-
-- License: Apache-2.0 OR MIT
-- Source: https://github.com/RustCrypto/stream-ciphers
-- License texts: [t-59013a5c8d3a](#t-59013a5c8d3a) (`LICENSE-APACHE`), [t-282b5e566e85](#t-282b5e566e85) (`LICENSE-MIT`)
-
 ### chacha20 0.10.2
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/RustCrypto/stream-ciphers
 - License texts: [t-59013a5c8d3a](#t-59013a5c8d3a) (`LICENSE-APACHE`), [t-1038b7737a0a](#t-1038b7737a0a) (`LICENSE-MIT`)
-
-### chacha20poly1305 0.10.1
-
-- License: Apache-2.0 OR MIT
-- Source: https://github.com/RustCrypto/AEADs/tree/master/chacha20poly1305
-- License texts: [t-59013a5c8d3a](#t-59013a5c8d3a) (`LICENSE-APACHE`), [t-e90ad0f8f6fe](#t-e90ad0f8f6fe) (`LICENSE-MIT`)
 
 ### chacha20poly1305 0.11.0
 
@@ -604,17 +586,11 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/RustCrypto/utils
 - License texts: [t-43070e2d4e53](#t-43070e2d4e53) (`LICENSE-APACHE`), [t-44924708b169](#t-44924708b169) (`LICENSE-MIT`)
 
-### curve25519-dalek 4.1.3
+### curve25519-dalek 5.1.0
 
 - License: BSD-3-Clause
 - Source: https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek
-- License texts: [t-098f83896216](#t-098f83896216) (`LICENSE`)
-
-### curve25519-dalek 5.0.0
-
-- License: BSD-3-Clause
-- Source: https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek
-- License texts: [t-db7e563b03fa](#t-db7e563b03fa) (`LICENSE`)
+- License texts: [t-75681f7a0b76](#t-75681f7a0b76) (`LICENSE`)
 
 ### curve25519-dalek-derive 0.1.1
 
@@ -835,7 +811,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/lambda-fairy/rust-errno
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-7f91c2a4eddb](#t-7f91c2a4eddb) (`LICENSE-MIT`)
 
-### event-listener 5.4.1
+### event-listener 5.4.2
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/smol-rs/event-listener
@@ -871,12 +847,6 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/image-rs/fdeflate
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE`), [t-77949ead506e](#t-77949ead506e) (`LICENSE-MIT`)
 
-### fiat-crypto 0.2.9
-
-- License: MIT OR Apache-2.0 OR BSD-1-Clause
-- Source: https://github.com/mit-plv/fiat-crypto
-- License texts: [t-d9b4bc525768](#t-d9b4bc525768) (`COPYRIGHT`), [t-f1954d2b51ee](#t-f1954d2b51ee) (`LICENSE-APACHE`), [t-cb320ccefaa5](#t-cb320ccefaa5) (`LICENSE-BSD-1`), [t-5abb4b606ff4](#t-5abb4b606ff4) (`LICENSE-MIT`)
-
 ### fiat-crypto 0.3.0
 
 - License: MIT OR Apache-2.0 OR BSD-1-Clause
@@ -907,7 +877,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-lang/cc-rs
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-84e1bbfebd74](#t-84e1bbfebd74) (`LICENSE-MIT`)
 
-### flate2 1.1.10
+### flate2 1.1.11
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/rust-lang/flate2-rs
@@ -943,7 +913,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/sfackler/foreign-types
 - License texts: [t-c5accbbd8546](#t-c5accbbd8546) (`LICENSE-APACHE`), [t-c9067b1cc20b](#t-c9067b1cc20b) (`LICENSE-MIT`)
 
-### form_urlencoded 1.2.2
+### form_urlencoded 1.2.3
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/servo/rust-url
@@ -1147,12 +1117,6 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-lang/hashbrown
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-ae9791f02f2b](#t-ae9791f02f2b) (`LICENSE-MIT`)
 
-### hashbrown 0.16.1
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/rust-lang/hashbrown
-- License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-ae9791f02f2b](#t-ae9791f02f2b) (`LICENSE-MIT`)
-
 ### hashbrown 0.17.1
 
 - License: MIT OR Apache-2.0
@@ -1285,43 +1249,43 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/mdsteele/rust-ico
 - License texts: [t-95573f040b56](#t-95573f040b56) (`LICENSE`)
 
-### icu_collections 2.2.0
+### icu_collections 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### icu_locale_core 2.2.0
+### icu_locale_core 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### icu_normalizer 2.2.0
+### icu_normalizer 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### icu_normalizer_data 2.2.0
+### icu_normalizer_data 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### icu_properties 2.2.0
+### icu_properties 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### icu_properties_data 2.2.0
+### icu_properties_data 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### icu_provider 2.2.0
+### icu_provider 2.4.0
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
@@ -1534,7 +1498,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://gitlab.redox-os.org/redox-os/libredox.git
 - License texts: [t-7dbbefcddfaa](#t-7dbbefcddfaa) (`LICENSE`)
 
-### libsqlite3-sys 0.39.1
+### libsqlite3-sys 0.40.0
 
 - License: MIT
 - Source: https://github.com/rusqlite/rusqlite
@@ -1873,12 +1837,6 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/matklad/once_cell
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### opaque-debug 0.3.1
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/RustCrypto/utils
-- License texts: [t-59013a5c8d3a](#t-59013a5c8d3a) (`LICENSE-APACHE`), [t-7873dbb4b866](#t-7873dbb4b866) (`LICENSE-MIT`)
-
 ### open 5.3.6
 
 - License: MIT
@@ -2011,7 +1969,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-lang/pkg-config-rs
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-84e1bbfebd74](#t-84e1bbfebd74) (`LICENSE-MIT`)
 
-### plist 1.9.0
+### plist 1.10.5
 
 - License: MIT
 - Source: https://github.com/ebarnard/rust-plist/
@@ -2028,12 +1986,6 @@ To make this file again, run `pnpm licenses:collect`.
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/smol-rs/polling
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
-
-### poly1305 0.8.0
-
-- License: Apache-2.0 OR MIT
-- Source: https://github.com/RustCrypto/universal-hashes
-- License texts: [t-59013a5c8d3a](#t-59013a5c8d3a) (`LICENSE-APACHE`), [t-e827371937a1](#t-e827371937a1) (`LICENSE-MIT`)
 
 ### poly1305 0.9.1
 
@@ -2113,13 +2065,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/awxkee/pxfm
 - License texts: [t-5fef7bba6620](#t-5fef7bba6620) (`LICENSE-APACHE.md`), [t-2aa92cada643](#t-2aa92cada643) (`LICENSE.md`)
 
-### qrcode 0.14.1
+### qrcode 0.15.0
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/kennytm/qrcode-rust
 - License texts: [t-43070e2d4e53](#t-43070e2d4e53) (`LICENSE-APACHE.txt`), [t-e98c3116159c](#t-e98c3116159c) (`LICENSE-MIT.txt`)
 
-### quick-xml 0.39.4
+### quick-xml 0.42.0
 
 - License: MIT
 - Source: https://github.com/tafia/quick-xml
@@ -2149,17 +2101,11 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/r-efi/r-efi
 - License texts: [t-c274f80372d9](#t-c274f80372d9) (standard SPDX text: Apache-2.0)
 
-### rand 0.10.3
+### rand 0.10.4
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/rust-random/rand
 - License texts: [t-2411d70acb18](#t-2411d70acb18) (`COPYRIGHT`), [t-6508cf9942b4](#t-6508cf9942b4) (`LICENSE-APACHE`), [t-cc367a7134c2](#t-cc367a7134c2) (`LICENSE-MIT`)
-
-### rand_core 0.6.4
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/rust-random/rand
-- License texts: [t-2411d70acb18](#t-2411d70acb18) (`COPYRIGHT`), [t-60fd4b5e1281](#t-60fd4b5e1281) (`LICENSE-APACHE`), [t-cc367a7134c2](#t-cc367a7134c2) (`LICENSE-MIT`)
 
 ### rand_core 0.10.1
 
@@ -2229,14 +2175,14 @@ To make this file again, run `pnpm licenses:collect`.
 - Note: The crate contains code from BoringSSL, once_cell, and fiat-crypto.
 - License texts: [t-edb9c6dbff46](#t-edb9c6dbff46) (`LICENSE`), [t-e5a78f2b8153](#t-e5a78f2b8153) (`LICENSE-BoringSSL`), [t-07414b6c33f3](#t-07414b6c33f3) (`LICENSE-other-bits`), [t-769f80b5bcb4](#t-769f80b5bcb4) (`src/polyfill/once_cell/LICENSE-APACHE`), [t-740a360e4d9c](#t-740a360e4d9c) (`src/polyfill/once_cell/LICENSE-MIT`), [t-f1954d2b51ee](#t-f1954d2b51ee) (`third_party/fiat/LICENSE`)
 
-### rsqlite-vfs 0.1.1
+### rsqlite-vfs 0.2.0
 
 - License: MIT
-- Source: https://crates.io/crates/rsqlite-vfs/0.1.1
+- Source: https://github.com/Spxg/sqlite-wasm-rs
 - Note: The published package has no license file. The license text comes from its source repository.
 - License texts: [t-4a219f6afd09](#t-4a219f6afd09) (copy of the upstream text: `packages/sqlite-wasm-rs/LICENSE`)
 
-### rusqlite 0.41.1
+### rusqlite 0.43.0
 
 - License: MIT
 - Source: https://github.com/rusqlite/rusqlite
@@ -2260,7 +2206,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/djc/rustc-version-rs
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-8d1f81ea4e87](#t-8d1f81ea4e87) (`LICENSE-MIT`)
 
-### rustix 1.1.4
+### rustix 1.1.6
 
 - License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 - Source: https://github.com/bytecodealliance/rustix
@@ -2495,7 +2441,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/RustCrypto/hashes
 - License texts: [t-59013a5c8d3a](#t-59013a5c8d3a) (`LICENSE-APACHE`), [t-4031faf6212e](#t-4031faf6212e) (`LICENSE-MIT`)
 
-### sha2 0.11.1
+### sha2 0.11.3
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/RustCrypto/hashes
@@ -2567,7 +2513,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/servo/rust-smallvec
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-7f194ae45c25](#t-7f194ae45c25) (`LICENSE-MIT`)
 
-### snow 0.10.0
+### snow 0.10.3
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/mcginty/snow
@@ -2597,7 +2543,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://gitlab.gnome.org/World/Rust/soup3-rs
 - License texts: [t-4603441e4a5a](#t-4603441e4a5a) (`LICENSE`)
 
-### sqlite-wasm-rs 0.5.5
+### sqlite-wasm-rs 0.6.3
 
 - License: MIT
 - Source: https://github.com/Spxg/sqlite-wasm-rs
@@ -2687,7 +2633,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/mystor/synstructure
 - License texts: [t-3a036676ec8c](#t-3a036676ec8c) (`LICENSE`)
 
-### sysinfo 0.40.1
+### synstructure 0.14.0
+
+- License: MIT
+- Source: https://github.com/mystor/synstructure
+- License texts: [t-3a036676ec8c](#t-3a036676ec8c) (`LICENSE`)
+
+### sysinfo 0.40.5
 
 - License: MIT
 - Source: https://github.com/GuillaumeGomez/sysinfo
@@ -2735,25 +2687,25 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/bytecodealliance/target-lexicon
 - License texts: [t-c97b46182557](#t-c97b46182557) (`LICENSE`)
 
-### tauri 2.12.5
+### tauri 2.12.7
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-build 2.7.4
+### tauri-build 2.7.6
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-codegen 2.7.4
+### tauri-codegen 2.7.6
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-macros 2.7.4
+### tauri-macros 2.7.6
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
@@ -2784,13 +2736,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/tauri-apps/plugins-workspace
 - License texts: [t-eb8a6c846304](#t-eb8a6c846304) (`LICENSE.spdx`), [t-59899c6091b5](#t-59899c6091b5) (`LICENSE_APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE_MIT`)
 
-### tauri-plugin-notification 2.8.0
+### tauri-plugin-notification 2.8.1
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/plugins-workspace
 - License texts: [t-eb8a6c846304](#t-eb8a6c846304) (`LICENSE.spdx`), [t-59899c6091b5](#t-59899c6091b5) (`LICENSE_APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE_MIT`)
 
-### tauri-plugin-opener 2.7.2
+### tauri-plugin-opener 2.7.3
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/plugins-workspace
@@ -2814,19 +2766,19 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/tauri-apps/plugins-workspace
 - License texts: [t-eb8a6c846304](#t-eb8a6c846304) (`LICENSE.spdx`), [t-59899c6091b5](#t-59899c6091b5) (`LICENSE_APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE_MIT`)
 
-### tauri-runtime 2.12.2
+### tauri-runtime 2.12.4
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-runtime-wry 2.12.3
+### tauri-runtime-wry 2.12.5
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-utils 2.10.2
+### tauri-utils 2.10.4
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
@@ -2862,7 +2814,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/dtolnay/thiserror
 - License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### thiserror 2.0.18
+### thiserror 2.0.21
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/dtolnay/thiserror
@@ -2874,7 +2826,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/dtolnay/thiserror
 - License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### thiserror-impl 2.0.18
+### thiserror-impl 2.0.21
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/dtolnay/thiserror
@@ -2904,7 +2856,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/debris/tiny-keccak
 - License texts: [t-6d489af62926](#t-6d489af62926) (`LICENSE`)
 
-### tinystr 0.8.3
+### tinystr 0.8.5
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
@@ -3097,12 +3049,6 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/unicode-rs/unicode-segmentation
 - License texts: [t-20cec30ad778](#t-20cec30ad778) (`COPYRIGHT`), [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-033a9383ff21](#t-033a9383ff21) (`LICENSE-MIT`)
 
-### universal-hash 0.5.1
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/RustCrypto/traits
-- License texts: [t-59013a5c8d3a](#t-59013a5c8d3a) (`LICENSE-APACHE`), [t-7cfd98aeed13](#t-7cfd98aeed13) (`LICENSE-MIT`)
-
 ### universal-hash 0.6.1
 
 - License: MIT OR Apache-2.0
@@ -3115,7 +3061,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/briansmith/untrusted
 - License texts: [t-a1fff3442978](#t-a1fff3442978) (`LICENSE.txt`)
 
-### url 2.5.8
+### url 2.5.9
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/servo/rust-url
@@ -3642,7 +3588,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/bytecodealliance/wit-bindgen
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-c97b46182557](#t-c97b46182557) (`LICENSE-Apache-2.0_WITH_LLVM-exception`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### writeable 0.6.3
+### writeable 0.6.4
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
@@ -3666,7 +3612,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/AltF02/x11-rs.git
 - License texts: [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### x25519-dalek 2.0.1
+### x25519-dalek 3.0.0
 
 - License: BSD-3-Clause
 - Source: https://github.com/dalek-cryptography/curve25519-dalek/tree/main/x25519-dalek
@@ -3678,13 +3624,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/Stebalien/xattr
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-7bdd5c5e8ad0](#t-7bdd5c5e8ad0) (`LICENSE-MIT`)
 
-### yoke 0.8.3
+### yoke 0.8.4
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### yoke-derive 0.8.2
+### yoke-derive 0.8.4
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
@@ -3732,7 +3678,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### zeroize 1.9.1
+### zeroize 1.9.2
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/RustCrypto/utils
@@ -3744,19 +3690,19 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/RustCrypto/utils
 - License texts: [t-43070e2d4e53](#t-43070e2d4e53) (`LICENSE-APACHE`), [t-1038b7737a0a](#t-1038b7737a0a) (`LICENSE-MIT`)
 
-### zerotrie 0.2.4
+### zerotrie 0.2.5
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### zerovec 0.11.6
+### zerovec 0.11.9
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### zerovec-derive 0.11.3
+### zerovec-derive 0.11.7
 
 - License: Unicode-3.0
 - Source: https://github.com/unicode-org/icu4x
@@ -3800,11 +3746,11 @@ To make this file again, run `pnpm licenses:collect`.
 
 ## npm packages
 
-### @tauri-apps/api 2.12.4
+### @tauri-apps/api 2.12.5
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
-- License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`), [t-7c667b0cf986](#t-7c667b0cf986) (`LICENSE.spdx`)
+- License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
 ### @tauri-apps/plugin-dialog 2.8.4
 
@@ -3812,7 +3758,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/tauri-apps/plugins-workspace
 - License texts: [t-eb8a6c846304](#t-eb8a6c846304) (`LICENSE.spdx`), [t-c274f80372d9](#t-c274f80372d9) (standard SPDX text: Apache-2.0)
 
-### @tauri-apps/plugin-notification 2.8.0
+### @tauri-apps/plugin-notification 2.8.1
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/tauri-apps/plugins-workspace
@@ -4654,76 +4600,6 @@ SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
 OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-```
-
-### t-098f83896216
-
-```text
-Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
-Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-1. Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright
-notice, this list of conditions and the following disclaimer in the
-documentation and/or other materials provided with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
-IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
-TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
-TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-========================================================================
-
-Portions of curve25519-dalek were originally derived from Adam Langley's
-Go ed25519 implementation, found at <https://github.com/agl/ed25519/>,
-under the following licence:
-
-========================================================================
-
-Copyright (c) 2012 The Go Authors. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-   * Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-   * Redistributions in binary form must reproduce the above
-copyright notice, this list of conditions and the following disclaimer
-in the documentation and/or other materials provided with the
-distribution.
-   * Neither the name of Google Inc. nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
-IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
-TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
-OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### t-0c19d7104c50
@@ -6307,36 +6183,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-### t-282b5e566e85
-
-```text
-Copyright (c) 2019-2023 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ```
 
 ### t-28694f36acab
@@ -14141,6 +13987,41 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### t-75681f7a0b76
+
+```text
+Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
+Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
+Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ### t-7593ea50d2d4
 
 ```text
@@ -14796,36 +14677,6 @@ is licensed under:
 at your option.
 ```
 
-### t-7873dbb4b866
-
-```text
-Copyright (c) 2018-2024 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
 ### t-7a8093fb4a93
 
 ```text
@@ -14884,31 +14735,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-```
-
-### t-7c667b0cf986
-
-```text
-SPDXVersion: SPDX-2.1
-DataLicense: CC0-1.0
-PackageName: tauri
-DataFormat: SPDXRef-1
-PackageSupplier: Organization: The Tauri Programme in the Commons Conservancy
-PackageHomePage: https://tauri.app
-PackageLicenseDeclared: Apache-2.0
-PackageLicenseDeclared: MIT
-PackageCopyrightText: 2019-2025, The Tauri Programme in the Commons Conservancy
-PackageSummary: <text>Tauri is a rust project that enables developers to make secure
-and small desktop applications using a web frontend.
-                </text>
-PackageComment: <text>The package includes the following libraries; see
-Relationship information.
-                </text>
-Created: 2019-05-20T09:00:00Z
-PackageDownloadLocation: git://github.com/tauri-apps/tauri
-PackageDownloadLocation: git+https://github.com/tauri-apps/tauri.git
-PackageDownloadLocation: git+ssh://github.com/tauri-apps/tauri.git
-Creator: Person: Daniel Thompson-Yvetot
 ```
 
 ### t-7cb9ce0134f3
@@ -15017,36 +14843,6 @@ EXHIBIT A.
 This file contains Original Code and/or Modifications of Original Code as defined in and that are subject to the Apple Public Source License Version 2.0 (the 'License').  You may not use this file except in compliance with the License.  Please obtain a copy of the License at http://www.opensource.apple.com/apsl/ and read it before using this file.
 
 The Original Code and all software distributed under the License are distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES, INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.  Please see the License for the specific language governing rights and limitations under the License."
-```
-
-### t-7cfd98aeed13
-
-```text
-Copyright (c) 2019-2020 RustCrypto Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ```
 
 ### t-7db0bcff78e7
@@ -22291,37 +22087,6 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### t-b38f573d5bc8
-
-```text
-Copyright (c) 2019 The RustCrypto Project Developers
-Copyright (c) 2019 MobileCoin, LLC
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
 ### t-b420d8add23b
 
 ```text
@@ -26332,40 +26097,6 @@ DEALINGS IN THE SOFTWARE.
 MIT OR Apache-2.0
 ```
 
-### t-db7e563b03fa
-
-```text
-Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
-Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-1. Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright
-notice, this list of conditions and the following disclaimer in the
-documentation and/or other materials provided with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
-IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
-TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
-TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
 ### t-dd0815108f8e
 
 ```text
@@ -27131,66 +26862,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### t-e827371937a1
-
-```text
-Copyright (c) 2015-2019 RustCrypto Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-### t-e90ad0f8f6fe
-
-```text
-Copyright (c) 2019 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
 ### t-e91069c31b4e
 
 ```text
@@ -27515,6 +27186,38 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### t-ed4bb482ffa4
+
+```text
+Copyright (c) 2017-2026 The RustCrypto Project Developers
+Copyright (c) 2017 Artyom Pavlov
+Copyright (c) 2015-2016 The blake2-rfc Developers, Cesar Barros
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ```
 
 ### t-edb9c6dbff46
@@ -27996,37 +27699,6 @@ THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-### t-fa3da53430ea
-
-```text
-Copyright (c) 2015-2016 The blake2-rfc Developers, Cesar Barros
-Copyright (c) 2017 Artyom Pavlov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ```
 
 ### t-fa4363848a0f

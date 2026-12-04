@@ -499,6 +499,117 @@ mod tests {
         ));
     }
 
+    fn unhex<const N: usize>(text: &str) -> [u8; N] {
+        assert_eq!(text.len(), 2 * N, "{text}");
+        std::array::from_fn(|index| {
+            u8::from_str_radix(&text[2 * index..2 * index + 2], 16).unwrap()
+        })
+    }
+
+    /// The Ed25519 vectors TEST 1, 2 and 3 of RFC 8032, section 7.1.
+    #[test]
+    fn ed25519_matches_rfc_8032() {
+        use ed25519_dalek::{Signature, VerifyingKey};
+
+        let vectors = [
+            (
+                "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+                "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+                &[][..],
+                "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155\
+                 5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+            ),
+            (
+                "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+                "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+                &[0x72][..],
+                "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da\
+                 085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+            ),
+            (
+                "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7",
+                "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+                &[0xaf, 0x82][..],
+                "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac\
+                 18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a",
+            ),
+        ];
+        for (secret, public, message, signature) in vectors {
+            let (secret, public) = (unhex::<32>(secret), unhex::<32>(public));
+            let signature = unhex::<64>(signature);
+            // The relay key of a host identity is the RFC secret key.
+            let identity = HostIdentity::from_secrets([0x01; 32], secret, 0);
+            assert_eq!(identity.relay_public(), public);
+            assert_eq!(identity.sign_relay(message), signature);
+
+            // The relay checks host signatures with verify_strict (section 6.2).
+            let key = VerifyingKey::from_bytes(&public).unwrap();
+            assert!(key
+                .verify_strict(message, &Signature::from_bytes(&signature))
+                .is_ok());
+            let mut changed = signature;
+            changed[0] ^= 1;
+            assert!(key
+                .verify_strict(message, &Signature::from_bytes(&changed))
+                .is_err());
+            assert!(key
+                .verify_strict(b"other", &Signature::from_bytes(&signature))
+                .is_err());
+        }
+    }
+
+    /// The X25519 vectors of RFC 7748: section 5.2 (function) and section 6.1 (key agreement).
+    #[test]
+    fn x25519_matches_rfc_7748() {
+        for (scalar, u, out) in [
+            (
+                "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4",
+                "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c",
+                "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552",
+            ),
+            (
+                "4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d",
+                "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493",
+                "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957",
+            ),
+        ] {
+            assert_eq!(
+                x25519_dalek::x25519(unhex(scalar), unhex(u)),
+                unhex::<32>(out)
+            );
+        }
+
+        let alice_secret =
+            unhex::<32>("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+        let alice_public =
+            unhex::<32>("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");
+        let bob_secret =
+            unhex::<32>("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+        let bob_public =
+            unhex::<32>("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+        let shared =
+            unhex::<32>("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+
+        // The host and device Noise keys use the same function.
+        assert_eq!(x25519_public(&alice_secret), alice_public);
+        assert_eq!(
+            HostIdentity::from_secrets(alice_secret, [0x02; 32], 0).noise_public(),
+            alice_public
+        );
+        assert_eq!(
+            DeviceKeys::from_parts(bob_secret, RelayToken::from_bytes([0x03; 32])).noise_public(),
+            bob_public
+        );
+        let alice = x25519_dalek::StaticSecret::from(alice_secret);
+        let bob = x25519_dalek::StaticSecret::from(bob_secret);
+        let from_alice = alice.diffie_hellman(&x25519_dalek::PublicKey::from(bob_public));
+        let from_bob = bob.diffie_hellman(&x25519_dalek::PublicKey::from(alice_public));
+        assert_eq!(from_alice.to_bytes(), shared);
+        assert_eq!(from_bob.to_bytes(), shared);
+        assert!(!is_low_order_x25519(&alice_public));
+        assert!(!is_low_order_x25519(&bob_public));
+    }
+
     #[test]
     fn public_keys_match_the_secrets() {
         let identity = HostIdentity::from_secrets([1u8; 32], [2u8; 32], 0);

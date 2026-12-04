@@ -24,6 +24,11 @@ updates:
     groups:
       cargo-app:
         patterns: ["*"]
+    ignore:
+      # tokio, mio and rfd still use windows-sys 0.61, so a newer line only adds
+      # one more copy to the lock. Remove this when they move to the new line.
+      - dependency-name: windows-sys
+        versions: [">=0.100"]
 
   - package-ecosystem: cargo
     directory: /crates/halv-remote
