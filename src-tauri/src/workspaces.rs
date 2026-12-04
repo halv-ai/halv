@@ -1682,6 +1682,8 @@ mod tests {
         let target = base.join("target");
         fs::create_dir_all(&source).expect("source should create");
         run_git(&source, &["init", "-q"]);
+        // Match Git for Windows checkout conversion in both linked worktrees.
+        run_git(&source, &["config", "--local", "core.autocrlf", "true"]);
         run_git(&source, &["config", "user.email", "halv@example.invalid"]);
         run_git(&source, &["config", "user.name", "Halv Test"]);
         fs::write(source.join("tracked.txt"), "base\n").unwrap();
@@ -1712,28 +1714,26 @@ mod tests {
         apply_transfer(&snapshot, &target).expect("transfer should apply");
 
         assert_eq!(
-            fs::read_to_string(target.join("tracked.txt")).unwrap(),
-            "working\n"
-        );
-        assert_eq!(run_git(&target, &["show", ":tracked.txt"]), "staged");
-        assert_eq!(
-            fs::read_to_string(target.join("new.txt")).unwrap(),
-            "untracked\n"
+            fs::read(target.join("tracked.txt")).unwrap(),
+            b"working\r\n"
         );
         assert_eq!(
-            fs::read_to_string(target.join(".env")).unwrap(),
-            "SECRET=test-only\n"
+            git_bytes(&target, ["show", ":tracked.txt"]).unwrap(),
+            b"staged\n"
+        );
+        // Files copied without Git keep their original LF bytes.
+        assert_eq!(fs::read(target.join("new.txt")).unwrap(), b"untracked\n");
+        assert_eq!(
+            fs::read(target.join(".env")).unwrap(),
+            b"SECRET=test-only\n"
         );
 
         clear_transfer_source(&snapshot).expect("source should clean after handoff");
-        assert_eq!(
-            fs::read_to_string(source.join("tracked.txt")).unwrap(),
-            "base\n"
-        );
+        assert_eq!(fs::read(source.join("tracked.txt")).unwrap(), b"base\r\n");
         assert!(!source.join("new.txt").exists());
         assert_eq!(
-            fs::read_to_string(source.join(".env")).unwrap(),
-            "SECRET=test-only\n"
+            fs::read(source.join(".env")).unwrap(),
+            b"SECRET=test-only\n"
         );
 
         run_git(

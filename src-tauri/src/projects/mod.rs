@@ -3523,6 +3523,8 @@ mod tests {
             );
         };
         run_git(&["init", "-q"]);
+        // Use Git for Windows checkout conversion on every platform.
+        run_git(&["config", "--local", "core.autocrlf", "true"]);
         run_git(&["config", "user.email", "halv@example.invalid"]);
         run_git(&["config", "user.name", "Halv Tests"]);
         let original = (1..=24)
@@ -3627,10 +3629,13 @@ mod tests {
             ProjectReviewAction::Revert,
         )
         .expect("first hunk should revert");
-        let remaining =
-            fs::read_to_string(root.join("tracked.txt")).expect("remaining file should read");
-        assert!(remaining.contains("line 2\n"));
-        assert!(remaining.contains("line 22 changed\n"));
+        let expected = original
+            .replace("line 22\n", "line 22 changed\n")
+            .replace('\n', "\r\n");
+        assert_eq!(
+            fs::read(root.join("tracked.txt")).expect("remaining file should read"),
+            expected.as_bytes()
+        );
 
         fs::write(root.join("untracked.txt"), "remove me\n").expect("untracked should write");
         let unstaged = review_snapshot(
@@ -3722,6 +3727,8 @@ mod tests {
             );
         };
         run_git(&["init", "-q"]);
+        // Use Git for Windows checkout conversion on every platform.
+        run_git(&["config", "--local", "core.autocrlf", "true"]);
         run_git(&["config", "user.email", "halv@example.invalid"]);
         run_git(&["config", "user.name", "Halv Tests"]);
         fs::write(root.join("first.txt"), "first\n").expect("first base should write");
@@ -3812,12 +3819,12 @@ mod tests {
         )
         .expect("whole snapshot should revert");
         assert_eq!(
-            fs::read_to_string(root.join("first.txt")).expect("first should read"),
-            "first\n"
+            fs::read(root.join("first.txt")).expect("first should read"),
+            b"first\r\n"
         );
         assert_eq!(
-            fs::read_to_string(root.join("second.txt")).expect("second should read"),
-            "second\n"
+            fs::read(root.join("second.txt")).expect("second should read"),
+            b"second\r\n"
         );
         assert!(!root.join("new.txt").exists());
 

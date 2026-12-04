@@ -1217,6 +1217,12 @@ mod tests {
     #[test]
     fn restore_returns_to_snapshot_and_preserves_ignored_files() {
         let repository = TestRepository::new("restore");
+        // Git for Windows normally checks out text as CRLF. Test that
+        // checkout form on every platform, not the bytes passed to git add.
+        git(
+            &repository.root,
+            &["config", "--local", "core.autocrlf", "true"],
+        );
         let storage = TestStorage::new("restore");
         fs::write(repository.root.join("tracked.txt"), "checkpoint\n")
             .expect("write checkpoint state");
@@ -1235,11 +1241,11 @@ mod tests {
         assert!(result.deleted.contains(&"created-later.txt".to_string()));
         assert_eq!(
             fs::read_to_string(repository.root.join("tracked.txt")).expect("read tracked file"),
-            "checkpoint\n"
+            "checkpoint\r\n"
         );
         assert_eq!(
             fs::read_to_string(repository.root.join("included.txt")).expect("read included file"),
-            "included\n"
+            "included\r\n"
         );
         assert!(!repository.root.join("created-later.txt").exists());
         assert_eq!(
@@ -1251,6 +1257,12 @@ mod tests {
     #[test]
     fn safety_checkpoint_restores_the_pre_restore_state() {
         let repository = TestRepository::new("safety");
+        // The safety checkpoint restores the same Git checkout form as any
+        // other checkpoint, including the usual Git for Windows CRLF mode.
+        git(
+            &repository.root,
+            &["config", "--local", "core.autocrlf", "true"],
+        );
         let storage = TestStorage::new("safety");
         fs::write(repository.root.join("tracked.txt"), "checkpoint\n")
             .expect("write checkpoint state");
@@ -1274,12 +1286,12 @@ mod tests {
 
         assert_eq!(
             fs::read_to_string(repository.root.join("tracked.txt")).expect("read tracked file"),
-            "before restore\n"
+            "before restore\r\n"
         );
         assert_eq!(
             fs::read_to_string(repository.root.join("pre-restore.txt"))
                 .expect("read pre-restore file"),
-            "recover me\n"
+            "recover me\r\n"
         );
     }
 
