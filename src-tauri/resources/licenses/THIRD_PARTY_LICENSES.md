@@ -29,11 +29,11 @@ components.
 
 To make this file again, run `pnpm licenses:collect`.
 
-- Rust crates: 613
+- Rust crates: 601
 - npm packages: 121
-- Entries with a standard SPDX text: 37
+- Entries with a standard SPDX text: 38
 - Entries without license text (exceptions): 0
-- License texts: 378
+- License texts: 376
 
 ## Rust crates
 
@@ -152,13 +152,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/dtolnay/async-trait
 - License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### atk 0.18.2
+### atk 0.19.0
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk3-rs
 - License texts: [t-410f62c80f1b](#t-410f62c80f1b) (`COPYRIGHT`), [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### atk-sys 0.18.2
+### atk-sys 0.19.0
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk3-rs
@@ -194,13 +194,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/marshallpierce/rust-base64
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-2ff8d9734312](#t-2ff8d9734312) (`LICENSE-MIT`)
 
-### bit-set 0.8.0
+### bit-set 0.11.1
 
 - License: Apache-2.0 OR MIT
-- Source: https://github.com/contain-rs/bit-set
+- Source: https://github.com/contain-rs/bit-vec
 - License texts: [t-c144680885b2](#t-c144680885b2) (`LICENSE-APACHE`), [t-4c4e6eed8b86](#t-4c4e6eed8b86) (`LICENSE-MIT`)
 
-### bit-vec 0.8.0
+### bit-vec 0.10.2
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/contain-rs/bit-vec
@@ -303,13 +303,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/tokio-rs/bytes
 - License texts: [t-51f778ffff2c](#t-51f778ffff2c) (`LICENSE`)
 
-### cairo-rs 0.18.5
+### cairo-rs 0.22.11
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk-rs-core
 - License texts: [t-410f62c80f1b](#t-410f62c80f1b) (`COPYRIGHT`), [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### cairo-sys-rs 0.18.2
+### cairo-sys-rs 0.22.9
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk-rs-core
@@ -321,13 +321,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/camino-rs/camino
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### cargo-platform 0.1.9
+### cargo-platform 0.3.3
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/rust-lang/cargo
 - License texts: [t-3c160092b803](#t-3c160092b803) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### cargo_metadata 0.19.2
+### cargo_metadata 0.23.1
 
 - License: MIT
 - Source: https://github.com/oli-obk/cargo_metadata
@@ -364,7 +364,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/mdsteele/rust-cfb
 - License texts: [t-3ce3e2561c6a](#t-3ce3e2561c6a) (`LICENSE`)
 
-### cfg-expr 0.15.8
+### cfg-expr 0.20.11
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/EmbarkStudios/cfg-expr
@@ -562,7 +562,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/RustCrypto/traits
 - License texts: [t-59013a5c8d3a](#t-59013a5c8d3a) (`LICENSE-APACHE`), [t-dec912e37f88](#t-dec912e37f88) (`LICENSE-MIT`)
 
-### cssparser 0.37.0
+### cssparser 0.38.0
 
 - License: MPL-2.0
 - Source: https://github.com/servo/rust-cssparser
@@ -709,7 +709,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/sgodwincs/dlv-list-rs
 - License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-77adcddfe9e5](#t-77adcddfe9e5) (`LICENSE-MIT`)
 
-### dom_query 0.28.0
+### dom_query 0.30.0
 
 - License: MIT
 - Source: https://github.com/niklak/dom_query
@@ -973,43 +973,43 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-lang/futures-rs
 - License texts: [t-ca1991cda75e](#t-ca1991cda75e) (`LICENSE-APACHE`), [t-b420d8add23b](#t-b420d8add23b) (`LICENSE-MIT`)
 
-### gdk 0.18.2
+### gdk 0.19.0
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk3-rs
 - License texts: [t-410f62c80f1b](#t-410f62c80f1b) (`COPYRIGHT`), [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### gdk-pixbuf 0.18.5
+### gdk-pixbuf 0.22.11
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk-rs-core
 - License texts: [t-410f62c80f1b](#t-410f62c80f1b) (`COPYRIGHT`), [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### gdk-pixbuf-sys 0.18.0
+### gdk-pixbuf-sys 0.22.9
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk-rs-core
 - License texts: [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### gdk-sys 0.18.2
+### gdk-sys 0.19.0
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk3-rs
 - License texts: [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### gdkwayland-sys 0.18.2
+### gdkwayland-sys 0.19.0
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk3-rs
 - License texts: [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### gdkx11 0.18.2
+### gdkx11 0.19.0
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk3-rs
 - License texts: [t-410f62c80f1b](#t-410f62c80f1b) (`COPYRIGHT`), [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### gdkx11-sys 0.18.2
+### gdkx11-sys 0.19.0
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk3-rs
@@ -1039,31 +1039,31 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-random/getrandom
 - License texts: [t-2f7ce0f0ada1](#t-2f7ce0f0ada1) (`LICENSE-APACHE`), [t-94b1870d380c](#t-94b1870d380c) (`LICENSE-MIT`)
 
-### gio 0.18.4
+### gio 0.22.11
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk-rs-core
 - License texts: [t-410f62c80f1b](#t-410f62c80f1b) (`COPYRIGHT`), [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### gio-sys 0.18.1
+### gio-sys 0.22.11
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk-rs-core
 - License texts: [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### glib 0.18.5
+### glib 0.22.11
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk-rs-core
 - License texts: [t-410f62c80f1b](#t-410f62c80f1b) (`COPYRIGHT`), [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### glib-macros 0.18.5
+### glib-macros 0.22.11
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk-rs-core
 - License texts: [t-410f62c80f1b](#t-410f62c80f1b) (`COPYRIGHT`), [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### glib-sys 0.18.1
+### glib-sys 0.22.11
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk-rs-core
@@ -1075,25 +1075,25 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-lang/glob
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-14435fbcd271](#t-14435fbcd271) (`LICENSE-MIT`)
 
-### gobject-sys 0.18.0
+### gobject-sys 0.22.9
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk-rs-core
 - License texts: [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### gtk 0.18.2
+### gtk 0.19.0
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk3-rs
 - License texts: [t-410f62c80f1b](#t-410f62c80f1b) (`COPYRIGHT`), [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### gtk-sys 0.18.2
+### gtk-sys 0.19.0
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk3-rs
 - License texts: [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### gtk3-macros 0.18.2
+### gtk3-macros 0.19.0
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk3-rs
@@ -1128,12 +1128,6 @@ To make this file again, run `pnpm licenses:collect`.
 - License: MIT OR Apache-2.0
 - Source: https://github.com/djc/hashlink
 - License texts: [t-c144680885b2](#t-c144680885b2) (`LICENSE-APACHE`), [t-e915669a595b](#t-e915669a595b) (`LICENSE-MIT`)
-
-### heck 0.4.1
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/withoutboats/heck
-- License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-033a9383ff21](#t-033a9383ff21) (`LICENSE-MIT`)
 
 ### heck 0.5.0
 
@@ -1177,7 +1171,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/RustCrypto/MACs
 - License texts: [t-59013a5c8d3a](#t-59013a5c8d3a) (`LICENSE-APACHE`), [t-9c5127ab88e8](#t-9c5127ab88e8) (`LICENSE-MIT`)
 
-### html5ever 0.39.0
+### html5ever 0.40.1
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/servo/html5ever
@@ -1369,13 +1363,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/dtolnay/itoa
 - License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### javascriptcore-rs 1.1.2
+### javascriptcore-rs 2.1.0
 
 - License: MIT
 - Source: https://github.com/tauri-apps/javascriptcore-rs
 - License texts: [t-8a08757a7c38](#t-8a08757a7c38) (`LICENSE`)
 
-### javascriptcore-rs-sys 1.1.1
+### javascriptcore-rs-sys 2.1.0
 
 - License: MIT
 - Source: https://github.com/tauri-apps/javascriptcore-rs
@@ -1425,13 +1419,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-84e1bbfebd74](#t-84e1bbfebd74) (`LICENSE-MIT`)
 
-### json-patch 4.2.0
+### json-patch 5.0.0
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/idubrov/json-patch
 - License texts: [t-c5accbbd8546](#t-c5accbbd8546) (`LICENSE-APACHE`), [t-19328c46c44f](#t-19328c46c44f) (`LICENSE-MIT`)
 
-### jsonptr 0.7.1
+### jsonptr 0.8.2
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/chanced/jsonptr
@@ -1455,16 +1449,16 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-lang-nursery/lazy-static.rs
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-9e0027807b0c](#t-9e0027807b0c) (`LICENSE-MIT`)
 
-### libappindicator 0.9.0
+### libappindicator 0.10.0
 
 - License: Apache-2.0 OR MIT
-- Source: https://crates.io/crates/libappindicator/0.9.0
+- Source: https://crates.io/crates/libappindicator/0.10.0
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-d2c4a2667e88](#t-d2c4a2667e88) (`LICENSE-MIT`)
 
-### libappindicator-sys 0.9.0
+### libappindicator-sys 0.10.0
 
 - License: Apache-2.0 OR MIT
-- Source: https://crates.io/crates/libappindicator-sys/0.9.0
+- Source: https://crates.io/crates/libappindicator-sys/0.10.0
 - License texts: [t-c274f80372d9](#t-c274f80372d9) (standard SPDX text: Apache-2.0)
 
 ### libc 0.2.189
@@ -1486,7 +1480,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Note: The "vendored" feature of keyring compiles the libdbus C library from vendor/dbus into the Linux app.
 - License texts: [t-8d2ca3a111ce](#t-8d2ca3a111ce) (`LICENSE-APACHE`), [t-de3911c2d98c](#t-de3911c2d98c) (`LICENSE-MIT`), [t-5befadcbfc3e](#t-5befadcbfc3e) (`vendor/dbus/cmake/modules/COPYING-CMAKE-SCRIPTS`), [t-6a08c998a4d7](#t-6a08c998a4d7) (`vendor/dbus/COPYING`)
 
-### libloading 0.7.4
+### libloading 0.9.1
 
 - License: ISC
 - Source: https://github.com/nagisa/rust_libloading/
@@ -1542,7 +1536,7 @@ To make this file again, run `pnpm licenses:collect`.
 - License texts: [t-c274f80372d9](#t-c274f80372d9) (standard SPDX text: Apache-2.0)
 - Authors: Felix Döring, Hendrik Sollich
 
-### markup5ever 0.39.0
+### markup5ever 0.40.0
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/servo/html5ever
@@ -1602,7 +1596,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/awxkee/moxcms.git
 - License texts: [t-5fef7bba6620](#t-5fef7bba6620) (`LICENSE-APACHE.md`), [t-2aa92cada643](#t-2aa92cada643) (`LICENSE.md`)
 
-### muda 0.20.0
+### muda 0.22.1
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/muda
@@ -1819,6 +1813,12 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/madsmtm/objc2
 - License texts: [t-93bbf912f82f](#t-93bbf912f82f) (standard SPDX text: Zlib)
 
+### objc2-uniform-type-identifiers 0.3.2
+
+- License: Zlib OR Apache-2.0 OR MIT
+- Source: https://github.com/madsmtm/objc2
+- License texts: [t-93bbf912f82f](#t-93bbf912f82f) (standard SPDX text: Zlib)
+
 ### objc2-user-notifications 0.3.2
 
 - License: Zlib OR Apache-2.0 OR MIT
@@ -1873,13 +1873,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/mdevils/rust-osakit
 - License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-6ca34f7d0a42](#t-6ca34f7d0a42) (`LICENSE-MIT`)
 
-### pango 0.18.3
+### pango 0.22.9
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk-rs-core
 - License texts: [t-410f62c80f1b](#t-410f62c80f1b) (`COPYRIGHT`), [t-21a2121221d2](#t-21a2121221d2) (`LICENSE`)
 
-### pango-sys 0.18.0
+### pango-sys 0.22.11
 
 - License: MIT
 - Source: https://github.com/gtk-rs/gtk-rs-core
@@ -1915,25 +1915,25 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-phf/rust-phf
 - License texts: [t-ec5d7c323662](#t-ec5d7c323662) (`LICENSE`)
 
-### phf 0.13.1
+### phf 0.14.0
 
 - License: MIT
 - Source: https://github.com/rust-phf/rust-phf
 - License texts: [t-ec5d7c323662](#t-ec5d7c323662) (`LICENSE`)
 
-### phf_codegen 0.13.1
+### phf_codegen 0.14.0
 
 - License: MIT
 - Source: https://github.com/rust-phf/rust-phf
 - License texts: [t-ec5d7c323662](#t-ec5d7c323662) (`LICENSE`)
 
-### phf_generator 0.13.1
+### phf_generator 0.14.0
 
 - License: MIT
 - Source: https://github.com/rust-phf/rust-phf
 - License texts: [t-ec5d7c323662](#t-ec5d7c323662) (`LICENSE`)
 
-### phf_macros 0.13.1
+### phf_macros 0.14.0
 
 - License: MIT
 - Source: https://github.com/rust-phf/rust-phf
@@ -1945,7 +1945,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-phf/rust-phf
 - License texts: [t-ec5d7c323662](#t-ec5d7c323662) (`LICENSE`)
 
-### phf_shared 0.13.1
+### phf_shared 0.14.0
 
 - License: MIT
 - Source: https://github.com/rust-phf/rust-phf
@@ -1963,7 +1963,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/smol-rs/piper
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### pkg-config 0.3.33
+### pkg-config 0.3.34
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/rust-lang/pkg-config-rs
@@ -2017,35 +2017,11 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/emilio/precomputed-hash
 - License texts: [t-695de7436b47](#t-695de7436b47) (`LICENSE`)
 
-### proc-macro-crate 1.3.1
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/bkchr/proc-macro-crate
-- License texts: [t-3c160092b803](#t-3c160092b803) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
-
-### proc-macro-crate 2.0.0
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/bkchr/proc-macro-crate
-- License texts: [t-3c160092b803](#t-3c160092b803) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
-
 ### proc-macro-crate 3.5.0
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/bkchr/proc-macro-crate
 - License texts: [t-3c160092b803](#t-3c160092b803) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
-
-### proc-macro-error 1.0.4
-
-- License: MIT OR Apache-2.0
-- Source: https://gitlab.com/CreepySkeleton/proc-macro-error
-- License texts: [t-ca5105e39772](#t-ca5105e39772) (`LICENSE-APACHE`), [t-c7495b7b3a52](#t-c7495b7b3a52) (`LICENSE-MIT`)
-
-### proc-macro-error-attr 1.0.4
-
-- License: MIT OR Apache-2.0
-- Source: https://gitlab.com/CreepySkeleton/proc-macro-error
-- License texts: [t-ca5105e39772](#t-ca5105e39772) (`LICENSE-APACHE`), [t-c7495b7b3a52](#t-c7495b7b3a52) (`LICENSE-MIT`)
 
 ### proc-macro2 1.0.106
 
@@ -2162,7 +2138,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/seanmonstar/reqwest
 - License texts: [t-2db114247fb5](#t-2db114247fb5) (`LICENSE-APACHE`), [t-bde59a7e336f](#t-bde59a7e336f) (`LICENSE-MIT`)
 
-### rfd 0.17.2
+### rfd 0.18.0
 
 - License: MIT
 - Source: https://github.com/PolyMeilex/rfd
@@ -2308,7 +2284,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/kornelski/rust-security-framework
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-37412fff76e3](#t-37412fff76e3) (`LICENSE-MIT`)
 
-### selectors 0.38.0
+### selectors 0.41.0
 
 - License: MPL-2.0
 - Source: https://github.com/servo/stylo
@@ -2375,12 +2351,6 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/dtolnay/serde-repr
 - License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### serde_spanned 0.6.9
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/toml-rs/toml
-- License texts: [t-c5accbbd8546](#t-c5accbbd8546) (`LICENSE-APACHE`), [t-4498464c2864](#t-4498464c2864) (`LICENSE-MIT`)
-
 ### serde_spanned 1.1.1
 
 - License: MIT OR Apache-2.0
@@ -2423,7 +2393,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/chippers/serialize-to-javascript
 - License texts: [t-43070e2d4e53](#t-43070e2d4e53) (`LICENSE-APACHE`), [t-777eb7417541](#t-777eb7417541) (`LICENSE-MIT`)
 
-### servo_arc 0.4.3
+### servo_arc 0.5.0
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/servo/stylo
@@ -2531,13 +2501,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/rust-windowing/softbuffer
 - License texts: [t-1fc3bc7f4a1b](#t-1fc3bc7f4a1b) (`LICENSE-APACHE`), [t-f8babf2965a4](#t-f8babf2965a4) (`LICENSE-MIT`)
 
-### soup3 0.5.0
+### soup3 0.9.0
 
 - License: MIT
 - Source: https://gitlab.gnome.org/World/Rust/soup3-rs
 - License texts: [t-4603441e4a5a](#t-4603441e4a5a) (`LICENSE`)
 
-### soup3-sys 0.5.0
+### soup3-sys 0.9.0
 
 - License: MIT
 - Source: https://gitlab.gnome.org/World/Rust/soup3-rs
@@ -2561,13 +2531,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/ChrisDenton/static_vcruntime
 - License texts: [t-c0fb98161c4f](#t-c0fb98161c4f) (`LICENSE`), [t-0e3cbff251c1](#t-0e3cbff251c1) (`LICENSE-APACHE`), [t-fdbaaf920cb3](#t-fdbaaf920cb3) (`LICENSE-MIT`), [t-0eec7daefad9](#t-0eec7daefad9) (`LICENSE-ZLIB`)
 
-### string_cache 0.9.0
+### string_cache 0.11.0
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/servo/string-cache
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-3bfacc197ff2](#t-3bfacc197ff2) (`LICENSE-MIT`)
 
-### string_cache_codegen 0.6.1
+### string_cache_codegen 0.11.2
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/servo/string-cache
@@ -2590,12 +2560,6 @@ To make this file again, run `pnpm licenses:collect`.
 - License: MIT OR Apache-2.0
 - Source: https://github.com/Brendonovich/swift-rs
 - License texts: [t-caeafacc0eaf](#t-caeafacc0eaf) (`LICENSE-APACHE`), [t-7593ea50d2d4](#t-7593ea50d2d4) (`LICENSE-MIT`)
-
-### syn 1.0.109
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/dtolnay/syn
-- License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
 ### syn 2.0.118
 
@@ -2657,13 +2621,19 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/mullvad/system-configuration-rs
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-eefdbe714980](#t-eefdbe714980) (`LICENSE-MIT`)
 
-### system-deps 6.2.2
+### system-deps 7.0.8
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/gdesmott/system-deps
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### tao 0.37.2
+### system-deps 9.0.1
+
+- License: MIT OR Apache-2.0
+- Source: https://github.com/gdesmott/system-deps
+- License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
+
+### tao 0.38.0
 
 - License: Apache-2.0
 - Source: https://github.com/tauri-apps/tao
@@ -2681,37 +2651,37 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/composefs/tar-rs
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-e6e853531994](#t-e6e853531994) (`LICENSE-MIT`)
 
-### target-lexicon 0.12.16
+### target-lexicon 0.13.5
 
 - License: Apache-2.0 WITH LLVM-exception
 - Source: https://github.com/bytecodealliance/target-lexicon
 - License texts: [t-c97b46182557](#t-c97b46182557) (`LICENSE`)
 
-### tauri 2.12.7
+### tauri 2.13.0
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-build 2.7.6
+### tauri-build 2.8.0
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-codegen 2.7.6
+### tauri-codegen 2.8.0
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-macros 2.7.6
+### tauri-macros 2.8.0
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-plugin 2.7.2
+### tauri-plugin 2.8.0
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
@@ -2724,13 +2694,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/tauri-apps/plugins-workspace
 - License texts: [t-eb8a6c846304](#t-eb8a6c846304) (`LICENSE.spdx`), [t-59899c6091b5](#t-59899c6091b5) (`LICENSE_APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE_MIT`)
 
-### tauri-plugin-dialog 2.8.4
+### tauri-plugin-dialog 2.9.0
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/plugins-workspace
 - License texts: [t-eb8a6c846304](#t-eb8a6c846304) (`LICENSE.spdx`), [t-59899c6091b5](#t-59899c6091b5) (`LICENSE_APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE_MIT`)
 
-### tauri-plugin-fs 2.7.1
+### tauri-plugin-fs 2.8.0
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/plugins-workspace
@@ -2766,25 +2736,25 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/tauri-apps/plugins-workspace
 - License texts: [t-eb8a6c846304](#t-eb8a6c846304) (`LICENSE.spdx`), [t-59899c6091b5](#t-59899c6091b5) (`LICENSE_APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE_MIT`)
 
-### tauri-runtime 2.12.4
+### tauri-runtime 2.13.0
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-runtime-wry 2.12.5
+### tauri-runtime-wry 2.13.0
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-utils 2.10.4
+### tauri-utils 2.11.0
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### tauri-winres 0.3.6
+### tauri-winres 0.3.7
 
 - License: MIT
 - Source: https://github.com/tauri-apps/winres
@@ -2892,43 +2862,13 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/tokio-rs/tokio
 - License texts: [t-3e1bef82aa0d](#t-3e1bef82aa0d) (`LICENSE`)
 
-### toml 0.8.23
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/toml-rs/toml
-- License texts: [t-c5accbbd8546](#t-c5accbbd8546) (`LICENSE-APACHE`), [t-4498464c2864](#t-4498464c2864) (`LICENSE-MIT`)
-
 ### toml 1.1.3+spec-1.1.0
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/toml-rs/toml
 - License texts: [t-c5accbbd8546](#t-c5accbbd8546) (`LICENSE-APACHE`), [t-4498464c2864](#t-4498464c2864) (`LICENSE-MIT`)
 
-### toml_datetime 0.6.11
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/toml-rs/toml
-- License texts: [t-c5accbbd8546](#t-c5accbbd8546) (`LICENSE-APACHE`), [t-4498464c2864](#t-4498464c2864) (`LICENSE-MIT`)
-
 ### toml_datetime 1.1.1+spec-1.1.0
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/toml-rs/toml
-- License texts: [t-c5accbbd8546](#t-c5accbbd8546) (`LICENSE-APACHE`), [t-4498464c2864](#t-4498464c2864) (`LICENSE-MIT`)
-
-### toml_edit 0.19.15
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/toml-rs/toml
-- License texts: [t-c5accbbd8546](#t-c5accbbd8546) (`LICENSE-APACHE`), [t-4498464c2864](#t-4498464c2864) (`LICENSE-MIT`)
-
-### toml_edit 0.20.7
-
-- License: MIT OR Apache-2.0
-- Source: https://github.com/toml-rs/toml
-- License texts: [t-c5accbbd8546](#t-c5accbbd8546) (`LICENSE-APACHE`), [t-4498464c2864](#t-4498464c2864) (`LICENSE-MIT`)
-
-### toml_edit 0.22.27
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/toml-rs/toml
@@ -2995,7 +2935,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Note: The crate contains a copy of the spin crate.
 - License texts: [t-c1e08ee9a728](#t-c1e08ee9a728) (`LICENSE`), [t-6ac8711fb340](#t-6ac8711fb340) (`src/spin/LICENSE`)
 
-### tray-icon 0.25.1
+### tray-icon 0.27.0
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/tauri-apps/tray-icon
@@ -3199,19 +3139,19 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/daxpedda/web-time
 - License texts: [t-ca028ef321c3](#t-ca028ef321c3) (`LICENSE-APACHE`), [t-32ae0b6c9e4c](#t-32ae0b6c9e4c) (`LICENSE-MIT`)
 
-### web_atoms 0.2.5
+### web_atoms 0.3.0
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/servo/html5ever
 - License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-35af0fd88338](#t-35af0fd88338) (`LICENSE-MIT`)
 
-### webkit2gtk 2.0.2
+### webkit2gtk 3.1.0
 
 - License: MIT
 - Source: https://github.com/tauri-apps/webkit2gtk-rs
 - License texts: [t-2b446734be0c](#t-2b446734be0c) (`LICENSE`)
 
-### webkit2gtk-sys 2.0.2
+### webkit2gtk-sys 3.1.0
 
 - License: MIT
 - Source: https://github.com/tauri-apps/webkit2gtk-rs
@@ -3552,18 +3492,6 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/microsoft/windows-rs
 - License texts: [t-72de958052e4](#t-72de958052e4) (`license-apache-2.0`), [t-d9a1b1e30d63](#t-d9a1b1e30d63) (`license-mit`)
 
-### winnow 0.5.40
-
-- License: MIT
-- Source: https://github.com/winnow-rs/winnow
-- License texts: [t-8793aa4141de](#t-8793aa4141de) (`LICENSE-MIT`)
-
-### winnow 0.7.15
-
-- License: MIT
-- Source: https://github.com/winnow-rs/winnow
-- License texts: [t-8793aa4141de](#t-8793aa4141de) (`LICENSE-MIT`)
-
 ### winnow 1.0.3
 
 - License: MIT
@@ -3594,7 +3522,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### wry 0.57.1
+### wry 0.58.2
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/wry
@@ -3746,13 +3674,13 @@ To make this file again, run `pnpm licenses:collect`.
 
 ## npm packages
 
-### @tauri-apps/api 2.12.5
+### @tauri-apps/api 2.13.0
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/tauri-apps/tauri
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-APACHE-2.0`), [t-89ff9689dcf9](#t-89ff9689dcf9) (`LICENSE-MIT`)
 
-### @tauri-apps/plugin-dialog 2.8.4
+### @tauri-apps/plugin-dialog 2.9.0
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/tauri-apps/plugins-workspace
@@ -23421,32 +23349,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### t-c7495b7b3a52
-
-```text
-MIT License
-
-Copyright (c) 2019-2020 CreepySkeleton
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### t-c74f9c5a522f
 
 ```text
@@ -24296,212 +24198,6 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
 For more information, please refer to <http://unlicense.org/>
-```
-
-### t-ca5105e39772
-
-```text
-                              Apache License
-                        Version 2.0, January 2004
-                     http://www.apache.org/licenses/
-
-TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
-
-1. Definitions.
-
-   "License" shall mean the terms and conditions for use, reproduction,
-   and distribution as defined by Sections 1 through 9 of this document.
-
-   "Licensor" shall mean the copyright owner or entity authorized by
-   the copyright owner that is granting the License.
-
-   "Legal Entity" shall mean the union of the acting entity and all
-   other entities that control, are controlled by, or are under common
-   control with that entity. For the purposes of this definition,
-   "control" means (i) the power, direct or indirect, to cause the
-   direction or management of such entity, whether by contract or
-   otherwise, or (ii) ownership of fifty percent (50%) or more of the
-   outstanding shares, or (iii) beneficial ownership of such entity.
-
-   "You" (or "Your") shall mean an individual or Legal Entity
-   exercising permissions granted by this License.
-
-   "Source" form shall mean the preferred form for making modifications,
-   including but not limited to software source code, documentation
-   source, and configuration files.
-
-   "Object" form shall mean any form resulting from mechanical
-   transformation or translation of a Source form, including but
-   not limited to compiled object code, generated documentation,
-   and conversions to other media types.
-
-   "Work" shall mean the work of authorship, whether in Source or
-   Object form, made available under the License, as indicated by a
-   copyright notice that is included in or attached to the work
-   (an example is provided in the Appendix below).
-
-   "Derivative Works" shall mean any work, whether in Source or Object
-   form, that is based on (or derived from) the Work and for which the
-   editorial revisions, annotations, elaborations, or other modifications
-   represent, as a whole, an original work of authorship. For the purposes
-   of this License, Derivative Works shall not include works that remain
-   separable from, or merely link (or bind by name) to the interfaces of,
-   the Work and Derivative Works thereof.
-
-   "Contribution" shall mean any work of authorship, including
-   the original version of the Work and any modifications or additions
-   to that Work or Derivative Works thereof, that is intentionally
-   submitted to Licensor for inclusion in the Work by the copyright owner
-   or by an individual or Legal Entity authorized to submit on behalf of
-   the copyright owner. For the purposes of this definition, "submitted"
-   means any form of electronic, verbal, or written communication sent
-   to the Licensor or its representatives, including but not limited to
-   communication on electronic mailing lists, source code control systems,
-   and issue tracking systems that are managed by, or on behalf of, the
-   Licensor for the purpose of discussing and improving the Work, but
-   excluding communication that is conspicuously marked or otherwise
-   designated in writing by the copyright owner as "Not a Contribution."
-
-   "Contributor" shall mean Licensor and any individual or Legal Entity
-   on behalf of whom a Contribution has been received by Licensor and
-   subsequently incorporated within the Work.
-
-2. Grant of Copyright License. Subject to the terms and conditions of
-   this License, each Contributor hereby grants to You a perpetual,
-   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-   copyright license to reproduce, prepare Derivative Works of,
-   publicly display, publicly perform, sublicense, and distribute the
-   Work and such Derivative Works in Source or Object form.
-
-3. Grant of Patent License. Subject to the terms and conditions of
-   this License, each Contributor hereby grants to You a perpetual,
-   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-   (except as stated in this section) patent license to make, have made,
-   use, offer to sell, sell, import, and otherwise transfer the Work,
-   where such license applies only to those patent claims licensable
-   by such Contributor that are necessarily infringed by their
-   Contribution(s) alone or by combination of their Contribution(s)
-   with the Work to which such Contribution(s) was submitted. If You
-   institute patent litigation against any entity (including a
-   cross-claim or counterclaim in a lawsuit) alleging that the Work
-   or a Contribution incorporated within the Work constitutes direct
-   or contributory patent infringement, then any patent licenses
-   granted to You under this License for that Work shall terminate
-   as of the date such litigation is filed.
-
-4. Redistribution. You may reproduce and distribute copies of the
-   Work or Derivative Works thereof in any medium, with or without
-   modifications, and in Source or Object form, provided that You
-   meet the following conditions:
-
-   (a) You must give any other recipients of the Work or
-       Derivative Works a copy of this License; and
-
-   (b) You must cause any modified files to carry prominent notices
-       stating that You changed the files; and
-
-   (c) You must retain, in the Source form of any Derivative Works
-       that You distribute, all copyright, patent, trademark, and
-       attribution notices from the Source form of the Work,
-       excluding those notices that do not pertain to any part of
-       the Derivative Works; and
-
-   (d) If the Work includes a "NOTICE" text file as part of its
-       distribution, then any Derivative Works that You distribute must
-       include a readable copy of the attribution notices contained
-       within such NOTICE file, excluding those notices that do not
-       pertain to any part of the Derivative Works, in at least one
-       of the following places: within a NOTICE text file distributed
-       as part of the Derivative Works; within the Source form or
-       documentation, if provided along with the Derivative Works; or,
-       within a display generated by the Derivative Works, if and
-       wherever such third-party notices normally appear. The contents
-       of the NOTICE file are for informational purposes only and
-       do not modify the License. You may add Your own attribution
-       notices within Derivative Works that You distribute, alongside
-       or as an addendum to the NOTICE text from the Work, provided
-       that such additional attribution notices cannot be construed
-       as modifying the License.
-
-   You may add Your own copyright statement to Your modifications and
-   may provide additional or different license terms and conditions
-   for use, reproduction, or distribution of Your modifications, or
-   for any such Derivative Works as a whole, provided Your use,
-   reproduction, and distribution of the Work otherwise complies with
-   the conditions stated in this License.
-
-5. Submission of Contributions. Unless You explicitly state otherwise,
-   any Contribution intentionally submitted for inclusion in the Work
-   by You to the Licensor shall be under the terms and conditions of
-   this License, without any additional terms or conditions.
-   Notwithstanding the above, nothing herein shall supersede or modify
-   the terms of any separate license agreement you may have executed
-   with Licensor regarding such Contributions.
-
-6. Trademarks. This License does not grant permission to use the trade
-   names, trademarks, service marks, or product names of the Licensor,
-   except as required for reasonable and customary use in describing the
-   origin of the Work and reproducing the content of the NOTICE file.
-
-7. Disclaimer of Warranty. Unless required by applicable law or
-   agreed to in writing, Licensor provides the Work (and each
-   Contributor provides its Contributions) on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-   implied, including, without limitation, any warranties or conditions
-   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-   PARTICULAR PURPOSE. You are solely responsible for determining the
-   appropriateness of using or redistributing the Work and assume any
-   risks associated with Your exercise of permissions under this License.
-
-8. Limitation of Liability. In no event and under no legal theory,
-   whether in tort (including negligence), contract, or otherwise,
-   unless required by applicable law (such as deliberate and grossly
-   negligent acts) or agreed to in writing, shall any Contributor be
-   liable to You for damages, including any direct, indirect, special,
-   incidental, or consequential damages of any character arising as a
-   result of this License or out of the use or inability to use the
-   Work (including but not limited to damages for loss of goodwill,
-   work stoppage, computer failure or malfunction, or any and all
-   other commercial damages or losses), even if such Contributor
-   has been advised of the possibility of such damages.
-
-9. Accepting Warranty or Additional Liability. While redistributing
-   the Work or Derivative Works thereof, You may choose to offer,
-   and charge a fee for, acceptance of support, warranty, indemnity,
-   or other liability obligations and/or rights consistent with this
-   License. However, in accepting such obligations, You may act only
-   on Your own behalf and on Your sole responsibility, not on behalf
-   of any other Contributor, and only if You agree to indemnify,
-   defend, and hold each Contributor harmless for any liability
-   incurred by, or claims asserted against, such Contributor by reason
-   of your accepting any such warranty or additional liability.
-
-END OF TERMS AND CONDITIONS
-
-APPENDIX: How to apply the Apache License to your work.
-
-   To apply the Apache License to your work, attach the following
-   boilerplate notice, with the fields enclosed by brackets "[]"
-   replaced with your own identifying information. (Don't include
-   the brackets!)  The text should be enclosed in the appropriate
-   comment syntax for the file format. We also recommend that a
-   file or class name and description of purpose be included on the
-   same "printed page" as the copyright notice for easier
-   identification within third-party archives.
-
-Copyright 2019-2020 CreepySkeleton <creepy-skeleton@yandex.ru>
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
 ```
 
 ### t-caeafacc0eaf
