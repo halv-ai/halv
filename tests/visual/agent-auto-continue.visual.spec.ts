@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { WalletState } from "../../src/accountWallet";
 import type { TurnStop } from "../../src/agentHandoff";
 import type { HarnessPendingHandoff } from "../../src/harness/mock-ipc";
+import type { PendingHandoff } from "../../src/ipc";
 import type { ConversationSummary, StoredMessage } from "../../src/types";
 import { activeTab, openFromSearch, stripTab, treeRow } from "./workspaceTabsProbe";
 
@@ -482,7 +483,7 @@ for (const navigate of [true, false]) {
     });
     const bPrompt = page.locator('[data-message-id="api-user-1"]');
     if (navigate) {
-      await openFromSearch(page, "Which reasoning levels", "Model capability notes");
+      await openFromSearch(page, "Which reasoning levels", "Model capability notes", { focusTarget: composer });
       await expect(bPrompt).toBeVisible();
     }
     await expect(banner).toHaveCount(0);
@@ -510,13 +511,15 @@ async function reopenSavedChat(
   page: Page,
   conversationId: string,
   visibleText = FOLLOW_UP,
-  pendingHandoff?: HarnessPendingHandoff,
+  pendingHandoff?: Omit<HarnessPendingHandoff, "attemptId" | "requestId">,
 ) {
   if (pendingHandoff) {
     // The native handoff claim survives a webview reload.
     await page.addInitScript(({ conversationId, pendingHandoff }) => {
       (window as typeof window & { __harnessPendingHandoffs?: Record<string, HarnessPendingHandoff> })
-        .__harnessPendingHandoffs = { [conversationId]: pendingHandoff };
+        .__harnessPendingHandoffs = {
+          [conversationId]: { ...pendingHandoff, attemptId: crypto.randomUUID(), requestId: null },
+        };
     }, { conversationId, pendingHandoff });
   }
   const rows = await invoke<ConversationSummary[]>(page, "storage_list_conversations");
@@ -583,6 +586,12 @@ for (const action of ["Send", "Retry", "provider change"] as const) {
   });
 }
 
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+function pendingHandoff(page: Page, conversationId: string) {
+  return invoke<PendingHandoff | null>(page, "agent_session_pending_handoff", { conversationId });
+}
+
 const HANDOFF_TEXT = "Continue the fixture README review";
 const HANDOFF_REPLY = "Destination fixture reply";
 const HANDOFF_IN_PROGRESS =
@@ -625,8 +634,26 @@ test("a reload during a handoff holds Send, Retry and Edit until the native repl
   await expect(retry).toBeDisabled();
   await expect(page.locator('[data-message-action="edit"]')).toBeDisabled();
 
-  // Send from the composer, then every history change through native IPC.
-  await sendPrompt(page, "Check the fixture notes");
+  // The composer shows the real state: Stop, no Send, and a draft that
+  // Enter neither sends nor queues.
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await expect(page.getByRole("button", { name: "Send message", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Stop response", exact: true })).toBeEnabled();
+  for (const [label, draft] of [
+    ["Message", "/theme light"],
+    ["Direct shell command", "!"],
+    ["Direct shell command", "!printf fixture"],
+    ["Message", "Check the fixture notes"],
+  ]) {
+    await page.locator("textarea").filter({ visible: true }).fill(draft);
+    const input = page.getByRole("textbox", { name: label, exact: true });
+    await input.press("Enter");
+    await expect(input).toHaveValue(draft);
+    await expect(page.getByRole("button", { name: "Stop response", exact: true })).toBeEnabled();
+  }
+  await expect(composer).toHaveValue("Check the fixture notes");
+  await expect(page.getByRole("button", { name: /^Queue/ })).toHaveCount(0);
+  // Every history change through native IPC.
   for (const [command, args] of [
     ["chat_regenerate", { conversationId, model: "opus", effort: "medium" }],
     ["chat_send", { conversationId, text: "Check the fixture notes", model: "opus", effort: "medium" }],
@@ -648,14 +675,52 @@ test("a reload during a handoff holds Send, Retry and Edit until the native repl
   expect(await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId })).toEqual(before);
   await expect(reattached).toBeVisible();
 
-  // The reply commits and `done` arrives, but the native turn has not
-  // returned yet. The conversation stays held until the claim ends.
+  const refresh = await page.evaluateHandle(async (id) => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath) as typeof import("../../src/ipc");
+    const state = { routeReads: 0, messageReads: 0, allowRoute: () => {}, allowMessages: () => {} };
+    const routeGate = new Promise<void>((resolve) => { state.allowRoute = resolve; });
+    const messageGate = new Promise<void>((resolve) => { state.allowMessages = resolve; });
+    const list = ipc.storage.listConversations;
+    const get = ipc.storage.getMessages;
+    const pending = ipc.agent.sessionPendingHandoff;
+    ipc.storage.listConversations = async () => {
+      if (await pending({ conversationId: id }) === null) {
+        state.routeReads += 1;
+        await routeGate;
+      }
+      return list();
+    };
+    ipc.storage.getMessages = async (args) => {
+      if (args.conversationId === id) {
+        state.messageReads += 1;
+        await messageGate;
+      }
+      return get(args);
+    };
+    return state;
+  }, conversationId);
+  // `done` arrives before the claim ends. The next route and message reads
+  // are held separately after release.
   await releaseHandoff(page, conversationId, 1_500);
   await page.waitForTimeout(600);
   await expect(reattached).toBeVisible();
   await expect(retry).toBeDisabled();
   expect(await sends(page)).toEqual([]);
 
+  const assertHeld = async () => {
+    await expect(page.getByRole("button", { name: "Send message", exact: true })).toHaveCount(0);
+    await expect(retry).toBeDisabled();
+    await expect(page.locator('[data-message-action="edit"]')).toBeDisabled();
+    await composer.press("Enter");
+    await expect(composer).toHaveValue("Check the fixture notes");
+  };
+  await expect.poll(() => refresh.evaluate((state) => state.routeReads)).toBeGreaterThan(0);
+  await assertHeld();
+  await refresh.evaluate((state) => state.allowRoute());
+  await expect.poll(() => refresh.evaluate((state) => state.messageReads)).toBeGreaterThan(0);
+  await assertHeld();
+  await refresh.evaluate((state) => state.allowMessages());
   await expect(reattached).toHaveCount(0, { timeout: 5_000 });
   await expect(page.getByText(HANDOFF_REPLY, { exact: true })).toBeVisible();
   expect(await storedUserTexts(page, conversationId)).toEqual([PROMPT, HANDOFF_TEXT]);
@@ -671,6 +736,401 @@ test("a reload during a handoff holds Send, Retry and Edit until the native repl
   ]);
   expect(await sends(page)).toEqual([]);
 });
+
+const HANDOFF_CANCELLED =
+  "The continuation was stopped before its reply was saved. Retry sends the last message again.";
+const OTHER_CONVERSATION = "audit-api";
+
+test("a reload reattaches a claim even when its prompt is already in storage", async ({ page }) => {
+  await openHarness(page, "dark", REFUSED);
+  await openClaudeChat(page);
+  await scriptTurns(page, limit("claude", CLAUDE_WORK, "stored-handoff-prompt"));
+  await sendPrompt(page);
+  await expect(card(page)).toBeVisible();
+  const [{ conversationId }] = await sends(page);
+  await reopenSavedChat(page, conversationId, PROMPT, {
+    prompt: PROMPT,
+    agentBackend: "claude_session",
+    model: "opus",
+    accountId: CLAUDE_PERSONAL,
+  });
+  await expect(page.getByRole("button", { name: "Stop response", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /^(Retry|Regenerate)$/ }).last()).toBeDisabled();
+  await expect(page.locator('[data-message-action="edit"]')).toBeDisabled();
+});
+
+test("a Stop after a reload ends the reattached handoff and keeps the source for Retry", async ({ page }) => {
+  await openHarness(page, "dark", REFUSED);
+  await openClaudeChat(page);
+  await scriptTurns(page, limit("claude", CLAUDE_WORK, "stop-after-reload"));
+  await sendPrompt(page);
+  await expect(card(page)).toBeVisible();
+  const [{ conversationId }] = await sends(page);
+  await reopenSavedChat(page, conversationId, PROMPT, {
+    prompt: HANDOFF_TEXT,
+    agentBackend: "claude_session",
+    model: "opus",
+    accountId: CLAUDE_PERSONAL,
+  });
+  await page.evaluate(({ other }) => {
+    const handoffs = (window as typeof window & {
+      __harnessPendingHandoffs: Record<string, HarnessPendingHandoff>;
+    }).__harnessPendingHandoffs;
+    handoffs[other] = {
+      attemptId: crypto.randomUUID(), requestId: null,
+      prompt: "Other handoff", agentBackend: "codex_session", model: "gpt-5.6-sol", accountId: null,
+    };
+  }, { other: OTHER_CONVERSATION });
+  const reattached = page.locator("[data-agent-reattached-handoff]");
+  await expect(reattached).toContainText(HANDOFF_TEXT);
+  const before = await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId });
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.fill("Draft kept across the Stop");
+  const stop = page.getByRole("button", { name: "Stop response", exact: true });
+  await expect(stop).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Send message", exact: true })).toHaveCount(0);
+
+  const claim = await pendingHandoff(page, conversationId);
+  expect(claim).toEqual({ attemptId: expect.stringMatching(UUID), requestId: null, text: HANDOFF_TEXT });
+  const cancel = await page.evaluateHandle(async (id) => {
+    const modulePath = "/src/ipc.ts";
+    const { ipc } = await import(modulePath) as typeof import("../../src/ipc");
+    const state = { calls: [] as Array<Parameters<typeof ipc.chat.cancel>[0]>, release: () => {} };
+    const gate = new Promise<void>((resolve) => { state.release = resolve; });
+    const requestCancel = ipc.chat.cancel;
+    ipc.chat.cancel = async (args) => {
+      if (args.conversationId === id) {
+        state.calls.push(args);
+        await gate;
+      }
+      return requestCancel(args);
+    };
+    return state;
+  }, conversationId);
+  await stop.click();
+  const expectedCancel = [{ conversationId, handoffAttemptId: claim?.attemptId }];
+  await expect.poll(() => cancel.evaluate((state) => state.calls)).toEqual(expectedCancel);
+  // Stopping: the claim still holds, and nothing can be sent or retried.
+  await expect(stop).toBeDisabled();
+  await expect(composer).toHaveValue("Draft kept across the Stop");
+  await expect(reattached).toBeVisible();
+  const retry = page.getByRole("button", { name: /^(Retry|Regenerate)$/ }).last();
+  await expect(retry).toBeDisabled();
+  expect(await pendingHandoff(page, conversationId)).toEqual(claim);
+
+  await openFromSearch(page, "Which reasoning levels", "Model capability notes", { focusTarget: composer });
+  await expect(reattached).toContainText("Other handoff");
+  await expect(stop).toBeEnabled();
+  expect(await pendingHandoff(page, OTHER_CONVERSATION)).toMatchObject({ text: "Other handoff" });
+  await releaseHandoff(page, OTHER_CONVERSATION, 0);
+  await expect(page.getByText(HANDOFF_REPLY, { exact: true })).toBeVisible();
+  await expect(reattached).toHaveCount(0);
+  await treeRow(page, `workspace:${WORKSPACE_ID}`).click();
+  await page.locator(`[data-workspace-tab-key="conversation:${conversationId}"]`).click();
+  await expect(reattached).toContainText(HANDOFF_TEXT);
+  await expect(stop).toBeDisabled();
+  await expect(composer).toHaveValue("Draft kept across the Stop");
+  expect(await cancel.evaluate((state) => state.calls)).toEqual(expectedCancel);
+  await cancel.evaluate((state) => state.release());
+
+  await expect(reattached).toHaveCount(0, { timeout: 5_000 });
+  await expect(composer).toHaveValue("Draft kept across the Stop");
+  await expect(page.getByText(HANDOFF_CANCELLED).first()).toBeVisible();
+  expect(await pendingHandoff(page, conversationId)).toBeNull();
+  // Stop wrote nothing to the source. B finished on its own.
+  expect(await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId })).toEqual(before);
+  expect(await pendingHandoff(page, OTHER_CONVERSATION)).toBeNull();
+  await expect(composer).toHaveValue("Draft kept across the Stop");
+  await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();
+  expect(await sends(page)).toEqual([]);
+
+  // Manual Retry follows the stored source route; nothing replays by itself.
+  await page.waitForTimeout(350);
+  await retry.click();
+  await expect.poll(() => regenerates(page)).toMatchObject([
+    { conversationId, agentBackend: "claude_session", subscriptionOnly: false, text: PROMPT },
+  ]);
+  expect(await sends(page)).toEqual([]);
+});
+
+test("a Stop of a live automatic continuation writes nothing and does not try the next route", async ({ page }) => {
+  await openHarness(page, "dark", ENABLED);
+  await openClaudeChat(page);
+  // The source hits its limit. The destination holds its claim until Stop.
+  await page.evaluate(() => Reflect.set(window, "__harnessHoldLiveHandoff", true));
+  await scriptTurns(page, limit("claude", CLAUDE_WORK, "live-stop"), null);
+  await sendPrompt(page);
+  await expect.poll(async () => (await sends(page)).length).toBe(2);
+  const [original, automatic] = await sends(page);
+  expect(automatic).toMatchObject(automaticRoute(original.conversationId, "claude", CLAUDE_PERSONAL));
+  await page.evaluate(async (id) => {
+    const ipcPath = "/src/ipc.ts";
+    const sessionsPath = "/src/agentSessions.ts";
+    const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+    const { agentSessionStore } = await import(sessionsPath) as typeof import("../../src/agentSessions");
+    const list = ipc.agent.sessionList;
+    // A running GUI session normally makes Steer available.
+    ipc.agent.sessionList = async () => [
+      ...await list(),
+      {
+        id: "fixture-live-handoff", conversationId: id, agentKind: "claude",
+        laneKind: "claudeSubscription", mode: "gui", status: "running", model: "opus",
+        cwd: "/fixture", pid: 1, createdAt: new Date().toISOString(), lastActiveAt: new Date().toISOString(),
+      },
+    ];
+    await agentSessionStore.refreshSessions();
+  }, original.conversationId);
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.fill(FOLLOW_UP);
+  await expect(page.getByRole("button", { name: "Queue message after the current response", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Stop response", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Steer the current response", exact: true })).toHaveCount(0);
+  const claim = await pendingHandoff(page, original.conversationId);
+  expect(claim).toEqual({ attemptId: expect.stringMatching(UUID), requestId: expect.stringMatching(UUID), text: automatic.text });
+  const cancel = await page.evaluateHandle(async () => {
+    const ipcPath = "/src/ipc.ts";
+    const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+    const calls: Array<Parameters<typeof ipc.chat.cancel>[0]> = [];
+    const requestCancel = ipc.chat.cancel;
+    ipc.chat.cancel = (args) => {
+      calls.push(args);
+      return requestCancel(args);
+    };
+    return calls;
+  });
+  await page.getByRole("button", { name: "Stop response", exact: true }).click();
+  await expect(composer).toHaveValue(FOLLOW_UP);
+  await expect(page.getByText(HANDOFF_CANCELLED).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeVisible();
+  // A negative assertion needs time for the render effects and queued IPC.
+  await page.waitForTimeout(2_000);
+  expect(await sends(page)).toEqual([original, automatic]);
+  expect(await storedUserTexts(page, original.conversationId)).toEqual([PROMPT]);
+  expect(await cancel.jsonValue()).toEqual([{ conversationId: original.conversationId, handoffAttemptId: claim?.attemptId }]);
+  expect(await pendingHandoff(page, original.conversationId)).toBeNull();
+  await expect(page.getByRole("heading", { name: "Browser audit response", exact: true })).toHaveCount(0);
+});
+
+test("Stop during the workspace read prevents the automatic handoff from dispatching", async ({ page }) => {
+  await openHarness(page, "dark", ENABLED);
+  await openClaudeChat(page);
+  await sendPrompt(page, "Open an existing agent chat");
+  await waitForReply(page);
+  const [{ conversationId }] = await sends(page);
+  const launch = await page.evaluateHandle(async (id) => {
+    const ipcPath = "/src/ipc.ts";
+    const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+    const state = { workspaceReads: 0, handoffSends: 0, cancels: 0, release: () => {} };
+    const gate = new Promise<void>((resolve) => { state.release = resolve; });
+    let armWorkspaceGate = false;
+    const readWorkspace = ipc.workspace.current;
+    const send = ipc.chat.send;
+    const cancel = ipc.chat.cancel;
+    ipc.workspace.current = async (args) => {
+      if (armWorkspaceGate && args.conversationId === id) {
+        state.workspaceReads += 1;
+        await gate;
+      }
+      return readWorkspace(args);
+    };
+    ipc.chat.send = (args) => {
+      if (args.conversationId === id) {
+        if (args.freshSession) state.handoffSends += 1;
+        else armWorkspaceGate = true;
+      }
+      return send(args);
+    };
+    ipc.chat.cancel = (args) => {
+      if (args.conversationId === id) state.cancels += 1;
+      return cancel(args);
+    };
+    return state;
+  }, conversationId);
+  await scriptTurns(page, limit("claude", CLAUDE_WORK, "stop-during-workspace"), null);
+  // Wait out the composer's submit guard after the setup turn.
+  await page.waitForTimeout(350);
+  await sendPrompt(page);
+  await expect.poll(() => launch.evaluate((state) => state.workspaceReads)).toBeGreaterThan(0);
+  const composer = page.getByRole("textbox", { name: "Message" });
+  const stop = page.getByRole("button", { name: "Stop response", exact: true });
+  await composer.fill(FOLLOW_UP);
+  await expect(stop).toBeEnabled();
+  await stop.click();
+  await launch.evaluate((state) => state.release());
+
+  await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();
+  expect(await launch.evaluate(({ handoffSends, cancels }) => ({ handoffSends, cancels })))
+    .toEqual({ handoffSends: 0, cancels: 0 });
+  await expect(composer).toHaveValue(FOLLOW_UP);
+  await expect(notice(page)).toHaveCount(0);
+  expect(await storedUserTexts(page, conversationId)).toEqual(["Open an existing agent chat", PROMPT]);
+  const retry = page.getByRole("button", { name: /^(Retry|Regenerate)$/ }).last();
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect.poll(() => regenerates(page)).toMatchObject([{ conversationId, text: PROMPT }]);
+  expect(await sends(page)).toHaveLength(2);
+});
+
+test("Stop after dispatch waits for the handoff claim with the matching request ID", async ({ page }) => {
+  await openHarness(page, "dark", ENABLED);
+  await openClaudeChat(page);
+  await page.evaluate(() => Reflect.set(window, "__harnessHoldLiveHandoff", true));
+  const launch = await page.evaluateHandle(async () => {
+    const ipcPath = "/src/ipc.ts";
+    const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+    const state = {
+      request: null as Parameters<typeof ipc.chat.send>[0] | null,
+      claim: null as PendingHandoff | null,
+      decoyReads: 0,
+      cancels: [] as Array<Parameters<typeof ipc.chat.cancel>[0]>,
+      release: () => {},
+    };
+    const gate = new Promise<void>((resolve) => { state.release = resolve; });
+    const decoy = { attemptId: crypto.randomUUID(), requestId: crypto.randomUUID() };
+    const send = ipc.chat.send;
+    const pending = ipc.agent.sessionPendingHandoff;
+    const cancel = ipc.chat.cancel;
+    ipc.chat.send = async (args) => {
+      if (!args.freshSession || !args.conversationId) return send(args);
+      state.request = args;
+      await gate;
+      const inFlight = send(args);
+      // Keep the original send pending while Stop resolves the registered claim.
+      await pending({ conversationId: args.conversationId }).then((claim) => { state.claim = claim; });
+      return inFlight;
+    };
+    ipc.agent.sessionPendingHandoff = async (args) => {
+      const claim = await pending(args);
+      if (!claim && !state.claim && state.request?.conversationId === args.conversationId) {
+        state.decoyReads += 1;
+        return { ...decoy, text: state.request.text };
+      }
+      return claim;
+    };
+    ipc.chat.cancel = (args) => {
+      state.cancels.push(args);
+      return cancel(args);
+    };
+    return state;
+  });
+  await scriptTurns(page, limit("claude", CLAUDE_WORK, "stop-before-claim"), null);
+  await sendPrompt(page);
+  await expect.poll(() => launch.evaluate((state) => state.request)).toMatchObject({
+    freshSession: true, handoffRequestId: expect.stringMatching(UUID),
+  });
+  const [{ conversationId }] = await sends(page);
+  expect(await pendingHandoff(page, conversationId)).toBeNull();
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.fill(FOLLOW_UP);
+  const stop = page.getByRole("button", { name: "Stop response", exact: true });
+  await stop.click();
+  await expect(stop).toBeDisabled();
+  await expect.poll(() => launch.evaluate((state) => state.decoyReads)).toBeGreaterThan(0);
+  expect(await launch.evaluate((state) => state.cancels)).toEqual([]);
+  expect(await pendingHandoff(page, conversationId)).toBeNull();
+
+  await launch.evaluate((state) => state.release());
+  await expect(page.getByText(HANDOFF_CANCELLED).first()).toBeVisible();
+  const { request, claim, cancels } = await launch.evaluate(({ request, claim, cancels }) => ({ request, claim, cancels }));
+  expect(claim).toEqual({ attemptId: expect.stringMatching(UUID), requestId: request?.handoffRequestId, text: request?.text });
+  expect(claim?.attemptId).not.toBe(request?.handoffRequestId);
+  expect(cancels).toEqual([{ conversationId, handoffAttemptId: claim?.attemptId }]);
+  expect(await pendingHandoff(page, conversationId)).toBeNull();
+  await expect(composer).toHaveValue(FOLLOW_UP);
+  await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();
+  expect(await sends(page)).toMatchObject([
+    { conversationId, freshSession: false, text: PROMPT },
+    automaticRoute(conversationId, "claude", CLAUDE_PERSONAL),
+  ]);
+  expect(await storedUserTexts(page, conversationId)).toEqual([PROMPT]);
+});
+
+for (const nextTurn of ["handoff", "ordinary response"] as const) {
+  test(`a delayed Stop after reload cannot stop the next ${nextTurn} in the same conversation`, async ({ page }) => {
+    await openHarness(page, "dark", REFUSED);
+    await openClaudeChat(page);
+    await scriptTurns(page, limit("claude", CLAUDE_WORK, "before-stale-stop"));
+    await sendPrompt(page);
+    await expect(card(page)).toBeVisible();
+    const [{ conversationId }] = await sends(page);
+    await reopenSavedChat(page, conversationId, PROMPT, {
+      prompt: HANDOFF_TEXT,
+      agentBackend: "claude_session",
+      model: "opus",
+      accountId: CLAUDE_PERSONAL,
+    });
+    const reattached = page.locator("[data-agent-reattached-handoff]");
+    const stop = page.getByRole("button", { name: "Stop response", exact: true });
+    await expect(reattached).toContainText(HANDOFF_TEXT);
+    const firstClaim = await pendingHandoff(page, conversationId);
+    expect(firstClaim).toEqual({ attemptId: expect.stringMatching(UUID), requestId: null, text: HANDOFF_TEXT });
+    const delayedCancel = await page.evaluateHandle(async () => {
+      const ipcPath = "/src/ipc.ts";
+      const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+      const calls: Array<Parameters<typeof ipc.chat.cancel>[0]> = [];
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let delivered: Promise<void> | undefined;
+      const cancel = ipc.chat.cancel;
+      ipc.chat.cancel = (args) => {
+        calls.push(args);
+        if (calls.length !== 1) return cancel(args);
+        delivered = gate.then(async () => {
+          await cancel(args);
+          await cancel(args);
+        });
+        return delivered;
+      };
+      return { calls, deliver: () => { release(); return delivered; } };
+    });
+    await stop.click();
+    const staleStop = { conversationId, handoffAttemptId: firstClaim?.attemptId };
+    await expect.poll(() => delayedCancel.evaluate((state) => state.calls)).toEqual([staleStop]);
+    await expect(stop).toBeDisabled();
+
+    // A commits before its Stop reaches native; the same chat can run B now.
+    await releaseHandoff(page, conversationId, 0);
+    await expect(reattached).toHaveCount(0);
+    const reply = page.getByText(HANDOFF_REPLY, { exact: true });
+    await expect(reply).toHaveCount(1);
+    expect(await pendingHandoff(page, conversationId)).toBeNull();
+    if (nextTurn === "handoff") {
+      await scriptTurns(page, limit("claude", CLAUDE_PERSONAL, "after-stale-stop"), null);
+      await page.evaluate(() => Reflect.set(window, "__harnessHoldLiveHandoff", true));
+    } else {
+      await page.evaluate(() => Reflect.set(window, "__harnessHoldOrdinaryChat", true));
+    }
+    // The composer suppresses a submit immediately after a reply ends.
+    await page.waitForTimeout(350);
+    await sendPrompt(page, FOLLOW_UP);
+    if (nextTurn === "handoff") {
+      await card(page).locator('[data-agent-stop-target="codex"]').click();
+      await expect.poll(() => pendingHandoff(page, conversationId)).not.toBeNull();
+    } else {
+      await expect.poll(() => sends(page)).toMatchObject([{ conversationId, freshSession: false, text: FOLLOW_UP }]);
+    }
+    const nextClaim = await pendingHandoff(page, conversationId);
+    if (nextTurn === "handoff") expect(nextClaim?.attemptId).not.toBe(firstClaim?.attemptId);
+    else expect(nextClaim).toBeNull();
+    await expect(stop).toBeEnabled();
+    const before = await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId });
+    expect(before.filter((row) => row.content === HANDOFF_REPLY)).toHaveLength(1);
+
+    await delayedCancel.evaluate((state) => state.deliver());
+    await expect(stop).toBeEnabled();
+    await expect(reply).toHaveCount(1);
+    expect(await pendingHandoff(page, conversationId)).toEqual(nextClaim);
+    expect(await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId })).toEqual(before);
+    await expect(page.getByText(HANDOFF_CANCELLED, { exact: false })).toHaveCount(0);
+    // B's own Stop is still available and uses B's scope, not A's.
+    await stop.click();
+    await expect.poll(() => delayedCancel.evaluate((state) => state.calls)).toEqual([
+      staleStop, nextClaim ? { conversationId, handoffAttemptId: nextClaim.attemptId } : { conversationId },
+    ]);
+    await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeVisible();
+    expect(await pendingHandoff(page, conversationId)).toBeNull();
+  });
+}
 
 // A second Codex account becomes the global choice after the handoff. The
 // conversation must stay on the account that the handoff pinned.

@@ -140,6 +140,7 @@ pub struct AgentPreferences {
     /// The newest list version that the app asked about: 0, 1 or 2 (ADR
     /// 0022). A file without the key reads 1 after an answer, else 0.
     pub analytics_consent_asked: u8,
+    pub auto_continue_at_usage_limit: bool,
     pub default_model: Option<String>,
     pub default_effort: Option<String>,
     pub default_agent_mode: bool,
@@ -203,6 +204,7 @@ impl Default for AgentPreferences {
             analytics_enabled: false,
             analytics_consent_version: 1,
             analytics_consent_asked: 0,
+            auto_continue_at_usage_limit: false,
             default_model: None,
             default_effort: None,
             default_agent_mode: true,
@@ -722,6 +724,41 @@ impl PreferencesManager {
         Ok(next)
     }
 
+    pub(crate) fn with_limit_commit_permission<T>(
+        &self,
+        automatic: bool,
+        commit: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        if !automatic {
+            return commit();
+        }
+        let current = self
+            .preferences
+            .read()
+            .map_err(|_| "Preferences lock is poisoned")?;
+        if !current.auto_continue_at_usage_limit {
+            return Err("Automatic continuation is off. The current pane stays open.".into());
+        }
+        commit()
+    }
+
+    fn set_auto_continue_at_usage_limit(&self, enabled: bool) -> Result<AgentPreferences, String> {
+        let mut current = self
+            .preferences
+            .write()
+            .map_err(|_| "Preferences lock is poisoned")?;
+        let mut next = current.clone();
+        next.auto_continue_at_usage_limit = enabled;
+        // A failed write must not leave an earlier opt-in active in memory.
+        if !enabled {
+            current.auto_continue_at_usage_limit = false;
+        }
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
+        *current = next.clone();
+        Ok(next)
+    }
+
     pub fn set_conversation_defaults(
         &self,
         default_model: String,
@@ -1177,18 +1214,30 @@ pub fn preferences_set_analytics_enabled(
 #[tauri::command]
 pub fn preferences_set_conversation_defaults(
     manager: tauri::State<'_, PreferencesManager>,
-    default_model: String,
-    default_effort: String,
-    default_agent_mode: bool,
+    default_model: Option<String>,
+    default_effort: Option<String>,
+    default_agent_mode: Option<bool>,
     default_approval_policy: Option<ApprovalPolicy>,
-    default_fast_mode: bool,
+    default_fast_mode: Option<bool>,
+    auto_continue_at_usage_limit: Option<bool>,
 ) -> Result<AgentPreferences, String> {
+    if let Some(enabled) = auto_continue_at_usage_limit {
+        if default_model.is_some()
+            || default_effort.is_some()
+            || default_agent_mode.is_some()
+            || default_approval_policy.is_some()
+            || default_fast_mode.is_some()
+        {
+            return Err("Update automatic continuation separately from model defaults.".into());
+        }
+        return manager.set_auto_continue_at_usage_limit(enabled);
+    }
     manager.set_conversation_defaults(
-        default_model,
-        default_effort,
-        default_agent_mode,
+        default_model.ok_or("Missing default model")?,
+        default_effort.ok_or("Missing default effort")?,
+        default_agent_mode.ok_or("Missing default agent mode")?,
         default_approval_policy,
-        default_fast_mode,
+        default_fast_mode.ok_or("Missing default fast mode")?,
     )
 }
 
@@ -1198,6 +1247,30 @@ mod tests {
 
     fn parse_preferences(contents: &[u8]) -> serde_json::Result<AgentPreferences> {
         super::parse_preferences(serde_json::from_slice(contents)?)
+    }
+
+    #[test]
+    fn terminal_commit_observes_opt_out_after_preflight_but_manual_remains_available() {
+        let directory = TestDirectory::new("terminal-limit-opt-in");
+        let manager = PreferencesManager::open(&directory.0).unwrap();
+        assert!(manager
+            .with_limit_commit_permission::<()>(true, || panic!("default is off"))
+            .is_err());
+        manager.set_auto_continue_at_usage_limit(true).unwrap();
+        manager
+            .with_limit_commit_permission(true, || Ok(()))
+            .unwrap();
+        // A delayed preflight returns after the preference write.
+        manager.set_auto_continue_at_usage_limit(false).unwrap();
+        assert!(manager
+            .with_limit_commit_permission::<()>(true, || panic!("must not stop"))
+            .is_err());
+        assert_eq!(
+            manager
+                .with_limit_commit_permission(false, || Ok(42))
+                .unwrap(),
+            42
+        );
     }
 
     struct TestDirectory(PathBuf);

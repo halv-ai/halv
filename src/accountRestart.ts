@@ -14,6 +14,7 @@ import {
 import {
   agentSessionStore,
   isResumeTranscriptMissing,
+  type AgentKind,
   type AgentResumeMissing,
 } from "./agentSessions.ts";
 import type { TerminalSession } from "./types.ts";
@@ -300,6 +301,43 @@ export async function restartPaneOnActiveAccount<Row, Saved>(
   }
   await steps.forgetOld().catch(() => undefined);
   return "done";
+}
+
+/** The steps of a restart on one named account, for this pane only. */
+export type AccountPaneRestartSteps<Row, Saved> = Omit<
+  PaneRestartSteps<Row, Saved>,
+  "check" | "resume"
+> & {
+  // wallet_restart_check with the target account.
+  check: (accountId: string) => Promise<WalletRestartCheck>;
+  resume: (
+    row: Row,
+    saved: Saved,
+    resumeMissing: AgentResumeMissing,
+    accountId: string,
+  ) => Promise<unknown>;
+};
+
+/**
+ * Restarts one agent pane on a named account: the same steps as
+ * `restartPaneOnActiveAccount`, but the check and the resume name the
+ * account. The account is for this pane only; the active account of the
+ * wallet does not change. A usage limit continuation uses it (#126).
+ */
+export function restartPaneOnAccount<Row, Saved>(
+  sessionId: string,
+  accountId: string,
+  steps: AccountPaneRestartSteps<Row, Saved>,
+): Promise<"done" | "later" | "gone"> {
+  return restartPaneOnActiveAccount(sessionId, {
+    ...steps,
+    check: async () => {
+      const check = await steps.check(accountId);
+      // A refusal already belongs to a turn. A fresh launch would lose it.
+      return check.fresh ? { blocker: "transcriptMissing", fresh: false } : check;
+    },
+    resume: (row, saved, resumeMissing) => steps.resume(row, saved, resumeMissing, accountId),
+  });
 }
 
 type AccountRestartDependencies = {

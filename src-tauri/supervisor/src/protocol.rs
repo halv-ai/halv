@@ -9,7 +9,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// The highest protocol revision that this build supports. The hello frames
 /// send it in `max_proto`. A new revision only adds optional fields or new
 /// requests, and a peer sends a new request only after the negotiation.
-pub const MAX_PROTOCOL_VERSION: u32 = 1;
+pub const MAX_PROTOCOL_VERSION: u32 = 2;
 
 const _: () = assert!(MAX_PROTOCOL_VERSION >= PROTOCOL_VERSION);
 
@@ -32,6 +32,7 @@ pub struct OpenRequest {
     pub env: Vec<[String; 2]>,
     #[serde(default)]
     pub env_remove: Vec<String>,
+    pub clean_environment: bool,
     pub cols: u16,
     pub rows: u16,
     #[serde(default)]
@@ -103,6 +104,8 @@ pub enum RequestFrame {
         env: Vec<[String; 2]>,
         #[serde(default)]
         env_remove: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        clean_environment: bool,
         cols: u16,
         rows: u16,
         #[serde(default)]
@@ -136,6 +139,13 @@ pub enum RequestFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from_sequence: Option<u64>,
     },
+    /// Revision 2. Settles an open whose reply the client lost. The
+    /// supervisor answers with the session when the open already started it.
+    /// Otherwise it answers `ok` and refuses every later open of that id, so
+    /// a late open can never start after this answer.
+    CancelOpen {
+        id: String,
+    },
 }
 
 impl RequestFrame {
@@ -144,6 +154,11 @@ impl RequestFrame {
     /// to an older supervisor.
     pub fn min_protocol(&self) -> u32 {
         match self {
+            Self::Open {
+                clean_environment: true,
+                ..
+            }
+            | Self::CancelOpen { .. } => 2,
             Self::Hello { .. }
             | Self::Open { .. }
             | Self::Write { .. }
@@ -167,6 +182,7 @@ impl From<OpenRequest> for RequestFrame {
             cwd: request.cwd,
             env: request.env,
             env_remove: request.env_remove,
+            clean_environment: request.clean_environment,
             cols: request.cols,
             rows: request.rows,
             meta: request.meta,
@@ -344,6 +360,36 @@ mod tests {
         assert_eq!(proto, 1);
         assert_eq!(supervisor_version, "0.7.2");
         assert_eq!(pid, 42);
+    }
+
+    #[test]
+    fn a_clean_environment_requires_protocol_2() {
+        let mut request: RequestFrame = serde_json::from_str(
+            r#"{"type":"open","id":"fixture","program":"claude","cwd":"/tmp","cols":80,"rows":24,"clean_environment":true}"#,
+        ).unwrap();
+        assert_eq!(request.min_protocol(), 2);
+        let RequestFrame::Open {
+            clean_environment, ..
+        } = &mut request
+        else {
+            panic!("expected open");
+        };
+        *clean_environment = false;
+        assert_eq!(request.min_protocol(), 1);
+        assert!(!serde_json::to_string(&request)
+            .unwrap()
+            .contains("clean_environment"));
+    }
+
+    #[test]
+    fn a_cancel_open_requires_protocol_2() {
+        let request: RequestFrame =
+            serde_json::from_str(r#"{"type":"cancel_open","id":"fixture"}"#).unwrap();
+        assert_eq!(request.min_protocol(), 2);
+        assert_eq!(
+            serde_json::to_string(&request).unwrap(),
+            r#"{"type":"cancel_open","id":"fixture"}"#
+        );
     }
 
     #[test]

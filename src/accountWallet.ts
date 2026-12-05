@@ -95,7 +95,14 @@ export type WalletProviderArgs = { provider: WalletProvider };
 export type WalletPendingArgs = { provider: WalletProvider; pendingId: string };
 export type WalletAccountArgs = { provider: WalletProvider; accountId: string };
 export type WalletKeepSessionsArgs = { sessionIds: string[] };
-export type WalletRestartCheckArgs = { sessionId: string };
+// Without `accountId` the target is the active account. With it, the
+// target is that account for this pane only. terminalLimit requires the
+// Claude subscription and usage preflight as well as a resumable transcript.
+export type WalletRestartCheckArgs = {
+  sessionId: string;
+  accountId?: string;
+  terminalLimit?: boolean;
+};
 
 /** Why a pane cannot restart on the active account now. */
 export type WalletRestartBlocker =
@@ -113,6 +120,8 @@ export type WalletRestartCheck = {
   // The CLI session ran no turn, so no account has its transcript. The
   // restart starts it again under the same id and loses nothing.
   fresh: boolean;
+  // Present only when the terminal-limit preflight confirms eligibility.
+  terminalLimitEligible?: boolean;
 };
 
 export const EMPTY_WALLET_STATE: WalletState = {

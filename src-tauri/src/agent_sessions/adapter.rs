@@ -488,6 +488,18 @@ pub(super) trait AgentAdapter: Send + Sync {
         turn: TurnKind<'_>,
     ) -> AgentSessionResult<Option<String>>;
 
+    /// The protocol line that asks the CLI to end its running turn, or
+    /// `None` when the adapter has none or cannot name the turn. The caller
+    /// still ends the session if the turn does not end in time.
+    fn encode_interrupt(
+        &self,
+        _state: &mut AdapterState,
+        _cli_session_id: Option<&str>,
+        _turn_id: Option<&str>,
+    ) -> Option<String> {
+        None
+    }
+
     fn start_turn(
         &self,
         _state: &mut AdapterState,

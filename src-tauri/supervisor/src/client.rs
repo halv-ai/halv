@@ -107,6 +107,17 @@ impl SupervisorClient {
         )
     }
 
+    /// Settles an open whose reply was lost (revision 2). `Some` is the
+    /// session that the open started. `None` means that the open did not
+    /// start, and that the supervisor refuses it from now on.
+    pub fn cancel_open(&mut self, id: &str) -> Result<Option<SessionSummary>, String> {
+        match self.request(RequestFrame::CancelOpen { id: id.to_string() })? {
+            ResponseFrame::Session { session } => Ok(Some(session)),
+            ResponseFrame::Ok => Ok(None),
+            frame => Err(unexpected_response("cancel terminal open", &frame)),
+        }
+    }
+
     pub fn list(&mut self) -> Result<Vec<SessionSummary>, String> {
         match self.request(RequestFrame::List)? {
             ResponseFrame::List { sessions } => Ok(sessions),

@@ -102,6 +102,7 @@ export function composerPrimaryAction({
   hasText,
   inputRoute,
   proxyDown,
+  queueAvailable = true,
   sendPending,
   slashCommand,
   steerAvailable,
@@ -111,6 +112,11 @@ export function composerPrimaryAction({
   hasText: boolean;
   inputRoute: ComposerInputRoute;
   proxyDown: boolean;
+  /**
+   * False while a turn that this view cannot queue behind holds the
+   * conversation (a handoff after a reload). Then Stop is the only action.
+   */
+  queueAvailable?: boolean;
   sendPending: boolean;
   slashCommand: boolean;
   steerAvailable: boolean;
@@ -122,17 +128,19 @@ export function composerPrimaryAction({
     hasText &&
     attachmentCount === 0 &&
     inputRoute === "chat";
-  const kind = slashCommand
-    ? "run"
-    : canSteer
-      ? "steer"
-      : sendPending && hasContent
-        ? "queue"
-        : sendPending
-          ? "stop"
-          : inputRoute !== "chat"
-            ? "run"
-            : "send";
+  const kind = sendPending && !queueAvailable
+    ? "stop"
+    : slashCommand
+      ? "run"
+      : canSteer
+        ? "steer"
+        : sendPending && hasContent
+          ? "queue"
+          : sendPending
+            ? "stop"
+            : inputRoute !== "chat"
+              ? "run"
+              : "send";
   const label =
     kind === "run"
       ? slashCommand
@@ -161,6 +169,8 @@ export function composerPrimaryAction({
   let disabledReason: string | null = null;
   if (cancelAndRevertPending) {
     disabledReason = "Wait while Halv stops and reverts the current turn.";
+  } else if (kind === "stop") {
+    return { kind, label, ariaLabel, disabledReason };
   } else if (slashCommand && attachmentCount > 0) {
     disabledReason = "Remove image attachments before running a slash command.";
   } else if (inputRoute === "shell" && attachmentCount > 0) {

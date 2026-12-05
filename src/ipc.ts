@@ -232,6 +232,8 @@ export type BrowserSettingsSetArgs = { settings: BrowserSettings };
 export type BrowserTypeFocusedArgs = { text: string; submit: boolean };
 
 export type ConversationIdArgs = { conversationId: string };
+export type PendingHandoff = { attemptId: string; requestId: string | null; text: string };
+export type ChatCancelArgs = ConversationIdArgs & { handoffAttemptId?: string };
 export type ChatRegenerateArgs = ConversationIdArgs & {
   model: string;
   effort: string;
@@ -272,6 +274,8 @@ export type ChatSendArgs = {
   // conversation only, and a new native session without a resume.
   accountId?: string;
   freshSession?: boolean;
+  // A unique caller UUID for this dispatch, before the native claim exists.
+  handoffRequestId?: string;
   // A replay needs a chosen account and a fresh, restricted native session.
   automaticContinuation?: boolean;
   // Restrict billing on an ordinary send without making it a handoff.
@@ -696,7 +700,7 @@ export interface IpcContract {
   agent_session_kill: { args: AgentSessionIdArgs; result: AgentSession };
   agent_session_lane_options: { args: undefined; result: AgentSessionLaneOptions };
   agent_session_list: { args: undefined; result: AgentSession[] };
-  agent_session_pending_handoff: { args: ConversationIdArgs; result: string | null };
+  agent_session_pending_handoff: { args: ConversationIdArgs; result: PendingHandoff | null };
   agent_session_probe: { args: undefined; result: AgentSessionProbe };
   agent_session_rename: { args: AgentSessionRenameArgs; result: AgentSession };
   agent_session_respond_permission: { args: AgentSessionPermissionArgs; result: void };
@@ -759,7 +763,7 @@ export interface IpcContract {
   browser_ui_type_focused: { args: BrowserTypeFocusedArgs; result: BrowserUiState };
   chat_agent_capabilities: { args: undefined; result: AgentCapabilities };
   chat_approve_last_denied: { args: ConversationIdArgs; result: boolean };
-  chat_cancel: { args: ConversationIdArgs; result: void };
+  chat_cancel: { args: ChatCancelArgs; result: void };
   chat_cancel_and_revert: { args: ConversationIdArgs; result: TurnRevertResult };
   chat_interrupt_all_subagents: { args: ConversationIdArgs; result: void };
   chat_interrupt_subagent: { args: ChatSubagentArgs; result: void };
@@ -818,7 +822,7 @@ export interface IpcContract {
   preferences_set_analytics_consent: { args: AnalyticsConsentArgs; result: AppPreferences };
   preferences_set_claude_subscription_proxy: { args: ClaudeSubscriptionProxyArgs; result: AppPreferences };
   preferences_set_headroom_enabled: { args: HeadroomEnabledArgs; result: AppPreferences };
-  preferences_set_conversation_defaults: { args: ConversationDefaultsArgs; result: AppPreferences };
+  preferences_set_conversation_defaults: { args: ConversationDefaultsArgs | { autoContinueAtUsageLimit: boolean }; result: AppPreferences };
   preferences_set_keyboard_shortcuts: { args: KeyboardShortcutsArgs; result: AppPreferences };
   preferences_set_memories_enabled: { args: MemoriesEnabledArgs; result: AppPreferences };
   preferences_set_notifications: { args: NotificationsArgs; result: AppPreferences };

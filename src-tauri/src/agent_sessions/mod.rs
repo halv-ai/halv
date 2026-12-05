@@ -1,5 +1,6 @@
 mod adapter;
 mod claude;
+pub(crate) mod claude_limit;
 mod claude_projects;
 mod cli_binary;
 mod codex;
@@ -50,13 +51,14 @@ use std::{
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc, Arc, Mutex,
+        mpsc, Arc, Mutex, Weak,
     },
     thread,
     time::{Duration, Instant, SystemTime},
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
+use uuid::Uuid;
 
 #[cfg(test)]
 use adapter::PermissionFlags;
@@ -890,6 +892,231 @@ pub(super) fn initial_prompt_arg(
         .map(OsString::from)
 }
 
+/// A terminal launch that continues a pane after a usage limit (#126).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LimitContinuation {
+    /// Resume the same Claude session on another wallet account.
+    Resume,
+    /// Resume as `Resume` does, with `LIMIT_CONTINUE_PROMPT` as the prompt.
+    /// Only the automatic continuation uses it.
+    ResumeAndContinue,
+}
+
+/// The prompt that rides with the resume of an automatic continuation. It
+/// is fixed text, so the webview cannot add a prompt to a resume.
+pub(crate) const LIMIT_CONTINUE_PROMPT: &str =
+    "Continue the last request; it stopped at a usage limit.";
+
+pub(crate) async fn verify_claude_terminal_destination(
+    account: &crate::wallet::SessionAccount,
+) -> AgentSessionResult<String> {
+    if claude::find_binary().is_none() {
+        return Err("Claude Code is not installed. The current pane stays open.".to_string());
+    }
+    claude::check_terminal_subscription_account(account).await
+}
+
+fn check_limit_continuation(
+    agent_kind: AgentKind,
+    lane: &SessionLane,
+    resume_cli_session_id: Option<&str>,
+    account_id: Option<&str>,
+    initial_prompt: Option<&str>,
+) -> AgentSessionResult<()> {
+    if agent_kind != AgentKind::Claude
+        || !matches!(lane, SessionLane::ClaudeSubscription)
+        || resume_cli_session_id.is_none()
+        || account_id.is_none()
+        || initial_prompt.is_some()
+    {
+        return Err(
+            "A usage limit continuation resumes Claude Code on a named subscription account."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn pin_claude_terminal_subscription(
+    spec: &mut LaunchSpec,
+    directory: &Path,
+    token: String,
+    automatic: bool,
+    status_hooks: Option<&crate::agent_status::ClaudeStatusHooks>,
+) {
+    // This launch uses an empty parent environment at the PTY boundary.
+    // Retain only the account's history directory and OS location variables.
+    let pane_variables = crate::agent_status::pane_variable_names();
+    spec.env.retain(|(name, _)| pane_variables.contains(name));
+    spec.env
+        .push(("CLAUDE_CONFIG_DIR".into(), directory.as_os_str().to_owned()));
+    for name in [
+        "HOME",
+        "PATH",
+        "USERPROFILE",
+        "SYSTEMROOT",
+        "WINDIR",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            spec.env.push((name.into(), value));
+        }
+    }
+    spec.env_remove.clear();
+    for (name, value) in [
+        (
+            "ANTHROPIC_BASE_URL",
+            "https://api.anthropic.com".to_string(),
+        ),
+        ("CLAUDE_CODE_DISABLE_FAST_MODE", "1".into()),
+        ("DISABLE_EXTRA_USAGE_COMMAND", "1".into()),
+        ("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "1".into()),
+        ("CLAUDE_CODE_OAUTH_TOKEN", token),
+    ] {
+        spec.env.push((name.into(), value.into()));
+    }
+    // Keep permission and resume flags. Replace the ordinary MCP and settings
+    // sources with a fixed configuration.
+    let mut args = spec.args.iter();
+    let mut retained = Vec::new();
+    while let Some(arg) = args.next() {
+        if ["--mcp-config", "--settings", "--append-system-prompt"]
+            .iter()
+            .any(|name| arg == *name)
+        {
+            let _ = args.next();
+        } else {
+            retained.push(arg.clone());
+        }
+    }
+    let mut settings = serde_json::json!({
+        "fastMode": false,
+        "autoContinueAtUsageLimit": false,
+        "autoMemoryEnabled": false,
+    });
+    if let Some(hooks) = status_hooks {
+        let groups: serde_json::Map<_, _> = hooks
+            .groups()
+            .map(|(event, group)| (event.to_string(), serde_json::json!([group])))
+            .collect();
+        settings["hooks"] = groups.into();
+    }
+    spec.args = [
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--mcp-config",
+        r#"{"mcpServers":{}}"#,
+        "--settings",
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .chain([settings.to_string().into()])
+    .chain(retained)
+    .collect();
+    if automatic {
+        spec.args.push(LIMIT_CONTINUE_PROMPT.into());
+    }
+}
+
+/// The transcript of a Claude CLI session in its recorded projects folder.
+/// The id must be a plain file name.
+fn claude_limit_transcript(projects: &Path, cwd: &Path, cli_session_id: &str) -> Option<PathBuf> {
+    if cli_session_id.is_empty()
+        || !cli_session_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
+        return None;
+    }
+    let projects = projects.canonicalize().ok()?;
+    let directory = claude_projects::project_folder(cwd).directory_in(&projects);
+    if directory.canonicalize().ok()? != directory {
+        return None;
+    }
+    Some(directory.join(format!("{cli_session_id}.jsonl")))
+}
+
+fn read_current_limit_refusal(
+    session: &AgentSession,
+    refusal_uuid: &str,
+    projects: Option<&Path>,
+) -> AgentSessionResult<(claude_limit::LimitRefusal, claude_limit::RefusalChain)> {
+    let stale = || "Halv could not confirm that Claude is still at this limit.".to_string();
+    let cli_id = session.cli_session_id.as_deref().ok_or_else(stale)?;
+    let path = projects
+        .and_then(|projects| claude_limit_transcript(projects, Path::new(&session.cwd), cli_id))
+        .ok_or_else(stale)?;
+    let rows = claude_limit::read_restart_tail(&path).map_err(|_| stale())?;
+    let started = chrono::DateTime::parse_from_rfc3339(&session.created_at)
+        .ok()
+        .and_then(|time| u64::try_from(time.timestamp_millis()).ok())
+        .ok_or_else(stale)?;
+    let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
+    claude_limit::current_refusal(&rows, cli_id, refusal_uuid, started, now).ok_or_else(stale)
+}
+
+fn limit_turn_status(app: &AppHandle, id: &str) -> Option<crate::agent_status::AgentStatusEntry> {
+    crate::agent_status::snapshot(app)
+        .into_iter()
+        .find(|entry| entry.session_id == id)
+}
+
+fn check_current_limit_refusal(
+    status: impl FnOnce() -> Option<crate::agent_status::AgentStatusEntry>,
+    session: &AgentSession,
+    refusal_uuid: &str,
+    automatic: bool,
+    expected_turn: Option<u64>,
+    projects: Option<&Path>,
+) -> AgentSessionResult<()> {
+    let stale = || "Halv could not confirm that Claude is still at this limit.".to_string();
+    let (refusal, chain) = read_current_limit_refusal(session, refusal_uuid, projects)?;
+    use crate::agent_status::AgentStatus;
+    let status = status();
+    if expected_turn.is_some_and(|turn| status.as_ref().map(|entry| entry.turn_seq) != Some(turn)) {
+        return Err(stale());
+    }
+    if status.as_ref().is_some_and(|entry| match entry.status {
+        AgentStatus::Working | AgentStatus::NeedsApproval | AgentStatus::Exited => true,
+        AgentStatus::NeedsInput => entry.reason.as_deref() != Some("dialog"),
+        _ => false,
+    }) {
+        return Err(stale());
+    }
+    if automatic
+        && (!chain.prompt_known
+            || chain.tool_activity
+            || !status
+                .and_then(|entry| entry.stop_failure)
+                .is_some_and(|failure| {
+                    limit_hook_agrees(&failure, session.cli_session_id.as_deref(), refusal.at)
+                }))
+    {
+        return Err(stale());
+    }
+    Ok(())
+}
+
+fn limit_hook_agrees(
+    failure: &crate::agent_status::StopFailure,
+    cli_id: Option<&str>,
+    refused_at: Option<u64>,
+) -> bool {
+    failure.error == "rate_limit"
+        && cli_id.is_some()
+        && failure.cli_session_id.as_deref() == cli_id
+        && failure.turn_started_at.is_some_and(|started| {
+            started <= failure.at
+                && refused_at.is_some_and(|at| started <= at && at.abs_diff(failure.at) <= 10_000)
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn launch_spec(
     agent_kind: AgentKind,
@@ -1084,6 +1311,8 @@ pub struct AgentSession {
     pub last_active_at: String,
     pub exit_code: Option<i32>,
     pub savings_sources: SavingsSources,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) terminal_limit_refusal: Option<transcript_watcher::TerminalUsageLimit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1592,6 +1821,8 @@ pub(crate) struct ConversationLaunch {
     pub automatic_continuation: bool,
     /// Verify billing without changing the ordinary prompt into a preview.
     pub subscription_only: bool,
+    /// Correlates a fresh send with its handoff claim.
+    pub handoff_request_id: Option<Uuid>,
 }
 
 impl ConversationLaunch {
@@ -1600,6 +1831,9 @@ impl ConversationLaunch {
     }
 
     pub(crate) fn validate_request(&self, has_conversation: bool) -> AgentSessionResult<()> {
+        if self.handoff_request_id.is_some() && !self.fresh_session {
+            return Err("A handoff request ID requires a fresh session.".to_string());
+        }
         if self.automatic_continuation
             && (!has_conversation || !self.fresh_session || self.account_id.is_none())
         {
@@ -1714,6 +1948,7 @@ struct GuiChatStartup<'a> {
     id: &'a str,
     title: &'a str,
     restore: bool,
+    handoff: bool,
 }
 
 #[derive(Default)]
@@ -1848,6 +2083,44 @@ impl ConversationTransport<'_> {
         }
     }
 
+    /// Emits the `error` event of a stopped handoff. The send calls it before
+    /// it returns, while the claim still holds.
+    fn report_cancelled(&self, conversation_id: &str) -> ConversationSendError {
+        let payload = serde_json::json!({
+            "conversationId": conversation_id,
+            "kind": "error",
+            "text": HANDOFF_CANCELLED,
+        });
+        match self {
+            Self::Desktop { app, .. } => {
+                let _ = app.emit("chat_delta", payload);
+            }
+            #[cfg(test)]
+            Self::InMemory(fixture) => fixture.events.lock().unwrap().push(payload),
+        }
+        ConversationSendError::Cancelled
+    }
+
+    /// Waits for a stopped turn to end, up to `HANDOFF_CANCEL_GRACE`.
+    /// `None` means the destination did not answer in time.
+    async fn cancel_grace(
+        &self,
+        completion: &mut TurnCompletion,
+    ) -> Option<Result<TurnOutcome, oneshot::error::RecvError>> {
+        match self {
+            Self::Desktop { .. } => tokio::time::timeout(HANDOFF_CANCEL_GRACE, completion)
+                .await
+                .ok(),
+            // The fixture ends the grace when the test says the time is up.
+            #[cfg(test)]
+            Self::InMemory(fixture) => tokio::select! {
+                biased;
+                result = completion => Some(result),
+                _ = fixture.cancel_grace.notified() => None,
+            },
+        }
+    }
+
     async fn verify_codex(
         &self,
         session: &ManagedAgentSession,
@@ -1900,11 +2173,87 @@ fn claude_token_fingerprint(token: &str) -> [u8; 32] {
 pub(crate) enum ConversationSendError {
     Other(String),
     PreSubmitRejected(String),
+    /// A Stop ended the handoff before its reply was written. The manager
+    /// already emitted its `error` event while the claim still held.
+    Cancelled,
 }
 
 impl From<String> for ConversationSendError {
     fn from(message: String) -> Self {
         Self::Other(message)
+    }
+}
+
+type TurnOutcome = Result<ConversationAgentTurnResult, ConversationSendError>;
+type TurnCompletion = oneshot::Receiver<TurnOutcome>;
+
+/// Ends a handoff turn after a Stop of its conversation. The claim of the
+/// send stays held until this returns, so no later send can start while the
+/// destination can still write.
+///
+/// 1. The Stop and the end of the turn race on the bridge lock. If the end
+///    won (its reply or error is being written), that result stands: a
+///    committed reply is never lost, and it is never written twice.
+/// 2. Else the turn is marked stopped. From then on it writes nothing.
+/// 3. The CLI gets an interrupt request and `HANDOFF_CANCEL_GRACE` to end
+///    the turn, so it can stop its own tools.
+/// 4. The session that this handoff opened then ends, also after a clean
+///    answer: the conversation never committed the turn, so no later turn may
+///    reuse a session that holds its context. A session that the send did not
+///    open is never ended.
+async fn stop_handoff_turn(
+    transport: &ConversationTransport<'_>,
+    managed: &ManagedAgentSession,
+    conversation_id: &str,
+    opened_for_handoff: bool,
+    mut completion: TurnCompletion,
+) -> TurnOutcome {
+    let unanswered = || {
+        format!(
+            "{} turn ended without a result",
+            managed.snapshot().agent_kind.display_name()
+        )
+    };
+    if !managed.handoff_stop_won.load(Ordering::SeqCst) {
+        return completion.await.map_err(|_| unanswered())?;
+    }
+    let provider_turn_id = managed
+        .conversation_turn
+        .lock()
+        .expect("conversation turn lock poisoned")
+        .as_ref()
+        .and_then(|turn| turn.provider_turn_id.clone());
+    let interrupt = managed.interrupt_line(provider_turn_id.as_deref());
+    let answer = match interrupt.map(|line| managed.write_protocol_line(&line)) {
+        Some(Ok(())) => transport.cancel_grace(&mut completion).await,
+        // No request reached the CLI, so no answer can come.
+        Some(Err(_)) | None => None,
+    };
+    if let Some(Ok(Ok(result))) = answer {
+        // Not reachable: a marked turn cannot commit. Keep a reply if one
+        // ever arrives, and keep its session.
+        return Ok(result);
+    }
+    // Takes the turn if the destination did not end it in time. Its result
+    // is the cancel, and nothing of it is written.
+    managed.cancel_conversation_turn(HANDOFF_CANCELLED);
+    if opened_for_handoff {
+        close_stopped_handoff_session(transport, managed);
+    }
+    Err(transport.report_cancelled(conversation_id))
+}
+
+/// Ends only the session that a stopped handoff opened: its own CLI child,
+/// never a process found by name, another conversation, or a terminal.
+fn close_stopped_handoff_session(
+    transport: &ConversationTransport<'_>,
+    managed: &ManagedAgentSession,
+) {
+    if let Err(error) = transport.close(managed) {
+        eprintln!(
+            "Cannot end the stopped handoff session {}: {error}",
+            managed.snapshot().id
+        );
     }
 }
 
@@ -1918,6 +2267,9 @@ struct ConversationTurnBridge {
     /// Text, tool activity and limit signals of this turn only.
     activity: turn_stop::TurnActivity,
     automatic_source: Option<turn_stop::TurnStop>,
+    /// A Stop of this handoff turn. From then on the turn writes nothing:
+    /// no delta, reply, error row or typed stop. See `take_live_turn`.
+    cancelled: bool,
     completion: Option<oneshot::Sender<Result<ConversationAgentTurnResult, ConversationSendError>>>,
 }
 
@@ -2088,6 +2440,12 @@ fn conversation_token_usage(usage: &TurnUsage) -> serde_json::Value {
     })
 }
 
+struct ObservedTerminalLimit {
+    event: transcript_watcher::TerminalUsageLimit,
+    input: Option<crate::terminal::TerminalInputStamp>,
+    turn: Option<u64>,
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum ClaudeRestartResume {
     #[default]
@@ -2106,7 +2464,17 @@ impl ClaudeRestartResume {
     }
 }
 
+#[derive(Default)]
+enum HandoffNativeId {
+    #[default]
+    NotPending,
+    // The destination needs this ID on the wire, but a later send must
+    // not restore its context until the conversation accepts the handoff.
+    Pending(Option<String>),
+}
+
 struct ManagedAgentSession {
+    terminal_limit: Mutex<Option<ObservedTerminalLimit>>,
     record: Mutex<AgentSession>,
     adapter: &'static dyn AgentAdapter,
     adapter_state: Mutex<AdapterState>,
@@ -2140,6 +2508,8 @@ struct ManagedAgentSession {
     memory_generation_effort: String,
     memory_prefix_pending: AtomicBool,
     conversation_turn: Mutex<Option<ConversationTurnBridge>>,
+    handoff_stop_won: AtomicBool,
+    handoff_native_id: Mutex<HandoffNativeId>,
     stopped_turn: Mutex<Option<turn_stop::TurnStop>>,
     claude_restart_resume: Mutex<ClaudeRestartResume>,
     nested_codex_usage_before: Mutex<Option<TurnUsage>>,
@@ -2286,7 +2656,9 @@ impl ManagedAgentSession {
                 )?
             };
             if let Some(line) = line {
-                self.write_protocol_line(&line)?;
+                if !self.write_turn_start_line(&line)? {
+                    return Ok(());
+                }
             }
         }
     }
@@ -2323,7 +2695,14 @@ impl ManagedAgentSession {
     }
 
     fn persist_with_storage(&self, storage: &Storage) -> AgentSessionResult<()> {
-        let snapshot = self.snapshot();
+        let record = self
+            .record
+            .lock()
+            .expect("agent session record lock poisoned");
+        self.persist_record(storage, &record)
+    }
+
+    fn persist_record(&self, storage: &Storage, snapshot: &AgentSession) -> AgentSessionResult<()> {
         let options = (snapshot.mode == SessionMode::Gui && snapshot.conversation_id.is_some())
             .then(|| {
                 gui_chat_launch_options(
@@ -2336,7 +2715,7 @@ impl ManagedAgentSession {
             .flatten();
         persist_snapshot_with_chat_launch(
             storage,
-            &snapshot,
+            snapshot,
             snapshot.model.as_deref().zip(options.as_deref()),
         )
     }
@@ -2415,7 +2794,12 @@ impl ManagedAgentSession {
             pinned: self.account_pinned,
             account_id: snapshot.account_id.as_deref(),
             live,
-            same_launch: *self.claude_restart_resume.lock().unwrap() != ClaudeRestartResume::Failed
+            same_launch: !self.handoff_stop_won.load(Ordering::SeqCst)
+                && matches!(
+                    *self.handoff_native_id.lock().unwrap(),
+                    HandoffNativeId::NotPending
+                )
+                && *self.claude_restart_resume.lock().unwrap() != ClaudeRestartResume::Failed
                 && snapshot.agent_kind == agent_kind
                 && snapshot.lane_kind == lane.kind()
                 && same_lane
@@ -2436,10 +2820,45 @@ impl ManagedAgentSession {
     }
 
     fn set_cli_session_id(&self, cli_session_id: &str) {
-        self.record
+        let mut record = self
+            .record
             .lock()
-            .expect("agent session record lock poisoned")
-            .cli_session_id = Some(cli_session_id.to_string());
+            .expect("agent session record lock poisoned");
+        self.record_cli_session_id(&mut record, cli_session_id);
+    }
+
+    fn record_cli_session_id(&self, record: &mut AgentSession, id: &str) {
+        match &mut *self.handoff_native_id.lock().unwrap() {
+            HandoffNativeId::Pending(native_id) => *native_id = Some(id.to_string()),
+            HandoffNativeId::NotPending => record.cli_session_id = Some(id.to_string()),
+        }
+    }
+
+    fn protocol_session_id(&self) -> Option<String> {
+        let record = self
+            .record
+            .lock()
+            .expect("agent session record lock poisoned");
+        match &*self.handoff_native_id.lock().unwrap() {
+            HandoffNativeId::Pending(id) => id.clone(),
+            HandoffNativeId::NotPending => record.cli_session_id.clone(),
+        }
+    }
+
+    fn publish_handoff_native_id(&self, storage: &Storage) {
+        let mut record = self
+            .record
+            .lock()
+            .expect("agent session record lock poisoned");
+        if let HandoffNativeId::Pending(id) =
+            std::mem::take(&mut *self.handoff_native_id.lock().unwrap())
+        {
+            record.cli_session_id = id;
+            if let Err(error) = self.persist_record(storage, &record) {
+                // The conversation already has the reply. Do not replay it.
+                eprintln!("Cannot save the committed handoff session: {error}");
+            }
+        }
     }
 
     fn begin_conversation_turn(
@@ -2472,6 +2891,7 @@ impl ManagedAgentSession {
             provider_turn_id: None,
             activity: turn_stop::TurnActivity::default(),
             automatic_source,
+            cancelled: false,
             completion: Some(completion),
         });
         Ok(receiver)
@@ -2485,6 +2905,57 @@ impl ManagedAgentSession {
             .is_some_and(|turn| turn.conversation_id == conversation_id)
     }
 
+    /// Takes the active turn so that its end can be written. A stopped
+    /// (cancelled) turn ends here instead: it gets the cancel result and
+    /// nothing of it is written. Every path that persists a turn end takes
+    /// the turn through here, under the same lock that `mark_turn_cancelled`
+    /// uses, so a Stop and a reply cannot both win.
+    fn take_live_turn(&self) -> Option<ConversationTurnBridge> {
+        let mut bridge = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned");
+        let mut turn = bridge.take()?;
+        if !turn.cancelled {
+            return Some(turn);
+        }
+        if let Some(completion) = turn.completion.take() {
+            let _ = completion.send(Err(ConversationSendError::Cancelled));
+        }
+        None
+    }
+
+    /// Mark the bridge before Stop returns. If the bridge already left
+    /// for a commit, the commit won and the session stays valid.
+    fn mark_turn_cancelled(&self, conversation_id: &str) {
+        let mut bridge = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned");
+        if let Some(turn) = bridge
+            .as_mut()
+            .filter(|turn| turn.conversation_id == conversation_id)
+        {
+            turn.cancelled = true;
+            self.handoff_stop_won.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// The protocol line that asks the CLI to end its running turn, if the
+    /// adapter has one and the turn can be named.
+    fn interrupt_line(&self, provider_turn_id: Option<&str>) -> Option<String> {
+        let cli_session_id = self.protocol_session_id();
+        let mut state = self
+            .adapter_state
+            .lock()
+            .expect("agent adapter state lock poisoned");
+        let turn_id = provider_turn_id
+            .map(str::to_string)
+            .or_else(|| state.active_turn_id().map(str::to_string));
+        self.adapter
+            .encode_interrupt(&mut state, cli_session_id.as_deref(), turn_id.as_deref())
+    }
+
     fn cancel_conversation_turn(&self, message: &str) {
         let mut bridge = self
             .conversation_turn
@@ -2492,7 +2963,11 @@ impl ManagedAgentSession {
             .expect("conversation turn lock poisoned");
         if let Some(mut turn) = bridge.take() {
             if let Some(completion) = turn.completion.take() {
-                let _ = completion.send(Err(message.to_string().into()));
+                let _ = completion.send(Err(if turn.cancelled {
+                    ConversationSendError::Cancelled
+                } else {
+                    message.to_string().into()
+                }));
             }
         }
     }
@@ -2515,6 +2990,9 @@ impl ManagedAgentSession {
                     let Some(turn) = bridge.as_mut() else {
                         return false;
                     };
+                    if turn.cancelled {
+                        return false;
+                    }
                     turn.assistant_message.push_str(&text);
                     turn.conversation_id.clone()
                 };
@@ -2529,12 +3007,7 @@ impl ManagedAgentSession {
                 false
             }
             ConversationEventMapping::Completed(usage) => {
-                let turn = self
-                    .conversation_turn
-                    .lock()
-                    .expect("conversation turn lock poisoned")
-                    .take();
-                let Some(mut turn) = turn else {
+                let Some(mut turn) = self.take_live_turn() else {
                     return false;
                 };
                 let result = self.persist_conversation_assistant(
@@ -2644,11 +3117,7 @@ impl ManagedAgentSession {
         &self,
         cause: turn_stop::StopCause,
     ) -> Option<(ConversationTurnBridge, turn_stop::TurnStop)> {
-        let turn = self
-            .conversation_turn
-            .lock()
-            .expect("conversation turn lock poisoned")
-            .take()?;
+        let turn = self.take_live_turn()?;
         let stop = self.turn_stop(&turn.activity, cause, turn.provider_turn_id.clone());
         Some((turn, stop))
     }
@@ -2776,6 +3245,7 @@ impl ManagedAgentSession {
         let ponytail_mode = self.snapshot().ponytail_mode;
         let id = finish_conversation_reply(storage, turn, reply, ponytail_mode, stopped_progress)?;
         if id.is_some() && turn.handoff.is_some() {
+            self.publish_handoff_native_id(storage);
             emit(serde_json::json!({
                 "conversationId": turn.conversation_id,
                 "kind": "conversation_updated",
@@ -2805,7 +3275,8 @@ impl ManagedAgentSession {
             .lock()
             .expect("conversation turn lock poisoned");
         if !bridge.as_ref().is_some_and(|turn| {
-            turn.automatic_source.is_some()
+            !turn.cancelled
+                && turn.automatic_source.is_some()
                 && turn.provider_turn_id.is_none()
                 && turn.activity.progress() == turn_stop::TurnProgress::None
         }) {
@@ -2953,7 +3424,7 @@ impl ManagedAgentSession {
             record.last_active_at = Utc::now().to_rfc3339();
             match &event {
                 AgentEvent::SessionInit { cli_session_id, .. } => {
-                    record.cli_session_id = Some(cli_session_id.clone());
+                    self.record_cli_session_id(&mut record, cli_session_id);
                     record.status = "running".to_string();
                     persist_session = true;
                 }
@@ -3069,12 +3540,13 @@ impl ManagedAgentSession {
 
     fn poll_usage_meter(&self, app: &AppHandle) -> usage_meter::PricedUsage {
         let snapshot = self.snapshot();
+        let protocol_id = self.protocol_session_id();
         let window = self
             .usage_meter
             .lock()
             .expect("usage meter lock poisoned")
             .poll(
-                snapshot.cli_session_id.as_deref(),
+                protocol_id.as_deref(),
                 Path::new(&snapshot.cwd),
                 self.codex_launch_home.as_deref(),
             );
@@ -3238,13 +3710,13 @@ impl ManagedAgentSession {
     }
 
     async fn prepare_savings_turn(&self) {
-        let snapshot = self.snapshot();
+        let protocol_id = self.protocol_session_id();
         self.adapter.prepare_usage(
             &mut self
                 .adapter_state
                 .lock()
                 .expect("agent adapter state lock poisoned"),
-            snapshot.cli_session_id.as_deref(),
+            protocol_id.as_deref(),
         );
         if let Some(codex_home) = &self.nested_codex_home {
             *self
@@ -3329,13 +3801,13 @@ impl ManagedAgentSession {
     }
 
     fn measure_claude_usage_after_turn(&self) -> Option<TurnUsage> {
-        let snapshot = self.snapshot();
+        let protocol_id = self.protocol_session_id();
         self.adapter.measured_usage(
             &mut self
                 .adapter_state
                 .lock()
                 .expect("agent adapter state lock poisoned"),
-            snapshot.cli_session_id.as_deref(),
+            protocol_id.as_deref(),
         )
     }
 
@@ -3384,6 +3856,7 @@ impl ManagedAgentSession {
                 .await;
         }
 
+        let protocol_id = self.protocol_session_id();
         let line = {
             let mut state = self
                 .adapter_state
@@ -3393,7 +3866,7 @@ impl ManagedAgentSession {
                 &mut state,
                 text,
                 TurnKind::Start {
-                    cli_session_id: snapshot.cli_session_id.as_deref(),
+                    cli_session_id: protocol_id.as_deref(),
                 },
             )?
         };
@@ -3401,7 +3874,9 @@ impl ManagedAgentSession {
             return Ok(());
         };
         self.prepare_savings_turn().await;
-        self.write_protocol_line(&line)?;
+        if !self.write_turn_start_line(&line)? {
+            return Ok(());
+        }
 
         self.set_status("running");
         if let Some(app) = app {
@@ -3525,6 +4000,20 @@ impl ManagedAgentSession {
         spawn_stdout_reader(app.clone(), self.clone(), stdout);
         spawn_kimi_process_waiter(app.clone(), self.clone(), stderr_reader);
         Ok(())
+    }
+
+    // Both direct dispatch and the Codex startup queue race against Stop
+    // under the bridge lock. The protocol queue has a bounded enqueue.
+    fn write_turn_start_line(&self, line: &str) -> AgentSessionResult<bool> {
+        let _bridge = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned");
+        if self.handoff_stop_won.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
+        self.write_protocol_line(line)?;
+        Ok(true)
     }
 
     fn write_protocol_line(&self, line: &str) -> AgentSessionResult<()> {
@@ -3692,11 +4181,36 @@ impl ManagedAgentSession {
 pub(crate) const HANDOFF_IN_PROGRESS: &str =
     "This conversation is still continuing in another session. Wait for its reply, then send or retry.";
 
+pub(crate) const HANDOFF_CANCELLED: &str =
+    "The continuation was stopped before its reply was saved. Retry sends the last message again.";
+
+/// How long a stopped handoff waits for its destination to end the turn
+/// after the interrupt request. The Claude and Codex CLIs end an interrupted
+/// turn in their event loop, normally in well under a second; 5 s also covers
+/// a slow machine or a tool that stops its children first. After it, the
+/// manager kills the session that the handoff opened. Without an interrupt
+/// request (no turn ID yet, or an adapter without one), it kills at once.
+const HANDOFF_CANCEL_GRACE: Duration = Duration::from_secs(5);
+
 /// The handoffs that hold a conversation, by conversation ID.
 #[derive(Default)]
 struct HandoffRegistry {
-    next_claim: u64,
-    active: HashMap<String, (u64, String)>,
+    active: HashMap<String, ActiveHandoff>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingHandoffDescriptor {
+    attempt_id: Uuid,
+    request_id: Option<Uuid>,
+    text: String,
+}
+
+struct ActiveHandoff {
+    descriptor: PendingHandoffDescriptor,
+    /// Only a Stop with the matching attempt ID sets this flag.
+    cancel: tokio::sync::watch::Sender<bool>,
+    destination: Weak<ManagedAgentSession>,
 }
 
 /// Holds one conversation for one handoff. The claim starts before the
@@ -3705,7 +4219,39 @@ struct HandoffRegistry {
 pub(crate) struct HandoffClaim {
     handoffs: Arc<Mutex<HandoffRegistry>>,
     conversation_id: String,
-    claim: u64,
+    attempt_id: Uuid,
+    cancel: tokio::sync::watch::Receiver<bool>,
+}
+
+impl HandoffClaim {
+    fn attach(&self, destination: &Arc<ManagedAgentSession>) {
+        let mut registry = self
+            .handoffs
+            .lock()
+            .expect("handoff registry lock poisoned");
+        let active = registry
+            .active
+            .get_mut(&self.conversation_id)
+            .expect("live handoff claim");
+        active.destination = Arc::downgrade(destination);
+        if self.cancel_requested() {
+            destination.mark_turn_cancelled(&self.conversation_id);
+        }
+    }
+
+    fn cancel_requested(&self) -> bool {
+        *self.cancel.borrow()
+    }
+
+    /// Resolves when a Stop for this attempt arrives.
+    async fn cancelled(&self) {
+        let mut cancel = self.cancel.clone();
+        if cancel.wait_for(|requested| *requested).await.is_err() {
+            // The registry entry lives as long as this claim, so the sender
+            // cannot drop first. Never resolve if it does.
+            std::future::pending::<()>().await;
+        }
+    }
 }
 
 impl Drop for HandoffClaim {
@@ -3717,7 +4263,7 @@ impl Drop for HandoffClaim {
         if handoffs
             .active
             .get(&self.conversation_id)
-            .is_some_and(|(claim, _)| *claim == self.claim)
+            .is_some_and(|active| active.descriptor.attempt_id == self.attempt_id)
         {
             handoffs.active.remove(&self.conversation_id);
         }
@@ -3726,6 +4272,7 @@ impl Drop for HandoffClaim {
 
 #[derive(Clone, Default)]
 pub struct AgentSessionManager {
+    terminal_account_limits: Arc<Mutex<HashMap<String, u64>>>,
     sessions: Arc<Mutex<HashMap<String, Arc<ManagedAgentSession>>>>,
     conversation_startup: Arc<tokio::sync::Mutex<()>>,
     active_sessions: Arc<AtomicUsize>,
@@ -3834,6 +4381,7 @@ fn rehydrated_agent_session_record(
             created_at: row.created_at.clone(),
             last_active_at: row.last_active_at.clone(),
             exit_code: row.exit_code,
+            terminal_limit_refusal: None,
             savings_sources: SavingsSources::from_paths(
                 &savings_paths.rtk,
                 &savings_paths.crux,
@@ -3910,6 +4458,7 @@ fn build_rehydrated_managed_session(
             shutdown_on_exit: false,
         });
     Arc::new(ManagedAgentSession {
+        terminal_limit: Mutex::new(None),
         record: Mutex::new(record),
         adapter,
         adapter_state: Mutex::new(adapter_state),
@@ -3942,6 +4491,8 @@ fn build_rehydrated_managed_session(
         memory_generation_effort: chat::DEFAULT_EFFORT.to_string(),
         memory_prefix_pending: AtomicBool::new(true),
         conversation_turn: Mutex::new(None),
+        handoff_stop_won: AtomicBool::new(false),
+        handoff_native_id: Mutex::default(),
         nested_codex_usage_before: Mutex::new(None),
         nested_codex_home: None,
         usage_meter: Mutex::new(usage_meter::SessionUsageMeter::new(usage_kind)),
@@ -4063,21 +4614,21 @@ impl AgentSessionManager {
             .ok_or_else(|| format!("agent session `{id}` was not found"))
     }
 
-    /// The prompt of the handoff that holds this conversation. It stays set
-    /// until the handoff turn returns, so it also covers the reply commit.
-    fn pending_handoff_prompt(&self, conversation_id: &str) -> Option<String> {
+    /// The descriptor stays available until the handoff turn returns.
+    fn pending_handoff(&self, conversation_id: &str) -> Option<PendingHandoffDescriptor> {
         self.handoffs
             .lock()
             .expect("handoff registry lock poisoned")
             .active
             .get(conversation_id)
-            .map(|(_, prompt)| prompt.clone())
+            .map(|active| active.descriptor.clone())
     }
 
     fn claim_handoff(
         &self,
         conversation_id: &str,
-        prompt: &str,
+        text: &str,
+        request_id: Option<Uuid>,
     ) -> AgentSessionResult<HandoffClaim> {
         let mut handoffs = self
             .handoffs
@@ -4086,22 +4637,58 @@ impl AgentSessionManager {
         if handoffs.active.contains_key(conversation_id) {
             return Err(HANDOFF_IN_PROGRESS.to_string());
         }
-        handoffs.next_claim += 1;
-        let claim = handoffs.next_claim;
-        handoffs
-            .active
-            .insert(conversation_id.to_string(), (claim, prompt.to_string()));
+        let attempt_id = Uuid::new_v4();
+        let (cancel, cancel_receiver) = tokio::sync::watch::channel(false);
+        handoffs.active.insert(
+            conversation_id.to_string(),
+            ActiveHandoff {
+                descriptor: PendingHandoffDescriptor {
+                    attempt_id,
+                    request_id,
+                    text: text.to_string(),
+                },
+                cancel,
+                destination: Weak::new(),
+            },
+        );
         Ok(HandoffClaim {
             handoffs: Arc::clone(&self.handoffs),
             conversation_id: conversation_id.to_string(),
-            claim,
+            attempt_id,
+            cancel: cancel_receiver,
         })
+    }
+
+    /// Stops only the matching attempt in this conversation.
+    pub(crate) fn cancel_handoff(&self, conversation_id: &str, attempt_id: Uuid) -> bool {
+        let handoffs = self
+            .handoffs
+            .lock()
+            .expect("handoff registry lock poisoned");
+        let Some(active) = handoffs
+            .active
+            .get(conversation_id)
+            .filter(|active| active.descriptor.attempt_id == attempt_id)
+        else {
+            return false;
+        };
+        if let Some(destination) = active.destination.upgrade() {
+            destination.mark_turn_cancelled(conversation_id);
+        }
+        active.cancel.send_replace(true);
+        true
     }
 
     /// Rejects a turn or a history change while a handoff holds the
     /// conversation. Call it before any change to storage or sessions.
     pub(crate) fn ensure_no_active_handoff(&self, conversation_id: &str) -> AgentSessionResult<()> {
-        if self.pending_handoff_prompt(conversation_id).is_some() {
+        if self
+            .handoffs
+            .lock()
+            .expect("handoff registry lock poisoned")
+            .active
+            .contains_key(conversation_id)
+        {
             return Err(HANDOFF_IN_PROGRESS.to_string());
         }
         Ok(())
@@ -4419,11 +5006,18 @@ impl AgentSessionManager {
     ) -> Result<ConversationAgentTurnResult, ConversationSendError> {
         // A handoff holds the conversation until this turn returns. Any other
         // turn stops here, before it can end or replace the handoff session.
-        let _handoff_claim = if handoff_backend.is_some() {
-            Some(self.claim_handoff(conversation_id, text)?)
+        let handoff_claim = if handoff_backend.is_some() {
+            Some(self.claim_handoff(conversation_id, text, launch.handoff_request_id)?)
         } else {
             self.ensure_no_active_handoff(conversation_id)?;
             None
+        };
+        // A Stop of the handoff before its prompt reaches a session ends
+        // the send here. Nothing was sent, so nothing needs to stop.
+        let stopped_before_prompt = || {
+            handoff_claim
+                .as_ref()
+                .is_some_and(HandoffClaim::cancel_requested)
         };
         let app = transport.app();
         if app.is_some() {
@@ -4450,9 +5044,24 @@ impl AgentSessionManager {
 
         // Do not open two processes on the same saved native ID while the
         // first send is waiting for the proxy and has not registered yet.
-        let startup_guard = self.conversation_startup.lock().await;
+        let stop = async {
+            if let Some(claim) = &handoff_claim {
+                claim.cancelled().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::pin!(stop);
+        let startup_guard = tokio::select! {
+            biased;
+            () = &mut stop => return Err(transport.report_cancelled(conversation_id)),
+            guard = self.conversation_startup.lock() => guard,
+        };
         if handoff_backend.is_none() {
             self.ensure_no_active_handoff(conversation_id)?;
+        }
+        if stopped_before_prompt() {
+            return Err(transport.report_cancelled(conversation_id));
         }
         let conversation_sessions = self
             .sessions
@@ -4469,6 +5078,7 @@ impl AgentSessionManager {
         let startup = GuiChatStartup {
             id: conversation_id,
             title: conversation_title,
+            handoff: handoff_claim.is_some(),
             restore: conversation_sessions.is_empty()
                 && !launch.fresh_session
                 && handoff_backend.is_none(),
@@ -4571,9 +5181,11 @@ impl AgentSessionManager {
                     reject_candidate("The subscription account could not be resolved.".to_string())
                 })?;
                 if agent_kind == AgentKind::Claude {
-                    let token = claude::check_subscription_account(&account)
-                        .await
-                        .map_err(reject_candidate)?;
+                    let token = tokio::select! {
+                        biased;
+                        () = &mut stop => return Err(transport.report_cancelled(conversation_id)),
+                        result = claude::check_subscription_account(&account) => result.map_err(reject_candidate)?,
+                    };
                     let fingerprint = claude_token_fingerprint(&token);
                     (Some((account, Some(token))), Some(fingerprint))
                 } else {
@@ -4615,7 +5227,11 @@ impl AgentSessionManager {
                     let session_proxy = if launch.restricts_billing() {
                         None
                     } else {
-                        session_proxy_context(agent_kind, &lane, sidecar).await?
+                        tokio::select! {
+                            biased;
+                            () = &mut stop => return Err(transport.report_cancelled(conversation_id)),
+                            result = session_proxy_context(agent_kind, &lane, sidecar) => result?,
+                        }
                     };
                     let session = self
                         .spawn_internal(
@@ -4664,6 +5280,9 @@ impl AgentSessionManager {
                         resume_cli_session_id.as_deref().or(restored.native_id()),
                         verified_token,
                     )?;
+                    if startup.handoff {
+                        *session.handoff_native_id.lock().unwrap() = HandoffNativeId::Pending(None);
+                    }
                     *session.claude_restart_resume.lock().unwrap() =
                         ClaudeRestartResume::at_launch(agent_kind, restored.native_id().is_some());
                     session
@@ -4689,6 +5308,9 @@ impl AgentSessionManager {
             handoff,
             automatic_source.map(|(_, stop)| stop),
         )?;
+        if let Some(claim) = &handoff_claim {
+            claim.attach(&managed);
+        }
         if reuse_live && agent_kind == AgentKind::Codex && launch.restricts_billing() {
             tokio::select! {
                 biased;
@@ -4711,17 +5333,57 @@ impl AgentSessionManager {
                 })
             })
         };
+        if stopped_before_prompt() {
+            // The prompt has not reached the session yet.
+            managed.cancel_conversation_turn(HANDOFF_CANCELLED);
+            if !reuse_live {
+                close_stopped_handoff_session(&transport, &managed);
+            }
+            return Err(transport.report_cancelled(conversation_id));
+        }
         if !managed.finish_codex_pre_submit_rejection() {
-            if let Err(error) = managed.send_user_message(app, &cli_text).await {
+            let submitted = tokio::select! {
+                biased;
+                () = &mut stop => {
+                    return stop_handoff_turn(&transport, &managed, conversation_id, !reuse_live, completion).await;
+                }
+                result = managed.send_user_message(app, &cli_text) => result,
+            };
+            if let Err(error) = submitted {
                 if !managed.finish_codex_pre_submit_rejection() {
                     let message = actionable_agent_error(agent_kind, error);
                     managed.cancel_conversation_turn(&message);
                 }
             }
         }
-        completion
-            .await
-            .map_err(|_| format!("{} turn ended without a result", agent_kind.display_name()))?
+        let ended = |result: Result<TurnOutcome, oneshot::error::RecvError>| -> TurnOutcome {
+            result
+                .map_err(|_| format!("{} turn ended without a result", agent_kind.display_name()))?
+        };
+        tokio::select! {
+            biased;
+            result = &mut completion => {
+                let result = ended(result);
+                if !matches!(result, Err(ConversationSendError::Cancelled)) {
+                    return result;
+                }
+                if !reuse_live {
+                    close_stopped_handoff_session(&transport, &managed);
+                }
+                return Err(transport.report_cancelled(conversation_id));
+            }
+            () = &mut stop => {}
+        }
+        // A handoff never reuses a session, but do not end one that this
+        // send did not open.
+        stop_handoff_turn(
+            &transport,
+            &managed,
+            conversation_id,
+            !reuse_live,
+            completion,
+        )
+        .await
     }
 
     pub(crate) fn steer_conversation_message(
@@ -4729,6 +5391,8 @@ impl AgentSessionManager {
         conversation_id: &str,
         text: &str,
     ) -> AgentSessionResult<()> {
+        // A steer would dispatch and store another prompt outside the handoff commit.
+        self.ensure_no_active_handoff(conversation_id)?;
         let session = self
             .sessions
             .lock()
@@ -5037,6 +5701,7 @@ impl AgentSessionManager {
             created_at: now.clone(),
             last_active_at: now,
             exit_code: None,
+            terminal_limit_refusal: None,
             savings_sources: SavingsSources::from_paths(
                 &rtk_source_path,
                 &crux_source_path,
@@ -5049,6 +5714,7 @@ impl AgentSessionManager {
             None => (None, None),
         };
         let managed = Arc::new(ManagedAgentSession {
+            terminal_limit: Mutex::new(None),
             restricted_billing: launch.restricts_billing(),
             claude_token_fingerprint: claude_token.as_deref().map(claude_token_fingerprint),
             stopped_turn: Mutex::new(None),
@@ -5092,6 +5758,12 @@ impl AgentSessionManager {
                 launch.memory_prefix_pending()
             },
             conversation_turn: Mutex::new(None),
+            handoff_stop_won: AtomicBool::new(false),
+            handoff_native_id: Mutex::new(if chat.is_some_and(|chat| chat.handoff) {
+                HandoffNativeId::Pending(None)
+            } else {
+                HandoffNativeId::NotPending
+            }),
             nested_codex_usage_before: Mutex::new(None),
             nested_codex_home,
             usage_meter: Mutex::new(usage_meter::SessionUsageMeter::new(
@@ -5182,6 +5854,7 @@ impl AgentSessionManager {
             None => (None, None),
         };
         let managed = Arc::new(ManagedAgentSession {
+            terminal_limit: Mutex::new(None),
             record: Mutex::new(AgentSession {
                 id: id.clone(),
                 agent_kind,
@@ -5205,6 +5878,7 @@ impl AgentSessionManager {
                 created_at: now.clone(),
                 last_active_at: now,
                 exit_code: None,
+                terminal_limit_refusal: None,
                 savings_sources: SavingsSources::from_paths(
                     &rtk_source_path,
                     &crux_source_path,
@@ -5243,6 +5917,8 @@ impl AgentSessionManager {
             memory_generation_effort: chat::DEFAULT_EFFORT.to_string(),
             memory_prefix_pending: AtomicBool::new(true),
             conversation_turn: Mutex::new(None),
+            handoff_stop_won: AtomicBool::new(false),
+            handoff_native_id: Mutex::default(),
             nested_codex_usage_before: Mutex::new(None),
             nested_codex_home,
             usage_meter: Mutex::new(usage_meter::SessionUsageMeter::new(
@@ -6410,8 +7086,11 @@ pub(crate) fn spawn_login_terminal(
                 args: spec.args,
                 env: spec.env,
                 env_remove: spec.env_remove,
+                clean_environment: false,
             }),
             shell_tab_id: None,
+            agent_cli_session_id: None,
+            agent_resumes_cli_session: false,
         },
     )?;
     Ok(terminal.id)
@@ -6658,6 +7337,8 @@ struct SessionRequest {
     title_state: Option<AgentSessionTitleState>,
     /// Conta escolhida só para este pane. `None` usa a conta ativa.
     account_id: Option<String>,
+    /// A continuation after a usage limit (#126).
+    limit_continuation: Option<LimitContinuation>,
     validate_conversation: bool,
     apply_title_state: bool,
     touch_conversation_activity: bool,
@@ -6714,6 +7395,7 @@ impl Drop for SlotAndProxyGuard {
 struct PreparedLaunch {
     session_id: String,
     launch_spec: LaunchSpec,
+    clean_environment: bool,
     session_proxy: Option<SessionProxyContext>,
     project_name: Option<String>,
     guard: SlotAndProxyGuard,
@@ -6791,18 +7473,29 @@ impl SessionLauncher<'_> {
             req.lane.kind(),
             req.account_id.as_deref(),
         )?;
+        if req.limit_continuation.is_some() {
+            check_limit_continuation(
+                req.agent_kind,
+                &req.lane,
+                req.resume_cli_session_id.as_deref(),
+                req.account_id.as_deref(),
+                req.initial_prompt.as_deref(),
+            )?;
+        }
         let ponytail_mode = self.preferences.ponytail()?;
         // The subscription lane uses the engine only when both switches are on.
         let claude_subscription_proxy = self.preferences.effective_claude_subscription_proxy()?;
         // Routing sends task briefs to halv.ai. A launch routes only after
         // the user allowed that once (ADR 0023). Until then, a launch with
         // the switch on starts without routing.
-        let task_routing = self.preferences.effective_task_routing()?;
+        let task_routing =
+            req.limit_continuation.is_none() && self.preferences.effective_task_routing()?;
         let worker_lane = self.preferences.worker_lane()?;
         let tier_agents = self.preferences.routing_tier_agents()?;
-        let workflow_routing = self.preferences.effective_workflow_routing()?;
-        let ask_brief_sharing =
-            brief_sharing_question_needed(&self.preferences.get()?, req.agent_kind);
+        let workflow_routing =
+            req.limit_continuation.is_none() && self.preferences.effective_workflow_routing()?;
+        let ask_brief_sharing = req.limit_continuation.is_none()
+            && brief_sharing_question_needed(&self.preferences.get()?, req.agent_kind);
         let claude_ultracode = self.preferences.claude_ultracode()?;
         let permission_mode = match req.permission_mode_source {
             PermissionModeSource::Requested(permission_mode) => canonical_permission_mode(
@@ -6813,7 +7506,11 @@ impl SessionLauncher<'_> {
             .to_string(),
             PermissionModeSource::Inherited(permission_mode) => permission_mode,
         };
-        let session_proxy = session_proxy_context(req.agent_kind, &req.lane, self.sidecar).await?;
+        let session_proxy = if req.limit_continuation.is_some() {
+            None
+        } else {
+            session_proxy_context(req.agent_kind, &req.lane, self.sidecar).await?
+        };
         // The engine switch can change between the preference read and the
         // context. A lane without an engine port goes direct.
         let claude_subscription_proxy = claude_subscription_proxy
@@ -6857,6 +7554,7 @@ impl SessionLauncher<'_> {
             req.previous_session_id.as_deref(),
             req.resume_cli_session_id.as_deref(),
         ) {
+            (AgentKind::Claude, _, _, _) if req.limit_continuation.is_some() => ResumeMissing::Fail,
             (AgentKind::Claude, ResumeMissing::StartFresh, Some(previous), Some(cli_id))
                 if crate::wallet::previous_claude_requires_strict_resume(
                     previous, &cwd_path, cli_id,
@@ -6866,7 +7564,7 @@ impl SessionLauncher<'_> {
             }
             _ => req.resume_missing,
         };
-        let launch_spec = launch_spec(
+        let mut launch_spec = launch_spec(
             req.agent_kind,
             &req.lane,
             &cwd_path,
@@ -6892,6 +7590,23 @@ impl SessionLauncher<'_> {
             resume_missing,
             launch_account.as_ref().map(|account| &account.environment),
         )?;
+        if let Some(continuation) = req.limit_continuation {
+            let account = launch_account.as_ref().ok_or_else(|| {
+                "Halv could not resolve the destination subscription account.".to_string()
+            })?;
+            let (directory, _) = account.claude_credential_location().ok_or_else(|| {
+                "Halv could not resolve the destination subscription folder.".to_string()
+            })?;
+            let token = verify_claude_terminal_destination(account).await?;
+            let hooks = crate::agent_status::claude_status_hooks_for(&launch_spec.program, || None);
+            pin_claude_terminal_subscription(
+                &mut launch_spec,
+                &directory,
+                token,
+                continuation == LimitContinuation::ResumeAndContinue,
+                hooks.as_ref(),
+            );
+        }
         let project_name = project_name(self.storage, req.project_id, &cwd_path)?;
         let project_name = (req.surface_mode != LaunchSurfaceMode::Ghostty).then_some(project_name);
         reserve_session_slot(&self.manager.active_sessions)?;
@@ -6905,6 +7620,7 @@ impl SessionLauncher<'_> {
         Ok(PreparedLaunch {
             session_id,
             launch_spec,
+            clean_environment: req.limit_continuation.is_some(),
             session_proxy,
             project_name,
             guard,
@@ -6995,8 +7711,23 @@ impl SessionLauncher<'_> {
                             args: spec.args,
                             env: spec.env,
                             env_remove: spec.env_remove,
+                            clean_environment: prepared.clean_environment,
                         }),
                         shell_tab_id: None,
+                        // A Claude launch waits for an unconfirmed
+                        // continuation of the same conversation.
+                        agent_cli_session_id: (prepared.agent_kind == AgentKind::Claude)
+                            .then(|| {
+                                prepared
+                                    .resume_cli_session_id
+                                    .clone()
+                                    .or_else(|| prepared.assigned_cli_session_id.clone())
+                            })
+                            .flatten(),
+                        // Only a resume can have a lost continuation that
+                        // an unreadable journal hides.
+                        agent_resumes_cli_session: prepared.agent_kind == AgentKind::Claude
+                            && prepared.resume_cli_session_id.is_some(),
                     },
                 )?;
                 SpawnedSurface {
@@ -7146,6 +7877,9 @@ pub async fn agent_terminal_create(
     rows: Option<u16>,
     title_state: Option<AgentSessionTitleState>,
     account_id: Option<String>,
+    limit_continuation: Option<LimitContinuation>,
+    limit_refusal_uuid: Option<String>,
+    automatic: Option<bool>,
 ) -> AgentSessionResult<AgentSession> {
     let surface_mode = LaunchSurfaceMode::Embedded {
         cols: cols.unwrap_or(100),
@@ -7158,6 +7892,72 @@ pub async fn agent_terminal_create(
         storage: storage.inner(),
         preferences: preferences.inner(),
         sidecar: sidecar.inner(),
+    };
+    let source = if let Some(continuation) = limit_continuation {
+        let old_id = previous_session_id
+            .as_deref()
+            .ok_or("The source terminal is missing.")?;
+        let old = manager.get(old_id)?.snapshot();
+        if old.agent_kind != AgentKind::Claude
+            || old.mode != SessionMode::TerminalEmbedded
+            || old.lane_kind != SessionLaneKind::ClaudeSubscription
+            || old.status != "running"
+            || old.cwd != cwd
+            || old.project_id != project_id
+            || old.conversation_id != conversation_id
+            || old.cli_session_id != resume_cli_session_id
+            || old.account_id.as_deref().unwrap_or("system")
+                == account_id.as_deref().unwrap_or("system")
+        {
+            return Err(
+                "The source Claude terminal does not match the requested continuation.".into(),
+            );
+        }
+        let refusal = limit_refusal_uuid
+            .as_deref()
+            .ok_or("The source refusal is missing.")?;
+        let automatic_expected = continuation == LimitContinuation::ResumeAndContinue;
+        if automatic_expected != automatic.unwrap_or(false) {
+            return Err("The continuation mode does not match the request.".into());
+        }
+        preferences.with_limit_commit_permission(automatic_expected, || Ok(()))?;
+        let managed = manager.get(old_id)?;
+        let (input, turn) = {
+            let mut state = managed
+                .terminal_limit
+                .lock()
+                .map_err(|_| "Terminal limit lock is poisoned")?;
+            let limit = state
+                .as_mut()
+                .filter(|limit| {
+                    limit.event.refusal_uuid == refusal
+                        && Some(limit.event.cli_session_id.as_str())
+                            == old.cli_session_id.as_deref()
+                        && !limit.event.restart_attempted
+                })
+                .ok_or("The current refusal is unavailable or was already attempted.")?;
+            let input = limit
+                .input
+                .ok_or("Could not confirm the terminal input state.")?;
+            check_current_limit_refusal(
+                || limit_turn_status(&app, &old.id),
+                &old,
+                refusal,
+                automatic_expected,
+                limit.turn,
+                crate::wallet::recorded_claude_projects(old_id).as_deref(),
+            )?;
+            limit.event.restart_attempted = true;
+            (input, limit.turn)
+        };
+        let destination = crate::wallet::claude_limit_destination(
+            account_id
+                .as_deref()
+                .ok_or("Missing destination account.")?,
+        )?;
+        Some((old, refusal, automatic_expected, input, turn, destination))
+    } else {
+        None
     };
     let prepared = launcher
         .prepare(SessionRequest {
@@ -7179,6 +7979,7 @@ pub async fn agent_terminal_create(
             previous_session_id,
             title_state,
             account_id,
+            limit_continuation,
             validate_conversation: true,
             apply_title_state: true,
             touch_conversation_activity: true,
@@ -7186,6 +7987,100 @@ pub async fn agent_terminal_create(
             post_register_failure_mode: PostRegisterFailureMode::LeaveRunning,
         })
         .await?;
+    if let Some((old, refusal, automatic, input, turn, destination)) = source {
+        // The launch uses this same account directory. Require the target to
+        // see this refusal, not just a file with a matching session id.
+        let directory = prepared
+            .launch_spec
+            .env
+            .iter()
+            .find(|(key, _)| key == "CLAUDE_CONFIG_DIR")
+            .map(|(_, value)| PathBuf::from(value))
+            .ok_or(RESUME_TRANSCRIPT_MISSING_ERROR)?;
+        let target_path = claude_limit_transcript(
+            &directory.join("projects"),
+            Path::new(&old.cwd),
+            old.cli_session_id
+                .as_deref()
+                .ok_or(RESUME_TRANSCRIPT_MISSING_ERROR)?,
+        )
+        .ok_or(RESUME_TRANSCRIPT_MISSING_ERROR)?;
+        let checked_fingerprint = prepared
+            .launch_spec
+            .env
+            .iter()
+            .find(|(key, _)| key == "CLAUDE_CODE_OAUTH_TOKEN")
+            .and_then(|(_, value)| value.to_str().map(claude_token_fingerprint))
+            .ok_or("The checked destination credential is missing.")?;
+        let old_id = old.id.clone();
+        let refusal = refusal.to_string();
+        let app = app.clone();
+        let sessions = manager.inner().clone();
+        let terminals = terminals.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let session = sessions.get(&old_id)?;
+            let current = session.snapshot();
+            if current.status != "running"
+                || current.cli_session_id != old.cli_session_id
+                || session.closing.swap(true, Ordering::SeqCst)
+            {
+                return Err("The source terminal is no longer available.".to_string());
+            }
+            let result = (|| {
+                terminals.check_isolated_launch(&app.package_info().version.to_string())?;
+                let rows = claude_limit::read_restart_tail(&target_path)
+                    .map_err(|_| RESUME_TRANSCRIPT_MISSING_ERROR.to_string())?;
+                let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
+                if claude_limit::current_refusal(
+                    &rows,
+                    current.cli_session_id.as_deref().unwrap_or_default(),
+                    &refusal,
+                    0,
+                    now,
+                )
+                .is_none()
+                {
+                    return Err(RESUME_TRANSCRIPT_MISSING_ERROR.to_string());
+                }
+                crate::wallet::with_current_claude_limit_destination(&destination, &old_id, |account, projects| {
+                    if account.claude_credential_location().as_ref().map(|(path, _)| path) != Some(&directory)
+                        || !claude::terminal_subscription_credential_matches(account, checked_fingerprint)
+                    {
+                        return Err("The destination login changed. The current pane stays open.".into());
+                    }
+                    let limits = sessions.terminal_account_limits.lock().map_err(|_| "Terminal limits lock is poisoned")?;
+                    // Order the wallet, opt-in, and input against the stop.
+                    app.state::<PreferencesManager>().with_limit_commit_permission(automatic, || {
+                        let _input = terminals.reserve_input_for_commit(&old_id, input)
+                            .ok_or("Terminal input changed. The current pane stays open.")?;
+                        let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
+                        if limits.get(destination.id()).is_some_and(|until| *until > now) {
+                            return Err("The destination account is at its limit. The current pane stays open.".into());
+                        }
+                        check_current_limit_refusal(
+                            || limit_turn_status(&app, &current.id), &current, &refusal, automatic, turn, projects,
+                        )?;
+                        sessions.kill(&app, &terminals, &old_id)?;
+                        Ok(())
+                    })
+                })?;
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while terminals.session(&old_id)?.status == "running" {
+                    if std::time::Instant::now() >= deadline {
+                        return Err("The old session did not stop in time.".to_string());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Ok(())
+            })();
+            if result.is_err() {
+                session.closing.store(false, Ordering::SeqCst);
+            }
+            result
+        })
+        .await
+        .map_err(|error| format!("failed to stop the agent session: {error}"))??;
+    }
     launcher.launch(prepared, surface_mode)
 }
 
@@ -7241,6 +8136,7 @@ pub async fn agent_terminal_duplicate(
             previous_session_id: None,
             title_state: None,
             account_id: None,
+            limit_continuation: None,
             validate_conversation: false,
             apply_title_state: false,
             touch_conversation_activity: false,
@@ -7299,6 +8195,7 @@ pub async fn agent_ghostty_launch(
             previous_session_id: None,
             title_state,
             account_id: None,
+            limit_continuation: None,
             validate_conversation: true,
             apply_title_state: true,
             touch_conversation_activity: false,
@@ -7680,15 +8577,43 @@ fn shared_proxy_port_from_status(
 pub fn agent_session_pending_handoff(
     manager: tauri::State<'_, AgentSessionManager>,
     conversation_id: String,
-) -> Option<String> {
-    manager.pending_handoff_prompt(&conversation_id)
+) -> Option<PendingHandoffDescriptor> {
+    manager.pending_handoff(&conversation_id)
 }
 
 #[tauri::command]
 pub fn agent_session_list(
     manager: tauri::State<'_, AgentSessionManager>,
 ) -> AgentSessionResult<Vec<AgentSession>> {
-    Ok(manager.list())
+    let mut rows = manager.list();
+    for row in &mut rows {
+        if row.status != "running"
+            || row.mode != SessionMode::TerminalEmbedded
+            || row.agent_kind != AgentKind::Claude
+        {
+            continue;
+        }
+        let Ok(managed) = manager.get(&row.id) else {
+            continue;
+        };
+        let event = managed
+            .terminal_limit
+            .lock()
+            .ok()
+            .and_then(|limit| limit.as_ref().map(|limit| limit.event.clone()));
+        if let Some(event) = event.filter(|event| {
+            row.cli_session_id.as_deref() == Some(event.cli_session_id.as_str())
+                && read_current_limit_refusal(
+                    row,
+                    &event.refusal_uuid,
+                    crate::wallet::recorded_claude_projects(&row.id).as_deref(),
+                )
+                .is_ok()
+        }) {
+            row.terminal_limit_refusal = Some(event);
+        }
+    }
+    Ok(rows)
 }
 
 #[tauri::command]
@@ -7764,6 +8689,173 @@ pub fn agent_session_forget(
 mod tests {
     use super::*;
 
+    #[test]
+    fn managed_source_manual_limit_commit() {
+        managed_source_limit_commit("managed_source_manual_limit_commit", false);
+    }
+
+    #[test]
+    fn managed_source_automatic_limit_commit() {
+        managed_source_limit_commit("managed_source_automatic_limit_commit", true);
+    }
+
+    fn managed_source_limit_commit(test: &str, automatic: bool) {
+        const FIXTURE: &str = "HALV_TEST_MANAGED_LIMIT_COMMIT_DIR";
+        if let Some(root) = std::env::var_os(FIXTURE) {
+            check_managed_source_limit_commit(Path::new(&root), automatic);
+            return;
+        }
+        // A deadlocked thread would keep WALLET locked for the entire test run.
+        let root = std::env::temp_dir().join(format!("halv-limit-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir(&root).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("agent_sessions::tests::{test}"),
+                "--nocapture",
+            ])
+            .env(FIXTURE, &root)
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        let result = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().unwrap();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(result
+            .unwrap_or_else(|| panic!("{test}: managed-source commit timed out"))
+            .success());
+    }
+
+    fn check_managed_source_limit_commit(root: &Path, automatic: bool) {
+        use crate::agent_status::{AgentStatus, AgentStatusEntry, StatusSource, StopFailure};
+        use crate::wallet::{self, WalletProvider};
+        use serde_json::json;
+
+        const A: &str = "aaaaaaaaaaa1";
+        const B: &str = "bbbbbbbbbbb2";
+        let registry = root.join("accounts");
+        let home = |id: &str| registry.join("claude").join(id).join("home");
+        let cwd = root.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let projects = home(A).join("projects");
+        let project = claude_projects::project_folder(&cwd).directory_in(&projects);
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(home(B)).unwrap();
+        let now = chrono::Utc::now();
+        let records = [A, B].map(|id| {
+            json!({
+                "id": id, "email": format!("{id}@example.invalid"),
+                "createdAt": now.to_rfc3339(), "updatedAt": now.to_rfc3339(),
+            })
+        });
+        std::fs::write(
+            registry.join("wallet.json"),
+            json!({
+                "version": 1, "claude": {"activeId": A, "accounts": records},
+                "codex": {"activeId": null, "accounts": []},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        wallet::init(root);
+        let source = wallet::launch_environment_for(WalletProvider::Claude, Some(A)).unwrap();
+        assert_eq!(source.claude_credential_location().unwrap().0, home(A));
+        let mut session =
+            gui_session_for_stop_tests(AgentKind::Claude, SessionLane::ClaudeSubscription, Some(A))
+                .snapshot();
+        session.mode = SessionMode::TerminalEmbedded;
+        session.cwd = cwd.to_str().unwrap().into();
+        let started = now - chrono::Duration::seconds(2);
+        session.created_at = started.to_rfc3339();
+        wallet::record_launch(&session.id, &source, &source.environment.set);
+        assert_eq!(
+            wallet::recorded_claude_projects(&session.id).as_deref(),
+            Some(projects.as_path())
+        );
+        let cli_id = session.cli_session_id.as_deref().unwrap();
+        let in_session = |mut row: serde_json::Value| {
+            row["sessionId"] = json!(cli_id);
+            row["timestamp"] = json!(now.to_rfc3339());
+            row
+        };
+        let prompt = in_session(claude_limit::tests::prompt("ask", None, "Fixture request"));
+        let mut refusal = in_session(claude_limit::tests::refusal(
+            "refused",
+            "ask",
+            "seven_day",
+            Some(true),
+        ));
+        refusal["apiErrorParams"]["rate_limit_info"]["resetsAt"] = json!(now.timestamp() + 3_600);
+        let path = project.join(format!("{cli_id}.jsonl"));
+        std::fs::write(&path, format!("{prompt}\n{refusal}\n")).unwrap();
+        let status = AgentStatusEntry {
+            session_id: session.id.clone(),
+            status: AgentStatus::Failed,
+            reason: None,
+            updated_at: now.timestamp_millis() as u64,
+            unread: false,
+            wait_seq: 0,
+            turn_seq: 1,
+            source: StatusSource::Hook,
+            prompt: None,
+            stop_failure: automatic.then(|| StopFailure {
+                error: "rate_limit".into(),
+                at: now.timestamp_millis() as u64,
+                cli_session_id: Some(cli_id.into()),
+                turn_started_at: Some(started.timestamp_millis() as u64),
+            }),
+        };
+        std::fs::write(
+            crate::preferences::preferences_path(root),
+            json!({
+                "autoContinueAtUsageLimit": automatic,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let preferences = PreferencesManager::open(root).unwrap();
+        let destination = wallet::claude_limit_destination(B).unwrap();
+        let commit = |turn| {
+            wallet::with_current_claude_limit_destination(
+                &destination,
+                &session.id,
+                |account, projects| {
+                    assert_eq!(account.claude_credential_location().unwrap().0, home(B));
+                    preferences.with_limit_commit_permission(automatic, || {
+                        check_current_limit_refusal(
+                            || Some(status.clone()),
+                            &session,
+                            "refused",
+                            automatic,
+                            Some(turn),
+                            projects,
+                        )
+                    })
+                },
+            )
+        };
+        commit(1).unwrap();
+        assert!(commit(2).is_err(), "a changed turn must not commit");
+        let next = in_session(claude_limit::tests::prompt(
+            "next",
+            Some("refused"),
+            "Another request",
+        ));
+        std::fs::write(path, format!("{prompt}\n{refusal}\n{next}\n")).unwrap();
+        assert!(commit(1).is_err(), "a stale refusal must not commit");
+        let active = wallet::launch_environment_for(WalletProvider::Claude, None).unwrap();
+        assert_eq!(active.id.as_deref(), Some(A));
+    }
+
     struct FakeAdapter;
     static FAKE_ADAPTER: FakeAdapter = FakeAdapter;
 
@@ -7795,6 +8887,7 @@ mod tests {
             created_at: "2026-12-03T12:00:00Z".to_string(),
             last_active_at: "2026-12-03T12:00:00Z".to_string(),
             exit_code: None,
+            terminal_limit_refusal: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Missing,
                 crux: SavingsSourceState::Missing,
@@ -9832,6 +10925,115 @@ mod tests {
     }
 
     #[test]
+    fn the_rate_limit_hook_must_belong_to_the_refused_session_and_current_turn() {
+        let hook = crate::agent_status::StopFailure {
+            error: "rate_limit".into(),
+            cli_session_id: Some("fixture-session".into()),
+            turn_started_at: Some(20_000),
+            at: 23_000,
+        };
+        assert!(limit_hook_agrees(
+            &hook,
+            Some("fixture-session"),
+            Some(22_900)
+        ));
+        assert!(!limit_hook_agrees(
+            &hook,
+            Some("other-session"),
+            Some(22_900)
+        ));
+        assert!(!limit_hook_agrees(
+            &hook,
+            Some("fixture-session"),
+            Some(19_999)
+        ));
+        assert!(!limit_hook_agrees(&hook, Some("fixture-session"), None));
+        assert!(!limit_hook_agrees(
+            &crate::agent_status::StopFailure {
+                turn_started_at: None,
+                ..hook
+            },
+            Some("fixture-session"),
+            Some(22_900)
+        ));
+    }
+
+    #[test]
+    fn a_limit_continuation_accepts_only_a_named_claude_resume() {
+        let lane = SessionLane::ClaudeSubscription;
+        assert!(check_limit_continuation(
+            AgentKind::Claude,
+            &lane,
+            Some("cli-id"),
+            Some("acct-b"),
+            None
+        )
+        .is_ok());
+        for (agent, id, account, prompt) in [
+            (AgentKind::Claude, None, Some("acct-b"), None),
+            (AgentKind::Claude, Some("cli-id"), None, None),
+            (
+                AgentKind::Claude,
+                Some("cli-id"),
+                Some("acct-b"),
+                Some("untrusted prompt"),
+            ),
+            (AgentKind::Codex, Some("cli-id"), Some("acct-b"), None),
+        ] {
+            assert!(check_limit_continuation(agent, &lane, id, account, prompt).is_err());
+        }
+    }
+
+    #[test]
+    fn a_limit_continuation_pins_the_checked_token_and_only_automatic_adds_a_prompt() {
+        for automatic in [false, true] {
+            let mut spec = LaunchSpec {
+                program: PathBuf::from("claude-fixture"),
+                args: ["--settings", "override", "--resume", "cli-id"]
+                    .map(OsString::from)
+                    .to_vec(),
+                env: [
+                    ("CLAUDE_CONFIG_DIR", "/b"),
+                    ("ANTHROPIC_API_KEY", "fixture"),
+                    ("HTTPS_PROXY", "fixture"),
+                ]
+                .map(|(key, value)| (key.into(), value.into()))
+                .to_vec(),
+                env_remove: vec![],
+            };
+            pin_claude_terminal_subscription(
+                &mut spec,
+                Path::new("/b"),
+                "fixture-checked".into(),
+                automatic,
+                None,
+            );
+            assert!(spec
+                .env
+                .contains(&("CLAUDE_CODE_OAUTH_TOKEN".into(), "fixture-checked".into())));
+            assert!(spec
+                .env
+                .contains(&("CLAUDE_CONFIG_DIR".into(), "/b".into())));
+            assert!(!spec
+                .env
+                .iter()
+                .any(|(key, _)| key == "ANTHROPIC_API_KEY" || key == "HTTPS_PROXY"));
+            assert!(!spec.args.iter().any(|arg| arg == "override"));
+            assert_eq!(
+                spec.args
+                    .iter()
+                    .filter(|arg| *arg == LIMIT_CONTINUE_PROMPT)
+                    .count(),
+                usize::from(automatic)
+            );
+            assert!(spec
+                .args
+                .windows(2)
+                .any(|args| args[0] == "--resume" && args[1] == "cli-id"));
+        }
+    }
+
+    #[test]
     fn initial_prompt_arg_rides_only_on_fresh_supported_launches() {
         assert_eq!(
             initial_prompt_arg(AgentKind::Claude, None, Some(" oi ")),
@@ -10862,6 +12064,7 @@ mod tests {
             created_at: "2026-10-15T12:00:00Z".to_string(),
             last_active_at: "2026-10-15T12:01:00Z".to_string(),
             exit_code: None,
+            terminal_limit_refusal: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Missing,
                 crux: SavingsSourceState::Missing,
@@ -11649,6 +12852,7 @@ mod tests {
             created_at: "2026-08-16T12:00:00Z".to_string(),
             last_active_at: "2026-08-16T12:01:00Z".to_string(),
             exit_code: None,
+            terminal_limit_refusal: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Present,
                 crux: SavingsSourceState::Missing,
