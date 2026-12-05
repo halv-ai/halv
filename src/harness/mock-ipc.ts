@@ -3010,6 +3010,24 @@ export class FixtureTransport implements Transport {
         const provider = stringArg(args, "provider") as WalletProvider;
         const accountId = stringArg(args, "accountId");
         const providerState = this.wallet[provider];
+        if (provider === "claude") {
+          const storage = harnessSessionStorage();
+          const ids = this.terminalSessions.map(({ id }) => id);
+          const restorePrefix = "ux-audit.terminal-restore:";
+          if (storage) {
+            for (let i = 0; i < storage.length; i++) {
+              const key = storage.key(i);
+              if (!key?.startsWith(restorePrefix)) continue;
+              const saved = JSON.parse(storage.getItem(key) ?? "null") as {
+                panes: { sessionId: string }[];
+              } | null;
+              ids.push(...(saved?.panes.map(({ sessionId }) => sessionId) ?? []));
+            }
+          }
+          if (ids.some((id) => (this.claudePanePins.get(id) ?? storage?.getItem(`ux-audit.claude-pane-pin:${id}`)) === accountId)) {
+            throw new Error("claude_account_has_saved_panes");
+          }
+        }
         providerState.accounts = providerState.accounts.filter(
           (account) => account.id !== accountId,
         );
@@ -3032,6 +3050,9 @@ export class FixtureTransport implements Transport {
         (harness.__harnessRestartChecks ??= []).push({ sessionId, accountId,
           ...(args.terminalLimit === true ? { terminalLimit: true } : {}),
         });
+        if (accountId === null && this.agentSessions.some(
+          (session) => session.id === sessionId && session.pinnedAccountId,
+        )) throw new Error("claude_pane_has_pinned_account");
         if (args.terminalLimit === true) {
           switch (harness.__harnessTerminalLimitChecks?.[accountId ?? ""]) {
             case "reject": throw new Error("Could not verify this Claude subscription");
@@ -3839,7 +3860,7 @@ export class FixtureTransport implements Transport {
       this.walletStale.filter((stale) =>
         this.agentSessions.some(
           (session) =>
-            session.id === stale.sessionId && session.status === "running",
+            session.id === stale.sessionId && session.status === "running" && !session.pinnedAccountId,
         ),
       ),
     );

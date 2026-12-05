@@ -396,6 +396,14 @@ impl UnconfirmedOpenJournal {
         self.lock().opens.iter().any(|open| open.id == id)
     }
 
+    pub fn unsettled_cli_ids(&self) -> Vec<String> {
+        self.lock()
+            .opens
+            .iter()
+            .map(|open| open.cli_session_id.clone())
+            .collect()
+    }
+
     #[cfg(test)]
     pub fn opens(&self) -> Vec<UnconfirmedOpen> {
         self.lock().opens.clone()

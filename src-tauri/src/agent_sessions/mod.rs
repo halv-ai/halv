@@ -7917,6 +7917,26 @@ impl SessionLauncher<'_> {
         if surface_mode != prepared.surface_mode {
             return Err("prepared launch surface does not match the requested surface".to_string());
         }
+        // A prepared launch can outlive removal. Recheck the profile before
+        // Open and hold the gate until registration has committed its pin.
+        let pane_account_gate = if prepared.agent_kind == AgentKind::Claude
+            && matches!(surface_mode, LaunchSurfaceMode::Embedded { .. })
+        {
+            prepared
+                .launch_account
+                .as_ref()
+                .filter(|account| account.pinned)
+                .map(|account| {
+                    let gate = crate::wallet::lock_claude_pane_accounts();
+                    if !prepared.pinned_resume {
+                        crate::wallet::ensure_claude_pane_launch_account(account)?;
+                    }
+                    Ok::<_, String>(gate)
+                })
+                .transpose()?
+        } else {
+            None
+        };
         let spawned_at = SystemTime::now();
         // Um pane Codex com conta explícita pode ter histórico separado.
         let codex_launch_home = prepared
@@ -8116,6 +8136,7 @@ impl SessionLauncher<'_> {
                 terminals.settle_unconfirmed_open(id);
             }
         }
+        drop(pane_account_gate);
         prepared.guard.disarm();
         let session = if prepared.apply_title_state {
             match self
@@ -8350,7 +8371,9 @@ pub async fn agent_terminal_create(
             post_register_failure_mode: PostRegisterFailureMode::LeaveRunning,
         })
         .await?;
-    if let Some((old, refusal, automatic, input, turn, destination)) = source {
+    let _destination_hold = if let Some((old, refusal, automatic, input, turn, destination)) =
+        source
+    {
         // The launch uses this same account directory. Require the target to
         // see this refusal, not just a file with a matching session id.
         let directory = prepared
@@ -8380,7 +8403,8 @@ pub async fn agent_terminal_create(
         let app = app.clone();
         let sessions = manager.inner().clone();
         let terminals = terminals.inner().clone();
-        tauri::async_runtime::spawn_blocking(move || {
+        Some(tauri::async_runtime::spawn_blocking(move || {
+            let hold = crate::wallet::hold_claude_pane_destination(destination.id());
             let session = sessions.get(&old_id)?;
             let current = session.snapshot();
             if current.status != "running"
@@ -8439,11 +8463,13 @@ pub async fn agent_terminal_create(
             if result.is_err() {
                 session.closing.store(false, Ordering::SeqCst);
             }
-            result
+            result.map(|()| hold)
         })
         .await
-        .map_err(|error| format!("failed to stop the agent session: {error}"))??;
-    }
+        .map_err(|error| format!("failed to stop the agent session: {error}"))??)
+    } else {
+        None
+    };
     launcher.launch(prepared, surface_mode)
 }
 

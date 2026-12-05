@@ -2443,7 +2443,11 @@ export function TerminalPanel({
           .entries.find((candidate) => candidate.session.id === sessionId);
         if (!paneId || !row || row.status !== "running" || !entry) return null;
         const saved = { ...agentEntryFallbackPane(entry), cols: row.cols, rows: row.rows };
-        return { paneId, row, saved, cliSessionId: entry.session.cliSessionId ?? null };
+        return {
+          paneId, row, saved,
+          cliSessionId: entry.session.cliSessionId ?? null,
+          pinnedAccountId: entry.session.pinnedAccountId,
+        };
       },
       resumeBusy: () => resumeGuardRef.current.active(),
       stop: () => {

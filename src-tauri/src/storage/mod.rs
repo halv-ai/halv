@@ -1855,6 +1855,55 @@ impl Storage {
             .map_err(StorageError::from)
     }
 
+    /// Check native pane dependencies without treating historical rows as open panes.
+    pub(crate) fn claude_account_has_pane_dependency(
+        &self,
+        account_id: &str,
+        pane_ids: &[String],
+        unconfirmed_cli_ids: &[String],
+    ) -> StorageResult<bool> {
+        let pane_ids = serde_json::json!(pane_ids).to_string();
+        let unconfirmed_cli_ids = serde_json::json!(unconfirmed_cli_ids).to_string();
+        self.connection
+            .lock()
+            .expect("storage lock poisoned")
+            .query_row(
+                "WITH RECURSIVE reachable(id) AS (
+                     SELECT value FROM json_each(?2)
+                     UNION
+                     SELECT pin.session_id FROM terminal_claude_account_pins pin
+                     JOIN reachable ON pin.replaces_session_id = reachable.id
+                 ), current_panes(id) AS (
+                     SELECT id FROM reachable WHERE NOT EXISTS (
+                         SELECT 1 FROM terminal_claude_account_pins next
+                         WHERE next.replaces_session_id = reachable.id
+                     )
+                 )
+                 SELECT EXISTS (
+                     SELECT 1 FROM terminal_claude_account_pins pin
+                     JOIN current_panes pane ON pane.id = pin.session_id
+                     WHERE pin.account_id = ?1
+                     UNION ALL
+                     SELECT 1 FROM terminal_claude_open_intents intent
+                     JOIN agent_sessions source ON source.id = intent.source_session_id
+                     WHERE intent.account_id = ?1
+                       AND source.cli_session_id = intent.cli_session_id
+                       AND source.agent_kind = 'claude'
+                       AND source.mode = 'terminal_embedded'
+                       AND source.lane = 'claude_subscription'
+                       AND (source.id IN (SELECT id FROM current_panes)
+                            OR (intent.cli_session_id IN (SELECT value FROM json_each(?3))
+                                AND NOT EXISTS (
+                                   SELECT 1 FROM terminal_claude_account_pins next
+                                   WHERE next.replaces_session_id = source.id
+                                )))
+                 )",
+                params![account_id, pane_ids, unconfirmed_cli_ids],
+                |row| row.get(0),
+            )
+            .map_err(StorageError::from)
+    }
+
     // A confirmed replacement can reach SQLite before the renderer saves
     // its new layout. Follow only native links, not matching CLI ids or accounts.
     pub(crate) fn latest_terminal_claude_binding(&self, previous: &str) -> StorageResult<String> {

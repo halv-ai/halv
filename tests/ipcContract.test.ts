@@ -171,11 +171,22 @@ test("fixture resumes an explicit Claude pane by its previous terminal ID, not t
   const implicit = await create();
   assert.equal(implicit.accountId, activeId);
   assert.equal(implicit.pinnedAccountId, undefined);
+  const checkRestart = (sessionId: string, accountId?: string) =>
+    mock.invoke<{ blocker: string | null }>("wallet_restart_check", { sessionId, accountId });
+  await assert.rejects(checkRestart(original.id), { message: "claude_pane_has_pinned_account" });
+  assert.equal((await checkRestart(implicit.id)).blocker, null);
+  assert.equal((await checkRestart(original.id, activeId)).blocker, null);
   const older = await create({ previousSessionId: "legacy-id", resumeCliSessionId: "legacy-cli-id" });
   assert.equal(older.accountId, activeId);
   assert.equal(older.pinnedAccountId, undefined);
 
-  await mock.invoke("wallet_remove", { provider: "claude", accountId: pinnedId });
+  const removePinned = () => mock.invoke("wallet_remove", { provider: "claude", accountId: pinnedId });
+  await assert.rejects(removePinned(), { message: "claude_account_has_saved_panes" });
+  await mock.invoke("terminal_close", { sessionId: original.id });
+  await mock.invoke("terminal_forget", { sessionId: original.id });
+  await mock.invoke("terminal_close", { sessionId: resumed.id });
+  await mock.invoke("terminal_forget", { sessionId: resumed.id });
+  await removePinned();
   await assert.rejects(create({ previousSessionId: resumed.id, resumeCliSessionId: resumed.cliSessionId }),
     { message: "pinned_claude_account_unavailable" });
   const wallet = await mock.invoke<WalletState>("wallet_list");

@@ -1788,6 +1788,29 @@ impl TerminalManager {
         rows
     }
 
+    // The caller holds the pane account gate. A new binding cannot appear
+    // between this snapshot and deletion. Hold the layout lock for the same reason.
+    pub(crate) fn with_claude_pane_references<T>(
+        &self,
+        operation: impl FnOnce(&[String], &[String]) -> TerminalResult<T>,
+    ) -> TerminalResult<T> {
+        let live = self.list();
+        #[cfg(unix)]
+        let unconfirmed = self.unconfirmed_opens.unsettled_cli_ids();
+        #[cfg(not(unix))]
+        let unconfirmed = [];
+        let persistence = self
+            .persistence
+            .lock()
+            .expect("terminal persistence lock poisoned");
+        let mut ids = persistence.saved_session_ids().map_err(|error| {
+            eprintln!("wallet: could not verify saved terminal state: {error}");
+            crate::wallet::CLAUDE_ACCOUNT_PANES_UNKNOWN.to_string()
+        })?;
+        ids.extend(live.into_iter().map(|session| session.id));
+        operation(&ids, &unconfirmed)
+    }
+
     pub(crate) fn session(&self, id: &str) -> TerminalResult<TerminalSession> {
         Ok(self.get(id)?.snapshot())
     }
