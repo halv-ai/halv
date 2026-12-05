@@ -1464,6 +1464,12 @@ export type PatchFileChange = {
   approved: boolean;
 };
 
+/** The state of the diff rail ship row (Rust `ProjectShipStatus`). */
+export type ProjectShipStatus = {
+  /** The index has changes that a commit would record. */
+  staged: boolean;
+};
+
 export type BranchStatus = {
   isGitRepo: boolean;
   branch?: string | null;

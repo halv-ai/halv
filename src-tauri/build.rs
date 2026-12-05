@@ -147,6 +147,7 @@ const APP_COMMANDS: &[&str] = &[
     "project_create_draft_pr",
     "project_commit",
     "project_push",
+    "project_ship_status",
     "project_search_files",
     "project_review_snapshot",
     "project_git_root_for_path",

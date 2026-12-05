@@ -90,7 +90,7 @@ test("Text conversation starts a chat conversation, also in Pro mode", async ({ 
   await composer.pressSequentially("Explain the token scale", { delay: 5 });
   await expect(draftTab).toHaveCount(0);
   await expect(activeTab(page)).toHaveText("Explain the token scale");
-  await expect(activeTab(page).locator('[data-agent-kind="chat"]')).toBeVisible();
+  await expect(activeTab(page)).toHaveAttribute("data-tab-kind", "chat");
   // The close of an empty draft goes back to the launcher.
   await treeRow(page, "workspace:audit-wt-login").click();
   await page.getByRole("button", { name: "New tab" }).click();
@@ -104,6 +104,8 @@ test("closing an empty text draft goes back to the launcher", async ({ page }) =
   await launcherItem(page, "text").click();
   const draftTab = strip(page).locator('.workspace-tab[data-draft="true"]');
   await expect(draftTab).toBeVisible();
+  // The close button shows on hover or focus (issue #128).
+  await draftTab.hover();
   await draftTab.locator(".workspace-tab-close").click();
   await expect(launcher(page)).toBeVisible();
   await expect(draftTab).toHaveCount(0);

@@ -18,11 +18,13 @@ import {
 import { useT } from "../i18n/runtime";
 import { shortAge, shortAgeLabel } from "../shortAge.ts";
 import type { AttentionQueueRow } from "../useAttentionQueue.ts";
+import { AgentGlyph } from "./AgentGlyph";
 import { AgentStateGlyph } from "./AgentStateGlyph";
 
-// The attention queue UI. The dock sits at the bottom of the expanded
-// sidebar. A chip in the status bar takes its place while the sidebar is
-// collapsed. Both show nothing for an empty queue.
+// The attention queue UI. The "Needs you" section is the first section of
+// the expanded sidebar (issue #128, direction A): a normal section, not a
+// dock over the tree. A chip in the status bar takes its place while the
+// sidebar is collapsed. Both show nothing for an empty queue.
 
 const CLOCK_TICK_MS = 30_000;
 
@@ -77,6 +79,10 @@ function QueueRow({
   const t = useT();
   const finished = attentionFinished(row.kind);
   const age = shortAgeLabel(shortAge(row.enteredAt, now), t);
+  // The section shows the question of a waiting agent under its title. The
+  // popover shows the state of every row.
+  const subline = variant === "popover" ? rowSummary(row) : row.detail;
+  const agentKind = row.agentKind && row.agentKind !== "chat" ? row.agentKind : null;
   return (
     <li
       className="group relative"
@@ -84,33 +90,30 @@ function QueueRow({
       data-attention-kind={row.kind}
       data-attention-row={row.key}
     >
-      {head ? (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-1 left-0 w-0.5 rounded-full bg-accent"
-          data-attention-accent=""
-        />
-      ) : null}
       <button
         aria-label={`${row.title} · ${row.heading}`}
-        className="focus-inset flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pl-2.5 pr-2 text-left transition-colors hover:bg-surface-raised"
+        className={`attention-row focus-inset${subline ? " attention-row-two-lines" : ""}`}
         onClick={() => onOpen(row)}
         title={`${row.title} · ${rowSummary(row)}`}
         type="button"
       >
-        <AgentStateGlyph glyph={row.glyph} label={row.heading} size="sm" />
+        <span aria-hidden className="attention-row-agent">
+          {agentKind ? <AgentGlyph kind={agentKind} size={13} /> : null}
+        </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-body leading-5 text-content-primary">
             {row.title}
           </span>
-          {variant === "popover" ? (
-            <span className="block truncate text-meta leading-4 text-content-muted">
-              {rowSummary(row)}
+          {subline ? (
+            <span className="block truncate text-meta leading-4 text-content-secondary">
+              {subline}
             </span>
           ) : null}
         </span>
+        {/* One status slot on the right: shape and color (issue #128). */}
+        <AgentStateGlyph glyph={row.glyph} label={row.heading} size="sm" />
         <span
-          className={`shrink-0 font-mono text-meta tabular-nums text-content-muted transition-opacity ${
+          className={`attention-row-age transition-opacity ${
             // The mark button takes the place of the age on a finished row.
             finished ? "group-focus-within:opacity-0 group-hover:opacity-0" : ""
           }`}
@@ -122,7 +125,7 @@ function QueueRow({
       {finished ? (
         <button
           aria-label={t("Mark as read")}
-          className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-meta text-content-muted opacity-0 transition-opacity hover:bg-surface-sunken hover:text-content-primary focus-visible:opacity-100 group-hover:opacity-100"
+          className="attention-row-mark absolute right-0.5 top-1/2 flex h-[24px] w-[24px] -translate-y-1/2 items-center justify-center rounded text-meta text-content-muted opacity-0 transition-opacity hover:bg-surface-sunken hover:text-content-primary focus-visible:opacity-100 group-hover:opacity-100"
           data-attention-mark-read=""
           onClick={() => onMarkRead(row)}
           title={t("Mark as read")}
@@ -163,7 +166,12 @@ function QueuePopover({
       id={id}
       ref={popoverRef}
       role="dialog"
-      style={{ left: anchor.left, bottom: anchor.bottom, maxHeight: anchor.maxHeight }}
+      style={{
+        left: anchor.left,
+        bottom: anchor.bottom,
+        top: anchor.top,
+        maxHeight: anchor.maxHeight,
+      }}
       tabIndex={-1}
     >
       <header className="flex items-baseline gap-2 border-b border-surface-border/25 px-3 py-2">
@@ -193,7 +201,7 @@ function QueuePopover({
       {finishedCount >= 2 ? (
         <footer className="border-t border-surface-border/25 px-3 py-1.5">
           <button
-            className="rounded px-1 py-0.5 text-meta text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
+            className="min-h-[24px] rounded px-1 py-0.5 text-meta text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
             data-attention-mark-all=""
             onClick={() => {
               onMarkAllRead();
@@ -212,7 +220,10 @@ function QueuePopover({
 
 // The popover opens above its trigger. Outside clicks and Escape close it.
 // A resize keeps it over the trigger.
-function useQueuePopover(trigger: RefObject<HTMLElement>) {
+function useQueuePopover(
+  trigger: RefObject<HTMLElement>,
+  placement: "above" | "below" = "above",
+) {
   const id = useId();
   const popoverRef = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<ReturnType<typeof queuePopoverPosition> | null>(
@@ -225,11 +236,12 @@ function useQueuePopover(trigger: RefObject<HTMLElement>) {
     if (!element) return null;
     const rect = element.getBoundingClientRect();
     return queuePopoverPosition(
-      { left: rect.left, top: rect.top },
+      { left: rect.left, top: rect.top, bottom: rect.bottom },
       { width: window.innerWidth, height: window.innerHeight },
       QUEUE_POPOVER_WIDTH_PX,
+      placement,
     );
-  }, [trigger]);
+  }, [placement, trigger]);
 
   const close = useCallback(
     (restoreFocus = false) => {
@@ -254,15 +266,21 @@ function useQueuePopover(trigger: RefObject<HTMLElement>) {
       close(true);
     };
     const onResize = () => setAnchor(measure());
+    // The dock's nav scrolls under the fixed portal. Close without focusing
+    // the trigger, which could scroll the sidebar back to it.
+    const sidebar = placement === "below" ? trigger.current?.closest("nav") : null;
+    const onSidebarScroll = () => close();
+    sidebar?.addEventListener("scroll", onSidebarScroll);
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("resize", onResize);
     return () => {
+      sidebar?.removeEventListener("scroll", onSidebarScroll);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("resize", onResize);
     };
-  }, [close, measure, open, trigger]);
+  }, [close, measure, open, placement, trigger]);
 
   useEffect(() => {
     if (open) popoverRef.current?.focus();
@@ -278,34 +296,43 @@ function useQueuePopover(trigger: RefObject<HTMLElement>) {
   };
 }
 
-/** The dock at the bottom of the expanded sidebar. */
+/** The "Needs you" section at the top of the expanded sidebar. */
 export function AttentionQueueDock({
   rows,
   onOpen,
   onMarkRead,
   onMarkAllRead,
-}: QueueProps) {
+  nextShortcut = null,
+}: QueueProps & {
+  /** The chord of "Open next in queue", or null when it is disabled. */
+  nextShortcut?: string | null;
+}) {
   const t = useT();
+  const titleId = useId();
   const now = useClock(CLOCK_TICK_MS);
   const height = useWindowHeight();
   const moreRef = useRef<HTMLButtonElement>(null);
-  const popover = useQueuePopover(moreRef);
+  const popover = useQueuePopover(moreRef, "below");
   const { rows: shown, more } = dockRows(rows, queueDockRowLimit(height));
   // The queue can empty while its popover is open. Nothing stays on screen.
   if (rows.length === 0) return null;
   return (
-    <section
-      aria-label={t("{count} in queue", { count: rows.length })}
-      className="flex-none border-t border-surface-border/25 px-3 pb-3 pt-2"
-      data-attention-queue="dock"
-    >
-      <h2
-        className="px-1 pb-1 text-meta uppercase tracking-[0.16em] text-content-muted"
-        data-attention-title=""
-      >
-        {t("{count} in queue", { count: rows.length })}
-      </h2>
-      <ul className="space-y-0.5" data-attention-list="dock">
+    <section aria-labelledby={titleId} data-attention-queue="dock">
+      <div className="sidebar-section-title">
+        <h2 data-attention-title="" id={titleId}>
+          {t("Needs you")}
+          <span className="sidebar-section-count">{` · ${rows.length}`}</span>
+        </h2>
+        {nextShortcut ? (
+          <kbd
+            className="sidebar-kbd sidebar-section-end"
+            title={`${t("Open next in queue")} · ${nextShortcut}`}
+          >
+            {nextShortcut}
+          </kbd>
+        ) : null}
+      </div>
+      <ul className="space-y-px" data-attention-list="dock">
         {shown.map((row, index) => (
           <QueueRow
             head={index === 0}
@@ -323,7 +350,7 @@ export function AttentionQueueDock({
           aria-controls={popover.open ? popover.id : undefined}
           aria-expanded={popover.open}
           aria-haspopup="dialog"
-          className="mt-0.5 w-full rounded-md px-2.5 py-1 text-left text-meta text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
+          className="mt-px flex min-h-[24px] w-full items-center rounded-md px-1.5 text-left text-meta text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
           data-attention-more=""
           onClick={popover.toggle}
           ref={moreRef}

@@ -90,22 +90,17 @@ async function rowKeys(page: Page, workspaceId: string) {
 }
 
 for (const theme of ["dark", "light"] as const) {
-  test(`tree rows are the open tabs; two or more fold into the agents pill (${theme})`, async ({ page }) => {
+  test(`tree rows are the open tabs, in the strip order (${theme})`, async ({ page }) => {
     await plantParkedPanel(page);
     await openWorkspaceTabs(page, theme);
-    // The primary strip has two tabs: they fold.
-    const pill = page.locator('[role="treeitem"][data-tree-key="agents:primary-1"]');
-    await expect(pill).toHaveAttribute("aria-expanded", "false");
-    await expect(pill).toContainText("2 agents");
-    expect(await rowKeys(page, "primary-1")).toEqual([]);
-    await pill.locator(":scope > .project-tree-row").click();
-    await expect(pill).toHaveAttribute("aria-expanded", "true");
-    // The rows follow the strip order.
+    // Issue #128, direction A: no "N agents" pill. The rows of the two
+    // primary tabs show at once and follow the strip order.
+    await expect(page.locator('[role="treeitem"][data-tree-key="agents:primary-1"]')).toHaveCount(0);
     expect(await rowKeys(page, "primary-1")).toEqual(
       (await tabKeys(page)).filter((key) => key?.startsWith("conversation:")),
     );
-    // One tab: no pill. A closed, quiet conversation has no row.
-    await expect(page.locator('[data-tree-key="agents:audit-wt-docs"]')).toHaveCount(0);
+    expect(await rowKeys(page, "primary-1")).toHaveLength(2);
+    // A closed, quiet conversation has no row.
     expect(await rowKeys(page, "audit-wt-docs")).toEqual(["conversation:audit-docs-sweep"]);
     expect(await rowKeys(page, "primary-2")).toEqual([]);
     // Without shell tabs, an agent terminal without a conversation waits in
@@ -119,13 +114,13 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.getByRole("complementary", { name: "Conversation navigation" })).toHaveScreenshot(
       `workspace-tree-tabs-${theme}.png`,
     );
-    // The open pill survives a reload.
+    // A collapsed workspace stays collapsed after a reload.
+    const primary = page.locator('[role="treeitem"][data-tree-key="workspace:primary-1"]');
+    await primary.locator(":scope > .project-tree-row .project-tree-disclosure").click();
+    await expect(primary).toHaveAttribute("aria-expanded", "false");
     await page.reload();
     await page.locator('main[data-workspace-tabs="ready"]').waitFor();
-    await expect(page.locator('[role="treeitem"][data-tree-key="agents:primary-1"]')).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
+    await expect(primary).toHaveAttribute("aria-expanded", "false");
   });
 }
 
@@ -134,6 +129,8 @@ test("a live conversation without a tab keeps a dimmed row; a click opens its ta
   // The docs agent works. Its tab closes, but an automation starts another
   // agent for the same conversation.
   await treeRow(page, "conversation:audit-docs-sweep").click();
+  // The close button shows on hover or focus (issue #128).
+  await activeTab(page).hover();
   await activeTab(page).locator(".workspace-tab-close").click();
   await page.getByRole("dialog").getByRole("button", { name: "Close tab", exact: true }).click();
   await expect(stripTab(page, "Docs refresh sweep")).toHaveCount(0);
@@ -237,8 +234,6 @@ test("a handoff moves the tab and its tree row to the target workspace", async (
   expect((await tabKeys(page)).at(-1)).toBe("conversation:audit-proxy");
   // The login worktree has no tab left. The tree row moved with the tab.
   expect(await rowKeys(page, "audit-wt-login")).toEqual([]);
-  const pill = page.locator('[role="treeitem"][data-tree-key="agents:primary-1"]');
-  await pill.locator(":scope > .project-tree-row").click();
   expect(await rowKeys(page, "primary-1")).toContain("conversation:audit-proxy");
 });
 
@@ -263,7 +258,7 @@ test("archive closes the tab and shows the most recent tab", async ({ page }) =>
   await page.getByRole("button", { name: "Actions for Audit agent refactor" }).last().click();
   await page.getByRole("menuitem", { name: "Restore conversation" }).click();
   await expect(activeTab(page).locator(".workspace-tab-title")).toHaveText("Audit agent refactor");
-  await expect(page.locator('[role="treeitem"][data-tree-key="agents:primary-1"]')).toContainText("3 agents");
+  expect(await rowKeys(page, "primary-1")).toHaveLength(3);
 });
 
 test("delete stops the sessions of the conversation before the row goes", async ({ page }) => {
