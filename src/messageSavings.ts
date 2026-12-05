@@ -91,11 +91,18 @@ export function replySavings(
 
 /** The dollar receipt excludes usage-only and routing estimates. */
 export function measuredTurnDollars(message: UiMessage): number | null {
-  const amount = message.savingsUsd;
-  if (message.role !== "assistant" || message.streaming || message.usdMethod === "mixed" ||
-      (message.cruxTokensSaved ?? 0) > 0 || amount == null || !Number.isFinite(amount) || amount <= 0) return null;
-  if (message.savingsSource != null) return message.savingsSource === "measured" ? amount : null;
-  // Earlier Headroom receipts have a pricing method, but no source flag.
-  return message.pricingSource === "headroom" || message.usdMethod === "effective_rate" ||
-    message.usdMethod === "default_mix" || message.usdMethod === "mixed" ? amount : null;
+  const { savingsUsd: amount, savingsSource, usdMethod, cruxTokensSaved } = message;
+  if (message.role !== "assistant" || message.streaming ||
+      amount == null || !Number.isFinite(amount) || amount <= 0 ||
+      (cruxTokensSaved ?? 0) > 0) return null;
+
+  // ADR 0015 prices RTK and Crux once. Only a stored zero for Crux
+  // proves that this combined dollar amount contains no Crux estimate.
+  const pricesOnce = usdMethod === "mixed" || usdMethod === "input_once";
+  if (pricesOnce && cruxTokensSaved !== 0) return null;
+  if (savingsSource != null) return savingsSource === "measured" ? amount : null;
+
+  // A savings snapshot can exist without a joined usage row.
+  return pricesOnce || usdMethod === "effective_rate" || usdMethod === "default_mix" ||
+    message.pricingSource === "headroom" ? amount : null;
 }

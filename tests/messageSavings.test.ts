@@ -126,3 +126,23 @@ test("only a measured dollar amount enters the dense chat receipt and total", ()
   assert.equal(measuredTurnDollars({ ...measured, savingsSource: "usage" }), null);
   assert.equal(measuredTurnDollars({ ...measured, streaming: true }), null);
 });
+
+for (const usdMethod of ["mixed", "input_once"]) {
+  test(`${usdMethod} preserves the stored amount only without Crux`, () => {
+    const row = assistant({
+      tokensSaved: 2_870,
+      savingsUsd: 0.08327,
+      savingsSource: null,
+      pricingSource: "model_table",
+      cruxTokensSaved: 0,
+      cruxIncludedInTotal: true,
+      usdMethod,
+    });
+    assert.equal(measuredTurnDollars(row), 0.08327);
+    assert.equal(measuredTurnDollars({ ...row, savingsSource: "measured" }), 0.08327);
+    assert.equal(measuredTurnDollars({ ...row, savingsSource: "usage" }), null);
+    assert.equal(measuredTurnDollars({ ...row, cruxTokensSaved: null }), null);
+    assert.equal(measuredTurnDollars({ ...row, cruxTokensSaved: 420 }), null);
+    assert.equal(measuredTurnDollars({ ...row, cruxTokensSaved: 420, savingsSource: "measured" }), null);
+  });
+}
