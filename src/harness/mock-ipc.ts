@@ -41,6 +41,7 @@ import type {
   AgentSessionEvent,
 } from "../agentSessions";
 import type {
+  WalletAccount,
   WalletProvider,
   WalletStaleSession,
   WalletState,
@@ -683,11 +684,13 @@ export class FixtureTransport implements Transport {
   // False until agent_cli_install in the "claude-missing" fixture.
   private claudeCliInstalled = true;
   private wallet: WalletState = halvWalletState();
+  private readonly claudeAccountsWithoutCredentials: Set<string>;
   private walletPendingCount = 0;
   private agentLoginCount = 0;
   // Agent panes that still run an old account (wallet_stale_sessions).
   private walletStale: WalletStaleSession[] = [];
   private agentSessions: AgentSession[] = [];
+  private readonly claudePanePins = new Map<string, string>();
   private terminalSessions: TerminalSession[] = [];
   // Ids that terminal_forget removed. Rust answers any later call for them
   // with "terminal session `<id>` was not found".
@@ -844,11 +847,23 @@ export class FixtureTransport implements Transport {
         : new URLSearchParams(window.location.search).get("remote"),
     );
     // A spec can seed Halv's own wallet before the app starts (#126).
-    const seededWallet =
-      typeof window === "undefined"
-        ? undefined
-        : (window as HarnessWalletSeedWindow).__harnessWalletState;
-    if (seededWallet) this.wallet = clone(seededWallet);
+    const walletSeed = typeof window === "undefined"
+      ? undefined
+      : (window as HarnessWalletSeedWindow);
+    if (walletSeed?.__harnessWalletState) this.wallet = clone(walletSeed.__harnessWalletState);
+    this.claudeAccountsWithoutCredentials = new Set(walletSeed?.__harnessClaudeAccountsWithoutCredentials);
+    // The fixture database resets on reload. A test can carry one launch's
+    // conversation and, for a live reattach, its two supervisor-facing rows.
+    const terminalRestart = typeof window === "undefined"
+      ? undefined
+      : (window as HarnessTerminalRestartWindow).__harnessTerminalRestart;
+    if (terminalRestart) {
+      state.conversations.push(clone(terminalRestart.conversation));
+      if (terminalRestart.live) {
+        this.agentSessions.push(clone(terminalRestart.live.agent));
+        this.terminalSessions.push(clone(terminalRestart.live.terminal));
+      }
+    }
     if (state.fixture.agentClis === "claude-missing") this.claudeCliInstalled = false;
     switch (state.fixture.wallet) {
       case "native":
@@ -2912,18 +2927,20 @@ export class FixtureTransport implements Transport {
         return id;
       }
       case "wallet_list":
-        return clone(this.wallet);
+        return this.walletSnapshot();
       case "wallet_select": {
         const provider = stringArg(args, "provider") as WalletProvider;
         const nextId = nullableStringArg(args, "accountId");
         if (nextId !== null) {
           const account = this.wallet[provider].accounts.find((account) => account.id === nextId);
           if (!account) throw new Error("That account is no longer in the wallet.");
-          if (account.needsSignIn) throw new Error("Sign in to this account before selecting it.");
+          if (this.walletAccountNeedsSignIn(provider, account)) {
+            throw new Error("Sign in to this account before selecting it.");
+          }
           if (account.folderMissing) throw new Error("The account folder is missing.");
         }
         this.wallet[provider].activeId = nextId;
-        const state = clone(this.wallet);
+        const state = this.walletSnapshot();
         void this.emit("wallet-changed", state);
         return { state, staleSessions: this.liveStaleSessions() };
       }
@@ -2955,7 +2972,9 @@ export class FixtureTransport implements Transport {
         const accounts = this.wallet[provider].accounts;
         // By default the fixture signs in with the selected account.
         const targetAccountId = nullableStringArg(args, "targetAccountId");
-        const placeholder = accounts.findIndex((account) => account.needsSignIn && account.id === targetAccountId);
+        const placeholder = accounts.findIndex((account) =>
+          account.id === targetAccountId && this.walletAccountNeedsSignIn(provider, account),
+        );
         if (targetAccountId !== null && placeholder < 0) throw new Error("wallet-sign-in-mismatch");
         // A test can set the e-mail of the next new account.
         const nextEmail = (globalThis as typeof globalThis & { __harnessWalletAddEmail?: string }).__harnessWalletAddEmail;
@@ -2976,11 +2995,12 @@ export class FixtureTransport implements Transport {
         };
         if (placeholder < 0) accounts.push(signedIn);
         else accounts[placeholder] = signedIn;
+        if (provider === "claude") this.claudeAccountsWithoutCredentials.delete(id);
         this.wallet[provider].activeId = id;
         // As in Rust: the new account is active, and its login signs the
         // CLI lane in. The first Claude account adds the Claude models.
         this.agentLogins.add(provider);
-        const state = clone(this.wallet);
+        const state = this.walletSnapshot();
         void this.emit("wallet-changed", state);
         return { state, added: true };
       }
@@ -2990,11 +3010,30 @@ export class FixtureTransport implements Transport {
         const provider = stringArg(args, "provider") as WalletProvider;
         const accountId = stringArg(args, "accountId");
         const providerState = this.wallet[provider];
+        if (provider === "claude") {
+          const storage = harnessSessionStorage();
+          const ids = this.terminalSessions.map(({ id }) => id);
+          const restorePrefix = "ux-audit.terminal-restore:";
+          if (storage) {
+            for (let i = 0; i < storage.length; i++) {
+              const key = storage.key(i);
+              if (!key?.startsWith(restorePrefix)) continue;
+              const saved = JSON.parse(storage.getItem(key) ?? "null") as {
+                panes: { sessionId: string }[];
+              } | null;
+              ids.push(...(saved?.panes.map(({ sessionId }) => sessionId) ?? []));
+            }
+          }
+          if (ids.some((id) => (this.claudePanePins.get(id) ?? storage?.getItem(`ux-audit.claude-pane-pin:${id}`)) === accountId)) {
+            throw new Error("claude_account_has_saved_panes");
+          }
+        }
         providerState.accounts = providerState.accounts.filter(
           (account) => account.id !== accountId,
         );
         if (providerState.activeId === accountId) providerState.activeId = null;
-        const state = clone(this.wallet);
+        if (provider === "claude") this.claudeAccountsWithoutCredentials.delete(accountId);
+        const state = this.walletSnapshot();
         void this.emit("wallet-changed", state);
         return state;
       }
@@ -3011,6 +3050,9 @@ export class FixtureTransport implements Transport {
         (harness.__harnessRestartChecks ??= []).push({ sessionId, accountId,
           ...(args.terminalLimit === true ? { terminalLimit: true } : {}),
         });
+        if (accountId === null && this.agentSessions.some(
+          (session) => session.id === sessionId && session.pinnedAccountId,
+        )) throw new Error("claude_pane_has_pinned_account");
         if (args.terminalLimit === true) {
           switch (harness.__harnessTerminalLimitChecks?.[accountId ?? ""]) {
             case "reject": throw new Error("Could not verify this Claude subscription");
@@ -3106,10 +3148,41 @@ export class FixtureTransport implements Transport {
         }
         const finishAgentCreate = () => {
         const lane = args.lane as { kind?: AgentSessionCreateLaneKind };
+        const agentKind = stringArg(args, "agentKind") as AgentSession["agentKind"];
+        const embeddedClaude = command === "agent_terminal_create" && agentKind === "claude" && lane.kind === "claudeSubscription";
+        const previousId = nullableStringArg(args, "previousSessionId");
+        const explicitId = embeddedClaude ? nullableStringArg(args, "accountId") : null;
+        // A limit continuation intentionally selects a different account.
+        // Ordinary restore uses the mock native record, not the layout.
+        const limitContinuation = args.limitContinuation === "resume" || args.limitContinuation === "resumeAndContinue";
+        const storage = harnessSessionStorage();
+        const pinKey = "ux-audit.claude-pane-pin:";
+        const previousPin = embeddedClaude && previousId && !limitContinuation
+          ? this.claudePanePins.get(previousId) ?? storage?.getItem(`${pinKey}${previousId}`)
+          : undefined;
+        const accountId = embeddedClaude
+          ? previousPin ?? explicitId ?? this.wallet.claude.activeId
+          : nullableStringArg(args, "accountId");
+        const requestedId = previousPin ?? explicitId;
+        let pinnedAccountId: string | undefined;
+        if (requestedId === "system") {
+          if (!this.wallet.claude.systemDefault.email) throw new Error("pinned_claude_account_needs_login");
+          pinnedAccountId = requestedId;
+        } else if (requestedId) {
+          const account = this.wallet.claude.accounts.find((entry) => entry.id === requestedId);
+          if (account && this.walletAccountNeedsSignIn("claude", account)) {
+            throw new Error("pinned_claude_account_needs_login");
+          }
+          if (!account || account.folderMissing) throw new Error("pinned_claude_account_unavailable");
+          if (!account.managed) throw new Error("pinned_claude_account_unsafe");
+          pinnedAccountId = account.id;
+        }
         const now = new Date().toISOString();
         const session: AgentSession = {
           id: crypto.randomUUID(),
-          agentKind: stringArg(args, "agentKind") as AgentSession["agentKind"],
+          agentKind,
+          ...(accountId ? { accountId } : {}),
+          ...(pinnedAccountId ? { pinnedAccountId } : {}),
           laneKind: lane.kind ?? "custom",
           mode:
             command === "agent_terminal_create"
@@ -3135,7 +3208,6 @@ export class FixtureTransport implements Transport {
           cwd: stringArg(args, "cwd"),
           pid: 4242,
           status: "running",
-          accountId: typeof args.accountId === "string" ? args.accountId : undefined,
           createdAt: now,
           lastActiveAt: now,
         };
@@ -3153,6 +3225,10 @@ export class FixtureTransport implements Transport {
             prompt: args.initialPrompt,
           });
         }
+        if (pinnedAccountId) {
+          this.claudePanePins.set(session.id, pinnedAccountId);
+          storage?.setItem(`${pinKey}${session.id}`, pinnedAccountId);
+        }
         this.agentSessions.unshift(session);
         if (session.mode === "terminal_embedded") {
           this.terminalSessions.push({
@@ -3169,9 +3245,7 @@ export class FixtureTransport implements Transport {
         const slow = new URLSearchParams(window.location.search).get("slow");
         if (slow) {
           const delay = Number(slow) > 1 ? Number(slow) : 700;
-          return new Promise((resolve) =>
-            setTimeout(() => resolve(finishAgentCreate()), delay),
-          );
+          return new Promise<void>((resolve) => setTimeout(resolve, delay)).then(finishAgentCreate);
         }
         return finishAgentCreate();
       }
@@ -3242,8 +3316,33 @@ export class FixtureTransport implements Transport {
         return clone(session);
       }
 
-      case "terminal_list":
-        return clone(this.terminalSessions);
+      case "terminal_list": {
+        const restore = args.restore as NonNullable<IpcContract["terminal_list"]["args"]>["restore"] | undefined;
+        const rows = clone(this.terminalSessions);
+        const harness = typeof window === "undefined" ? null : window as HarnessTerminalRestartWindow;
+        const pending = harness?.__harnessPendingTerminalSuccessor;
+        const visible = pending ? rows.filter(({ id }) => id !== pending.successor.id) : rows;
+        if (!restore) return visible;
+        const committed = harness?.__harnessCommittedTerminalSuccessor;
+        const link = committed ?? pending;
+        const source = link && restore.sources.find((pane) => pane.sessionId === link.sourceId);
+        const successor = link?.successor;
+        const inScope = link?.scope === restore.scope && source && successor?.cliSessionId &&
+          source.cwd === successor.cwd && source.projectId === (successor.projectId ?? null) &&
+          source.conversationId === (successor.conversationId ?? null) &&
+          (!source.cliSessionId || source.cliSessionId === successor.cliSessionId);
+        if (link && source && successor?.cliSessionId && inScope) {
+          if (committed) {
+            return {
+              rows: visible.filter(({ id }) => id !== source.sessionId),
+              bindings: [{ sourceSessionId: source.sessionId, sessionId: successor.id, cliSessionId: successor.cliSessionId }],
+              heldSourceIds: [], pendingSourceIds: [],
+            };
+          }
+          return { rows: visible, bindings: [], heldSourceIds: [source.sessionId], pendingSourceIds: [source.sessionId] };
+        }
+        return { rows: visible, bindings: [], heldSourceIds: [], pendingSourceIds: [] };
+      }
       case "terminal_supervisor_status":
       case "terminal_supervisor_retry":
       case "terminal_supervisor_restart":
@@ -3395,10 +3494,26 @@ export class FixtureTransport implements Transport {
       // The restore state lives in localStorage so a page reload behaves
       // like an app relaunch: saved panes survive, live sessions do not.
       case "terminal_restore_read": {
-        const raw = window.localStorage.getItem(
-          `ux-audit.terminal-restore:${stringArg(args, "scope")}`,
-        );
-        return raw ? JSON.parse(raw) : null;
+        const scope = stringArg(args, "scope");
+        const raw = window.localStorage.getItem(`ux-audit.terminal-restore:${scope}`);
+        if (!raw) return null;
+        const panel: NonNullable<IpcContract["terminal_restore_read"]["result"]> = JSON.parse(raw);
+        const link = (window as HarnessTerminalRestartWindow).__harnessCommittedTerminalSuccessor;
+        if (link?.scope === scope) {
+          const pane = panel.panes.find(({ paneId, sessionId }) =>
+            paneId === link.paneId && sessionId === link.sourceId,
+          );
+          const { successor } = link;
+          if (pane && pane.agentKind === "claude" && pane.cwd === successor.cwd &&
+              pane.projectId === successor.projectId && pane.conversationId === successor.conversationId &&
+              successor.cliSessionId && (!pane.cliSessionId || pane.cliSessionId === successor.cliSessionId) &&
+              !panel.panes.some(({ sessionId }) => sessionId === successor.id)) {
+            pane.sessionId = successor.id;
+            pane.cliSessionId = successor.cliSessionId;
+            pane.scrollback = "";
+          }
+        }
+        return panel;
       }
       case "terminal_restore_write": {
         const scope = stringArg(args, "scope");
@@ -3751,6 +3866,22 @@ export class FixtureTransport implements Transport {
     return clone(this.appUpdate);
   }
 
+  private walletAccountNeedsSignIn(provider: WalletProvider, account: WalletAccount) {
+    return account.needsSignIn === true || (
+      provider === "claude" && account.managed && !account.folderMissing &&
+      this.claudeAccountsWithoutCredentials.has(account.id)
+    );
+  }
+
+  private walletSnapshot() {
+    // Expose the reconnect action without changing the saved account record.
+    const state = clone(this.wallet);
+    for (const account of state.claude.accounts) {
+      if (this.walletAccountNeedsSignIn("claude", account)) account.needsSignIn = true;
+    }
+    return state;
+  }
+
   /** Marks the finished turns of a pane as read, as the Rust store does. */
   // A stopped pane no longer runs the old account.
   /** As Rust: the active account has a native login. */
@@ -3760,7 +3891,9 @@ export class FixtureTransport implements Transport {
 
   private walletActiveNeedsSignIn(provider: WalletProvider) {
     const { activeId, accounts } = this.wallet[provider];
-    return accounts.some((account) => account.id === activeId && account.needsSignIn === true);
+    return accounts.some((account) =>
+      account.id === activeId && this.walletAccountNeedsSignIn(provider, account),
+    );
   }
 
   private liveStaleSessions() {
@@ -3768,7 +3901,7 @@ export class FixtureTransport implements Transport {
       this.walletStale.filter((stale) =>
         this.agentSessions.some(
           (session) =>
-            session.id === stale.sessionId && session.status === "running",
+            session.id === stale.sessionId && session.status === "running" && !session.pinnedAccountId,
         ),
       ),
     );
@@ -5334,8 +5467,26 @@ type HarnessChatSendWindow = typeof window & {
   __harnessChatRegenerates?: HarnessChatRegenerate[];
 };
 
+type HarnessTerminalSuccessor = {
+  scope: string;
+  paneId: string;
+  sourceId: string;
+  successor: AgentSession;
+};
+
+export type HarnessTerminalRestartWindow = Window & {
+  __harnessCommittedTerminalSuccessor?: HarnessTerminalSuccessor;
+  __harnessPendingTerminalSuccessor?: HarnessTerminalSuccessor;
+  __harnessTerminalRestart?: {
+    conversation: ConversationSummary;
+    live?: { agent: AgentSession; terminal: TerminalSession };
+  };
+};
+
 type HarnessWalletSeedWindow = typeof window & {
   __harnessWalletState?: WalletState;
+  // Loss of local credentials is independent of legacy account metadata.
+  __harnessClaudeAccountsWithoutCredentials?: string[];
 };
 
 // A spec can script one outcome per send (null uses the successful stream).

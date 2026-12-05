@@ -232,6 +232,29 @@ impl JournalState {
     }
 }
 
+pub(super) enum OpenState {
+    Clear,
+    Pending,
+    Unknown,
+}
+
+pub(super) struct RestoreJournalSnapshot {
+    pub opens: Vec<UnconfirmedOpen>,
+    pub unknown: bool,
+}
+
+impl RestoreJournalSnapshot {
+    pub fn open_state(&self, id: &str) -> OpenState {
+        if self.opens.iter().any(|open| open.id == id) {
+            OpenState::Pending
+        } else if self.unknown {
+            OpenState::Unknown
+        } else {
+            OpenState::Clear
+        }
+    }
+}
+
 /// The unconfirmed opens, in memory and in the app data folder.
 #[derive(Default)]
 pub(super) struct UnconfirmedOpenJournal {
@@ -390,6 +413,37 @@ impl UnconfirmedOpenJournal {
         state.persist(&state.opens, None)?;
         state.unknown = None;
         Ok(())
+    }
+
+    pub fn open_state(&self, id: &str) -> OpenState {
+        let state = self.lock();
+        if state.opens.iter().any(|open| open.id == id) {
+            OpenState::Pending
+        } else if state.unknown.is_some() {
+            OpenState::Unknown
+        } else {
+            OpenState::Clear
+        }
+    }
+
+    pub fn restore_snapshot(&self) -> RestoreJournalSnapshot {
+        let state = self.lock();
+        RestoreJournalSnapshot {
+            opens: state.opens.clone(),
+            unknown: state.unknown.is_some(),
+        }
+    }
+
+    /// None means the journal cannot rule out other account dependencies.
+    pub fn unsettled_cli_ids(&self) -> Option<Vec<String>> {
+        let state = self.lock();
+        state.unknown.is_none().then(|| {
+            state
+                .opens
+                .iter()
+                .map(|open| open.cli_session_id.clone())
+                .collect()
+        })
     }
 
     #[cfg(test)]

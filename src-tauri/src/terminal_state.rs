@@ -152,6 +152,35 @@ impl TerminalPersistence {
         panels
     }
 
+    // The layout write can fail after changing memory. Keep both copies in
+    // the removal check, so a pane that can return on restart remains safe.
+    pub(crate) fn saved_session_ids(&self) -> io::Result<Vec<String>> {
+        fn collect(state: &TerminalStateFile, ids: &mut Vec<String>) {
+            ids.extend(
+                state
+                    .panels
+                    .values()
+                    .flat_map(|panel| panel.panes.iter().map(|pane| pane.session_id.clone())),
+            );
+        }
+        let mut ids = Vec::new();
+        collect(&self.state, &mut ids);
+        if let Some(path) = &self.path {
+            match fs::read(path) {
+                Ok(bytes) => {
+                    let disk: TerminalStateFile = serde_json::from_slice(&bytes)?;
+                    if disk.version != 1 {
+                        return Err(io::Error::other("unknown terminal state version"));
+                    }
+                    collect(&disk, &mut ids);
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(ids)
+    }
+
     pub(crate) fn pane(&self, scope: &str, session_id: &str) -> Option<TerminalPaneState> {
         self.state
             .panels

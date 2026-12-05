@@ -105,6 +105,7 @@ export type AgentSessionLaneOptions = AgentSessionAgentOptions[];
 export type AgentSession = {
   id: string;
   accountId?: string;
+  pinnedAccountId?: string;
   defaultTitle?: string;
   generatedTitle?: string | null;
   aiVaultTitle?: AiVaultSessionTitle | null;
@@ -331,6 +332,19 @@ export function isResumeTranscriptMissing(cause: unknown) {
   return message.startsWith(RESUME_TRANSCRIPT_MISSING_ERROR);
 }
 
+export function pinnedClaudeResumeError(cause: unknown): string | null {
+  const message = errorMessage(cause);
+  switch (message) {
+    case "pinned_claude_account_unavailable":
+    case "pinned_claude_account_needs_login":
+    case "pinned_claude_account_identity_changed":
+    case "pinned_claude_account_unsafe":
+      return message;
+    default:
+      return null;
+  }
+}
+
 // The exact texts of a held or failed limit continuation launch
 // (`src-tauri/src/terminal.rs`). A test keeps both sides equal.
 export const CONTINUATION_UNCONFIRMED_ERROR =
@@ -348,6 +362,14 @@ export function resumeErrorMessage(cause: unknown, t: Translate) {
   }
   const message = errorMessage(cause);
   switch (message) {
+    case "pinned_claude_account_needs_login":
+      return t("Sign in again to the same Claude account in Connections, then select Resume.");
+    case "pinned_claude_account_unavailable":
+      return t("The selected Claude account is no longer available. Restore the same account in Connections if possible, then select Resume.");
+    case "pinned_claude_account_identity_changed":
+      return t("The selected Claude account has changed. Reconnect the original account in Connections, then select Resume.");
+    case "pinned_claude_account_unsafe":
+      return t("Halv could not safely resume this terminal on its selected Claude account. The saved terminal remains unchanged.");
     case CONTINUATION_UNCONFIRMED_ERROR:
       return t("Halv is waiting for the terminal supervisor to confirm whether the continued Claude session started. Its history is saved. Select Resume to check again; Halv starts it only once.");
     case CONTINUATION_CANCELLED_ERROR:
@@ -375,6 +397,7 @@ export type AgentSessionCreateInput = {
   resumeCliSessionId?: string;
   // What a terminal resume does when the CLI session has no transcript.
   resumeMissing?: AgentResumeMissing;
+  backgroundRestore?: boolean;
   previousSessionId?: string;
   mode?: AgentSessionMode;
   cols?: number;
@@ -1258,6 +1281,7 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       effort,
       resumeCliSessionId,
       resumeMissing,
+      backgroundRestore,
       cols,
       rows,
       titleState,
@@ -1280,6 +1304,7 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       effort,
       resumeCliSessionId,
       resumeMissing,
+      ...(backgroundRestore === true ? { backgroundRestore: true } : {}),
       cols,
       rows,
       titleState,

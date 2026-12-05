@@ -39,7 +39,7 @@ use crate::{
         new_uuid_v4,
         savings_dollars::{ReportDollars, SnapshotDollars, TurnDollars},
         AgentSessionRecord, AgentSessionRow, AgentSessionTurnRecord, CredentialProfile, NewMessage,
-        Storage,
+        Storage, TerminalClaudePin,
     },
     terminal::{self, TerminalManager, TerminalSession},
 };
@@ -1346,6 +1346,8 @@ pub struct AgentSession {
     pub cli_session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_account_id: Option<String>,
     pub created_at: String,
     pub last_active_at: String,
     pub exit_code: Option<i32>,
@@ -2766,6 +2768,14 @@ impl ManagedAgentSession {
     fn persist_with_storage_and_savings_paths(&self, storage: &Storage) -> AgentSessionResult<()> {
         let snapshot = self.snapshot();
         self.persist_with_storage(storage)?;
+        self.persist_savings_paths(storage, snapshot)
+    }
+
+    fn persist_savings_paths(
+        &self,
+        storage: &Storage,
+        snapshot: AgentSession,
+    ) -> AgentSessionResult<()> {
         let id = snapshot.id;
         let billing =
             crate::storage::savings_dollars::lane_billing(snapshot.lane_kind.storage_name());
@@ -4421,6 +4431,7 @@ fn rehydrated_agent_session_record(
             status: "running".to_string(),
             cli_session_id: row.cli_session_id.clone(),
             account_id: row.account_id.clone(),
+            pinned_account_id: None,
             created_at: row.created_at.clone(),
             last_active_at: row.last_active_at.clone(),
             exit_code: row.exit_code,
@@ -4826,6 +4837,11 @@ impl AgentSessionManager {
                     sidecar.keep_for_restored_sessions();
                 }
             }
+            record.pinned_account_id = storage
+                .terminal_claude_pin(&row.id)
+                .ok()
+                .flatten()
+                .map(|pin| pin.account_id);
             record.last_active_at = Utc::now().to_rfc3339();
             let managed = build_rehydrated_managed_session(
                 record,
@@ -5742,6 +5758,7 @@ impl AgentSessionManager {
             account_id: launch_account
                 .as_ref()
                 .and_then(|account| account.id.clone()),
+            pinned_account_id: None,
             created_at: now.clone(),
             last_active_at: now,
             exit_code: None,
@@ -5877,6 +5894,9 @@ impl AgentSessionManager {
         session_proxy: Option<SessionProxyContext>,
         previous_session_id: Option<&str>,
         launch_account: Option<&crate::wallet::SessionAccount>,
+        subscription_only: bool,
+        conversation: &ConversationTag,
+        cli_session_id: Option<&str>,
     ) -> AgentSessionResult<AgentSession> {
         let now = Utc::now().to_rfc3339();
         let lane_kind = lane.kind();
@@ -5898,6 +5918,14 @@ impl AgentSessionManager {
             Some(proxy) => (proxy.savings_meter(&id), proxy.nested_codex_home),
             None => (None, None),
         };
+        let pinned_account_id = launch_account
+            .filter(|account| {
+                account.pinned
+                    && mode == SessionMode::TerminalEmbedded
+                    && agent_kind == AgentKind::Claude
+                    && lane_kind == SessionLaneKind::ClaudeSubscription
+            })
+            .and_then(|account| account.id.clone());
         let managed = Arc::new(ManagedAgentSession {
             terminal_limit: Mutex::new(None),
             codex_limit_resume: std::sync::OnceLock::new(),
@@ -5908,8 +5936,8 @@ impl AgentSessionManager {
                 mode,
                 ponytail_mode: Some(ponytail_mode),
                 project_id,
-                conversation_id: None,
-                conversation_title: None,
+                conversation_id: pinned_account_id.as_ref().and(conversation.id.clone()),
+                conversation_title: pinned_account_id.as_ref().and(conversation.title.clone()),
                 default_title: self.next_default_title(agent_kind),
                 generated_title: None,
                 ai_vault_title: None,
@@ -5919,8 +5947,11 @@ impl AgentSessionManager {
                 cwd,
                 pid,
                 status: "running".to_string(),
-                cli_session_id: None,
+                cli_session_id: pinned_account_id
+                    .as_ref()
+                    .and(cli_session_id.map(str::to_owned)),
                 account_id: launch_account.and_then(|account| account.id.clone()),
+                pinned_account_id: pinned_account_id.clone(),
                 created_at: now.clone(),
                 last_active_at: now,
                 exit_code: None,
@@ -5972,22 +6003,43 @@ impl AgentSessionManager {
             )),
             pending_usage_window: Mutex::new(None),
         });
-        managed.persist_with_storage_and_savings_paths(storage)?;
-        // Registration keeps the session private until migration sets the
-        // counter. The poller starts only after this ordering completes.
-        let next_turn_index = match previous_session_id.filter(|previous| *previous != id.as_str())
-        {
-            Some(previous) => match storage.migrate_agent_session_turns(previous, &id) {
-                Ok(next_turn_index) => next_turn_index,
-                Err(error) => {
-                    managed.set_status("failed");
-                    let _ = managed.persist_with_storage(storage);
-                    return Err(format!(
-                        "failed to migrate resumed session savings: {error}"
-                    ));
-                }
-            },
-            None => 0,
+        let next_turn_index = if let Some(account_id) = pinned_account_id {
+            let snapshot = managed.snapshot();
+            let pin = TerminalClaudePin {
+                account_id,
+                permission_mode: managed.permission_mode.clone(),
+                subscription_only,
+            };
+            let index = storage
+                .upsert_agent_session_launch(
+                    &session_record(&snapshot),
+                    snapshot.account_id.as_deref(),
+                    None,
+                    Some(&pin),
+                    previous_session_id,
+                )
+                .map_err(|_| PINNED_CLAUDE_UNSAFE.to_string())?;
+            if let Err(error) = managed.persist_savings_paths(storage, snapshot) {
+                eprintln!("failed to save savings paths of agent session `{id}`: {error}");
+            }
+            index
+        } else {
+            managed.persist_with_storage_and_savings_paths(storage)?;
+            // Registration keeps the session private until migration sets the
+            // counter. The poller starts only after this ordering completes.
+            match previous_session_id.filter(|previous| *previous != id.as_str()) {
+                Some(previous) => match storage.migrate_agent_session_turns(previous, &id) {
+                    Ok(next_turn_index) => next_turn_index,
+                    Err(error) => {
+                        managed.set_status("failed");
+                        let _ = managed.persist_with_storage(storage);
+                        return Err(format!(
+                            "failed to migrate resumed session savings: {error}"
+                        ));
+                    }
+                },
+                None => 0,
+            }
         };
         managed.turn_index.store(next_turn_index, Ordering::SeqCst);
         self.sessions
@@ -6431,7 +6483,19 @@ fn persist_snapshot_with_chat_launch(
     chat_launch: Option<(&str, &str)>,
 ) -> AgentSessionResult<()> {
     let account_id = session.account_id.as_deref();
-    let record = AgentSessionRecord {
+    let record = session_record(session);
+    let result = if chat_launch.is_some() {
+        storage.upsert_agent_session_with_chat_launch(&record, account_id, chat_launch)
+    } else if account_id.is_some() {
+        storage.upsert_agent_session_with_account(&record, account_id)
+    } else {
+        storage.upsert_agent_session(&record)
+    };
+    result.map_err(|error| error.to_string())
+}
+
+fn session_record(session: &AgentSession) -> AgentSessionRecord<'_> {
+    AgentSessionRecord {
         id: &session.id,
         agent_kind: session.agent_kind.storage_name(),
         lane: session.lane_kind.storage_name(),
@@ -6457,15 +6521,7 @@ fn persist_snapshot_with_chat_launch(
         created_at: &session.created_at,
         last_active_at: &session.last_active_at,
         exit_code: session.exit_code,
-    };
-    let result = if chat_launch.is_some() {
-        storage.upsert_agent_session_with_chat_launch(&record, account_id, chat_launch)
-    } else if account_id.is_some() {
-        storage.upsert_agent_session_with_account(&record, account_id)
-    } else {
-        storage.upsert_agent_session(&record)
-    };
-    result.map_err(|error| error.to_string())
+    }
 }
 
 fn spawn_stderr_reader(
@@ -7137,6 +7193,7 @@ pub(crate) fn spawn_login_terminal(
             shell_tab_id: None,
             agent_cli_session_id: None,
             agent_resumes_cli_session: false,
+            journal_agent_open: false,
         },
     )?;
     Ok(terminal.id)
@@ -7442,6 +7499,7 @@ struct PreparedLaunch {
     session_id: String,
     launch_spec: LaunchSpec,
     clean_environment: bool,
+    pinned_resume: bool,
     session_proxy: Option<SessionProxyContext>,
     project_name: Option<String>,
     guard: SlotAndProxyGuard,
@@ -7501,6 +7559,147 @@ struct SessionLauncher<'a> {
     sidecar: &'a SidecarManager,
 }
 
+static CLAUDE_PANE_RESUMES: std::sync::LazyLock<Mutex<HashMap<String, Option<String>>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+// Keep claim admission and release out of the snapshot. The launch does not
+// hold this mutex during preflight, terminal Open, or the SQLite commit.
+pub(crate) fn with_claude_pane_resume_sources<T>(
+    observe: impl FnOnce(&dyn Fn(&str) -> bool) -> T,
+) -> T {
+    let claims = CLAUDE_PANE_RESUMES
+        .lock()
+        .expect("Claude resume lock poisoned");
+    observe(&|id| claims.values().any(|source| source.as_deref() == Some(id)))
+}
+
+const PINNED_CLAUDE_UNSAFE: &str = "pinned_claude_account_unsafe";
+
+pub(crate) struct ClaudePaneResumeClaim(String);
+
+impl ClaudePaneResumeClaim {
+    pub(crate) fn take(
+        cli_session_id: &str,
+        previous_session_id: Option<&str>,
+    ) -> AgentSessionResult<Self> {
+        let mut claims = CLAUDE_PANE_RESUMES
+            .lock()
+            .expect("Claude resume lock poisoned");
+        let std::collections::hash_map::Entry::Vacant(entry) =
+            claims.entry(cli_session_id.to_owned())
+        else {
+            return Err(PINNED_CLAUDE_UNSAFE.into());
+        };
+        entry.insert(previous_session_id.map(str::to_owned));
+        Ok(Self(cli_session_id.to_owned()))
+    }
+
+    fn set_prepared_source(&self, previous_session_id: Option<&str>) {
+        let mut claims = CLAUDE_PANE_RESUMES
+            .lock()
+            .expect("Claude resume lock poisoned");
+        *claims
+            .get_mut(&self.0)
+            .expect("Claude resume claim missing") = previous_session_id.map(str::to_owned);
+    }
+}
+
+impl Drop for ClaudePaneResumeClaim {
+    fn drop(&mut self) {
+        CLAUDE_PANE_RESUMES
+            .lock()
+            .expect("Claude resume lock poisoned")
+            .remove(&self.0);
+    }
+}
+
+fn previous_terminal_claude_pin(
+    storage: &Storage,
+    req: &mut SessionRequest,
+) -> AgentSessionResult<Option<TerminalClaudePin>> {
+    let unsafe_resume = || PINNED_CLAUDE_UNSAFE.to_string();
+    let pending = match (req.agent_kind, req.resume_cli_session_id.as_deref()) {
+        (AgentKind::Claude, Some(cli_id)) => storage
+            .terminal_claude_open_intent(cli_id)
+            .map_err(|_| unsafe_resume())?,
+        _ => None,
+    };
+    // An unresolved replacement is recovered only by Resume, never by
+    // replaying the refusal or starting a different account or surface.
+    if req.limit_continuation.is_some() || req.previous_session_id.is_none() {
+        return if pending.is_some() {
+            Err(unsafe_resume())
+        } else {
+            Ok(None)
+        };
+    }
+    let binding = storage
+        .latest_terminal_claude_binding(
+            req.previous_session_id
+                .as_deref()
+                .ok_or_else(unsafe_resume)?,
+        )
+        .map_err(|_| unsafe_resume())?;
+    if req.agent_kind == AgentKind::Claude && req.resume_cli_session_id.is_none() {
+        // Older layouts may not include the native id. Do not let a launch
+        // with the same previous pane id bypass a recorded intent.
+        let cli_id = storage
+            .get_agent_session(&binding)
+            .map_err(|_| unsafe_resume())?
+            .and_then(|row| row.cli_session_id);
+        if let Some(cli_id) = cli_id {
+            if storage
+                .terminal_claude_open_intent(&cli_id)
+                .map_err(|_| unsafe_resume())?
+                .is_some()
+            {
+                return Err(unsafe_resume());
+            }
+        }
+    }
+    let recovering = pending.is_some();
+    let pin = if let Some((source, pin)) = pending {
+        if source != binding {
+            return Err(unsafe_resume());
+        }
+        pin
+    } else {
+        let Some(pin) = storage
+            .terminal_claude_pin(&binding)
+            .map_err(|_| unsafe_resume())?
+        else {
+            return Ok(None);
+        };
+        pin
+    };
+    let row = storage
+        .get_agent_session(&binding)
+        .map_err(|_| unsafe_resume())?
+        .ok_or_else(unsafe_resume)?;
+    if req.agent_kind != AgentKind::Claude
+        || req.lane.kind() != SessionLaneKind::ClaudeSubscription
+        || !matches!(req.surface_mode, LaunchSurfaceMode::Embedded { .. })
+        || row.agent_kind != AgentKind::Claude.storage_name()
+        || row.mode != SessionMode::TerminalEmbedded.storage_name()
+        || row.lane != SessionLaneKind::ClaudeSubscription.storage_name()
+        || (!recovering && row.account_id.as_deref() != Some(pin.account_id.as_str()))
+        || row.cwd != req.cwd
+        || row.project_id != req.project_id
+        || row.conversation_id != req.conversation.id
+        || row.cli_session_id.is_none()
+        || row.cli_session_id != req.resume_cli_session_id
+        || req.initial_prompt.is_some()
+        || req
+            .account_id
+            .as_ref()
+            .is_some_and(|requested| requested != &pin.account_id)
+    {
+        return Err(unsafe_resume());
+    }
+    req.previous_session_id = Some(binding);
+    Ok(Some(pin))
+}
+
 impl SessionLauncher<'_> {
     async fn prepare(&self, mut req: SessionRequest) -> AgentSessionResult<PreparedLaunch> {
         if req.validate_conversation {
@@ -7518,6 +7717,51 @@ impl SessionLauncher<'_> {
             if !ghostty_probe.applescript_ready {
                 return Err("Ghostty 1.3 or newer with AppleScript access is required".to_string());
             }
+        }
+        let previous_pin = previous_terminal_claude_pin(self.storage, &mut req)?;
+        #[cfg(unix)]
+        if req.agent_kind == AgentKind::Claude {
+            if let (Some(terminals), Some(cli_id)) =
+                (self.terminals, req.resume_cli_session_id.as_deref())
+            {
+                terminals.check_open_recovery_policy(cli_id, self.storage)?;
+            }
+        }
+        let subscription_only = req.limit_continuation.is_some()
+            || previous_pin
+                .as_ref()
+                .is_some_and(|pin| pin.subscription_only);
+        if let Some(pin) = &previous_pin {
+            if self.terminals.is_some_and(|terminals| {
+                terminals.list().iter().any(|terminal| {
+                    terminal.status == "running"
+                        && Some(&terminal.id) == req.previous_session_id.as_ref()
+                })
+            }) || self.manager.list().iter().any(|session| {
+                session.agent_kind == AgentKind::Claude
+                    && session.mode == SessionMode::TerminalEmbedded
+                    && session.cwd == req.cwd
+                    && session.cli_session_id == req.resume_cli_session_id
+                    && agent_session_is_live(&session.status)
+            }) {
+                return Err(PINNED_CLAUDE_UNSAFE.to_string());
+            }
+            let original = canonical_permission_mode(&pin.permission_mode)?;
+            let current = match &req.permission_mode_source {
+                PermissionModeSource::Requested(mode) => {
+                    mode.as_deref().unwrap_or(DEFAULT_PERMISSION_MODE)
+                }
+                PermissionModeSource::Inherited(mode) => mode.as_str(),
+            };
+            // Do not broaden either the original or a newer approval policy.
+            req.permission_mode_source = PermissionModeSource::Inherited(
+                if canonical_permission_mode(current)? == original {
+                    original
+                } else {
+                    CanonicalMode::ReadOnly
+                }
+                .to_string(),
+            );
         }
         req.lane = match req.lane_credential_mode {
             LaneCredentialMode::Resolve => resolve_lane_credentials(self.storage, req.lane)?,
@@ -7547,13 +7791,12 @@ impl SessionLauncher<'_> {
         // Routing sends task briefs to halv.ai. A launch routes only after
         // the user allowed that once (ADR 0023). Until then, a launch with
         // the switch on starts without routing.
-        let task_routing =
-            req.limit_continuation.is_none() && self.preferences.effective_task_routing()?;
+        let task_routing = !subscription_only && self.preferences.effective_task_routing()?;
         let worker_lane = self.preferences.worker_lane()?;
         let tier_agents = self.preferences.routing_tier_agents()?;
         let workflow_routing =
-            req.limit_continuation.is_none() && self.preferences.effective_workflow_routing()?;
-        let ask_brief_sharing = req.limit_continuation.is_none()
+            !subscription_only && self.preferences.effective_workflow_routing()?;
+        let ask_brief_sharing = !subscription_only
             && brief_sharing_question_needed(&self.preferences.get()?, req.agent_kind);
         let claude_ultracode = self.preferences.claude_ultracode()?;
         let permission_mode = match req.permission_mode_source {
@@ -7565,7 +7808,7 @@ impl SessionLauncher<'_> {
             .to_string(),
             PermissionModeSource::Inherited(permission_mode) => permission_mode,
         };
-        let session_proxy = if req.limit_continuation.is_some() {
+        let session_proxy = if subscription_only {
             None
         } else {
             session_proxy_context(req.agent_kind, &req.lane, self.sidecar).await?
@@ -7594,12 +7837,21 @@ impl SessionLauncher<'_> {
             .session_proxy()
             .as_ref()
             .and_then(|proxy| proxy.nested_codex_home.as_deref());
-        let launch_account = crate::wallet::session_account(
-            req.agent_kind,
-            req.lane.kind(),
-            req.account_id.as_deref(),
-            nested_codex_home,
-        )?;
+        let launch_account = if let Some(pin) = &previous_pin {
+            Some(crate::wallet::pinned_claude_resume_account(
+                req.agent_kind,
+                req.lane.kind(),
+                &pin.account_id,
+                nested_codex_home,
+            )?)
+        } else {
+            crate::wallet::session_account(
+                req.agent_kind,
+                req.lane.kind(),
+                req.account_id.as_deref(),
+                nested_codex_home,
+            )?
+        };
         let cwd_path = PathBuf::from(&req.cwd);
         let extension_manager = self
             .app
@@ -7613,7 +7865,10 @@ impl SessionLauncher<'_> {
             req.previous_session_id.as_deref(),
             req.resume_cli_session_id.as_deref(),
         ) {
-            (AgentKind::Claude, _, _, _) if req.limit_continuation.is_some() => ResumeMissing::Fail,
+            // No saved meter rows does not prove the CLI never wrote history.
+            (AgentKind::Claude, _, _, _) if subscription_only || previous_pin.is_some() => {
+                ResumeMissing::Fail
+            }
             (AgentKind::Claude, ResumeMissing::StartFresh, Some(previous), Some(cli_id))
                 if crate::wallet::previous_claude_requires_strict_resume(
                     previous, &cwd_path, cli_id,
@@ -7648,21 +7903,36 @@ impl SessionLauncher<'_> {
             matches!(req.surface_mode, LaunchSurfaceMode::Embedded { .. }),
             resume_missing,
             launch_account.as_ref().map(|account| &account.environment),
-        )?;
-        if let Some(continuation) = req.limit_continuation {
+        )
+        .map_err(|error| {
+            if previous_pin.is_some() && error.starts_with(RESUME_TRANSCRIPT_MISSING_ERROR) {
+                PINNED_CLAUDE_UNSAFE.to_string()
+            } else {
+                error
+            }
+        })?;
+        if subscription_only {
             let account = launch_account.as_ref().ok_or_else(|| {
                 "Halv could not resolve the destination subscription account.".to_string()
             })?;
             let (directory, _) = account.claude_credential_location().ok_or_else(|| {
                 "Halv could not resolve the destination subscription folder.".to_string()
             })?;
-            let token = verify_claude_terminal_destination(account).await?;
+            let token = verify_claude_terminal_destination(account)
+                .await
+                .map_err(|error| {
+                    if previous_pin.is_some() {
+                        PINNED_CLAUDE_UNSAFE.to_string()
+                    } else {
+                        error
+                    }
+                })?;
             let hooks = crate::agent_status::claude_status_hooks_for(&launch_spec.program, || None);
             pin_claude_terminal_subscription(
                 &mut launch_spec,
                 &directory,
                 token,
-                continuation == LimitContinuation::ResumeAndContinue,
+                req.limit_continuation == Some(LimitContinuation::ResumeAndContinue),
                 hooks.as_ref(),
             );
         }
@@ -7679,7 +7949,8 @@ impl SessionLauncher<'_> {
         Ok(PreparedLaunch {
             session_id,
             launch_spec,
-            clean_environment: req.limit_continuation.is_some(),
+            clean_environment: subscription_only,
+            pinned_resume: previous_pin.is_some(),
             session_proxy,
             project_name,
             guard,
@@ -7700,7 +7971,11 @@ impl SessionLauncher<'_> {
             apply_title_state: req.apply_title_state,
             initial_prompt_marks_activity,
             discovery_mode: req.discovery_mode,
-            post_register_failure_mode: req.post_register_failure_mode,
+            post_register_failure_mode: if previous_pin.is_some() {
+                PostRegisterFailureMode::CloseEmbedded
+            } else {
+                req.post_register_failure_mode
+            },
         })
     }
 
@@ -7727,6 +8002,26 @@ impl SessionLauncher<'_> {
         if surface_mode != prepared.surface_mode {
             return Err("prepared launch surface does not match the requested surface".to_string());
         }
+        // A prepared launch can outlive removal. Recheck the profile before
+        // Open and hold the gate until registration has committed its pin.
+        let pane_account_gate = if prepared.agent_kind == AgentKind::Claude
+            && matches!(surface_mode, LaunchSurfaceMode::Embedded { .. })
+        {
+            prepared
+                .launch_account
+                .as_ref()
+                .filter(|account| account.pinned)
+                .map(|account| {
+                    let gate = crate::wallet::lock_claude_pane_accounts();
+                    if !prepared.pinned_resume {
+                        crate::wallet::ensure_claude_pane_launch_account(account)?;
+                    }
+                    Ok::<_, String>(gate)
+                })
+                .transpose()?
+        } else {
+            None
+        };
         let spawned_at = SystemTime::now();
         // Keep the pinned home for status discovery. Notice proof is separate.
         let codex_launch_home = prepared
@@ -7764,43 +8059,122 @@ impl SessionLauncher<'_> {
                     &spec.env,
                     &spec.env_remove,
                 );
-                let terminal = terminal::spawn_terminal(
-                    self.app.clone(),
-                    terminals,
-                    terminal::TerminalSpawnRequest {
-                        id: Some(prepared.session_id.clone()),
-                        project_id: prepared.project_id,
-                        conversation_id: prepared.conversation.id.clone(),
-                        project_name,
-                        cwd: PathBuf::from(&prepared.cwd),
-                        cols,
-                        rows,
-                        execution_profile: "full_access".to_string(),
-                        agent_kind: Some(prepared.agent_kind.storage_name().to_string()),
-                        program: Some(terminal::TerminalProgram {
-                            program: spec.program,
-                            args: spec.args,
-                            env: spec.env,
-                            env_remove: spec.env_remove,
-                            clean_environment: prepared.clean_environment,
-                        }),
-                        shell_tab_id: None,
-                        // A Claude launch waits for an unconfirmed
-                        // continuation of the same conversation.
-                        agent_cli_session_id: (prepared.agent_kind == AgentKind::Claude)
-                            .then(|| {
-                                prepared
-                                    .resume_cli_session_id
-                                    .clone()
-                                    .or_else(|| prepared.assigned_cli_session_id.clone())
+                let checked_fingerprint = prepared
+                    .clean_environment
+                    .then(|| {
+                        spec.env
+                            .iter()
+                            .find(|(name, _)| name == "CLAUDE_CODE_OAUTH_TOKEN")
+                            .and_then(|(_, value)| value.to_str().map(claude_token_fingerprint))
+                    })
+                    .flatten();
+                let spawn = || {
+                    // The destination must survive loss of the Open reply or
+                    // of the SQLite binding commit. Store only native intent;
+                    // never store the prompt or authorize a replay.
+                    if prepared.clean_environment || prepared.pinned_resume {
+                        let source = prepared
+                            .previous_session_id
+                            .as_deref()
+                            .ok_or(PINNED_CLAUDE_UNSAFE)?;
+                        let cli_id = prepared
+                            .resume_cli_session_id
+                            .as_deref()
+                            .ok_or(PINNED_CLAUDE_UNSAFE)?;
+                        let account = prepared
+                            .launch_account
+                            .as_ref()
+                            .ok_or(PINNED_CLAUDE_UNSAFE)?;
+                        if !self
+                            .storage
+                            .record_terminal_claude_open_intent(
+                                cli_id,
+                                source,
+                                &TerminalClaudePin {
+                                    account_id: account.id.clone().ok_or(PINNED_CLAUDE_UNSAFE)?,
+                                    permission_mode: prepared.permission_mode.clone(),
+                                    subscription_only: prepared.clean_environment,
+                                },
+                            )
+                            .map_err(|_| PINNED_CLAUDE_UNSAFE)?
+                        {
+                            return Err(PINNED_CLAUDE_UNSAFE.into());
+                        }
+                    }
+                    terminal::spawn_terminal(
+                        self.app.clone(),
+                        terminals,
+                        terminal::TerminalSpawnRequest {
+                            id: Some(prepared.session_id.clone()),
+                            project_id: prepared.project_id,
+                            conversation_id: prepared.conversation.id.clone(),
+                            project_name,
+                            cwd: PathBuf::from(&prepared.cwd),
+                            cols,
+                            rows,
+                            execution_profile: "full_access".to_string(),
+                            agent_kind: Some(prepared.agent_kind.storage_name().to_string()),
+                            program: Some(terminal::TerminalProgram {
+                                program: spec.program,
+                                args: spec.args,
+                                env: spec.env,
+                                env_remove: spec.env_remove,
+                                clean_environment: prepared.clean_environment,
+                            }),
+                            shell_tab_id: None,
+                            // A Claude launch waits for an unconfirmed
+                            // continuation of the same conversation.
+                            agent_cli_session_id: (prepared.agent_kind == AgentKind::Claude)
+                                .then(|| {
+                                    prepared
+                                        .resume_cli_session_id
+                                        .clone()
+                                        .or_else(|| prepared.assigned_cli_session_id.clone())
+                                })
+                                .flatten(),
+                            // Only a resume can have a lost continuation that
+                            // an unreadable journal hides.
+                            agent_resumes_cli_session: prepared.agent_kind == AgentKind::Claude
+                                && prepared.resume_cli_session_id.is_some(),
+                            journal_agent_open: prepared.pinned_resume,
+                        },
+                    )
+                };
+                let terminal = if prepared.pinned_resume {
+                    let expected = prepared
+                        .launch_account
+                        .as_ref()
+                        .ok_or(PINNED_CLAUDE_UNSAFE)?;
+                    crate::wallet::with_current_pinned_claude_account(expected, |current| {
+                        if prepared.clean_environment
+                            && !checked_fingerprint.is_some_and(|checked| {
+                                claude::terminal_subscription_credential_matches(current, checked)
                             })
-                            .flatten(),
-                        // Only a resume can have a lost continuation that
-                        // an unreadable journal hides.
-                        agent_resumes_cli_session: prepared.agent_kind == AgentKind::Claude
-                            && prepared.resume_cli_session_id.is_some(),
-                    },
-                )?;
+                        {
+                            return Err(PINNED_CLAUDE_UNSAFE.into());
+                        }
+                        // A shared history link can change during the usage check.
+                        let (directory, _) = current
+                            .claude_credential_location()
+                            .ok_or(PINNED_CLAUDE_UNSAFE)?;
+                        if !prepared
+                            .resume_cli_session_id
+                            .as_deref()
+                            .is_some_and(|cli_id| {
+                                claude_transcript_exists(
+                                    &directory,
+                                    Path::new(&prepared.cwd),
+                                    cli_id,
+                                )
+                            })
+                        {
+                            return Err(PINNED_CLAUDE_UNSAFE.into());
+                        }
+                        spawn()
+                    })?
+                } else {
+                    spawn()?
+                };
                 SpawnedSurface {
                     terminal_id: Some(terminal.id),
                     pid: terminal.pid,
@@ -7834,6 +8208,12 @@ impl SessionLauncher<'_> {
             prepared.session_proxy.take(),
             prepared.previous_session_id.as_deref(),
             prepared.launch_account.as_ref(),
+            prepared.clean_environment,
+            &prepared.conversation,
+            prepared
+                .resume_cli_session_id
+                .as_deref()
+                .or(prepared.assigned_cli_session_id.as_deref()),
         ) {
             Ok(session) => session,
             Err(error) => {
@@ -7845,6 +8225,15 @@ impl SessionLauncher<'_> {
                 return Err(error);
             }
         };
+        #[cfg(unix)]
+        if prepared.clean_environment || prepared.pinned_resume {
+            if let (Some(terminals), Some(id)) =
+                (self.terminals, spawned_surface.terminal_id.as_deref())
+            {
+                terminals.settle_unconfirmed_open(id);
+            }
+        }
+        drop(pane_account_gate);
         prepared.guard.disarm();
         let session = if prepared.apply_title_state {
             match self
@@ -7948,6 +8337,7 @@ pub async fn agent_terminal_create(
     initial_prompt: Option<String>,
     resume_cli_session_id: Option<String>,
     resume_missing: Option<ResumeMissing>,
+    background_restore: Option<bool>,
     previous_session_id: Option<String>,
     cols: Option<u16>,
     rows: Option<u16>,
@@ -7961,6 +8351,16 @@ pub async fn agent_terminal_create(
         cols: cols.unwrap_or(100),
         rows: rows.unwrap_or(24),
     };
+    // Reject simultaneous replacements of this native conversation. Do not
+    // hold an asynchronous preflight against unrelated panes.
+    let resume = if agent_kind == AgentKind::Claude {
+        resume_cli_session_id
+            .as_deref()
+            .map(|cli_id| ClaudePaneResumeClaim::take(cli_id, previous_session_id.as_deref()))
+            .transpose()?
+    } else {
+        None
+    };
     let launcher = SessionLauncher {
         app: &app,
         manager: manager.inner(),
@@ -7969,6 +8369,16 @@ pub async fn agent_terminal_create(
         preferences: preferences.inner(),
         sidecar: sidecar.inner(),
     };
+    if agent_kind == AgentKind::Claude && background_restore == Some(true) {
+        if let Some(cli_id) = resume_cli_session_id.as_deref() {
+            let pending = storage
+                .terminal_claude_open_intent(cli_id)
+                .map_err(|_| PINNED_CLAUDE_UNSAFE)?;
+            if pending.is_some() {
+                return Err(terminal::UNCONFIRMED_OPEN_ERROR.into());
+            }
+        }
+    }
     let source = if let Some(continuation) = limit_continuation {
         let old_id = previous_session_id
             .as_deref()
@@ -8064,7 +8474,13 @@ pub async fn agent_terminal_create(
             post_register_failure_mode: PostRegisterFailureMode::LeaveRunning,
         })
         .await?;
-    if let Some((old, refusal, automatic, input, turn, destination)) = source {
+    if let Some(claim) = &resume {
+        // Preparation may resolve an old saved launch to a newer binding.
+        claim.set_prepared_source(prepared.previous_session_id.as_deref());
+    }
+    let _destination_hold = if let Some((old, refusal, automatic, input, turn, destination)) =
+        source
+    {
         // The launch uses this same account directory. Require the target to
         // see this refusal, not just a file with a matching session id.
         let directory = prepared
@@ -8094,7 +8510,8 @@ pub async fn agent_terminal_create(
         let app = app.clone();
         let sessions = manager.inner().clone();
         let terminals = terminals.inner().clone();
-        tauri::async_runtime::spawn_blocking(move || {
+        Some(tauri::async_runtime::spawn_blocking(move || {
+            let hold = crate::wallet::hold_claude_pane_destination(destination.id());
             let session = sessions.get(&old_id)?;
             let current = session.snapshot();
             if current.status != "running"
@@ -8153,11 +8570,13 @@ pub async fn agent_terminal_create(
             if result.is_err() {
                 session.closing.store(false, Ordering::SeqCst);
             }
-            result
+            result.map(|()| hold)
         })
         .await
-        .map_err(|error| format!("failed to stop the agent session: {error}"))??;
-    }
+        .map_err(|error| format!("failed to stop the agent session: {error}"))??)
+    } else {
+        None
+    };
     launcher.launch(prepared, surface_mode)
 }
 
@@ -9006,6 +9425,7 @@ mod tests {
             status: "running".to_string(),
             cli_session_id: Some("native-1".to_string()),
             account_id: account_id.map(str::to_string),
+            pinned_account_id: None,
             created_at: "2026-12-03T12:00:00Z".to_string(),
             last_active_at: "2026-12-03T12:00:00Z".to_string(),
             exit_code: None,
@@ -12326,6 +12746,7 @@ mod tests {
             status: status.to_string(),
             cli_session_id: Some("codex-thread".to_string()),
             account_id: None,
+            pinned_account_id: None,
             created_at: "2026-10-15T12:00:00Z".to_string(),
             last_active_at: "2026-10-15T12:01:00Z".to_string(),
             exit_code: None,
@@ -12538,6 +12959,172 @@ mod tests {
                 exit_code: None,
             })
             .expect("terminal test session should insert");
+    }
+
+    #[test]
+    fn a_pinned_resume_claim_blocks_only_the_same_native_session() {
+        let id = "pinned-test-native-id";
+        let claim = ClaudePaneResumeClaim::take(id, None).unwrap();
+        assert!(ClaudePaneResumeClaim::take(id, Some("other-source")).is_err());
+        assert!(ClaudePaneResumeClaim::take("pinned-test-neighbor", None).is_ok());
+        drop(claim);
+        assert!(ClaudePaneResumeClaim::take(id, None).is_ok());
+    }
+
+    #[test]
+    fn saved_terminal_claude_pin_does_not_infer_the_effective_account() {
+        let path =
+            std::env::temp_dir().join(format!("halv-terminal-pin-{}.sqlite3", new_uuid_v4()));
+        let storage = Storage::open(&path).expect("fixture storage should open");
+        let launch_record = AgentSessionRecord {
+            id: "launch-id",
+            agent_kind: "claude",
+            lane: "claude_subscription",
+            mode: "terminal_embedded",
+            ponytail_mode: None,
+            project_id: None,
+            conversation_id: None,
+            cwd: "/test/project",
+            cli_session_id: Some("original-cli-id"),
+            custom_title: None,
+            default_title: "Claude 1",
+            generated_title: None,
+            ai_vault_title: None,
+            ai_vault_session_id: None,
+            generation: 0,
+            status: "exited",
+            created_at: "2026-12-05T00:00:00Z",
+            last_active_at: "2026-12-05T00:00:00Z",
+            exit_code: Some(0),
+        };
+        // This is also how a release without pins saves the effective account.
+        storage
+            .upsert_agent_session_with_account(&launch_record, Some("test-b"))
+            .unwrap();
+        let mut request = SessionRequest {
+            agent_kind: AgentKind::Claude,
+            lane: SessionLane::ClaudeSubscription,
+            lane_credential_mode: LaneCredentialMode::Resolve,
+            permission_mode_source: PermissionModeSource::Requested(None),
+            cwd: launch_record.cwd.into(),
+            project_id: None,
+            conversation: ConversationTag {
+                id: None,
+                title: None,
+                model: None,
+            },
+            surface_mode: LaunchSurfaceMode::Embedded { cols: 80, rows: 24 },
+            initial_prompt: None,
+            resume_cli_session_id: launch_record.cli_session_id.map(str::to_owned),
+            resume_missing: ResumeMissing::StartFresh,
+            previous_session_id: Some(launch_record.id.into()),
+            title_state: None,
+            account_id: None,
+            validate_conversation: true,
+            apply_title_state: true,
+            touch_conversation_activity: true,
+            discovery_mode: SessionDiscoveryMode::FreshOnly,
+            post_register_failure_mode: PostRegisterFailureMode::LeaveRunning,
+            limit_continuation: None,
+        };
+        assert_eq!(
+            previous_terminal_claude_pin(&storage, &mut request).unwrap(),
+            None
+        );
+        // Crash barrier before the binding transaction: the old layout and
+        // source (effective account A, no explicit pin) are unchanged.
+        let cli_id = launch_record.cli_session_id.unwrap();
+        let pending = TerminalClaudePin {
+            account_id: "test-b".into(),
+            permission_mode: "read_only".into(),
+            subscription_only: true,
+        };
+        storage
+            .upsert_agent_session_with_account(&launch_record, Some("test-a"))
+            .unwrap();
+        assert!(storage
+            .record_terminal_claude_open_intent(cli_id, launch_record.id, &pending)
+            .unwrap());
+        drop(storage);
+        let storage = Storage::open(&path).unwrap();
+        assert_eq!(storage.terminal_claude_pin(launch_record.id).unwrap(), None);
+        assert_eq!(
+            storage
+                .latest_terminal_claude_binding(launch_record.id)
+                .unwrap(),
+            launch_record.id
+        );
+        assert_eq!(
+            previous_terminal_claude_pin(&storage, &mut request).unwrap(),
+            Some(pending)
+        );
+        request.previous_session_id = None;
+        assert!(previous_terminal_claude_pin(&storage, &mut request).is_err());
+        request.previous_session_id = Some(launch_record.id.into());
+        request.initial_prompt = Some("must not replay".into());
+        assert!(previous_terminal_claude_pin(&storage, &mut request).is_err());
+        request.initial_prompt = None;
+        // Crash barrier after commit but before renderer saves the layout:
+        // select the native successor without another account switch.
+        let replacement = AgentSessionRecord {
+            id: "confirmed-replacement",
+            ..launch_record
+        };
+        let pin = TerminalClaudePin {
+            account_id: "test-b".into(),
+            permission_mode: "read_only".into(),
+            subscription_only: true,
+        };
+        storage
+            .upsert_agent_session_launch(
+                &replacement,
+                Some("test-b"),
+                None,
+                Some(&pin),
+                Some(launch_record.id),
+            )
+            .unwrap();
+        drop(storage);
+        let storage = Storage::open(&path).expect("saved pin should reopen");
+        assert_eq!(storage.terminal_claude_open_intent(cli_id).unwrap(), None);
+        // A save using the old write shape doesn't touch the additive data.
+        storage
+            .upsert_agent_session_with_account(&launch_record, Some("test-b"))
+            .unwrap();
+        assert_eq!(
+            previous_terminal_claude_pin(&storage, &mut request).unwrap(),
+            Some(pin)
+        );
+        assert_eq!(request.previous_session_id.as_deref(), Some(replacement.id));
+        request.account_id = Some("test-a".into());
+        assert_eq!(
+            previous_terminal_claude_pin(&storage, &mut request).unwrap_err(),
+            PINNED_CLAUDE_UNSAFE
+        );
+        request.account_id = None;
+        request.cwd = "/test/other".into();
+        assert!(previous_terminal_claude_pin(&storage, &mut request).is_err());
+        request.cwd = launch_record.cwd.into();
+        request.resume_cli_session_id = None;
+        assert!(previous_terminal_claude_pin(&storage, &mut request).is_err());
+        request.resume_cli_session_id = launch_record.cli_session_id.map(str::to_owned);
+        request.initial_prompt = Some("must not replay".into());
+        assert!(previous_terminal_claude_pin(&storage, &mut request).is_err());
+        request.initial_prompt = None;
+        request.account_id = Some("test-c".into());
+        // A live switch must use the separate refusal, Wallet and stop gates.
+        for continuation in [
+            LimitContinuation::Resume,
+            LimitContinuation::ResumeAndContinue,
+        ] {
+            request.limit_continuation = Some(continuation);
+            assert_eq!(
+                previous_terminal_claude_pin(&storage, &mut request).unwrap(),
+                None
+            );
+        }
+        drop(storage);
+        std::fs::remove_file(path).unwrap();
     }
 
     fn persist_terminal_test_sample(
@@ -13114,6 +13701,7 @@ mod tests {
             status: "running".to_string(),
             cli_session_id: Some("claude-session".to_string()),
             account_id: None,
+            pinned_account_id: None,
             created_at: "2026-08-16T12:00:00Z".to_string(),
             last_active_at: "2026-08-16T12:01:00Z".to_string(),
             exit_code: None,

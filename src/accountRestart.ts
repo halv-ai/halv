@@ -181,6 +181,7 @@ export type RestartablePane<Row, Saved> = {
   // The saved pane state that resumes the CLI session.
   saved: Saved;
   cliSessionId: string | null;
+  pinnedAccountId?: string | null;
 };
 
 export type PaneRestartSteps<Row, Saved> = {
@@ -267,20 +268,39 @@ export function paneRestartMessages(t: Translate, signedInAgain: boolean): PaneR
  * no login, or no transcript of the session, the pane keeps running on the
  * old account, and the error tells the reason.
  */
-export async function restartPaneOnActiveAccount<Row, Saved>(
+export function restartPaneOnActiveAccount<Row, Saved>(
   sessionId: string,
   steps: PaneRestartSteps<Row, Saved>,
 ): Promise<"done" | "later" | "gone"> {
-  const found = steps.find();
+  return restartPane(sessionId, steps, true);
+}
+
+async function restartPane<Row, Saved>(
+  sessionId: string,
+  steps: PaneRestartSteps<Row, Saved>,
+  globalAccount: boolean,
+): Promise<"done" | "later" | "gone"> {
+  const findEligible = () => {
+    const pane = steps.find();
+    return globalAccount && pane?.pinnedAccountId ? null : pane;
+  };
+  const found = findEligible();
   if (!found) return "gone";
   // Without the CLI session id, a restart would lose the conversation.
   if (!found.cliSessionId) throw new Error(steps.messages.noCliSession);
   if (steps.resumeBusy()) return "later";
-  const check = await steps.check();
-  if (check.blocker) throw new Error(steps.messages.blocked[check.blocker]);
+  const check = await steps.check().catch((cause: unknown) => {
+    if (globalAccount && String(cause).replace(/^Error: /, "") === "claude_pane_has_pinned_account") {
+      return null;
+    }
+    throw cause;
+  });
+  // An old renderer can still have a queued request. The native pin wins.
+  if (!check) return "gone";
   // The panel can change while the check runs.
-  const pane = steps.find();
+  const pane = findEligible();
   if (!pane) return "gone";
+  if (check.blocker) throw new Error(steps.messages.blocked[check.blocker]);
   if (!pane.cliSessionId) throw new Error(steps.messages.noCliSession);
   if (steps.resumeBusy()) return "later";
   await steps.stop();
@@ -329,7 +349,7 @@ export function restartPaneOnAccount<Row, Saved>(
   accountId: string,
   steps: AccountPaneRestartSteps<Row, Saved>,
 ): Promise<"done" | "later" | "gone"> {
-  return restartPaneOnActiveAccount(sessionId, {
+  return restartPane(sessionId, {
     ...steps,
     check: async () => {
       const check = await steps.check(accountId);
@@ -337,7 +357,7 @@ export function restartPaneOnAccount<Row, Saved>(
       return check.fresh ? { blocker: "transcriptMissing", fresh: false } : check;
     },
     resume: (row, saved, resumeMissing) => steps.resume(row, saved, resumeMissing, accountId),
-  });
+  }, false);
 }
 
 type AccountRestartDependencies = {
