@@ -340,6 +340,9 @@ export function createTerminalLimitStore({
   let snapshot: TerminalLimitSnapshot = { entries: {} };
   const listeners = new Set<() => void>();
   const seen = new Set<string>();
+  // Keep the latest Codex refusal even when its notice is hidden.
+  // Only loss of proof permits recovery of a refusal that the store has seen.
+  const codexRefusals = new Map<string, { limit: TerminalUsageLimit; awaitingProof: boolean }>();
   const liveRevisions = new Map<string, number>();
   const turnSequences = new Map<string, number>();
   const newerTurnAt = new Map<string, number>();
@@ -380,9 +383,16 @@ export function createTerminalLimitStore({
   };
 
   const keyFor = (limit: TerminalUsageLimit) => JSON.stringify([limit.agentKind, limit.sessionId, limit.cliSessionId, limit.refusalUuid]);
+  const removeEntry = (limit: TerminalUsageLimit) => {
+    if (snapshot.entries[limit.sessionId]?.limit !== limit) return;
+    const next = { ...snapshot.entries };
+    delete next[limit.sessionId];
+    commit(next);
+  };
   const suppressAutomatic = (limit: TerminalUsageLimit) => {
     const current = snapshot.entries[limit.sessionId];
-    if (limit.restartAttempted === true && current && keyFor(current.limit) === keyFor(limit) &&
+    if (limit.agentKind === "claude" && limit.restartAttempted === true && current &&
+        keyFor(current.limit) === keyFor(limit) &&
         current.limit.restartAttempted !== true) {
       commit({ ...snapshot.entries, [limit.sessionId]: {
         ...current, limit, automaticAllowed: false, targets: [], phase: "card",
@@ -398,35 +408,50 @@ export function createTerminalLimitStore({
       };
     },
     getSnapshot: () => snapshot,
-    /** Adds a new limit. Returns false for a refusal that the store had. */
+    /** Adds a new limit or restores a Codex notice when its proof returns. */
     note(limit: TerminalUsageLimit, recovered = false) {
+      const { sessionId, agentKind } = limit;
       const key = keyFor(limit);
+      const latest = agentKind === "codex" ? codexRefusals.get(sessionId) : undefined;
+      const proofReturned = recovered && latest?.awaitingProof && keyFor(latest.limit) === key &&
+        latest.limit.refusedAt === limit.refusedAt && latest.limit.turnSeq === limit.turnSeq &&
+        latest.limit.accountId === limit.accountId;
       if (!recovered && !seen.has(key)) recordQuotas([limit]);
-      if (seen.has(key)) {
+      if (seen.has(key) && !proofReturned) {
         suppressAutomatic(limit);
         return false;
       }
-      const current = snapshot.entries[limit.sessionId];
-      if (!recovered) liveRevisions.set(limit.sessionId, ++revision);
+      const current = snapshot.entries[sessionId];
+      if (!recovered && agentKind === "claude") liveRevisions.set(sessionId, ++revision);
       seen.add(key);
-      const turnAt = newerTurnAt.get(limit.sessionId);
-      const knownTurn = turnSequences.get(limit.sessionId);
+      const turnAt = newerTurnAt.get(sessionId);
+      const knownTurn = turnSequences.get(sessionId);
       // Claude compares the refusal time with the start of a newer turn.
       // Codex reads the turn start and the refusal from the same rollout,
       // often in one poll, so it compares the status turn numbers.
-      const answered = limit.agentKind === "codex"
+      const answered = agentKind === "codex"
         ? limit.turnSeq !== undefined && knownTurn !== undefined && knownTurn > limit.turnSeq
         : turnAt !== undefined && (limit.refusedAt === null || limit.refusedAt < turnAt);
-      if (endedSessions.has(limit.sessionId) || limitExpired(limit, now()) || answered ||
-          (current?.limit.refusedAt != null && limit.refusedAt != null && current.limit.refusedAt > limit.refusedAt)) {
+      const previous = latest?.limit ?? current?.limit;
+      if (endedSessions.has(sessionId) || limitExpired(limit, now()) || answered ||
+          (previous?.refusedAt != null && limit.refusedAt != null && previous.refusedAt > limit.refusedAt) ||
+          (latest?.limit.turnSeq !== undefined && limit.turnSeq !== undefined && latest.limit.turnSeq > limit.turnSeq)) {
         return false;
       }
-      for (const continuer of continuers) {
-        const paneId = continuer.paneId(limit.sessionId);
-        if (paneId && isHidden?.(paneId, limit)) return false;
+      if (agentKind === "codex") {
+        // A rejected stale event must not outrank a list in flight.
+        if (!recovered) liveRevisions.set(sessionId, ++revision);
+        codexRefusals.set(sessionId, { limit, awaitingProof: false });
       }
-      commit({ ...snapshot.entries, [limit.sessionId]: {
-        limit, automaticAllowed: limit.agentKind === "claude" && !recovered && limit.restartAttempted !== true,
+      for (const continuer of continuers) {
+        const paneId = continuer.paneId(sessionId);
+        if (paneId && isHidden?.(paneId, limit)) {
+          if (agentKind === "codex" && current) removeEntry(current.limit);
+          return false;
+        }
+      }
+      commit({ ...snapshot.entries, [sessionId]: {
+        limit, automaticAllowed: agentKind === "claude" && !recovered && limit.restartAttempted !== true,
         paneId: null, targets: [], phase: "checking", error: null,
       } });
       return true;
@@ -450,7 +475,12 @@ export function createTerminalLimitStore({
         if (ticket <= lastList) return;
         lastList = ticket;
         for (const [id, entry] of Object.entries(snapshot.entries)) {
-          if (!limits.has(id) && (liveRevisions.get(id) ?? 0) < ticket) store.dismiss(entry.limit);
+          if (!limits.has(id) && (liveRevisions.get(id) ?? 0) < ticket) {
+            if (entry.limit.agentKind === "codex") {
+              codexRefusals.set(id, { limit: entry.limit, awaitingProof: true });
+            }
+            removeEntry(entry.limit);
+          }
         }
         for (const [id, limit] of limits) {
           if ((liveRevisions.get(id) ?? 0) < ticket) {
@@ -469,6 +499,8 @@ export function createTerminalLimitStore({
     },
     invalidate(sessionId: string) {
       liveRevisions.set(sessionId, ++revision);
+      const codex = codexRefusals.get(sessionId);
+      if (codex) codex.awaitingProof = false;
       const entry = snapshot.entries[sessionId];
       if (entry) store.dismiss(entry.limit);
     },
@@ -477,6 +509,7 @@ export function createTerminalLimitStore({
       turnSequences.delete(sessionId);
       newerTurnAt.delete(sessionId);
       store.invalidate(sessionId);
+      codexRefusals.delete(sessionId);
     },
     noteAgentStatus({ sessionId, status, turnSeq, updatedAt }: Pick<AgentStatusEntry, "sessionId" | "status" | "turnSeq" | "updatedAt">) {
       if (status === "exited") return store.endSession(sessionId);
@@ -484,7 +517,8 @@ export function createTerminalLimitStore({
       const previous = turnSequences.get(sessionId);
       if (previous !== undefined && turnSeq <= previous) return;
       turnSequences.set(sessionId, turnSeq);
-      const codex = snapshot.entries[sessionId]?.limit;
+      const latest = codexRefusals.get(sessionId);
+      const codex = snapshot.entries[sessionId]?.limit ?? (latest?.awaitingProof ? latest.limit : undefined);
       if (codex?.agentKind === "codex") {
         // A turn after the refused one answers the notice.
         if (status === "working" && (codex.turnSeq === undefined || turnSeq > codex.turnSeq)) {
@@ -506,10 +540,9 @@ export function createTerminalLimitStore({
       } });
     },
     dismiss(limit: TerminalUsageLimit) {
-      if (snapshot.entries[limit.sessionId]?.limit !== limit) return;
-      const next = { ...snapshot.entries };
-      delete next[limit.sessionId];
-      commit(next);
+      const codex = codexRefusals.get(limit.sessionId);
+      if (codex?.limit === limit) codex.awaitingProof = false;
+      removeEntry(limit);
     },
     setNote(sessionId: string, text: string) {
       notes.set(sessionId, text);

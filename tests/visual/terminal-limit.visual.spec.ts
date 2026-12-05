@@ -22,6 +22,7 @@ type HarnessWindow = Window & {
   __harnessTerminalLaunches?: Array<Record<string, unknown>>;
   __harnessTerminalLimitRefusals?: Record<string, TerminalUsageLimit>;
   __limitIpcCalls?: string[];
+  __harnessAnalyticsCalls?: Array<{ command: string; args: { event?: string } }>;
 };
 
 const NOW = Date.parse(FIXED_VISUAL_NOW);
@@ -157,12 +158,12 @@ async function watchLimitIpc(page: Page) {
 const limitIpcCalls = (page: Page) =>
   page.evaluate(() => (window as HarnessWindow).__limitIpcCalls);
 
-function codexSession(page: Page) {
+function codexSession(page: Page, sessionId: string = IDS.done) {
   return page.evaluate(async (id) => {
     const modulePath = "/src/ipc.ts";
     const { ipc } = await import(modulePath) as typeof import("../../src/ipc.ts");
     return (await ipc.agent.sessionList()).find((row) => row.id === id);
-  }, IDS.done);
+  }, sessionId);
 }
 
 async function waitForVisualFrame(page: Page) {
@@ -238,6 +239,67 @@ test("the Codex notice only dismisses and preserves the running session", async 
   await expect(source).toBeVisible();
   expect(await limitIpcCalls(page)).toEqual([]);
 });
+
+for (const labs of [false, true]) {
+  test(`a Codex refusal is not a first-task success (Labs ${labs ? "on" : "off"})`, async ({ page }) => {
+    await seed(page, wallet(), true);
+    await openVisualState(page, "first-run-codex", `ghostty=off${labs ? "&flags=codexTerminalLimit" : ""}`);
+    await page.getByRole("radio", { name: /Understand this project/ }).check();
+    await page.getByRole("button", { name: "Choose a project folder", exact: true }).click();
+    await page.getByText(/Run in .* · change/).click();
+    await page.getByRole("button", { name: /Pro mode/ }).click();
+    await page.getByRole("button", { name: "Run my first task", exact: true }).click();
+
+    const source = page.locator(".terminal-pane[data-terminal-session-id]:visible").first();
+    await expect(source).toBeVisible();
+    const sessionId = (await source.getAttribute("data-terminal-session-id"))!;
+    const original = await codexSession(page, sessionId);
+    expect(original).toMatchObject({ agentKind: "codex", laneKind: "codexChatGpt", status: "running" });
+    const guide = page.getByRole("region", { name: "First task progress" });
+    const readSuccess = () => page.evaluate(() => ({
+      firstResult: localStorage.getItem("halv.firstResult"),
+      onboarding: localStorage.getItem("halv.guidedFirstTask"),
+      analytics: (window as HarnessWindow).__harnessAnalyticsCalls?.some(
+        ({ command, args }) => command === "analytics_record" && args.event === "first_task_completed",
+      ) ?? false,
+    }));
+    const noSuccess = { firstResult: null, onboarding: null, analytics: false };
+    expect(await readSuccess()).toEqual(noSuccess);
+
+    const finishTurn = async (turnId: string, outcome: "aborted" | "completed") => {
+      await emit(page, "agent-session-event", { sessionId, event: { type: "embeddedTurnStarted", turnId } });
+      await emit(page, "agent-session-event", { sessionId, event: { type: "embeddedTurnFinished", turnId, outcome } });
+    };
+    const stop = {
+      ...codexRefusal(),
+      sessionId,
+      cliSessionId: original!.cliSessionId!,
+      refusedAt: NOW,
+      refusalUuid: "guided-refusal",
+      turnSeq: 1,
+      partialOutput: false,
+    };
+    // The Rust parser test covers how both refusal aliases yield this outcome.
+    await finishTurn(stop.refusalUuid, "aborted");
+    await emit(page, "terminal-usage-limit", stop);
+    await waitForVisualFrame(page);
+    expect(await readSuccess()).toEqual(noSuccess);
+    await expect(guide).toContainText("Let's get this task working.");
+    if (labs) {
+      await expect(card(page, sessionId).getByRole("button")).toHaveText(["Dismiss"]);
+    } else {
+      await expect(card(page, sessionId)).toHaveCount(0);
+    }
+    await expect(source.locator(".terminal-exit-card")).toHaveCount(0);
+    expect(await codexSession(page, sessionId)).toEqual(original);
+
+    // A real completion after retry reaches the same subscriptions and spy.
+    await guide.getByRole("button", { name: "Try again", exact: true }).click();
+    await finishTurn("guided-retry", "completed");
+    await expect(guide).toContainText("Your first result. Your next move.");
+    await expect.poll(readSuccess).toEqual({ firstResult: "1", onboarding: "completed", analytics: true });
+  });
+}
 
 test("with the setting off, the card offers each target and a click resumes on that account", async ({ page }, testInfo) => {
   await seed(page, wallet());

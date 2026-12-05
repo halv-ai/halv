@@ -388,15 +388,139 @@ test("an exit invalidates a detached pane and rejects late events", () => {
   assert.equal(store.note(limit({ refusalUuid: "late" })), false);
 });
 
+const codexSession = (refusal?: TerminalUsageLimit) => ({
+  ...session(refusal),
+  agentKind: "codex",
+  laneKind: "codexChatGpt",
+  cliSessionId: "codex-thread-a",
+} as const);
+
+test("a completed trailing record restores the same Codex notice from the list alone", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const refusal = codexLimit();
+  const { sessionId } = refusal;
+  assert.equal(store.note(refusal), true);
+  store.update(refusal, { phase: "card" });
+  const card = store.getSnapshot().entries[sessionId];
+  store.beginSessionList()([codexSession({ ...refusal })]);
+  assert.equal(store.getSnapshot().entries[sessionId], card);
+
+  // A partial trailing line omits the refusal from the running row.
+  store.beginSessionList()([codexSession()]);
+  assert.equal(store.getSnapshot().entries[sessionId], undefined);
+
+  // Completing that ordinary line returns the same proof without a new event.
+  store.beginSessionList()([codexSession({ ...refusal })]);
+  const recovered = store.getSnapshot().entries[sessionId];
+  assert.deepEqual(recovered?.limit, refusal);
+  assert.equal(recovered.automaticAllowed, false);
+});
+
+test("only a fresh list can restore a Codex notice after proof is lost", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const refusal = codexLimit();
+  const { sessionId } = refusal;
+  store.note(refusal);
+  const olderProof = store.beginSessionList();
+  store.beginSessionList()([codexSession()]);
+  olderProof([codexSession(refusal)]);
+  assert.equal(store.note({ ...refusal }), false);
+  assert.equal(store.getSnapshot().entries[sessionId], undefined);
+
+  const freshProof = store.beginSessionList();
+  const delayed = codexLimit({ refusalUuid: "codex-turn-8", refusedAt: NOW - 6_000, turnSeq: 8 });
+  assert.equal(store.note(delayed), false, "an older event must not replace the unproven notice");
+  freshProof([codexSession(refusal)]);
+  assert.deepEqual(store.getSnapshot().entries[sessionId]?.limit, refusal);
+});
+
+test("a newer live refusal wins over a list in flight and retires the unproven notice", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const refusal = codexLimit();
+  const { sessionId } = refusal;
+  store.note(refusal);
+  store.beginSessionList()([codexSession()]);
+
+  const olderProof = store.beginSessionList();
+  const olderAbsence = store.beginSessionList();
+  const newer = codexLimit({ refusalUuid: "codex-turn-10", refusedAt: NOW + 1, turnSeq: 10 });
+  assert.equal(store.note(newer), true);
+  olderProof([codexSession(refusal)]);
+  olderAbsence([codexSession()]);
+  assert.equal(store.getSnapshot().entries[sessionId]?.limit, newer);
+
+  store.beginSessionList()([codexSession()]);
+  store.beginSessionList()([codexSession(refusal)]);
+  assert.equal(store.getSnapshot().entries[sessionId], undefined);
+  store.beginSessionList()([codexSession(newer)]);
+  assert.deepEqual(store.getSnapshot().entries[sessionId]?.limit, newer);
+});
+
+test("a newer Codex refusal hidden by the ledger still retires the unproven notice", () => {
+  const newer = codexLimit({ refusalUuid: "codex-turn-10", refusedAt: NOW + 1, turnSeq: 10 });
+  const store = createTerminalLimitStore({
+    now: () => NOW,
+    isHidden: (_paneId, item) => item.refusalUuid === newer.refusalUuid,
+  });
+  store.registerContinuer({ paneId: () => "leaf-a", continue: async () => {} });
+  const refusal = codexLimit();
+  store.note(refusal);
+  store.beginSessionList()([codexSession()]);
+  assert.equal(store.note(newer), false);
+  store.beginSessionList()([codexSession(refusal)]);
+  assert.equal(store.getSnapshot().entries[refusal.sessionId], undefined);
+});
+
+test("dismissal during a Codex proof gap prevents recovery", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const refusal = codexLimit();
+  store.note(refusal);
+  store.beginSessionList()([codexSession()]);
+  const heldProof = store.beginSessionList();
+  store.dismiss(refusal);
+  heldProof([codexSession(refusal)]);
+  store.beginSessionList()([codexSession(refusal)]);
+  assert.equal(store.getSnapshot().entries[refusal.sessionId], undefined);
+});
+
+test("a later working turn prevents Codex recovery even without a refusal turn sequence", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const refusal = codexLimit({ turnSeq: undefined });
+  const { sessionId } = refusal;
+  store.note(refusal);
+  store.beginSessionList()([codexSession()]);
+  const heldProof = store.beginSessionList();
+  store.noteAgentStatus({ sessionId, status: "working", turnSeq: 10, updatedAt: NOW + 1 });
+  heldProof([codexSession(refusal)]);
+  store.beginSessionList()([codexSession(refusal)]);
+  assert.equal(store.getSnapshot().entries[sessionId], undefined);
+});
+
+test("an expired Codex refusal does not recover when proof returns", () => {
+  let now = NOW;
+  const store = createTerminalLimitStore({ now: () => now });
+  const refusal = codexLimit({ resetsAt: NOW + 1 });
+  assert.equal(store.note(refusal), true);
+  store.beginSessionList()([codexSession()]);
+  now = NOW + 1;
+  store.beginSessionList()([codexSession(refusal)]);
+  assert.equal(store.getSnapshot().entries[refusal.sessionId], undefined);
+});
+
+test("an exited Codex session cannot recover its unproven notice", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const refusal = codexLimit();
+  assert.equal(store.note(refusal), true);
+  store.beginSessionList()([codexSession()]);
+  store.endSession(refusal.sessionId);
+  store.beginSessionList()([codexSession(refusal)]);
+  assert.equal(store.getSnapshot().entries[refusal.sessionId], undefined);
+});
+
 test("a Codex refusal only recovers from its running embedded ChatGPT session", () => {
   const store = createTerminalLimitStore({ now: () => NOW });
   const refusal = codexLimit();
-  const row = {
-    ...session(refusal),
-    agentKind: "codex",
-    laneKind: "codexChatGpt",
-    cliSessionId: refusal.cliSessionId,
-  } as const;
+  const row = codexSession(refusal);
   for (const mismatch of [
     { ...row, laneKind: "claudeSubscription" },
     { ...row, mode: "terminal_ghostty" },
