@@ -574,13 +574,15 @@ impl TranscriptWatcherState {
         for session in sessions {
             match self.codex_refusal(session, sessions) {
                 Some(hit) => {
-                    if self
-                        .codex_visible_proofs
-                        .get(&session.id)
-                        .is_some_and(|previous| {
-                            previous.cli_session_id == hit.cli_session_id
-                                && previous.refusal == hit.refusal
-                        })
+                    let refresh = hit.rollout.take_notice_refresh();
+                    if !refresh
+                        && self
+                            .codex_visible_proofs
+                            .get(&session.id)
+                            .is_some_and(|previous| {
+                                previous.cli_session_id == hit.cli_session_id
+                                    && previous.refusal == hit.refusal
+                            })
                     {
                         continue;
                     }
@@ -915,7 +917,6 @@ fn emit_codex_proof_loss(app: &AppHandle, manager: &AgentSessionManager, hit: &C
         return;
     };
     if previous.event.agent_kind != AgentKind::Codex
-        || previous.event.proof_lost
         || previous.event.cli_session_id != hit.cli_session_id
         || !previous
             .rollout
@@ -924,11 +925,19 @@ fn emit_codex_proof_loss(app: &AppHandle, manager: &AgentSessionManager, hit: &C
     {
         return;
     }
-    previous.event.proof_lost = true;
-    previous.event.proof_revision = next_codex_proof_revision(Some(previous));
-    let payload = previous.event.clone();
+    let payload = withdraw_codex_limit(previous);
     drop(observed);
     emit_codex_limit_update(app, &payload);
+}
+
+pub(super) fn withdraw_codex_limit(
+    previous: &mut super::ObservedTerminalLimit,
+) -> TerminalUsageLimit {
+    if !previous.event.proof_lost {
+        previous.event.proof_lost = true;
+        previous.event.proof_revision = next_codex_proof_revision(Some(previous));
+    }
+    previous.event.clone()
 }
 
 fn next_codex_proof_revision(previous: Option<&super::ObservedTerminalLimit>) -> Option<u64> {
@@ -973,9 +982,6 @@ fn emit_codex_usage_limit(
         };
         account_id
     };
-    if hit.rollout.current_refusal().as_ref() != Some(&hit.refusal) {
-        return false;
-    }
     let turn = super::limit_turn_status(app, &hit.session_id).map(|entry| entry.turn_seq);
     let mut payload = codex_usage_limit_payload(
         &hit.session_id,
@@ -987,6 +993,9 @@ fn emit_codex_usage_limit(
     let Ok(mut observed) = managed.terminal_limit.lock() else {
         return false;
     };
+    if hit.rollout.current_refusal().as_ref() != Some(&hit.refusal) {
+        return false;
+    }
     payload.proof_revision = next_codex_proof_revision(observed.as_ref());
     if let Some(previous) = observed.as_ref().filter(|previous| {
         previous.event.agent_kind == AgentKind::Codex
@@ -2895,6 +2904,19 @@ mod tests {
         assert_eq!(
             initial.codex_usage_limits[0].refusal,
             recovered.codex_usage_limits[0].refusal
+        );
+
+        // A list can see the partial record between two watcher ticks.
+        let rollout = &initial.codex_usage_limits[0].rollout;
+        append(&path, partial);
+        assert!(rollout.current_refusal().is_none());
+        rollout.request_notice_refresh();
+        append(&path, rest);
+        let refreshed = watcher.poll_cached_codex_activity(&sessions);
+        assert_eq!(refreshed.codex_usage_limits.len(), 1);
+        assert_eq!(
+            refreshed.codex_usage_limits[0].refusal,
+            initial.codex_usage_limits[0].refusal
         );
 
         let original = path.with_extension("original");

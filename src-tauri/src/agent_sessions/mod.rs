@@ -8231,12 +8231,39 @@ pub fn agent_session_list(
         let Ok(managed) = manager.get(&row.id) else {
             continue;
         };
-        let observed = managed.terminal_limit.lock().ok().and_then(|limit| {
-            limit
-                .as_ref()
-                .map(|limit| (limit.event.clone(), limit.rollout.clone()))
-        });
-        let Some((event, rollout)) = observed else {
+        if row.agent_kind == AgentKind::Codex {
+            // Serialize a list recheck with publication of the same pane's proof.
+            let Ok(mut observed) = managed.terminal_limit.lock() else {
+                continue;
+            };
+            let Some(limit) = observed
+                .as_mut()
+                .filter(|limit| limit.event.agent_kind == AgentKind::Codex)
+            else {
+                continue;
+            };
+            if codex_counts.get(&limit.event.cli_session_id) == Some(&1)
+                && codex_limit_still_current(row, &limit.event, limit.rollout.as_deref())
+            {
+                row.terminal_limit_refusal = Some(limit.event.clone());
+            } else if row.cli_session_id.as_deref() == Some(limit.event.cli_session_id.as_str()) {
+                // The list can be the only read that sees an incomplete append.
+                // Ask the watcher to publish the next proof even if it is unchanged.
+                if !limit.event.proof_lost {
+                    if let Some(rollout) = &limit.rollout {
+                        rollout.request_notice_refresh();
+                    }
+                }
+                row.terminal_limit_refusal = Some(transcript_watcher::withdraw_codex_limit(limit));
+            }
+            continue;
+        }
+        let observed = managed
+            .terminal_limit
+            .lock()
+            .ok()
+            .and_then(|limit| limit.as_ref().map(|limit| limit.event.clone()));
+        let Some(event) = observed else {
             continue;
         };
         if event.agent_kind != row.agent_kind
@@ -8244,19 +8271,12 @@ pub fn agent_session_list(
         {
             continue;
         }
-        let current = match row.agent_kind {
-            AgentKind::Claude => read_current_limit_refusal(
-                row,
-                &event.refusal_uuid,
-                crate::wallet::recorded_claude_projects(&row.id).as_deref(),
-            )
-            .is_ok(),
-            AgentKind::Codex => {
-                codex_counts.get(&event.cli_session_id) == Some(&1)
-                    && codex_limit_still_current(row, &event, rollout.as_deref())
-            }
-            _ => false,
-        };
+        let current = read_current_limit_refusal(
+            row,
+            &event.refusal_uuid,
+            crate::wallet::recorded_claude_projects(&row.id).as_deref(),
+        )
+        .is_ok();
         if current {
             row.terminal_limit_refusal = Some(event);
         }

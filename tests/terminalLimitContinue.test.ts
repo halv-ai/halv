@@ -421,6 +421,18 @@ test("watcher proof loss hides an idle notice and only newer proof restores it",
   assert.equal(store.getSnapshot().entries[sessionId]?.limit.refusalUuid, refusal.refusalUuid);
 });
 
+test("a list withdrawal fences a delayed watcher result even before a notice mounts", async () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const dispatch = await codexProofEvents(store);
+  const refusal = { ...codexLimit(), proofRevision: 1 };
+  const unproved = { ...refusal, proofRevision: 2, proofLost: true } as const;
+  store.beginSessionList()([codexSession(unproved)]);
+  dispatch(refusal);
+  assert.equal(store.getSnapshot().entries[refusal.sessionId], undefined);
+  dispatch({ ...refusal, proofRevision: 3 });
+  assert.equal(store.getSnapshot().entries[refusal.sessionId]?.limit.refusalUuid, refusal.refusalUuid);
+});
+
 test("a loss event before the first list blocks an older refusal", async () => {
   const store = createTerminalLimitStore({ now: () => NOW });
   const dispatch = await codexProofEvents(store);

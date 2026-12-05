@@ -22,7 +22,10 @@ use serde_json::Value;
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::SystemTime,
 };
 
@@ -308,16 +311,18 @@ pub(super) struct BoundRollout {
     _original: fs::File,
     file_id: (u64, u64),
     snapshot: Mutex<RolloutSnapshot>,
+    refresh_notice: AtomicBool,
 }
 
 type FileRevision = (u64, SystemTime, Option<(i64, i64)>);
+type TurnPosition = (u64, u64);
 
 #[derive(Debug, Default)]
 struct RolloutSnapshot {
     revision: Option<FileRevision>,
     refusal: Option<CodexRefusal>,
-    /// Position of the newest complete turn start in the bound file.
-    last_turn: u64,
+    /// Time and position of the newest complete turn start in the bound file.
+    last_turn: TurnPosition,
 }
 
 fn file_revision(metadata: &fs::Metadata) -> io::Result<FileRevision> {
@@ -445,6 +450,7 @@ impl BoundRollout {
             _original: original,
             file_id,
             snapshot: Mutex::default(),
+            refresh_notice: AtomicBool::new(false),
         })
     }
 
@@ -460,6 +466,14 @@ impl BoundRollout {
 
     pub(super) fn thread_id(&self) -> &str {
         &self.thread_id
+    }
+
+    pub(super) fn request_notice_refresh(&self) {
+        self.refresh_notice.store(true, Ordering::Release);
+    }
+
+    pub(super) fn take_notice_refresh(&self) -> bool {
+        self.refresh_notice.swap(false, Ordering::AcqRel)
     }
 
     pub(super) fn current_refusal(&self) -> Option<CodexRefusal> {
@@ -497,22 +511,22 @@ fn scan_rollout_tail(
     length: u64,
     thread_id: &str,
     cwd: &Path,
-) -> io::Result<(Option<CodexRefusal>, u64)> {
+) -> io::Result<(Option<CodexRefusal>, TurnPosition)> {
     use std::io::{BufRead, Read, Seek, SeekFrom};
     let mut reader = io::BufReader::new(file);
     let mut header = String::new();
     reader.by_ref().take(64 * 1024).read_line(&mut header)?;
     if !header.ends_with('\n') {
-        return Ok((None, 0));
+        return Ok((None, (0, 0)));
     }
     let Ok(value) = serde_json::from_str::<Value>(&header) else {
-        return Ok((None, 0));
+        return Ok((None, (0, 0)));
     };
     if text(&value, "type") != Some("session_meta")
         || text(&value["payload"], "id") != Some(thread_id)
         || text(&value["payload"], "cwd").map(Path::new) != Some(cwd)
     {
-        return Ok((None, 0));
+        return Ok((None, (0, 0)));
     }
     let mut scan = CodexRefusalScan::default();
     scan.feed(&value, None);
@@ -522,7 +536,7 @@ fn scan_rollout_tail(
     let mut reader = reader.take(length.saturating_sub(offset));
     let mut line = String::new();
     let mut position = offset;
-    let mut last_turn = 0;
+    let mut last_turn = (0, 0);
     if start > header.len() as u64 {
         position += reader.read_line(&mut line)? as u64;
     }
@@ -540,7 +554,9 @@ fn scan_rollout_tail(
             if text(&value, "type") == Some("event_msg")
                 && text(&value["payload"], "type").is_some_and(is_turn_start)
             {
-                last_turn = position;
+                if let Some(at) = record_at(&value) {
+                    last_turn = (at, position);
+                }
             }
             scan.feed(&value, record_at(&value));
         } else {
@@ -548,7 +564,7 @@ fn scan_rollout_tail(
         }
     }
     if scan.thread_id() != Some(thread_id) {
-        return Ok((None, 0));
+        return Ok((None, (0, 0)));
     }
     Ok((scan.take(), last_turn))
 }

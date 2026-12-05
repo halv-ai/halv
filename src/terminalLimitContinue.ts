@@ -39,6 +39,7 @@ export type TerminalUsageLimit = {
   turnSeq?: number;
   // Codex only: order of proof changes in the native pane.
   proofRevision?: number;
+  proofLost?: true;
   restartAttempted?: boolean;
 };
 
@@ -106,6 +107,7 @@ export function parseTerminalUsageLimit(value: unknown): TerminalUsageLimit | nu
     ...(agentKind === "codex" && typeof proofRevision === "number" && Number.isSafeInteger(proofRevision) && proofRevision > 0
       ? { proofRevision }
       : {}),
+    ...(agentKind === "codex" && record.proofLost === true ? { proofLost: true as const } : {}),
     ...(typeof record.restartAttempted === "boolean" ? { restartAttempted: record.restartAttempted } : {}),
   };
 }
@@ -492,22 +494,25 @@ export function createTerminalLimitStore({
       const ticket = ++revision;
       return (rows: readonly TerminalLimitSession[]) => {
         const limits = new Map<string, TerminalUsageLimit>();
+        const withdrawals = new Map<string, TerminalUsageLimit>();
         for (const row of rows) {
           const lane = row.agentKind === "claude" ? "claudeSubscription" : row.agentKind === "codex" ? "codexChatGpt" : null;
           if (!lane || row.mode !== "terminal_embedded" || row.laneKind !== lane ||
               row.status !== "running") continue;
           const limit = parseTerminalUsageLimit(row.terminalLimitRefusal);
           if (limit?.agentKind === row.agentKind && limit.sessionId === row.id &&
-              limit.cliSessionId === row.cliSessionId && !limitExpired(limit, now())) {
-            limits.set(row.id, limit);
+              limit.cliSessionId === row.cliSessionId) {
+            if (limit.proofLost) withdrawals.set(row.id, limit);
+            else if (!limitExpired(limit, now())) limits.set(row.id, limit);
           }
         }
         // Record all quotas before any pane can evaluate the recovered cards.
         recordQuotas([...limits.values()].filter((limit) => !seen.has(keyFor(limit))));
         if (ticket <= lastList) return;
         lastList = ticket;
+        for (const loss of withdrawals.values()) hideCodexProof(loss);
         for (const [id, entry] of Object.entries(snapshot.entries)) {
-          if (!limits.has(id) && (liveRevisions.get(id) ?? 0) < ticket) {
+          if (!limits.has(id) && !withdrawals.has(id) && (liveRevisions.get(id) ?? 0) < ticket) {
             if (entry.limit.agentKind === "codex") {
               const latest = codexRefusals.get(id);
               if (latest && sameCodexRefusal(latest.limit, entry.limit)) latest.awaitingProof = true;
@@ -608,7 +613,7 @@ export function createTerminalLimitStore({
       listening ??= listen((payload) => {
         const limit = parseTerminalUsageLimit(payload);
         if (!limit) return;
-        if ((payload as { proofLost?: unknown }).proofLost === true) hideCodexProof(limit);
+        if (limit.proofLost) hideCodexProof(limit);
         else store.note(limit);
       }).then(() => undefined, () => { listening = undefined; });
       return listening;
