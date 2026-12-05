@@ -165,6 +165,12 @@ test.describe("overflow", () => {
   test("the arrow keys move between the shown tabs only", async ({ page }) => {
     await openWorkspaceTabsWithShells(page);
     await openShells(page, 7);
+    // Mounting xterm can focus it before the app handles the last tab
+    // activation in requestAnimationFrame. Let that frame run first.
+    await expect(activeBodyPanes(page).first().locator(".xterm-helper-textarea")).toBeFocused();
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
     await activeTab(page).focus();
     const shownKeys = await strip(page)
       .locator(".workspace-tab:not([data-overflow])")
