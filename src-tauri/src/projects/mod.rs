@@ -324,11 +324,27 @@ pub async fn project_ship_status(
     storage: tauri::State<'_, Storage>,
     id: i64,
     workspace_id: Option<String>,
+    expected_root: String,
 ) -> ProjectResult<ProjectShipStatus> {
-    let root = project_workspace_root(&storage, id, workspace_id.as_deref())?;
+    let root = ship_status_root(&storage, id, workspace_id.as_deref(), &expected_root)?;
     tauri::async_runtime::spawn_blocking(move || read_ship_status(&root))
         .await
         .map_err(|error| format!("failed to read the ship status: {error}"))?
+}
+
+fn ship_status_root(
+    storage: &Storage,
+    id: i64,
+    workspace_id: Option<&str>,
+    expected_root: &str,
+) -> ProjectResult<PathBuf> {
+    let root = project_workspace_root(storage, id, workspace_id)?;
+    // Review can select a nested repository by path. Ship status must use
+    // only the exact canonical root registered for the project or workspace.
+    if root.as_os_str() != OsStr::new(expected_root) {
+        return Err("ship status root does not match the registered project or workspace".into());
+    }
+    Ok(root)
 }
 
 fn read_ship_status(root: &Path) -> ProjectResult<ProjectShipStatus> {
@@ -355,50 +371,115 @@ fn read_ship_status(root: &Path) -> ProjectResult<ProjectShipStatus> {
             ))
         }
     };
-    let ahead = read_ship_ahead(root)?;
+    let ahead = read_ship_ahead(root);
     Ok(ProjectShipStatus { staged, ahead })
 }
 
-fn read_ship_ahead(root: &Path) -> ProjectResult<Option<u32>> {
-    let refs = run_ship_status_git(
+fn read_ship_ahead(root: &Path) -> Option<u32> {
+    let refs = ship_git_output(
         root,
         &["rev-parse", "--symbolic-full-name", "HEAD", "@{upstream}"],
     )?;
-    if !refs.status.success() || refs.truncated {
-        return Ok(None);
-    }
-    let refs = String::from_utf8_lossy(&refs.output);
-    let mut refs = refs
+    let mut refs = std::str::from_utf8(&refs)
+        .ok()?
         .lines()
-        .map(str::trim)
         .filter(|line| line.starts_with("refs/"));
-    let branch = refs
-        .next()
-        .and_then(|name| name.strip_prefix("refs/heads/"));
-    let (Some(branch), Some(upstream), None) = (branch, refs.next(), refs.next()) else {
-        return Ok(None);
-    };
-    // Push explicitly targets the current branch on origin. An unrelated
-    // upstream is not evidence that there is nothing to push there.
-    if upstream.strip_prefix("refs/remotes/origin/") != Some(branch) {
-        return Ok(None);
+    let head = refs.next()?;
+    let branch = head.strip_prefix("refs/heads/")?;
+    let upstream = refs.next()?;
+    if refs.next().is_some()
+        || upstream.strip_prefix("refs/remotes/origin/") != Some(branch)
+        || branch.starts_with('+')
+        || branch.starts_with("refs/")
+    {
+        return None;
     }
-    let range = format!("{upstream}..HEAD");
-    let ahead = run_ship_status_git(root, &["rev-list", "--count", &range])?;
-    if !ahead.status.success() || ahead.truncated {
-        return Ok(None);
+    // Push passes a short branch name. A same-named tag makes it ambiguous.
+    let tag = format!("refs/tags/{branch}");
+    let tag = run_ship_status_git(root, &["show-ref", "--verify", "--quiet", &tag]).ok()?;
+    if tag.status.code() != Some(1) || tag.truncated {
+        return None;
     }
+    ship_ref_mapping(root, branch, head, upstream)?;
+
+    // Let Git apply both kinds of URL rewrites, but never open a connection.
+    // One local tracking ref cannot describe multiple effective endpoints.
+    let fetch = ship_origin_url(root, &["remote", "get-url", "--all", "origin"])?;
+    let push = ship_origin_url(root, &["remote", "get-url", "--all", "--push", "origin"])?;
+    if fetch != push {
+        return None;
+    }
+    let range = format!("{upstream}..{head}");
+    let ahead = ship_git_output(root, &["rev-list", "--count", &range])?;
     // The output can also hold warnings of a git launcher.
-    Ok(String::from_utf8_lossy(&ahead.output)
+    String::from_utf8_lossy(&ahead)
         .lines()
         .rev()
-        .find_map(|line| line.trim().parse::<u32>().ok()))
+        .find_map(|line| line.trim().parse::<u32>().ok())
+}
+
+fn ship_ref_mapping(root: &Path, branch: &str, head: &str, upstream: &str) -> Option<()> {
+    // A tracking ref's name alone does not tell us the remote or source ref.
+    // Accept only a single, standard or exact fetch mapping and no push
+    // mapping other than an exact identity mapping for this branch.
+    let mut literal_branch = String::new();
+    for ch in branch.chars() {
+        if ".^$*+?()[]{}|\\".contains(ch) {
+            literal_branch.push('\\');
+        }
+        literal_branch.push(ch);
+    }
+    let pattern = format!(
+        r"^(remote\.origin\.(url|fetch|push|mirror|vcs|uploadpack|receivepack)|branch\.{literal_branch}\.(remote|merge)|push\.(followtags|recursesubmodules))$"
+    );
+    let config = ship_git_output(
+        root,
+        &["config", "--includes", "--null", "--get-regexp", &pattern],
+    )?;
+    let config = std::str::from_utf8(&config).ok()?.strip_suffix('\0')?;
+    let remote_key = format!("branch.{branch}.remote");
+    let merge_key = format!("branch.{branch}.merge");
+    let exact_fetch = format!("{head}:{upstream}");
+    let exact_push = format!("{head}:{head}");
+    let (mut url, mut fetch, mut push, mut remote, mut merge) = (false, false, false, false, false);
+    for entry in config.split('\0') {
+        let (key, value) = entry.split_once('\n')?;
+        let refspec = value.strip_prefix('+').unwrap_or(value);
+        match key {
+            "remote.origin.url" if !url && !value.is_empty() => url = true,
+            "remote.origin.fetch"
+                if !fetch
+                    && (refspec == "refs/heads/*:refs/remotes/origin/*"
+                        || refspec == exact_fetch) =>
+            {
+                fetch = true;
+            }
+            "remote.origin.push" if !push && refspec == exact_push => push = true,
+            key if key == remote_key && !remote && value == "origin" => remote = true,
+            key if key == merge_key && !merge && value == head => merge = true,
+            _ => return None,
+        }
+    }
+    (url && fetch && remote && merge).then_some(())
+}
+
+fn ship_origin_url(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let output = ship_git_output(root, args)?;
+    let url = output.strip_suffix(b"\n")?;
+    (!url.is_empty() && !url.iter().any(u8::is_ascii_control)).then_some(output)
+}
+
+fn ship_git_output(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let output = run_ship_status_git(root, args).ok()?;
+    (output.status.success() && !output.truncated).then_some(output.output)
 }
 
 fn run_ship_status_git(root: &Path, args: &[&str]) -> ProjectResult<exec::BoundedProcessOutput> {
     let mut command = exec::managed_git_command(root)?;
+    // `git config` alone honors GIT_CONFIG. Read the config that Push uses.
     // Do not refresh the index or fetch missing objects from a promisor remote.
     command
+        .env_remove("GIT_CONFIG")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_ALLOW_PROTOCOL", "")
@@ -2582,6 +2663,153 @@ mod tests {
         assert!(missing_error.contains("failed to canonicalize path"));
 
         let _ = fs::remove_file(file_path);
+    }
+
+    #[test]
+    fn ship_status_counts_only_a_proven_push_destination() {
+        let base = test_path("ship-destination");
+        let root = initialize_review_test_repo(&base.join("project"));
+        for name in ["fetch.git", "other.git"] {
+            let remote = base.join(name);
+            fs::create_dir_all(&remote).expect("bare root should create");
+            assert_test_git(&remote, &["init", "--bare", "-q"]);
+        }
+        let setup: &[&[&str]] = &[
+            &["branch", "-M", "main"],
+            &["remote", "add", "origin", "../fetch.git"],
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+            &["branch", "--set-upstream-to=origin/main"],
+        ];
+        for args in setup {
+            assert_test_git(&root, args);
+        }
+        let cases = [
+            ("remote.origin.pushurl", "../other.git", None),
+            ("remote.origin.pushurl", "../fetch.git", Some(0)),
+            (
+                "remote.origin.push",
+                "refs/heads/main:refs/heads/main",
+                Some(0),
+            ),
+            (
+                "remote.origin.push",
+                "refs/heads/main:refs/heads/review",
+                None,
+            ),
+            ("url.../other.git.pushInsteadOf", "../fetch.git", None),
+            ("url.../other.git.insteadOf", "../fetch.git", Some(0)),
+            ("remote.origin.url", "../other.git", None),
+            (
+                "remote.origin.fetch",
+                "+refs/heads/review:refs/remotes/origin/main",
+                None,
+            ),
+            ("branch.main.merge", "refs/heads/review", None),
+            ("remote.origin.mirror", "true", None),
+            ("push.followTags", "true", None),
+        ];
+        assert_eq!(read_ship_ahead(&root), Some(0));
+        let mut mismatches = Vec::new();
+        for (key, value, expected) in cases {
+            assert_test_git(&root, &["config", "--add", key, value]);
+            let actual = read_ship_ahead(&root);
+            if actual != expected {
+                mismatches.push((key, value, expected, actual));
+            }
+            assert_test_git(
+                &root,
+                &["config", "--fixed-value", "--unset-all", key, value],
+            );
+        }
+        assert_test_git(&root, &["update-ref", "refs/tags/main", "HEAD"]);
+        let ambiguous_source = read_ship_ahead(&root);
+        assert_test_git(&root, &["update-ref", "-d", "refs/tags/main"]);
+
+        assert_test_git(
+            &root,
+            &["config", "--add", "remote.origin.pushurl", "../fetch.git"],
+        );
+        assert_test_git(
+            &root,
+            &["config", "--add", "remote.origin.pushurl", "../other.git"],
+        );
+        let multiple_push_urls = read_ship_ahead(&root);
+        let _ = fs::remove_dir_all(base);
+        assert!(
+            mismatches.is_empty(),
+            "destination mismatches: {mismatches:?}"
+        );
+        assert_eq!(ambiguous_source, None, "branch and tag have the same name");
+        assert_eq!(multiple_push_urls, None);
+    }
+
+    #[test]
+    fn ship_status_root_rejects_a_nested_repository_for_the_enclosing_project() {
+        let base = test_path("ship-nested-root");
+        let root = initialize_review_test_repo(&base.join("project"));
+        let nested = initialize_review_test_repo(&root.join("nested"));
+        let storage = Storage::open(base.join("halv.sqlite")).expect("storage should open");
+        let project = register_project(&storage, &root).expect("project should register");
+        assert_eq!(
+            ship_status_root(&storage, project.id, None, &root.to_string_lossy()).unwrap(),
+            root
+        );
+        let mismatch = ship_status_root(&storage, project.id, None, &nested.to_string_lossy());
+        drop(storage);
+        let _ = fs::remove_dir_all(base);
+        assert!(mismatch.is_err(), "nested root resolved to {mismatch:?}");
+    }
+
+    #[test]
+    fn ship_status_root_uses_the_exact_registered_worktree() {
+        let base = test_path("ship-worktree-root");
+        let root = initialize_review_test_repo(&base.join("project"));
+        let worktree = base.join("worktree");
+        assert_test_git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "ship-worktree",
+                &worktree.to_string_lossy(),
+            ],
+        );
+        let worktree = worktree
+            .canonicalize()
+            .expect("worktree should canonicalize");
+        let storage = Storage::open(base.join("halv.sqlite")).expect("storage should open");
+        let project = register_project(&storage, &root).expect("project should register");
+        let workspace = storage
+            .insert_managed_workspace(NewWorkspace {
+                project_id: project.id,
+                name: "ship-worktree",
+                root_path: &worktree.to_string_lossy(),
+                git_common_dir: None,
+                base_ref: Some("HEAD"),
+                base_commit: None,
+                branch: Some("ship-worktree"),
+                local_environment_config_path: None,
+            })
+            .expect("workspace should insert");
+        let resolved = ship_status_root(
+            &storage,
+            project.id,
+            Some(&workspace.id),
+            &worktree.to_string_lossy(),
+        )
+        .expect("registered worktree should resolve");
+        let mismatch = ship_status_root(
+            &storage,
+            project.id,
+            Some(&workspace.id),
+            &root.to_string_lossy(),
+        );
+        drop(storage);
+        let _ = fs::remove_dir_all(base);
+        assert_eq!(resolved, worktree);
+        assert!(mismatch.is_err(), "main root resolved to {mismatch:?}");
     }
 
     #[cfg(unix)]

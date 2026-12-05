@@ -850,7 +850,10 @@ export interface IpcContract {
   project_scan_nested_repos: { args: ProjectPathArgs; result: NestedRepoScan };
   project_search_files: { args: ProjectSearchFilesArgs; result: ProjectFileSearchResult[] };
   project_set_trust: { args: ProjectTrustArgs; result: Project };
-  project_ship_status: { args: ProjectWorkspaceIdArgs; result: ProjectShipStatus };
+  project_ship_status: {
+    args: ProjectWorkspaceIdArgs & { expectedRoot: string };
+    result: ProjectShipStatus;
+  };
   receipt_write_png: { args: ReceiptWritePngArgs; result: void };
   remote_device_revoke: { args: RemoteDeviceRevokeArgs; result: RemoteStatus };
   remote_devices_list: { args: undefined; result: RemoteDevice[] };

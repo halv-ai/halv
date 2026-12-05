@@ -1,6 +1,13 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { taskRouteDismissalsStorageKey } from "../../src/taskBoard.ts";
 import { AGENT_STATUS_SESSION_IDS as IDS } from "../../src/harness/agent-status.ts";
+import type { ProjectShipStatus, WorkspaceStatus } from "../../src/types.ts";
+import type {
+  ProjectCommitArgs,
+  ProjectPathArgs,
+  ProjectReviewSnapshotForCwdArgs,
+  ProjectWorkspaceIdArgs,
+} from "../../src/ipc.ts";
 import { openVisualState } from "./capture";
 import { openWorkspaceTabs } from "./workspaceTabsProbe";
 
@@ -416,26 +423,303 @@ test("the ship row shows only with staged changes or a local commit", async ({ p
   await expect(ship).toHaveCount(0);
 });
 
-// An error of the read (for example git fails) keeps the row of 1.0.x:
-// Commit and Push, without a reason.
-test("without a ship status the ship row keeps Commit and Push", async ({ page }) => {
-  const surface = await openTerminalDiffFixture(page);
-  await page.evaluate(async () => {
+for (const failRead of [false, true]) {
+  test(`Push stays available when ${failRead ? "the status read fails" : "the destination is unknown"}`, async ({ page }) => {
+    const surface = await openTerminalDiffFixture(page);
+    await page.evaluate(async (shouldFail) => {
+      // @ts-expect-error Served by the harness dev server.
+      const { ipc } = await import("/src/ipc.ts");
+      ipc.project.shipStatus = async () => {
+        if (shouldFail) throw new Error("git diff failed");
+        return { staged: true, ahead: null };
+      };
+    }, failRead);
+    await surface.getByRole("button", { name: "Open diff rail" }).click();
+    const rail = surface.getByRole("complementary", { name: "Diff rail", exact: true });
+    await expect(rail.getByText("src/release.ts", { exact: true }).first()).toBeVisible();
+    const ship = rail.getByRole("form", { name: "Ship" });
+    await expect(ship).toBeVisible();
+    if (!failRead) await expect(ship.getByText("Staged changes", { exact: true })).toBeVisible();
+    await expectReadablePlaceholder(ship.getByRole("textbox", { name: "Commit message" }));
+    await expect(ship.getByRole("button", { name: "Push", exact: true })).toBeEnabled();
+    await expect(rail.getByText(/Nothing to push yet/)).toHaveCount(0);
+  });
+}
+
+const SHIP_PROJECT_ID = 3;
+const SHIP_PROJECT_ROOT = "/Users/auditor/Projects/halv/web";
+const WORKTREE_ID = "audit-ship-worktree";
+const PUSH_REASON = "Nothing to push yet. Commit the staged changes first.";
+
+type ShipRead = ProjectWorkspaceIdArgs & { expectedRoot?: string };
+type ShipTargetCalls = {
+  reads: ShipRead[];
+  commits: ProjectCommitArgs[];
+  pushes: ProjectWorkspaceIdArgs[];
+};
+type ShipTargetProbeWindow = typeof window & {
+  installShipTargetProbe: () => Promise<void>;
+  shipTargetCalls: ShipTargetCalls;
+};
+
+async function mockShipTarget(page: Page, root: string, registered: boolean) {
+  await page.addInitScript(({ root, registered, projectId, worktreeId }) => {
+    const target = window as ShipTargetProbeWindow;
+    target.installShipTargetProbe = async () => {
+      // @ts-expect-error Served by the harness dev server.
+      const { ipc } = await import("/src/ipc.ts");
+      const calls: ShipTargetCalls = { reads: [], commits: [], pushes: [] };
+      target.shipTargetCalls = calls;
+      // The pane already discovers a second repository from its transcript.
+      // Replace that root, leaving the pane's primary repository unchanged.
+      const gitRootForPath = ipc.project.gitRootForPath;
+      ipc.project.gitRootForPath = async (args: ProjectPathArgs) => {
+        const resolved = await gitRootForPath(args);
+        return resolved === "/Users/auditor/Projects/design-system" ? root : resolved;
+      };
+      const readSnapshot = ipc.project.reviewSnapshotForCwd;
+      ipc.project.reviewSnapshotForCwd = async (args: ProjectReviewSnapshotForCwdArgs) => {
+        const snapshot = await readSnapshot(args);
+        return args.cwd === root ? { ...snapshot, projectId } : snapshot;
+      };
+      const listWorkspaces = ipc.workspace.list;
+      ipc.workspace.list = async (args: { projectId: number }): Promise<WorkspaceStatus[]> => {
+        const rows: WorkspaceStatus[] = await listWorkspaces(args);
+        const primary = rows.find((row) => row.kind === "primary");
+        if (!registered || args.projectId !== projectId || !primary) return rows;
+        return [...rows, { ...primary, id: worktreeId, name: "Ship worktree", rootPath: root, kind: "worktree" }];
+      };
+      ipc.project.shipStatus = async (args: ShipRead) => {
+        calls.reads.push(args);
+        return { staged: true, ahead: 1 };
+      };
+      ipc.project.commit = async (args: ProjectCommitArgs) => {
+        calls.commits.push(args);
+        return "Fixture commit complete";
+      };
+      ipc.project.push = async (args: ProjectWorkspaceIdArgs) => {
+        calls.pushes.push(args);
+        return "Fixture push complete";
+      };
+    };
+  }, { root, registered, projectId: SHIP_PROJECT_ID, worktreeId: WORKTREE_ID });
+  // Install the IPC fixtures before the app loads the project's workspaces.
+  await page.route("**/src/harness/entry.ts", async (route) => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const marker = "installUxAuditHarness(selection);";
+    expect(source).toContain(marker);
+    await route.fulfill({
+      response,
+      body: source.replace(marker, `${marker}\n  await window.installShipTargetProbe();`),
+    });
+  });
+}
+
+function shipTargetCalls(page: Page) {
+  return page.evaluate(() => (window as ShipTargetProbeWindow).shipTargetCalls);
+}
+
+async function selectShipRepository(rail: Locator, name: string) {
+  const repository = rail.getByRole("group", { name: "Repository" })
+    .getByRole("button", { name: `${name} 2`, exact: true });
+  await repository.click();
+  await expect(repository).toHaveAttribute("aria-pressed", "true");
+  await expect(rail.getByRole("button", { name: "Review with AI" })).toBeEnabled();
+}
+
+async function afterRailPaint(page: Page) {
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
+}
+
+test("ship regression: a nested root sharing the project ID keeps Review but not Ship", async ({ page }) => {
+  await mockShipTarget(page, `${SHIP_PROJECT_ROOT}/nested`, false);
+  const { rail } = await openDiffRail(page);
+  const ship = rail.getByRole("form", { name: "Ship" });
+  await expect(ship.getByText("Staged changes", { exact: true })).toBeVisible();
+  const primaryReads = (await shipTargetCalls(page)).reads;
+  expect(primaryReads).toHaveLength(1);
+
+  await selectShipRepository(rail, "nested");
+  await expect(rail.locator(".diff-file-header")).toHaveCount(2);
+  await afterRailPaint(page);
+  expect.soft(await ship.count(), "No Ship controls for the nested root").toBe(0);
+  expect(await shipTargetCalls(page)).toEqual({ reads: primaryReads, commits: [], pushes: [] });
+  expect(primaryReads).toEqual([{ id: SHIP_PROJECT_ID, workspaceId: null, expectedRoot: SHIP_PROJECT_ROOT }]);
+});
+
+test("ship regression: a registered worktree uses its exact root and workspace ID", async ({ page }) => {
+  const root = `${SHIP_PROJECT_ROOT}/ship-worktree`;
+  await mockShipTarget(page, root, true);
+  const { rail } = await openDiffRail(page);
+  const ship = rail.getByRole("form", { name: "Ship" });
+  await expect(ship.getByText("Staged changes", { exact: true })).toBeVisible();
+  await selectShipRepository(rail, "ship-worktree");
+
+  const args = { id: SHIP_PROJECT_ID, workspaceId: WORKTREE_ID };
+  const worktreeRead = async () => (await shipTargetCalls(page)).reads.find((read) => read.workspaceId === WORKTREE_ID);
+  await expect.poll(worktreeRead).toMatchObject(args);
+  await ship.getByRole("textbox", { name: "Commit message" }).fill("Verify release checksums");
+  await ship.getByRole("button", { name: "Commit", exact: true }).click();
+  await expect(rail.getByRole("status").filter({ hasText: "Fixture commit complete" })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "Refresh diff" })).toBeEnabled();
+  // A snapshot refresh may return the unpinned rail to the pane's root.
+  await selectShipRepository(rail, "ship-worktree");
+  await ship.getByRole("button", { name: "Push", exact: true }).click();
+  await expect(rail.getByRole("status").filter({ hasText: "Fixture push complete" })).toBeVisible();
+  const calls = await shipTargetCalls(page);
+  expect(calls.commits).toEqual([{ ...args, message: "Verify release checksums" }]);
+  expect(calls.pushes).toEqual([args]);
+  expect(await worktreeRead()).toEqual({ ...args, expectedRoot: root });
+});
+
+async function gateShipReads(page: Page) {
+  const probe = await page.evaluateHandle(async () => {
     // @ts-expect-error Served by the harness dev server.
     const { ipc } = await import("/src/ipc.ts");
-    ipc.project.shipStatus = async () => {
-      throw new Error("git rev-list failed");
+    const gate = {
+      reads: [] as ShipRead[],
+      finished: 0,
+      peak: 0,
+      replies: [] as Array<(status: ProjectShipStatus) => void>,
     };
+    ipc.project.shipStatus = async (args: ShipRead) => {
+      gate.reads.push(args);
+      gate.peak = Math.max(gate.peak, gate.reads.length - gate.finished);
+      const reply = await new Promise<ProjectShipStatus>((resolve) => gate.replies.push(resolve));
+      gate.finished++;
+      return reply;
+    };
+    return gate;
   });
+  return {
+    counts: () => probe.evaluate(({ reads, finished, peak }) => ({ started: reads.length, finished, peak })),
+    reads: () => probe.evaluate(({ reads }) => reads),
+    reply: (index: number, status: ProjectShipStatus) => probe.evaluate((gate, { index, status }) => {
+      gate.replies[index](status);
+    }, { index, status }),
+  };
+}
+
+test("ship regression: closing, reopening and switching roots do not overlap reads", async ({ page }) => {
+  const surface = await openTerminalDiffFixture(page);
+  const gate = await gateShipReads(page);
+  const open = surface.getByRole("button", { name: "Open diff rail" });
+  const rail = surface.getByRole("complementary", { name: "Diff rail", exact: true });
+  const close = rail.getByRole("button", { name: "Close diff rail" });
+  await open.click();
+  await expect.poll(gate.counts).toEqual({ started: 1, finished: 0, peak: 1 });
+  for (let cycle = 0; cycle < 3; cycle++) {
+    await close.click();
+    await expect(open).toBeVisible();
+    await open.click();
+    await expect(close).toBeVisible();
+  }
+  await afterRailPaint(page);
+  expect(await gate.counts()).toEqual({ started: 1, finished: 0, peak: 1 });
+
+  // A completed old read must not publish while the latest visit is reading.
+  const reason = rail.getByText(PUSH_REASON, { exact: true });
+  await gate.reply(0, { staged: true, ahead: 0 });
+  await expect.poll(gate.counts).toEqual({ started: 2, finished: 1, peak: 1 });
+  await afterRailPaint(page);
+  await expect(reason).toHaveCount(0);
+  await selectShipRepository(rail, "design-system");
+  await afterRailPaint(page);
+  expect(await gate.counts()).toEqual({ started: 2, finished: 1, peak: 1 });
+  await gate.reply(1, { staged: true, ahead: 0 });
+  await expect.poll(gate.counts).toEqual({ started: 3, finished: 2, peak: 1 });
+  await afterRailPaint(page);
+  await expect(reason).toHaveCount(0);
+  expect(await gate.reads()).toEqual([
+    { id: SHIP_PROJECT_ID, workspaceId: null, expectedRoot: SHIP_PROJECT_ROOT },
+    { id: SHIP_PROJECT_ID, workspaceId: null, expectedRoot: SHIP_PROJECT_ROOT },
+    { id: 2, workspaceId: null, expectedRoot: "/Users/auditor/Projects/design-system" },
+  ]);
+  await gate.reply(2, { staged: false, ahead: 1 });
+  await expect(rail.getByText("Committed", { exact: true })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "Push", exact: true })).toBeEnabled();
+  expect(await gate.counts()).toEqual({ started: 3, finished: 3, peak: 1 });
+});
+
+test("ship regression: a pre-Push reply cannot restore the old gate", async ({ page }) => {
+  const surface = await openTerminalDiffFixture(page);
+  const gate = await gateShipReads(page);
   await surface.getByRole("button", { name: "Open diff rail" }).click();
   const rail = surface.getByRole("complementary", { name: "Diff rail", exact: true });
-  await expect(rail.getByText("src/release.ts", { exact: true }).first()).toBeVisible();
   const ship = rail.getByRole("form", { name: "Ship" });
-  await expect(ship).toBeVisible();
-  await expect(ship.getByRole("textbox", { name: "Commit message" })).toBeEnabled();
-  await expectReadablePlaceholder(ship.getByRole("textbox", { name: "Commit message" }));
-  await expect(ship.getByRole("button", { name: "Push" })).toBeEnabled();
-  await expect(rail.getByText(/Nothing to push yet/)).toHaveCount(0);
+  const push = ship.getByRole("button", { name: "Push", exact: true });
+  await expect.poll(gate.counts).toEqual({ started: 1, finished: 0, peak: 1 });
+  await expect(push).toBeEnabled();
+  await push.click();
+  await expect(rail.getByText("Branch 'main' set up to track 'origin/main'.", { exact: true })).toBeVisible();
+  await afterRailPaint(page);
+  expect(await gate.counts()).toEqual({ started: 1, finished: 0, peak: 1 });
+
+  await gate.reply(0, { staged: true, ahead: 0 });
+  await expect.poll(gate.counts).toEqual({ started: 2, finished: 1, peak: 1 });
+  await afterRailPaint(page);
+  await expect(rail.getByText(PUSH_REASON, { exact: true })).toHaveCount(0);
+  await expect(push).toBeEnabled();
+  await gate.reply(1, { staged: false, ahead: 0 });
+  await expect(ship).toHaveCount(0);
+});
+
+test("ship regression: failed diff Refresh clears the Push reason and successful Refresh restores it", async ({ page }) => {
+  const surface = await openTerminalDiffFixture(page);
+  const probe = await page.evaluateHandle(async ({ root }) => {
+    // @ts-expect-error Served by the harness dev server.
+    const { ipc } = await import("/src/ipc.ts");
+    let releaseFailedRead!: () => void;
+    const failedRead = new Promise<void>((resolve) => { releaseFailedRead = resolve; });
+    const state = { failDiff: false, epoch: 0, reads: [] as number[], releaseFailedRead };
+    const readSnapshot = ipc.project.reviewSnapshotForCwd;
+    ipc.project.reviewSnapshotForCwd = async (args: ProjectReviewSnapshotForCwdArgs) => {
+      if (args.cwd === root && state.failDiff) throw new Error("Fixture diff refresh failed");
+      const snapshot = await readSnapshot(args);
+      if (args.cwd === root) state.epoch++;
+      return snapshot;
+    };
+    ipc.project.shipStatus = async () => {
+      state.reads.push(state.epoch);
+      if (state.failDiff) {
+        // If the renderer elects to read on failure, it must not need that
+        // response before clearing the old gate.
+        await failedRead;
+        throw new Error("Fixture ship status unavailable");
+      }
+      return { staged: true, ahead: 0 };
+    };
+    return state;
+  }, { root: SHIP_PROJECT_ROOT });
+  await surface.getByRole("button", { name: "Open diff rail" }).click();
+  const rail = surface.getByRole("complementary", { name: "Diff rail", exact: true });
+  const refresh = rail.getByRole("button", { name: "Refresh diff" });
+  const push = rail.getByRole("button", { name: "Push", exact: true });
+  const reason = rail.getByText(PUSH_REASON, { exact: true });
+  await expect(reason).toBeVisible();
+  await expect(push).toBeDisabled();
+
+  await probe.evaluate((state) => { state.failDiff = true; });
+  await refresh.click();
+  await expect(rail.getByText("Fixture diff refresh failed", { exact: true })).toBeVisible();
+  await expect(reason).toHaveCount(0);
+  await expect(push).toBeEnabled();
+  await expect(push).not.toHaveAttribute("aria-describedby");
+
+  const recoveryEpoch = await probe.evaluate((state) => {
+    state.failDiff = false;
+    state.releaseFailedRead();
+    return state.epoch + 1;
+  });
+  await refresh.click();
+  await expect(rail.getByText("Fixture diff refresh failed", { exact: true })).toHaveCount(0);
+  await expect.poll(() => probe.evaluate((state) => state.reads)).toContain(recoveryEpoch);
+  await expect(reason).toBeVisible();
+  await expect(push).toBeDisabled();
+  await expect(push).toHaveAttribute("aria-describedby", (await reason.getAttribute("id"))!);
 });
 
 test("diff rail expanded in split mode", async ({ page }) => {

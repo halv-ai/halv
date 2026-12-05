@@ -57,6 +57,10 @@ type ReviewScope =
 
 type ReviewAction = "stage" | "unstage" | "revert";
 
+// Share the slot across rail instances as well as close/reopen. Obsolete
+// effects leave the queue without starting another native read.
+let shipStatusInFlight: Promise<ProjectShipStatus | null> | null = null;
+
 type DiffRailProps = {
   /** The label of the shortcut that toggles the rail, for example "⌘⌥B". */
   closeShortcut?: string | null;
@@ -190,10 +194,9 @@ export function DiffRail({
   const [sending, setSending] = useState<"comments" | "review" | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
   const [gitBusy, setGitBusy] = useState<"commit" | "push" | null>(null);
-  const [footerMessage, setFooterMessage] = useState<string | null>(null);
-  // The ship status of the root that Commit and Push use, with its key.
+  const [footerMessage, setFooterMessage] = useState<string | { root: string; text: string } | null>(null);
   const [shipStatus, setShipStatus] = useState<{
-    key: string;
+    request: object;
     status: ProjectShipStatus | null;
   } | null>(null);
   const [shipStatusVersion, setShipStatusVersion] = useState(0);
@@ -632,97 +635,91 @@ export function DiffRail({
     }
   }
 
-  function workspaceIdForRoot(root: string) {
-    return workspaces.find(
-      (workspace) =>
-        workspace.kind === "worktree" && workspace.rootPath === root,
-    )?.id ?? null;
-  }
+  const activeSnapshotData = activeSnapshot?.snapshot ?? null;
+  const activeProject = projects.find(
+    (project) => project.id === activeSnapshotData?.projectId,
+  );
+  const shipWorkspaceId = workspaces.find(
+    (workspace) =>
+      workspace.kind === "worktree" && workspace.state === "available" &&
+      workspace.projectId === activeSnapshotData?.projectId && workspace.rootPath === activeRoot,
+  )?.id ?? null;
+  // A snapshot can name the enclosing project of an independent nested repo.
+  // Commit and Push accept only a registered project/worktree, not a path.
+  const shipProjectId = activeRoot && activeSnapshotData?.cwd === activeRoot &&
+    (activeProject?.rootPath === activeRoot || shipWorkspaceId !== null)
+    ? activeSnapshotData.projectId
+    : null;
+  const canReadShip = state.ui.open && activeSnapshot?.fetchState === "ready" &&
+    !activeSnapshot.stale && gitBusy === null && mutating === null;
+  // Invalidate during a refresh or mutation, not only when it returns a
+  // successful snapshot. An error leaves the original Push available.
+  const shipRequest = useMemo(
+    () => canReadShip && shipProjectId !== null && activeRoot !== null
+      ? { id: shipProjectId, workspaceId: shipWorkspaceId, expectedRoot: activeRoot }
+      : null,
+    [canReadShip, shipProjectId, shipWorkspaceId, activeRoot, activeSnapshotData, shipStatusVersion],
+  );
+  useEffect(() => {
+    if (!shipRequest) return;
+    let cancelled = false;
+    void (async () => {
+      while (!cancelled && shipStatusInFlight) await shipStatusInFlight;
+      if (cancelled) return;
+      const read = Promise.resolve()
+        .then(() => ipc.project.shipStatus(shipRequest))
+        .catch(() => null)
+        .finally(() => { shipStatusInFlight = null; });
+      shipStatusInFlight = read;
+      const status = await read;
+      if (!cancelled) setShipStatus({ request: shipRequest, status });
+    })();
+    return () => { cancelled = true; };
+  }, [shipRequest]);
+  const ship = shipStatus?.request === shipRequest ? shipStatus.status : null;
+  const shipAhead = ship?.ahead ?? null;
+  const showShipRow = shipProjectId !== null &&
+    (!ship || ship.staged || shipAhead === null || shipAhead > 0);
+  const canCommit = !ship || ship.staged;
+  const nothingToPush = shipAhead === 0;
+  const visibleFooterMessage = typeof footerMessage === "string" ? footerMessage
+    : footerMessage?.root === activeRoot ? footerMessage.text : null;
 
   async function commitStaged() {
-    const snapshot = activeSnapshot?.snapshot;
-    if (!snapshot || !activeRoot || !commitMessage.trim()) return;
+    if (!activeRoot || shipProjectId === null || gitBusy !== null || !canCommit || !commitMessage.trim()) return;
     setGitBusy("commit");
     setFooterMessage(null);
     try {
       const message = await ipc.project.commit({
-        id: snapshot.projectId,
-        workspaceId: workspaceIdForRoot(activeRoot),
+        id: shipProjectId,
+        workspaceId: shipWorkspaceId,
         message: commitMessage.trim(),
       });
       setCommitMessage("");
-      setFooterMessage(message);
-      setShipStatusVersion((version) => version + 1);
+      setFooterMessage({ root: activeRoot, text: message });
       refreshGroup(activeGroup);
     } catch (error) {
-      setFooterMessage(errorMessage(error));
+      setFooterMessage({ root: activeRoot, text: errorMessage(error) });
     } finally {
+      setShipStatusVersion((version) => version + 1);
       setGitBusy(null);
     }
   }
 
   async function pushBranch() {
-    const snapshot = activeSnapshot?.snapshot;
-    if (!snapshot || !activeRoot) return;
+    if (!activeRoot || shipProjectId === null || gitBusy !== null || nothingToPush) return;
     setGitBusy("push");
     setFooterMessage(null);
     try {
-      const message = await ipc.project.push({
-        id: snapshot.projectId,
-        workspaceId: workspaceIdForRoot(activeRoot),
-      });
-      setFooterMessage(message);
-      setShipStatusVersion((version) => version + 1);
+      const message = await ipc.project.push({ id: shipProjectId, workspaceId: shipWorkspaceId });
+      setFooterMessage({ root: activeRoot, text: message });
     } catch (error) {
-      setFooterMessage(errorMessage(error));
+      setFooterMessage({ root: activeRoot, text: errorMessage(error) });
     } finally {
+      setShipStatusVersion((version) => version + 1);
       setGitBusy(null);
     }
   }
-
-  const activeProject = projects.find(
-    (project) => project.id === activeSnapshot?.snapshot?.projectId,
-  );
-  const shipProjectId = activeSnapshot?.snapshot?.projectId ?? null;
-  const shipWorkspaceId = activeRoot ? workspaceIdForRoot(activeRoot) : null;
-  const shipKey =
-    shipProjectId === null ? null : `${shipProjectId}\0${shipWorkspaceId ?? ""}`;
-  const activeSnapshotData = activeSnapshot?.snapshot ?? null;
-  // Read the ship status again after each new snapshot, Commit and Push.
-  // The read is advisory: on an error the row behaves as before (#128).
-  useEffect(() => {
-    if (!state.ui.open || shipProjectId === null || shipKey === null) return;
-    let cancelled = false;
-    ipc.project
-      .shipStatus({ id: shipProjectId, workspaceId: shipWorkspaceId })
-      .then(
-        (status) => {
-          if (!cancelled) setShipStatus({ key: shipKey, status });
-        },
-        () => {
-          if (!cancelled) setShipStatus({ key: shipKey, status: null });
-        },
-      );
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    activeSnapshotData,
-    shipKey,
-    shipProjectId,
-    shipStatusVersion,
-    shipWorkspaceId,
-    state.ui.open,
-  ]);
-  const ship = shipStatus?.key === shipKey ? shipStatus.status : null;
-  // Without a known status, the ship row shows Commit and Push as before.
-  const shipKnown = ship !== null;
-  const shipAhead = ship?.ahead ?? null;
-  const showShipRow =
-    !ship || ship.staged || shipAhead === null || shipAhead > 0 ||
-    gitBusy !== null;
-  const canCommit = !shipKnown || ship.staged;
-  const nothingToPush = shipKnown && shipAhead === 0;
   const activeCommentCount = activeRoot
     ? Object.entries(comments).filter(
         ([key, value]) => key.startsWith(`${activeRoot}\0`) && value.trim(),
@@ -1044,9 +1041,9 @@ export function DiffRail({
             {sending === "comments" ? "Sending…" : `Send comments (${activeCommentCount})`}
           </button>
         </div>
-        {footerMessage ? (
+        {visibleFooterMessage ? (
           <p className="diff-rail-footer-message" role="status">
-            {footerMessage}
+            {visibleFooterMessage}
           </p>
         ) : null}
         {showShipRow ? (
