@@ -1349,6 +1349,25 @@ impl AgentAdapter for CodexAdapter {
         }
     }
 
+    /// `turn/interrupt` for the running turn. It needs the thread and the
+    /// turn ID from the `turn/start` reply; before that reply, it is `None`.
+    fn encode_interrupt(
+        &self,
+        state: &mut AdapterState,
+        cli_session_id: Option<&str>,
+        turn_id: Option<&str>,
+    ) -> Option<String> {
+        let AdapterState::Codex(state) = state else {
+            return None;
+        };
+        let (thread_id, turn_id) = cli_session_id.zip(turn_id)?;
+        Some(interrupt_request_line(
+            thread_id,
+            turn_id,
+            state.next_request_id(),
+        ))
+    }
+
     fn requires_session_discovery(&self) -> bool {
         true
     }
@@ -1784,6 +1803,15 @@ fn steer_message_line(
         }
     }))
     .map_err(|error| format!("failed to encode Codex steer request: {error}"))
+}
+
+fn interrupt_request_line(thread_id: &str, turn_id: &str, request_id: usize) -> String {
+    json!({
+        "id": request_id,
+        "method": "turn/interrupt",
+        "params": { "threadId": thread_id, "turnId": turn_id }
+    })
+    .to_string()
 }
 
 pub(super) fn headroom_openai_base_url(port: u16, project: &str) -> String {

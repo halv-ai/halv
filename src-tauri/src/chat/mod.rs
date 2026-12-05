@@ -53,6 +53,7 @@ use turn_diff::{
 };
 #[cfg(test)]
 use turn_diff::{init_git_repo, run_git};
+use uuid::Uuid;
 
 const CHAT_DELTA_EVENT: &str = "chat_delta";
 const DEFAULT_MODEL: &str = "gpt-5.5";
@@ -864,6 +865,9 @@ impl ChatSendError {
             },
             ConversationSendError::Other(message)
             | ConversationSendError::PreSubmitRejected(message) => Self::Message(message),
+            ConversationSendError::Cancelled => {
+                Self::Message(agent_sessions::HANDOFF_CANCELLED.to_string())
+            }
         }
     }
 
@@ -1907,6 +1911,7 @@ pub async fn chat_send(
     fresh_session: Option<bool>,
     automatic_continuation: Option<bool>,
     subscription_only: Option<bool>,
+    handoff_request_id: Option<Uuid>,
 ) -> Result<ChatSendResponse, ChatSendError> {
     // Keep the IPC field for compatibility. Sends no longer use a local counter.
     let _ = user_initiated;
@@ -1922,6 +1927,7 @@ pub async fn chat_send(
         fresh_session: fresh_session.unwrap_or(false),
         automatic_continuation: automatic_continuation.unwrap_or(false),
         subscription_only: subscription_only.unwrap_or(false),
+        handoff_request_id,
     };
     launch.validate_request(conversation_id.is_some())?;
     let text = text.trim().to_string();
@@ -2431,13 +2437,17 @@ async fn run_agent_session_chat_turn(
     let result = match result {
         Ok(result) => result,
         Err(error) => {
+            // A stopped handoff emitted its error while its claim held.
+            let reported = matches!(error, agent_sessions::ConversationSendError::Cancelled);
             let error = ChatSendError::from_agent_turn(error, launch.automatic_continuation);
             if handoff_backend.is_none() {
                 persist_agent_backend_error(storage, conversation_id, model, error.message());
             }
-            let mut payload = ChatDeltaPayload::new(conversation_id, ChatDeltaKind::Error);
-            payload.text = Some(error.message().to_string());
-            let _ = emit_delta(app, payload);
+            if !reported {
+                let mut payload = ChatDeltaPayload::new(conversation_id, ChatDeltaKind::Error);
+                payload.text = Some(error.message().to_string());
+                let _ = emit_delta(app, payload);
+            }
             return Err(error);
         }
     };
@@ -4540,10 +4550,30 @@ async fn request_claude_compaction_summary(
 #[tauri::command]
 pub async fn chat_cancel(
     chat: tauri::State<'_, ChatManager>,
+    agent_sessions: tauri::State<'_, AgentSessionManager>,
     conversation_id: String,
+    handoff_attempt_id: Option<Uuid>,
 ) -> Result<(), String> {
-    let _ = chat.cancel(&conversation_id);
+    chat_cancel_inner(
+        chat.inner(),
+        agent_sessions.inner(),
+        &conversation_id,
+        handoff_attempt_id,
+    );
     Ok(())
+}
+
+pub(crate) fn chat_cancel_inner(
+    chat: &ChatManager,
+    agent_sessions: &AgentSessionManager,
+    conversation_id: &str,
+    handoff_attempt_id: Option<Uuid>,
+) {
+    if let Some(attempt_id) = handoff_attempt_id {
+        let _ = agent_sessions.cancel_handoff(conversation_id, attempt_id);
+    } else {
+        let _ = chat.cancel(conversation_id);
+    }
 }
 
 #[tauri::command]
@@ -18774,6 +18804,24 @@ mod tests {
                 connection.query_row("SELECT COUNT(*) FROM commands", [], |row| row.get(0))
             })
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_handoff_stop_does_not_fall_back_to_an_ordinary_chat_request() {
+        let chat = ChatManager::new();
+        let agent_sessions = AgentSessionManager::default();
+        let conversation = "conversation";
+        let request = chat.try_register_request(conversation, None).unwrap();
+
+        chat_cancel_inner(
+            &chat,
+            &agent_sessions,
+            conversation,
+            Some(Uuid::from_u128(1)),
+        );
+        assert!(!request.cancel.load(Ordering::SeqCst));
+        chat_cancel_inner(&chat, &agent_sessions, conversation, None);
+        assert!(request.cancel.load(Ordering::SeqCst));
     }
 
     #[test]

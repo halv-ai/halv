@@ -86,6 +86,20 @@ test("primary action makes send, steer, queue, run, and stop explicit", () => {
     composerPrimaryAction({ ...baseAction, hasText: false, sendPending: true }).kind,
     "stop",
   );
+  // A handoff that a reload reattached: Stop stays the only action, also
+  // with a draft, so nothing is queued behind a turn this view cannot end.
+  for (const hasText of [false, true]) {
+    assert.equal(
+      composerPrimaryAction({
+        ...baseAction,
+        hasText,
+        attachmentCount: hasText ? 1 : 0,
+        queueAvailable: false,
+        sendPending: true,
+      }).kind,
+      "stop",
+    );
+  }
   assert.equal(
     composerPrimaryAction({ ...baseAction, inputRoute: "shell" }).label,
     "Run command",
@@ -101,6 +115,26 @@ test("primary action makes send, steer, queue, run, and stop explicit", () => {
     composerPrimaryAction({ ...baseAction, slashCommand: true }).ariaLabel,
     "Run slash command",
   );
+});
+
+test("a held handoff shows an enabled Stop for every draft route", () => {
+  for (const draft of [
+    { slashCommand: true },
+    { slashCommand: true, attachmentCount: 1 },
+    { inputRoute: "shell" as const, attachmentCount: 1 },
+    { inputRoute: "blocked-empty-shell" as const },
+    { inputRoute: "blocked-project-shell" as const },
+    { steerAvailable: true },
+  ]) {
+    const action = composerPrimaryAction({
+      ...baseAction,
+      ...draft,
+      queueAvailable: false,
+      sendPending: true,
+    });
+    assert.equal(action.kind, "stop", JSON.stringify(draft));
+    assert.equal(action.disabledReason, null, JSON.stringify(draft));
+  }
 });
 
 test("primary action exposes actionable disabled reasons", () => {

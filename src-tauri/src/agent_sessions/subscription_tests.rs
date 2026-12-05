@@ -8,6 +8,11 @@ use std::{
 pub(super) struct FakeTransport {
     connections: Mutex<Vec<Connection>>,
     claude_token: Mutex<Option<&'static str>>,
+    /// Ends the wait of a stopped handoff, as if `HANDOFF_CANCEL_GRACE`
+    /// passed without an answer.
+    pub(super) cancel_grace: tokio::sync::Notify,
+    /// The `chat_delta` events that the manager emitted itself.
+    pub(super) events: Mutex<Vec<Value>>,
 }
 
 impl Default for FakeTransport {
@@ -15,6 +20,8 @@ impl Default for FakeTransport {
         Self {
             connections: Mutex::new(Vec::new()),
             claude_token: Mutex::new(Some("fixture-token")),
+            cancel_grace: tokio::sync::Notify::new(),
+            events: Mutex::new(Vec::new()),
         }
     }
 }
@@ -171,19 +178,17 @@ impl Connection {
                     ConversationEventMapping::Completed(usage) => {
                         session.set_status("waiting_input");
                         session.adapter_state.lock().unwrap().set_active_turn(None);
-                        session
-                            .conversation_turn
-                            .lock()
-                            .unwrap()
-                            .take()
-                            .unwrap()
-                            .completion
-                            .unwrap()
-                            .send(Ok(ConversationAgentTurnResult {
-                                assistant_message: String::new(),
-                                usage,
-                            }))
-                            .unwrap();
+                        // As in `handle_conversation_event`: a stopped turn
+                        // ends with the cancel and writes nothing.
+                        if let Some(turn) = session.take_live_turn() {
+                            turn.completion
+                                .unwrap()
+                                .send(Ok(ConversationAgentTurnResult {
+                                    assistant_message: String::new(),
+                                    usage,
+                                }))
+                                .unwrap();
+                        }
                     }
                     ConversationEventMapping::Error(message)
                         if !session.finish_codex_pre_submit_rejection() =>
@@ -263,12 +268,12 @@ impl Connection {
             }}));
         } else {
             assert_eq!(request["message"]["content"][0]["text"], text);
-            if self.session.snapshot().cli_session_id.is_none() {
+            if self.session.protocol_session_id().is_none() {
                 self.reply(json!({"type": "system", "subtype": "init", "session_id": native_id}));
             }
             self.reply(json!({"type": "result", "subtype": "success", "session_id": native_id}));
             assert_eq!(
-                self.session.snapshot().cli_session_id.as_deref(),
+                self.session.protocol_session_id().as_deref(),
                 Some(native_id)
             );
         }
@@ -483,6 +488,7 @@ fn automatic_codex_replay_starts_a_new_thread_even_with_a_verified_target() {
             subscription_only: true,
             automatic_continuation: index == 2,
             fresh_session: index == 2,
+            ..ConversationLaunch::default()
         };
         let mut send = std::pin::pin!(manager.send_conversation_message_through(
             ConversationTransport::InMemory(&transport),
@@ -633,5 +639,6 @@ fn consecutive_codex_chat_turns_target_the_same_thread() {
 }
 
 mod claude_restart_retry;
+mod handoff_cancel;
 mod handoff_claim;
 mod pre_submit_rejection;

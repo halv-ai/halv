@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { openVisualState } from "./capture";
 
 // Shared helpers of the workspace strip specs (ADR 0010).
@@ -69,14 +69,13 @@ export function tabBody(page: Page, conversationId: string) {
   return page.locator(`[data-workspace-tab-body="conversation:${conversationId}"]`);
 }
 
-/** The tree lists open tabs only. Other conversations open from a hit of
- *  the sidebar search (ADR 0020: the Recent view is gone). The search
- *  empties again unless the caller keeps the focus where the click put it. */
+/** Open a conversation from a sidebar search hit. To clear the search,
+ *  the caller supplies the focus target of the opened conversation. */
 export async function openFromSearch(
   page: Page,
   query: string,
   title: string,
-  options: { clear?: boolean } = {},
+  options: { clear: false } | { clear?: true; focusTarget: Locator },
 ) {
   const search = page.getByRole("searchbox", { name: "Search conversations" });
   await search.fill(query);
@@ -85,11 +84,13 @@ export async function openFromSearch(
     .getByRole("button", { name: title, exact: true })
     .first()
     .click();
-  if (options.clear !== false) {
-    await search.fill("");
-    // The tree comes back once the search is empty.
-    await expect(page.getByRole("tree", { name: "Projects", exact: true })).toBeVisible();
-  }
+  if (options.clear === false) return;
+
+  // A pending focus transfer can steal the Delete key from fill("").
+  await expect(options.focusTarget).toBeFocused();
+  await search.fill("");
+  await expect(search).toHaveValue("");
+  await expect(page.getByRole("tree", { name: "Projects", exact: true })).toBeVisible();
 }
 
 export function treeRow(page: Page, key: string) {
