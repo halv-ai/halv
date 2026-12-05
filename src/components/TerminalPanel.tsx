@@ -33,6 +33,7 @@ import {
   forgetAgentSession,
   resumeErrorMessage,
   pinnedClaudeResumeError,
+  CONTINUATION_UNCONFIRMED_ERROR,
   type AgentKind,
   type AgentLimitContinuation,
   type AgentResumeMissing,
@@ -1963,9 +1964,13 @@ export function TerminalPanel({
     }
   }
 
+  function waitForManualResume(cause: unknown) {
+    return Boolean(pinnedClaudeResumeError(cause)) || errorMessage(cause) === CONTINUATION_UNCONFIRMED_ERROR;
+  }
+
   function showResumeError(paneId: string, cause: unknown) {
     const message = resumeErrorMessage(cause, t);
-    if (pinnedClaudeResumeError(cause)) {
+    if (waitForManualResume(cause)) {
       autoResumeClaimedPaneIds.add(paneId);
       setPinnedResumeErrors((current) => ({ ...current, [paneId]: message }));
     }
@@ -2113,7 +2118,7 @@ export function TerminalPanel({
           // Delayed, capped claim release: the next effect pass retries a
           // transient failure without the infinite create/kill loop.
           if (storageKeyRef.current !== scopeKey) continue;
-          if (!pinnedClaudeResumeError(cause)) scheduleAutoResumeRetry(pane.paneId);
+          if (!waitForManualResume(cause)) scheduleAutoResumeRetry(pane.paneId);
           showResumeError(pane.paneId, cause);
         }
       }

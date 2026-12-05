@@ -339,7 +339,6 @@ export function pinnedClaudeResumeError(cause: unknown): string | null {
     case "pinned_claude_account_needs_login":
     case "pinned_claude_account_identity_changed":
     case "pinned_claude_account_unsafe":
-    case CONTINUATION_UNCONFIRMED_ERROR:
       return message;
     default:
       return null;
