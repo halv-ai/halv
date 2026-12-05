@@ -45,7 +45,7 @@ for (const reopen of [false, true]) {
         banner = typeof next === "function" ? next(banner) : next;
       },
       conversationTargetForNewInput: () => currentConversationIdRef.current,
-      reattachedHandoff: { current: null },
+      reattachedHandoffs: { current: new Map() },
       replaying: { current: new Set<string>() },
       conversationTurnKey: (id: string) => id,
       conversationTurnState: () => null,

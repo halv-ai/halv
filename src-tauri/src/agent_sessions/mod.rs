@@ -51,7 +51,7 @@ use std::{
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc, Arc, Mutex,
+        mpsc, Arc, Mutex, Weak,
     },
     thread,
     time::{Duration, Instant, SystemTime},
@@ -1942,6 +1942,7 @@ struct GuiChatStartup<'a> {
     id: &'a str,
     title: &'a str,
     restore: bool,
+    handoff: bool,
 }
 
 #[derive(Default)]
@@ -2076,6 +2077,44 @@ impl ConversationTransport<'_> {
         }
     }
 
+    /// Emits the `error` event of a stopped handoff. The send calls it before
+    /// it returns, while the claim still holds.
+    fn report_cancelled(&self, conversation_id: &str) -> ConversationSendError {
+        let payload = serde_json::json!({
+            "conversationId": conversation_id,
+            "kind": "error",
+            "text": HANDOFF_CANCELLED,
+        });
+        match self {
+            Self::Desktop { app, .. } => {
+                let _ = app.emit("chat_delta", payload);
+            }
+            #[cfg(test)]
+            Self::InMemory(fixture) => fixture.events.lock().unwrap().push(payload),
+        }
+        ConversationSendError::Cancelled
+    }
+
+    /// Waits for a stopped turn to end, up to `HANDOFF_CANCEL_GRACE`.
+    /// `None` means the destination did not answer in time.
+    async fn cancel_grace(
+        &self,
+        completion: &mut TurnCompletion,
+    ) -> Option<Result<TurnOutcome, oneshot::error::RecvError>> {
+        match self {
+            Self::Desktop { .. } => tokio::time::timeout(HANDOFF_CANCEL_GRACE, completion)
+                .await
+                .ok(),
+            // The fixture ends the grace when the test says the time is up.
+            #[cfg(test)]
+            Self::InMemory(fixture) => tokio::select! {
+                biased;
+                result = completion => Some(result),
+                _ = fixture.cancel_grace.notified() => None,
+            },
+        }
+    }
+
     async fn verify_codex(
         &self,
         session: &ManagedAgentSession,
@@ -2128,11 +2167,87 @@ fn claude_token_fingerprint(token: &str) -> [u8; 32] {
 pub(crate) enum ConversationSendError {
     Other(String),
     PreSubmitRejected(String),
+    /// A Stop ended the handoff before its reply was written. The manager
+    /// already emitted its `error` event while the claim still held.
+    Cancelled,
 }
 
 impl From<String> for ConversationSendError {
     fn from(message: String) -> Self {
         Self::Other(message)
+    }
+}
+
+type TurnOutcome = Result<ConversationAgentTurnResult, ConversationSendError>;
+type TurnCompletion = oneshot::Receiver<TurnOutcome>;
+
+/// Ends a handoff turn after a Stop of its conversation. The claim of the
+/// send stays held until this returns, so no later send can start while the
+/// destination can still write.
+///
+/// 1. The Stop and the end of the turn race on the bridge lock. If the end
+///    won (its reply or error is being written), that result stands: a
+///    committed reply is never lost, and it is never written twice.
+/// 2. Else the turn is marked stopped. From then on it writes nothing.
+/// 3. The CLI gets an interrupt request and `HANDOFF_CANCEL_GRACE` to end
+///    the turn, so it can stop its own tools.
+/// 4. The session that this handoff opened then ends, also after a clean
+///    answer: the conversation never committed the turn, so no later turn may
+///    reuse a session that holds its context. A session that the send did not
+///    open is never ended.
+async fn stop_handoff_turn(
+    transport: &ConversationTransport<'_>,
+    managed: &ManagedAgentSession,
+    conversation_id: &str,
+    opened_for_handoff: bool,
+    mut completion: TurnCompletion,
+) -> TurnOutcome {
+    let unanswered = || {
+        format!(
+            "{} turn ended without a result",
+            managed.snapshot().agent_kind.display_name()
+        )
+    };
+    if !managed.handoff_stop_won.load(Ordering::SeqCst) {
+        return completion.await.map_err(|_| unanswered())?;
+    }
+    let provider_turn_id = managed
+        .conversation_turn
+        .lock()
+        .expect("conversation turn lock poisoned")
+        .as_ref()
+        .and_then(|turn| turn.provider_turn_id.clone());
+    let interrupt = managed.interrupt_line(provider_turn_id.as_deref());
+    let answer = match interrupt.map(|line| managed.write_protocol_line(&line)) {
+        Some(Ok(())) => transport.cancel_grace(&mut completion).await,
+        // No request reached the CLI, so no answer can come.
+        Some(Err(_)) | None => None,
+    };
+    if let Some(Ok(Ok(result))) = answer {
+        // Not reachable: a marked turn cannot commit. Keep a reply if one
+        // ever arrives, and keep its session.
+        return Ok(result);
+    }
+    // Takes the turn if the destination did not end it in time. Its result
+    // is the cancel, and nothing of it is written.
+    managed.cancel_conversation_turn(HANDOFF_CANCELLED);
+    if opened_for_handoff {
+        close_stopped_handoff_session(transport, managed);
+    }
+    Err(transport.report_cancelled(conversation_id))
+}
+
+/// Ends only the session that a stopped handoff opened: its own CLI child,
+/// never a process found by name, another conversation, or a terminal.
+fn close_stopped_handoff_session(
+    transport: &ConversationTransport<'_>,
+    managed: &ManagedAgentSession,
+) {
+    if let Err(error) = transport.close(managed) {
+        eprintln!(
+            "Cannot end the stopped handoff session {}: {error}",
+            managed.snapshot().id
+        );
     }
 }
 
@@ -2146,6 +2261,9 @@ struct ConversationTurnBridge {
     /// Text, tool activity and limit signals of this turn only.
     activity: turn_stop::TurnActivity,
     automatic_source: Option<turn_stop::TurnStop>,
+    /// A Stop of this handoff turn. From then on the turn writes nothing:
+    /// no delta, reply, error row or typed stop. See `take_live_turn`.
+    cancelled: bool,
     completion: Option<oneshot::Sender<Result<ConversationAgentTurnResult, ConversationSendError>>>,
 }
 
@@ -2340,6 +2458,15 @@ impl ClaudeRestartResume {
     }
 }
 
+#[derive(Default)]
+enum HandoffNativeId {
+    #[default]
+    NotPending,
+    // The destination needs this ID on the wire, but a later send must
+    // not restore its context until the conversation accepts the handoff.
+    Pending(Option<String>),
+}
+
 struct ManagedAgentSession {
     terminal_limit: Mutex<Option<ObservedTerminalLimit>>,
     record: Mutex<AgentSession>,
@@ -2375,6 +2502,8 @@ struct ManagedAgentSession {
     memory_generation_effort: String,
     memory_prefix_pending: AtomicBool,
     conversation_turn: Mutex<Option<ConversationTurnBridge>>,
+    handoff_stop_won: AtomicBool,
+    handoff_native_id: Mutex<HandoffNativeId>,
     stopped_turn: Mutex<Option<turn_stop::TurnStop>>,
     claude_restart_resume: Mutex<ClaudeRestartResume>,
     nested_codex_usage_before: Mutex<Option<TurnUsage>>,
@@ -2521,7 +2650,9 @@ impl ManagedAgentSession {
                 )?
             };
             if let Some(line) = line {
-                self.write_protocol_line(&line)?;
+                if !self.write_turn_start_line(&line)? {
+                    return Ok(());
+                }
             }
         }
     }
@@ -2558,7 +2689,14 @@ impl ManagedAgentSession {
     }
 
     fn persist_with_storage(&self, storage: &Storage) -> AgentSessionResult<()> {
-        let snapshot = self.snapshot();
+        let record = self
+            .record
+            .lock()
+            .expect("agent session record lock poisoned");
+        self.persist_record(storage, &record)
+    }
+
+    fn persist_record(&self, storage: &Storage, snapshot: &AgentSession) -> AgentSessionResult<()> {
         let options = (snapshot.mode == SessionMode::Gui && snapshot.conversation_id.is_some())
             .then(|| {
                 gui_chat_launch_options(
@@ -2571,7 +2709,7 @@ impl ManagedAgentSession {
             .flatten();
         persist_snapshot_with_chat_launch(
             storage,
-            &snapshot,
+            snapshot,
             snapshot.model.as_deref().zip(options.as_deref()),
         )
     }
@@ -2650,7 +2788,12 @@ impl ManagedAgentSession {
             pinned: self.account_pinned,
             account_id: snapshot.account_id.as_deref(),
             live,
-            same_launch: *self.claude_restart_resume.lock().unwrap() != ClaudeRestartResume::Failed
+            same_launch: !self.handoff_stop_won.load(Ordering::SeqCst)
+                && matches!(
+                    *self.handoff_native_id.lock().unwrap(),
+                    HandoffNativeId::NotPending
+                )
+                && *self.claude_restart_resume.lock().unwrap() != ClaudeRestartResume::Failed
                 && snapshot.agent_kind == agent_kind
                 && snapshot.lane_kind == lane.kind()
                 && same_lane
@@ -2671,10 +2814,45 @@ impl ManagedAgentSession {
     }
 
     fn set_cli_session_id(&self, cli_session_id: &str) {
-        self.record
+        let mut record = self
+            .record
             .lock()
-            .expect("agent session record lock poisoned")
-            .cli_session_id = Some(cli_session_id.to_string());
+            .expect("agent session record lock poisoned");
+        self.record_cli_session_id(&mut record, cli_session_id);
+    }
+
+    fn record_cli_session_id(&self, record: &mut AgentSession, id: &str) {
+        match &mut *self.handoff_native_id.lock().unwrap() {
+            HandoffNativeId::Pending(native_id) => *native_id = Some(id.to_string()),
+            HandoffNativeId::NotPending => record.cli_session_id = Some(id.to_string()),
+        }
+    }
+
+    fn protocol_session_id(&self) -> Option<String> {
+        let record = self
+            .record
+            .lock()
+            .expect("agent session record lock poisoned");
+        match &*self.handoff_native_id.lock().unwrap() {
+            HandoffNativeId::Pending(id) => id.clone(),
+            HandoffNativeId::NotPending => record.cli_session_id.clone(),
+        }
+    }
+
+    fn publish_handoff_native_id(&self, storage: &Storage) {
+        let mut record = self
+            .record
+            .lock()
+            .expect("agent session record lock poisoned");
+        if let HandoffNativeId::Pending(id) =
+            std::mem::take(&mut *self.handoff_native_id.lock().unwrap())
+        {
+            record.cli_session_id = id;
+            if let Err(error) = self.persist_record(storage, &record) {
+                // The conversation already has the reply. Do not replay it.
+                eprintln!("Cannot save the committed handoff session: {error}");
+            }
+        }
     }
 
     fn begin_conversation_turn(
@@ -2707,6 +2885,7 @@ impl ManagedAgentSession {
             provider_turn_id: None,
             activity: turn_stop::TurnActivity::default(),
             automatic_source,
+            cancelled: false,
             completion: Some(completion),
         });
         Ok(receiver)
@@ -2720,6 +2899,57 @@ impl ManagedAgentSession {
             .is_some_and(|turn| turn.conversation_id == conversation_id)
     }
 
+    /// Takes the active turn so that its end can be written. A stopped
+    /// (cancelled) turn ends here instead: it gets the cancel result and
+    /// nothing of it is written. Every path that persists a turn end takes
+    /// the turn through here, under the same lock that `mark_turn_cancelled`
+    /// uses, so a Stop and a reply cannot both win.
+    fn take_live_turn(&self) -> Option<ConversationTurnBridge> {
+        let mut bridge = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned");
+        let mut turn = bridge.take()?;
+        if !turn.cancelled {
+            return Some(turn);
+        }
+        if let Some(completion) = turn.completion.take() {
+            let _ = completion.send(Err(ConversationSendError::Cancelled));
+        }
+        None
+    }
+
+    /// Mark the bridge before Stop returns. If the bridge already left
+    /// for a commit, the commit won and the session stays valid.
+    fn mark_turn_cancelled(&self, conversation_id: &str) {
+        let mut bridge = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned");
+        if let Some(turn) = bridge
+            .as_mut()
+            .filter(|turn| turn.conversation_id == conversation_id)
+        {
+            turn.cancelled = true;
+            self.handoff_stop_won.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// The protocol line that asks the CLI to end its running turn, if the
+    /// adapter has one and the turn can be named.
+    fn interrupt_line(&self, provider_turn_id: Option<&str>) -> Option<String> {
+        let cli_session_id = self.protocol_session_id();
+        let mut state = self
+            .adapter_state
+            .lock()
+            .expect("agent adapter state lock poisoned");
+        let turn_id = provider_turn_id
+            .map(str::to_string)
+            .or_else(|| state.active_turn_id().map(str::to_string));
+        self.adapter
+            .encode_interrupt(&mut state, cli_session_id.as_deref(), turn_id.as_deref())
+    }
+
     fn cancel_conversation_turn(&self, message: &str) {
         let mut bridge = self
             .conversation_turn
@@ -2727,7 +2957,11 @@ impl ManagedAgentSession {
             .expect("conversation turn lock poisoned");
         if let Some(mut turn) = bridge.take() {
             if let Some(completion) = turn.completion.take() {
-                let _ = completion.send(Err(message.to_string().into()));
+                let _ = completion.send(Err(if turn.cancelled {
+                    ConversationSendError::Cancelled
+                } else {
+                    message.to_string().into()
+                }));
             }
         }
     }
@@ -2750,6 +2984,9 @@ impl ManagedAgentSession {
                     let Some(turn) = bridge.as_mut() else {
                         return false;
                     };
+                    if turn.cancelled {
+                        return false;
+                    }
                     turn.assistant_message.push_str(&text);
                     turn.conversation_id.clone()
                 };
@@ -2764,12 +3001,7 @@ impl ManagedAgentSession {
                 false
             }
             ConversationEventMapping::Completed(usage) => {
-                let turn = self
-                    .conversation_turn
-                    .lock()
-                    .expect("conversation turn lock poisoned")
-                    .take();
-                let Some(mut turn) = turn else {
+                let Some(mut turn) = self.take_live_turn() else {
                     return false;
                 };
                 let result = self.persist_conversation_assistant(
@@ -2879,11 +3111,7 @@ impl ManagedAgentSession {
         &self,
         cause: turn_stop::StopCause,
     ) -> Option<(ConversationTurnBridge, turn_stop::TurnStop)> {
-        let turn = self
-            .conversation_turn
-            .lock()
-            .expect("conversation turn lock poisoned")
-            .take()?;
+        let turn = self.take_live_turn()?;
         let stop = self.turn_stop(&turn.activity, cause, turn.provider_turn_id.clone());
         Some((turn, stop))
     }
@@ -3011,6 +3239,7 @@ impl ManagedAgentSession {
         let ponytail_mode = self.snapshot().ponytail_mode;
         let id = finish_conversation_reply(storage, turn, reply, ponytail_mode, stopped_progress)?;
         if id.is_some() && turn.handoff.is_some() {
+            self.publish_handoff_native_id(storage);
             emit(serde_json::json!({
                 "conversationId": turn.conversation_id,
                 "kind": "conversation_updated",
@@ -3040,7 +3269,8 @@ impl ManagedAgentSession {
             .lock()
             .expect("conversation turn lock poisoned");
         if !bridge.as_ref().is_some_and(|turn| {
-            turn.automatic_source.is_some()
+            !turn.cancelled
+                && turn.automatic_source.is_some()
                 && turn.provider_turn_id.is_none()
                 && turn.activity.progress() == turn_stop::TurnProgress::None
         }) {
@@ -3188,7 +3418,7 @@ impl ManagedAgentSession {
             record.last_active_at = Utc::now().to_rfc3339();
             match &event {
                 AgentEvent::SessionInit { cli_session_id, .. } => {
-                    record.cli_session_id = Some(cli_session_id.clone());
+                    self.record_cli_session_id(&mut record, cli_session_id);
                     record.status = "running".to_string();
                     persist_session = true;
                 }
@@ -3304,12 +3534,13 @@ impl ManagedAgentSession {
 
     fn poll_usage_meter(&self, app: &AppHandle) -> usage_meter::PricedUsage {
         let snapshot = self.snapshot();
+        let protocol_id = self.protocol_session_id();
         let window = self
             .usage_meter
             .lock()
             .expect("usage meter lock poisoned")
             .poll(
-                snapshot.cli_session_id.as_deref(),
+                protocol_id.as_deref(),
                 Path::new(&snapshot.cwd),
                 self.codex_launch_home.as_deref(),
             );
@@ -3473,13 +3704,13 @@ impl ManagedAgentSession {
     }
 
     async fn prepare_savings_turn(&self) {
-        let snapshot = self.snapshot();
+        let protocol_id = self.protocol_session_id();
         self.adapter.prepare_usage(
             &mut self
                 .adapter_state
                 .lock()
                 .expect("agent adapter state lock poisoned"),
-            snapshot.cli_session_id.as_deref(),
+            protocol_id.as_deref(),
         );
         if let Some(codex_home) = &self.nested_codex_home {
             *self
@@ -3564,13 +3795,13 @@ impl ManagedAgentSession {
     }
 
     fn measure_claude_usage_after_turn(&self) -> Option<TurnUsage> {
-        let snapshot = self.snapshot();
+        let protocol_id = self.protocol_session_id();
         self.adapter.measured_usage(
             &mut self
                 .adapter_state
                 .lock()
                 .expect("agent adapter state lock poisoned"),
-            snapshot.cli_session_id.as_deref(),
+            protocol_id.as_deref(),
         )
     }
 
@@ -3619,6 +3850,7 @@ impl ManagedAgentSession {
                 .await;
         }
 
+        let protocol_id = self.protocol_session_id();
         let line = {
             let mut state = self
                 .adapter_state
@@ -3628,7 +3860,7 @@ impl ManagedAgentSession {
                 &mut state,
                 text,
                 TurnKind::Start {
-                    cli_session_id: snapshot.cli_session_id.as_deref(),
+                    cli_session_id: protocol_id.as_deref(),
                 },
             )?
         };
@@ -3636,7 +3868,9 @@ impl ManagedAgentSession {
             return Ok(());
         };
         self.prepare_savings_turn().await;
-        self.write_protocol_line(&line)?;
+        if !self.write_turn_start_line(&line)? {
+            return Ok(());
+        }
 
         self.set_status("running");
         if let Some(app) = app {
@@ -3760,6 +3994,20 @@ impl ManagedAgentSession {
         spawn_stdout_reader(app.clone(), self.clone(), stdout);
         spawn_kimi_process_waiter(app.clone(), self.clone(), stderr_reader);
         Ok(())
+    }
+
+    // Both direct dispatch and the Codex startup queue race against Stop
+    // under the bridge lock. The protocol queue has a bounded enqueue.
+    fn write_turn_start_line(&self, line: &str) -> AgentSessionResult<bool> {
+        let _bridge = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned");
+        if self.handoff_stop_won.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
+        self.write_protocol_line(line)?;
+        Ok(true)
     }
 
     fn write_protocol_line(&self, line: &str) -> AgentSessionResult<()> {
@@ -3927,11 +4175,31 @@ impl ManagedAgentSession {
 pub(crate) const HANDOFF_IN_PROGRESS: &str =
     "This conversation is still continuing in another session. Wait for its reply, then send or retry.";
 
+pub(crate) const HANDOFF_CANCELLED: &str =
+    "The continuation was stopped before its reply was saved. Retry sends the last message again.";
+
+/// How long a stopped handoff waits for its destination to end the turn
+/// after the interrupt request. The Claude and Codex CLIs end an interrupted
+/// turn in their event loop, normally in well under a second; 5 s also covers
+/// a slow machine or a tool that stops its children first. After it, the
+/// manager kills the session that the handoff opened. Without an interrupt
+/// request (no turn ID yet, or an adapter without one), it kills at once.
+const HANDOFF_CANCEL_GRACE: Duration = Duration::from_secs(5);
+
 /// The handoffs that hold a conversation, by conversation ID.
 #[derive(Default)]
 struct HandoffRegistry {
     next_claim: u64,
-    active: HashMap<String, (u64, String)>,
+    active: HashMap<String, ActiveHandoff>,
+}
+
+struct ActiveHandoff {
+    claim: u64,
+    prompt: String,
+    /// Set once by a Stop of this conversation. Only the send that holds
+    /// the claim reads it.
+    cancel: tokio::sync::watch::Sender<bool>,
+    destination: Weak<ManagedAgentSession>,
 }
 
 /// Holds one conversation for one handoff. The claim starts before the
@@ -3941,6 +4209,38 @@ pub(crate) struct HandoffClaim {
     handoffs: Arc<Mutex<HandoffRegistry>>,
     conversation_id: String,
     claim: u64,
+    cancel: tokio::sync::watch::Receiver<bool>,
+}
+
+impl HandoffClaim {
+    fn attach(&self, destination: &Arc<ManagedAgentSession>) {
+        let mut registry = self
+            .handoffs
+            .lock()
+            .expect("handoff registry lock poisoned");
+        let active = registry
+            .active
+            .get_mut(&self.conversation_id)
+            .expect("live handoff claim");
+        active.destination = Arc::downgrade(destination);
+        if self.cancel_requested() {
+            destination.mark_turn_cancelled(&self.conversation_id);
+        }
+    }
+
+    fn cancel_requested(&self) -> bool {
+        *self.cancel.borrow()
+    }
+
+    /// Resolves when a Stop of this conversation arrives.
+    async fn cancelled(&self) {
+        let mut cancel = self.cancel.clone();
+        if cancel.wait_for(|requested| *requested).await.is_err() {
+            // The registry entry lives as long as this claim, so the sender
+            // cannot drop first. Never resolve if it does.
+            std::future::pending::<()>().await;
+        }
+    }
 }
 
 impl Drop for HandoffClaim {
@@ -3952,7 +4252,7 @@ impl Drop for HandoffClaim {
         if handoffs
             .active
             .get(&self.conversation_id)
-            .is_some_and(|(claim, _)| *claim == self.claim)
+            .is_some_and(|active| active.claim == self.claim)
         {
             handoffs.active.remove(&self.conversation_id);
         }
@@ -4180,6 +4480,8 @@ fn build_rehydrated_managed_session(
         memory_generation_effort: chat::DEFAULT_EFFORT.to_string(),
         memory_prefix_pending: AtomicBool::new(true),
         conversation_turn: Mutex::new(None),
+        handoff_stop_won: AtomicBool::new(false),
+        handoff_native_id: Mutex::default(),
         nested_codex_usage_before: Mutex::new(None),
         nested_codex_home: None,
         usage_meter: Mutex::new(usage_meter::SessionUsageMeter::new(usage_kind)),
@@ -4309,7 +4611,7 @@ impl AgentSessionManager {
             .expect("handoff registry lock poisoned")
             .active
             .get(conversation_id)
-            .map(|(_, prompt)| prompt.clone())
+            .map(|active| active.prompt.clone())
     }
 
     fn claim_handoff(
@@ -4326,14 +4628,42 @@ impl AgentSessionManager {
         }
         handoffs.next_claim += 1;
         let claim = handoffs.next_claim;
-        handoffs
-            .active
-            .insert(conversation_id.to_string(), (claim, prompt.to_string()));
+        let (cancel, cancel_receiver) = tokio::sync::watch::channel(false);
+        handoffs.active.insert(
+            conversation_id.to_string(),
+            ActiveHandoff {
+                claim,
+                prompt: prompt.to_string(),
+                cancel,
+                destination: Weak::new(),
+            },
+        );
         Ok(HandoffClaim {
             handoffs: Arc::clone(&self.handoffs),
             conversation_id: conversation_id.to_string(),
             claim,
+            cancel: cancel_receiver,
         })
+    }
+
+    /// Asks the handoff that holds this conversation to stop. It reaches
+    /// only that claim: the send that holds it ends its own turn and the
+    /// session that it opened, then releases the claim. Other conversations,
+    /// accounts and terminals are not touched. Returns false when no handoff
+    /// holds the conversation.
+    pub(crate) fn cancel_handoff(&self, conversation_id: &str) -> bool {
+        let handoffs = self
+            .handoffs
+            .lock()
+            .expect("handoff registry lock poisoned");
+        let Some(active) = handoffs.active.get(conversation_id) else {
+            return false;
+        };
+        if let Some(destination) = active.destination.upgrade() {
+            destination.mark_turn_cancelled(conversation_id);
+        }
+        active.cancel.send_replace(true);
+        true
     }
 
     /// Rejects a turn or a history change while a handoff holds the
@@ -4657,11 +4987,18 @@ impl AgentSessionManager {
     ) -> Result<ConversationAgentTurnResult, ConversationSendError> {
         // A handoff holds the conversation until this turn returns. Any other
         // turn stops here, before it can end or replace the handoff session.
-        let _handoff_claim = if handoff_backend.is_some() {
+        let handoff_claim = if handoff_backend.is_some() {
             Some(self.claim_handoff(conversation_id, text)?)
         } else {
             self.ensure_no_active_handoff(conversation_id)?;
             None
+        };
+        // A Stop of the handoff before its prompt reaches a session ends
+        // the send here. Nothing was sent, so nothing needs to stop.
+        let stopped_before_prompt = || {
+            handoff_claim
+                .as_ref()
+                .is_some_and(HandoffClaim::cancel_requested)
         };
         let app = transport.app();
         if app.is_some() {
@@ -4688,9 +5025,24 @@ impl AgentSessionManager {
 
         // Do not open two processes on the same saved native ID while the
         // first send is waiting for the proxy and has not registered yet.
-        let startup_guard = self.conversation_startup.lock().await;
+        let stop = async {
+            if let Some(claim) = &handoff_claim {
+                claim.cancelled().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::pin!(stop);
+        let startup_guard = tokio::select! {
+            biased;
+            () = &mut stop => return Err(transport.report_cancelled(conversation_id)),
+            guard = self.conversation_startup.lock() => guard,
+        };
         if handoff_backend.is_none() {
             self.ensure_no_active_handoff(conversation_id)?;
+        }
+        if stopped_before_prompt() {
+            return Err(transport.report_cancelled(conversation_id));
         }
         let conversation_sessions = self
             .sessions
@@ -4707,6 +5059,7 @@ impl AgentSessionManager {
         let startup = GuiChatStartup {
             id: conversation_id,
             title: conversation_title,
+            handoff: handoff_claim.is_some(),
             restore: conversation_sessions.is_empty()
                 && !launch.fresh_session
                 && handoff_backend.is_none(),
@@ -4809,9 +5162,11 @@ impl AgentSessionManager {
                     reject_candidate("The subscription account could not be resolved.".to_string())
                 })?;
                 if agent_kind == AgentKind::Claude {
-                    let token = claude::check_subscription_account(&account)
-                        .await
-                        .map_err(reject_candidate)?;
+                    let token = tokio::select! {
+                        biased;
+                        () = &mut stop => return Err(transport.report_cancelled(conversation_id)),
+                        result = claude::check_subscription_account(&account) => result.map_err(reject_candidate)?,
+                    };
                     let fingerprint = claude_token_fingerprint(&token);
                     (Some((account, Some(token))), Some(fingerprint))
                 } else {
@@ -4853,7 +5208,11 @@ impl AgentSessionManager {
                     let session_proxy = if launch.restricts_billing() {
                         None
                     } else {
-                        session_proxy_context(agent_kind, &lane, sidecar).await?
+                        tokio::select! {
+                            biased;
+                            () = &mut stop => return Err(transport.report_cancelled(conversation_id)),
+                            result = session_proxy_context(agent_kind, &lane, sidecar) => result?,
+                        }
                     };
                     let session = self
                         .spawn_internal(
@@ -4902,6 +5261,9 @@ impl AgentSessionManager {
                         resume_cli_session_id.as_deref().or(restored.native_id()),
                         verified_token,
                     )?;
+                    if startup.handoff {
+                        *session.handoff_native_id.lock().unwrap() = HandoffNativeId::Pending(None);
+                    }
                     *session.claude_restart_resume.lock().unwrap() =
                         ClaudeRestartResume::at_launch(agent_kind, restored.native_id().is_some());
                     session
@@ -4927,6 +5289,9 @@ impl AgentSessionManager {
             handoff,
             automatic_source.map(|(_, stop)| stop),
         )?;
+        if let Some(claim) = &handoff_claim {
+            claim.attach(&managed);
+        }
         if reuse_live && agent_kind == AgentKind::Codex && launch.restricts_billing() {
             tokio::select! {
                 biased;
@@ -4949,17 +5314,57 @@ impl AgentSessionManager {
                 })
             })
         };
+        if stopped_before_prompt() {
+            // The prompt has not reached the session yet.
+            managed.cancel_conversation_turn(HANDOFF_CANCELLED);
+            if !reuse_live {
+                close_stopped_handoff_session(&transport, &managed);
+            }
+            return Err(transport.report_cancelled(conversation_id));
+        }
         if !managed.finish_codex_pre_submit_rejection() {
-            if let Err(error) = managed.send_user_message(app, &cli_text).await {
+            let submitted = tokio::select! {
+                biased;
+                () = &mut stop => {
+                    return stop_handoff_turn(&transport, &managed, conversation_id, !reuse_live, completion).await;
+                }
+                result = managed.send_user_message(app, &cli_text) => result,
+            };
+            if let Err(error) = submitted {
                 if !managed.finish_codex_pre_submit_rejection() {
                     let message = actionable_agent_error(agent_kind, error);
                     managed.cancel_conversation_turn(&message);
                 }
             }
         }
-        completion
-            .await
-            .map_err(|_| format!("{} turn ended without a result", agent_kind.display_name()))?
+        let ended = |result: Result<TurnOutcome, oneshot::error::RecvError>| -> TurnOutcome {
+            result
+                .map_err(|_| format!("{} turn ended without a result", agent_kind.display_name()))?
+        };
+        tokio::select! {
+            biased;
+            result = &mut completion => {
+                let result = ended(result);
+                if !matches!(result, Err(ConversationSendError::Cancelled)) {
+                    return result;
+                }
+                if !reuse_live {
+                    close_stopped_handoff_session(&transport, &managed);
+                }
+                return Err(transport.report_cancelled(conversation_id));
+            }
+            () = &mut stop => {}
+        }
+        // A handoff never reuses a session, but do not end one that this
+        // send did not open.
+        stop_handoff_turn(
+            &transport,
+            &managed,
+            conversation_id,
+            !reuse_live,
+            completion,
+        )
+        .await
     }
 
     pub(crate) fn steer_conversation_message(
@@ -4967,6 +5372,8 @@ impl AgentSessionManager {
         conversation_id: &str,
         text: &str,
     ) -> AgentSessionResult<()> {
+        // A steer would dispatch and store another prompt outside the handoff commit.
+        self.ensure_no_active_handoff(conversation_id)?;
         let session = self
             .sessions
             .lock()
@@ -5332,6 +5739,12 @@ impl AgentSessionManager {
                 launch.memory_prefix_pending()
             },
             conversation_turn: Mutex::new(None),
+            handoff_stop_won: AtomicBool::new(false),
+            handoff_native_id: Mutex::new(if chat.is_some_and(|chat| chat.handoff) {
+                HandoffNativeId::Pending(None)
+            } else {
+                HandoffNativeId::NotPending
+            }),
             nested_codex_usage_before: Mutex::new(None),
             nested_codex_home,
             usage_meter: Mutex::new(usage_meter::SessionUsageMeter::new(
@@ -5485,6 +5898,8 @@ impl AgentSessionManager {
             memory_generation_effort: chat::DEFAULT_EFFORT.to_string(),
             memory_prefix_pending: AtomicBool::new(true),
             conversation_turn: Mutex::new(None),
+            handoff_stop_won: AtomicBool::new(false),
+            handoff_native_id: Mutex::default(),
             nested_codex_usage_before: Mutex::new(None),
             nested_codex_home,
             usage_meter: Mutex::new(usage_meter::SessionUsageMeter::new(

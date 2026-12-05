@@ -864,6 +864,9 @@ impl ChatSendError {
             },
             ConversationSendError::Other(message)
             | ConversationSendError::PreSubmitRejected(message) => Self::Message(message),
+            ConversationSendError::Cancelled => {
+                Self::Message(agent_sessions::HANDOFF_CANCELLED.to_string())
+            }
         }
     }
 
@@ -2431,13 +2434,17 @@ async fn run_agent_session_chat_turn(
     let result = match result {
         Ok(result) => result,
         Err(error) => {
+            // A stopped handoff emitted its error while its claim held.
+            let reported = matches!(error, agent_sessions::ConversationSendError::Cancelled);
             let error = ChatSendError::from_agent_turn(error, launch.automatic_continuation);
             if handoff_backend.is_none() {
                 persist_agent_backend_error(storage, conversation_id, model, error.message());
             }
-            let mut payload = ChatDeltaPayload::new(conversation_id, ChatDeltaKind::Error);
-            payload.text = Some(error.message().to_string());
-            let _ = emit_delta(app, payload);
+            if !reported {
+                let mut payload = ChatDeltaPayload::new(conversation_id, ChatDeltaKind::Error);
+                payload.text = Some(error.message().to_string());
+                let _ = emit_delta(app, payload);
+            }
             return Err(error);
         }
     };
@@ -4540,9 +4547,13 @@ async fn request_claude_compaction_summary(
 #[tauri::command]
 pub async fn chat_cancel(
     chat: tauri::State<'_, ChatManager>,
+    agent_sessions: tauri::State<'_, AgentSessionManager>,
     conversation_id: String,
 ) -> Result<(), String> {
     let _ = chat.cancel(&conversation_id);
+    // A handoff to another session does not run through the chat manager.
+    // The Stop reaches only the handoff that holds this conversation.
+    let _ = agent_sessions.cancel_handoff(&conversation_id);
     Ok(())
 }
 

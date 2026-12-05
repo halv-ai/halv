@@ -1,14 +1,14 @@
 use super::*;
 
-const SOURCE_PROMPT: &str = "Review the fixture README";
-const SOURCE_ERROR: &str = "Claude Code turn failed: You've hit your weekly limit";
-const HANDOFF_PROMPT: &str = "Approved handoff preview";
-const REPLY: &str = "Destination reply";
-const NATIVE_ID: &str = "4b0f3a52-8d55-4f0c-9d1e-0d3c6a5b2e11";
+pub(super) const SOURCE_PROMPT: &str = "Review the fixture README";
+pub(super) const SOURCE_ERROR: &str = "Claude Code turn failed: You've hit your weekly limit";
+pub(super) const HANDOFF_PROMPT: &str = "Approved handoff preview";
+pub(super) const REPLY: &str = "Destination reply";
+pub(super) const NATIVE_ID: &str = "4b0f3a52-8d55-4f0c-9d1e-0d3c6a5b2e11";
 
 /// A conversation that stopped on the source account, with the source route
 /// and its error reply, and the exited source session with its typed stop.
-fn stopped_source(manager: &AgentSessionManager) -> (Storage, String) {
+pub(super) fn stopped_source(manager: &AgentSessionManager) -> (Storage, String) {
     let database = rusqlite::Connection::open_in_memory().unwrap();
     crate::storage::run_migrations(&database).unwrap();
     let storage = Storage::from_test_connection(database, "2026-12-03T12:00:00Z");
@@ -45,6 +45,8 @@ fn stopped_source(manager: &AgentSessionManager) -> (Storage, String) {
     source.tag_conversation(&conversation, "Fixture", "sonnet");
     source.set_status("exited");
     source.record.lock().unwrap().created_at = "2026-12-02T12:00:00Z".to_string();
+    // A unique ID, so that two conversations can each have a source.
+    source.record.lock().unwrap().id = new_uuid_v4();
     let source_id = source.snapshot().id;
     *source.stopped_turn.lock().unwrap() = Some(turn_stop::TurnStop {
         reason: turn_stop::TurnStopReason::UsageLimit,
@@ -61,7 +63,7 @@ fn stopped_source(manager: &AgentSessionManager) -> (Storage, String) {
     (storage, conversation)
 }
 
-fn automatic_launch() -> ConversationLaunch {
+pub(super) fn automatic_launch() -> ConversationLaunch {
     ConversationLaunch {
         account_id: Some("destination".to_string()),
         fresh_session: true,
@@ -70,7 +72,7 @@ fn automatic_launch() -> ConversationLaunch {
     }
 }
 
-fn stored(storage: &Storage, conversation: &str) -> Vec<(String, String, bool)> {
+pub(super) fn stored(storage: &Storage, conversation: &str) -> Vec<(String, String, bool)> {
     storage
         .get_messages(conversation)
         .unwrap()
@@ -79,7 +81,10 @@ fn stored(storage: &Storage, conversation: &str) -> Vec<(String, String, bool)> 
         .collect()
 }
 
-fn route(storage: &Storage, conversation: &str) -> (Option<String>, Option<String>, bool) {
+pub(super) fn route(
+    storage: &Storage,
+    conversation: &str,
+) -> (Option<String>, Option<String>, bool) {
     let summary = storage.conversation_summary(conversation).unwrap();
     (
         summary.agent_backend,
@@ -144,7 +149,7 @@ fn competing_turns() -> Vec<CompetingTurn> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn send<'a>(
+pub(super) fn send<'a>(
     manager: &'a AgentSessionManager,
     transport: &'a FakeTransport,
     storage: &'a Storage,
@@ -298,17 +303,15 @@ fn a_running_handoff_holds_its_conversation_until_the_reply_commits() {
         &before,
         &source_route,
     );
-    let reply = NewMessage {
-        conversation_id: &conversation,
-        role: "assistant",
-        content: REPLY,
-        model: Some(&turn.model),
-        input_tokens: Some(1),
-        output_tokens: Some(1),
-        error: false,
-        mentions: None,
-    };
-    finish_conversation_reply(&storage, &turn, reply, None, None)
+    destination
+        .persist_conversation_reply(
+            &storage,
+            &turn,
+            REPLY,
+            Some(&TurnUsage::default()),
+            None,
+            |_| {},
+        )
         .unwrap()
         .unwrap();
     let committed = vec![

@@ -826,6 +826,17 @@ impl AgentAdapter for ClaudeAdapter {
         user_message_line(text).map(Some)
     }
 
+    /// The stream-json control request that ends the running turn. The CLI
+    /// answers with a `control_response` and ends the turn with a `result`.
+    fn encode_interrupt(
+        &self,
+        _state: &mut AdapterState,
+        _cli_session_id: Option<&str>,
+        _turn_id: Option<&str>,
+    ) -> Option<String> {
+        Some(interrupt_request_line())
+    }
+
     fn emits_turn_started(&self) -> bool {
         true
     }
@@ -1721,6 +1732,15 @@ fn user_message_line(text: &str) -> Result<String, String> {
     });
     serde_json::to_string(&message)
         .map_err(|error| format!("failed to encode Claude user message: {error}"))
+}
+
+fn interrupt_request_line() -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": "halv-interrupt",
+        "request": { "subtype": "interrupt" }
+    })
+    .to_string()
 }
 
 fn uncertain_tool_activity() -> AgentEvent {

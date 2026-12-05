@@ -565,6 +565,10 @@ export function emitHarnessEvent(event: string, payload: unknown) {
 export const HARNESS_HANDOFF_IN_PROGRESS =
   "This conversation is still continuing in another session. Wait for its reply, then send or retry.";
 
+// Mirrors agent_sessions::HANDOFF_CANCELLED.
+export const HARNESS_HANDOFF_CANCELLED =
+  "The continuation was stopped before its reply was saved. Retry sends the last message again.";
+
 // Mirrors chat::SUBSCRIPTION_ROUTE_CHANGED.
 export const HARNESS_SUBSCRIPTION_ROUTE_CHANGED =
   "The saved subscription route does not match the requested agent or account.";
@@ -2119,9 +2123,11 @@ export class FixtureTransport implements Transport {
         return this.startShellStream(args);
       case "chat_regenerate":
         return this.startChatStream(args, true);
-      case "chat_cancel":
-        this.cancelStream(stringArg(args, "conversationId"), false);
+      case "chat_cancel": {
+        const conversationId = stringArg(args, "conversationId");
+        if (!this.cancelPendingHandoff(conversationId)) this.cancelStream(conversationId, false);
         return null;
+      }
       case "chat_cancel_and_revert": {
         const revertedFiles = this.cancelStream(
           stringArg(args, "conversationId"),
@@ -4049,6 +4055,7 @@ export class FixtureTransport implements Transport {
         replyMessageId,
       };
       this.activeStreams.set(conversation.id, task);
+      if (isHandoff && streamFixture.__harnessHoldLiveHandoff) return;
       if (failure) {
         this.scheduleFailingStream(task, failure);
       } else {
@@ -4451,6 +4458,22 @@ export class FixtureTransport implements Transport {
     delete handoffs[conversationId];
   }
 
+  // As in Rust (`AgentSessionManager::cancel_handoff`): a Stop of a handoff
+  // that a reload reattached ends that handoff only. The destination does not
+  // answer for `__harnessHandoffCancelMs` (default 0). Then the error event
+  // arrives while the claim holds, and the claim ends with nothing written.
+  private cancelPendingHandoff(conversationId: string) {
+    const handoffs = (window as HarnessPendingHandoffWindow).__harnessPendingHandoffs;
+    if (!handoffs?.[conversationId]) return false;
+    const graceMs = (window as HarnessPendingHandoffWindow).__harnessHandoffCancelMs ?? 0;
+    window.setTimeout(() => {
+      if (!handoffs[conversationId]) return;
+      void this.emitChatDelta({ conversationId, kind: "error", text: HARNESS_HANDOFF_CANCELLED })
+        .finally(() => { delete handoffs[conversationId]; });
+    }, graceMs);
+    return true;
+  }
+
   private cancelStream(conversationId: string, revert: boolean) {
     const task = this.activeStreams.get(conversationId);
     if (!task) {
@@ -4462,6 +4485,12 @@ export class FixtureTransport implements Transport {
     }
     task.timers.clear();
     this.activeStreams.delete(conversationId);
+    if (task.handoffPrompt !== undefined) {
+      // As in Rust: a stopped handoff writes no row and keeps its route.
+      void this.emitChatDelta({ conversationId, kind: "error", text: HARNESS_HANDOFF_CANCELLED });
+      task.reject(HARNESS_HANDOFF_CANCELLED);
+      return 0;
+    }
 
     if (revert) {
       this.state.turnDiffs[conversationId] = clone(task.snapshotTurnDiffs);
@@ -5251,9 +5280,11 @@ type HarnessWalletSeedWindow = typeof window & {
 // as Rust does. A retry always does as Rust: the ID of its reply.
 type HarnessPendingHandoffWindow = typeof window & {
   __harnessPendingHandoffs?: Record<string, HarnessPendingHandoff>;
+  __harnessHandoffCancelMs?: number;
 };
 
 type HarnessChatStreamWindow = typeof window & {
+  __harnessHoldLiveHandoff?: boolean;
   __harnessChatStreamFailures?: Array<HarnessChatStreamFailure | null>;
   __harnessChatStreamFailure?: HarnessChatStreamFailure | null;
   __harnessStreamTurnDiff?: string | null;

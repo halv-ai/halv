@@ -20,7 +20,7 @@ function fixture(reads: Array<string | null | Error>) {
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("keeps the conversation held while the native claim is set, then releases once", async () => {
-  const { watcher, timers, asked } = fixture(["Handoff prompt", "Handoff prompt", null]);
+  const { watcher, timers, asked } = fixture(["Handoff prompt", null]);
   let marked = true;
   let releases = 0;
   const release = () => { releases += 1; marked = false; };
@@ -28,8 +28,7 @@ test("keeps the conversation held while the native claim is set, then releases o
   await settle();
   assert.equal(releases, 0);
   assert.equal(timers.length, 1);
-  // A `done` event can arrive before the native turn returns: one more read,
-  // but no second timer for the same conversation.
+  // A second watch request cannot start another read or timer.
   watcher.watch("c1", () => marked, release);
   await settle();
   assert.equal(releases, 0);
@@ -37,7 +36,7 @@ test("keeps the conversation held while the native claim is set, then releases o
   timers.shift()!();
   await settle();
   assert.equal(releases, 1);
-  assert.deepEqual(asked, ["c1", "c1", "c1"]);
+  assert.deepEqual(asked, ["c1", "c1"]);
   assert.equal(timers.length, 0);
 });
 
@@ -54,10 +53,51 @@ test("stops when another conversation replaced the marker", async () => {
   assert.equal(timers.length, 0);
 });
 
-test("a failed native read does not lock the conversation; native checks still apply", async () => {
-  const { watcher } = fixture([new Error("IPC unavailable")]);
+test("failed native reads keep the guard until a read confirms release", async () => {
+  const { watcher, timers, asked } = fixture([
+    "Handoff prompt", new Error("IPC unavailable"), "Handoff prompt", null,
+  ]);
   let releases = 0;
-  watcher.watch("c1", () => true, () => { releases += 1; });
+  watcher.watch("c1", () => releases === 0, () => { releases += 1; });
   await settle();
+  for (let i = 0; i < 3; i += 1) {
+    assert.equal(releases, 0);
+    assert.equal(timers.length, 1);
+    timers.shift()!();
+    await settle();
+  }
   assert.equal(releases, 1);
+  assert.equal(timers.length, 0);
+  assert.deepEqual(asked, ["c1", "c1", "c1", "c1"]);
+});
+
+test("a failed or obsolete refresh retries without starting a second watch", async () => {
+  const { watcher, timers, asked } = fixture([null, null, null]);
+  let refreshes = 0;
+  let finishFirstRefresh!: () => void;
+  const firstRefresh = new Promise<void>((resolve) => { finishFirstRefresh = resolve; });
+  const refresh = async () => {
+    refreshes += 1;
+    if (refreshes === 1) {
+      await firstRefresh;
+      throw new Error("Storage unavailable");
+    }
+    return refreshes === 3;
+  };
+  watcher.watch("c1", () => true, refresh);
+  await settle();
+  watcher.watch("c1", () => true, refresh);
+  await settle();
+  assert.equal(refreshes, 1);
+  assert.equal(timers.length, 0);
+  finishFirstRefresh();
+  await settle();
+  for (let i = 0; i < 2; i += 1) {
+    assert.equal(timers.length, 1);
+    timers.shift()!();
+    await settle();
+  }
+  assert.equal(refreshes, 3);
+  assert.deepEqual(asked, ["c1", "c1", "c1"]);
+  assert.equal(timers.length, 0);
 });

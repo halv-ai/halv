@@ -4,19 +4,19 @@
 
 export type HandoffReleaseDeps = {
   /** The prompt of the native handoff that holds the conversation, or null. */
-  readPending: (conversationId: string) => Promise<string | null | undefined>;
+  readPending: (conversationId: string) => Promise<string | null>;
   schedule: (callback: () => void, delayMs: number) => void;
   delayMs?: number;
 };
 
 export type HandoffReleaseWatcher = {
-  /**
-   * Reads the native claim now, and again after a delay while it holds the
-   * conversation. Calls `onRelease` once the claim is gone and the marker
-   * still names the conversation. A failed read counts as a release: the
-   * native checks still reject a turn while the claim holds.
-   */
-  watch: (conversationId: string, isMarked: () => boolean, onRelease: () => void) => void;
+  /** A null read confirms release. A read or refresh failure keeps the watch. */
+  watch: (
+    conversationId: string,
+    isMarked: () => boolean,
+    onRelease: () => void | Promise<boolean>,
+    onPending?: (prompt: string) => void,
+  ) => void;
 };
 
 export function createHandoffReleaseWatcher({
@@ -24,24 +24,29 @@ export function createHandoffReleaseWatcher({
   schedule,
   delayMs = 500,
 }: HandoffReleaseDeps): HandoffReleaseWatcher {
-  const scheduled = new Set<string>();
-  const watch = (conversationId: string, isMarked: () => boolean, onRelease: () => void) => {
-    if (!isMarked()) return;
-    void readPending(conversationId)
-      .catch(() => null)
-      .then((pending) => {
-        if (!isMarked()) return;
-        if (pending === null || pending === undefined) {
-          onRelease();
-          return;
+  const watching = new Set<string>();
+  const watch: HandoffReleaseWatcher["watch"] = (conversationId, isMarked, onRelease, onPending) => {
+    if (watching.has(conversationId) || !isMarked()) return;
+    watching.add(conversationId);
+    async function poll() {
+      if (isMarked()) {
+        try {
+          const pending = await readPending(conversationId);
+          if (isMarked()) {
+            if (typeof pending === "string") onPending?.(pending);
+            else if (pending === null && await onRelease() !== false) {
+              watching.delete(conversationId);
+              return;
+            }
+          }
+        } catch {
+          // Keep the guard if the claim read or the route refresh fails.
         }
-        if (scheduled.has(conversationId)) return;
-        scheduled.add(conversationId);
-        schedule(() => {
-          scheduled.delete(conversationId);
-          watch(conversationId, isMarked, onRelease);
-        }, delayMs);
-      });
+      }
+      if (isMarked()) schedule(() => void poll(), delayMs);
+      else watching.delete(conversationId);
+    }
+    void poll();
   };
   return { watch };
 }
