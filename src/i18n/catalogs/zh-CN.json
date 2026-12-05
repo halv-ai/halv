@@ -1848,6 +1848,7 @@
   "The source terminal pane is unavailable.": "The source terminal pane is unavailable.",
   "The split agent terminal did not start.": "The split agent terminal did not start.",
   "The step that failed (download, signature check, or install)": "失败的步骤（下载、签名检查或安装）",
+  "The subscription route was not confirmed. Choose a model before sending again.": "未能确认订阅路由。请先选择一个模型，再重新发送。",
   "The suggested task asks for analysis, not file changes.": "建议的任务要求进行分析，不修改文件。",
   "The tab could not close: {error}": "无法关闭标签页：{error}",
   "The task stopped before a result arrived. You can try again.": "任务在产生结果前停止了。你可以重试。",

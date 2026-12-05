@@ -1578,6 +1578,9 @@ function App() {
   const conversationRequestSettingsRef = useRef(
     new Map<string, ConversationRequestSettings>(),
   );
+  // A first send can select a subscription before native storage confirms it.
+  // Do not let Send or Retry turn that selection into an ordinary route.
+  const unconfirmedFirstSubscriptionRoutes = useRef(new Set<string>());
   // The wallet account that a manual continue chose for one conversation
   // (#126), per agent session backend: a Codex account never goes to a
   // Claude launch. It never changes the active account. It lives until
@@ -1975,6 +1978,7 @@ function App() {
     draftsByConversationRef.current.delete(conversationId);
     draftAttachmentsByConversationRef.current.delete(conversationId);
     conversationRequestSettingsRef.current.delete(conversationId);
+    unconfirmedFirstSubscriptionRoutes.current.delete(conversationId);
     if (currentConversationIdRef.current === conversationId) {
       startComposing();
       setMessages([]);
@@ -3832,24 +3836,18 @@ function App() {
         metadata,
         modeForConversationSelection(conversation) === "agent",
       );
-      conversationRequestSettingsRef.current.set(conversationId, {
-        model,
-        effort,
-        agentBackend,
-        agentSessionModel:
-          agentBackend
-            ? requestModelForChatModel(metadata, model)
-            : null,
-      });
-      void ipc.storage.setConversationAgentBackend({
-          conversationId,
-          agentBackend,
-          agentSessionModel:
-            agentBackend
-              ? requestModelForChatModel(metadata, model)
-              : null,
+      const agentSessionModel = agentBackend ? requestModelForChatModel(metadata, model) : null;
+      const chosenSettings = { model, effort, agentBackend, agentSessionModel };
+      conversationRequestSettingsRef.current.set(conversationId, chosenSettings);
+      void ipc.storage.setConversationAgentBackend({ conversationId, agentBackend, agentSessionModel })
+        .then((summary) => {
+          upsertConversationSummary(summary);
+          if (summary.id === conversationId && summary.agentBackend === agentBackend &&
+              summary.agentSessionModel === agentSessionModel &&
+              conversationRequestSettingsRef.current.get(conversationId) === chosenSettings) {
+            unconfirmedFirstSubscriptionRoutes.current.delete(conversationId);
+          }
         })
-        .then(upsertConversationSummary)
         .catch((error) => setChatError(errorMessage(error)));
     }
     void persistConversationDefaults({ model, effort }).catch((error) =>
@@ -7804,6 +7802,10 @@ function App() {
       return;
     }
 
+    if (startingConversationId && unconfirmedFirstSubscriptionRoutes.current.has(startingConversationId)) {
+      reportChatError(t("The subscription route was not confirmed. Choose a model before sending again."));
+      return;
+    }
     let savedDraftSummary: ConversationSummary | null = null;
     if (startingConversationId) {
       try {
@@ -7893,9 +7895,8 @@ function App() {
       );
     const provider = requestAgentBackend === "claude_session" ? "claude" : requestAgentBackend === "codex_session" ? "codex" : null;
     let subscriptionOnly = handoff ? handoff.returning === true : Boolean(savedSubscriptionAccount);
-    // A handoff, or a first send that skips a limited account, runs on
-    // another route than the composer. Later turns must follow that route.
-    let rerouted = handoff !== null;
+    // A first send can choose a subscription instead of the composer route.
+    let firstSubscriptionReroute = false;
     if (!handoff && !subscriptionOnly && provider && (!startingConversation || startingConversation.messageCount === 0) &&
         !draftCredentialProfileId && resolveInputRoute(trimmedText, requestProjectId).kind === "chat" &&
         featureFlagStore.getSnapshot().agentChat && autoContinueSetting.getSnapshot().enabled) {
@@ -7919,7 +7920,7 @@ function App() {
         requestEffort = model.defaultEffort;
         requestAccountId = launch.accountId;
         subscriptionOnly = true;
-        rerouted = true;
+        firstSubscriptionReroute = true;
       }
     }
     const requestAgentSessionEffort =
@@ -8052,7 +8053,7 @@ function App() {
     });
     conversationRequestSettingsRef.current.set(
       startingTurnKey,
-      rerouted
+      handoff
         ? {
             model: requestModelSelection,
             effort: requestEffort,
@@ -8061,6 +8062,26 @@ function App() {
           }
         : requestSettings,
     );
+    // The candidate stays local to this send. An IPC error can happen on
+    // either side of the native route write, so only a fresh summary can
+    // promote it to a reusable composer route.
+    let firstSubscriptionDispatched = false;
+    const reconcileFirstSubscriptionRoute = (conversationId: string, rows: ConversationSummary[] | null) => {
+      if (deletedConversationIdsRef.current.has(conversationId)) return;
+      const saved = rows?.find((row) => row.id === conversationId);
+      if (!saved?.subscriptionAccountId || saved.subscriptionAccountId !== requestAccountId ||
+          saved.agentBackend !== requestAgentBackend || !saved.agentSessionModel) {
+        unconfirmedFirstSubscriptionRoutes.current.add(conversationId);
+        return;
+      }
+      unconfirmedFirstSubscriptionRoutes.current.delete(conversationId);
+      conversationRequestSettingsRef.current.delete(conversationId);
+      const confirmedSettings = requestSettingsForConversation(saved, false);
+      conversationRequestSettingsRef.current.set(conversationId, {
+        ...confirmedSettings,
+        effort: requestModelInfo?.id === confirmedSettings.model ? requestEffort : confirmedSettings.effort,
+      });
+    };
     setConversationRunning(startingConversationId, true);
     if (opensTerminalForSend) {
       updateTerminalOpening(startingTurnKey, { type: "start" });
@@ -8156,6 +8177,7 @@ function App() {
         ...(handoff?.automatic ? { automaticContinuation: true } : {}),
         ...(subscriptionOnly ? { subscriptionOnly: true } : {}),
       });
+      firstSubscriptionDispatched = firstSubscriptionReroute && inputRoute.kind === "chat";
       const response = inputRoute.kind === "shell"
         ? await ipc.chat.runShell({
             conversationId: startingConversationId,
@@ -8200,6 +8222,10 @@ function App() {
         );
       }
       appendSkippedMentionNotices(response.conversationId, response.skippedMentions);
+      if (firstSubscriptionDispatched) {
+        const rows = await loadConversations().catch(() => null);
+        reconcileFirstSubscriptionRoute(response.conversationId, rows);
+      }
       if (turnIsVisible(response.conversationId)) {
         switchComposerDraft(response.conversationId, true);
         void openConversation(response.conversationId, { load: false, preserveChatVisit: pendingNewTurn !== null });
@@ -8208,7 +8234,7 @@ function App() {
           navigationGeneration: turnNavigationGeneration,
         });
       }
-      await loadConversations();
+      if (!firstSubscriptionDispatched) await loadConversations();
       await refreshStatus();
       await refreshSavingsTotals();
     } catch (error) {
@@ -8220,6 +8246,7 @@ function App() {
         if (rejection) handoff.outcome.preSubmitRejection = rejection;
       }
       let requestConversationId =
+        responseConversationId ??
         pendingNewTurn?.conversationId ??
         startingConversationId;
       const message = rejection?.message ?? errorMessage(error);
@@ -8256,6 +8283,11 @@ function App() {
           );
           requestConversationId = createdConversation.id;
         }
+      }
+      if (firstSubscriptionDispatched && requestConversationId) {
+        const rows = await loadConversations().catch(() => null);
+        reconcileFirstSubscriptionRoute(requestConversationId, rows);
+        conversationsReloaded = true;
       }
       // Load the stored reply of the failed turn, with the user message ID
       // and the turn diffs. A turn that wrote files before it failed keeps
@@ -8356,15 +8388,17 @@ function App() {
       clearConversationTurnState(drainConversationId);
       const newStop = drainConversationId ? turnStopsRef.current.get(drainConversationId) : undefined;
       if (handoff && newStop !== stopBeforeSend) handoff.outcome.stop = newStop;
-      if (!handoff && drainConversationId && newStop && newStop !== stopBeforeSend && turnFailed &&
+      const routeUnconfirmed = firstSubscriptionDispatched &&
+        (!drainConversationId || unconfirmedFirstSubscriptionRoutes.current.has(drainConversationId));
+      if (!routeUnconfirmed && !handoff && drainConversationId && newStop && newStop !== stopBeforeSend && turnFailed &&
           !wasCancelRequested && !wasCancelAndRevert && inputRoute.kind === "chat" && !opensTerminalForSend &&
           featureFlagStore.getSnapshot().agentChat && autoContinueSetting.getSnapshot().enabled) {
         void continueAutomatically(drainConversationId, newStop);
       }
-      if (cancelAndRevertDrain) {
+      if (!routeUnconfirmed && cancelAndRevertDrain) {
         dispatchNextQueuedMessage(drainConversationId);
       } else if (
-        !stoppedBeforeSend && !wasCancelAndRevert &&
+        !routeUnconfirmed && !stoppedBeforeSend && !wasCancelAndRevert &&
         (!turnFailed || wasCancelRequested || handoffStop?.stopped)
       ) {
         dispatchNextQueuedMessage(drainConversationId);
@@ -8560,6 +8594,10 @@ function App() {
     const regenerateIsVisible = () =>
       navigationIsCurrent(regenerateNavigationGeneration) &&
       currentConversationIdRef.current === conversationId;
+    if (unconfirmedFirstSubscriptionRoutes.current.has(conversationId)) {
+      reportChatError(t("The subscription route was not confirmed. Choose a model before sending again."));
+      return;
+    }
     const regenerateStop = turnStopsRef.current.get(message.conversationId);
     if (regenerateStop) usageLimitMemory.retry(regenerateStop, walletStore.getSnapshot().state);
     clearTurnStop(message.conversationId);
@@ -8869,6 +8907,7 @@ function App() {
         draftSaveTimersRef.current.delete(conversationId);
       }
       await ipc.storage.deleteConversation({ conversationId });
+      unconfirmedFirstSubscriptionRoutes.current.delete(conversationId);
       conversationTurnStore.forgetNativeContextReset(conversationId);
       if (tabsOn) {
         const wasVisible = conversationId === currentConversationIdRef.current;

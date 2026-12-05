@@ -1848,6 +1848,7 @@
   "The source terminal pane is unavailable.": "The source terminal pane is unavailable.",
   "The split agent terminal did not start.": "The split agent terminal did not start.",
   "The step that failed (download, signature check, or install)": "De stap die mislukte (download, handtekeningcontrole of installatie)",
+  "The subscription route was not confirmed. Choose a model before sending again.": "De abonnementsroute is niet bevestigd. Kies een model voordat je opnieuw verzendt.",
   "The suggested task asks for analysis, not file changes.": "De voorgestelde taak vraagt om analyse, zonder bestanden te wijzigen.",
   "The tab could not close: {error}": "Het tabblad kon niet sluiten: {error}",
   "The task stopped before a result arrived. You can try again.": "De taak stopte voordat er een resultaat was. U kunt het opnieuw proberen.",

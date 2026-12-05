@@ -1848,6 +1848,7 @@
   "The source terminal pane is unavailable.": "The source terminal pane is unavailable.",
   "The split agent terminal did not start.": "The split agent terminal did not start.",
   "The step that failed (download, signature check, or install)": "Der fehlgeschlagene Schritt (Download, Signaturprüfung oder Installation)",
+  "The subscription route was not confirmed. Choose a model before sending again.": "Der Abonnement-Zugangsweg wurde nicht bestätigt. Wähle vor dem nächsten Senden ein Modell aus.",
   "The suggested task asks for analysis, not file changes.": "Die vorgeschlagene Aufgabe fordert eine Analyse ohne Dateiänderungen.",
   "The tab could not close: {error}": "Der Tab konnte nicht geschlossen werden: {error}",
   "The task stopped before a result arrived. You can try again.": "Die Aufgabe wurde vor dem Ergebnis beendet. Sie können es erneut versuchen.",

@@ -414,7 +414,19 @@ test("a new agent chat skips a limited default account before its first send", a
   const [original, , newChat] = await sends(page);
   expect(newChat.conversationId).not.toBe(original.conversationId);
   expect(newChat).toMatchObject({ agentBackend: "claude_session", accountId: CLAUDE_PERSONAL,
-    freshSession: false, automaticContinuation: false, text: FOLLOW_UP });
+    subscriptionOnly: true, freshSession: false, automaticContinuation: false, text: FOLLOW_UP });
+  await waitForReply(page);
+  const rows = await invoke<ConversationSummary[]>(page, "storage_list_conversations");
+  expect(rows.find((row) => row.id === newChat.conversationId)).toMatchObject({
+    agentBackend: "claude_session", agentSessionModel: newChat.model, subscriptionAccountId: CLAUDE_PERSONAL,
+  });
+  await page.clock.setFixedTime(RESETS_AT - 58_000);
+  const nextPrompt = "Check the saved notes";
+  await sendPrompt(page, nextPrompt);
+  await expect.poll(async () => (await sends(page)).slice(3)).toMatchObject([
+    { conversationId: newChat.conversationId, model: newChat.model, agentBackend: "claude_session",
+      accountId: CLAUDE_PERSONAL, subscriptionOnly: true, freshSession: false, text: nextPrompt },
+  ]);
 });
 
 for (const navigate of [true, false]) {
@@ -1161,6 +1173,61 @@ async function chooseComposerModel(page: Page, label: RegExp) {
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 }
+
+test("unconfirmed first subscription route holds Send until an explicit model choice is saved", async ({ page }) => {
+  await page.clock.setFixedTime(RESETS_AT - 60_000);
+  await openHarness(page, "dark", ENABLED, {
+    ...WALLET,
+    claude: { ...WALLET.claude, accounts: [WALLET.claude.accounts[0]] },
+  });
+  await openClaudeChat(page);
+  const fixture = await page.evaluateHandle(async ({ stop, wallet }) => {
+    const limitsPath = "/src/agentAutoContinue.ts";
+    const ipcPath = "/src/ipc.ts";
+    const { usageLimitMemory } = await import(limitsPath) as typeof import("../../src/agentAutoContinue");
+    const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+    usageLimitMemory.record(stop, wallet);
+    const requests: Array<Parameters<typeof ipc.chat.send>[0]> = [];
+    const send = ipc.chat.send;
+    // Return before the harness transport or a route write. This exercises
+    // reconciliation only; the fixture never submits an unconfirmed turn.
+    ipc.chat.send = async (request) => {
+      requests.push(request);
+      throw new Error("Fixture: subscription route was not confirmed");
+    };
+    return { requests, restoreSend: () => { ipc.chat.send = send; } };
+  }, { stop: limit("claude", CLAUDE_WORK, "unconfirmed-first-route").turnStop, wallet: WALLET });
+  await sendPrompt(page);
+  await expect(page.getByText("Fixture: subscription route was not confirmed").first()).toBeVisible();
+  const requests = await fixture.evaluate((state) => state.requests);
+  expect(requests).toMatchObject([{ agentBackend: "codex_session", accountId: CODEX, subscriptionOnly: true }]);
+  const conversationId = requests[0].conversationId!;
+  const rows = await invoke<ConversationSummary[]>(page, "storage_list_conversations");
+  const saved = rows.find((row) => row.id === conversationId);
+  expect(saved?.agentBackend).toBe("claude_session");
+  expect(saved?.subscriptionAccountId ?? null).toBeNull();
+  expect(await storedUserTexts(page, conversationId)).toEqual([]);
+  await expect(page.getByRole("button", { name: /^Response options:.*Opus/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop response", exact: true })).toHaveCount(0);
+  // The composer debounces a submit just after a turn ends.
+  await page.clock.setFixedTime(RESETS_AT - 59_000);
+
+  await sendPrompt(page, FOLLOW_UP);
+  await expect(page.getByText("The subscription route was not confirmed. Choose a model before sending again.").first()).toBeVisible();
+  expect(await fixture.evaluate((state) => state.requests)).toHaveLength(1);
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue(FOLLOW_UP);
+
+  await chooseComposerModel(page, /^gpt-5\.6-sol · via Codex CLI$/);
+  await expect.poll(async () => (await invoke<ConversationSummary[]>(page, "storage_list_conversations"))
+    .find((row) => row.id === conversationId)?.agentBackend).toBe("codex_session");
+  await fixture.evaluate((state) => state.restoreSend());
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await waitForReply(page);
+  expect(await sends(page)).toMatchObject([
+    { conversationId, agentBackend: "codex_session", subscriptionOnly: false, text: FOLLOW_UP },
+  ]);
+  expect(await storedUserTexts(page, conversationId)).toEqual([FOLLOW_UP]);
+});
 
 // Claude stops on its weekly limit and the handoff reaches Codex, either in
 // this page (live) or in a native turn that outlives a webview reload. The
