@@ -182,6 +182,7 @@ import {
 } from "./components/AttentionQueue";
 import { attentionFinished, nextQueueItem } from "./attentionQueue";
 import {
+  NEXT_IN_QUEUE_SHORTCUT,
   useAttentionQueue,
   useQueueNextShortcut,
   type AttentionQueueRow,
@@ -11462,12 +11463,17 @@ function App() {
           showDot={showDotShortcut}
           queueDock={
             <AttentionQueueDock
+              nextShortcut={chordHint(NEXT_IN_QUEUE_SHORTCUT)}
               onMarkAllRead={markAllQueueRowsRead}
               onMarkRead={markQueueRowRead}
               onOpen={openQueueItem}
               rows={attentionQueueRows}
             />
           }
+          shortcutHints={{
+            newChat: chordHint("task.new"),
+            search: chordHint("task.search"),
+          }}
           onOpenDot={() => setDotOpen(true)}
           collapsed={sidebarCollapsed}
           conversations={conversations}
@@ -11636,10 +11642,10 @@ function App() {
         <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {dotOpen && <DotPanel suspended={settingsOpen || commandPaletteOpen || savingsDrawerOpen || keyboardShortcutsOpen || extensionsOpen || localEnvironmentsOpen || automationsOpen || projectSwitcherOpen || projectModal !== null || trustPrompt !== null || accountFlowOpen !== null} />}
         <header
-          className="z-local-actions flex-none border-b border-surface-border/20 bg-surface-glass/90 px-3 py-2.5 backdrop-blur-xl md:px-5"
+          className="z-local-actions flex-none border-b border-surface-border/20 bg-surface-glass/90 px-3 py-2.5 backdrop-blur-xl"
           data-app-header
         >
-          <div className="flex min-h-9 items-center gap-3">
+          <div className="flex min-h-9 items-center gap-1.5">
             <button
               aria-label={
                 sidebarCollapsed
@@ -11885,14 +11891,16 @@ function App() {
 >
               Commands
             */}
+            {/* Issue #128, direction A: a compact Command menu button, so
+                the tabs keep their room. The name stays "Commands". */}
             <button
-              className="hidden shrink-0 items-center gap-2 rounded-lg border border-surface-border/25 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary sm:flex"
+              aria-label={t("Commands")}
+              className="workspace-command-button hidden shrink-0 sm:flex"
               onClick={() => setCommandPaletteOpen(true)}
-              title={t("Open command palette")}
+              title={`${t("Open command palette")} · ⌘K`}
               type="button"
             >
-              {t("Commands")}
-              <kbd className="font-mono text-meta text-content-muted">⌘K</kbd>
+              <kbd aria-hidden>⌘K</kbd>
             </button>
 
             <details className="group/header-menu relative" ref={headerMenuRef}>

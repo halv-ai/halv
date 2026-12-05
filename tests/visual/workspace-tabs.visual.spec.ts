@@ -218,6 +218,8 @@ test("a close with a working agent asks once; an idle agent closes without a pro
   await stripTab(page, "Audit agent refactor").click();
   // The audit agent rests (done): no prompt. Its successor is the most
   // recent tab (Parked), not its neighbor.
+  // The close button shows on hover or focus (issue #128).
+  await activeTab(page).hover();
   await activeTab(page).locator(".workspace-tab-close").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(stripTab(page, "Audit agent refactor")).toHaveCount(0);
@@ -228,6 +230,8 @@ test("a close with a working agent asks once; an idle agent closes without a pro
   // The docs agent works: one prompt for the whole tab.
   await treeRow(page, "conversation:audit-docs-sweep").click();
   await expect(activeTab(page)).toHaveText("Docs refresh sweep");
+  // The close button shows on hover or focus (issue #128).
+  await activeTab(page).hover();
   await activeTab(page).locator(".workspace-tab-close").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toHaveCount(1);
@@ -235,6 +239,8 @@ test("a close with a working agent asks once; an idle agent closes without a pro
   await expect(dialog).toContainText("1 agent is working.");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(activeTab(page)).toHaveText("Docs refresh sweep");
+  // The close button shows on hover or focus (issue #128).
+  await activeTab(page).hover();
   await activeTab(page).locator(".workspace-tab-close").click();
   await page.getByRole("dialog").getByRole("button", { name: "Close tab", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -336,10 +342,18 @@ test("the strip fits a 375 px window without a horizontal page scroll", async ({
   await expect(strip(page).locator(".workspace-tab")).toHaveCount(3);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);
-  // The active tab scrolls into view inside the strip.
-  const box = await activeTab(page).boundingBox();
-  expect(box).not.toBeNull();
-  expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+  // The active tab shows inside the window (issue #128: the other tabs go
+  // into the "› N more" menu).
+  await expect
+    .poll(async () => {
+      const box = await activeTab(page).boundingBox();
+      return box === null ? Number.POSITIVE_INFINITY : box.x + box.width;
+    })
+    .toBeLessThanOrEqual(375);
+  // The tab is not clipped by the strip.
+  const tabBox = (await activeTab(page).boundingBox())!;
+  const listBox = (await strip(page).locator(".workspace-tab-scroll").boundingBox())!;
+  expect(tabBox.x + tabBox.width).toBeLessThanOrEqual(listBox.x + listBox.width + 1);
   await expect(page).toHaveScreenshot("workspace-strip-narrow.png");
 });
 

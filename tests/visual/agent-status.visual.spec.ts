@@ -14,8 +14,10 @@ function pane(page: Page, sessionId: string) {
   return page.locator(`.terminal-pane[data-terminal-session-id="${sessionId}"]`);
 }
 
+// The rows of the conversation list. The "Needs you" section sits above
+// the list (issue #128) and has its own rows, so it is left out.
 function conversationRow(page: Page, title: string) {
-  return page.locator(".group button", { hasText: title }).first();
+  return page.locator(".group:not([data-attention-row]) button", { hasText: title }).first();
 }
 
 function terminalRow(page: Page, title: string) {

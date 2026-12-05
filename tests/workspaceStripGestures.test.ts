@@ -2,22 +2,23 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 // Stage S7 of ADR 0010: the pure helpers of the strip gestures. The drag
-// threshold, the insertion bar, the drop result, the overflow state, the
-// chevron step and the hover card timing copy Orca's tab strip.
+// threshold, the insertion bar, the drop result and the hover card timing
+// copy Orca's tab strip. The overflow follows issue #128 (direction A).
 
 import {
   dropBeforeKey,
   dropIndicatorEdge,
   dropTargetAt,
+  fitWorkspaceTabs,
   hoverCardDelay,
   hoverCardPosition,
   isDragDistance,
   moveIndexBefore,
-  revealScrollLeft,
+  naturalTabWidth,
+  NO_TAB_FIT,
+  sameTabFit,
   TAB_HOVER_DELAY_MS,
-  tabStripFadeClasses,
-  tabStripOverflow,
-  tabStripScrollStep,
+  TAB_MIN_WIDTH_PX,
 } from "../src/workspaceTabStrip.ts";
 import { moveTab, type TabFacts, type TabRow, type TabsState } from "../src/workspaceTabs.ts";
 
@@ -118,38 +119,106 @@ test("a drop result moves the tab in the store model", () => {
   assert.equal(moved.ops[0].type, "setPositions");
 });
 
-test("overflow: the chevrons and the fade follow the hidden edges", () => {
-  assert.deepEqual(tabStripOverflow({ scrollWidth: 300, clientWidth: 300, scrollLeft: 0 }), {
-    hasOverflow: false,
-    canScrollStart: false,
-    canScrollEnd: false,
-  });
-  const start = tabStripOverflow({ scrollWidth: 900, clientWidth: 300, scrollLeft: 0 });
-  assert.deepEqual(start, { hasOverflow: true, canScrollStart: false, canScrollEnd: true });
-  assert.equal(tabStripFadeClasses(start), "workspace-tab-scroll--fade-end");
-  const middle = tabStripOverflow({ scrollWidth: 900, clientWidth: 300, scrollLeft: 200 });
-  assert.equal(
-    tabStripFadeClasses(middle),
-    "workspace-tab-scroll--fade-start workspace-tab-scroll--fade-end",
+test("overflow: every tab fits at its full width, so nothing hides", () => {
+  const tabs = [
+    { key: "a", natural: 140 },
+    { key: "b", natural: 90 },
+    { key: "c", natural: 300 },
+  ];
+  // 140 + 132 (floor) + 240 (cap) + 2 gaps of 4 = 520.
+  assert.deepEqual(
+    fitWorkspaceTabs({ tabs, activeKey: "a", available: 520, gap: 4, moreWidth: 70 }),
+    NO_TAB_FIT,
   );
-  const end = tabStripOverflow({ scrollWidth: 900, clientWidth: 300, scrollLeft: 600 });
-  assert.deepEqual(end, { hasOverflow: true, canScrollStart: true, canScrollEnd: false });
-  // One pixel of overflow is rounding, not overflow.
-  assert.equal(tabStripOverflow({ scrollWidth: 301, clientWidth: 300, scrollLeft: 0 }).hasOverflow, false);
+  assert.deepEqual(
+    fitWorkspaceTabs({ tabs: [], activeKey: null, available: 0, gap: 4, moreWidth: 70 }),
+    NO_TAB_FIT,
+  );
 });
 
-test("a chevron scrolls three quarters of the strip, at least 120 px", () => {
-  assert.equal(tabStripScrollStep(400), 300);
-  assert.equal(tabStripScrollStep(100), 120);
+test("overflow: tabs shrink to their comfortable width before one hides", () => {
+  // The three tabs of the 1280 px strip: 143 + 153 + 177 + 2 gaps = 481 do
+  // not fit in 473, but 143 + 153 + 160 + 2 gaps = 464 do.
+  const tabs = [
+    { key: "parked", natural: 143 },
+    { key: "audit", natural: 153 },
+    { key: "new", natural: 177 },
+  ];
+  assert.deepEqual(
+    fitWorkspaceTabs({ tabs, activeKey: "new", available: 473, gap: 4, moreWidth: 64 }),
+    {
+      hidden: [],
+      basis: { parked: 143, audit: 153, new: 160 },
+      max: { parked: 143, audit: 153, new: 177 },
+    },
+  );
 });
 
-test("the active tab scrolls into view with the least movement", () => {
-  const box = { clientWidth: 300, scrollLeft: 200 };
-  assert.equal(revealScrollLeft(box, { left: 250, right: 400 }), null);
-  assert.equal(revealScrollLeft(box, { left: 100, right: 280 }), 100);
-  assert.equal(revealScrollLeft(box, { left: 450, right: 630 }), 330);
-  // A tab wider than the strip shows its start.
-  assert.equal(revealScrollLeft(box, { left: 600, right: 1000 }), 600);
+test("overflow: tabs shrink to a readable width, then the rest go to the more menu", () => {
+  const tabs = [
+    { key: "a", natural: 140 },
+    { key: "b", natural: 220 },
+    { key: "c", natural: 220 },
+    { key: "d", natural: 220 },
+  ];
+  // Room for the tabs: 400 - 70 - 4 = 326. 140 + 4 + 160 = 304 fits.
+  const fit = fitWorkspaceTabs({ tabs, activeKey: "a", available: 400, gap: 4, moreWidth: 70 });
+  assert.deepEqual(fit.hidden, ["c", "d"]);
+  assert.deepEqual(fit.basis, { a: 140, b: 160 });
+  assert.deepEqual(fit.max, { a: 140, b: 220 });
+  assert.equal(
+    sameTabFit(fit, { hidden: ["c", "d"], basis: { b: 160, a: 140 }, max: { a: 140, b: 220 } }),
+    true,
+  );
+  assert.equal(sameTabFit(fit, NO_TAB_FIT), false);
+});
+
+test("overflow: the active tab never hides, and no tab that fits is narrower than 132 px", () => {
+  const tabs = ["a", "b", "c", "d"].map((key) => ({ key, natural: 200 }));
+  const fit = fitWorkspaceTabs({ tabs, activeKey: "d", available: 400, gap: 4, moreWidth: 70 });
+  // Two comfortable tabs (160 + 4 + 160) fit in 326: the active tab takes
+  // the place of the second one.
+  assert.deepEqual(fit.hidden, ["b", "c"]);
+  assert.deepEqual(Object.keys(fit.basis ?? {}).sort(), ["a", "d"]);
+  // A strip too narrow for even one tab still shows the active tab, at
+  // the squeezed floor.
+  const narrow = fitWorkspaceTabs({ tabs, activeKey: "c", available: 120, gap: 4, moreWidth: 70 });
+  assert.deepEqual(narrow.hidden, ["a", "b", "d"]);
+  assert.deepEqual(narrow.basis, { c: 48 });
+  for (const width of Object.values(fit.basis ?? {})) assert.ok(width >= TAB_MIN_WIDTH_PX);
+});
+
+test("overflow: a shell tab keeps its own width; the draft tab counts as a tab", () => {
+  const tabs = [
+    { key: "a", natural: 200 },
+    { key: "shell", natural: 80, shell: true },
+    { key: "draft", natural: 120 },
+  ];
+  const fit = fitWorkspaceTabs({ tabs, activeKey: "draft", available: 370, gap: 4, moreWidth: 70 });
+  // At their comfortable widths the three need 160 + 80 + 132 + 8 = 380.
+  // Room 296: a (160) + shell (80) = 244; the draft (132) does not fit, so
+  // the shell tab gives way to it: 160 + 4 + 132 = 296.
+  assert.deepEqual(fit.hidden, ["shell"]);
+  assert.deepEqual(fit.basis, { a: 160, draft: 132 });
+});
+
+test("overflow: in a window too narrow for one tab, the active tab takes the room", () => {
+  const tabs = [
+    { key: "a", natural: 200 },
+    { key: "b", natural: 180 },
+  ];
+  // Room 100 - 70 - 4 = 26 is under the squeezed floor of 48.
+  const tiny = fitWorkspaceTabs({ tabs, activeKey: "b", available: 100, gap: 4, moreWidth: 70 });
+  assert.deepEqual(tiny.hidden, ["a"]);
+  assert.deepEqual(tiny.basis, { b: 48 });
+  // Room 200 - 70 - 4 = 126 is under the floor of 132.
+  const narrow = fitWorkspaceTabs({ tabs, activeKey: "b", available: 200, gap: 4, moreWidth: 70 });
+  assert.deepEqual(narrow.basis, { b: 126 });
+  assert.deepEqual(narrow.max, { b: 180 });
+});
+
+test("the natural tab width swaps the clipped title for the whole title", () => {
+  assert.equal(naturalTabWidth({ tabWidth: 132, titleClientWidth: 70, titleScrollWidth: 150 }), 212);
 });
 
 test("the hover card waits 500 ms, and opens at once while the strip is warm", () => {

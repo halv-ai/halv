@@ -46,11 +46,11 @@ for (const theme of ["dark", "light"] as const) {
     await expect.poll(() => groupMembers(page)).toEqual(["project:3", "project:4", "project:5"]);
     const folder = item(page, "project:3");
     await expect(folder).toHaveAccessibleName("Clients folder");
-    await expect(folder.locator(":scope > .project-tree-row .project-tree-primary-badge")).toHaveAttribute(
+    // Issue #128, direction A: a folder icon, no "folder" pill.
+    await expect(folder.locator(":scope > .project-tree-row .project-tree-agent")).toHaveAttribute(
       "title",
       "The folder that holds the repositories of this group",
     );
-    await expect(folder.locator(":scope > .project-tree-row .project-tree-folder-avatar")).toBeVisible();
     // A plain folder has no worktrees, so it has no "+" button.
     await expect(folder.getByTitle("New worktree in Clients")).toHaveCount(0);
     await expect(item(page, "project:4")).toHaveAccessibleName(/^api/);

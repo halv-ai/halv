@@ -24,7 +24,8 @@ test("narrow shells collapse into a labelled, dismissible history drawer", () =>
     sidebarSource,
     /aria-label=\{t\("Conversation navigation"\)\}/,
   );
-  assert.match(sidebarSource, /md:relative md:w-80/);
+  // Issue #128, direction A: the sidebar is 260 px at the 14 px root.
+  assert.match(sidebarSource, /md:relative md:w-\[calc\(260rem\/14\)\]/);
 });
 
 test("conversation actions stay available through one accessible menu", () => {

@@ -655,8 +655,10 @@ for (const theme of ["dark", "light"] as const) {
     // A click opens the conversation as a tab. Its row leaves the History.
     await parked.locator(":scope > .project-tree-row").click();
     await expect(strip(page).getByRole("tab", { name: /Parked login spike/ })).toBeVisible();
-    // Two tabs now fold into the agents pill of the workspace.
-    await expect(primary.locator('[data-tree-key="agents:primary-1"]')).toBeVisible();
+    // The conversation is a row of the workspace again (no "N agents" pill
+    // since issue #128).
+    await expect(primary.locator('[data-tree-key="conversation:audit-parked"]')).toBeVisible();
+    await expect(primary.locator('[data-tree-key="agents:primary-1"]')).toHaveCount(0);
     // It was the only closed conversation, so the History goes.
     await expect(item(page, "history:primary-1")).toHaveCount(0);
   });

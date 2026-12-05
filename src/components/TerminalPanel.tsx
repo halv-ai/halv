@@ -3217,6 +3217,8 @@ export function TerminalPanel({
       conversationTotals={conversationSavedTotals}
       planBilling={laneIsPlan(agentEntry.session.laneKind)}
       routing={routingSavingsFromTotals(routingReport?.totals)}
+      // Issue #128, direction A: the short headline below 1260 px.
+      shortBelowPx={1260}
     />
   ) : null;
 

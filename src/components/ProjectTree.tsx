@@ -1,6 +1,8 @@
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -13,7 +15,6 @@ import {
 } from "react";
 import { copyText } from "../clipboard";
 import {
-  agentGlyphTitle,
   agentPaneNeedsUser,
   agentPaneStateGlyph,
   agentPaneTitle,
@@ -23,7 +24,6 @@ import { agentSessionAgentLabel, type AgentKind } from "../agentSessions";
 import { agentKindForBackend } from "../conversationMode";
 import { useT, type Translate } from "../i18n/runtime";
 import {
-  agentChipGroups,
   type ProjectTree as ProjectTreeModel,
   type TreeAgentRow,
   type TreeGroupNode,
@@ -71,6 +71,12 @@ import { TreeContextMenu, type TreeMenuRequest } from "./TreeContextMenu";
 // The tree only reads state. Its clicks reuse the handlers of today's list.
 // A right click, the "…" button, Shift+F10 or the context menu key opens
 // the row menu (stage S7), as in Orca.
+//
+// Issue #128, direction A: a row shows the agent glyph on the left and ONE
+// status slot on the right (shape and color), then the age. There are no
+// "primary" or "folder" pills and no kind icon. Only a worktree that is
+// not the primary one has a tag. A project group is a section row, so its
+// projects keep the indent of an ungrouped project.
 
 const AGE_TICK_MS = 30_000;
 
@@ -177,6 +183,15 @@ function handleTreeKeyDown(
   }
 }
 
+/** The levels that the rows of a subtree do not indent: a project group
+ *  is a section row, so its projects keep the indent of the first level. */
+const TreeIndentOffset = createContext(0);
+
+/** The left padding of a row at an ARIA level. */
+function rowIndentPx(level: number, offset: number) {
+  return 4 + Math.max(0, level - 1 - offset) * 14;
+}
+
 type TreeItemProps = {
   treeKey: string;
   level: number;
@@ -207,6 +222,7 @@ function TreeItem({
   children,
 }: TreeItemProps) {
   const labelId = useId();
+  const indentOffset = useContext(TreeIndentOffset);
   return (
     <div
       aria-current={current ? "page" : undefined}
@@ -225,7 +241,7 @@ function TreeItem({
         onClick={onActivate}
         onContextMenu={onContextMenu}
         onPointerDown={onPointerDown}
-        style={{ paddingLeft: `${4 + (level - 1) * 14}px` }}
+        style={{ paddingLeft: `${rowIndentPx(level, indentOffset)}px` }}
         title={rowTitle}
       >
         {row}
@@ -261,29 +277,6 @@ function HistoryIcon() {
       <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
       <path d="M3 3v5h5" />
       <path d="M12 7v5l4 2" />
-    </svg>
-  );
-}
-
-// Orca's group header icon (lucide FolderTree).
-function FolderTreeIcon() {
-  return (
-    <svg
-      aria-hidden
-      className="project-tree-branch-icon"
-      fill="none"
-      height={13}
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="2"
-      viewBox="0 0 24 24"
-      width={13}
-    >
-      <path d="M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z" />
-      <path d="M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z" />
-      <path d="M3 5a2 2 0 0 0 2 2h3" />
-      <path d="M3 3v13a2 2 0 0 0 2 2h3" />
     </svg>
   );
 }
@@ -404,6 +397,7 @@ function AgentRowItem<T extends TreeTerminal>({
   // A finished turn keeps its check after a view. Only news is bold.
   const emphasized = row.state.glyph === "attention" || row.state.unread;
   const untabbed = row.kind === "conversation" && row.untabbed === true;
+  const indentOffset = useContext(TreeIndentOffset);
   return (
     <TreeItem
       className={untabbed ? "project-tree-untabbed" : undefined}
@@ -417,8 +411,23 @@ function AgentRowItem<T extends TreeTerminal>({
       onContextMenu={onMenu ? (event) => onMenu(row, event) : undefined}
       row={
         <>
-          <span className="project-tree-lane">{rowGlyph(row.state, t)}</span>
-          <AgentGlyph kind={agentIconKind(row)} />
+          <span className="project-tree-lane">
+            {panes.length > 0 ? (
+              <button
+                aria-hidden
+                className="project-tree-disclosure"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onTogglePanes?.(row.key, panesOpen);
+                }}
+                tabIndex={-1}
+                type="button"
+              >
+                <Chevron expanded={panesOpen} />
+              </button>
+            ) : null}
+          </span>
+          <RowAgentGlyph kind={agentIconKind(row)} />
           {renaming ? (
             <input
               aria-label={row.kind === "conversation" ? t("Rename conversation") : t("Rename terminal")}
@@ -452,24 +461,11 @@ function AgentRowItem<T extends TreeTerminal>({
               ) : null}
             </span>
           )}
+          {!renaming ? <span className="project-tree-status">{rowGlyph(row.state, t)}</span> : null}
           {row.ageAt !== null && !renaming ? (
             <span className="project-tree-age">
               {shortAgeLabel(shortAge(row.ageAt, now), t)}
             </span>
-          ) : null}
-          {panes.length > 0 ? (
-            <button
-              aria-hidden
-              className="project-tree-disclosure"
-              onClick={(event) => {
-                event.stopPropagation();
-                onTogglePanes?.(row.key, panesOpen);
-              }}
-              tabIndex={-1}
-              type="button"
-            >
-              <Chevron expanded={panesOpen} />
-            </button>
           ) : null}
         </>
       }
@@ -490,13 +486,14 @@ function AgentRowItem<T extends TreeTerminal>({
               <span
                 aria-hidden
                 className="project-tree-pane-guide"
-                style={{ left: `${4 + (level - 1) * 14 + 5}px` }}
+                style={{ left: `${rowIndentPx(level, indentOffset) + 7}px` }}
               />
-              <span className="project-tree-lane">{rowGlyph(pane.state, t)}</span>
-              <AgentGlyph kind={pane.agentKind} />
+              <span className="project-tree-lane" />
+              <RowAgentGlyph kind={pane.agentKind} />
               <span className="min-w-0 flex-1 truncate text-label text-content-secondary">
                 {pane.title}
               </span>
+              <span className="project-tree-status">{rowGlyph(pane.state, t)}</span>
               {pane.ageAt !== null ? (
                 <span className="project-tree-age">
                   {shortAgeLabel(shortAge(pane.ageAt, now), t)}
@@ -519,87 +516,13 @@ function AgentRowItem<T extends TreeTerminal>({
 
 const MemoAgentRow = memo(AgentRowItem) as typeof AgentRowItem;
 
-// The folded agents of a workspace with two or more rows, as Orca's agent
-// summary: one chip per state (glyph, agent icons, "+N"), then a chevron.
-// It starts folded; the sidebar keeps the choice per workspace. Open, it
-// is a header with the agent count.
-function AgentsPill<T extends TreeTerminal>({
-  treeKey,
-  rows,
-  open,
-  focusKey,
-  level = 3,
-  onToggle,
-  children,
-}: {
-  treeKey: string;
-  rows: readonly TreeAgentRow<T>[];
-  open: boolean;
-  focusKey: string;
-  level?: number;
-  onToggle: (open: boolean) => void;
-  children: ReactNode;
-}) {
-  const t = useT();
-  const { groups, hiddenCount } = agentChipGroups(
-    rows.map((row) => ({ glyph: row.state.glyph, kind: agentIconKind(row) })),
-  );
-  const countLabel = t("{count} agents", { count: rows.length });
-  const summary = [
-    countLabel,
-    ...groups.map((group) => `${agentGlyphTitle(group.glyph, t)} ${group.count}`),
-    ...(hiddenCount > 0 ? [`+${hiddenCount}`] : []),
-  ].join(", ");
+// The agent glyph slot of a row. A chat conversation shows no glyph: the
+// slot keeps the titles of a section aligned (issue #128, direction A).
+function RowAgentGlyph({ kind }: { kind: string | null }) {
   return (
-    <TreeItem
-      className="project-tree-agents-pill"
-      expanded={open}
-      focusKey={focusKey}
-      level={level}
-      onActivate={() => onToggle(open)}
-      row={
-        <>
-          <span className="project-tree-lane" />
-          {open ? (
-            <span className="project-tree-pill-label">{countLabel}</span>
-          ) : (
-            <span className="project-tree-chips">
-              <span className="sr-only">{summary}</span>
-              {groups.map((group) => (
-                <span
-                  aria-hidden
-                  className="project-tree-chip"
-                  data-chip-glyph={group.glyph}
-                  key={group.glyph}
-                >
-                  <AgentStateGlyph glyph={group.glyph} size="sm" />
-                  <span className="project-tree-chip-icons">
-                    {group.kinds.map((kind, index) => (
-                      <span className="project-tree-chip-icon" key={`${kind}:${index}`}>
-                        <AgentGlyph kind={kind} size={11} />
-                      </span>
-                    ))}
-                  </span>
-                  {group.extra > 0 ? (
-                    <span className="project-tree-chip-extra">+{group.extra}</span>
-                  ) : null}
-                </span>
-              ))}
-              {hiddenCount > 0 ? (
-                <span aria-hidden className="project-tree-chip-extra">
-                  +{hiddenCount}
-                </span>
-              ) : null}
-            </span>
-          )}
-          <Chevron expanded={open} />
-        </>
-      }
-      rowTitle={summary}
-      treeKey={treeKey}
-    >
-      {children}
-    </TreeItem>
+    <span aria-hidden className="project-tree-agent">
+      {kind === "chat" ? null : <AgentGlyph kind={kind} />}
+    </span>
   );
 }
 
@@ -709,10 +632,6 @@ function ProjectTreeEmpty({
   );
 }
 
-export function agentsPillKey(workspaceId: string) {
-  return `agents:${workspaceId}`;
-}
-
 export function historyKey(workspaceId: string) {
   return `history:${workspaceId}`;
 }
@@ -777,14 +696,8 @@ export function ProjectTree<T extends TreeTerminal>({
     for (const node of project.workspaces) {
       visibleKeys.push(node.key);
       if (collapsedKeys.has(node.key)) continue;
-      const pillKey = agentsPillKey(node.workspace.id);
-      if (node.fold) visibleKeys.push(pillKey);
-      const expandedRows =
-        node.fold && !expandedKeys.has(pillKey)
-          ? []
-          : showAll.has(node.key)
-            ? node.allRows
-            : node.rows;
+      // Direction A has no "N agents" pill: the rows show at once.
+      const expandedRows = showAll.has(node.key) ? node.allRows : node.rows;
       for (const row of expandedRows) {
         visibleKeys.push(row.key);
         if (row.kind === "conversation" && !collapsedKeys.has(row.key)) {
@@ -1332,40 +1245,45 @@ export function ProjectTree<T extends TreeTerminal>({
         row={
           <>
             <span className="project-tree-lane">
-              <AgentStateGlyph glyph={node.glyph} size="md" summary />
+              {hasChildren ? (
+                <button
+                  aria-hidden
+                  className="project-tree-disclosure"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onToggleRow(node.key, open);
+                  }}
+                  tabIndex={-1}
+                  type="button"
+                >
+                  <Chevron expanded={open} />
+                </button>
+              ) : null}
             </span>
-            <BranchIcon />
             <span
-              className={`min-w-0 flex-1 truncate font-mono text-label ${emphasized ? "font-semibold text-content-primary" : "text-content-secondary"}`}
+              className={`min-w-0 truncate font-mono text-label ${emphasized ? "font-semibold text-content-primary" : "text-content-secondary"}`}
             >
               {node.label}
             </span>
+            {/* Only a worktree that is not the primary one is marked. */}
+            {!node.primary && !removing ? (
+              <span className="project-tree-worktree-tag" title={node.workspace.rootPath}>
+                {t("worktree")}
+              </span>
+            ) : null}
+            <span className="min-w-0 flex-1" />
             {removing ? (
               <span className="project-tree-progress" role="status">
                 <span aria-hidden className="conversation-spinner h-2.5 w-2.5" />
                 {t("Removing…")}
               </span>
-            ) : node.primary ? (
-              <span
-                className="project-tree-primary-badge"
-                title={t("Primary workspace (project root)")}
-              >
-                {t("primary")}
-              </span>
             ) : null}
-            {hasChildren ? (
-              <button
-                aria-hidden
-                className="project-tree-disclosure"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onToggleRow(node.key, open);
-                }}
-                tabIndex={-1}
-                type="button"
-              >
-                <Chevron expanded={open} />
-              </button>
+            {/* A collapsed workspace shows the most urgent status of its
+                rows. An open one shows the status on each row. */}
+            {!removing && (!open || !hasChildren) ? (
+              <span className="project-tree-status">
+                <AgentStateGlyph glyph={node.glyph} size="md" summary />
+              </span>
             ) : null}
             {node.history.length > 0 && !removing ? (
               // It floats over the row end on hover, so the row layout
@@ -1430,20 +1348,7 @@ export function ProjectTree<T extends TreeTerminal>({
             treeKey={`remove-failed:${node.workspace.id}`}
           />
         ) : null}
-        {node.fold ? (
-          <AgentsPill
-            rows={rows}
-            focusKey={focusKey}
-            level={depth + 3}
-            open={expandedKeys.has(agentsPillKey(node.workspace.id))}
-            onToggle={(open) => onToggleRow(agentsPillKey(node.workspace.id), open)}
-            treeKey={agentsPillKey(node.workspace.id)}
-          >
-            {rows.map((row) => agentRow(row, depth + 4, focusKey))}
-          </AgentsPill>
-        ) : (
-          rows.map((row) => agentRow(row, depth + 3, focusKey))
-        )}
+        {rows.map((row) => agentRow(row, depth + 3, focusKey))}
         {node.hiddenRows.length > 0 ? (
           <TreeItem
             className="project-tree-more"
@@ -1543,7 +1448,7 @@ export function ProjectTree<T extends TreeTerminal>({
           <>
             <button
               aria-hidden
-              className="project-tree-disclosure project-tree-project-chevron"
+              className="project-tree-disclosure project-tree-lane project-tree-project-chevron"
               onClick={(event) => {
                 event.stopPropagation();
                 if (!suppressClickRef.current) onToggleRow(project.key, open);
@@ -1555,33 +1460,28 @@ export function ProjectTree<T extends TreeTerminal>({
             </button>
             {project.groupFolder ? (
               // The folder of a folder-scan group (ADR 0019): Orca's folder
-              // workspace. Its terminals open in the folder.
-              <span aria-hidden className="project-tree-folder-avatar">
-                <FolderIcon />
-              </span>
-            ) : (
+              // workspace. Its terminals open in the folder. The icon says
+              // so; there is no "folder" pill (issue #128).
               <span
                 aria-hidden
-                className="project-tree-avatar"
-                data-color={project.avatar.color}
-              >
-                {project.avatar.initial}
-              </span>
-            )}
-            <span className="min-w-0 flex-1 truncate text-body font-semibold text-content-primary">
-              {project.project.name}
-            </span>
-            {project.groupFolder ? (
-              <span
-                className="project-tree-primary-badge"
+                className="project-tree-agent"
                 title={t("The folder that holds the repositories of this group")}
               >
-                {t("folder")}
+                <FolderIcon />
               </span>
             ) : null}
+            <span className="min-w-0 flex-1 truncate text-body font-medium text-content-primary">
+              {project.project.name}
+              {project.groupFolder ? <span className="sr-only">{` ${t("folder")}`}</span> : null}
+            </span>
             {!open ? (
-              <AgentStateGlyph glyph={project.glyph} size="md" summary />
+              <span className="project-tree-status">
+                <AgentStateGlyph glyph={project.glyph} size="md" summary />
+              </span>
             ) : null}
+            {/* The row actions show over the row end on hover and on
+                focus only (issue #128, S7). */}
+            <span className="project-tree-row-actions" data-open={menuOpen ? "" : undefined}>
             {actions && projectIsGitRepo(project) ? (
               // Orca's "+" on a project header. The menu has the same
               // action for keyboard users.
@@ -1616,6 +1516,7 @@ export function ProjectTree<T extends TreeTerminal>({
                 {"\u2026"}
               </button>
             ) : null}
+            </span>
           </>
         }
         rowTitle={project.project.rootPath}
@@ -1698,33 +1599,41 @@ export function ProjectTree<T extends TreeTerminal>({
         onContextMenu={onUpdateState ? (event) => groupMenu(event, node) : undefined}
         row={
           <>
-            <Chevron expanded={open} />
-            <FolderTreeIcon />
-            <span className="min-w-0 flex-1 truncate text-label font-semibold uppercase tracking-[0.08em] text-content-secondary">
-              {node.group.name}
+            <span className="project-tree-lane">
+              <Chevron expanded={open} />
             </span>
-            {!open ? <AgentStateGlyph glyph={node.glyph} size="md" summary /> : null}
+            <span className="min-w-0 flex-1 truncate">{node.group.name}</span>
+            {!open ? (
+              <span className="project-tree-status">
+                <AgentStateGlyph glyph={node.glyph} size="md" summary />
+              </span>
+            ) : null}
             {onUpdateState ? (
-              <button
-                aria-expanded={menuOpen}
-                aria-hidden
-                className="project-tree-row-button"
-                onClick={(event) =>
-                  groupMenu(event, node, event.currentTarget.getBoundingClientRect())
-                }
-                tabIndex={-1}
-                title={t("Group actions")}
-                type="button"
-              >
-                {"\u2026"}
-              </button>
+              <span className="project-tree-row-actions" data-open={menuOpen ? "" : undefined}>
+                <button
+                  aria-expanded={menuOpen}
+                  aria-hidden
+                  className="project-tree-row-button"
+                  onClick={(event) =>
+                    groupMenu(event, node, event.currentTarget.getBoundingClientRect())
+                  }
+                  tabIndex={-1}
+                  title={t("Group actions")}
+                  type="button"
+                >
+                  {"\u2026"}
+                </button>
+              </span>
             ) : null}
           </>
         }
         rowTitle={node.group.name}
         treeKey={node.key}
       >
-        {node.projects.map((project) => renderProject(project, 1))}
+        {/* A group is a section row: its projects keep the first indent. */}
+        <TreeIndentOffset.Provider value={1}>
+          {node.projects.map((project) => renderProject(project, 1))}
+        </TreeIndentOffset.Provider>
       </TreeItem>
     );
   };
@@ -1853,7 +1762,7 @@ export function ProjectTree<T extends TreeTerminal>({
         // Chats without a project, then the terminals without a tab that
         // adoption left here, for example a shell in the home folder
         // (ADR 0020).
-        <section className="pt-4">
+        <section>
           <h3 className="project-tree-section-title">{t("Chats")}</h3>
           <div
             aria-label={t("Chats")}

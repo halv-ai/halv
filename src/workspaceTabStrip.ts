@@ -1,15 +1,10 @@
 // Pure helpers of the workspace tab strip (ADR 0010, stage S7). They copy
-// Orca's tab strip: the drag threshold, the insertion bar, the overflow
-// state with its fade mask, the scroll step of the chevrons, and the delays
-// of the hover card. The strip component reads the DOM and calls these.
+// Orca's gestures: the drag threshold, the insertion bar, and the delays of
+// the hover card. The overflow follows issue #128: readable tabs and a
+// "› N more" menu. The strip component reads the DOM and calls these.
 
 /** A press that moves this far is a drag. A shorter press is a click. */
 export const TAB_DRAG_DISTANCE_PX = 12;
-/** A chevron scrolls three quarters of the strip, at least 120 px. */
-export const TAB_STRIP_SCROLL_FRACTION = 0.75;
-export const TAB_STRIP_MIN_SCROLL_STEP_PX = 120;
-/** A tab drag over a chevron scrolls the strip at this interval. */
-export const TAB_STRIP_DRAG_SCROLL_INTERVAL_MS = 180;
 /** The hover card opens after this delay. */
 export const TAB_HOVER_DELAY_MS = 500;
 /** A card that closed less than this time ago lets the next card open at
@@ -102,66 +97,143 @@ export function moveIndexBefore(
 
 // ---------------------------------------------------------------- overflow
 
-export type ScrollBox = { scrollWidth: number; clientWidth: number; scrollLeft: number };
+// Issue #128, direction A: a tab is never narrower than 132 px, so its
+// title stays readable. When the tabs do not fit, each tab first shrinks
+// to a comfortable width (at most 160 px). The tabs that still do not fit
+// go into the "› N more" menu. The active tab always stays in the strip.
 
-export type TabStripOverflow = {
-  hasOverflow: boolean;
-  canScrollStart: boolean;
-  canScrollEnd: boolean;
+/** The narrowest agent or conversation tab. */
+export const TAB_MIN_WIDTH_PX = 132;
+/** The width that an overflowing strip gives each tab before it hides one. */
+export const TAB_COMFORT_WIDTH_PX = 160;
+/** The widest tab. A longer title ends with an ellipsis. */
+export const TAB_MAX_WIDTH_PX = 240;
+/** The narrowest shell tab. A shell title is short, such as "zsh". */
+export const SHELL_TAB_MIN_WIDTH_PX = 72;
+/** The narrowest active tab in a window too narrow for one whole tab,
+ *  such as 375 px: the title then ends with an ellipsis. */
+export const TAB_SQUEEZED_MIN_WIDTH_PX = 48;
+
+export type TabFitEntry = {
+  key: string;
+  /** The width of the tab with its full title, before the clamp. */
+  natural: number;
+  /** A shell tab keeps its own width. */
+  shell?: boolean;
 };
 
-export const NO_TAB_STRIP_OVERFLOW: TabStripOverflow = {
-  hasOverflow: false,
-  canScrollStart: false,
-  canScrollEnd: false,
+export type TabFit = {
+  /** The tabs in the "› N more" menu, in strip order. */
+  hidden: string[];
+  /** The flex basis of each shown tab while the strip overflows, else
+   *  null: every tab then has its full width. */
+  basis: Readonly<Record<string, number>> | null;
+  /** The full width of each shown tab while the strip overflows. A tab
+   *  grows into free room up to this width, never wider. */
+  max: Readonly<Record<string, number>> | null;
 };
 
-export function tabStripOverflow(box: ScrollBox): TabStripOverflow {
-  const maxScrollLeft = Math.max(0, box.scrollWidth - box.clientWidth);
-  const hasOverflow = maxScrollLeft > OVERFLOW_EPSILON_PX;
-  return {
-    hasOverflow,
-    canScrollStart: hasOverflow && box.scrollLeft > OVERFLOW_EPSILON_PX,
-    canScrollEnd: hasOverflow && box.scrollLeft < maxScrollLeft - OVERFLOW_EPSILON_PX,
-  };
+export const NO_TAB_FIT: TabFit = { hidden: [], basis: null, max: null };
+
+function tabNaturalWidth(entry: TabFitEntry) {
+  const min = entry.shell ? SHELL_TAB_MIN_WIDTH_PX : TAB_MIN_WIDTH_PX;
+  return Math.min(TAB_MAX_WIDTH_PX, Math.max(min, Math.ceil(entry.natural)));
 }
 
-export function sameTabStripOverflow(left: TabStripOverflow, right: TabStripOverflow) {
-  return (
-    left.hasOverflow === right.hasOverflow &&
-    left.canScrollStart === right.canScrollStart &&
-    left.canScrollEnd === right.canScrollEnd
-  );
-}
-
-/** The fade mask classes: an edge with hidden tabs fades out. */
-export function tabStripFadeClasses(overflow: TabStripOverflow) {
-  return [
-    overflow.canScrollStart ? "workspace-tab-scroll--fade-start" : "",
-    overflow.canScrollEnd ? "workspace-tab-scroll--fade-end" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
-
-export function tabStripScrollStep(clientWidth: number) {
-  return Math.max(TAB_STRIP_MIN_SCROLL_STEP_PX, clientWidth * TAB_STRIP_SCROLL_FRACTION);
+function tabComfortWidth(entry: TabFitEntry) {
+  const natural = tabNaturalWidth(entry);
+  return entry.shell ? natural : Math.min(natural, TAB_COMFORT_WIDTH_PX);
 }
 
 /**
- * The scroll position that shows a tab with the least movement, or null when
- * the tab shows already. `left` and `right` are the tab edges in the
- * coordinates of the scroll content.
+ * Which tabs show and how wide they are. `available` is the width for the
+ * tabs and the "more" button together. `moreWidth` is the width of that
+ * button. The first tabs show, in order, until the next one does not fit.
+ * The active tab then takes the place of the last shown tabs.
  */
-export function revealScrollLeft(
-  box: Pick<ScrollBox, "clientWidth" | "scrollLeft">,
-  tab: { left: number; right: number },
-): number | null {
-  if (tab.left < box.scrollLeft) return Math.max(0, tab.left);
-  if (tab.right > box.scrollLeft + box.clientWidth) {
-    return Math.min(tab.left, tab.right - box.clientWidth);
+export function fitWorkspaceTabs(input: {
+  tabs: readonly TabFitEntry[];
+  activeKey: string | null;
+  available: number;
+  gap: number;
+  moreWidth: number;
+}): TabFit {
+  const { tabs, activeKey, gap } = input;
+  if (tabs.length === 0) return NO_TAB_FIT;
+  const full = tabs.reduce(
+    (sum, entry, index) => sum + tabNaturalWidth(entry) + (index > 0 ? gap : 0),
+    0,
+  );
+  if (full <= input.available + OVERFLOW_EPSILON_PX) return NO_TAB_FIT;
+
+  const total = (indices: readonly number[]) =>
+    indices.reduce((sum, index) => sum + tabComfortWidth(tabs[index]), 0) +
+    Math.max(0, indices.length - 1) * gap;
+  // Every tab at its comfortable width fits: no tab goes into the menu.
+  const all = tabs.map((_, index) => index);
+  if (total(all) <= input.available + OVERFLOW_EPSILON_PX) return shownFit(tabs, all);
+
+  const room = input.available - input.moreWidth - gap;
+  const fits = (indices: readonly number[]) => total(indices) <= room + OVERFLOW_EPSILON_PX;
+  const kept: number[] = [];
+  for (let index = 0; index < tabs.length; index += 1) {
+    if (!fits([...kept, index])) break;
+    kept.push(index);
   }
-  return null;
+  const activeIndex = activeKey === null ? -1 : tabs.findIndex((entry) => entry.key === activeKey);
+  if (activeIndex >= 0 && !kept.includes(activeIndex)) {
+    while (kept.length > 0 && !fits([...kept, activeIndex])) kept.pop();
+    kept.push(activeIndex);
+  }
+  const fit = shownFit(tabs, kept);
+  // A window too narrow for one whole tab: the one shown tab takes the
+  // room that there is, under its floor.
+  if (kept.length === 1 && !fits(kept) && fit.basis) {
+    const key = tabs[kept[0]].key;
+    return {
+      ...fit,
+      basis: { [key]: Math.max(TAB_SQUEEZED_MIN_WIDTH_PX, Math.floor(room)) },
+    };
+  }
+  return fit;
+}
+
+/** The fit that shows the tabs at `kept` at their comfortable width, each
+ *  free to grow to its full width, and puts the others in the menu. */
+function shownFit(tabs: readonly TabFitEntry[], kept: readonly number[]): TabFit {
+  const shown = new Set(kept);
+  const basis: Record<string, number> = {};
+  const max: Record<string, number> = {};
+  for (const index of kept) {
+    basis[tabs[index].key] = tabComfortWidth(tabs[index]);
+    max[tabs[index].key] = tabNaturalWidth(tabs[index]);
+  }
+  return {
+    hidden: tabs.filter((_, index) => !shown.has(index)).map((entry) => entry.key),
+    basis,
+    max,
+  };
+}
+
+export function sameTabFit(left: TabFit, right: TabFit) {
+  if (left.hidden.length !== right.hidden.length) return false;
+  if (left.hidden.some((key, index) => key !== right.hidden[index])) return false;
+  if (left.basis === null || right.basis === null) return left.basis === right.basis;
+  const keys = Object.keys(left.basis);
+  if (keys.length !== Object.keys(right.basis).length) return false;
+  return keys.every(
+    (key) => left.basis?.[key] === right.basis?.[key] && left.max?.[key] === right.max?.[key],
+  );
+}
+
+/** The width of a tab with its full title: its box minus the clipped
+ *  title, plus the whole title. */
+export function naturalTabWidth(box: {
+  tabWidth: number;
+  titleClientWidth: number;
+  titleScrollWidth: number;
+}) {
+  return box.tabWidth - box.titleClientWidth + box.titleScrollWidth;
 }
 
 // ---------------------------------------------------------------- hover card
