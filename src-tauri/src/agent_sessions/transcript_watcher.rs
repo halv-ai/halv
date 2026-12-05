@@ -57,7 +57,7 @@ struct TrackedSession {
     group: GroupKey,
     cli_session_id: Option<String>,
     started_at: SystemTime,
-    codex_limit_bound: bool,
+    codex_limit_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -115,11 +115,6 @@ struct CodexTranscriptCursor {
     tool_output_at: Option<u64>,
     /// Unix milliseconds of the last turn event in the last read.
     turn_event_at: Option<u64>,
-    /// The usage limit scan of this rollout. It keeps the open turn
-    /// between reads.
-    refusal_scan: codex_limit::CodexRefusalScan,
-    /// The refusals of the last read that no later turn answered.
-    refusal: Option<codex_limit::CodexRefusal>,
 }
 
 /// A tool result in the rollout of a running Codex pane. After an approval
@@ -147,12 +142,21 @@ struct UsageLimitHit {
 }
 
 /// A new usage limit refusal in the rollout of a tracked Codex pane.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 struct CodexUsageLimitHit {
     session_id: String,
     cli_session_id: String,
-    path: PathBuf,
+    rollout: Arc<codex_limit::BoundRollout>,
     refusal: codex_limit::CodexRefusal,
+}
+
+impl CodexUsageLimitHit {
+    fn key(&self) -> String {
+        format!(
+            "{}\n{}\n{}",
+            self.session_id, self.cli_session_id, self.refusal.turn_id
+        )
+    }
 }
 
 /// The payload of `terminal-usage-limit`.
@@ -233,6 +237,8 @@ struct TranscriptWatcherState {
     /// id` + rollout id + turn id of each Codex refusal, that the watcher
     /// reported. A refusal goes to the UI once.
     reported_refusals: HashSet<String>,
+    /// One lookup per explicit launch, including an unsuccessful lookup.
+    codex_resume_rollouts: HashMap<String, Option<Arc<codex_limit::BoundRollout>>>,
 }
 
 fn has_single_codex_owner(sessions: &[TrackedSession], cli_session_id: &str) -> bool {
@@ -469,14 +475,6 @@ impl TranscriptWatcherState {
                     &session.id,
                     was_cursor_initialized,
                 );
-                if adopted_id.is_none() && has_single_codex_owner(sessions, cli_session_id) {
-                    self.collect_codex_refusals(
-                        session,
-                        cli_session_id,
-                        &transcript.path,
-                        &mut result,
-                    );
-                }
                 let first_read_at = first_read_turn_at(
                     &self.codex_cursors,
                     &transcript.path,
@@ -514,6 +512,9 @@ impl TranscriptWatcherState {
             .collect::<HashSet<_>>();
         self.claude_limit_paths
             .retain(|session_id, _| tracked.contains(session_id.as_str()));
+        self.codex_resume_rollouts
+            .retain(|session_id, _| tracked.contains(session_id.as_str()));
+        self.collect_codex_refusals(sessions, &mut result);
         self.reported_refusals.retain(|key| {
             key.split_once('\n')
                 .is_some_and(|(session_id, _)| tracked.contains(session_id))
@@ -567,42 +568,46 @@ impl TranscriptWatcherState {
         }
     }
 
-    /// Keeps the Codex refusals of the last read that belong to the current
-    /// pane process. A refusal from before the process started is history:
-    /// a resumed rollout holds it. A refusal without a time is dropped.
-    /// The key is the pane, the rollout, and the turn.
-    fn collect_codex_refusals(
-        &mut self,
-        session: &TrackedSession,
-        cli_session_id: &str,
-        path: &Path,
-        result: &mut PollResult,
-    ) {
-        let Some(cursor) = self.codex_cursors.get_mut(path) else {
-            return;
-        };
-        if !session.codex_limit_bound || cursor.refusal_scan.thread_id() != Some(cli_session_id) {
-            return;
-        }
-        let Some(refusal) = cursor.refusal.take() else {
-            return;
-        };
-        let started_at = session
-            .started_at
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis() as u64)
-            .unwrap_or(u64::MAX);
-        if refusal.started_at < started_at {
-            return;
-        }
-        let key = format!("{}\n{}\n{}", session.id, cli_session_id, refusal.turn_id);
-        if self.reported_refusals.insert(key) {
-            result.codex_usage_limits.push(CodexUsageLimitHit {
+    /// Only an explicit resume can supply a source. Keep this scan separate
+    /// from the heuristic status watcher, which does not prove ownership.
+    fn collect_codex_refusals(&mut self, sessions: &[TrackedSession], result: &mut PollResult) {
+        for session in sessions {
+            let (Some(root), Some(cli_session_id)) =
+                (&session.codex_limit_root, &session.cli_session_id)
+            else {
+                continue;
+            };
+            if !has_single_codex_owner(sessions, cli_session_id) {
+                continue;
+            }
+            let bound = self
+                .codex_resume_rollouts
+                .entry(session.id.clone())
+                .or_insert_with(|| {
+                    codex_limit::BoundRollout::resolve(root, cli_session_id, &session.group.cwd)
+                        .map(Arc::new)
+                });
+            let Some(rollout) = bound else { continue };
+            let Some(refusal) = rollout.current_refusal() else {
+                continue;
+            };
+            let started_at = session
+                .started_at
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as u64)
+                .unwrap_or(u64::MAX);
+            if refusal.started_at < started_at {
+                continue;
+            }
+            let hit = CodexUsageLimitHit {
                 session_id: session.id.clone(),
-                cli_session_id: cli_session_id.to_string(),
-                path: path.to_path_buf(),
+                cli_session_id: cli_session_id.clone(),
+                rollout: Arc::clone(rollout),
                 refusal,
-            });
+            };
+            if self.reported_refusals.insert(hit.key()) {
+                result.codex_usage_limits.push(hit);
+            }
         }
     }
 
@@ -654,9 +659,6 @@ impl TranscriptWatcherState {
                 &session.id,
                 was_cursor_initialized,
             );
-            if has_single_codex_owner(sessions, cli_session_id) {
-                self.collect_codex_refusals(session, cli_session_id, &path, &mut result);
-            }
             let first_read_at =
                 first_read_turn_at(&self.codex_cursors, &path, was_cursor_initialized);
             let events = if was_cursor_initialized {
@@ -692,6 +694,7 @@ impl TranscriptWatcherState {
             }
             self.scan_claude_limits(session, &cli_session_id, &path, &mut result);
         }
+        self.collect_codex_refusals(sessions, &mut result);
         result
     }
 }
@@ -795,7 +798,13 @@ fn poll_transcripts(
         emit_usage_limit(app, manager, &hit, input);
     }
     for hit in result.codex_usage_limits {
-        emit_codex_usage_limit(app, manager, &hit);
+        if !emit_codex_usage_limit(app, manager, &hit) {
+            // A concurrent append can hide the proof between read and emit.
+            // Let the next poll retry if the proof returns.
+            if let Ok(mut state) = state.lock() {
+                state.reported_refusals.remove(&hit.key());
+            }
+        }
     }
 }
 
@@ -876,56 +885,74 @@ fn emit_codex_usage_limit(
     app: &AppHandle,
     manager: &AgentSessionManager,
     hit: &CodexUsageLimitHit,
-) {
+) -> bool {
     let Ok(managed) = manager.get(&hit.session_id) else {
-        return;
+        return false;
     };
     let account_id = {
         let Ok(record) = managed.record.lock() else {
-            return;
+            return false;
         };
-        if managed.codex_limit_resume_id.get() != Some(&hit.cli_session_id) {
-            return;
+        if !managed
+            .codex_limit_resume
+            .get()
+            .is_some_and(|(id, _)| id == &hit.cli_session_id)
+        {
+            return false;
         }
         let Some(account_id) = codex_limit_account(&record, &hit.cli_session_id) else {
-            return;
+            return false;
         };
         account_id
     };
-    let turn = super::limit_turn_status(app, &hit.session_id).map(|entry| entry.turn_seq);
-    let payload = codex_usage_limit_payload(hit, account_id, turn);
-    if let Ok(mut observed) = managed.terminal_limit.lock() {
-        *observed = Some(super::ObservedTerminalLimit {
-            event: payload.clone(),
-            // No input stamp: a limit continuation can never use this refusal.
-            input: None,
-            turn,
-            rollout: Some(hit.path.clone()),
-        });
+    if hit.rollout.current_refusal().as_ref() != Some(&hit.refusal) {
+        return false;
     }
+    let turn = super::limit_turn_status(app, &hit.session_id).map(|entry| entry.turn_seq);
+    let payload = codex_usage_limit_payload(
+        &hit.session_id,
+        &hit.cli_session_id,
+        &hit.refusal,
+        account_id,
+        turn,
+    );
+    let Ok(mut observed) = managed.terminal_limit.lock() else {
+        return false;
+    };
+    *observed = Some(super::ObservedTerminalLimit {
+        event: payload.clone(),
+        // No input stamp: a limit continuation can never use this refusal.
+        input: None,
+        turn,
+        rollout: Some(Arc::clone(&hit.rollout)),
+    });
+    drop(observed);
     if let Err(error) = app.emit(TERMINAL_USAGE_LIMIT_EVENT, &payload) {
         eprintln!("transcript watcher could not report a usage limit: {error}");
     }
+    true
 }
 
 fn codex_usage_limit_payload(
-    hit: &CodexUsageLimitHit,
+    session_id: &str,
+    cli_session_id: &str,
+    refusal: &codex_limit::CodexRefusal,
     account_id: Option<String>,
     turn_seq: Option<u64>,
 ) -> TerminalUsageLimit {
     TerminalUsageLimit {
         agent_kind: AgentKind::Codex,
-        session_id: hit.session_id.clone(),
-        cli_session_id: hit.cli_session_id.clone(),
+        session_id: session_id.to_owned(),
+        cli_session_id: cli_session_id.to_owned(),
         account_id,
-        window: hit.refusal.window,
-        resets_at: hit.refusal.resets_at,
-        refused_at: Some(hit.refusal.at),
-        prompt_known: hit.refusal.prompt_known,
-        tool_activity: hit.refusal.tool_activity,
+        window: refusal.window,
+        resets_at: refusal.resets_at,
+        refused_at: Some(refusal.at),
+        prompt_known: refusal.prompt_known,
+        tool_activity: refusal.tool_activity,
         failed_response_had_no_tool_call: None,
-        partial_output: Some(hit.refusal.partial_output),
-        refusal_uuid: hit.refusal.turn_id.clone(),
+        partial_output: Some(refusal.partial_output),
+        refusal_uuid: refusal.turn_id.clone(),
         turn_seq,
         restart_attempted: false,
     }
@@ -1066,7 +1093,7 @@ pub(super) fn recent_memory_sources(
             },
             cli_session_id: Some(row.cli_session_id),
             started_at: started_at.with_timezone(&chrono::Utc).into(),
-            codex_limit_bound: false,
+            codex_limit_root: None,
         });
     }
     let mut state = TranscriptWatcherState::default();
@@ -1122,10 +1149,11 @@ fn tracked_sessions(manager: &AgentSessionManager) -> Vec<TrackedSession> {
                 },
                 cli_session_id: record.cli_session_id.clone(),
                 started_at,
-                codex_limit_bound: managed
-                    .codex_limit_resume_id
+                codex_limit_root: managed
+                    .codex_limit_resume
                     .get()
-                    .is_some_and(|id| record.cli_session_id.as_ref() == Some(id)),
+                    .filter(|(id, _)| codex_limit_account(&record, id).is_some())
+                    .map(|(_, root)| root.clone()),
             })
         })
         .collect()
@@ -1235,13 +1263,11 @@ fn read_codex_turn_events(
     if file_len < cursor.offset {
         cursor.offset = 0;
         cursor.initialized = false;
-        cursor.refusal_scan = codex_limit::CodexRefusalScan::default();
     }
     file.seek(SeekFrom::Start(cursor.offset)).ok()?;
     let was_initialized = cursor.initialized;
     cursor.tool_output_at = None;
     cursor.turn_event_at = None;
-    cursor.refusal = None;
     let mut reader = BufReader::new(file);
     let mut events = Vec::new();
     let mut line = String::new();
@@ -1254,17 +1280,14 @@ fn read_codex_turn_events(
         // Writers append one complete JSON object per line. Retain the cursor
         // before a partial tail so the next poll can parse it after completion.
         if !line.ends_with('\n') {
-            // Keep the pending refusal until the writer finishes the next record.
             cursor.initialized = true;
             return Some((was_initialized, events));
         }
         cursor.offset = cursor.offset.saturating_add(bytes_read as u64);
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
-            cursor.refusal_scan.break_chain();
             continue;
         };
         let (event, tool_output_at, line_at) = parse_codex_value(&value);
-        cursor.refusal_scan.feed(&value, line_at);
         if let Some(event) = event {
             events.push(event);
             cursor.turn_event_at = line_at;
@@ -1273,7 +1296,6 @@ fn read_codex_turn_events(
             cursor.tool_output_at = tool_output_at;
         }
     }
-    cursor.refusal = cursor.refusal_scan.take();
     cursor.initialized = true;
     Some((was_initialized, events))
 }
@@ -1323,7 +1345,13 @@ fn codex_turn_event(value: &Value) -> Option<CodexTurnEvent> {
         kind if codex_limit::is_turn_start(kind) => Some(CodexTurnEvent::Started { turn_id }),
         kind if codex_limit::is_turn_end(kind) => Some(CodexTurnEvent::Finished {
             turn_id,
-            outcome: EmbeddedTurnOutcome::Completed,
+            // Codex uses a completion record even when it refuses the task.
+            // End the active turn without reporting a successful result.
+            outcome: if codex_limit::has_usage_limit_error(payload) {
+                EmbeddedTurnOutcome::Aborted
+            } else {
+                EmbeddedTurnOutcome::Completed
+            },
         }),
         "turn_aborted" => Some(CodexTurnEvent::Finished {
             turn_id,
@@ -1596,7 +1624,7 @@ mod tests {
             },
             cli_session_id: Some(cli_session_id.to_string()),
             started_at: at(started_at),
-            codex_limit_bound: false,
+            codex_limit_root: None,
         }
     }
 
@@ -1615,8 +1643,20 @@ mod tests {
             },
             cli_session_id: Some(cli_session_id.to_string()),
             started_at: at(started_at),
-            codex_limit_bound: true,
+            codex_limit_root: None,
         }
+    }
+
+    fn codex_resume_session(
+        roots: &TranscriptRoots,
+        id: &str,
+        cwd: &Path,
+        cli_session_id: &str,
+        started_at: u64,
+    ) -> TrackedSession {
+        let mut session = codex_session(id, cwd, cli_session_id, started_at);
+        session.codex_limit_root = roots.codex_sessions.clone();
+        session
     }
 
     fn gemini_session(
@@ -1634,7 +1674,7 @@ mod tests {
             },
             cli_session_id: cli_session_id.map(str::to_string),
             started_at: at(started_at),
-            codex_limit_bound: false,
+            codex_limit_root: None,
         }
     }
 
@@ -1958,7 +1998,7 @@ mod tests {
             },
             cli_session_id: Some("old-codex-session".to_string()),
             started_at: at(100),
-            codex_limit_bound: false,
+            codex_limit_root: None,
         }];
         let mut times = TestTimes::default();
         times.set(&rollout, 110, 130);
@@ -2126,6 +2166,48 @@ mod tests {
     }
 
     #[test]
+    fn codex_v1_typed_usage_limit_is_not_a_completed_turn() {
+        assert_codex_usage_limit_is_aborted("task_complete");
+    }
+
+    #[test]
+    fn codex_v2_typed_usage_limit_is_not_a_completed_turn() {
+        assert_codex_usage_limit_is_aborted("turn_complete");
+    }
+
+    fn assert_codex_usage_limit_is_aborted(kind: &str) {
+        let mut record = serde_json::json!({
+            "type": "event_msg",
+            "payload": { "type": kind, "turn_id": "turn-1" },
+        });
+        let finished = |outcome| {
+            Some(CodexTurnEvent::Finished {
+                turn_id: Some("turn-1".to_string()),
+                outcome,
+            })
+        };
+        assert_eq!(
+            codex_turn_event(&record),
+            finished(EmbeddedTurnOutcome::Completed)
+        );
+
+        // The type, not the free-form message, decides whether it was a refusal.
+        record["payload"]["error"] = serde_json::json!({
+            "message": "Synthetic refusal",
+            "codex_error_info": "usage_limit_exceeded",
+        });
+        assert_eq!(
+            codex_turn_event(&record),
+            finished(EmbeddedTurnOutcome::Aborted)
+        );
+        record["payload"]["error"]["message"] = Value::Null;
+        assert_eq!(
+            codex_turn_event(&record),
+            finished(EmbeddedTurnOutcome::Aborted)
+        );
+    }
+
+    #[test]
     fn incremental_reader_waits_for_a_complete_jsonl_record() {
         let directory = TestDirectory::new("codex-partial-line");
         let path = directory.path.join("rollout.jsonl");
@@ -2279,7 +2361,7 @@ mod tests {
             },
             cli_session_id: Some("codex-session-1".to_string()),
             started_at: at(100),
-            codex_limit_bound: false,
+            codex_limit_root: None,
         };
         let mut watcher = TranscriptWatcherState::default();
         watcher.codex_paths_by_cli_session_id.insert(
@@ -2338,7 +2420,7 @@ mod tests {
             },
             cli_session_id: Some("old-codex-session".to_string()),
             started_at: at(100),
-            codex_limit_bound: false,
+            codex_limit_root: None,
         }];
         let mut times = TestTimes::default();
         let mut watcher = TranscriptWatcherState::default();
@@ -2540,7 +2622,7 @@ mod tests {
         let path = write_codex_transcript(&roots, cwd, R1, "");
         let mut times = TestTimes::default();
         times.set(&path, T0 - 5, T0 - 5);
-        let sessions = [codex_session("pane-1", cwd, R1, T0 - 10)];
+        let sessions = [codex_resume_session(&roots, "pane-1", cwd, R1, T0 - 10)];
         let mut watcher = TranscriptWatcherState::default();
         assert!(watcher
             .poll(&sessions, &roots, TODAY, &|path| times.read(path))
@@ -2558,7 +2640,6 @@ mod tests {
         let hit = &live.codex_usage_limits[0];
         assert_eq!(hit.session_id, "pane-1");
         assert_eq!(hit.cli_session_id, R1);
-        assert_eq!(hit.path, path);
         assert_eq!(hit.refusal.turn_id, "turn-1");
         assert!(hit.refusal.prompt_known);
         // The Claude refusal list stays empty.
@@ -2583,6 +2664,86 @@ mod tests {
     }
 
     #[test]
+    fn an_explicit_codex_resume_reports_a_new_refusal_in_an_older_rollout() {
+        use codex_limit::tests::{refused, started, T0};
+        let directory = TestDirectory::new("codex-old-resume");
+        let roots = roots(&directory);
+        let cwd = Path::new("/work/project");
+        let recent = write_codex_transcript(
+            &roots,
+            cwd,
+            R1,
+            &codex_rows(&[started(T0 - 60, "history"), refused(T0 - 55, "history")]),
+        );
+        let path = roots
+            .codex_sessions
+            .as_ref()
+            .unwrap()
+            .join("2025/12/31")
+            .join(format!("rollout-2025-12-31T10-00-00-{R1}.jsonl"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::rename(recent, &path).unwrap();
+        let mut times = TestTimes::default();
+        times.set(&path, T0 - 600, T0 - 55);
+        let sessions = [codex_resume_session(&roots, "pane-1", cwd, R1, T0 - 10)];
+        let mut watcher = TranscriptWatcherState::default();
+        assert!(watcher
+            .poll(&sessions, &roots, TODAY, &|p| times.read(p))
+            .codex_usage_limits
+            .is_empty());
+        append(
+            &path,
+            &codex_rows(&[started(T0, "current"), refused(T0 + 2, "current")]),
+        );
+        let result = watcher.poll_cached_codex_activity(&sessions);
+        assert_eq!(
+            result.codex_usage_limits.len(),
+            1,
+            "must watch the original rollout"
+        );
+        assert_eq!(result.codex_usage_limits[0].refusal.turn_id, "current");
+    }
+
+    #[test]
+    fn a_codex_replacement_cannot_finish_the_bound_rollouts_open_turn() {
+        use codex_limit::tests::{refused, started, T0};
+        for remove_first in [false, true] {
+            let directory = TestDirectory::new("codex-replaced-rollout");
+            let roots = roots(&directory);
+            let cwd = Path::new("/work/project");
+            let path =
+                write_codex_transcript(&roots, cwd, R1, &codex_rows(&[started(T0, "current")]));
+            let mut times = TestTimes::default();
+            times.set(&path, T0 - 60, T0);
+            let sessions = [codex_resume_session(&roots, "pane-1", cwd, R1, T0 - 10)];
+            let mut watcher = TranscriptWatcherState::default();
+            assert!(watcher
+                .poll(&sessions, &roots, TODAY, &|p| times.read(p))
+                .codex_usage_limits
+                .is_empty());
+            let backup = path.with_extension("backup");
+            fs::rename(&path, &backup).unwrap();
+            if remove_first {
+                assert!(watcher
+                    .poll_cached_codex_activity(&sessions)
+                    .codex_usage_limits
+                    .is_empty());
+            }
+            // Even an exact copy of the old prefix cannot inherit its proof.
+            fs::copy(backup, &path).unwrap();
+            append(&path, &codex_rows(&[refused(T0 + 2, "current")]));
+            assert!(watcher
+                .poll_cached_codex_activity(&sessions)
+                .codex_usage_limits
+                .is_empty());
+            assert!(watcher
+                .poll(&sessions, &roots, TODAY, &|p| times.read(p))
+                .codex_usage_limits
+                .is_empty());
+        }
+    }
+
+    #[test]
     fn a_codex_refusal_needs_an_explicit_unambiguous_rollout_binding() {
         use codex_limit::tests::{refused, started, T0};
         let directory = TestDirectory::new("codex-limit-binding");
@@ -2596,13 +2757,13 @@ mod tests {
         );
         let mut times = TestTimes::default();
         times.set(&path, T0 - 5, T0 + 2);
-        let bound = codex_session("pane-1", cwd, R1, T0 - 10);
+        let bound = codex_resume_session(&roots, "pane-1", cwd, R1, T0 - 10);
         let mut inferred = bound.clone();
-        inferred.codex_limit_bound = false;
+        inferred.codex_limit_root = None;
         let result = TranscriptWatcherState::default()
             .poll(&[inferred], &roots, TODAY, &|path| times.read(path));
         assert!(result.codex_usage_limits.is_empty());
-        let duplicate = codex_session("pane-2", cwd, R1, T0 - 10);
+        let duplicate = codex_resume_session(&roots, "pane-2", cwd, R1, T0 - 10);
         let result = TranscriptWatcherState::default().poll(
             &[bound.clone(), duplicate],
             &roots,
@@ -2638,8 +2799,8 @@ mod tests {
         times.set(&first, T0 - 5, T0 - 5);
         times.set(&second, T0 - 5, T0 + 2);
         let sessions = [
-            codex_session("pane-1", cwd, R1, T0 - 10),
-            codex_session("pane-2", cwd, R2, T0 - 10),
+            codex_resume_session(&roots, "pane-1", cwd, R1, T0 - 10),
+            codex_resume_session(&roots, "pane-2", cwd, R2, T0 - 10),
         ];
         let mut watcher = TranscriptWatcherState::default();
         let result = watcher.poll(&sessions, &roots, TODAY, &|path| times.read(path));
@@ -2671,7 +2832,7 @@ mod tests {
         let mut times = TestTimes::default();
         times.set(&path, T0 - 5, T0 + 30);
         // `codex resume` started a new pane process after the refusal.
-        let resumed = [codex_session("pane-2", cwd, R1, T0 + 20)];
+        let resumed = [codex_resume_session(&roots, "pane-2", cwd, R1, T0 + 20)];
         let mut watcher = TranscriptWatcherState::default();
         assert!(watcher
             .poll(&resumed, &roots, TODAY, &|path| times.read(path))
@@ -2679,7 +2840,7 @@ mod tests {
             .is_empty());
         // The pane that ran the refused turn reports it on its first read,
         // as after an app restart.
-        let current = [codex_session("pane-1", cwd, R1, T0 - 10)];
+        let current = [codex_resume_session(&roots, "pane-1", cwd, R1, T0 - 10)];
         let mut watcher = TranscriptWatcherState::default();
         let result = watcher.poll(&current, &roots, TODAY, &|path| times.read(path));
         assert_eq!(result.codex_usage_limits.len(), 1);
@@ -2699,45 +2860,6 @@ mod tests {
             .poll_cached_codex_activity(&current)
             .codex_usage_limits
             .is_empty());
-    }
-
-    #[test]
-    fn the_codex_refusal_scan_waits_for_a_complete_record_and_drops_an_answered_refusal() {
-        use codex_limit::tests::{refused, started, user, T0};
-        let directory = TestDirectory::new("codex-limit-partial");
-        let path = directory.path.join("rollout.jsonl");
-        let line = codex_rows(&[refused(T0 + 2, "turn-1")]);
-        let (head, tail) = line.split_at(line.len() / 2);
-        fs::write(
-            &path,
-            codex_rows(&[started(T0, "turn-1"), user(T0 + 1)]) + head,
-        )
-        .unwrap();
-        let mut cursor = CodexTranscriptCursor::default();
-        read_codex_turn_events(&path, &mut cursor).unwrap();
-        assert!(cursor.refusal.is_none());
-        append(&path, tail);
-        read_codex_turn_events(&path, &mut cursor).unwrap();
-        assert!(cursor.refusal.is_some());
-        // The next read does not repeat it.
-        read_codex_turn_events(&path, &mut cursor).unwrap();
-        assert!(cursor.refusal.is_none());
-
-        // A refusal and a newer turn in one read: the refusal is answered.
-        let answered = directory.path.join("answered.jsonl");
-        fs::write(
-            &answered,
-            codex_rows(&[
-                started(T0, "turn-1"),
-                user(T0 + 1),
-                refused(T0 + 2, "turn-1"),
-                started(T0 + 9, "turn-2"),
-            ]),
-        )
-        .unwrap();
-        let mut cursor = CodexTranscriptCursor::default();
-        read_codex_turn_events(&answered, &mut cursor).unwrap();
-        assert!(cursor.refusal.is_none());
     }
 
     #[test]
@@ -2772,22 +2894,23 @@ mod tests {
             assert_eq!(codex_limit_account(&changed, "rollout-1"), None);
         }
 
-        let hit = CodexUsageLimitHit {
-            session_id: "pane-1".to_string(),
-            cli_session_id: "rollout-1".to_string(),
-            path: PathBuf::from("/rollout.jsonl"),
-            refusal: codex_limit::CodexRefusal {
-                turn_id: "turn-1".to_string(),
-                at: 1_796_385_602_000,
-                started_at: 1_796_385_600_000,
-                window: claude_limit::LimitWindow::Unknown,
-                resets_at: None,
-                prompt_known: true,
-                tool_activity: true,
-                partial_output: false,
-            },
+        let refusal = codex_limit::CodexRefusal {
+            turn_id: "turn-1".to_string(),
+            at: 1_796_385_602_000,
+            started_at: 1_796_385_600_000,
+            window: claude_limit::LimitWindow::Unknown,
+            resets_at: None,
+            prompt_known: true,
+            tool_activity: true,
+            partial_output: false,
         };
-        let payload = codex_usage_limit_payload(&hit, Some("acct-pane".to_string()), Some(4));
+        let payload = codex_usage_limit_payload(
+            "pane-1",
+            "rollout-1",
+            &refusal,
+            Some("acct-pane".to_string()),
+            Some(4),
+        );
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(
             json,

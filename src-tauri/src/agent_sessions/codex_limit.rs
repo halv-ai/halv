@@ -19,7 +19,12 @@
 
 use super::claude_limit::LimitWindow;
 use serde_json::Value;
-use std::{io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::SystemTime,
+};
 
 /// The `codex_error_info` of a refusal at the subscription usage limit.
 pub(crate) const USAGE_LIMIT_EXCEEDED: &str = "usage_limit_exceeded";
@@ -110,14 +115,17 @@ pub(super) fn is_turn_end(kind: &str) -> bool {
     matches!(kind, "task_complete" | "turn_complete")
 }
 
+/// True when a turn payload has the typed subscription usage limit error.
+pub(super) fn has_usage_limit_error(payload: &Value) -> bool {
+    payload
+        .get("error")
+        .and_then(|error| text(error, "codex_error_info"))
+        == Some(USAGE_LIMIT_EXCEEDED)
+}
+
 /// True when a `task_complete` payload holds a subscription usage limit.
 pub(super) fn is_usage_limit_refusal(payload: &Value) -> bool {
-    payload["error"]["message"].is_string()
-        && payload
-            .get("error")
-            .and_then(|error| error.get("codex_error_info"))
-            .and_then(Value::as_str)
-            == Some(USAGE_LIMIT_EXCEEDED)
+    payload["error"]["message"].is_string() && has_usage_limit_error(payload)
 }
 
 /// The latest reset of a window at 100 % or more in a `token_count`.
@@ -288,37 +296,217 @@ pub(super) fn record_at(value: &Value) -> Option<u64> {
         .and_then(|time| u64::try_from(time.timestamp_millis()).ok())
 }
 
-/// Recheck the exact refused turn without reading unbounded history. If its
-/// start is outside the tail or a record is incomplete, do not restore it.
-pub(super) fn rollout_refusal_is_current(
-    path: &Path,
+/// One explicit resume's rollout. Both live observation and reload use this
+/// proof. Keep the original handle open so its file ID cannot be reused.
+#[derive(Debug)]
+pub(super) struct BoundRollout {
+    root: PathBuf,
+    canonical_root: PathBuf,
+    path: PathBuf,
+    thread_id: String,
+    cwd: PathBuf,
+    _original: fs::File,
+    file_id: (u64, u64),
+    snapshot: Mutex<Option<(FileRevision, Option<CodexRefusal>)>>,
+}
+
+type FileRevision = (u64, SystemTime, Option<(i64, i64)>);
+
+fn file_revision(metadata: &fs::Metadata) -> io::Result<FileRevision> {
+    #[cfg(unix)]
+    let changed = {
+        use std::os::unix::fs::MetadataExt;
+        Some((metadata.ctime(), metadata.ctime_nsec()))
+    };
+    #[cfg(not(unix))]
+    let changed = None;
+    Ok((metadata.len(), metadata.modified()?, changed))
+}
+
+#[cfg(unix)]
+fn file_id(file: &fs::File) -> io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn file_id(file: &fs::File) -> io::Result<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    // SAFETY: this call borrows a live handle and fills the supplied buffer.
+    let mut info = unsafe { std::mem::zeroed::<BY_HANDLE_FILE_INFORMATION>() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Ok((u64::from(info.dwVolumeSerialNumber), index))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_id(_file: &fs::File) -> io::Result<(u64, u64)> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "no file identity",
+    ))
+}
+
+/// Limit the one-time search even when the sessions folder is very large.
+const RESUME_SEARCH_ENTRIES: usize = 32_768;
+
+/// Search only the official YYYY/MM/DD tree in the launch home. Reject
+/// ambiguous names before inspecting any header. Do not follow links inside
+/// the tree or accept a partial search as proof of uniqueness.
+fn find_resume_path(root: &Path, thread_id: &str, budget: usize) -> Option<PathBuf> {
+    fn walk(
+        directory: &Path,
+        depth: usize,
+        thread_id: &str,
+        remaining: &mut usize,
+        found: &mut Option<PathBuf>,
+    ) -> Option<()> {
+        for entry in fs::read_dir(directory).ok()? {
+            *remaining = remaining.checked_sub(1)?;
+            let entry = entry.ok()?;
+            if depth < 3 {
+                let name = entry.file_name();
+                let valid_name = name.to_str().is_some_and(|name| {
+                    name.len() == if depth == 0 { 4 } else { 2 }
+                        && name.bytes().all(|byte| byte.is_ascii_digit())
+                });
+                if valid_name {
+                    let kind = entry.file_type().ok()?;
+                    if kind.is_symlink() {
+                        return None;
+                    }
+                    if kind.is_dir() {
+                        let path = entry.path();
+                        if path.canonicalize().ok()? != path {
+                            return None;
+                        }
+                        walk(&path, depth + 1, thread_id, remaining, found)?;
+                    }
+                }
+            } else {
+                let path = entry.path();
+                if super::codex::rollout_created_at_and_session_id(&path)
+                    .is_some_and(|(_, id)| id.eq_ignore_ascii_case(thread_id))
+                {
+                    if !entry.file_type().ok()?.is_file() || found.is_some() {
+                        return None;
+                    }
+                    *found = Some(path);
+                }
+            }
+        }
+        Some(())
+    }
+    let mut remaining = budget;
+    let mut found = None;
+    walk(root, 0, thread_id, &mut remaining, &mut found)?;
+    found
+}
+
+impl BoundRollout {
+    pub(super) fn resolve(root: &Path, thread_id: &str, cwd: &Path) -> Option<Self> {
+        let canonical_root = root.canonicalize().ok()?;
+        let path = find_resume_path(&canonical_root, thread_id, RESUME_SEARCH_ENTRIES)?;
+        Self::bind(root, canonical_root, path, thread_id, cwd)
+    }
+
+    pub(super) fn bind(
+        root: &Path,
+        canonical_root: PathBuf,
+        path: PathBuf,
+        thread_id: &str,
+        cwd: &Path,
+    ) -> Option<Self> {
+        if !path.starts_with(&canonical_root) || path.canonicalize().ok()? != path {
+            return None;
+        }
+        let (original, _) = super::claude::open_transcript(&path).ok()?;
+        let file_id = file_id(&original).ok()?;
+        Some(Self {
+            root: root.to_owned(),
+            canonical_root,
+            path,
+            thread_id: thread_id.to_owned(),
+            cwd: cwd.to_owned(),
+            _original: original,
+            file_id,
+            snapshot: Mutex::default(),
+        })
+    }
+
+    fn open_current(&self) -> Option<fs::File> {
+        if self.root.canonicalize().ok()? != self.canonical_root
+            || self.path.canonicalize().ok()? != self.path
+        {
+            return None;
+        }
+        let (file, _) = super::claude::open_transcript(&self.path).ok()?;
+        (file_id(&file).ok()? == self.file_id).then_some(file)
+    }
+
+    pub(super) fn thread_id(&self) -> &str {
+        &self.thread_id
+    }
+
+    pub(super) fn current_refusal(&self) -> Option<CodexRefusal> {
+        // Serialize the watcher and list reads of this rollout, not of other panes.
+        let mut snapshot = self.snapshot.lock().ok()?;
+        let file = self.open_current()?;
+        let revision = file_revision(&file.metadata().ok()?).ok()?;
+        if let Some((previous, refusal)) = &*snapshot {
+            if *previous == revision {
+                return refusal.clone();
+            }
+        }
+        let refusal = scan_rollout_tail(file, revision.0, &self.thread_id, &self.cwd).ok()?;
+        // Do not cache a read that overlapped a write or a path replacement.
+        let current = self.open_current()?;
+        if file_revision(&current.metadata().ok()?).ok()? != revision {
+            return None;
+        }
+        *snapshot = Some((revision, refusal.clone()));
+        refusal
+    }
+}
+
+/// Read the header and a bounded tail from one file handle. Start a fresh
+/// scan on each revision, so a rewrite cannot inherit an open turn.
+fn scan_rollout_tail(
+    file: fs::File,
+    length: u64,
     thread_id: &str,
-    turn_id: &str,
-    refused_at: Option<u64>,
-) -> io::Result<bool> {
+    cwd: &Path,
+) -> io::Result<Option<CodexRefusal>> {
     use std::io::{BufRead, Read, Seek, SeekFrom};
-    let (file, length) = super::claude::open_transcript(path)?;
     let mut reader = io::BufReader::new(file);
     let mut header = String::new();
-    reader
-        .by_ref()
-        .take(ROLLOUT_TAIL_BYTES)
-        .read_line(&mut header)?;
-    let Ok(header) = serde_json::from_str::<Value>(&header) else {
-        return Ok(false);
+    reader.by_ref().take(64 * 1024).read_line(&mut header)?;
+    if !header.ends_with('\n') {
+        return Ok(None);
+    }
+    let Ok(value) = serde_json::from_str::<Value>(&header) else {
+        return Ok(None);
     };
-    if text(&header, "type") != Some("session_meta")
-        || text(&header["payload"], "id") != Some(thread_id)
+    if text(&value, "type") != Some("session_meta")
+        || text(&value["payload"], "id") != Some(thread_id)
+        || text(&value["payload"], "cwd").map(Path::new) != Some(cwd)
     {
-        return Ok(false);
+        return Ok(None);
     }
     let mut scan = CodexRefusalScan::default();
-    scan.feed(&header, None);
+    scan.feed(&value, None);
     let start = length.saturating_sub(ROLLOUT_TAIL_BYTES);
-    reader.seek(SeekFrom::Start(start))?;
-    let mut reader = reader.take(ROLLOUT_TAIL_BYTES);
+    let offset = start.max(header.len() as u64);
+    reader.seek(SeekFrom::Start(offset))?;
+    let mut reader = reader.take(length.saturating_sub(offset));
     let mut line = String::new();
-    if start > 0 {
+    if start > header.len() as u64 {
         reader.read_line(&mut line)?;
     }
     loop {
@@ -327,7 +515,7 @@ pub(super) fn rollout_refusal_is_current(
             break;
         }
         if !line.ends_with('\n') {
-            return Ok(false);
+            return Ok(None);
         }
         if let Ok(value) = serde_json::from_str::<Value>(&line) {
             scan.feed(&value, record_at(&value));
@@ -335,16 +523,38 @@ pub(super) fn rollout_refusal_is_current(
             scan.break_chain();
         }
     }
-    Ok(scan.thread_id() == Some(thread_id)
-        && scan
-            .take()
-            .is_some_and(|refusal| refusal.turn_id == turn_id && Some(refusal.at) == refused_at))
+    Ok((scan.thread_id() == Some(thread_id))
+        .then(|| scan.take())
+        .flatten())
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn explicit_resume_lookup_rejects_a_duplicate_id_or_an_exhausted_budget() {
+        const THREAD: &str = "00000000-0000-4000-8000-000000000001";
+        let root =
+            std::env::temp_dir().join(format!("codex-lookup-{:032x}", rand::random::<u128>()));
+        fs::create_dir_all(root.join("2025/12/31")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let old = root.join(format!(
+            "2025/12/31/rollout-2025-12-31T12-00-00-{THREAD}.jsonl"
+        ));
+        fs::write(&old, "").unwrap();
+        assert_eq!(find_resume_path(&root, THREAD, 4), Some(old));
+        assert_eq!(find_resume_path(&root, THREAD, 3), None);
+
+        fs::create_dir_all(root.join("2026/01/01")).unwrap();
+        let duplicate = root.join(format!(
+            "2026/01/01/rollout-2026-01-01T12-00-00-{THREAD}.jsonl"
+        ));
+        fs::write(duplicate, "").unwrap();
+        assert_eq!(find_resume_path(&root, THREAD, 8), None);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     // 2026-12-04T12:00:00Z
     pub(crate) const T0: u64 = 1_796_385_600;
