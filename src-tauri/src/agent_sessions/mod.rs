@@ -1079,6 +1079,7 @@ fn codex_limit_still_current(
     rollout: Option<&codex_limit::BoundRollout>,
 ) -> bool {
     event.agent_kind == AgentKind::Codex
+        && !event.proof_lost
         && event.session_id == row.id
         && transcript_watcher::codex_limit_account(row, &event.cli_session_id)
             .is_some_and(|account| account == event.account_id)
@@ -10703,6 +10704,8 @@ mod tests {
             partial_output: Some(false),
             refusal_uuid: "turn-1".to_string(),
             turn_seq: Some(1),
+            proof_revision: Some(1),
+            proof_lost: false,
             restart_attempted: false,
         };
         assert!(codex_limit_still_current(&row, &event, Some(&bound)));

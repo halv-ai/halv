@@ -395,6 +395,65 @@ const codexSession = (refusal?: TerminalUsageLimit) => ({
   cliSessionId: "codex-thread-a",
 } as const);
 
+async function codexProofEvents(store: ReturnType<typeof createTerminalLimitStore>) {
+  let dispatch!: (payload: unknown) => void;
+  await store.ensureStarted(async (handler) => { dispatch = handler; return () => {}; });
+  return dispatch;
+}
+
+test("watcher proof loss hides an idle notice and only newer proof restores it", async () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const dispatch = await codexProofEvents(store);
+  const refusal = { ...codexLimit(), proofRevision: 1 };
+  const { sessionId } = refusal;
+  dispatch(refusal);
+  assert.equal(store.getSnapshot().entries[sessionId]?.limit.refusalUuid, refusal.refusalUuid);
+  const oldList = store.beginSessionList();
+  const loss = { ...refusal, proofRevision: 2, proofLost: true };
+  dispatch(loss);
+  assert.equal(store.getSnapshot().entries[sessionId], undefined, "live loss must hide without a list");
+  oldList([codexSession(refusal)]);
+  store.beginSessionList()([codexSession(refusal)]);
+  dispatch(refusal);
+  assert.equal(store.getSnapshot().entries[sessionId], undefined);
+  dispatch({ ...refusal, proofRevision: 3 });
+  dispatch(loss);
+  assert.equal(store.getSnapshot().entries[sessionId]?.limit.refusalUuid, refusal.refusalUuid);
+});
+
+test("a loss event before the first list blocks an older refusal", async () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const dispatch = await codexProofEvents(store);
+  const refusal = { ...codexLimit(), proofRevision: 1 };
+  dispatch({ ...refusal, proofRevision: 2, proofLost: true });
+  store.beginSessionList()([codexSession(refusal)]);
+  assert.equal(store.getSnapshot().entries[refusal.sessionId], undefined);
+  dispatch({ ...refusal, proofRevision: 3 });
+  assert.equal(store.getSnapshot().entries[refusal.sessionId]?.limit.refusalUuid, refusal.refusalUuid);
+});
+
+test("live proof recovery does not reopen dismissed or superseded Codex notices", async () => {
+  for (const dismiss of [true, false]) {
+    const store = createTerminalLimitStore({ now: () => NOW });
+    const dispatch = await codexProofEvents(store);
+    const refusal = { ...codexLimit(), proofRevision: 1 };
+    const { sessionId } = refusal;
+    dispatch(refusal);
+    const original = store.getSnapshot().entries[sessionId].limit;
+    if (dismiss) store.dismiss(original);
+    else store.noteAgentStatus({ sessionId, status: "working", turnSeq: 10, updatedAt: NOW + 1 });
+    dispatch({ ...refusal, proofRevision: 2, proofLost: true });
+    dispatch({ ...refusal, proofRevision: 3 });
+    assert.equal(store.getSnapshot().entries[sessionId], undefined);
+    const newer = { ...refusal, proofRevision: 4, refusalUuid: "next", refusedAt: NOW + 2, turnSeq: 10 };
+    dispatch(newer);
+    const staleList = store.beginSessionList();
+    dispatch({ ...refusal, proofRevision: 2, proofLost: true });
+    staleList([codexSession(refusal)]);
+    assert.equal(store.getSnapshot().entries[sessionId]?.limit.refusalUuid, "next");
+  }
+});
+
 test("a completed trailing record restores the same Codex notice from the list alone", () => {
   const store = createTerminalLimitStore({ now: () => NOW });
   const refusal = codexLimit();

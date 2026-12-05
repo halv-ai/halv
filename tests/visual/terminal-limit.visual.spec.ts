@@ -240,6 +240,31 @@ test("the Codex notice only dismisses and preserves the running session", async 
   expect(await limitIpcCalls(page)).toEqual([]);
 });
 
+test("the idle Codex notice follows watcher proof without a session refresh", async ({ page }) => {
+  await seed(page, wallet(), true);
+  await openVisualState(page, "agent-status-dark", "flags=codexTerminalLimit");
+  const refusal = { ...codexRefusal(), proofRevision: 1 };
+  const notice = card(page, refusal.sessionId);
+  const dismiss = notice.getByRole("button", { name: "Dismiss", exact: true });
+  await watchLimitIpc(page);
+  await emit(page, "terminal-usage-limit", refusal);
+  await expect(dismiss).toBeVisible();
+  const loss = { ...refusal, proofRevision: 2, proofLost: true };
+  await emit(page, "terminal-usage-limit", loss);
+  await expect(notice).toHaveCount(0);
+  await emit(page, "terminal-usage-limit", { ...refusal, proofRevision: 3 });
+  await expect(dismiss).toBeVisible();
+  await emit(page, "terminal-usage-limit", loss);
+  await waitForVisualFrame(page);
+  await expect(dismiss).toBeVisible();
+  await dismiss.click();
+  await emit(page, "terminal-usage-limit", { ...loss, proofRevision: 4 });
+  await emit(page, "terminal-usage-limit", { ...refusal, proofRevision: 5 });
+  await waitForVisualFrame(page);
+  await expect(notice).toHaveCount(0);
+  expect(await limitIpcCalls(page)).toEqual([]);
+});
+
 for (const labs of [false, true]) {
   test(`a Codex refusal is not a first-task success (Labs ${labs ? "on" : "off"})`, async ({ page }) => {
     await seed(page, wallet(), true);
@@ -270,6 +295,13 @@ for (const labs of [false, true]) {
       await emit(page, "agent-session-event", { sessionId, event: { type: "embeddedTurnStarted", turnId } });
       await emit(page, "agent-session-event", { sessionId, event: { type: "embeddedTurnFinished", turnId, outcome } });
     };
+    // A terminal 429 maps to an aborted turn but has no quota event.
+    await finishTurn("generic-429", "aborted");
+    await expect(guide).toContainText("Let's get this task working.");
+    await expect(card(page, sessionId)).toHaveCount(0);
+    expect(await readSuccess()).toEqual(noSuccess);
+    await guide.getByRole("button", { name: "Try again", exact: true }).click();
+
     const stop = {
       ...codexRefusal(),
       sessionId,

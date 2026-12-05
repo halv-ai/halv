@@ -37,6 +37,8 @@ export type TerminalUsageLimit = {
   partialOutput?: boolean;
   // Codex only: the pane status turn of the refusal. A later turn answers it.
   turnSeq?: number;
+  // Codex only: order of proof changes in the native pane.
+  proofRevision?: number;
   restartAttempted?: boolean;
 };
 
@@ -77,7 +79,7 @@ export function parseTerminalUsageLimit(value: unknown): TerminalUsageLimit | nu
     return null;
   }
   const accountId = text("accountId");
-  const turnSeq = record.turnSeq;
+  const { turnSeq, proofRevision } = record;
   return {
     agentKind,
     sessionId,
@@ -100,6 +102,9 @@ export function parseTerminalUsageLimit(value: unknown): TerminalUsageLimit | nu
       : {}),
     ...(agentKind === "codex" && typeof turnSeq === "number" && Number.isSafeInteger(turnSeq) && turnSeq >= 0
       ? { turnSeq }
+      : {}),
+    ...(agentKind === "codex" && typeof proofRevision === "number" && Number.isSafeInteger(proofRevision) && proofRevision > 0
+      ? { proofRevision }
       : {}),
     ...(typeof record.restartAttempted === "boolean" ? { restartAttempted: record.restartAttempted } : {}),
   };
@@ -342,7 +347,7 @@ export function createTerminalLimitStore({
   const seen = new Set<string>();
   // Keep the latest Codex refusal even when its notice is hidden.
   // Only loss of proof permits recovery of a refusal that the store has seen.
-  const codexRefusals = new Map<string, { limit: TerminalUsageLimit; awaitingProof: boolean }>();
+  const codexRefusals = new Map<string, { limit: TerminalUsageLimit; awaitingProof: boolean; lostAt?: number }>();
   const liveRevisions = new Map<string, number>();
   const turnSequences = new Map<string, number>();
   const newerTurnAt = new Map<string, number>();
@@ -389,6 +394,26 @@ export function createTerminalLimitStore({
     delete next[limit.sessionId];
     commit(next);
   };
+  const sameCodexRefusal = (a: TerminalUsageLimit, b: TerminalUsageLimit) =>
+    keyFor(a) === keyFor(b) && a.refusedAt === b.refusedAt && a.accountId === b.accountId && a.turnSeq === b.turnSeq;
+  const hideCodexProof = (limit: TerminalUsageLimit) => {
+    const { sessionId, proofRevision } = limit;
+    const latest = codexRefusals.get(sessionId);
+    if (limit.agentKind !== "codex" || proofRevision === undefined || endedSessions.has(sessionId) ||
+        (latest && (latest.limit.cliSessionId !== limit.cliSessionId || latest.limit.accountId !== limit.accountId ||
+          proofRevision <= (latest.lostAt ?? latest.limit.proofRevision ?? 0)))) return;
+    const entry = snapshot.entries[sessionId];
+    const same = latest && sameCodexRefusal(latest.limit, limit);
+    const visible = entry && sameCodexRefusal(entry.limit, limit);
+    liveRevisions.set(sessionId, ++revision);
+    // A withdrawal can arrive before the corresponding positive event. In
+    // that case it also supersedes any earlier proof for this pane and rollout.
+    const awaitingProof = !!(same && latest.awaitingProof) || !seen.has(keyFor(limit)) || !!visible;
+    seen.add(keyFor(limit));
+    codexRefusals.set(sessionId, { limit: same ? latest.limit : limit, awaitingProof, lostAt: proofRevision });
+    if (entry?.limit.agentKind === "codex" && entry.limit.cliSessionId === limit.cliSessionId &&
+        entry.limit.accountId === limit.accountId) removeEntry(entry.limit);
+  };
   const suppressAutomatic = (limit: TerminalUsageLimit) => {
     const current = snapshot.entries[limit.sessionId];
     if (limit.agentKind === "claude" && limit.restartAttempted === true && current &&
@@ -413,11 +438,18 @@ export function createTerminalLimitStore({
       const { sessionId, agentKind } = limit;
       const key = keyFor(limit);
       const latest = agentKind === "codex" ? codexRefusals.get(sessionId) : undefined;
-      const proofReturned = recovered && latest?.awaitingProof && keyFor(latest.limit) === key &&
-        latest.limit.refusedAt === limit.refusedAt && latest.limit.turnSeq === limit.turnSeq &&
-        latest.limit.accountId === limit.accountId;
+      const proofRevision = limit.proofRevision ?? 0;
+    if (latest && (proofRevision < (latest.limit.proofRevision ?? 0) ||
+        (latest.lostAt !== undefined && proofRevision <= latest.lostAt))) return false;
+    const proofReturned = latest?.awaitingProof && sameCodexRefusal(latest.limit, limit) &&
+      (recovered || proofRevision > (latest.lostAt ?? latest.limit.proofRevision ?? 0));
       if (!recovered && !seen.has(key)) recordQuotas([limit]);
       if (seen.has(key) && !proofReturned) {
+        if (latest && sameCodexRefusal(latest.limit, limit) && proofRevision > (latest.limit.proofRevision ?? 0)) {
+          // A newer proof of a dismissed or superseded refusal stays hidden.
+          codexRefusals.set(sessionId, { limit, awaitingProof: false });
+          if (!recovered) liveRevisions.set(sessionId, ++revision);
+        }
         suppressAutomatic(limit);
         return false;
       }
@@ -477,7 +509,8 @@ export function createTerminalLimitStore({
         for (const [id, entry] of Object.entries(snapshot.entries)) {
           if (!limits.has(id) && (liveRevisions.get(id) ?? 0) < ticket) {
             if (entry.limit.agentKind === "codex") {
-              codexRefusals.set(id, { limit: entry.limit, awaitingProof: true });
+              const latest = codexRefusals.get(id);
+              if (latest && sameCodexRefusal(latest.limit, entry.limit)) latest.awaitingProof = true;
             }
             removeEntry(entry.limit);
           }
@@ -574,7 +607,9 @@ export function createTerminalLimitStore({
     ) {
       listening ??= listen((payload) => {
         const limit = parseTerminalUsageLimit(payload);
-        if (limit) store.note(limit);
+        if (!limit) return;
+        if ((payload as { proofLost?: unknown }).proofLost === true) hideCodexProof(limit);
+        else store.note(limit);
       }).then(() => undefined, () => { listening = undefined; });
       return listening;
     },

@@ -307,10 +307,18 @@ pub(super) struct BoundRollout {
     cwd: PathBuf,
     _original: fs::File,
     file_id: (u64, u64),
-    snapshot: Mutex<Option<(FileRevision, Option<CodexRefusal>)>>,
+    snapshot: Mutex<RolloutSnapshot>,
 }
 
 type FileRevision = (u64, SystemTime, Option<(i64, i64)>);
+
+#[derive(Debug, Default)]
+struct RolloutSnapshot {
+    revision: Option<FileRevision>,
+    refusal: Option<CodexRefusal>,
+    /// Position of the newest complete turn start in the bound file.
+    last_turn: u64,
+}
 
 fn file_revision(metadata: &fs::Metadata) -> io::Result<FileRevision> {
     #[cfg(unix)]
@@ -459,18 +467,25 @@ impl BoundRollout {
         let mut snapshot = self.snapshot.lock().ok()?;
         let file = self.open_current()?;
         let revision = file_revision(&file.metadata().ok()?).ok()?;
-        if let Some((previous, refusal)) = &*snapshot {
-            if *previous == revision {
-                return refusal.clone();
-            }
+        if snapshot.revision == Some(revision) {
+            return snapshot.refusal.clone();
         }
-        let refusal = scan_rollout_tail(file, revision.0, &self.thread_id, &self.cwd).ok()?;
+        let (mut refusal, last_turn) =
+            scan_rollout_tail(file, revision.0, &self.thread_id, &self.cwd).ok()?;
         // Do not cache a read that overlapped a write or a path replacement.
         let current = self.open_current()?;
         if file_revision(&current.metadata().ok()?).ok()? != revision {
             return None;
         }
-        *snapshot = Some((revision, refusal.clone()));
+        // A shorter or rewritten rollout cannot revive a turn that a later
+        // start already answered. A partial append does not move this mark
+        // unless the scan saw a complete start record before the partial line.
+        if last_turn < snapshot.last_turn {
+            refusal = None;
+        }
+        snapshot.last_turn = snapshot.last_turn.max(last_turn);
+        snapshot.revision = Some(revision);
+        snapshot.refusal = refusal.clone();
         refusal
     }
 }
@@ -482,22 +497,22 @@ fn scan_rollout_tail(
     length: u64,
     thread_id: &str,
     cwd: &Path,
-) -> io::Result<Option<CodexRefusal>> {
+) -> io::Result<(Option<CodexRefusal>, u64)> {
     use std::io::{BufRead, Read, Seek, SeekFrom};
     let mut reader = io::BufReader::new(file);
     let mut header = String::new();
     reader.by_ref().take(64 * 1024).read_line(&mut header)?;
     if !header.ends_with('\n') {
-        return Ok(None);
+        return Ok((None, 0));
     }
     let Ok(value) = serde_json::from_str::<Value>(&header) else {
-        return Ok(None);
+        return Ok((None, 0));
     };
     if text(&value, "type") != Some("session_meta")
         || text(&value["payload"], "id") != Some(thread_id)
         || text(&value["payload"], "cwd").map(Path::new) != Some(cwd)
     {
-        return Ok(None);
+        return Ok((None, 0));
     }
     let mut scan = CodexRefusalScan::default();
     scan.feed(&value, None);
@@ -506,26 +521,36 @@ fn scan_rollout_tail(
     reader.seek(SeekFrom::Start(offset))?;
     let mut reader = reader.take(length.saturating_sub(offset));
     let mut line = String::new();
+    let mut position = offset;
+    let mut last_turn = 0;
     if start > header.len() as u64 {
-        reader.read_line(&mut line)?;
+        position += reader.read_line(&mut line)? as u64;
     }
     loop {
         line.clear();
-        if reader.read_line(&mut line)? == 0 {
+        let count = reader.read_line(&mut line)?;
+        if count == 0 {
             break;
         }
+        position += count as u64;
         if !line.ends_with('\n') {
-            return Ok(None);
+            return Ok((None, last_turn));
         }
         if let Ok(value) = serde_json::from_str::<Value>(&line) {
+            if text(&value, "type") == Some("event_msg")
+                && text(&value["payload"], "type").is_some_and(is_turn_start)
+            {
+                last_turn = position;
+            }
             scan.feed(&value, record_at(&value));
         } else {
             scan.break_chain();
         }
     }
-    Ok((scan.thread_id() == Some(thread_id))
-        .then(|| scan.take())
-        .flatten())
+    if scan.thread_id() != Some(thread_id) {
+        return Ok((None, 0));
+    }
+    Ok((scan.take(), last_turn))
 }
 
 #[cfg(test)]
