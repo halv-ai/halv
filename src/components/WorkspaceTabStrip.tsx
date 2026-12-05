@@ -166,7 +166,7 @@ export function WorkspaceTabStrip({
   trailing = null,
 }: WorkspaceTabStripProps) {
   const t = useT();
-  const stripRef = useRef<HTMLDivElement>(null);
+  const tabRowRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const overflowFocusRef = useRef<OverflowFocus | null>(null);
@@ -260,7 +260,7 @@ export function WorkspaceTabStrip({
   // and the room that the strip has for the tabs and the "more" button. A
   // drag holds the strip still. A resize and a font load measure again.
   const measureFit = useCallback(() => {
-    const strip = stripRef.current;
+    const strip = tabRowRef.current;
     const list = scrollRef.current;
     if (!strip || !list || pressRef.current?.dragging) return;
     const entries = [...list.querySelectorAll<HTMLElement>("[data-workspace-tab-key]")].map(
@@ -300,6 +300,15 @@ export function WorkspaceTabStrip({
     const moreWidth = (mode: "full" | "compact") =>
       (more?.querySelector(`[data-more-measure="${mode}"]`)?.getBoundingClientRect().width ?? 0) +
       gap - listGap;
+    const compactMoreWidth = moreWidth("compact");
+    // Give the first row room for an active tab, the plus button, and the
+    // compact overflow button before the optional controls can join it.
+    const floor = (entries.length ? TAB_MIN_WIDTH_PX : 0) + others +
+      (entries.length > 1 ? compactMoreWidth + listGap : 0);
+    const floorValue = `${floor}px`;
+    if (strip.style.getPropertyValue("--tab-row-floor") !== floorValue) {
+      strip.style.setProperty("--tab-row-floor", floorValue);
+    }
     const next = fitWorkspaceTabs({
       tabs: entries,
       activeKey: selectedKey,
@@ -307,7 +316,7 @@ export function WorkspaceTabStrip({
       available: strip.getBoundingClientRect().width - others,
       gap: listGap,
       moreWidth: moreWidth("full"),
-      compactMoreWidth: moreWidth("compact"),
+      compactMoreWidth,
     });
 
     // Capture focus before the commit hides the tab or removes the menu item.
@@ -360,7 +369,7 @@ export function WorkspaceTabStrip({
   });
 
   useEffect(() => {
-    const strip = stripRef.current;
+    const strip = tabRowRef.current;
     if (!strip) return undefined;
     let cancelled = false;
     void document.fonts?.ready.then(() => {
@@ -538,15 +547,8 @@ export function WorkspaceTabStrip({
       : []),
   ];
 
-  return (
-    <div
-      className="workspace-tab-strip"
-      data-tab-dragging={drag ? "true" : undefined}
-      data-tab-overflow={fit.hidden.length > 0 ? "true" : undefined}
-      data-tab-squeezed={fit.compactMore ? "true" : undefined}
-      data-workspace-tab-strip
-      ref={stripRef}
-    >
+  const tabRow = (
+    <div className="workspace-tab-strip-main" ref={tabRowRef}>
       <div
         aria-label={t("Tabs in {workspace}", { workspace: workspaceLabel })}
         className="workspace-tab-scroll"
@@ -733,6 +735,18 @@ export function WorkspaceTabStrip({
         onNewTerminal={onPlusNewTerminal}
         onReopen={onPlusReopen}
       />
+    </div>
+  );
+
+  return (
+    <div
+      className="workspace-tab-strip"
+      data-tab-dragging={drag ? "true" : undefined}
+      data-tab-overflow={fit.hidden.length > 0 ? "true" : undefined}
+      data-tab-squeezed={fit.compactMore ? "true" : undefined}
+      data-workspace-tab-strip
+    >
+      {tabRow}
       {trailing ? <div className="workspace-tab-strip-end">{trailing}</div> : null}
     </div>
   );

@@ -37,7 +37,138 @@ const viewports = [
   { width: 1200, height: 800 },
 ];
 
-for (const theme of ["light", "dark"]) {
+for (const theme of ["light", "dark"] as const) {
+  test(`${theme}: Run leaves room for the active shell tab at 20 px`, async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("halv.uiFontSize", "20");
+      localStorage.setItem(
+        "halv.localEnvironment.v2.1",
+        "/Users/auditor/Projects/halv/.codex/environments/environment.toml",
+      );
+    });
+    await page.setViewportSize({ width: 900, height: 640 });
+    await openWorkspaceTabsWithShells(page, theme, "environments=1");
+    const tab = activeTab(page);
+    const tabs = strip(page);
+    const run = tabs.getByRole("button", { name: "Run Dev server", exact: true });
+    const runMore = tabs.getByRole("button", { name: "More actions", exact: true });
+    const more = tabs.locator("[data-workspace-tab-more]");
+    const plus = tabs.getByRole("button", { name: "New tab", exact: true });
+    await expect(run).toBeVisible();
+    for (let i = 1; i <= 4; i++) {
+      await page.keyboard.press("Meta+t");
+      await expect(tab).toHaveAttribute("title", `Terminal ${i}`);
+    }
+    const narrow = { width: 900, height: 640 };
+    const wide = viewports[viewports.length - 1];
+    const activePane = page.locator('.conversation-mode-surface[data-active="true"] .xterm-helper-textarea');
+    await expectTabsFit(tab);
+    await expect(activePane).toBeFocused();
+    const surface = page.locator('.conversation-mode-surface[data-active="true"]');
+    await expect(surface.locator('[data-terminal-scene-complete="true"]')).toHaveCount(1);
+    await runMore.focus();
+    // Sample the rendered resize frames, not just the settled layout.
+    const frames = await page.evaluateHandle(() => {
+      const samples: { viewport: number; painted: number; hit: boolean }[] = [];
+      window.addEventListener("resize", () => {
+        requestAnimationFrame(() => setTimeout(() => {
+          const active = document.querySelector('.workspace-tab[data-active="true"]');
+          if (!active) return;
+          const box = active.getBoundingClientRect();
+          const tablist = active.closest('[role="tablist"]')!.getBoundingClientRect();
+          const painted = Math.min(box.right, tablist.right, innerWidth) - Math.max(box.left, tablist.left, 0);
+          const hit = active.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+          samples.push({ viewport: innerWidth, painted, hit });
+        }, 0));
+      });
+      return samples;
+    });
+    for (const viewport of [...viewports, narrow]) {
+      await test.step(`${viewport.width}×${viewport.height}`, async () => {
+        await page.setViewportSize(viewport);
+        await expect.poll(async () => (await frames.jsonValue()).at(-1)?.viewport).toBe(viewport.width);
+        await expectTabsFit(tab);
+        await expectTabsFit(tabs.locator(".workspace-tab:not([data-overflow])"));
+        for (const target of [run, runMore, plus, more]) await expectTarget(target);
+        await expectTarget(page.getByRole("button", { name: "Commands", exact: true }));
+        await expectTarget(page.locator(".workspace-panel-toggle"));
+        await expect(runMore).toBeFocused();
+      });
+    }
+    await expect.poll(async () => (await frames.jsonValue()).map(({ viewport }) => viewport))
+      .toEqual([...viewports, narrow].map(({ width }) => width));
+    const samples = await frames.jsonValue();
+    await frames.dispose();
+    expect(samples.filter(({ painted, hit }) => painted < 132 || !hit)).toEqual([]);
+    const narrowRun = (await run.boundingBox())!;
+    const narrowTab = (await tab.boundingBox())!;
+    expect(narrowRun.y).toBeGreaterThanOrEqual(narrowTab.y + narrowTab.height);
+    await test.info().attach("resize-geometry", {
+      body: JSON.stringify({ at900: narrowTab.width, samples }, null, 2),
+      contentType: "application/json",
+    });
+    await expect(page.locator("html")).toHaveCSS("font-size", "20px");
+    // Click the visible tab and select a hidden tab from the menu by keyboard.
+    await tab.click();
+    await expect(activePane).toBeFocused();
+    await more.press("Enter");
+    const overflow = tabs.getByRole("menu", { name: /more tabs$/ });
+    const entry = overflow.getByRole("menuitem", { name: /Terminal 1$/ });
+    await expectTarget(entry);
+    await entry.press("Enter");
+    await expect(overflow).toHaveCount(0);
+    await expect(tab).toHaveAttribute("title", "Terminal 1");
+    await expect(activePane).toBeFocused();
+    await tab.hover();
+    const close = tab.locator(".workspace-tab-close");
+    await expectTarget(close);
+    await close.click();
+    await expect(tabs.locator('.workspace-tab[title="Terminal 1"]')).toHaveCount(0);
+    await expect(tab).toHaveAttribute("title", "Terminal 4");
+    await expect(activePane).toBeFocused();
+    await page.keyboard.press("Meta+w");
+    await expect(tabs.locator('.workspace-tab[title="Terminal 4"]')).toHaveCount(0);
+    await expect(tab).toHaveAttribute("title", "Terminal 3");
+    await expectTabsFit(tab);
+    await expect(activePane).toBeFocused();
+
+    // Keep the same open menu and focused item when Run returns to the first row.
+    await runMore.click();
+    const actions = tabs.getByRole("menu", { name: "Actions", exact: true });
+    const configure = actions.getByRole("menuitem", { name: "Local environments…" });
+    const primary = actions.getByRole("menuitem", { name: "Dev server", exact: true });
+    await expect(primary).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(configure).toBeFocused();
+    await page.setViewportSize(wide);
+    await expect.poll(async () => Math.abs((await run.boundingBox())!.y - (await tab.boundingBox())!.y)).toBeLessThan(4);
+    await expect(configure).toBeFocused();
+    await expectTarget(configure);
+    await page.setViewportSize(narrow);
+    await expect(configure).toBeFocused();
+    await expectTarget(configure);
+    await page.keyboard.press("Escape");
+    await expect(actions).toHaveCount(0);
+    await expect(runMore).toBeFocused();
+    await runMore.press("Enter");
+    await expect(primary).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    const settings = page.getByRole("dialog", { name: "Local environments" });
+    await expect(settings).toBeVisible();
+    await settings.getByRole("button", { name: "Close local environments", exact: true }).click();
+
+    if (theme === "light") await run.click();
+    else await run.press("Enter");
+    const approval = page.getByRole("dialog");
+    await expect(approval).toContainText("pnpm dev");
+    await expect(tab).toHaveAttribute("title", "Terminal 3");
+    await approval.getByRole("button", { name: "Approve and run" }).click();
+    await expect(tab).toHaveAttribute("title", "Dev server");
+    await expectTabsFit(tab);
+    await expect(activePane).toBeFocused();
+  });
+
   for (const size of [13, 14, 20]) {
     test(`${theme}: desktop tabs stay clickable at ${size} px`, async ({ page }) => {
       // Leave storage empty at 14 px to test the default as well.

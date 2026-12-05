@@ -5067,6 +5067,23 @@ summary::marker {
   gap: 4px;
 }
 
+.workspace-tab-strip-main {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0;
+  align-items: center;
+  gap: inherit;
+}
+
+/* Wrap the optional controls as a unit. The measured basis reserves the
+   first row for an active tab, overflow and the plus button. */
+@media (width >= 768px) {
+  .workspace-tab-strip:has(> .workspace-tab-strip-end) { flex-wrap: wrap; }
+  .workspace-tab-strip:has(> .workspace-tab-strip-end) > .workspace-tab-strip-main {
+    flex-basis: var(--tab-row-floor, 0px);
+  }
+}
+
 .workspace-tab-scroll {
   position: relative;
   display: flex;
@@ -5847,7 +5864,8 @@ summary::marker {
 .workspace-run {
   position: relative;
   display: flex;
-  flex: none;
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 .workspace-run-main,
@@ -5861,6 +5879,7 @@ summary::marker {
 }
 
 .workspace-run-main {
+  min-width: 24px;
   max-width: 11rem;
   gap: 6px;
   padding: 0 10px;
@@ -5882,7 +5901,8 @@ summary::marker {
 }
 
 .workspace-run-more {
-  width: 1.75rem;
+  width: max(24px, 1.75rem);
+  flex: none;
   justify-content: center;
   border-left-width: 0;
   border-radius: 0 var(--radius-8) var(--radius-8) 0;
@@ -5907,6 +5927,7 @@ summary::marker {
    tab there. */
 .workspace-tab-strip-end {
   display: flex;
+  max-width: 100%;
   flex: none;
   align-items: center;
   margin-left: auto;
@@ -5915,7 +5936,7 @@ summary::marker {
 
 .workspace-tab-strip-end .workspace-run-main,
 .workspace-tab-strip-end .workspace-run-more {
-  height: 1.75rem;
+  height: max(24px, 1.75rem);
   font-size: var(--type-label);
 }
 
