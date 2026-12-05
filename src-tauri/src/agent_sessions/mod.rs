@@ -1106,6 +1106,8 @@ fn limit_turn_status(app: &AppHandle, id: &str) -> Option<crate::agent_status::A
         .find(|entry| entry.session_id == id)
 }
 
+const LIMIT_PARTIAL_OUTPUT: &str = "Claude produced a partial answer before reaching this limit.";
+
 fn with_current_limit_refusal(
     status: impl FnOnce() -> Option<crate::agent_status::AgentStatusEntry>,
     session: &AgentSession,
@@ -1132,7 +1134,6 @@ fn with_current_limit_refusal(
     if automatic
         && (!chain.prompt_known
             || chain.tool_activity
-            || chain.partial_output
             || !status
                 .and_then(|entry| entry.stop_failure)
                 .is_some_and(|failure| {
@@ -1140,6 +1141,9 @@ fn with_current_limit_refusal(
                 }))
     {
         return Err(stale());
+    }
+    if automatic && chain.partial_output {
+        return Err(LIMIT_PARTIAL_OUTPUT.into());
     }
     commit()
 }
@@ -8012,7 +8016,8 @@ pub async fn agent_terminal_create(
                         && limit.event.refusal_uuid == refusal
                         && Some(limit.event.cli_session_id.as_str())
                             == old.cli_session_id.as_deref()
-                        && !limit.event.restart_attempted
+                        && (!limit.event.restart_attempted
+                            || (!automatic_expected && limit.event.manual_resume_available))
                 })
                 .ok_or("The current refusal is unavailable or was already attempted.")?;
             let input = limit
@@ -8028,6 +8033,7 @@ pub async fn agent_terminal_create(
                 || Ok(()),
             )?;
             limit.event.restart_attempted = true;
+            limit.event.manual_resume_available = false;
             (input, limit.turn)
         };
         let destination = crate::wallet::claude_limit_destination(
@@ -8154,6 +8160,18 @@ pub async fn agent_terminal_create(
             })();
             if result.is_err() {
                 session.closing.store(false, Ordering::SeqCst);
+            }
+            if matches!(&result, Err(error) if error == LIMIT_PARTIAL_OUTPUT) {
+                if let Ok(mut state) = session.terminal_limit.lock() {
+                    if let Some(limit) = state.as_mut().filter(|limit| {
+                        limit.event.refusal_uuid == refusal
+                            && Some(limit.event.cli_session_id.as_str()) == current.cli_session_id.as_deref()
+                            && limit.event.restart_attempted
+                    }) {
+                        limit.event.partial_output = Some(true);
+                        limit.event.manual_resume_available = true;
+                    }
+                }
             }
             result
         })
@@ -8988,7 +9006,7 @@ mod tests {
         let (_, chain) = read_current_limit_refusal(&session, "refused", Some(&projects)).unwrap();
         assert!(chain.partial_output);
         if automatic {
-            assert!(commit(1).is_err());
+            assert_eq!(commit(1).unwrap_err(), LIMIT_PARTIAL_OUTPUT);
             assert_eq!(
                 stops.get(),
                 0,
@@ -11213,6 +11231,7 @@ mod tests {
             proof_revision: Some(1),
             proof_lost: false,
             restart_attempted: false,
+            manual_resume_available: false,
         };
         assert!(codex_limit_still_current(&row, &event, Some(&bound)));
         assert!(!codex_limit_still_current(&row, &event, None));

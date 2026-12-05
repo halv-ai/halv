@@ -185,6 +185,9 @@ pub(crate) struct TerminalUsageLimit {
     pub proof_lost: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub restart_attempted: bool,
+    /// A late partial answer vetoed the automatic stop. Allow one explicit resume.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub manual_resume_available: bool,
 }
 
 #[derive(Debug, Default)]
@@ -1042,6 +1045,7 @@ fn codex_usage_limit_payload(
         proof_revision: None,
         proof_lost: false,
         restart_attempted: false,
+        manual_resume_available: false,
     }
 }
 
@@ -1068,6 +1072,7 @@ fn usage_limit_payload(
         proof_revision: None,
         proof_lost: false,
         restart_attempted: false,
+        manual_resume_available: false,
     })
 }
 
@@ -2666,6 +2671,7 @@ mod tests {
                 proof_revision: None,
                 proof_lost: false,
                 restart_attempted: false,
+                manual_resume_available: false,
             }
         );
         let json = serde_json::to_value(&payload).unwrap();
