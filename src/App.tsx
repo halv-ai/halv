@@ -12513,6 +12513,7 @@ function App() {
                           claimScope={tabs}
                           fill={tabs}
                           headerSlot={active ? headerMeterSlot : null}
+                          showPaneSavings={tabs && active && diffRailState.ui.open}
                           shellExitRules={shellTabsOn && navigation.kind === "workspace"}
                           onLastPaneClosed={
                             shellTabsOn && navigation.kind === "workspace"
@@ -12576,6 +12577,7 @@ function App() {
                             />
                             <DiffRailErrorBoundary>
                               <DiffRail
+                                closeShortcut={chordHint("workspace.toggle_review")}
                                 conversationId={conversation.id}
                                 focusSignal={diffRailFocusSignal}
                                 projects={projects}
@@ -12898,6 +12900,7 @@ function App() {
             {terminalOpen ? (
               <DiffRailErrorBoundary>
                 <DiffRail
+                  closeShortcut={chordHint("workspace.toggle_review")}
                   conversationId={currentConversationId}
                   focusSignal={diffRailFocusSignal}
                   projects={projects}

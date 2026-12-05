@@ -9,6 +9,7 @@ import type {
   BillingPrices,
   BranchStatus,
   BriefSharing,
+  ProjectShipStatus,
   ChatDeltaPayload,
   ChatSendResponse,
   ConversationCompaction,
@@ -699,6 +700,24 @@ export class FixtureTransport implements Transport {
   private agentStatuses: AgentStatusEntry[] = [];
   // The ?environments=1 file is unapproved until local_environment_approve.
   private fixtureEnvironmentApproved = false;
+  // The diff rail ship row (project_ship_status). Stage, Commit and Push
+  // change it as git would. The fixture branch tracks origin/main.
+  private readonly shipStatuses = new Map<string, ProjectShipStatus>();
+
+  private shipRoot(args: Record<string, unknown>): string {
+    const projectId = numberArg(args, "id");
+    const workspace = args.workspaceId;
+    const record = typeof workspace === "string"
+      ? this.state.worktrees.find((entry) =>
+          entry.id === workspace && entry.projectId === projectId && entry.state === "available")
+      : this.state.projects.find((entry) => entry.id === projectId);
+    if (!record) throw new Error("project or workspace is unavailable");
+    return record.rootPath;
+  }
+
+  private shipStatusFor(root: string): ProjectShipStatus {
+    return this.shipStatuses.get(root) ?? { staged: false };
+  }
   private readonly workspaceTabs = createFixtureWorkspaceTabs(() =>
     tabFacts({
       conversations: this.state.conversations,
@@ -2221,10 +2240,26 @@ export class FixtureTransport implements Transport {
         return this.setProjectApprovalPolicy(args);
       case "project_create_draft_pr":
         return "Draft pull request created: https://github.com/example/halv/pull/42";
-      case "project_commit":
+      case "project_commit": {
+        const root = this.shipRoot(args);
+        const status = this.shipStatusFor(root);
+        if (!status.staged) {
+          throw new Error("stage at least one change before committing");
+        }
+        this.shipStatuses.set(root, { staged: false });
         return `[main abc1234] ${stringArg(args, "message")}`;
-      case "project_push":
+      }
+      case "project_push": {
+        this.shipRoot(args);
         return "Branch 'main' set up to track 'origin/main'.";
+      }
+      case "project_ship_status": {
+        const root = this.shipRoot(args);
+        if (root !== stringArg(args, "expectedRoot")) {
+          throw new Error("ship status root does not match the registered project or workspace");
+        }
+        return { ...this.shipStatusFor(root) };
+      }
       case "project_review_snapshot":
       case "project_review_snapshot_for_cwd":
       case "project_review_file_diff":
@@ -2238,6 +2273,11 @@ export class FixtureTransport implements Transport {
               ? item.id === args.projectId
               : requestedCwd?.startsWith(item.rootPath),
           );
+        const shipRoot = requestedCwd ?? project?.rootPath;
+        if (command === "project_review_apply_action" && shipRoot &&
+            (args.action === "stage" || args.action === "unstage")) {
+          this.shipStatuses.set(shipRoot, { staged: args.action === "stage" });
+        }
         const path = typeof args.path === "string" ? args.path : null;
         const fixtureDiff = [
           "diff --git a/src/release.ts b/src/release.ts",
@@ -5149,6 +5189,7 @@ export const fixtureCommandHandlers: Record<
   project_list: routeFixtureCommand("project_list"),
   project_open: routeFixtureCommand("project_open"),
   project_push: routeFixtureCommand("project_push"),
+  project_ship_status: routeFixtureCommand("project_ship_status"),
   project_remove: routeFixtureCommand("project_remove"),
   project_review_apply_action: routeFixtureCommand("project_review_apply_action"),
   project_review_file_diff: routeFixtureCommand("project_review_file_diff"),
