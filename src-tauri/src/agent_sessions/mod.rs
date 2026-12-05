@@ -1131,6 +1131,7 @@ fn check_current_limit_refusal(
     if automatic
         && (!chain.prompt_known
             || chain.tool_activity
+            || chain.partial_output
             || !status
                 .and_then(|entry| entry.stop_failure)
                 .is_some_and(|failure| {
