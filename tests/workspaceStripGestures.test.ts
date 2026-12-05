@@ -182,23 +182,21 @@ test("overflow: the active tab never hides, and no tab that fits is narrower tha
   assert.deepEqual(fit.hidden, ["b", "c"]);
   assert.deepEqual(Object.keys(fit.basis ?? {}).sort(), ["a", "d"]);
   // A strip too narrow for even one tab still shows the active tab, at
-  // the squeezed floor.
+  // width actually available.
   const narrow = fitWorkspaceTabs({ tabs, activeKey: "c", available: 120, gap: 4, moreWidth: 70 });
   assert.deepEqual(narrow.hidden, ["a", "b", "d"]);
-  assert.deepEqual(narrow.basis, { c: 48 });
+  assert.deepEqual(narrow.basis, { c: 46 });
   for (const width of Object.values(fit.basis ?? {})) assert.ok(width >= TAB_MIN_WIDTH_PX);
 });
 
-test("overflow: a shell tab keeps its own width; the draft tab counts as a tab", () => {
+test("overflow: short titles and the draft tab use the same 132 px floor", () => {
   const tabs = [
     { key: "a", natural: 200 },
-    { key: "shell", natural: 80, shell: true },
+    { key: "shell", natural: 80 },
     { key: "draft", natural: 120 },
   ];
   const fit = fitWorkspaceTabs({ tabs, activeKey: "draft", available: 370, gap: 4, moreWidth: 70 });
-  // At their comfortable widths the three need 160 + 80 + 132 + 8 = 380.
-  // Room 296: a (160) + shell (80) = 244; the draft (132) does not fit, so
-  // the shell tab gives way to it: 160 + 4 + 132 = 296.
+  // The first two fit in 296 px. The active draft replaces the shell.
   assert.deepEqual(fit.hidden, ["shell"]);
   assert.deepEqual(fit.basis, { a: 160, draft: 132 });
 });
@@ -208,29 +206,28 @@ test("overflow: in a window too narrow for one tab, the active tab takes the roo
     { key: "a", natural: 200 },
     { key: "b", natural: 180 },
   ];
-  // Room 100 - 70 - 4 = 26 is under the squeezed floor of 48.
+  // Do not assign a larger box than the 26 px of available room.
   const tiny = fitWorkspaceTabs({ tabs, activeKey: "b", available: 100, gap: 4, moreWidth: 70 });
   assert.deepEqual(tiny.hidden, ["a"]);
-  assert.deepEqual(tiny.basis, { b: 48 });
+  assert.deepEqual(tiny.basis, { b: 26 });
   // Room 200 - 70 - 4 = 126 is under the floor of 132.
   const narrow = fitWorkspaceTabs({ tabs, activeKey: "b", available: 200, gap: 4, moreWidth: 70 });
   assert.deepEqual(narrow.basis, { b: 126 });
   assert.deepEqual(narrow.max, { b: 180 });
 });
 
-test("overflow: the compact label stays selected when only it leaves 72 px for the active tab", () => {
+test("overflow: the full label gives way before the active tab goes below 132 px", () => {
   const tabs = ["a", "b", "c"].map((key) => ({ key, natural: 200 }));
   const input = { tabs, activeKey: "b", gap: 4, moreWidth: 70, compactMoreWidth: 30 };
-  // Full leaves 61 px, compact leaves 101 px. Rechecking the fit after
-  // rendering compact must not change the decision to use compact.
-  const compact = fitWorkspaceTabs({ ...input, available: 135 });
+  // Full leaves 131 px; compact leaves 171 px.
+  const compact = fitWorkspaceTabs({ ...input, available: 205 });
   assert.equal(compact.compactMore, true);
   assert.deepEqual(compact.hidden, ["a", "c"]);
-  assert.deepEqual(compact.basis, { b: 101 });
+  assert.deepEqual(compact.basis, { b: 160 });
 
-  const full = fitWorkspaceTabs({ ...input, available: 146 });
+  const full = fitWorkspaceTabs({ ...input, available: 206 });
   assert.equal(full.compactMore, false);
-  assert.deepEqual(full.basis, { b: 72 });
+  assert.deepEqual(full.basis, { b: 132 });
   assert.equal(sameTabFit(compact, { ...compact, compactMore: false }), false);
 });
 

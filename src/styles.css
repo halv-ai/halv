@@ -954,6 +954,8 @@ summary::marker {
 
 .agent-session-pro-hint button {
   flex: none;
+  min-width: 24px;
+  min-height: 24px;
   color: rgb(var(--content-muted));
   font-size: var(--type-body);
   line-height: 1;
@@ -4653,6 +4655,11 @@ summary::marker {
 /* Row actions ("•••") show on hover and on focus only (issue #128, S7). */
 .sidebar-row-actions { opacity: 0; transition: opacity 120ms; }
 
+.sidebar-row-actions > :is(button, summary) {
+  min-width: 24px;
+  min-height: 24px;
+}
+
 .group:hover > .sidebar-row-actions,
 .group:focus-within > .sidebar-row-actions,
 .sidebar-row-actions:focus-within,
@@ -4752,8 +4759,10 @@ summary::marker {
 
 .project-tree-disclosure {
   display: inline-flex;
-  width: 16px;
-  height: 16px;
+  /* Center the target on the 16px lane without moving the glyphs. */
+  width: 24px;
+  height: 24px;
+  margin-inline: -4px;
   flex: none;
   align-items: center;
   justify-content: center;
@@ -5090,8 +5099,6 @@ summary::marker {
   white-space: nowrap;
 }
 
-.workspace-tab[data-shell] { min-width: 72px; }
-
 /* A tab in the "› N more" menu keeps a box of its full width, so the strip
    can measure it, but it takes no room and does not show. */
 .workspace-tab[data-overflow] {
@@ -5274,8 +5281,8 @@ summary::marker {
 
 .workspace-tab-plus-button {
   display: flex;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: max(24px, 1.75rem);
+  height: max(24px, 1.75rem);
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-6);
@@ -5534,19 +5541,40 @@ summary::marker {
 /* One line only: the header keeps its height. */
 .workspace-header-meter .agent-session-savings-compact-note { display: none; }
 
-/* At the desktop minimum, give the meter its own line in the header so
-   two readable tabs and the overflow button stay on the first line. */
+/* Use the header width, which excludes the sidebar. The meter can take
+   up to 24rem. Leave room for one tab, the menu and the header controls
+   before placing the meter on the same line. */
+[data-app-header] { container: workspace-header / inline-size; }
+
+@container workspace-header (width < calc(132px + 42rem)) {
+  [data-app-header] > div:has(> .workspace-header-meter[data-reserved="true"]) {
+    --workspace-meter-line: 100%;
+    --workspace-meter-order: 1;
+    --workspace-meter-padding: 0px;
+  }
+}
+
+/* At the desktop minimum, keep two full titles at the default size. */
 @media (768px <= width < 1024px) {
+  [data-app-header] > div:has(> .workspace-header-meter[data-reserved="true"]) {
+    --workspace-meter-line: 100%;
+    --workspace-meter-order: 1;
+    --workspace-meter-padding: 0px;
+  }
+}
+
+@media (width >= 768px) {
   [data-app-header] > div:has(> .workspace-header-meter[data-reserved="true"]) {
     flex-wrap: wrap;
   }
 
   .workspace-header-meter[data-reserved="true"] {
-    order: 1;
-    flex: 0 0 100%;
-    max-width: none;
+    order: var(--workspace-meter-order, 0);
+    flex-basis: var(--workspace-meter-line, auto);
+    max-width: var(--workspace-meter-line, 24rem);
+    padding-left: var(--workspace-meter-padding, 4px);
+    /* Reserve the second line on other tabs as well. */
     min-height: 24px;
-    padding-left: 0;
   }
 }
 
@@ -5804,7 +5832,7 @@ summary::marker {
 /* The inline rename field of a shell tab (double click). */
 .workspace-tab-rename {
   min-width: 0;
-  height: 1.375rem;
+  height: max(24px, 1.375rem);
   flex: 1 1 auto;
   padding: 0 6px;
   border: 1px solid rgb(var(--accent) / 0.45);

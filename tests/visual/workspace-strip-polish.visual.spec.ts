@@ -115,8 +115,7 @@ test.describe("drag reorder", () => {
 });
 
 test.describe("overflow", () => {
-  // Issue #128, direction A: a tab keeps at least 132 px (a shell tab 72 px)
-  // and its title. The tabs that do not fit go into the "› N more" menu,
+  // Issue #128, direction A: each desktop tab keeps at least 132 px. The tabs that do not fit go into the "› N more" menu,
   // and the active tab always shows.
   test.use({ viewport: { width: 1000, height: 760 } });
 
@@ -137,15 +136,10 @@ test.describe("overflow", () => {
     await expect(more).toHaveAccessibleName(`${hiddenCount} more tabs`);
     await expect(more).toContainText(`${hiddenCount} more`);
     // No shown tab is under its floor, and the more button is a 24 px target.
-    const widths = await strip(page)
-      .locator(".workspace-tab:not([data-overflow])")
-      .evaluateAll((nodes) =>
-        nodes.map((node) => ({
-          shell: node.hasAttribute("data-shell"),
-          width: node.getBoundingClientRect().width,
-        })),
-      );
-    for (const tab of widths) expect(tab.width).toBeGreaterThanOrEqual(tab.shell ? 72 : 132);
+    const widths = await strip(page).getByRole("tab").evaluateAll((nodes) =>
+      nodes.map((node) => node.getBoundingClientRect().width),
+    );
+    for (const width of widths) expect(width).toBeGreaterThanOrEqual(132);
     const moreBox = (await more.boundingBox())!;
     expect(moreBox.height).toBeGreaterThanOrEqual(24);
 

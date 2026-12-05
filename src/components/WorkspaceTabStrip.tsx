@@ -24,7 +24,6 @@ import {
   naturalTabWidth,
   NO_TAB_FIT,
   sameTabFit,
-  SHELL_TAB_MIN_WIDTH_PX,
   TAB_DROP_VERTICAL_SLACK_PX,
   TAB_MIN_WIDTH_PX,
   type DropSide,
@@ -284,7 +283,6 @@ export function WorkspaceTabStrip({
         return {
           key: node.dataset.workspaceTabKey ?? "",
           natural,
-          shell: node.dataset.shell !== undefined,
         };
       },
     );
@@ -305,8 +303,8 @@ export function WorkspaceTabStrip({
     const next = fitWorkspaceTabs({
       tabs: entries,
       activeKey: selectedKey,
-      // The strip pads nothing, so its client width is its content box.
-      available: strip.clientWidth - others,
+      // Keep the fractional width. Rounding up can clip the last tab.
+      available: strip.getBoundingClientRect().width - others,
       gap: listGap,
       moreWidth: moreWidth("full"),
       compactMoreWidth: moreWidth("compact"),
@@ -522,14 +520,14 @@ export function WorkspaceTabStrip({
     const label = t("Close tab {title}", { title });
     return closeHint ? `${label} · ${closeHint}` : label;
   };
-  const tabStyle = (key: string, shell = false) => {
+  const tabStyle = (key: string) => {
     const basis = fit.basis?.[key];
     if (basis === undefined) return undefined;
     const max = fit.max?.[key];
     return {
       flex: `1 1 ${basis}px`,
       // A squeezed tab in a very narrow window goes under its floor.
-      ...(basis < (shell ? SHELL_TAB_MIN_WIDTH_PX : TAB_MIN_WIDTH_PX) ? { minWidth: basis } : {}),
+      ...(basis < TAB_MIN_WIDTH_PX ? { minWidth: basis } : {}),
       ...(max === undefined ? {} : { maxWidth: max }),
     };
   };
@@ -574,7 +572,7 @@ export function WorkspaceTabStrip({
               kind={tab.identity ?? "terminal"}
               overflow={hiddenKeys.has(tab.key)}
               shell={tab.identity === null}
-              style={tabStyle(tab.key, tab.identity === null)}
+              style={tabStyle(tab.key)}
               unread={tab.unread ?? false}
               key={tab.key}
               live={tab.live}
@@ -960,7 +958,7 @@ function TabItem({
   closing: boolean;
   live: boolean;
   draft?: boolean;
-  /** A shell tab: it keeps its terminal icon and a narrower floor. */
+  /** A shell tab keeps its terminal icon. */
   shell?: boolean;
   /** The tab is in the "› N more" menu. It keeps its box for the
    *  measure, but it does not show. */

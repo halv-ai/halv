@@ -201,7 +201,7 @@ function QueuePopover({
       {finishedCount >= 2 ? (
         <footer className="border-t border-surface-border/25 px-3 py-1.5">
           <button
-            className="rounded px-1 py-0.5 text-meta text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
+            className="min-h-[24px] rounded px-1 py-0.5 text-meta text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
             data-attention-mark-all=""
             onClick={() => {
               onMarkAllRead();

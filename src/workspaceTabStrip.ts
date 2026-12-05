@@ -13,8 +13,6 @@ export const TAB_HOVER_SKIP_DELAY_MS = 300;
 /** A drag that leaves the strip by more than this distance drops nothing. */
 export const TAB_DROP_VERTICAL_SLACK_PX = 48;
 
-const OVERFLOW_EPSILON_PX = 1;
-
 // ---------------------------------------------------------------- drag
 
 export function isDragDistance(dx: number, dy: number) {
@@ -102,24 +100,17 @@ export function moveIndexBefore(
 // to a comfortable width (at most 160 px). The tabs that still do not fit
 // go into the "› N more" menu. The active tab always stays in the strip.
 
-/** The narrowest agent or conversation tab. */
+/** The narrowest tab at desktop widths. */
 export const TAB_MIN_WIDTH_PX = 132;
 /** The width that an overflowing strip gives each tab before it hides one. */
 export const TAB_COMFORT_WIDTH_PX = 160;
 /** The widest tab. A longer title ends with an ellipsis. */
 export const TAB_MAX_WIDTH_PX = 240;
-/** The narrowest shell tab. A shell title is short, such as "zsh". */
-export const SHELL_TAB_MIN_WIDTH_PX = 72;
-/** The narrowest active tab in a window too narrow for one whole tab,
- *  such as 375 px: the title then ends with an ellipsis. */
-export const TAB_SQUEEZED_MIN_WIDTH_PX = 48;
 
 export type TabFitEntry = {
   key: string;
   /** The width of the tab with its full title, before the clamp. */
   natural: number;
-  /** A shell tab keeps its own width. */
-  shell?: boolean;
 };
 
 export type TabFit = {
@@ -138,13 +129,11 @@ export type TabFit = {
 export const NO_TAB_FIT: TabFit = { hidden: [], compactMore: false, basis: null, max: null };
 
 function tabNaturalWidth(entry: TabFitEntry) {
-  const min = entry.shell ? SHELL_TAB_MIN_WIDTH_PX : TAB_MIN_WIDTH_PX;
-  return Math.min(TAB_MAX_WIDTH_PX, Math.max(min, Math.ceil(entry.natural)));
+  return Math.min(TAB_MAX_WIDTH_PX, Math.max(TAB_MIN_WIDTH_PX, Math.ceil(entry.natural)));
 }
 
 function tabComfortWidth(entry: TabFitEntry) {
-  const natural = tabNaturalWidth(entry);
-  return entry.shell ? natural : Math.min(natural, TAB_COMFORT_WIDTH_PX);
+  return Math.min(tabNaturalWidth(entry), TAB_COMFORT_WIDTH_PX);
 }
 
 /**
@@ -168,22 +157,22 @@ export function fitWorkspaceTabs(input: {
     (sum, entry, index) => sum + tabNaturalWidth(entry) + (index > 0 ? gap : 0),
     0,
   );
-  if (full <= input.available + OVERFLOW_EPSILON_PX) return NO_TAB_FIT;
+  if (full <= input.available) return NO_TAB_FIT;
 
   const total = (indices: readonly number[]) =>
     indices.reduce((sum, index) => sum + tabComfortWidth(tabs[index]), 0) +
     Math.max(0, indices.length - 1) * gap;
   // Every tab at its comfortable width fits: no tab goes into the menu.
   const all = tabs.map((_, index) => index);
-  if (total(all) <= input.available + OVERFLOW_EPSILON_PX) return shownFit(tabs, all);
+  if (total(all) <= input.available) return shownFit(tabs, all);
 
   const fullRoom = input.available - input.moreWidth - gap;
   const compactWidth = input.compactMoreWidth ?? input.moreWidth;
   // Test the threshold with the full label even when compact is showing.
   // Otherwise gaining room with the compact label can switch it back.
-  const compactMore = fullRoom < SHELL_TAB_MIN_WIDTH_PX && compactWidth < input.moreWidth;
+  const compactMore = fullRoom < TAB_MIN_WIDTH_PX && compactWidth < input.moreWidth;
   const room = compactMore ? input.available - compactWidth - gap : fullRoom;
-  const fits = (indices: readonly number[]) => total(indices) <= room + OVERFLOW_EPSILON_PX;
+  const fits = (indices: readonly number[]) => total(indices) <= room;
   const kept: number[] = [];
   for (let index = 0; index < tabs.length; index += 1) {
     if (!fits([...kept, index])) break;
@@ -201,7 +190,7 @@ export function fitWorkspaceTabs(input: {
     const key = tabs[kept[0]].key;
     return {
       ...fit,
-      basis: { [key]: Math.max(TAB_SQUEEZED_MIN_WIDTH_PX, Math.floor(room)) },
+      basis: { [key]: Math.max(0, Math.floor(room)) },
     };
   }
   return fit;
