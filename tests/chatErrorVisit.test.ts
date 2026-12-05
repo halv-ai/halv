@@ -14,6 +14,7 @@ const makeHandlers = (scope: Record<string, unknown>) => {
   const source = [
     "chatViewKey", "resetChatVisit", "updateChatVisit", "currentChatVisit",
     "publishChatError", "captureChatError", "flushConversationDraft", "sendMessage",
+    "chatSendIsHandoffBlocked", "chatSendIsPending",
     "sendIntoConversationTerminal", "handleCancel", "liveHandoffStopFor", "stopReattachedHandoff",
   ].map((name) => {
     const start = app.search(new RegExp(`\\n  (?:async )?function ${name}\\(`));

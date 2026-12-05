@@ -533,6 +533,11 @@ type HandoffSend = {
   returning?: boolean;
 };
 
+type QueuedAdmission = {
+  isCurrent: () => boolean;
+  consume: () => void;
+};
+
 type SendMessageOptions = {
   handoff?: HandoffSend;
   guidedTask?: boolean;
@@ -1561,6 +1566,7 @@ function App() {
       text: string,
       targetConversationId?: string | null,
       options?: SendMessageOptions,
+      queuedAdmission?: QueuedAdmission,
     ) => Promise<void>
   >(() => Promise.resolve());
   const startNewConversationForProjectRef = useRef<
@@ -1582,7 +1588,7 @@ function App() {
   const firstSubscriptionAttempts = useRef(new Map<string, Promise<void>>());
   const explicitRouteWrites = useRef(new Map<string, Promise<void>>());
   const conversationReadClock = useRef(0);
-  const publishedConversationRead = useRef(0);
+  const chatRoutePublications = useRef(new Map<string, number>());
   // The wallet account that a manual continue chose for one conversation
   // (#126), per agent session backend: a Codex account never goes to a
   // Claude launch. It never changes the active account. It lives until
@@ -1707,6 +1713,7 @@ function App() {
     workspaceId: string;
   } | null>(null);
   const queuedRef = useRef<QueuedMessage[]>([]);
+  const queuedAdmissionsRef = useRef(new Map<QueuedMessage, string | null>());
   const deletedConversationIdsRef = useRef(new Set<string>());
   const lastTodayDateRef = useRef(localDateKey());
   // One window for each conversation and kind of chat banner.
@@ -1980,7 +1987,8 @@ function App() {
     draftsByConversationRef.current.delete(conversationId);
     draftAttachmentsByConversationRef.current.delete(conversationId);
     conversationRequestSettingsRef.current.delete(conversationId);
-    writeChatRouteHold(browserStorage(), conversationId, false);
+    // The restricted send can still use this ID. Removing a draft is not
+    // evidence that the hold is resolved, even after a renderer reload.
     if (currentConversationIdRef.current === conversationId) {
       startComposing();
       setMessages([]);
@@ -1993,7 +2001,16 @@ function App() {
     summary: ConversationSummary | null,
   ) {
     if (summary) {
-      const next = upsertConversation(conversationsRef.current, summary);
+      const current = conversationsRef.current.find((row) => row.id === conversationId);
+      // Saving text does not authorize a route change. Keep the route from
+      // the current row even if the draft reply contains older route fields.
+      const next = upsertConversation(conversationsRef.current, current ? {
+        ...summary,
+        model: current.model,
+        agentBackend: current.agentBackend,
+        agentSessionModel: current.agentSessionModel,
+        subscriptionAccountId: current.subscriptionAccountId,
+      } : summary);
       conversationsRef.current = next;
       setConversations(next);
       return;
@@ -2006,9 +2023,15 @@ function App() {
     operation: Promise<ConversationSummary | null>,
     reportChatError = captureChatError(conversationId),
   ) {
+    const routePublication = chatRoutePublications.current.get(conversationId);
     draftSavePromisesRef.current.set(conversationId, operation);
     void operation
-      .then((summary) => applyDraftSaveResult(conversationId, summary))
+      .then((summary) => {
+        if (draftSavePromisesRef.current.get(conversationId) !== operation ||
+            deletedConversationIdsRef.current.has(conversationId) ||
+            routePublication !== chatRoutePublications.current.get(conversationId)) return;
+        applyDraftSaveResult(conversationId, summary);
+      })
       .catch((error) => reportChatError(errorMessage(error)))
       .finally(() => {
         if (draftSavePromisesRef.current.get(conversationId) === operation) {
@@ -3715,10 +3738,9 @@ function App() {
   }
 
   function publishSavedChatRoute(summary: ConversationSummary, settings: ConversationRequestSettings) {
-    // A list issued before this publication cannot replace the committed route.
-    publishedConversationRead.current = ++conversationReadClock.current;
-    conversationsRef.current = upsertConversation(conversationsRef.current, summary);
-    upsertConversationSummary(summary);
+    // Idle draft replies and lists issued before this commit are not authority.
+    chatRoutePublications.current.set(summary.id, ++conversationReadClock.current);
+    replaceConversations(upsertConversation(conversationsRef.current, summary));
     conversationRequestSettingsRef.current.set(summary.id, settings);
     if (currentConversationIdRef.current === summary.id) {
       setSelectedModel(settings.model);
@@ -5451,13 +5473,14 @@ function App() {
     }
   }
 
-  async function loadConversations() {
+  async function loadConversations(onCurrent?: (rows: ConversationSummary[]) => void) {
     const ticket = ++conversationReadClock.current;
     const rows = await ipc.storage.listConversations();
-    if (ticket > publishedConversationRead.current) {
-      publishedConversationRead.current = ticket;
-      replaceConversations(rows);
-    }
+    // Even a still-pending newer read supersedes this snapshot. Do not hand
+    // it to a route reconciler that could publish it after another await.
+    if (ticket !== conversationReadClock.current) return conversationsRef.current;
+    replaceConversations(rows);
+    onCurrent?.(rows);
     return rows;
   }
 
@@ -7718,52 +7741,6 @@ function App() {
     );
   }
 
-  function takeNextQueuedMessage(turnConversationId: string | null) {
-    const nextIndex = queuedRef.current.findIndex(
-      (item) => {
-        if (
-          item.conversationId === NEW_THREAD ||
-          (item.conversationId !== turnConversationId &&
-            !(turnConversationId !== null && item.conversationId === null))
-        ) {
-          return false;
-        }
-        const target = queuedMessageTarget(item, turnConversationId);
-        return !chatRouteIsHeld(target) && !conversationTurnStore.getSnapshot().runningConversationIds.has(
-          conversationTurnKey(target),
-        );
-      },
-    );
-    if (nextIndex === -1) {
-      return null;
-    }
-    const nextMessage = queuedRef.current[nextIndex];
-    replaceQueuedMessages(
-      queuedRef.current.filter((item) => item.id !== nextMessage.id),
-    );
-    return nextMessage;
-  }
-
-  function takeQueueHead(turnConversationId: string | null) {
-    const nextIndex = queuedRef.current.findIndex((item) => {
-      const target = queuedMessageTarget(item, turnConversationId);
-      return !chatRouteIsHeld(target) && !conversationTurnStore
-        .getSnapshot()
-        .runningConversationIds.has(conversationTurnKey(target));
-    });
-    if (nextIndex === -1) {
-      return null;
-    }
-    const nextMessage = queuedRef.current[nextIndex];
-    if (!nextMessage) {
-      return null;
-    }
-    replaceQueuedMessages(
-      queuedRef.current.filter((item) => item.id !== nextMessage.id),
-    );
-    return nextMessage;
-  }
-
   function queuedMessageTarget(
     item: QueuedMessage,
     fallbackConversationId: string | null,
@@ -7774,44 +7751,90 @@ function App() {
     return item.conversationId ?? fallbackConversationId;
   }
 
-  function dispatchQueuedMessage(
+  function chatSendIsHandoffBlocked(conversationId: string | null, handoff?: HandoffSend) {
+    return Boolean(
+      liveHandoffStopFor(conversationId) ||
+      (conversationId && (reattachedHandoffs.current.has(conversationId) ||
+        (replaying.current.has(conversationId) && !handoff))),
+    );
+  }
+
+  function chatSendIsPending(conversationId: string | null) {
+    return conversationSendRoute(
+      conversationId,
+      conversationTurnStore.getSnapshot().runningConversationIds,
+      NEW_THREAD,
+    ) === "queue" || conversationTurnState(conversationId)?.cancelAndRevertPending === true;
+  }
+
+  function findQueuedMessage(
+    turnConversationId: string | null,
+    newThreadOnly: boolean,
+    refusedTargets: ReadonlySet<string | null>,
+  ) {
+    const reservedTargets = new Set(queuedAdmissionsRef.current.values());
+    const eligible = (item: QueuedMessage) => {
+      const target = queuedMessageTarget(item, turnConversationId);
+      return !queuedAdmissionsRef.current.has(item) && !reservedTargets.has(target) &&
+        !refusedTargets.has(target) && !chatRouteIsHeld(target) &&
+        !chatSendIsHandoffBlocked(target) && !chatSendIsPending(target);
+    };
+    if (newThreadOnly) {
+      return queuedRef.current.find((item) => item.conversationId === NEW_THREAD && eligible(item));
+    }
+    return queuedRef.current.find((item) => item.conversationId !== NEW_THREAD &&
+      (item.conversationId === turnConversationId || item.conversationId === null) && eligible(item)) ??
+      queuedRef.current.find(eligible);
+  }
+
+  async function dispatchQueuedMessage(
     queuedMessage: QueuedMessage,
     fallbackConversationId: string | null,
+    refusedTargets: Set<string | null>,
   ) {
-    const targetConversationId = queuedMessageTarget(
-      queuedMessage,
-      fallbackConversationId,
-    );
-    void sendMessageRef.current(queuedMessage.text, targetConversationId, {
-      origin: queuedMessage.origin ?? "user",
-      mentions: queuedMessage.mentions,
-      attachments: queuedMessage.attachments,
-      pinnedProjectId: queuedMessage.pinnedProjectId,
-      pinnedWorkspaceId: queuedMessage.pinnedWorkspaceId,
-    });
+    const targetConversationId = queuedMessageTarget(queuedMessage, fallbackConversationId);
+    queuedAdmissionsRef.current.set(queuedMessage, targetConversationId);
+    let consumed = false;
+    try {
+      await sendMessageRef.current(queuedMessage.text, targetConversationId, {
+        origin: queuedMessage.origin ?? "user",
+        mentions: queuedMessage.mentions,
+        attachments: queuedMessage.attachments,
+        pinnedProjectId: queuedMessage.pinnedProjectId,
+        pinnedWorkspaceId: queuedMessage.pinnedWorkspaceId,
+      }, {
+        isCurrent: () => queuedRef.current.includes(queuedMessage),
+        consume: () => {
+          consumed = true;
+          queuedAdmissionsRef.current.delete(queuedMessage);
+          replaceQueuedMessages(queuedRef.current.filter((item) => item !== queuedMessage));
+        },
+      });
+    } finally {
+      queuedAdmissionsRef.current.delete(queuedMessage);
+    }
+    if (consumed) return;
+
+    // Do not retry this conversation in the same drain, even if the guard
+    // clears or there are more items for it. Leave its queue in place.
+    refusedTargets.add(targetConversationId);
+    const next = findQueuedMessage(fallbackConversationId, false, refusedTargets);
+    if (next) await dispatchQueuedMessage(next, fallbackConversationId, refusedTargets);
   }
 
   function dispatchQueuedNewThreadMessage() {
-    const nextMessage = queuedRef.current.find(
-      (item) => item.conversationId === NEW_THREAD,
-    );
-    if (!nextMessage) {
-      return false;
-    }
-    replaceQueuedMessages(
-      queuedRef.current.filter((item) => item.id !== nextMessage.id),
-    );
-    dispatchQueuedMessage(nextMessage, null);
+    const refusedTargets = new Set<string | null>();
+    const next = findQueuedMessage(null, true, refusedTargets);
+    if (!next) return false;
+    void dispatchQueuedMessage(next, null, refusedTargets);
     return true;
   }
 
   function dispatchNextQueuedMessage(turnConversationId: string | null): boolean {
-    const nextQueuedMessage =
-      takeNextQueuedMessage(turnConversationId) ?? takeQueueHead(turnConversationId);
-    if (!nextQueuedMessage) {
-      return false;
-    }
-    dispatchQueuedMessage(nextQueuedMessage, turnConversationId);
+    const refusedTargets = new Set<string | null>();
+    const next = findQueuedMessage(turnConversationId, false, refusedTargets);
+    if (!next) return false;
+    void dispatchQueuedMessage(next, turnConversationId, refusedTargets);
     return true;
   }
 
@@ -7819,33 +7842,25 @@ function App() {
     text: string,
     targetConversationId?: string | null,
     options: SendMessageOptions = {},
+    queuedAdmission?: QueuedAdmission,
   ) {
     const trimmedText = text.trim();
     const attachments = options.attachments ?? [];
     if (!trimmedText && attachments.length === 0) {
+      queuedAdmission?.consume();
       return;
     }
     const startingConversationId =
       targetConversationId !== undefined
         ? targetConversationId
         : conversationTargetForNewInput();
-    if (liveHandoffStopFor(startingConversationId) ||
-        (startingConversationId && (reattachedHandoffs.current.has(startingConversationId) ||
-          (replaying.current.has(startingConversationId) && !options.handoff)))) return;
+    if (chatSendIsHandoffBlocked(startingConversationId, options.handoff)) return;
     const chatErrorVisit = conversationTargetForNewInput() === startingConversationId
       ? currentChatVisit() : undefined;
     const reportChatError = (message: string | null) => publishChatError(chatErrorVisit, message);
     const startingTurnKey = conversationTurnKey(startingConversationId);
-    const startingTurnState = conversationTurnState(startingConversationId);
-    if (
-      conversationSendRoute(
-        startingConversationId,
-        conversationTurnStore.getSnapshot().runningConversationIds,
-        NEW_THREAD,
-      ) === "queue" ||
-      startingTurnState?.cancelAndRevertPending
-    ) {
-      if (options.queueIfPending) {
+    if (chatSendIsPending(startingConversationId)) {
+      if (options.queueIfPending && !queuedAdmission) {
         enqueueMessage(
           trimmedText,
           startingConversationId ?? NEW_THREAD,
@@ -7872,12 +7887,19 @@ function App() {
       } catch {
         return;
       }
+    }
+    if (queuedAdmission && !queuedAdmission.isCurrent()) return;
+    if (startingConversationId) {
       if (chatRouteIsHeld(startingConversationId)) {
         reportChatError(t("The subscription route was not confirmed. Choose a model before sending again."));
         return;
       }
-      if (liveHandoffStopFor(startingConversationId) || reattachedHandoffs.current.has(startingConversationId) ||
-          (options.handoff && runningTurnKeyForView(startingConversationId))) return;
+      if (
+        liveHandoffStopFor(startingConversationId) ||
+        reattachedHandoffs.current.has(startingConversationId) ||
+        (options.handoff && runningTurnKeyForView(startingConversationId)) ||
+        (queuedAdmission && (replaying.current.has(startingConversationId) || chatSendIsPending(startingConversationId)))
+      ) return;
     }
 
     // A new request hides the stop card. A continue keeps it, so that a
@@ -7971,6 +7993,8 @@ function App() {
         const launch = target && handoffLaunch(target, provider === "claude" ? requestModel : modelsRef.current.find((model) => model.agentBackend === "claude_session")?.id ?? "");
         const model = launch && modelsRef.current.find((model) => model.agentBackend === launch.agentBackend && requestModelForChatModel(model, model.id) === launch.model);
         if (!launch || !model) {
+          // An unavailable subscription is a send error, not a held route.
+          queuedAdmission?.consume();
           reportChatError(t("No connected subscription is available. Check the usage limits in AI connections."));
           return;
         }
@@ -7999,12 +8023,14 @@ function App() {
         ? ({ kind: "chat" } as const)
         : resolveInputRoute(trimmedText, requestProjectId);
     if (inputRoute.kind === "blocked_shell") {
+      queuedAdmission?.consume();
       if (inputRoute.reason === "project_required") {
         reportChatError(t("Shell mode requires a project."));
       }
       return;
     }
     if (inputRoute.kind === "shell" && attachments.length > 0) {
+      queuedAdmission?.consume();
       reportChatError(
         t("Image attachments are only available for chat messages, not shell commands."),
       );
@@ -8017,6 +8043,8 @@ function App() {
       reportChatError(t("The subscription route was not confirmed. Choose a model before sending again."));
       return;
     }
+    // The route and draft checks are complete. This send now owns the item.
+    queuedAdmission?.consume();
     let finishFirstSubscriptionAttempt: () => void = () => {};
     if (firstSubscriptionId) {
       const attempt = new Promise<void>((resolve) => { finishFirstSubscriptionAttempt = resolve; });
@@ -8138,10 +8166,10 @@ function App() {
     // The candidate stays local to this send. An IPC error can happen on
     // either side of the native route write, so only a fresh summary can
     // promote it to a reusable composer route.
-    const reconcileFirstSubscriptionRoute = (conversationId: string, rows: ConversationSummary[] | null) => {
+    const reconcileFirstSubscriptionRoute = (conversationId: string, rows: ConversationSummary[]) => {
       if (conversationId !== firstSubscriptionId || explicitRouteWrites.current.has(conversationId) ||
           deletedConversationIdsRef.current.has(conversationId)) return;
-      const saved = rows?.find((row) => row.id === conversationId);
+      const saved = rows.find((row) => row.id === conversationId);
       if (!saved || !matchesChatSubscriptionRoute(saved, {
         conversationId, agentBackend: requestAgentBackend, accountId: requestAccountId, model: requestModel,
       })) return;
@@ -8302,8 +8330,8 @@ function App() {
       }
       appendSkippedMentionNotices(response.conversationId, response.skippedMentions);
       if (firstSubscriptionId) {
-        const rows = await loadConversations().catch(() => null);
-        reconcileFirstSubscriptionRoute(response.conversationId, rows);
+        await loadConversations((rows) => reconcileFirstSubscriptionRoute(response.conversationId, rows))
+          .catch(() => undefined);
       }
       if (turnIsVisible(response.conversationId)) {
         switchComposerDraft(response.conversationId, true);
@@ -8364,8 +8392,8 @@ function App() {
         }
       }
       if (firstSubscriptionId) {
-        const rows = await loadConversations().catch(() => null);
-        reconcileFirstSubscriptionRoute(firstSubscriptionId, rows);
+        const rows = await loadConversations((current) => reconcileFirstSubscriptionRoute(firstSubscriptionId, current))
+          .catch(() => null);
         if (!requestConversationId && pendingNewTurn && rows?.some((row) => row.id === firstSubscriptionId)) {
           resolvePendingNewTurnConversation(pendingNewTurn, firstSubscriptionId);
           requestConversationId = firstSubscriptionId;
@@ -9003,7 +9031,7 @@ function App() {
         draftSaveTimersRef.current.delete(conversationId);
       }
       await ipc.storage.deleteConversation({ conversationId });
-      writeChatRouteHold(browserStorage(), conversationId, false);
+      // Deletion is not route proof. A pending first Send may still use the ID.
       conversationTurnStore.forgetNativeContextReset(conversationId);
       if (tabsOn) {
         const wasVisible = conversationId === currentConversationIdRef.current;
