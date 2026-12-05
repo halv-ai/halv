@@ -8838,6 +8838,7 @@ mod tests {
             let replacement = "uncommitted-replacement";
             let neighbor = "unrelated-shell";
             let scope = "panel:global";
+            let meta = continuation_record(replacement);
             let pin = TerminalClaudePin {
                 account_id: "test-b".into(),
                 permission_mode: "read_only".into(),
@@ -8849,9 +8850,9 @@ mod tests {
                 lane: "claude_subscription",
                 mode: "terminal_embedded",
                 ponytail_mode: None,
-                project_id: None,
-                conversation_id: None,
-                cwd: "/tmp",
+                project_id: meta.project_id,
+                conversation_id: meta.conversation_id.as_deref(),
+                cwd: &meta.cwd,
                 cli_session_id: Some(CLI_SESSION),
                 custom_title: None,
                 default_title: "Claude 1",
@@ -8873,7 +8874,8 @@ mod tests {
                     layout.clone(),
                     vec![serde_json::from_value(serde_json::json!({
                         "paneId": "logical-pane", "sessionId": source,
-                        "projectName": "fixture", "cwd": "/tmp", "executionProfile": "full_access",
+                        "projectId": meta.project_id, "conversationId": meta.conversation_id,
+                        "projectName": "fixture", "cwd": meta.cwd, "executionProfile": "full_access",
                         "agentKind": "claude", "laneKind": "claude_subscription",
                         "cliSessionId": CLI_SESSION, "cols": 80, "rows": 24,
                     }))
