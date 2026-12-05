@@ -53,6 +53,7 @@ use turn_diff::{
 };
 #[cfg(test)]
 use turn_diff::{init_git_repo, run_git};
+use uuid::Uuid;
 
 const CHAT_DELTA_EVENT: &str = "chat_delta";
 const DEFAULT_MODEL: &str = "gpt-5.5";
@@ -1910,6 +1911,7 @@ pub async fn chat_send(
     fresh_session: Option<bool>,
     automatic_continuation: Option<bool>,
     subscription_only: Option<bool>,
+    handoff_request_id: Option<Uuid>,
 ) -> Result<ChatSendResponse, ChatSendError> {
     // Keep the IPC field for compatibility. Sends no longer use a local counter.
     let _ = user_initiated;
@@ -1925,6 +1927,7 @@ pub async fn chat_send(
         fresh_session: fresh_session.unwrap_or(false),
         automatic_continuation: automatic_continuation.unwrap_or(false),
         subscription_only: subscription_only.unwrap_or(false),
+        handoff_request_id,
     };
     launch.validate_request(conversation_id.is_some())?;
     let text = text.trim().to_string();
@@ -4549,12 +4552,28 @@ pub async fn chat_cancel(
     chat: tauri::State<'_, ChatManager>,
     agent_sessions: tauri::State<'_, AgentSessionManager>,
     conversation_id: String,
+    handoff_attempt_id: Option<Uuid>,
 ) -> Result<(), String> {
-    let _ = chat.cancel(&conversation_id);
-    // A handoff to another session does not run through the chat manager.
-    // The Stop reaches only the handoff that holds this conversation.
-    let _ = agent_sessions.cancel_handoff(&conversation_id);
+    chat_cancel_inner(
+        chat.inner(),
+        agent_sessions.inner(),
+        &conversation_id,
+        handoff_attempt_id,
+    );
     Ok(())
+}
+
+pub(crate) fn chat_cancel_inner(
+    chat: &ChatManager,
+    agent_sessions: &AgentSessionManager,
+    conversation_id: &str,
+    handoff_attempt_id: Option<Uuid>,
+) {
+    if let Some(attempt_id) = handoff_attempt_id {
+        let _ = agent_sessions.cancel_handoff(conversation_id, attempt_id);
+    } else {
+        let _ = chat.cancel(conversation_id);
+    }
 }
 
 #[tauri::command]
@@ -18785,6 +18804,24 @@ mod tests {
                 connection.query_row("SELECT COUNT(*) FROM commands", [], |row| row.get(0))
             })
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_handoff_stop_does_not_fall_back_to_an_ordinary_chat_request() {
+        let chat = ChatManager::new();
+        let agent_sessions = AgentSessionManager::default();
+        let conversation = "conversation";
+        let request = chat.try_register_request(conversation, None).unwrap();
+
+        chat_cancel_inner(
+            &chat,
+            &agent_sessions,
+            conversation,
+            Some(Uuid::from_u128(1)),
+        );
+        assert!(!request.cancel.load(Ordering::SeqCst));
+        chat_cancel_inner(&chat, &agent_sessions, conversation, None);
+        assert!(request.cancel.load(Ordering::SeqCst));
     }
 
     #[test]

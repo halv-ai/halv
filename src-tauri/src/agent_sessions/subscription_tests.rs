@@ -488,6 +488,7 @@ fn automatic_codex_replay_starts_a_new_thread_even_with_a_verified_target() {
             subscription_only: true,
             automatic_continuation: index == 2,
             fresh_session: index == 2,
+            ..ConversationLaunch::default()
         };
         let mut send = std::pin::pin!(manager.send_conversation_message_through(
             ConversationTransport::InMemory(&transport),

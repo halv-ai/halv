@@ -58,6 +58,7 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
+use uuid::Uuid;
 
 #[cfg(test)]
 use adapter::PermissionFlags;
@@ -1820,6 +1821,8 @@ pub(crate) struct ConversationLaunch {
     pub automatic_continuation: bool,
     /// Verify billing without changing the ordinary prompt into a preview.
     pub subscription_only: bool,
+    /// Correlates a fresh send with its handoff claim.
+    pub handoff_request_id: Option<Uuid>,
 }
 
 impl ConversationLaunch {
@@ -1828,6 +1831,9 @@ impl ConversationLaunch {
     }
 
     pub(crate) fn validate_request(&self, has_conversation: bool) -> AgentSessionResult<()> {
+        if self.handoff_request_id.is_some() && !self.fresh_session {
+            return Err("A handoff request ID requires a fresh session.".to_string());
+        }
         if self.automatic_continuation
             && (!has_conversation || !self.fresh_session || self.account_id.is_none())
         {
@@ -4189,15 +4195,20 @@ const HANDOFF_CANCEL_GRACE: Duration = Duration::from_secs(5);
 /// The handoffs that hold a conversation, by conversation ID.
 #[derive(Default)]
 struct HandoffRegistry {
-    next_claim: u64,
     active: HashMap<String, ActiveHandoff>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingHandoffDescriptor {
+    attempt_id: Uuid,
+    request_id: Option<Uuid>,
+    text: String,
+}
+
 struct ActiveHandoff {
-    claim: u64,
-    prompt: String,
-    /// Set once by a Stop of this conversation. Only the send that holds
-    /// the claim reads it.
+    descriptor: PendingHandoffDescriptor,
+    /// Only a Stop with the matching attempt ID sets this flag.
     cancel: tokio::sync::watch::Sender<bool>,
     destination: Weak<ManagedAgentSession>,
 }
@@ -4208,7 +4219,7 @@ struct ActiveHandoff {
 pub(crate) struct HandoffClaim {
     handoffs: Arc<Mutex<HandoffRegistry>>,
     conversation_id: String,
-    claim: u64,
+    attempt_id: Uuid,
     cancel: tokio::sync::watch::Receiver<bool>,
 }
 
@@ -4232,7 +4243,7 @@ impl HandoffClaim {
         *self.cancel.borrow()
     }
 
-    /// Resolves when a Stop of this conversation arrives.
+    /// Resolves when a Stop for this attempt arrives.
     async fn cancelled(&self) {
         let mut cancel = self.cancel.clone();
         if cancel.wait_for(|requested| *requested).await.is_err() {
@@ -4252,7 +4263,7 @@ impl Drop for HandoffClaim {
         if handoffs
             .active
             .get(&self.conversation_id)
-            .is_some_and(|active| active.claim == self.claim)
+            .is_some_and(|active| active.descriptor.attempt_id == self.attempt_id)
         {
             handoffs.active.remove(&self.conversation_id);
         }
@@ -4603,21 +4614,21 @@ impl AgentSessionManager {
             .ok_or_else(|| format!("agent session `{id}` was not found"))
     }
 
-    /// The prompt of the handoff that holds this conversation. It stays set
-    /// until the handoff turn returns, so it also covers the reply commit.
-    fn pending_handoff_prompt(&self, conversation_id: &str) -> Option<String> {
+    /// The descriptor stays available until the handoff turn returns.
+    fn pending_handoff(&self, conversation_id: &str) -> Option<PendingHandoffDescriptor> {
         self.handoffs
             .lock()
             .expect("handoff registry lock poisoned")
             .active
             .get(conversation_id)
-            .map(|active| active.prompt.clone())
+            .map(|active| active.descriptor.clone())
     }
 
     fn claim_handoff(
         &self,
         conversation_id: &str,
-        prompt: &str,
+        text: &str,
+        request_id: Option<Uuid>,
     ) -> AgentSessionResult<HandoffClaim> {
         let mut handoffs = self
             .handoffs
@@ -4626,14 +4637,16 @@ impl AgentSessionManager {
         if handoffs.active.contains_key(conversation_id) {
             return Err(HANDOFF_IN_PROGRESS.to_string());
         }
-        handoffs.next_claim += 1;
-        let claim = handoffs.next_claim;
+        let attempt_id = Uuid::new_v4();
         let (cancel, cancel_receiver) = tokio::sync::watch::channel(false);
         handoffs.active.insert(
             conversation_id.to_string(),
             ActiveHandoff {
-                claim,
-                prompt: prompt.to_string(),
+                descriptor: PendingHandoffDescriptor {
+                    attempt_id,
+                    request_id,
+                    text: text.to_string(),
+                },
                 cancel,
                 destination: Weak::new(),
             },
@@ -4641,22 +4654,22 @@ impl AgentSessionManager {
         Ok(HandoffClaim {
             handoffs: Arc::clone(&self.handoffs),
             conversation_id: conversation_id.to_string(),
-            claim,
+            attempt_id,
             cancel: cancel_receiver,
         })
     }
 
-    /// Asks the handoff that holds this conversation to stop. It reaches
-    /// only that claim: the send that holds it ends its own turn and the
-    /// session that it opened, then releases the claim. Other conversations,
-    /// accounts and terminals are not touched. Returns false when no handoff
-    /// holds the conversation.
-    pub(crate) fn cancel_handoff(&self, conversation_id: &str) -> bool {
+    /// Stops only the matching attempt in this conversation.
+    pub(crate) fn cancel_handoff(&self, conversation_id: &str, attempt_id: Uuid) -> bool {
         let handoffs = self
             .handoffs
             .lock()
             .expect("handoff registry lock poisoned");
-        let Some(active) = handoffs.active.get(conversation_id) else {
+        let Some(active) = handoffs
+            .active
+            .get(conversation_id)
+            .filter(|active| active.descriptor.attempt_id == attempt_id)
+        else {
             return false;
         };
         if let Some(destination) = active.destination.upgrade() {
@@ -4669,7 +4682,13 @@ impl AgentSessionManager {
     /// Rejects a turn or a history change while a handoff holds the
     /// conversation. Call it before any change to storage or sessions.
     pub(crate) fn ensure_no_active_handoff(&self, conversation_id: &str) -> AgentSessionResult<()> {
-        if self.pending_handoff_prompt(conversation_id).is_some() {
+        if self
+            .handoffs
+            .lock()
+            .expect("handoff registry lock poisoned")
+            .active
+            .contains_key(conversation_id)
+        {
             return Err(HANDOFF_IN_PROGRESS.to_string());
         }
         Ok(())
@@ -4988,7 +5007,7 @@ impl AgentSessionManager {
         // A handoff holds the conversation until this turn returns. Any other
         // turn stops here, before it can end or replace the handoff session.
         let handoff_claim = if handoff_backend.is_some() {
-            Some(self.claim_handoff(conversation_id, text)?)
+            Some(self.claim_handoff(conversation_id, text, launch.handoff_request_id)?)
         } else {
             self.ensure_no_active_handoff(conversation_id)?;
             None
@@ -8558,8 +8577,8 @@ fn shared_proxy_port_from_status(
 pub fn agent_session_pending_handoff(
     manager: tauri::State<'_, AgentSessionManager>,
     conversation_id: String,
-) -> Option<String> {
-    manager.pending_handoff_prompt(&conversation_id)
+) -> Option<PendingHandoffDescriptor> {
+    manager.pending_handoff(&conversation_id)
 }
 
 #[tauri::command]
