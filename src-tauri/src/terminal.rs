@@ -3993,20 +3993,69 @@ fn unattachable_supervisor_session(error: &str) -> bool {
     supervisor_not_found(error) || error == "terminal session is not running"
 }
 
+fn restore_panel_bindings(
+    scope: &str,
+    panel: &mut TerminalPanelState,
+    storage: &Storage,
+) -> TerminalResult<()> {
+    let Some(owner) = scope.strip_prefix("halv.terminal-layout.v1:") else {
+        return Ok(());
+    };
+    let mut claimed = panel
+        .panes
+        .iter()
+        .map(|pane| pane.session_id.clone())
+        .collect::<std::collections::HashSet<_>>();
+    for pane in &mut panel.panes {
+        if pane.agent_kind.as_deref() != Some("claude") {
+            continue;
+        }
+        let in_scope = if let Some(conversation) = owner.strip_prefix("conversation:") {
+            pane.conversation_id.as_deref() == Some(conversation)
+        } else if let Some(project) = owner.strip_prefix("project:") {
+            pane.conversation_id.is_none()
+                && project.parse::<i64>().ok() == pane.project_id
+                && pane.project_id.is_some()
+        } else {
+            owner.starts_with("agent:")
+                || (pane.conversation_id.is_none()
+                    && (owner.starts_with("workspace:") || owner == "panel:global"))
+        };
+        if !in_scope {
+            continue;
+        }
+        if let Some((successor, cli_id)) = storage
+            .terminal_claude_restore_successor(pane)
+            .map_err(|error| format!("failed to read saved Claude pane binding: {error}"))?
+        {
+            if !claimed.insert(successor.clone()) {
+                continue;
+            }
+            pane.session_id = successor;
+            pane.cli_session_id = Some(cli_id);
+            // Scrollback belongs to a launch, not to its durable pane ID.
+            pane.scrollback.clear();
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) fn terminal_restore_read(
     manager: tauri::State<'_, TerminalManager>,
+    storage: tauri::State<'_, Storage>,
     scope: String,
 ) -> TerminalResult<Option<TerminalPanelState>> {
     if scope.trim().is_empty() {
         return Err("terminal restore scope cannot be empty".to_string());
     }
-    let panel = manager
+    let mut panel = manager
         .persistence
         .lock()
         .expect("terminal persistence lock poisoned")
         .panel(&scope);
-    if let Some(panel) = &panel {
+    if let Some(panel) = &mut panel {
+        restore_panel_bindings(&scope, panel, &storage)?;
         log_restore_shape("read", &scope, &panel.layout, panel.panes.len());
     }
     Ok(panel)
@@ -8837,8 +8886,11 @@ mod tests {
             let source = "old-layout";
             let replacement = "uncommitted-replacement";
             let neighbor = "unrelated-shell";
-            let scope = "panel:global";
             let meta = continuation_record(replacement);
+            let scope = &format!(
+                "halv.terminal-layout.v1:conversation:{}",
+                meta.conversation_id.as_deref().unwrap()
+            );
             let pin = TerminalClaudePin {
                 account_id: "test-b".into(),
                 permission_mode: "read_only".into(),
@@ -8967,14 +9019,34 @@ mod tests {
                         }
                     ))
                 );
-                let panel = TerminalPersistence::open(&proxy.dir)
+                let mut panel = TerminalPersistence::open(&proxy.dir)
                     .unwrap()
                     .panel(scope)
                     .unwrap();
+                assert_eq!(panel.panes[0].session_id, source);
+                let mut wrong_owner = panel.clone();
+                restore_panel_bindings(
+                    "halv.terminal-layout.v1:conversation:other",
+                    &mut wrong_owner,
+                    &storage,
+                )
+                .unwrap();
+                assert_eq!(wrong_owner, panel);
+                let mut wrong_cwd = panel.clone();
+                wrong_cwd.panes[0].cwd.push_str("/other");
+                restore_panel_bindings(scope, &mut wrong_cwd, &storage).unwrap();
+                assert_eq!(wrong_cwd.panes[0].session_id, source);
+
+                restore_panel_bindings(scope, &mut panel, &storage).unwrap();
                 assert_eq!(panel.layout, layout);
                 assert_eq!(panel.panes.len(), 1);
-                assert_eq!(panel.panes[0].session_id, source);
+                assert_eq!(
+                    panel.panes[0].session_id,
+                    if committed { replacement } else { source }
+                );
+                assert_eq!(panel.panes[0].cli_session_id.as_deref(), Some(CLI_SESSION));
                 assert_eq!(panel.panes[0].pane_id, "logical-pane");
+                assert_eq!(persisted.panel(scope).unwrap().panes[0].session_id, source);
                 assert_eq!(
                     restarted.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION), true),
                     Err(UNKNOWN_OPENS_ERROR.into())

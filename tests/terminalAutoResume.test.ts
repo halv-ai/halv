@@ -203,16 +203,27 @@ test("a published replacement reuses the original pane in a stale layout", () =>
   );
   assert.deepEqual(beforeCommit.paneSessionIds, bindings);
   assert.equal(beforeCommit.appendablePaneIds.size, 0);
+  const committedBindings = { ...bindings, "logical-pane": replacement.id };
   const afterCommit = reconcileListedTerminalPanes(
-    [neighbor, replacement], bindings, restored,
-    [{ session: { id: replacement.id, cliSessionId: "native-claude-id" } }],
-    new Set(), noNewPane,
+    [neighbor, replacement], committedBindings, restored, [], new Set(), noNewPane,
   );
-  assert.deepEqual(afterCommit.paneSessionIds, {
-    "logical-pane": replacement.id,
-    "neighbor-pane": neighbor.id,
+  assert.deepEqual(afterCommit.rows, [neighbor, replacement]);
+  assert.deepEqual(afterCommit.paneSessionIds, committedBindings);
+  assert.equal(afterCommit.appendablePaneIds.size, 0);
+});
+
+test("a pinned launch cannot claim another pane by CLI session ID alone", () => {
+  const launch = terminalSession("unlinked-launch", "running");
+  const result = reconcileListedTerminalPanes(
+    [launch], { "logical-pane": "old-launch" },
+    { "logical-pane": { cliSessionId: "shared-native-id" } },
+    [{ session: { id: launch.id, cliSessionId: "shared-native-id", pinnedAccountId: "local-b" } }],
+    new Set(), () => "other-pane",
+  );
+  assert.deepEqual(result.paneSessionIds, {
+    "logical-pane": "old-launch",
+    "other-pane": launch.id,
   });
-  assert.deepEqual([...afterCommit.appendablePaneIds], ["logical-pane"]);
 });
 
 test("four live terminals ignore four stale failed terminals", () => {

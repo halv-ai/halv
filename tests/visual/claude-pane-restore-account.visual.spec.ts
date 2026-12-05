@@ -2,9 +2,13 @@ import { expect, test, type Page } from "@playwright/test";
 import type { WalletState } from "../../src/accountWallet.ts";
 import type { AgentSession } from "../../src/agentSessions.ts";
 import type { HarnessTerminalRestartWindow } from "../../src/harness/mock-ipc.ts";
+import { PROJECT_TREE_DOCS_CONVERSATION_ID, PROJECT_TREE_SESSION_IDS, SECOND_DOCS_PANE_ID } from "../../src/harness/project-tree.ts";
 import { nativeWalletState } from "../../src/harness/wallet-fixtures.ts";
 import { FIXED_VISUAL_NOW } from "../../src/harness/states.ts";
 import type { TerminalUsageLimit } from "../../src/terminalLimitContinue.ts";
+import type { TerminalPanelLayoutSnapshot } from "../../src/terminalLayout.ts";
+import type { TerminalPanelState } from "../../src/terminalRestore.ts";
+import { openVisualState } from "./capture";
 import { activeTab, openWorkspaceTabs, openWorkspaceTabsWithShells, strip, stripTab, tabBody, treeRow } from "./workspaceTabsProbe";
 
 test.beforeEach(async ({ context, baseURL }) => {
@@ -320,3 +324,230 @@ test("a v1 Claude layout with no native pin still resumes using the active accou
   expect(session?.pinnedAccountId).toBeUndefined();
   await expect(tabBody(page, PARKED_CONVERSATION).locator(`.terminal-pane[data-terminal-session-id="${session!.id}"]`)).toBeVisible();
 });
+
+const STARTUP_CONVERSATION = PROJECT_TREE_DOCS_CONVERSATION_ID;
+const STARTUP_SCOPE = `halv.terminal-layout.v1:conversation:${STARTUP_CONVERSATION}`;
+const STARTUP_SOURCE = "startup-claude-source";
+const STARTUP_REPLACEMENT = SECOND_DOCS_PANE_ID;
+const STARTUP_NEIGHBOR = PROJECT_TREE_SESSION_IDS.docs;
+const STARTUP_CLI = "startup-claude-cli";
+const STARTUP_LAYOUT: TerminalPanelLayoutSnapshot = {
+  version: 1,
+  activeTabId: "startup-tab",
+  activeLeafId: "startup-source-pane",
+  tabs: [{
+    tabId: "startup-tab",
+    root: {
+      type: "split", direction: "vertical", ratio: 0.37,
+      first: { type: "leaf", leafId: "startup-source-pane" },
+      second: { type: "leaf", leafId: "startup-neighbor-pane" },
+    },
+  }],
+};
+
+type StartupOrder = "terminal list first" | "agent store first";
+type StartupFrame = { panes: string[]; split: string[][] | null };
+type StartupProbe = {
+  agentListReplied: boolean;
+  agentPublished: boolean;
+  probeHeld: boolean;
+  restoreRead: boolean;
+  publicationAtFirstPanelList: boolean | null;
+  frames: StartupFrame[];
+  writes: Parameters<Ipc["terminal"]["restoreWrite"]>[0][];
+  unexpectedCalls: string[];
+  releaseProbe: () => void;
+};
+type StartupWindow = Window & {
+  __installStartupRecoveryProbe: () => Promise<void>;
+  __startupRecovery: StartupProbe;
+  __harnessCommittedTerminalSuccessor: {
+    scope: string; paneId: string; sourceId: string; successor: AgentSession;
+  };
+};
+
+async function observeStartupRecovery(page: Page, order: StartupOrder) {
+  await page.addInitScript((fixture) => {
+    const harness = window as unknown as StartupWindow;
+    harness.__installStartupRecoveryProbe = async () => {
+      const agentPath = "/src/agentSessions.ts";
+      const { agentSessionStore } = await import(agentPath) as typeof import("../../src/agentSessions.ts");
+      const { ipc } = await import(fixture.ipcPath) as { ipc: Ipc };
+      const listTerminals = ipc.terminal.list;
+      const rows = await listTerminals();
+      const replacement = rows.find((row) => row.id === fixture.replacement && row.status === "running")!;
+      const neighbor = rows.find((row) => row.id === fixture.neighbor && row.status === "running")!;
+      const successor: AgentSession = {
+        id: replacement.id, agentKind: "claude", mode: "terminal_embedded", laneKind: "claudeSubscription",
+        pinnedAccountId: "startup-wallet-b",
+        status: "running", cliSessionId: fixture.cliSessionId, pid: replacement.pid,
+        cwd: replacement.cwd, projectId: replacement.projectId, conversationId: fixture.conversationId,
+        createdAt: fixture.now, lastActiveAt: fixture.now,
+      };
+      const [first, second] = ["startup-source-pane", "startup-neighbor-pane"];
+      const saved: TerminalPanelState = {
+        layout: fixture.layout,
+        updatedAt: fixture.now,
+        panes: [replacement, neighbor].map((row, index) => ({
+          paneId: index === 0 ? first : second,
+          sessionId: index === 0 ? fixture.source : row.id,
+          cliSessionId: index === 0 ? fixture.cliSessionId : null,
+          agentKind: row.agentKind ?? null,
+          laneKind: index === 0 ? "claudeSubscription" : "codexChatGpt",
+          cwd: row.cwd, projectId: row.projectId ?? null, projectName: row.projectName,
+          conversationId: fixture.conversationId, executionProfile: row.executionProfile,
+          cols: row.cols, rows: row.rows, credentialProfileId: null, customTitle: null,
+          scrollback: "", updatedAt: fixture.now,
+        })),
+      };
+      // The disk layout is stale even though the scoped successor is committed.
+      // The old fixture transport returns the disk layout without this evidence.
+      harness.__harnessCommittedTerminalSuccessor = {
+        scope: fixture.scope, paneId: first, sourceId: fixture.source, successor,
+      };
+      localStorage.setItem(`ux-audit.terminal-restore:${fixture.scope}`, JSON.stringify(saved));
+      localStorage.setItem(fixture.scope, JSON.stringify(fixture.layout));
+      localStorage.setItem("halv.workspace.last-active-conversation.v1", fixture.conversationId);
+
+      let releaseProbe!: () => void;
+      let releaseTerminalLists!: () => void;
+      const probeGate = new Promise<void>((resolve) => { releaseProbe = resolve; });
+      const publicationGate = new Promise<void>((resolve) => { releaseTerminalLists = resolve; });
+      const probe: StartupProbe = harness.__startupRecovery = {
+        agentListReplied: false, agentPublished: false, probeHeld: false,
+        restoreRead: false, publicationAtFirstPanelList: null, frames: [], writes: [],
+        unexpectedCalls: [], releaseProbe,
+      };
+      const unsubscribe = agentSessionStore.subscribe(() => {
+        if (!agentSessionStore.getSnapshot().entries.some(({ session }) => session.id === successor.id)) return;
+        probe.agentPublished = true;
+        releaseTerminalLists();
+        unsubscribe();
+      });
+      const listAgents = ipc.agent.sessionList;
+      ipc.agent.sessionList = async () => {
+        const agents = await listAgents();
+        probe.agentListReplied = true;
+        return [...agents, successor];
+      };
+      const sessionProbe = ipc.agent.sessionProbe;
+      let probeReads = 0;
+      ipc.agent.sessionProbe = async () => {
+        const call = ++probeReads;
+        const result = await sessionProbe();
+        // The first probe belongs to the connect gate. Hold the store probe.
+        if (fixture.order === "terminal list first" && call === 2) {
+          probe.probeHeld = true;
+          await probeGate;
+        }
+        return result;
+      };
+      ipc.terminal.list = async () => {
+        const afterRestoreRead = probe.restoreRead;
+        const result = await listTerminals();
+        if (fixture.order === "agent store first") await publicationGate;
+        if (afterRestoreRead && probe.publicationAtFirstPanelList === null) {
+          probe.publicationAtFirstPanelList = probe.agentPublished;
+        }
+        return result;
+      };
+      const restoreRead = ipc.terminal.restoreRead;
+      ipc.terminal.restoreRead = async (args) => {
+        const result = await restoreRead(args);
+        if (args.scope === fixture.scope) probe.restoreRead = true;
+        return result;
+      };
+      const restoreWrite = ipc.terminal.restoreWrite;
+      ipc.terminal.restoreWrite = (args) => {
+        if (args.scope === fixture.scope) probe.writes.push(structuredClone(args));
+        return restoreWrite(args);
+      };
+      const watch = <Args, Result>(name: string, fn: (args: Args) => Result) => (args: Args) => {
+        probe.unexpectedCalls.push(name);
+        return fn(args);
+      };
+      ipc.agent.terminalCreate = watch("agent_terminal_create", ipc.agent.terminalCreate);
+      ipc.agent.sessionCreate = watch("agent_session_create", ipc.agent.sessionCreate);
+      ipc.agent.sessionSend = watch("agent_session_send", ipc.agent.sessionSend);
+      ipc.terminal.open = watch("terminal_open", ipc.terminal.open);
+      ipc.terminal.openShell = watch("terminal_open_shell", ipc.terminal.openShell);
+      ipc.terminal.restoreShell = watch("terminal_restore_shell", ipc.terminal.restoreShell);
+      ipc.terminal.write = watch("terminal_write", ipc.terminal.write);
+
+      const paneIds = (root: Element) => Array.from(root.querySelectorAll<HTMLElement>(".terminal-pane"),
+        (pane) => pane.dataset.terminalSessionId!);
+      new MutationObserver(() => {
+        const body = document.querySelector(`.conversation-agent-mode-surface[data-active="true"] [data-terminal-scope="${fixture.scope}"]`);
+        if (!body) return;
+        const panes = paneIds(body);
+        if (panes.length === 0) return;
+        const split = body.querySelector(".terminal-split-vertical");
+        const frame = {
+          panes,
+          split: split ? Array.from(split.querySelectorAll(":scope > .terminal-split-child"), paneIds) : null,
+        };
+        if (JSON.stringify(frame) !== JSON.stringify(probe.frames.at(-1))) probe.frames.push(frame);
+      }).observe(document, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ["class", "data-active", "data-terminal-session-id"],
+      });
+    };
+  }, {
+    order, ipcPath: IPC_PATH, now: FIXED_VISUAL_NOW, scope: STARTUP_SCOPE, layout: STARTUP_LAYOUT,
+    conversationId: STARTUP_CONVERSATION, cliSessionId: STARTUP_CLI,
+    source: STARTUP_SOURCE, replacement: STARTUP_REPLACEMENT, neighbor: STARTUP_NEIGHBOR,
+  });
+  await page.route("**/src/harness/entry.ts", async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    const install = "installUxAuditHarness(selection);";
+    expect(body).toContain(install);
+    await route.fulfill({ response, body: body.replace(install, `${install}\n  await window.__installStartupRecoveryProbe();`) });
+  });
+}
+
+for (const order of ["terminal list first", "agent store first"] as const) {
+  test(`startup recovery keeps the committed Claude replacement in its split (${order})`, async ({ page }) => {
+    await observeStartupRecovery(page, order);
+    // Workspace tab hydration waits for the store. Restore the conversation directly.
+    await openVisualState(page, "workspace-tabs-dark", "flags=projectTree&ghostty=off&panes=1");
+    await page.waitForFunction(() => {
+      const probe = (window as unknown as StartupWindow).__startupRecovery;
+      return probe.agentListReplied && probe.publicationAtFirstPanelList !== null && probe.writes.length > 0;
+    });
+    // Wait for the live pane, not just the list response, before releasing the store.
+    const panel = page.locator(`[data-terminal-scope="${STARTUP_SCOPE}"]`);
+    await expect(panel.locator(`[data-terminal-session-id="${STARTUP_REPLACEMENT}"]`))
+      .toHaveAttribute("data-terminal-scene-complete", "true");
+    const beforeRelease = await page.evaluate(() => {
+      const probe = (window as unknown as StartupWindow).__startupRecovery;
+      return { published: probe.publicationAtFirstPanelList, held: probe.probeHeld, nowPublished: probe.agentPublished };
+    });
+    expect(beforeRelease).toEqual(order === "terminal list first"
+      ? { published: false, held: true, nowPublished: false }
+      : { published: true, held: false, nowPublished: true });
+    await page.evaluate(() => (window as unknown as StartupWindow).__startupRecovery.releaseProbe());
+    await page.waitForFunction(() => (window as unknown as StartupWindow).__startupRecovery.agentPublished);
+    // Let the publication render and run its restore-write effect.
+    const { frames, writes, unexpectedCalls } = await page.evaluate(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const probe = (window as unknown as StartupWindow).__startupRecovery;
+      return { frames: probe.frames, writes: probe.writes, unexpectedCalls: probe.unexpectedCalls };
+    });
+    const expectedFrame: StartupFrame = {
+      panes: [STARTUP_REPLACEMENT, STARTUP_NEIGHBOR], split: [[STARTUP_REPLACEMENT], [STARTUP_NEIGHBOR]],
+    };
+    expect.soft(frames, "first non-empty DOM layout and every transition").toEqual([expectedFrame]);
+    const invalidWrites = writes.map(({ layout, panes }) => ({
+      layout,
+      bindings: panes.map(({ paneId, sessionId }) => [paneId, sessionId]).sort(),
+      claudeCliId: panes.find(({ paneId }) => paneId === "startup-source-pane")?.cliSessionId,
+    }));
+    expect.soft(invalidWrites, "every scoped restore write").toEqual(writes.map(() => ({
+      layout: STARTUP_LAYOUT,
+      bindings: [["startup-neighbor-pane", STARTUP_NEIGHBOR], ["startup-source-pane", STARTUP_REPLACEMENT]],
+      claudeCliId: STARTUP_CLI,
+    })));
+    expect(unexpectedCalls, "no launch or prompt replay during recovery").toEqual([]);
+  });
+}

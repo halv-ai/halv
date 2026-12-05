@@ -3469,10 +3469,26 @@ export class FixtureTransport implements Transport {
       // The restore state lives in localStorage so a page reload behaves
       // like an app relaunch: saved panes survive, live sessions do not.
       case "terminal_restore_read": {
-        const raw = window.localStorage.getItem(
-          `ux-audit.terminal-restore:${stringArg(args, "scope")}`,
-        );
-        return raw ? JSON.parse(raw) : null;
+        const scope = stringArg(args, "scope");
+        const raw = window.localStorage.getItem(`ux-audit.terminal-restore:${scope}`);
+        if (!raw) return null;
+        const panel: NonNullable<IpcContract["terminal_restore_read"]["result"]> = JSON.parse(raw);
+        const link = (window as HarnessTerminalRestartWindow).__harnessCommittedTerminalSuccessor;
+        if (link?.scope === scope) {
+          const pane = panel.panes.find(({ paneId, sessionId }) =>
+            paneId === link.paneId && sessionId === link.sourceId,
+          );
+          const { successor } = link;
+          if (pane && pane.agentKind === "claude" && pane.cwd === successor.cwd &&
+              pane.projectId === successor.projectId && pane.conversationId === successor.conversationId &&
+              successor.cliSessionId && (!pane.cliSessionId || pane.cliSessionId === successor.cliSessionId) &&
+              !panel.panes.some(({ sessionId }) => sessionId === successor.id)) {
+            pane.sessionId = successor.id;
+            pane.cliSessionId = successor.cliSessionId;
+            pane.scrollback = "";
+          }
+        }
+        return panel;
       }
       case "terminal_restore_write": {
         const scope = stringArg(args, "scope");
@@ -5427,6 +5443,12 @@ type HarnessChatSendWindow = typeof window & {
 };
 
 export type HarnessTerminalRestartWindow = Window & {
+  __harnessCommittedTerminalSuccessor?: {
+    scope: string;
+    paneId: string;
+    sourceId: string;
+    successor: AgentSession;
+  };
   __harnessTerminalRestart?: {
     conversation: ConversationSummary;
     live?: { agent: AgentSession; terminal: TerminalSession };

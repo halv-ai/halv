@@ -1926,6 +1926,48 @@ impl Storage {
             .map_err(StorageError::from)
     }
 
+    /// Resolve a stale saved pane from the committed launch chain, using one
+    /// SQLite snapshot. An Open intent, a shared CLI id, or a partial chain
+    /// never establishes a replacement.
+    pub(crate) fn terminal_claude_restore_successor(
+        &self,
+        pane: &crate::terminal_state::TerminalPaneState,
+    ) -> StorageResult<Option<(String, String)>> {
+        self.connection
+            .lock()
+            .expect("storage lock poisoned")
+            .query_row(
+                "WITH RECURSIVE bindings(id, cli_id) AS (
+                    SELECT id, cli_session_id FROM agent_sessions
+                    WHERE id = ?1 AND cwd = ?2 AND project_id IS ?3 AND conversation_id IS ?4
+                      AND agent_kind = 'claude' AND mode = 'terminal_embedded'
+                      AND lane = 'claude_subscription' AND cli_session_id <> ''
+                      AND (?5 IS NULL OR cli_session_id = ?5)
+                    UNION
+                    SELECT launch.id, source.cli_id FROM bindings source
+                    JOIN terminal_claude_account_pins pin ON pin.replaces_session_id = source.id
+                    JOIN agent_sessions launch ON launch.id = pin.session_id
+                    WHERE launch.cwd = ?2 AND launch.project_id IS ?3 AND launch.conversation_id IS ?4
+                      AND launch.agent_kind = 'claude' AND launch.mode = 'terminal_embedded'
+                      AND launch.lane = 'claude_subscription' AND launch.cli_session_id = source.cli_id
+                      AND launch.account_id = pin.account_id
+                 )
+                 SELECT b.id, b.cli_id FROM bindings b WHERE b.id <> ?1
+                   AND NOT EXISTS (SELECT 1 FROM terminal_claude_account_pins pin
+                                   WHERE pin.replaces_session_id = b.id)",
+                params![
+                    pane.session_id,
+                    pane.cwd,
+                    pane.project_id,
+                    pane.conversation_id,
+                    pane.cli_session_id,
+                ],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(StorageError::from)
+    }
+
     /// Record an authorized destination before Open. It is not a pane binding.
     /// A retry may only use the same scope, destination and subscription gate.
     pub(crate) fn record_terminal_claude_open_intent(

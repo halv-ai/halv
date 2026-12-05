@@ -1184,9 +1184,8 @@ export function TerminalPanel({
     const liveCliSessionIds = new Set(
       agentSessionsState.entries
         .filter((entry) =>
-          ["starting", "running", "waiting_input"].includes(
-            entry.session.status,
-          ),
+          !entry.session.pinnedAccountId &&
+          ["starting", "running", "waiting_input"].includes(entry.session.status),
         )
         .map((entry) => entry.session.cliSessionId)
         .filter((cliSessionId): cliSessionId is string =>
@@ -1224,6 +1223,7 @@ export function TerminalPanel({
       if (dismissedSessionIdsRef.current.has(previousSessionId)) continue;
       const live = agentSessionsState.entries.find(
         (entry) =>
+          !entry.session.pinnedAccountId &&
           entry.session.cliSessionId === pane.cliSessionId &&
           entry.session.id !== previousSessionId &&
           !takenLive.has(entry.session.id) &&
@@ -1393,28 +1393,41 @@ export function TerminalPanel({
         ? (continuations.continuationBySourceId.get(preferredId) ??
           preferredId)
         : preferredId;
-      // A live session needs no saved pane metadata.
-      // The pane then attaches to the PTY instead of frozen scrollback.
+      const agentEntries = agentSessionStore.getSnapshot().entries;
       const runningIds = new Set(
         listedRows
           .filter((session) => session.status === "running")
           .map((session) => session.id),
       );
-      setRestoredPanes((current) => {
-        const stalePaneIds = Object.keys(current).filter((paneId) =>
-          runningIds.has(paneSessionIdsRef.current[paneId]),
-        );
-        if (stalePaneIds.length === 0) return current;
-        const next = { ...current };
-        for (const paneId of stalePaneIds) delete next[paneId];
-        return next;
-      });
+      const listedTerminalIds = new Set(listedRows.map((session) => session.id));
+      const attachedPanes = Object.entries(restoredPanesRef.current).filter(([paneId]) =>
+        runningIds.has(paneSessionIdsRef.current[paneId]),
+      );
+      if (attachedPanes.length > 0) {
+        // Attach to the live PTY, not to frozen scrollback. Keep exact saved
+        // launch metadata for writes until the agent store can supply it.
+        const fallback = Object.fromEntries(attachedPanes.filter(([paneId, pane]) =>
+          pane.agentKind === "claude" && pane.cliSessionId &&
+          pane.sessionId === paneSessionIdsRef.current[paneId] &&
+          !agentEntries.some(({ session }) => session.id === pane.sessionId && session.cliSessionId),
+        ));
+        if (Object.keys(fallback).length > 0) {
+          resumeFallbackPanesRef.current = { ...resumeFallbackPanesRef.current, ...fallback };
+          setResumeFallbackPanes((current) => ({ ...current, ...fallback }));
+        }
+        const attachedPaneIds = attachedPanes.map(([paneId]) => paneId);
+        restoredPanesRef.current = omitPaneIds(restoredPanesRef.current, attachedPaneIds);
+        setRestoredPanes((current) => omitPaneIds(current, attachedPaneIds));
+      }
       const detachedRows = detachedRestoredSessions(
         restoredPanesRef.current,
         paneSessionIdsRef.current,
         dismissedSessionIdsRef.current,
       );
-      onSessionsChangedRef.current([...listedRows, ...detachedRows]);
+      onSessionsChangedRef.current([
+        ...listedRows,
+        ...detachedRows.filter((session) => !listedTerminalIds.has(session.id)),
+      ]);
       setAllRunningCount(
         listedRows.filter((session) => session.status === "running").length,
       );
@@ -1441,7 +1454,6 @@ export function TerminalPanel({
       rows.push(...detachedRows.filter((session) =>
         !listedIds.has(session.id) && !isPanelLoginTerminal(session.id),
       ));
-      const agentEntries = agentSessionStore.getSnapshot().entries;
       const reconciledPanes = reconcileListedTerminalPanes(
         rows,
         paneSessionIdsRef.current,
