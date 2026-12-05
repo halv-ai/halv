@@ -3,7 +3,6 @@ import {
   memo,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -200,7 +199,6 @@ export function DiffRail({
     status: ProjectShipStatus | null;
   } | null>(null);
   const [shipStatusVersion, setShipStatusVersion] = useState(0);
-  const pushReasonId = useId();
   const [brokenRefreshKeys, setBrokenRefreshKeys] = useState<string[]>([]);
   const railRef = useRef<HTMLElement>(null);
   const loadedQueriesRef = useRef(new Map<string, string>());
@@ -653,7 +651,7 @@ export function DiffRail({
   const canReadShip = state.ui.open && activeSnapshot?.fetchState === "ready" &&
     !activeSnapshot.stale && gitBusy === null && mutating === null;
   // Invalidate during a refresh or mutation, not only when it returns a
-  // successful snapshot. An error leaves the original Push available.
+  // successful snapshot. Do not keep an obsolete staged state on error.
   const shipRequest = useMemo(
     () => canReadShip && shipProjectId !== null && activeRoot !== null
       ? { id: shipProjectId, workspaceId: shipWorkspaceId, expectedRoot: activeRoot }
@@ -677,11 +675,9 @@ export function DiffRail({
     return () => { cancelled = true; };
   }, [shipRequest]);
   const ship = shipStatus?.request === shipRequest ? shipStatus.status : null;
-  const shipAhead = ship?.ahead ?? null;
-  const showShipRow = shipProjectId !== null &&
-    (!ship || ship.staged || shipAhead === null || shipAhead > 0);
+  // Local state cannot tell us whether Push will update the remote.
+  const showShipRow = shipProjectId !== null;
   const canCommit = !ship || ship.staged;
-  const nothingToPush = shipAhead === 0;
   const visibleFooterMessage = typeof footerMessage === "string" ? footerMessage
     : footerMessage?.root === activeRoot ? footerMessage.text : null;
 
@@ -707,7 +703,7 @@ export function DiffRail({
   }
 
   async function pushBranch() {
-    if (!activeRoot || shipProjectId === null || gitBusy !== null || nothingToPush) return;
+    if (!activeRoot || shipProjectId === null || gitBusy !== null) return;
     setGitBusy("push");
     setFooterMessage(null);
     try {
@@ -1058,8 +1054,6 @@ export function DiffRail({
             >
               {ship?.staged ? (
                 <span className="diff-rail-ship-label">{t("Staged changes")}</span>
-              ) : shipAhead !== null && shipAhead > 0 ? (
-                <span className="diff-rail-ship-label">{t("Committed")}</span>
               ) : null}
               <input
                 aria-label="Commit message"
@@ -1078,24 +1072,14 @@ export function DiffRail({
                 {gitBusy === "commit" ? "Committing…" : "Commit"}
               </button>
               <button
-                aria-describedby={nothingToPush ? pushReasonId : undefined}
-                className={`diff-rail-button${
-                  !ship?.staged && shipAhead !== null && shipAhead > 0
-                    ? " diff-rail-button-primary"
-                    : ""
-                }`}
-                disabled={!activeSnapshot?.snapshot || gitBusy !== null || nothingToPush}
+                className="diff-rail-button"
+                disabled={!activeSnapshot?.snapshot || gitBusy !== null}
                 onClick={() => void pushBranch()}
                 type="button"
               >
                 {gitBusy === "push" ? "Pushing…" : "Push"}
               </button>
             </form>
-            {nothingToPush ? (
-              <p className="diff-rail-ship-note" id={pushReasonId}>
-                {t("Nothing to push yet. Commit the staged changes first.")}
-              </p>
-            ) : null}
           </div>
         ) : null}
       </footer>

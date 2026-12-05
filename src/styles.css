@@ -3705,8 +3705,7 @@ summary::marker {
   flex: 1;
 }
 
-.diff-rail-footer-message,
-.diff-rail-ship-note {
+.diff-rail-footer-message {
   margin: 0;
   padding: 0 12px 8px;
   overflow: hidden;
@@ -3728,11 +3727,6 @@ summary::marker {
   font-size: var(--type-meta);
   font-weight: 600;
   white-space: nowrap;
-}
-
-.diff-rail-ship-note {
-  padding-top: 0;
-  white-space: normal;
 }
 
 /* Under 1000 px the rail is narrower and stays in the row, so the agent

@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { taskRouteDismissalsStorageKey } from "../../src/taskBoard.ts";
 import { AGENT_STATUS_SESSION_IDS as IDS } from "../../src/harness/agent-status.ts";
@@ -389,23 +393,19 @@ test("Send comments becomes the primary button only with a comment", async ({ pa
   await expect(send).toHaveClass(/diff-rail-button-primary/);
 });
 
-// The ship row reads project_ship_status. The fixture branch tracks
-// origin/main, has nothing staged and no local commit.
-test("the ship row shows only with staged changes or a local commit", async ({ page }) => {
+test("Stage enables Commit without changing Push availability", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 800 });
   const { rail } = await openDiffRail(page, "light");
   const ship = rail.getByRole("form", { name: "Ship" });
   await expect(rail.getByRole("button", { name: "Review with AI" })).toBeVisible();
-  await expect(ship).toHaveCount(0);
+  const push = ship.getByRole("button", { name: "Push", exact: true });
+  await expect(push).toBeEnabled();
+  await expect(ship.getByRole("textbox", { name: "Commit message" })).toBeDisabled();
 
   await rail.getByRole("combobox", { name: "Diff scope" }).selectOption("unstaged");
   await rail.getByRole("button", { name: "stage" }).first().click();
   await expect(ship.getByText("Staged changes", { exact: true })).toBeVisible();
-  const push = ship.getByRole("button", { name: "Push" });
-  await expect(push).toBeDisabled();
-  const reason = rail.getByText("Nothing to push yet. Commit the staged changes first.");
-  await expect(reason).toBeVisible();
-  await expect(push).toHaveAttribute("aria-describedby", (await reason.getAttribute("id"))!);
+  await expect(push).toBeEnabled();
   const commit = ship.getByRole("button", { name: "Commit", exact: true });
   await expect(commit).toHaveClass(/diff-rail-button-primary/);
   await ship.getByRole("textbox", { name: "Commit message" }).fill("Verify release checksums");
@@ -413,43 +413,114 @@ test("the ship row shows only with staged changes or a local commit", async ({ p
 
   await commit.click();
   await expect(rail.getByText("[main abc1234] Verify release checksums")).toBeVisible();
-  await expect(ship.getByText("Committed", { exact: true })).toBeVisible();
+  await expect(ship.getByText("Staged changes", { exact: true })).toHaveCount(0);
+  await expect(ship.getByRole("textbox", { name: "Commit message" })).toBeDisabled();
   await expect(push).toBeEnabled();
-  await expect(push).toHaveClass(/diff-rail-button-primary/);
-  await expect(reason).toHaveCount(0);
 
   await push.click();
   await expect(rail.getByText("Branch 'main' set up to track 'origin/main'.")).toBeVisible();
-  await expect(ship).toHaveCount(0);
+  await expect(push).toBeEnabled();
 });
 
-for (const failRead of [false, true]) {
-  test(`Push stays available when ${failRead ? "the status read fails" : "the destination is unknown"}`, async ({ page }) => {
-    const surface = await openTerminalDiffFixture(page);
-    await page.evaluate(async (shouldFail) => {
-      // @ts-expect-error Served by the harness dev server.
-      const { ipc } = await import("/src/ipc.ts");
-      ipc.project.shipStatus = async () => {
-        if (shouldFail) throw new Error("git diff failed");
-        return { staged: true, ahead: null };
-      };
-    }, failRead);
-    await surface.getByRole("button", { name: "Open diff rail" }).click();
-    const rail = surface.getByRole("complementary", { name: "Diff rail", exact: true });
-    await expect(rail.getByText("src/release.ts", { exact: true }).first()).toBeVisible();
-    const ship = rail.getByRole("form", { name: "Ship" });
-    await expect(ship).toBeVisible();
-    if (!failRead) await expect(ship.getByText("Staged changes", { exact: true })).toBeVisible();
-    await expectReadablePlaceholder(ship.getByRole("textbox", { name: "Commit message" }));
-    await expect(ship.getByRole("button", { name: "Push", exact: true })).toBeEnabled();
-    await expect(rail.getByText(/Nothing to push yet/)).toHaveCount(0);
+test("Push stays available when the staged read fails", async ({ page }) => {
+  const surface = await openTerminalDiffFixture(page);
+  const read = await page.evaluateHandle(async () => {
+    // @ts-expect-error Served by the harness dev server.
+    const { ipc } = await import("/src/ipc.ts");
+    const state = { failed: false };
+    ipc.project.shipStatus = async () => {
+      state.failed = true;
+      throw new Error("git diff failed");
+    };
+    return state;
   });
-}
+  await surface.getByRole("button", { name: "Open diff rail" }).click();
+  const rail = surface.getByRole("complementary", { name: "Diff rail", exact: true });
+  const ship = rail.getByRole("form", { name: "Ship" });
+  await expect.poll(() => read.evaluate(({ failed }) => failed)).toBe(true);
+  await expect(ship.getByText("Staged changes", { exact: true })).toHaveCount(0);
+  await expectReadablePlaceholder(ship.getByRole("textbox", { name: "Commit message" }));
+  await expect(ship.getByRole("button", { name: "Push", exact: true })).toBeEnabled();
+});
 
 const SHIP_PROJECT_ID = 3;
 const SHIP_PROJECT_ROOT = "/Users/auditor/Projects/halv/web";
 const WORKTREE_ID = "audit-ship-worktree";
 const PUSH_REASON = "Nothing to push yet. Commit the staged changes first.";
+
+for (const destination of ["original origin", "changed origin", "deleted remote branch"] as const) {
+  for (const staged of [false, true]) {
+    test(`Push stays available with ${destination} (${staged ? "staged" : "clean"})`, async ({ page }) => {
+      const fixture = mkdtempSync(join(tmpdir(), "halv-ship-"));
+      try {
+        const work = join(fixture, "work");
+        const originA = join(fixture, "a.git");
+        const originB = join(fixture, "b.git");
+        const env = {
+          PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+          HOME: fixture, GIT_CONFIG_NOSYSTEM: "1", GIT_ALLOW_PROTOCOL: "file", LC_ALL: "C",
+        };
+        const git = (cwd: string, ...args: string[]) => execFileSync("git", args, {
+          cwd, env, encoding: "utf8", timeout: 5_000,
+        }).trim();
+        const push = () => git(work, "push", "--porcelain", "--set-upstream", "origin", "--", "main");
+        mkdirSync(work);
+        git(work, "init", "-q", "-b", "main");
+        git(work, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+          "commit", "-qm", "Initial commit", "--allow-empty");
+        git(fixture, "init", "-q", "--bare", originA);
+        git(fixture, "init", "-q", "--bare", originB);
+        git(work, "remote", "add", "origin", originA);
+        push();
+        if (destination === "changed origin") git(work, "remote", "set-url", "origin", originB);
+        if (destination === "deleted remote branch") git(originA, "update-ref", "-d", "refs/heads/main");
+        if (staged) {
+          writeFileSync(join(work, "staged.txt"), "Staged, not committed.\n");
+          git(work, "add", "--", "staged.txt");
+        }
+        const status = {
+          staged: Boolean(git(work, "diff", "--cached", "--name-only")),
+          // The same local ref reports zero, even when the remote needs a Push.
+          ahead: Number(git(work, "rev-list", "--count", "@{upstream}..HEAD")),
+        };
+        expect(status).toEqual({ staged, ahead: 0 });
+
+        const surface = await openTerminalDiffFixture(page);
+        const writes: ProjectWorkspaceIdArgs[] = [];
+        await page.exposeFunction("pushToBareFixture", (args: ProjectWorkspaceIdArgs) => {
+          writes.push(args);
+          return push();
+        });
+        await page.evaluate(async (status) => {
+          // @ts-expect-error Served by the harness dev server.
+          const { ipc } = await import("/src/ipc.ts");
+          ipc.project.shipStatus = async () => status;
+          ipc.project.push = (window as typeof window & {
+            pushToBareFixture: (args: ProjectWorkspaceIdArgs) => Promise<string>;
+          }).pushToBareFixture;
+        }, status);
+        await surface.getByRole("button", { name: "Open diff rail" }).click();
+        const rail = surface.getByRole("complementary", { name: "Diff rail", exact: true });
+        const ship = rail.getByRole("form", { name: "Ship" });
+        if (staged) await expect(ship.getByText("Staged changes", { exact: true })).toBeVisible();
+        else await expect(ship.getByRole("textbox", { name: "Commit message" })).not.toBeEditable();
+        const pushButton = ship.getByRole("button", { name: "Push", exact: true });
+        await expect(pushButton).toBeEnabled();
+        await expect(rail.getByText(PUSH_REASON, { exact: true })).toHaveCount(0);
+        await pushButton.click();
+        await expect(rail.getByRole("status")).toContainText(
+          destination === "original origin" ? "[up to date]" : "[new branch]",
+        );
+        expect(writes).toEqual([{ id: SHIP_PROJECT_ID, workspaceId: null }]);
+        const target = destination === "changed origin" ? originB : originA;
+        expect(git(target, "rev-parse", "refs/heads/main")).toBe(git(work, "rev-parse", "HEAD"));
+        expect(Boolean(git(work, "diff", "--cached", "--name-only"))).toBe(staged);
+      } finally {
+        rmSync(fixture, { recursive: true, force: true });
+      }
+    });
+  }
+}
 
 type ShipRead = ProjectWorkspaceIdArgs & { expectedRoot?: string };
 type ShipTargetCalls = {
@@ -491,7 +562,7 @@ async function mockShipTarget(page: Page, root: string, registered: boolean) {
       };
       ipc.project.shipStatus = async (args: ShipRead) => {
         calls.reads.push(args);
-        return { staged: true, ahead: 1 };
+        return { staged: true };
       };
       ipc.project.commit = async (args: ProjectCommitArgs) => {
         calls.commits.push(args);
@@ -624,30 +695,30 @@ test("ship regression: closing, reopening and switching roots do not overlap rea
   expect(await gate.counts()).toEqual({ started: 1, finished: 0, peak: 1 });
 
   // A completed old read must not publish while the latest visit is reading.
-  const reason = rail.getByText(PUSH_REASON, { exact: true });
-  await gate.reply(0, { staged: true, ahead: 0 });
+  const stagedLabel = rail.getByText("Staged changes", { exact: true });
+  await gate.reply(0, { staged: true });
   await expect.poll(gate.counts).toEqual({ started: 2, finished: 1, peak: 1 });
   await afterRailPaint(page);
-  await expect(reason).toHaveCount(0);
+  await expect(stagedLabel).toHaveCount(0);
   await selectShipRepository(rail, "design-system");
   await afterRailPaint(page);
   expect(await gate.counts()).toEqual({ started: 2, finished: 1, peak: 1 });
-  await gate.reply(1, { staged: true, ahead: 0 });
+  await gate.reply(1, { staged: true });
   await expect.poll(gate.counts).toEqual({ started: 3, finished: 2, peak: 1 });
   await afterRailPaint(page);
-  await expect(reason).toHaveCount(0);
+  await expect(stagedLabel).toHaveCount(0);
   expect(await gate.reads()).toEqual([
     { id: SHIP_PROJECT_ID, workspaceId: null, expectedRoot: SHIP_PROJECT_ROOT },
     { id: SHIP_PROJECT_ID, workspaceId: null, expectedRoot: SHIP_PROJECT_ROOT },
     { id: 2, workspaceId: null, expectedRoot: "/Users/auditor/Projects/design-system" },
   ]);
-  await gate.reply(2, { staged: false, ahead: 1 });
-  await expect(rail.getByText("Committed", { exact: true })).toBeVisible();
+  await gate.reply(2, { staged: true });
+  await expect(stagedLabel).toBeVisible();
   await expect(rail.getByRole("button", { name: "Push", exact: true })).toBeEnabled();
   expect(await gate.counts()).toEqual({ started: 3, finished: 3, peak: 1 });
 });
 
-test("ship regression: a pre-Push reply cannot restore the old gate", async ({ page }) => {
+test("ship regression: a pre-Push reply cannot restore stale staged status", async ({ page }) => {
   const surface = await openTerminalDiffFixture(page);
   const gate = await gateShipReads(page);
   await surface.getByRole("button", { name: "Open diff rail" }).click();
@@ -661,23 +732,22 @@ test("ship regression: a pre-Push reply cannot restore the old gate", async ({ p
   await afterRailPaint(page);
   expect(await gate.counts()).toEqual({ started: 1, finished: 0, peak: 1 });
 
-  await gate.reply(0, { staged: true, ahead: 0 });
+  await gate.reply(0, { staged: true });
   await expect.poll(gate.counts).toEqual({ started: 2, finished: 1, peak: 1 });
   await afterRailPaint(page);
-  await expect(rail.getByText(PUSH_REASON, { exact: true })).toHaveCount(0);
+  await expect(ship.getByText("Staged changes", { exact: true })).toHaveCount(0);
   await expect(push).toBeEnabled();
-  await gate.reply(1, { staged: false, ahead: 0 });
-  await expect(ship).toHaveCount(0);
+  await gate.reply(1, { staged: false });
+  await expect(ship.getByRole("textbox", { name: "Commit message" })).toBeDisabled();
+  await expect(push).toBeEnabled();
 });
 
-test("ship regression: failed diff Refresh clears the Push reason and successful Refresh restores it", async ({ page }) => {
+test("ship regression: failed diff Refresh invalidates staged status until recovery", async ({ page }) => {
   const surface = await openTerminalDiffFixture(page);
   const probe = await page.evaluateHandle(async ({ root }) => {
     // @ts-expect-error Served by the harness dev server.
     const { ipc } = await import("/src/ipc.ts");
-    let releaseFailedRead!: () => void;
-    const failedRead = new Promise<void>((resolve) => { releaseFailedRead = resolve; });
-    const state = { failDiff: false, epoch: 0, reads: [] as number[], releaseFailedRead };
+    const state = { failDiff: false, epoch: 0, reads: [] as number[] };
     const readSnapshot = ipc.project.reviewSnapshotForCwd;
     ipc.project.reviewSnapshotForCwd = async (args: ProjectReviewSnapshotForCwdArgs) => {
       if (args.cwd === root && state.failDiff) throw new Error("Fixture diff refresh failed");
@@ -687,13 +757,7 @@ test("ship regression: failed diff Refresh clears the Push reason and successful
     };
     ipc.project.shipStatus = async () => {
       state.reads.push(state.epoch);
-      if (state.failDiff) {
-        // If the renderer elects to read on failure, it must not need that
-        // response before clearing the old gate.
-        await failedRead;
-        throw new Error("Fixture ship status unavailable");
-      }
-      return { staged: true, ahead: 0 };
+      return { staged: true };
     };
     return state;
   }, { root: SHIP_PROJECT_ROOT });
@@ -701,28 +765,27 @@ test("ship regression: failed diff Refresh clears the Push reason and successful
   const rail = surface.getByRole("complementary", { name: "Diff rail", exact: true });
   const refresh = rail.getByRole("button", { name: "Refresh diff" });
   const push = rail.getByRole("button", { name: "Push", exact: true });
-  const reason = rail.getByText(PUSH_REASON, { exact: true });
-  await expect(reason).toBeVisible();
-  await expect(push).toBeDisabled();
+  const stagedLabel = rail.getByText("Staged changes", { exact: true });
+  await expect(stagedLabel).toBeVisible();
+  await expect(push).toBeEnabled();
+  const initialReads = await probe.evaluate((state) => state.reads);
 
   await probe.evaluate((state) => { state.failDiff = true; });
   await refresh.click();
   await expect(rail.getByText("Fixture diff refresh failed", { exact: true })).toBeVisible();
-  await expect(reason).toHaveCount(0);
+  await expect(stagedLabel).toHaveCount(0);
   await expect(push).toBeEnabled();
-  await expect(push).not.toHaveAttribute("aria-describedby");
+  expect(await probe.evaluate((state) => state.reads)).toEqual(initialReads);
 
   const recoveryEpoch = await probe.evaluate((state) => {
     state.failDiff = false;
-    state.releaseFailedRead();
     return state.epoch + 1;
   });
   await refresh.click();
   await expect(rail.getByText("Fixture diff refresh failed", { exact: true })).toHaveCount(0);
   await expect.poll(() => probe.evaluate((state) => state.reads)).toContain(recoveryEpoch);
-  await expect(reason).toBeVisible();
-  await expect(push).toBeDisabled();
-  await expect(push).toHaveAttribute("aria-describedby", (await reason.getAttribute("id"))!);
+  await expect(stagedLabel).toBeVisible();
+  await expect(push).toBeEnabled();
 });
 
 test("diff rail expanded in split mode", async ({ page }) => {

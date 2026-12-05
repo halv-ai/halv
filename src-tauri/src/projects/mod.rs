@@ -41,16 +41,12 @@ pub struct ProjectFileSearchResult {
     pub path: String,
 }
 
-/// The state that the ship row of the diff rail shows: staged changes, and
-/// commits that the upstream branch does not have yet.
+/// Staged changes for the diff rail's ship row.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectShipStatus {
     /// The index has changes that a commit would record.
     pub staged: bool,
-    /// Commits ahead of the upstream, when it matches the destination used
-    /// by Push. `None` if that comparison is not available.
-    pub ahead: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -317,8 +313,8 @@ pub async fn project_push(
     push_current_branch(&root)
 }
 
-/// Reads the ship status of the root that Commit and Push use. The command
-/// only reads: it changes no ref, no index and no file.
+/// Checks for staged changes at the root that Commit and Push use.
+/// This command does not change refs, the index, or working tree files.
 #[tauri::command]
 pub async fn project_ship_status(
     storage: tauri::State<'_, Storage>,
@@ -348,10 +344,13 @@ fn ship_status_root(
 }
 
 fn read_ship_status(root: &Path) -> ProjectResult<ProjectShipStatus> {
-    // The same check as Commit: does the index differ from HEAD?
-    let staged = run_ship_status_git(
-        root,
-        &[
+    let mut command = exec::managed_git_command(root)?;
+    // Do not refresh the index or fetch missing objects from a promisor remote.
+    command
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .args([
             "diff",
             "--cached",
             "--quiet",
@@ -359,133 +358,21 @@ fn read_ship_status(root: &Path) -> ProjectResult<ProjectShipStatus> {
             "--no-ext-diff",
             "--no-textconv",
             "--ignore-submodules=dirty",
-        ],
-    )?;
-    let staged = match staged.status.code() {
+        ]);
+    let output =
+        exec::run_process_with_limits(command, SHIP_STATUS_TIMEOUT, SHIP_STATUS_OUTPUT_LIMIT_BYTES)
+            .map_err(|error| format!("git diff {error}"))?;
+    let staged = match output.status.code() {
         Some(0) => false,
         Some(1) => true,
         _ => {
             return Err(format!(
                 "failed to inspect staged changes: {}",
-                String::from_utf8_lossy(&staged.output).trim()
+                String::from_utf8_lossy(&output.output).trim()
             ))
         }
     };
-    let ahead = read_ship_ahead(root);
-    Ok(ProjectShipStatus { staged, ahead })
-}
-
-fn read_ship_ahead(root: &Path) -> Option<u32> {
-    let refs = ship_git_output(
-        root,
-        &["rev-parse", "--symbolic-full-name", "HEAD", "@{upstream}"],
-    )?;
-    let mut refs = std::str::from_utf8(&refs)
-        .ok()?
-        .lines()
-        .filter(|line| line.starts_with("refs/"));
-    let head = refs.next()?;
-    let branch = head.strip_prefix("refs/heads/")?;
-    let upstream = refs.next()?;
-    if refs.next().is_some()
-        || upstream.strip_prefix("refs/remotes/origin/") != Some(branch)
-        || branch.starts_with('+')
-        || branch.starts_with("refs/")
-    {
-        return None;
-    }
-    // Push passes a short branch name. A same-named tag makes it ambiguous.
-    let tag = format!("refs/tags/{branch}");
-    let tag = run_ship_status_git(root, &["show-ref", "--verify", "--quiet", &tag]).ok()?;
-    if tag.status.code() != Some(1) || tag.truncated {
-        return None;
-    }
-    ship_ref_mapping(root, branch, head, upstream)?;
-
-    // Let Git apply both kinds of URL rewrites, but never open a connection.
-    // One local tracking ref cannot describe multiple effective endpoints.
-    let fetch = ship_origin_url(root, &["remote", "get-url", "--all", "origin"])?;
-    let push = ship_origin_url(root, &["remote", "get-url", "--all", "--push", "origin"])?;
-    if fetch != push {
-        return None;
-    }
-    let range = format!("{upstream}..{head}");
-    let ahead = ship_git_output(root, &["rev-list", "--count", &range])?;
-    // The output can also hold warnings of a git launcher.
-    String::from_utf8_lossy(&ahead)
-        .lines()
-        .rev()
-        .find_map(|line| line.trim().parse::<u32>().ok())
-}
-
-fn ship_ref_mapping(root: &Path, branch: &str, head: &str, upstream: &str) -> Option<()> {
-    // A tracking ref's name alone does not tell us the remote or source ref.
-    // Accept only a single, standard or exact fetch mapping and no push
-    // mapping other than an exact identity mapping for this branch.
-    let mut literal_branch = String::new();
-    for ch in branch.chars() {
-        if ".^$*+?()[]{}|\\".contains(ch) {
-            literal_branch.push('\\');
-        }
-        literal_branch.push(ch);
-    }
-    let pattern = format!(
-        r"^(remote\.origin\.(url|fetch|push|mirror|vcs|uploadpack|receivepack)|branch\.{literal_branch}\.(remote|merge)|push\.(followtags|recursesubmodules))$"
-    );
-    let config = ship_git_output(
-        root,
-        &["config", "--includes", "--null", "--get-regexp", &pattern],
-    )?;
-    let config = std::str::from_utf8(&config).ok()?.strip_suffix('\0')?;
-    let remote_key = format!("branch.{branch}.remote");
-    let merge_key = format!("branch.{branch}.merge");
-    let exact_fetch = format!("{head}:{upstream}");
-    let exact_push = format!("{head}:{head}");
-    let (mut url, mut fetch, mut push, mut remote, mut merge) = (false, false, false, false, false);
-    for entry in config.split('\0') {
-        let (key, value) = entry.split_once('\n')?;
-        let refspec = value.strip_prefix('+').unwrap_or(value);
-        match key {
-            "remote.origin.url" if !url && !value.is_empty() => url = true,
-            "remote.origin.fetch"
-                if !fetch
-                    && (refspec == "refs/heads/*:refs/remotes/origin/*"
-                        || refspec == exact_fetch) =>
-            {
-                fetch = true;
-            }
-            "remote.origin.push" if !push && refspec == exact_push => push = true,
-            key if key == remote_key && !remote && value == "origin" => remote = true,
-            key if key == merge_key && !merge && value == head => merge = true,
-            _ => return None,
-        }
-    }
-    (url && fetch && remote && merge).then_some(())
-}
-
-fn ship_origin_url(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let output = ship_git_output(root, args)?;
-    let url = output.strip_suffix(b"\n")?;
-    (!url.is_empty() && !url.iter().any(u8::is_ascii_control)).then_some(output)
-}
-
-fn ship_git_output(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let output = run_ship_status_git(root, args).ok()?;
-    (output.status.success() && !output.truncated).then_some(output.output)
-}
-
-fn run_ship_status_git(root: &Path, args: &[&str]) -> ProjectResult<exec::BoundedProcessOutput> {
-    let mut command = exec::managed_git_command(root)?;
-    // `git config` alone honors GIT_CONFIG. Read the config that Push uses.
-    // Do not refresh the index or fetch missing objects from a promisor remote.
-    command
-        .env_remove("GIT_CONFIG")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_ALLOW_PROTOCOL", "")
-        .args(args);
-    exec::run_process_with_limits(command, SHIP_STATUS_TIMEOUT, SHIP_STATUS_OUTPUT_LIMIT_BYTES)
-        .map_err(|error| format!("git {} {error}", args.first().copied().unwrap_or_default()))
+    Ok(ProjectShipStatus { staged })
 }
 
 fn commit_staged_changes(root: &Path, message: &str) -> ProjectResult<String> {
@@ -2553,45 +2440,25 @@ mod tests {
     }
 
     #[test]
-    fn ship_status_reads_staged_changes_and_unpushed_commits() {
-        let base = test_path("ship-status");
-        let root = base.join("project");
-        let remote = base.join("remote.git");
-        fs::create_dir_all(&remote).expect("remote root should create");
-        let root = initialize_review_test_repo(&root);
-        assert_test_git(&remote, &["init", "--bare", "-q"]);
+    fn ship_status_reports_only_staged_changes() {
+        let root = initialize_review_test_repo(&test_path("ship-status"));
+        let status_json = || {
+            serde_json::to_value(read_ship_status(&root).expect("ship status should read"))
+                .expect("ship status should serialize")
+        };
+        assert_eq!(status_json(), serde_json::json!({ "staged": false }));
 
-        // No upstream branch: nothing staged, and the count is unknown.
-        assert_eq!(
-            read_ship_status(&root).expect("ship status should read"),
-            ProjectShipStatus {
-                staged: false,
-                ahead: None
-            }
-        );
-
-        let remote_path = remote.to_string_lossy().to_string();
-        assert_test_git(&root, &["remote", "add", "origin", &remote_path]);
-        let branch = run_test_git(&root, &["branch", "--show-current"]);
-        let branch = String::from_utf8_lossy(&branch.stdout).trim().to_string();
-        assert_test_git(&root, &["push", "-q", "--set-upstream", "origin", &branch]);
-        assert_eq!(
-            read_ship_status(&root).expect("ship status should read"),
-            ProjectShipStatus {
-                staged: false,
-                ahead: Some(0)
-            }
-        );
-
-        // An unstaged edit is not staged.
         fs::write(root.join("tracked.txt"), "edited\n").expect("edit should write");
-        assert!(
-            !read_ship_status(&root)
-                .expect("ship status should read")
-                .staged
-        );
+        assert_eq!(status_json(), serde_json::json!({ "staged": false }));
 
-        // The read does not change the index.
+        assert_test_git(&root, &["add", "tracked.txt"]);
+        assert_eq!(status_json(), serde_json::json!({ "staged": true }));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn ship_status_does_not_refresh_the_index() {
+        let root = initialize_review_test_repo(&test_path("ship-status-read-only"));
         let index = root.join(".git").join("index");
         make_stat_dirty(&root.join("tracked.txt"));
         let index_before = fs::read(&index).expect("index should read");
@@ -2606,46 +2473,7 @@ mod tests {
                 .expect("index time should read"),
             modified_before
         );
-
-        assert_test_git(&root, &["add", "tracked.txt"]);
-        assert_eq!(
-            read_ship_status(&root).expect("ship status should read"),
-            ProjectShipStatus {
-                staged: true,
-                ahead: Some(0)
-            }
-        );
-
-        commit_staged_changes(&root, "ship status").expect("staged change should commit");
-        assert_eq!(
-            read_ship_status(&root).expect("ship status should read"),
-            ProjectShipStatus {
-                staged: false,
-                ahead: Some(1)
-            }
-        );
-
-        push_current_branch(&root).expect("current branch should push");
-        assert_eq!(
-            read_ship_status(&root).expect("ship status should read"),
-            ProjectShipStatus {
-                staged: false,
-                ahead: Some(0)
-            }
-        );
-
-        // Push targets the same-named branch on origin, not an arbitrary upstream.
-        assert_test_git(&root, &["push", "-q", "origin", "HEAD:refs/heads/other"]);
-        assert_test_git(&root, &["branch", "--set-upstream-to=origin/other"]);
-        assert_eq!(
-            read_ship_status(&root).expect("ship status should read"),
-            ProjectShipStatus {
-                staged: false,
-                ahead: None
-            }
-        );
-
-        let _ = fs::remove_dir_all(base);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
@@ -2663,84 +2491,6 @@ mod tests {
         assert!(missing_error.contains("failed to canonicalize path"));
 
         let _ = fs::remove_file(file_path);
-    }
-
-    #[test]
-    fn ship_status_counts_only_a_proven_push_destination() {
-        let base = test_path("ship-destination");
-        let root = initialize_review_test_repo(&base.join("project"));
-        for name in ["fetch.git", "other.git"] {
-            let remote = base.join(name);
-            fs::create_dir_all(&remote).expect("bare root should create");
-            assert_test_git(&remote, &["init", "--bare", "-q"]);
-        }
-        let setup: &[&[&str]] = &[
-            &["branch", "-M", "main"],
-            &["remote", "add", "origin", "../fetch.git"],
-            &["update-ref", "refs/remotes/origin/main", "HEAD"],
-            &["branch", "--set-upstream-to=origin/main"],
-        ];
-        for args in setup {
-            assert_test_git(&root, args);
-        }
-        let cases = [
-            ("remote.origin.pushurl", "../other.git", None),
-            ("remote.origin.pushurl", "../fetch.git", Some(0)),
-            (
-                "remote.origin.push",
-                "refs/heads/main:refs/heads/main",
-                Some(0),
-            ),
-            (
-                "remote.origin.push",
-                "refs/heads/main:refs/heads/review",
-                None,
-            ),
-            ("url.../other.git.pushInsteadOf", "../fetch.git", None),
-            ("url.../other.git.insteadOf", "../fetch.git", Some(0)),
-            ("remote.origin.url", "../other.git", None),
-            (
-                "remote.origin.fetch",
-                "+refs/heads/review:refs/remotes/origin/main",
-                None,
-            ),
-            ("branch.main.merge", "refs/heads/review", None),
-            ("remote.origin.mirror", "true", None),
-            ("push.followTags", "true", None),
-        ];
-        assert_eq!(read_ship_ahead(&root), Some(0));
-        let mut mismatches = Vec::new();
-        for (key, value, expected) in cases {
-            assert_test_git(&root, &["config", "--add", key, value]);
-            let actual = read_ship_ahead(&root);
-            if actual != expected {
-                mismatches.push((key, value, expected, actual));
-            }
-            assert_test_git(
-                &root,
-                &["config", "--fixed-value", "--unset-all", key, value],
-            );
-        }
-        assert_test_git(&root, &["update-ref", "refs/tags/main", "HEAD"]);
-        let ambiguous_source = read_ship_ahead(&root);
-        assert_test_git(&root, &["update-ref", "-d", "refs/tags/main"]);
-
-        assert_test_git(
-            &root,
-            &["config", "--add", "remote.origin.pushurl", "../fetch.git"],
-        );
-        assert_test_git(
-            &root,
-            &["config", "--add", "remote.origin.pushurl", "../other.git"],
-        );
-        let multiple_push_urls = read_ship_ahead(&root);
-        let _ = fs::remove_dir_all(base);
-        assert!(
-            mismatches.is_empty(),
-            "destination mismatches: {mismatches:?}"
-        );
-        assert_eq!(ambiguous_source, None, "branch and tag have the same name");
-        assert_eq!(multiple_push_urls, None);
     }
 
     #[test]

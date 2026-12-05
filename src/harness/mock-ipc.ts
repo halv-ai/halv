@@ -710,7 +710,7 @@ export class FixtureTransport implements Transport {
   }
 
   private shipStatusFor(root: string): ProjectShipStatus {
-    return this.shipStatuses.get(root) ?? { staged: false, ahead: 0 };
+    return this.shipStatuses.get(root) ?? { staged: false };
   }
   private readonly workspaceTabs = createFixtureWorkspaceTabs(() =>
     tabFacts({
@@ -2219,12 +2219,11 @@ export class FixtureTransport implements Transport {
         if (!status.staged) {
           throw new Error("stage at least one change before committing");
         }
-        this.shipStatuses.set(root, { staged: false, ahead: (status.ahead ?? 0) + 1 });
+        this.shipStatuses.set(root, { staged: false });
         return `[main abc1234] ${stringArg(args, "message")}`;
       }
       case "project_push": {
-        const root = this.shipRoot(args);
-        this.shipStatuses.set(root, { ...this.shipStatusFor(root), ahead: 0 });
+        this.shipRoot(args);
         return "Branch 'main' set up to track 'origin/main'.";
       }
       case "project_ship_status": {
@@ -2250,7 +2249,7 @@ export class FixtureTransport implements Transport {
         const shipRoot = requestedCwd ?? project?.rootPath;
         if (command === "project_review_apply_action" && shipRoot &&
             (args.action === "stage" || args.action === "unstage")) {
-          this.shipStatuses.set(shipRoot, { ...this.shipStatusFor(shipRoot), staged: args.action === "stage" });
+          this.shipStatuses.set(shipRoot, { staged: args.action === "stage" });
         }
         const path = typeof args.path === "string" ? args.path : null;
         const fixtureDiff = [
