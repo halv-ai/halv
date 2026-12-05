@@ -33,7 +33,7 @@ export type TerminalUsageLimit = {
   failedResponseHadNoToolCall: boolean | null;
   // Claude: the refusal record. Codex: the refused turn id.
   refusalUuid: string;
-  // Codex only: the refused turn has assistant output.
+  // The refused turn has assistant output. Absent in older Claude events.
   partialOutput?: boolean;
   // Codex only: the pane status turn of the refusal. A later turn answers it.
   turnSeq?: number;
@@ -98,7 +98,7 @@ export function parseTerminalUsageLimit(value: unknown): TerminalUsageLimit | nu
         ? record.failedResponseHadNoToolCall
         : null,
     refusalUuid,
-    ...(agentKind === "codex" && typeof record.partialOutput === "boolean"
+    ...(typeof record.partialOutput === "boolean"
       ? { partialOutput: record.partialOutput }
       : {}),
     ...(agentKind === "codex" && typeof turnSeq === "number" && Number.isSafeInteger(turnSeq) && turnSeq >= 0
@@ -178,7 +178,7 @@ export function stopFailureAgrees(
 
 /**
  * The refusal record alone allows an automatic continuation: Halv knows the
- * refused prompt, and the turn ran no tool.
+ * refused prompt, and the turn ran no tool or produced partial output.
  */
 export function recordAllowsAutomatic(limit: TerminalUsageLimit) {
   return (
@@ -188,6 +188,7 @@ export function recordAllowsAutomatic(limit: TerminalUsageLimit) {
     limit.resetsAt !== null &&
     limit.promptKnown &&
     !limit.toolActivity &&
+    !limit.partialOutput &&
     limit.failedResponseHadNoToolCall !== false
   );
 }

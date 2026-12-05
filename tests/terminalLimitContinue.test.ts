@@ -169,7 +169,7 @@ test("only an explicit successful preflight confirms a resumable Claude destinat
   assert.equal(await confirmTerminalLimitTarget(async () => { throw new Error("offline"); }), false);
 });
 
-test("the automatic rule needs the known prompt, no tool, a second source and the setting", () => {
+test("the automatic rule needs a clean refused turn, a second source and the setting", () => {
   const on = { enabled: true, offered: true };
   const off = { enabled: false, offered: true };
   assert.equal(terminalLimitMode({ limit: limit(), prefs: on, secondSource: true }), "automatic");
@@ -178,6 +178,7 @@ test("the automatic rule needs the known prompt, no tool, a second source and th
   for (const extra of [
     { promptKnown: false },
     { toolActivity: true },
+    { partialOutput: true },
     { failedResponseHadNoToolCall: false },
   ]) {
     assert.equal(recordAllowsAutomatic(limit(extra)), false, JSON.stringify(extra));
@@ -185,6 +186,14 @@ test("the automatic rule needs the known prompt, no tool, a second source and th
   }
   // An older CLI does not write the flag.
   assert.equal(recordAllowsAutomatic(limit({ failedResponseHadNoToolCall: null })), true);
+});
+
+test("a Claude refusal with partial output has manual targets only", () => {
+  const parsed = parseTerminalUsageLimit(limit({ partialOutput: true }));
+  assert.ok(parsed);
+  assert.equal(terminalLimitStop(parsed).progress, "partialText");
+  assert.equal(recordAllowsAutomatic(parsed), false);
+  assert.ok(targets({ limit: parsed }).length > 0);
 });
 
 test("a StopFailure agrees only with its type and within 10 s", () => {
