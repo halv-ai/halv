@@ -196,7 +196,7 @@ test('"+" > Claude opens a tab and starts the agent in the workspace root', asyn
 
 test("the first typed character turns the draft tab into a conversation tab in place", async ({ page }) => {
   await openWorkspaceTabs(page);
-  await page.getByRole("button", { name: "New chat" }).click();
+  await page.getByRole("button", { name: /^(New chat|New task)$/ }).click();
   const before = await tabKeys(page);
   expect(before.at(-1)).toBe("draft");
   await page.getByRole("textbox", { name: "Message" }).pressSequentially("Plan", { delay: 5 });
@@ -294,7 +294,7 @@ test("a storm of session refreshes never adds, drops or repeats a tab", async ({
 test("a reload brings back the same tabs and active tab; a dormant tab starts nothing until a click", async ({ page }) => {
   await plantParkedPanel(page);
   await openWorkspaceTabs(page);
-  await page.getByRole("button", { name: "New chat" }).click();
+  await page.getByRole("button", { name: /^(New chat|New task)$/ }).click();
   // The tree lists open tabs only: the search opens the chat conversation.
   await openFromSearch(page, "release verification", "Release checklist", {
     focusTarget: page.getByRole("textbox", { name: "Message" }),

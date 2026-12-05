@@ -88,3 +88,14 @@ export function replySavings(
     cached: usage.cachedTokens,
   };
 }
+
+/** The dollar receipt excludes usage-only and routing estimates. */
+export function measuredTurnDollars(message: UiMessage): number | null {
+  const amount = message.savingsUsd;
+  if (message.role !== "assistant" || message.streaming || message.usdMethod === "mixed" ||
+      (message.cruxTokensSaved ?? 0) > 0 || amount == null || !Number.isFinite(amount) || amount <= 0) return null;
+  if (message.savingsSource != null) return message.savingsSource === "measured" ? amount : null;
+  // Earlier Headroom receipts have a pricing method, but no source flag.
+  return message.pricingSource === "headroom" || message.usdMethod === "effective_rate" ||
+    message.usdMethod === "default_mix" || message.usdMethod === "mixed" ? amount : null;
+}

@@ -106,6 +106,7 @@ export type ThreadSidebarShortcutHints = {
 
 type ThreadSidebarProps = {
   projectTree?: ThreadSidebarProjectTree | null;
+  workspaceMode?: boolean;
   /** The attention queue ("Needs you"). It is the first section of the
    *  expanded sidebar (issue #128, direction A). */
   queueDock?: ReactNode;
@@ -150,6 +151,7 @@ type ThreadSidebarProps = {
 
 export function ThreadSidebar({
   projectTree = null,
+  workspaceMode = false,
   queueDock = null,
   shortcutHints = NO_SHORTCUT_HINTS,
   conversations,
@@ -399,6 +401,9 @@ export function ThreadSidebar({
     }
   }
 
+  const newLabel = workspaceMode ? t("New task") : t("New chat");
+  const newTitle = shortcutHints.newChat ? `${newLabel} · ${shortcutHints.newChat}` : newLabel;
+
   if (collapsed) {
     return (
       <aside
@@ -407,10 +412,10 @@ export function ThreadSidebar({
       >
         <div className="flex flex-none flex-col items-center gap-2 px-2 py-3">
           <button
-            aria-label={t("New conversation")}
+            aria-label={newLabel}
             className="sidebar-control flex h-9 w-9 items-center justify-center text-lg"
             onClick={onNewConversation}
-            title={t("New conversation")}
+            title={newTitle}
             type="button"
           >
             +
@@ -503,15 +508,11 @@ export function ThreadSidebar({
           <button
             className="sidebar-control sidebar-new-chat"
             onClick={onNewConversation}
-            title={
-              shortcutHints.newChat
-                ? `${t("New chat")} · ${shortcutHints.newChat}`
-                : undefined
-            }
+            title={newTitle}
             type="button"
           >
             <PlusIcon />
-            <span className="min-w-0 flex-1 truncate text-left">{t("New chat")}</span>
+            <span className="min-w-0 flex-1 truncate text-left">{newLabel}</span>
             {shortcutHints.newChat ? (
               <kbd aria-hidden className="sidebar-kbd">{shortcutHints.newChat}</kbd>
             ) : null}

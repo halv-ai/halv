@@ -1,10 +1,18 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { imageAttachmentDataUrl } from "../attachments";
 import { copyText } from "../clipboard";
 import { formatCompactNumber, formatRelativeTime } from "../format";
 import { userMessageForkSequence } from "../forkConversation";
 import { isProxyRecoveryError } from "../messageRecovery";
-import { replySavings, type ReplySavings } from "../messageSavings";
+import { measuredTurnDollars, replySavings, type ReplySavings } from "../messageSavings";
 import {
   formatDateTime,
   formatMoney,
@@ -13,9 +21,13 @@ import {
   type Translate,
 } from "../i18n/runtime";
 import type { TokenUsage, UiMessage } from "../types";
+import { AgentGlyph } from "./AgentGlyph";
 import { MarkdownMessage } from "./MarkdownMessage";
+import "./chatTurn.css";
 
 type MessageBubbleProps = {
+  showTurnGutter?: boolean;
+  effort?: string;
   actionsDisabled?: boolean;
   canRegenerate?: boolean;
   laterMessageCount?: number;
@@ -32,6 +44,7 @@ type MessageBubbleProps = {
 export const MessageBubble = memo(function MessageBubble({
   actionsDisabled = false,
   canRegenerate = false,
+  effort,
   laterMessageCount = 0,
   message,
   onEdit,
@@ -41,65 +54,140 @@ export const MessageBubble = memo(function MessageBubble({
   onRestartProxy,
   restartPending = false,
   sessionBacked = false,
+  showTurnGutter = false,
 }: MessageBubbleProps) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const copyResetTimer = useRef<number | undefined>(undefined);
   const [editConfirmationOpen, setEditConfirmationOpen] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const usage = usageForMessage(message);
   const roleLabel = roleLabelForMessage(message, t);
   const isUser = message.role === "user";
   const forkSequence = userMessageForkSequence(message);
   const relativeTime = relativeTimeLabel(message.createdAt, t);
-  const timestampTitle = formatDateTime(new Date(message.createdAt));
-  const savingsLine = translatedReplySavingsLine(
-    replySavings(message, usage, sessionBacked),
-    t,
-  );
+  const timestamp = new Date(message.createdAt);
+  const timestampTitle = Number.isNaN(timestamp.getTime())
+    ? undefined
+    : formatDateTime(timestamp);
+  const savings = replySavings(message, usage, sessionBacked);
+  const measuredDollars = showTurnGutter ? measuredTurnDollars(message) : null;
+  const savingsLine = !showTurnGutter ? translatedReplySavingsLine(savings, t)
+    : measuredDollars === null ? null
+    : (message.tokensSaved ?? 0) > 0
+      ? t("↓ {amount} saved · {tokens} tokens kept out", {
+          amount: formatMoney(measuredDollars),
+          tokens: formatNumber(message.tokensSaved!, { notation: "compact", maximumFractionDigits: 1 }),
+        })
+      : t("↓ {amount} saved", { amount: formatMoney(measuredDollars) });
 
   useEffect(() => {
     // Clear the reset timer on unmount.
     return () => window.clearTimeout(copyResetTimer.current);
   }, []);
 
-  async function copyMessage() {
-    if (await copyText(message.content)) {
+  async function copyMessage(text = message.content) {
+    if (await copyText(text)) {
       setCopied(true);
       window.clearTimeout(copyResetTimer.current);
       copyResetTimer.current = window.setTimeout(() => setCopied(false), 1200);
     }
   }
 
+  const isAssistant = message.role === "assistant";
+  const forkAction = isUser && onFork ? {
+    id: "fork",
+    label: t("Fork from here"),
+    disabled: actionsDisabled || forkSequence === null,
+    run: () => onFork(message),
+  } : null;
+  const editAction = isUser && onEdit ? {
+    id: "edit",
+    label: t("Edit"),
+    disabled: actionsDisabled,
+    run: () => setEditConfirmationOpen(true),
+  } : null;
+  const regenerateAction = isAssistant && !message.error && canRegenerate && onRegenerate ? {
+    id: "regenerate",
+    label: t("Regenerate"),
+    disabled: actionsDisabled,
+    run: () => onRegenerate(message),
+  } : null;
+  const copyAction = { id: "copy", label: copied ? t("Copied") : t("Copy"), run: () => void copyMessage() };
+  const gutter = showTurnGutter ? (
+    <div className="chat-turn-gutter">
+      <div className="chat-turn-identity">
+        {isAssistant ? <AgentGlyph kind={turnGlyphKind(message.model)} /> : null}
+        {isAssistant && message.model ? (
+          <code className="font-mono" dir="auto">{message.model}</code>
+        ) : roleLabel}
+      </div>
+      <div className="chat-turn-time">
+        {isAssistant && effort ? <>{turnEffortLabel(effort, t)} · </> : null}
+        {timestampTitle ? (
+          <time dateTime={message.createdAt} title={timestampTitle}>{relativeTime}</time>
+        ) : relativeTime}
+        {message.streaming ? <> · {t("streaming")}</> : null}
+      </div>
+      {savingsLine ? (
+        <div className="chat-turn-receipt">
+          <span>{savingsLine}</span>
+          <span className="chat-turn-measured">{t("measured")}</span>
+        </div>
+      ) : null}
+      {!sessionBacked && (isUser || isAssistant) ? (
+        <TurnActions
+          getActions={() => {
+            if (isUser) return [forkAction, editAction, copyAction];
+            const blocks = Array.from(
+              bodyRef.current?.querySelectorAll("pre code") ?? [],
+              (block) => block.textContent,
+            );
+            const copyCode = blocks.length > 0 ? {
+              id: "copy-code",
+              label: t("Copy code"),
+              run: () => void copyMessage(blocks.join("\n\n")),
+            } : null;
+            return [copyAction, copyCode, regenerateAction];
+          }}
+          label={t("Actions")}
+        />
+      ) : null}
+    </div>
+  ) : null;
+
   if (isUser) {
     return (
       <article
-        className="group relative flex flex-col items-end"
+        className={showTurnGutter ? "chat-turn chat-turn-user" : "group relative flex flex-col items-end"}
         data-message-id={message.id}
       >
-        <MessageMetadata
+        {gutter}
+        {!showTurnGutter || sessionBacked ? <MessageMetadata
+          actionsOnly={showTurnGutter}
           action={
-            onFork || onEdit ? (
+            forkAction || editAction ? (
               <>
-                {onFork ? (
+                {forkAction ? (
                   <button
                     className="rounded-full border border-surface-border/30 px-2 py-0.5 text-meta text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={actionsDisabled || forkSequence === null}
+                    disabled={forkAction.disabled}
                     data-message-action="fork"
-                    onClick={() => onFork(message)}
+                    onClick={forkAction.run}
                     type="button"
                   >
-                    {t("Fork from here")}
+                    {forkAction.label}
                   </button>
                 ) : null}
-                {onEdit ? (
+                {editAction ? (
                   <button
                     className="rounded-full border border-surface-border/30 px-2 py-0.5 text-meta text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={actionsDisabled}
+                    disabled={editAction.disabled}
                     data-message-action="edit"
-                    onClick={() => setEditConfirmationOpen(true)}
+                    onClick={editAction.run}
                     type="button"
                   >
-                    {t("Edit")}
+                    {editAction.label}
                   </button>
                 ) : null}
               </>
@@ -110,10 +198,10 @@ export const MessageBubble = memo(function MessageBubble({
           relativeTime={relativeTime}
           usage={usage}
           message={message}
-        />
-        <div className="max-w-[75%] rounded-2xl bg-accent/10 px-3 py-2 text-content-primary">
+        /> : null}
+        <div className={showTurnGutter ? "chat-turn-body" : "max-w-[75%] rounded-2xl bg-accent/10 px-3 py-2 text-content-primary"}>
           {message.attachments?.length ? (
-            <div className="flex flex-wrap justify-end gap-2">
+            <div className={`flex flex-wrap gap-2 ${showTurnGutter ? "" : "justify-end"}`}>
               {message.attachments.map((attachment) => (
                 <a
                   className="block max-w-full overflow-hidden rounded-xl border border-surface-border/30 bg-surface-sunken"
@@ -134,13 +222,13 @@ export const MessageBubble = memo(function MessageBubble({
           ) : null}
           {message.content.trim() ? (
             <MarkdownMessage
-              className={`markdown-body-user ${message.attachments?.length ? "mt-2 px-1" : "px-1"}`}
+              className={`markdown-body-user ${message.attachments?.length ? "mt-2" : ""} ${showTurnGutter ? "" : "px-1"}`}
               content={message.content}
             />
           ) : null}
         </div>
         {editConfirmationOpen && onEdit ? (
-          <div className="mt-2 flex max-w-[75%] flex-wrap items-center justify-end gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 font-mono text-meta text-danger">
+          <div className={`mt-2 flex flex-wrap items-center gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 font-mono text-meta text-danger ${showTurnGutter ? "chat-turn-body" : "max-w-[75%] justify-end"}`}>
             <span>
               {laterMessageCount === 1
                 ? t("Editing removes {count} later message \u2014", {
@@ -176,30 +264,32 @@ export const MessageBubble = memo(function MessageBubble({
 
   return (
     <article
-      className={`group relative mr-auto max-w-[70ch] ${
+      className={`${showTurnGutter ? "chat-turn" : "group relative mr-auto max-w-[70ch]"} ${
         message.error ? "text-danger" : "text-content-primary"
       }`}
       data-message-id={message.id}
     >
-      <MessageMetadata
+      {gutter}
+      {!showTurnGutter || sessionBacked ? <MessageMetadata
+        actionsOnly={showTurnGutter}
         action={
-          message.role === "assistant" ? (
+          isAssistant ? (
             <>
               <button
                 className="rounded-full border border-surface-border/30 px-2 py-0.5 text-meta text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
-                onClick={() => void copyMessage()}
+                onClick={copyAction.run}
                 type="button"
               >
-                {copied ? t("Copied") : t("Copy")}
+                {copyAction.label}
               </button>
-              {!message.error && canRegenerate && onRegenerate ? (
+              {regenerateAction ? (
                 <button
                   className="rounded-full border border-surface-border/30 px-2 py-0.5 text-meta text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={actionsDisabled}
-                  onClick={() => onRegenerate(message)}
+                  disabled={regenerateAction.disabled}
+                  onClick={regenerateAction.run}
                   type="button"
                 >
-                  {t("Regenerate")}
+                  {regenerateAction.label}
                 </button>
               ) : null}
             </>
@@ -210,14 +300,14 @@ export const MessageBubble = memo(function MessageBubble({
         relativeTime={relativeTime}
         timestampTitle={timestampTitle}
         usage={usage}
-      />
+      /> : null}
 
-      <div className="relative">
+      <div className={showTurnGutter ? "chat-turn-body relative" : "relative"} ref={bodyRef}>
         <MarkdownMessage content={message.content} />
         {message.streaming ? <span className="streaming-caret" /> : null}
       </div>
 
-      {savingsLine ? (
+      {!showTurnGutter && savingsLine ? (
         <div className="mt-1.5 font-mono text-meta text-accent">
           {savingsLine}
         </div>
@@ -225,7 +315,7 @@ export const MessageBubble = memo(function MessageBubble({
 
 
       {message.error ? (
-        <div className="mt-3 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
+        <div className={`mt-3 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger ${showTurnGutter ? "chat-turn-body" : ""}`}>
           {t("This response ended with an error.")}
           <ErrorRecoveryActions
             error={message.content}
@@ -244,6 +334,143 @@ export const MessageBubble = memo(function MessageBubble({
     </article>
   );
 });
+
+type TurnAction = {
+  id: string;
+  label: string;
+  disabled?: boolean;
+  run: () => void;
+};
+
+function TurnActions({ getActions, label }: {
+  getActions: () => (TurnAction | null)[];
+  label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  function enabledItems() {
+    return Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, [open]);
+
+  function closeAndRestoreFocus() {
+    triggerRef.current?.focus();
+    setOpen(false);
+  }
+
+  function handleMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Tab") {
+      // Tab continues from the trigger, not from an item about to unmount.
+      closeAndRestoreFocus();
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeAndRestoreFocus();
+      return;
+    }
+    const items = enabledItems();
+    if (!items.length) return;
+    const index = items.findIndex((item) => item === event.target);
+    switch (event.key) {
+      case "ArrowDown":
+        items[(index + 1) % items.length]?.focus();
+        break;
+      case "ArrowUp":
+        items[(index - 1 + items.length) % items.length]?.focus();
+        break;
+      case "Home":
+        items[0]?.focus();
+        break;
+      case "End":
+        items[items.length - 1]?.focus();
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  return (
+    <div
+      className="chat-turn-actions"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+    >
+      <button
+        aria-controls={open ? id : undefined}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        className="chat-turn-actions-trigger"
+        onClick={() => setOpen((value) => !value)}
+        ref={triggerRef}
+        type="button"
+      >
+        {label} <span aria-hidden>↵</span>
+      </button>
+      {open ? (
+        <div
+          aria-label={label}
+          className="chat-turn-actions-menu"
+          id={id}
+          onKeyDown={handleMenuKeyDown}
+          ref={menuRef}
+          role="menu"
+        >
+          {getActions().map((action) => action ? (
+            <button
+              data-message-action={action.id}
+              disabled={action.disabled}
+              key={action.id}
+              onClick={() => {
+                closeAndRestoreFocus();
+                action.run();
+              }}
+              role="menuitem"
+              tabIndex={-1}
+              type="button"
+            >
+              {action.label}
+            </button>
+          ) : null)}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function turnGlyphKind(model?: string | null) {
+  const id = model?.toLowerCase() ?? "";
+  if (/^(claude|sonnet|opus|haiku)\b/.test(id)) return "claude";
+  if (/^(codex|gpt|o[134])\b/.test(id)) return "codex";
+  if (/^(zai|glm)\b/.test(id)) return "zai";
+  if (/^kimi\b/.test(id)) return "kimi";
+  if (/^grok\b/.test(id)) return "grok";
+  return "chat";
+}
+
+function turnEffortLabel(effort: string, t: Translate) {
+  switch (effort) {
+    case "low": return t("low");
+    case "medium": return t("medium");
+    case "high": return t("high");
+    case "xhigh": return t("xhigh");
+    case "max": return t("max");
+    case "ultra": return t("ultra");
+    default: return effort;
+  }
+}
 
 export function ErrorRecoveryActions({
   error,
@@ -346,6 +573,7 @@ export function ErrorRecoveryActions({
 
 function MessageMetadata({
   action,
+  actionsOnly = false,
   align = "left",
   label,
   message,
@@ -354,14 +582,16 @@ function MessageMetadata({
   usage,
 }: {
   action?: ReactNode;
+  actionsOnly?: boolean;
   align?: "left" | "right";
   label?: string;
   message: UiMessage;
   relativeTime: string;
-  timestampTitle: string;
+  timestampTitle?: string;
   usage: TokenUsage | null;
 }) {
   const t = useT();
+  if (actionsOnly) return action ? <div className="chat-turn-body flex flex-wrap gap-1.5">{action}</div> : null;
   return (
     <div
       className={`pointer-events-auto absolute -top-5 z-raised-content flex items-center gap-1.5 whitespace-nowrap rounded-md bg-surface-glass/95 px-1.5 py-0.5 font-mono text-meta text-content-muted opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${

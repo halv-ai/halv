@@ -145,7 +145,7 @@ test("binds every guided tour project pick before draft creation", () => {
   }
 });
 
-test("presents Pro mode as a terminal-first flow", () => {
+test("presents Agent terminals as a terminal-first flow", () => {
   const toggle = readFileSync(
     new URL("../src/components/AgentSessionProModeToggle.tsx", import.meta.url),
     "utf8",
@@ -165,7 +165,7 @@ test("presents Pro mode as a terminal-first flow", () => {
   assert.match(toggle, /claimAgentSessionProModeHint\(\)/);
   assert.match(
     toggle,
-    /Pro mode is on: conversations open in a real terminal running the[\s\S]*agent CLI, with live token savings\./,
+    /Agent terminals are on\. Conversations open in a terminal with live token savings\./,
   );
 });
 

@@ -28,14 +28,14 @@ function open(page: Page, { query, title }: { query: string; title: string }) {
 async function start(page: Page, scenario = "normal") {
   await page.goto(`/ux-audit.html?scenario=${scenario}&${TABS_QUERY}`);
   await page.locator('main[data-workspace-tabs="ready"]').waitFor();
-  const pro = page.getByRole("switch", { name: "New conversations open in Pro mode" });
+  const pro = page.getByRole("switch", { name: "Agent terminals" });
   if (await pro.getAttribute("aria-checked") === "true") await pro.click();
   await expect(pro).toHaveAttribute("aria-checked", "false");
 }
 
 async function openEmptyComposer(page: Page, projectId = 2) {
   await treeRow(page, `project:${projectId}`).click();
-  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.getByRole("button", { name: /^(New chat|New task)$/, exact: true }).click();
   await expect(activeTab(page)).toHaveText("New task");
 }
 

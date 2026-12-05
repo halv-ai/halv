@@ -1,0 +1,129 @@
+[data-chat-console] {
+  height: 40px;
+  padding-block: 0;
+  background: rgb(var(--surface-base));
+  backdrop-filter: none;
+}
+
+[data-chat-console] > div {
+  height: 100%;
+  min-height: 0;
+  gap: 8px;
+}
+
+.chat-console-trail {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 6px;
+  font-size: var(--type-label);
+  color: rgb(var(--content-secondary));
+}
+
+.chat-console-trail :is(button, code, strong) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-console-trail button {
+  min-height: 24px;
+  max-width: 36%;
+  border-radius: var(--radius-4);
+  padding-inline: 3px;
+}
+
+.chat-console-trail button:hover { background: rgb(var(--surface-raised)); }
+.chat-console-trail code { max-width: 25%; }
+.chat-console-trail strong { color: rgb(var(--content-primary)); }
+
+.chat-console-savings {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--type-meta);
+  color: rgb(var(--content-secondary));
+  white-space: nowrap;
+}
+
+.chat-console-savings .chat-turn-measured {
+  padding-inline: 5px;
+  border: 1px solid rgb(var(--surface-border) / 0.25);
+  border-radius: var(--radius-4);
+}
+
+.chat-console-savings-short { display: none; }
+
+[data-chat-console] .workspace-command-button {
+  width: auto;
+  padding-inline: 7px;
+  gap: 5px;
+}
+
+[data-chat-console] > div > details > summary {
+  width: 26px;
+  height: 26px;
+}
+
+.chat-console-menu-meta {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 4px 10px;
+  color: rgb(var(--content-secondary));
+  font-size: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+
+.chat-console-skip:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.chat-console-skip:focus {
+  position: absolute;
+  z-index: 80;
+  inset-block-start: 40px;
+  inset-inline-start: 8px;
+  padding: 6px 10px;
+  color: rgb(var(--content-primary));
+  background: rgb(var(--surface-raised));
+}
+
+@media (width < 1024px) {
+  .chat-console-savings-full { display: none; }
+  .chat-console-savings-short { display: inline; }
+}
+
+@media (width < 768px) {
+  .chat-console-savings { display: none; }
+}
+
+.chat-console-workspace-header {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 40px;
+  gap: 8px;
+  padding-inline: 12px;
+  border-block-end: 1px solid rgb(var(--surface-border) / 0.2);
+  background: rgb(var(--surface-base));
+}
+
+/* Keep the workspace tab strip's space when the label is in the tooltip. */
+.composer-pro-toggle-icon {
+  width: calc(17rem / 14);
+  height: calc(16rem / 14);
+  flex: none;
+}
+
+/* Keep menu controls above the update card when the menu extends down. */
+[data-app-header]:has(> div > details[open]) {
+  z-index: var(--layer-overlay);
+}

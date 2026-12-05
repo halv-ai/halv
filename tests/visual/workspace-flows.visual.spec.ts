@@ -27,7 +27,7 @@ for (const theme of ["dark", "light"] as const) {
     await expect(activeTab(page)).toHaveText("Audit agent refactor");
     await startLayoutProbe(page);
 
-    await page.getByRole("button", { name: "New chat" }).click();
+    await page.getByRole("button", { name: /^(New chat|New task)$/ }).click();
     const draftTab = strip(page).locator('.workspace-tab[data-draft="true"]');
     await expect(draftTab).toHaveAttribute("aria-selected", "true");
     await expect(draftTab).toHaveText("New task");
@@ -191,12 +191,12 @@ test("clearing an agent search hit waits for its terminal to take focus", async 
 test("a chat conversation's first message keeps its tab and never shows a loading gap", async ({ page }) => {
   await openWorkspaceTabs(page);
   // Pro off: a new task is a chat conversation.
-  await page.getByRole("switch", { name: "New conversations open in Pro mode" }).click();
-  await expect(page.getByRole("switch", { name: "New conversations open in Pro mode" })).toHaveAttribute(
+  await page.getByRole("switch", { name: "Agent terminals" }).click();
+  await expect(page.getByRole("switch", { name: "Agent terminals" })).toHaveAttribute(
     "aria-checked",
     "false",
   );
-  await page.getByRole("button", { name: "New chat" }).click();
+  await page.getByRole("button", { name: /^(New chat|New task)$/ }).click();
   const composer = page.getByRole("textbox", { name: "Message" });
   await expect(composer).toBeFocused();
   await composer.pressSequentially("Explain the login redirect", { delay: 5 });

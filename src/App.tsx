@@ -31,6 +31,8 @@ import { getVersion } from "@tauri-apps/api/app";
 import { open } from "@tauri-apps/plugin-dialog";
 import { exit } from "@tauri-apps/plugin-process";
 import { AccountGate } from "./components/AccountGate";
+import { measuredTurnDollars } from "./messageSavings";
+import "./components/chatConsole.css";
 import { AgentSessionProModeToggle } from "./components/AgentSessionProModeToggle";
 import { AgentSessionsPanel } from "./components/AgentSessionsPanel";
 import { AgentSessionView } from "./components/AgentSessionView";
@@ -193,6 +195,7 @@ import type { SettingsConnectionsRequest } from "./components/SettingsConnection
 import {
   WALLET_PROVIDERS,
   walletAccountsKey,
+  walletProviderName,
   type WalletAccount,
   type WalletProvider,
   walletStore,
@@ -1318,6 +1321,9 @@ function App() {
   const [trustPrompt, setTrustPrompt] = useState<Project | null>(null);
   const [trustBusy, setTrustBusy] = useState(false);
   const [branchStatus, setBranchStatus] = useState<BranchStatus | null>(null);
+  const [chatBranchStatus, setChatBranchStatus] = useState<{ projectId: number; workspaceId: string | null; branch: string | null } | null>(null);
+  const branchReadRef = useRef(0);
+  const replyEffortsRef = useRef(new Map<string, string>());
   const [prBusy, setPrBusy] = useState(false);
   const [prMessage, setPrMessage] = useState<string | null>(null);
   const [savingsTotals, setSavingsTotals] = useState<SavingsTotals | null>(null);
@@ -5727,19 +5733,21 @@ function App() {
     projectId: number | null,
     workspaceId: string | null = selectedWorkspaceIdRef.current,
   ) {
+    const read = ++branchReadRef.current;
     if (projectId == null) {
       setBranchStatus(null);
+      setChatBranchStatus(null);
       return;
     }
     try {
-      setBranchStatus(
-        await ipc.project.gitStatus({
-          id: projectId,
-          workspaceId,
-        }),
-      );
+      const status = await ipc.project.gitStatus({ id: projectId, workspaceId });
+      if (read !== branchReadRef.current) return;
+      setBranchStatus(status);
+      setChatBranchStatus({ projectId, workspaceId, branch: status.branch ?? null });
       setPrMessage(null);
     } catch (error) {
+      if (read !== branchReadRef.current) return;
+      setChatBranchStatus(null);
       setBranchStatus({
         isGitRepo: false,
         branch: null,
@@ -5759,6 +5767,7 @@ function App() {
       preserveToolCalls?: boolean;
       navigationGeneration?: number;
       handoffRefresh?: { confirm: () => Promise<boolean>; applyRoute: () => boolean };
+      replyEffort?: { text: string; effort: string; startedAt: number };
       onApplied?: () => void;
     } = {},
   ) {
@@ -5805,6 +5814,15 @@ function App() {
       if (!navigationIsCurrent(navigationGeneration)) return null;
       if (options.handoffRefresh && (!await options.handoffRefresh.confirm() ||
           !navigationIsCurrent(navigationGeneration) || !options.handoffRefresh.applyRoute())) return null;
+      const reply = rows.at(-1);
+      const reported = options.replyEffort;
+      // Old replies do not store effort. Label only this confirmed reply.
+      if (reported && reply?.role === "assistant" && !reply.error &&
+          reply.content === reported.text && Date.parse(reply.createdAt) >= reported.startedAt) {
+        const efforts = replyEffortsRef.current;
+        efforts.set(reply.id, reported.effort);
+        if (efforts.size > 512) efforts.delete(efforts.keys().next().value!);
+      }
       const streamBuffer = conversationTurnStore
         .getSnapshot()
         .streamBuffersByConversation.get(conversationId);
@@ -8151,8 +8169,9 @@ function App() {
       (currentConversationIdRef.current === conversationId ||
         (startingConversationId === null &&
           currentConversationIdRef.current === null));
+    const requestStartedAt = Date.now();
     conversationTurnStore.setConversationTurnState(startingTurnKey, {
-      startedAt: Date.now(),
+      startedAt: requestStartedAt,
       chatErrorVisit,
       pendingNewTurn,
       cancelRequested: false,
@@ -8359,6 +8378,7 @@ function App() {
         await loadMessages(response.conversationId, {
           preserveToolCalls: true,
           navigationGeneration: turnNavigationGeneration,
+          replyEffort: { text: response.assistantMessage, effort: requestEffort, startedAt: requestStartedAt },
         });
       }
       if (!firstSubscriptionId) await loadConversations();
@@ -8763,9 +8783,10 @@ function App() {
       requestSettings.agentSessionModel ??
       requestModelForChatModel(requestModelInfo, requestSettings.model);
     const requestEffort = requestSettings.effort;
+    const requestStartedAt = Date.now();
     let turnFailed = false;
     conversationTurnStore.setConversationTurnState(conversationId, {
-      startedAt: Date.now(),
+      startedAt: requestStartedAt,
       chatErrorVisit,
       pendingNewTurn: null,
       cancelRequested: false,
@@ -8836,6 +8857,7 @@ function App() {
         await loadMessages(conversationId, {
           preserveToolCalls: true,
           navigationGeneration: regenerateNavigationGeneration,
+          replyEffort: { text: response.assistantMessage, effort: requestEffort, startedAt: requestStartedAt },
         });
       }
       await loadConversations();
@@ -11764,6 +11786,60 @@ function App() {
     );
   }
 
+  const denseChat = workspaceView === "chat" && !showProTerminalSurface && !launcherShown &&
+    (navigation.kind === "loose" || (!featureFlags.workspaceTabs &&
+      (!featureFlags.projectTree || currentConversation?.mode === "chat")));
+  const denseWorkspaceChat = featureFlags.workspaceTabs && navigation.kind !== "loose" &&
+    workspaceView === "chat" && !showProTerminalSurface && !launcherShown &&
+    !showFirstRunCard && guidedTaskPhase !== "prepared";
+  const chatCanCompose = (denseChat || denseWorkspaceChat) && !showFirstRunCard && guidedTaskPhase !== "prepared";
+  const chatBranch = composerProject && chatBranchStatus?.projectId === composerProject.id &&
+    chatBranchStatus.workspaceId === selectedWorkspaceId ? chatBranchStatus.branch : null;
+  const conversationSavedUsd = (denseChat || denseWorkspaceChat) && currentConversationId !== null
+    ? messages.reduce((total, message) => total + (message.conversationId === currentConversationId ? measuredTurnDollars(message) ?? 0 : 0), 0)
+    : 0;
+  const chatSavedAmount = conversationSavedUsd > 0 ? formatMoney(conversationSavedUsd) : null;
+  const chatProvider = currentConversation?.agentBackend === "claude_session" ? "claude"
+    : currentConversation?.agentBackend === "codex_session" ? "codex" : null;
+  // A saved chat can keep a different account from the current Wallet selection.
+  const chatAccountId = currentConversation?.subscriptionAccountId ??
+    (chatProvider && currentConversationId ? conversationAccountOverride(
+      conversationAccountOverridesRef.current,
+      currentConversationId,
+      currentConversation?.agentBackend,
+    ) : null) ??
+    (currentAgentSessionEntry?.session.agentKind === chatProvider ? currentAgentSessionEntry?.session.accountId : null);
+  const chatAccountState = chatProvider ? walletSnapshot.state[chatProvider] : null;
+  const chatAccountEmail = chatAccountState && chatAccountId
+    ? chatAccountId === SYSTEM_ACCOUNT_ID ? chatAccountState.systemDefault.email
+      : chatAccountState.accounts.find((account) => account.id === chatAccountId)?.email
+    : null;
+
+  const chatTrail = (
+    <div aria-label={t("Conversation")} className="chat-console-trail">
+      <button
+        aria-controls={projectSwitcherOpen ? "halv-project-switcher" : undefined}
+        aria-expanded={projectSwitcherOpen}
+        aria-haspopup="dialog"
+        onClick={() => { setSidebarCollapsed(false); setProjectSwitcherOpen(true); }}
+        title={composerProject?.name ?? t("Choose project")}
+        type="button"
+      >
+        {composerProject?.name ?? t("No project")}
+      </button>
+      {chatBranch ? <><span aria-hidden>›</span><code title={chatBranch}>{chatBranch}</code></> : null}
+      <span aria-hidden>›</span>
+      <strong title={currentConversationDisplayTitle ?? undefined}>{currentConversationDisplayTitle ?? t("New chat")}</strong>
+    </div>
+  );
+  const chatSavings = chatSavedAmount ? (
+    <div className="chat-console-savings" data-conversation-savings>
+      <span className="chat-console-savings-full">{t("≈ {amount} saved in this conversation", { amount: chatSavedAmount })}</span>
+      <span className="chat-console-savings-short">{t("≈ {amount} saved", { amount: chatSavedAmount })}</span>
+      <span className="chat-turn-measured">{t("measured")}</span>
+    </div>
+  ) : null;
+
   return (
     <main
       className="flex h-screen flex-col overflow-hidden bg-surface-base text-content-primary"
@@ -11781,6 +11857,15 @@ function App() {
         </div>
       </div>
 
+      {chatCanCompose ? (
+        <button className="chat-console-skip" onClick={(event) => {
+          const context = event.currentTarget.closest("main")?.querySelector<HTMLButtonElement>(".chat-composer__project");
+          if (context) context.focus();
+          else setComposerFocusSignal((signal) => signal + 1);
+        }} type="button">
+          {t("Skip to composer")}
+        </button>
+      ) : null}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {!sidebarCollapsed ? (
           <div
@@ -11791,6 +11876,7 @@ function App() {
         ) : null}
         <ThreadSidebar
           projectTree={sidebarProjectTree}
+          workspaceMode={!denseChat && (showProTerminalSurface || navigation.kind === "workspace")}
           dotOpen={dotOpen}
           showDot={showDotShortcut}
           queueDock={
@@ -11976,6 +12062,7 @@ function App() {
         <header
           className="z-local-actions flex-none border-b border-surface-border/20 bg-surface-glass/90 px-3 py-2.5 backdrop-blur-xl"
           data-app-header
+          data-chat-console={denseChat ? "" : undefined}
         >
           <div className="flex min-h-9 items-center gap-1.5">
             <button
@@ -12094,6 +12181,8 @@ function App() {
                   onCommit={(key) => activateWorkspaceTab(key as TabKey)}
                 />
               </div>
+            ) : denseChat ? (
+              chatTrail
             ) : currentConversation ? (
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <p className="truncate text-sm font-semibold text-content-primary">
@@ -12151,7 +12240,9 @@ function App() {
               </div>
             )}
 
-            {featureFlags.workspaceTabs ? (
+            {denseChat ? chatSavings : null}
+
+            {featureFlags.workspaceTabs && !denseChat ? (
               // The visible agent tab shows its savings meter here. A tab
               // body has no header of its own (Orca). The slot keeps a fixed
               // width while the strip has an agent tab, so a tab switch
@@ -12189,7 +12280,7 @@ function App() {
               </button>
             ) : null}
 
-            {!featureFlags.workspaceTabs && currentConversation && composerProject ? (
+            {!denseChat && !featureFlags.workspaceTabs && currentConversation && composerProject ? (
               <WorkspaceSwitcher
                 baseRefs={workspaceBaseRefs}
                 busy={workspaceBusy}
@@ -12212,10 +12303,11 @@ function App() {
               />
             ) : null}
 
-            <AgentSessionProModeToggle
+            {!denseChat ? <AgentSessionProModeToggle
+              iconOnly={featureFlags.workspaceTabs && navigation.kind !== "loose"}
               ghostty={probeForGhostty(connectGateProbe)}
               showIntroHint={!showFirstRunCard && guidedTaskPhase === "idle"}
-            />
+            /> : null}
 
             <MobileHeaderButton />
 
@@ -12232,6 +12324,7 @@ function App() {
               title={`${t("Open command palette")} · ⌘K`}
               type="button"
             >
+              {denseChat ? <span>{t("Commands")}</span> : null}
               <kbd aria-hidden>⌘K</kbd>
             </button>
 
@@ -12250,8 +12343,50 @@ function App() {
               </summary>
               <div className="absolute right-0 top-[calc(100%+0.5rem)] z-overlay max-h-[70vh] w-64 overflow-y-auto rounded-xl border border-surface-border/30 bg-surface-glass/95 p-1.5 shadow-xl shadow-[rgb(var(--shadow-color)/0.18)] backdrop-blur-xl">
                 <div className="px-2.5 pb-1.5 pt-1 text-meta uppercase tracking-[0.16em] text-content-muted">
-                  {t("Workspace")}
+                  {denseChat ? t("Conversation") : t("Workspace")}
                 </div>
+                {denseChat ? (
+                  <div className="chat-console-menu-meta">
+                    <AgentSessionProModeToggle ghostty={probeForGhostty(connectGateProbe)} showIntroHint={false} />
+                    {chatProvider && chatAccountEmail ? (
+                      <p data-conversation-account={chatProvider}>
+                        {walletProviderName(chatProvider)} · {chatAccountEmail}
+                      </p>
+                    ) : null}
+                    {currentConversation?.goal ? (
+                      <button className="sidebar-control" onClick={() => void handleSetConversationGoal(null)} type="button">
+                        {t("Clear pinned goal")}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {denseWorkspaceChat && chatProvider && chatAccountEmail ? (
+                  <p className="chat-console-menu-meta" data-conversation-account={chatProvider}>
+                    {walletProviderName(chatProvider)} · {chatAccountEmail}
+                  </p>
+                ) : null}
+                {denseChat && !featureFlags.workspaceTabs && composerProject ? (
+              <WorkspaceSwitcher
+                baseRefs={workspaceBaseRefs}
+                busy={workspaceBusy}
+                conversationBound={Boolean(currentConversation)}
+                environments={localEnvironments}
+                error={workspaceError}
+                onCreate={() => void handleCreateWorktree()}
+                onConfigureEnvironments={() => setLocalEnvironmentsOpen(true)}
+                onPin={(workspace, pinned) =>
+                  void handlePinWorkspace(workspace, pinned)
+                }
+                onRemove={(workspace) => void handleRemoveWorkspace(workspace)}
+                onSelect={selectWorkspace}
+                onSelectBaseRef={setSelectedWorktreeBaseRef}
+                onSelectEnvironment={selectLocalEnvironment}
+                selectedEnvironmentConfigPath={selectedEnvironmentConfigPath}
+                selectedBaseRef={selectedWorktreeBaseRef}
+                selectedWorkspaceId={selectedWorkspaceId}
+                workspaces={workspaces}
+              />
+                ) : null}
                 <button
                   className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm text-content-secondary hover:bg-surface-raised hover:text-content-primary"
                   onClick={(event) => {
@@ -12841,6 +12976,12 @@ function App() {
               className="conversation-mode-surface conversation-chat-mode-surface"
               data-active={!showProTerminalSurface}
             >
+              {denseWorkspaceChat ? (
+                <div className="chat-console-workspace-header" data-chat-workspace-header>
+                  {chatTrail}
+                  {chatSavings}
+                </div>
+              ) : null}
               {guidedTaskPhase === "prepared" && selectedProject ? (
                 <div className="relative min-h-0 flex-1 overflow-y-auto px-6 py-5">
                   <div className="mx-auto flex min-h-full items-center">
@@ -12915,6 +13056,9 @@ function App() {
                     conversationId={currentConversationId}
                     emptyState={emptyState}
                     messages={messages}
+                    showTurnGutter={denseChat || denseWorkspaceChat}
+                    effortByMessageId={replyEffortsRef.current}
+                    streamingEffort={selectedIsForegroundTurn ? conversationRequestSettingsRef.current.get(selectedTurnKey)?.effort : undefined}
                     sessionBacked={isSessionBackend(
                       currentConversation?.agentBackend,
                     )}

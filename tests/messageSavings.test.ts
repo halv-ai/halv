@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { replySavings } from "../src/messageSavings.ts";
+import { measuredTurnDollars, replySavings } from "../src/messageSavings.ts";
 import type { TokenUsage, UiMessage } from "../src/types.ts";
 
 const usage: TokenUsage = {
@@ -116,4 +116,13 @@ test("uses RTK and Crux labels when compression is absent", () => {
     ),
     { kind: "tokens", label: "crux (est.)", tokens: 30 },
   );
+});
+
+
+test("only a measured dollar amount enters the dense chat receipt and total", () => {
+  const measured = assistant({ tokensSaved: 1_500, savingsUsd: 0.08, savingsSource: "measured", usdMethod: "effective_rate" });
+  assert.equal(measuredTurnDollars(measured), 0.08);
+  assert.equal(measuredTurnDollars({ ...measured, usdMethod: "mixed", cruxTokensSaved: 420 }), null);
+  assert.equal(measuredTurnDollars({ ...measured, savingsSource: "usage" }), null);
+  assert.equal(measuredTurnDollars({ ...measured, streaming: true }), null);
 });

@@ -1,5 +1,5 @@
 import { ipc } from "../ipc.ts";
-import { useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type SetStateAction } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   appendImageFiles,
@@ -57,6 +57,7 @@ import type {
   QueuedMessage,
   WorkflowMode,
 } from "../types";
+import "./ChatComposer.css";
 
 type ChatComposerProps = {
   draft: string;
@@ -493,41 +494,8 @@ export function ChatComposer({
   const lastAgentModeByConversationRef = useRef(
     new Map<string, Exclude<ChatMode, "chat" | "legacy_restricted">>(),
   );
-  const [composerFocused, setComposerFocused] = useState(false);
-  // A pointer press outside the composer moves the focus on pointerdown.
-  // The disabled-send hint must stay until the press ends: if it went at
-  // pointerdown, a transcript scrolled to the bottom would move the target
-  // under the pointer, and pointerup would miss it (#128).
-  const composerBlurDuringPressRef = useRef(false);
-  const pointerPressedRef = useRef(false);
-  useEffect(() => {
-    let hideTimer: number | undefined;
-    const press = () => {
-      pointerPressedRef.current = true;
-    };
-    const release = () => {
-      pointerPressedRef.current = false;
-      if (!composerBlurDuringPressRef.current) return;
-      composerBlurDuringPressRef.current = false;
-      // After the click of this press.
-      window.clearTimeout(hideTimer);
-      hideTimer = window.setTimeout(() => {
-        if (!composerDropZoneRef.current?.contains(document.activeElement)) {
-          setComposerFocused(false);
-        }
-      }, 0);
-    };
-    window.addEventListener("pointerdown", press, true);
-    window.addEventListener("pointerup", release, true);
-    window.addEventListener("pointercancel", release, true);
-    return () => {
-      window.clearTimeout(hideTimer);
-      window.removeEventListener("pointerdown", press, true);
-      window.removeEventListener("pointerup", release, true);
-      window.removeEventListener("pointercancel", release, true);
-    };
-  }, []);
-  const [sendAttempted, setSendAttempted] = useState(false);
+  const hintsId = useId();
+  const primaryHelpId = useId();
   const [responseMenuOpen, setResponseMenuOpen] = useState(false);
   const responseMenuRef = useRef<HTMLDivElement>(null);
   const [dismissedMentionKey, setDismissedMentionKey] = useState<string | null>(
@@ -639,26 +607,26 @@ export function ChatComposer({
         currentProject?.name ?? null,
         t,
       );
-  const primaryAction = composerPrimaryActionLabel(
-    composerPrimaryAction({
-      attachmentCount: attachments.length,
-      cancelAndRevertPending,
-      hasText: draft.trim().length > 0,
-      inputRoute: presentationRoute,
-      proxyDown,
-      queueAvailable,
-      sendPending,
-      slashCommand: slashDraft !== null,
-      steerAvailable,
-    }),
-    t,
-  );
+  const action = composerPrimaryAction({
+    attachmentCount: attachments.length,
+    cancelAndRevertPending,
+    hasText: draft.trim().length > 0,
+    inputRoute: presentationRoute,
+    proxyDown,
+    queueAvailable,
+    sendPending,
+    slashCommand: slashDraft !== null,
+    steerAvailable,
+  });
+  const primaryAction = composerPrimaryActionLabel(action, t);
   const primaryDisabledReason =
     steerPending
       ? t("Halv is steering the current response.")
       : primaryAction.kind === "stop" && stopRequested
         ? t("Halv is stopping the current response.")
         : primaryAction.disabledReason;
+  const emptySend = !steerPending &&
+    action.disabledReason === "Type a message or attach an image first.";
   latestDraftRef.current = draft;
   const mentionToken = useMemo(
     () =>
@@ -669,6 +637,8 @@ export function ChatComposer({
   );
   const mentionActive =
     mentionToken !== null && dismissedMentionKey !== mentionToken.key;
+  const showSubmitHint = primaryAction.kind !== "stop" && !mentionActive;
+  const showSlashHint = !shellMode && !submissionHeld && commands.length > 0;
   const paletteItems = useMemo(
     () =>
       buildPaletteItems(
@@ -954,10 +924,6 @@ export function ChatComposer({
       lastAgentModeByConversationRef.current.set(conversationModeKey, chatMode);
     }
   }, [chatMode, conversationModeKey]);
-
-  useEffect(() => {
-    setSendAttempted(false);
-  }, [attachments.length, draft]);
 
   useEffect(() => {
     setCredentialProfileError(null);
@@ -1354,10 +1320,7 @@ export function ChatComposer({
   async function submitDraft() {
     // Keep the draft. Only Stop applies while this turn holds the chat.
     if (submissionHeld) return;
-    if (primaryDisabledReason) {
-      setSendAttempted(true);
-      return;
-    }
+    if (primaryDisabledReason) return;
     if (slashDraft) {
       if (attachments.length > 0) {
         setAttachmentError(
@@ -1537,7 +1500,7 @@ export function ChatComposer({
 
   return (
     <form
-      className="flex-none bg-surface-base px-5 pb-5 pt-2"
+      className="chat-composer"
       onSubmit={handleSubmit}
     >
       {/* The update card moves above this box, and it hides under the
@@ -1630,7 +1593,7 @@ export function ChatComposer({
 
         <div
           ref={composerDropZoneRef}
-          className={`rounded-xl border bg-surface-raised/75 shadow-sm shadow-[rgb(var(--shadow-color)/0.06)] transition-colors ${
+          className={`chat-composer__card rounded-xl border bg-surface-raised shadow-sm shadow-[rgb(var(--shadow-color)/0.06)] transition-colors ${
             draggingImages
               ? "border-accent ring-2 ring-accent/20"
               : "border-line-strong"
@@ -1653,21 +1616,79 @@ export function ChatComposer({
             }
           }}
           onDrop={handleImageDrop}
-          onBlurCapture={(event) => {
-            if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-            if (pointerPressedRef.current) {
-              composerBlurDuringPressRef.current = true;
-              return;
-            }
-            setComposerFocused(false);
-          }}
-          onFocusCapture={() => {
-            composerBlurDuringPressRef.current = false;
-            setComposerFocused(true);
-          }}
         >
+          <div className="chat-composer__context">
+            <input
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              multiple
+              onChange={(event) => {
+                if (event.target.files?.length) {
+                  void addImageFiles(event.target.files);
+                }
+                event.target.value = "";
+              }}
+              ref={fileInputRef}
+              type="file"
+            />
+            <button
+              aria-label={
+                currentProject
+                  ? t("Project: {name}. Choose project", {
+                      name: currentProject.name,
+                    })
+                  : t("Project: none. Choose project")
+              }
+              className="chat-composer__chip chat-composer__project"
+              onClick={onOpenProjectSwitcher}
+              title={
+                currentProject?.rootPath ??
+                t("Choose a project for repository tools")
+              }
+              type="button"
+            >
+              <span className="truncate">
+                {currentProject ? `@${currentProject.name}` : t("Choose project")}
+              </span>
+            </button>
+            <button
+              aria-label={t("Attach PNG, JPEG, or WebP images")}
+              className="chat-composer__chip"
+              disabled={shellMode}
+              onClick={() => fileInputRef.current?.click()}
+              title={
+                shellMode
+                  ? t("Attachments are unavailable in direct shell mode")
+                  : t("Attach PNG, JPEG, or WebP images")
+              }
+              type="button"
+            >
+              <span aria-hidden>+</span> {t("Attach")}
+            </button>
+            <button
+              aria-label={
+                dictationListening
+                  ? t("Stop dictation")
+                  : t("Start dictation")
+              }
+              aria-pressed={dictationListening}
+              className="chat-composer__chip"
+              disabled={shellMode}
+              onClick={toggleDictation}
+              title={
+                shellMode
+                  ? t("Dictation is unavailable in direct shell mode")
+                  : t("Dictate prompt · {shortcut}", {
+                      shortcut: dictationShortcut,
+                    })
+              }
+              type="button"
+            >
+              {dictationListening ? t("■ Listening") : t("◉ Dictate")}
+            </button>
+          </div>
           {attachments.length > 0 ? (
-            <div className="flex flex-wrap gap-2 px-3 pt-3">
+            <div className="flex flex-wrap gap-2 px-2">
               {attachments.map((attachment) => (
                 <div
                   className="group/image flex min-w-0 max-w-64 items-center gap-2 rounded-lg border border-surface-border/40 bg-surface-sunken p-1.5 pr-2"
@@ -1707,19 +1728,16 @@ export function ChatComposer({
           ) : null}
           <div className="relative">
             {shellMode ? (
-              <span className="pointer-events-none absolute left-4 top-3 font-mono text-sm font-semibold leading-6 text-accent">
+              <span className="chat-composer__shell-prefix pointer-events-none absolute font-mono text-sm font-semibold text-accent">
                 $
               </span>
             ) : null}
             <textarea
+              aria-describedby={primaryDisabledReason ? `${hintsId} ${primaryHelpId}` : hintsId}
               aria-label={
                 shellMode ? t("Direct shell command") : t("Message")
               }
-              className={`max-h-48 min-h-14 w-full resize-none border-0 bg-transparent pb-2 pt-3 text-sm leading-6 text-content-primary placeholder:text-content-muted ${
-                shellMode
-                  ? "pl-9 pr-4 font-mono"
-                  : "px-4"
-              }`}
+              className={`chat-composer__input focus-inset max-h-48 ${shellMode ? "chat-composer__input--shell font-mono" : ""}`}
               onChange={handleDraftChange}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
@@ -1777,89 +1795,8 @@ export function ChatComposer({
             </p>
           ) : null}
 
-          <div className="flex flex-wrap items-center gap-2 border-t border-surface-border/20 px-3 py-2.5">
-            <input
-              accept="image/png,image/jpeg,image/webp"
-              className="hidden"
-              multiple
-              onChange={(event) => {
-                if (event.target.files?.length) {
-                  void addImageFiles(event.target.files);
-                }
-                event.target.value = "";
-              }}
-              ref={fileInputRef}
-              type="file"
-            />
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-              <button
-                aria-label={t("Attach PNG, JPEG, or WebP images")}
-                className="rounded-md px-2 py-1.5 text-xs font-medium text-content-muted transition-colors hover:bg-surface-sunken hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-40"
-                disabled={shellMode}
-                onClick={() => fileInputRef.current?.click()}
-                title={
-                  shellMode
-                    ? t("Attachments are unavailable in direct shell mode")
-                    : t("Attach PNG, JPEG, or WebP images")
-                }
-                type="button"
-              >
-                <span aria-hidden>＋</span> {t("Attach")}
-              </button>
-              <button
-                aria-label={
-                  dictationListening
-                    ? t("Stop dictation")
-                    : t("Start dictation")
-                }
-                aria-pressed={dictationListening}
-                className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                  dictationListening
-                    ? "bg-danger/10 text-danger"
-                    : "text-content-muted hover:bg-surface-sunken hover:text-content-primary"
-                }`}
-                disabled={shellMode}
-                onClick={toggleDictation}
-                title={
-                  shellMode
-                    ? t("Dictation is unavailable in direct shell mode")
-                    : t("Dictate prompt · {shortcut}", {
-                        shortcut: dictationShortcut,
-                      })
-                }
-                type="button"
-              >
-                {dictationListening ? t("■ Listening") : t("◉ Dictate")}
-              </button>
-
-              <button
-                aria-label={
-                  currentProject
-                    ? t("Project: {name}. Choose project", {
-                        name: currentProject.name,
-                      })
-                    : t("Project: none. Choose project")
-                }
-                className={`flex max-w-48 items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs transition-colors ${
-                  currentProject
-                    ? "border-accent/25 bg-accent/10 text-accent"
-                    : "border-surface-border/35 bg-surface-sunken text-content-muted"
-                }`}
-                onClick={onOpenProjectSwitcher}
-                title={
-                  currentProject?.rootPath ??
-                  t("Choose a project for repository tools")
-                }
-                type="button"
-              >
-                <span className="shrink-0 text-meta uppercase tracking-[0.1em]">
-                  {t("Project")}
-                </span>
-                <span className="min-w-0 truncate font-semibold">
-                  {currentProject?.name ?? t("Choose")}
-                </span>
-              </button>
-
+          <div className="chat-composer__response">
+            <div className="chat-composer__options">
               {!shellMode ? (
                 workflowMode === "plan" ? (
                   <div className="relative" ref={modeMenuRef}>
@@ -1869,7 +1806,7 @@ export function ChatComposer({
                       aria-label={t("Workflow and access: {label}", {
                         label: modePresentation.label,
                       })}
-                      className="inline-flex max-w-52 items-center gap-1.5 rounded-md border border-warning/30 bg-warning-surface/55 px-2 py-1.5 text-xs font-semibold text-warning transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                      className="chat-composer__control border-warning/30 bg-warning-surface/55 font-semibold text-warning"
                       disabled={sendPending}
                       onClick={() => {
                         setResponseMenuOpen(false);
@@ -1941,20 +1878,15 @@ export function ChatComposer({
                     ) : null}
                   </div>
                 ) : (
-                  <div className="flex items-center gap-1.5" ref={modeMenuRef}>
+                  <div className="chat-composer__mode" ref={modeMenuRef}>
                     <div
                       aria-label={t("Chat mode")}
-                      className="flex rounded-lg border border-line-strong bg-surface-sunken p-0.5"
+                      className="chat-composer__segments"
                       role="radiogroup"
                     >
                       <button
                         aria-checked={chatMode === "chat"}
                         aria-label={t("Chat")}
-                        className={`rounded-md px-2 py-1 text-xs transition-colors ${
-                          chatMode === "chat"
-                            ? "bg-surface-raised font-semibold text-accent"
-                            : "text-content-muted"
-                        }`}
                         disabled={sendPending}
                         onClick={() => void selectComposerMode("default", "chat")}
                         role="radio"
@@ -1965,11 +1897,6 @@ export function ChatComposer({
                       <button
                         aria-checked={chatMode !== "chat"}
                         aria-label={t("Agent")}
-                        className={`rounded-md px-2 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-                          chatMode !== "chat"
-                            ? "bg-surface-raised font-semibold text-accent"
-                            : "text-content-muted"
-                        }`}
                         disabled={!currentProject || !agentModeAvailable || sendPending}
                         onClick={selectAgentSegment}
                         role="radio"
@@ -1993,7 +1920,7 @@ export function ChatComposer({
                           aria-label={t("Agent access: {access}", {
                             access: accessLabel,
                           })}
-                          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-semibold transition-colors ${
+                          className={`chat-composer__control font-semibold ${
                             chatMode === "full_access"
                               ? "border-danger/25 bg-danger/10 text-danger"
                               : chatMode === "legacy_restricted"
@@ -2063,14 +1990,14 @@ export function ChatComposer({
               ) : null}
 
               {!shellMode && selectedModelInfo && responseOptionsLabel !== null ? (
-                <div className="relative" ref={responseMenuRef}>
+                <div className="chat-composer__model" ref={responseMenuRef}>
                   <button
                     aria-label={t("Response options: {options}", {
                       options: responseOptionsLabel,
                     })}
                     aria-expanded={responseMenuOpen}
                     aria-haspopup="dialog"
-                    className="inline-flex max-w-56 items-center gap-1.5 rounded-md border border-surface-border/35 bg-surface-sunken px-2 py-1.5 text-xs text-content-secondary transition-colors hover:text-content-primary"
+                    className="chat-composer__control w-full border-line-strong text-content-secondary hover:bg-surface-sunken hover:text-content-primary"
                     onClick={() => {
                       setModeMenuOpen(false);
                       setResponseMenuOpen((open) => !open);
@@ -2084,7 +2011,7 @@ export function ChatComposer({
                   {responseMenuOpen ? (
                     <div
                       aria-label={t("Response options")}
-                      className="absolute bottom-full right-0 z-local-menu mb-2 w-72 max-w-[calc(100vw-3rem)] space-y-3 rounded-xl border border-surface-border/35 bg-surface-panel p-3 text-xs text-content-secondary shadow-xl shadow-[rgb(var(--shadow-color)/0.24)]"
+                      className="absolute bottom-full left-[8px] z-local-menu mb-2 w-72 max-w-[calc(100%-16px)] space-y-3 rounded-xl border border-surface-border/35 bg-surface-panel p-3 text-xs text-content-secondary shadow-xl shadow-[rgb(var(--shadow-color)/0.24)]"
                       data-update-card-yield=""
                       role="dialog"
                     >
@@ -2209,10 +2136,27 @@ export function ChatComposer({
               ) : null}
             </div>
 
-            <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+            <div className="chat-composer__submit">
+              <div className="chat-composer__hints" id={hintsId}>
+                {showSubmitHint ? (
+                  <span className="sr-only">{t("Enter: {action}", { action: primaryAction.label })}</span>
+                ) : null}
+                <span>
+                  <kbd aria-hidden>⇧↵</kbd>
+                  <span aria-hidden>{t("New line")}</span>
+                  <span className="sr-only">{t("Shift+Enter for a new line")}</span>
+                </span>
+                {showSlashHint ? (
+                  <span>
+                    <kbd aria-hidden>/</kbd>
+                    <span aria-hidden>{t("Commands")}</span>
+                    <span className="sr-only">{t("Type / for commands")}</span>
+                  </span>
+                ) : null}
+              </div>
               {sendPending && primaryAction.kind !== "stop" ? (
                 <button
-                  className="rounded-lg border border-danger/35 px-3 py-2 text-xs font-semibold text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="chat-composer__control border-danger/35 font-semibold text-danger hover:bg-danger/10"
                   disabled={cancelAndRevertPending || stopRequested}
                   onClick={onCancel}
                   type="button"
@@ -2222,7 +2166,7 @@ export function ChatComposer({
               ) : null}
               {sendPending && stopAndRevertAvailable ? (
                 <button
-                  className="rounded-lg border border-danger/35 px-3 py-2 text-xs font-semibold text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="chat-composer__control border-danger/35 font-semibold text-danger hover:bg-danger/10"
                   disabled={cancelAndRevertPending || stopRequested}
                   onClick={onCancelAndRevert}
                   title={
@@ -2237,47 +2181,36 @@ export function ChatComposer({
                   {t("Stop & revert")}
                 </button>
               ) : null}
-              <span
-                className="inline-flex"
-                onPointerDown={() => {
-                  if (primaryDisabledReason) {
-                    setSendAttempted(true);
+              <span className="inline-flex" title={primaryDisabledReason ?? undefined}>
+                <button
+                  aria-describedby={primaryDisabledReason ? primaryHelpId : undefined}
+                  aria-label={primaryAction.ariaLabel}
+                  className={`chat-composer__control chat-composer__primary font-semibold ${
+                    primaryAction.kind === "stop"
+                      ? "border-danger/35 bg-danger/10 text-danger hover:bg-danger/15"
+                      : "border-transparent bg-accent text-accent-contrast hover:bg-accent-strong"
+                  }`}
+                  disabled={primaryDisabledReason !== null}
+                  onClick={primaryAction.kind === "stop" ? onCancel : undefined}
+                  title={
+                    primaryAction.kind === "stop" && !currentConversationId
+                      ? t("Stopping as soon as the conversation id is available")
+                      : undefined
                   }
-                }}
-              >
-              <button
-                aria-describedby={
-                  primaryDisabledReason && (composerFocused || sendAttempted)
-                    ? "composer-primary-help"
-                    : undefined
-                }
-                aria-label={primaryAction.ariaLabel}
-                className={`inline-flex min-h-9 items-center justify-center rounded-lg px-4 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-                  primaryAction.kind === "stop"
-                    ? "border border-danger/35 bg-danger/10 text-danger hover:bg-danger/15"
-                    : "bg-accent text-accent-contrast hover:bg-accent-strong"
-                }`}
-                disabled={primaryDisabledReason !== null}
-                onClick={primaryAction.kind === "stop" ? onCancel : undefined}
-                title={
-                  primaryAction.kind === "stop" && !currentConversationId
-                    ? t(
-                        "Stopping as soon as the conversation id is available",
-                      )
-                    : undefined
-                }
-                type={primaryAction.kind === "stop" ? "button" : "submit"}
-              >
-                {primaryAction.label}
-              </button>
+                  type={primaryAction.kind === "stop" ? "button" : "submit"}
+                >
+                  {primaryAction.label}
+                  {showSubmitHint ? <kbd aria-hidden>↵</kbd> : null}
+                </button>
               </span>
             </div>
           </div>
-          {primaryDisabledReason && (composerFocused || sendAttempted) ? (
+          {/* Keep guidance independent of focus so a pointer press never moves the toolbar. */}
+          {primaryDisabledReason ? (
             <p
               aria-live="polite"
-              className="px-3 pb-2 text-meta text-content-muted"
-              id="composer-primary-help"
+              className={emptySend ? "sr-only" : "chat-composer__help"}
+              id={primaryHelpId}
             >
               {primaryDisabledReason}
             </p>
