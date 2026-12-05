@@ -105,11 +105,17 @@
   .chat-console-savings { display: none; }
 }
 
+.conversation-mode-stack:has(> .conversation-chat-mode-surface > .chat-console-workspace-header) {
+  --chat-workspace-header-height: 40px;
+  /* Reserve room for the header and a scrollable part of the transcript. */
+  min-height: calc(var(--chat-workspace-header-height) + 2rem);
+}
+
 .chat-console-workspace-header {
   display: flex;
   align-items: center;
   flex: none;
-  height: 40px;
+  height: var(--chat-workspace-header-height);
   gap: 8px;
   padding-inline: 12px;
   border-block-end: 1px solid rgb(var(--surface-border) / 0.2);
