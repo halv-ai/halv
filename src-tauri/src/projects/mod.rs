@@ -31,12 +31,22 @@ const GIT_REPO_SCAN_ENTRY_LIMIT: usize = 5_000;
 const GIT_REPO_SCAN_LIMIT: usize = 20;
 const GIT_REPO_INSPECT_LIMIT: usize = 250;
 const GIT_REPO_STATUS_TIMEOUT: Duration = Duration::from_secs(2);
+const SHIP_STATUS_TIMEOUT: Duration = Duration::from_secs(5);
+const SHIP_STATUS_OUTPUT_LIMIT_BYTES: usize = 4 * 1024;
 const GIT_REPO_STATUS_OUTPUT_LIMIT_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectFileSearchResult {
     pub path: String,
+}
+
+/// Staged changes for the diff rail's ship row.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectShipStatus {
+    /// The index has changes that a commit would record.
+    pub staged: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -301,6 +311,68 @@ pub async fn project_push(
 ) -> ProjectResult<String> {
     let root = project_workspace_root(&storage, id, workspace_id.as_deref())?;
     push_current_branch(&root)
+}
+
+/// Checks for staged changes at the root that Commit and Push use.
+/// This command does not change refs, the index, or working tree files.
+#[tauri::command]
+pub async fn project_ship_status(
+    storage: tauri::State<'_, Storage>,
+    id: i64,
+    workspace_id: Option<String>,
+    expected_root: String,
+) -> ProjectResult<ProjectShipStatus> {
+    let root = ship_status_root(&storage, id, workspace_id.as_deref(), &expected_root)?;
+    tauri::async_runtime::spawn_blocking(move || read_ship_status(&root))
+        .await
+        .map_err(|error| format!("failed to read the ship status: {error}"))?
+}
+
+fn ship_status_root(
+    storage: &Storage,
+    id: i64,
+    workspace_id: Option<&str>,
+    expected_root: &str,
+) -> ProjectResult<PathBuf> {
+    let root = project_workspace_root(storage, id, workspace_id)?;
+    // Review can select a nested repository by path. Ship status must use
+    // only the exact canonical root registered for the project or workspace.
+    if root.as_os_str() != OsStr::new(expected_root) {
+        return Err("ship status root does not match the registered project or workspace".into());
+    }
+    Ok(root)
+}
+
+fn read_ship_status(root: &Path) -> ProjectResult<ProjectShipStatus> {
+    let mut command = exec::managed_git_command(root)?;
+    // Do not refresh the index or fetch missing objects from a promisor remote.
+    command
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .args([
+            "diff",
+            "--cached",
+            "--quiet",
+            "--exit-code",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=dirty",
+        ]);
+    let output =
+        exec::run_process_with_limits(command, SHIP_STATUS_TIMEOUT, SHIP_STATUS_OUTPUT_LIMIT_BYTES)
+            .map_err(|error| format!("git diff {error}"))?;
+    let staged = match output.status.code() {
+        Some(0) => false,
+        Some(1) => true,
+        _ => {
+            return Err(format!(
+                "failed to inspect staged changes: {}",
+                String::from_utf8_lossy(&output.output).trim()
+            ))
+        }
+    };
+    Ok(ProjectShipStatus { staged })
 }
 
 fn commit_staged_changes(root: &Path, message: &str) -> ProjectResult<String> {
@@ -2368,6 +2440,43 @@ mod tests {
     }
 
     #[test]
+    fn ship_status_reports_only_staged_changes() {
+        let root = initialize_review_test_repo(&test_path("ship-status"));
+        let status_json = || {
+            serde_json::to_value(read_ship_status(&root).expect("ship status should read"))
+                .expect("ship status should serialize")
+        };
+        assert_eq!(status_json(), serde_json::json!({ "staged": false }));
+
+        fs::write(root.join("tracked.txt"), "edited\n").expect("edit should write");
+        assert_eq!(status_json(), serde_json::json!({ "staged": false }));
+
+        assert_test_git(&root, &["add", "tracked.txt"]);
+        assert_eq!(status_json(), serde_json::json!({ "staged": true }));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn ship_status_does_not_refresh_the_index() {
+        let root = initialize_review_test_repo(&test_path("ship-status-read-only"));
+        let index = root.join(".git").join("index");
+        make_stat_dirty(&root.join("tracked.txt"));
+        let index_before = fs::read(&index).expect("index should read");
+        let modified_before = fs::metadata(&index)
+            .and_then(|metadata| metadata.modified())
+            .expect("index time should read");
+        read_ship_status(&root).expect("ship status should read");
+        assert_eq!(fs::read(&index).expect("index should read"), index_before);
+        assert_eq!(
+            fs::metadata(&index)
+                .and_then(|metadata| metadata.modified())
+                .expect("index time should read"),
+            modified_before
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn canonicalization_rejects_non_directories() {
         let file_path = test_path("file");
         fs::write(&file_path, "not a directory").expect("test file should write");
@@ -2382,6 +2491,75 @@ mod tests {
         assert!(missing_error.contains("failed to canonicalize path"));
 
         let _ = fs::remove_file(file_path);
+    }
+
+    #[test]
+    fn ship_status_root_rejects_a_nested_repository_for_the_enclosing_project() {
+        let base = test_path("ship-nested-root");
+        let root = initialize_review_test_repo(&base.join("project"));
+        let nested = initialize_review_test_repo(&root.join("nested"));
+        let storage = Storage::open(base.join("halv.sqlite")).expect("storage should open");
+        let project = register_project(&storage, &root).expect("project should register");
+        assert_eq!(
+            ship_status_root(&storage, project.id, None, &root.to_string_lossy()).unwrap(),
+            root
+        );
+        let mismatch = ship_status_root(&storage, project.id, None, &nested.to_string_lossy());
+        drop(storage);
+        let _ = fs::remove_dir_all(base);
+        assert!(mismatch.is_err(), "nested root resolved to {mismatch:?}");
+    }
+
+    #[test]
+    fn ship_status_root_uses_the_exact_registered_worktree() {
+        let base = test_path("ship-worktree-root");
+        let root = initialize_review_test_repo(&base.join("project"));
+        let worktree = base.join("worktree");
+        assert_test_git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "ship-worktree",
+                &worktree.to_string_lossy(),
+            ],
+        );
+        let worktree = worktree
+            .canonicalize()
+            .expect("worktree should canonicalize");
+        let storage = Storage::open(base.join("halv.sqlite")).expect("storage should open");
+        let project = register_project(&storage, &root).expect("project should register");
+        let workspace = storage
+            .insert_managed_workspace(NewWorkspace {
+                project_id: project.id,
+                name: "ship-worktree",
+                root_path: &worktree.to_string_lossy(),
+                git_common_dir: None,
+                base_ref: Some("HEAD"),
+                base_commit: None,
+                branch: Some("ship-worktree"),
+                local_environment_config_path: None,
+            })
+            .expect("workspace should insert");
+        let resolved = ship_status_root(
+            &storage,
+            project.id,
+            Some(&workspace.id),
+            &worktree.to_string_lossy(),
+        )
+        .expect("registered worktree should resolve");
+        let mismatch = ship_status_root(
+            &storage,
+            project.id,
+            Some(&workspace.id),
+            &root.to_string_lossy(),
+        );
+        drop(storage);
+        let _ = fs::remove_dir_all(base);
+        assert_eq!(resolved, worktree);
+        assert!(mismatch.is_err(), "main root resolved to {mismatch:?}");
     }
 
     #[cfg(unix)]

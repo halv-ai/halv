@@ -296,7 +296,9 @@ test("a reload brings back the same tabs and active tab; a dormant tab starts no
   await openWorkspaceTabs(page);
   await page.getByRole("button", { name: "New chat" }).click();
   // The tree lists open tabs only: the search opens the chat conversation.
-  await openFromSearch(page, "release verification", "Release checklist");
+  await openFromSearch(page, "release verification", "Release checklist", {
+    focusTarget: page.getByRole("textbox", { name: "Message" }),
+  });
   await treeRow(page, "workspace:primary-1").click();
   await expect(activeTab(page)).toHaveText("Audit agent refactor");
   const keys = await tabKeys(page);

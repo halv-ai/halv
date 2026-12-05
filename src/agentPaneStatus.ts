@@ -48,6 +48,9 @@ export type AgentStatusEntry = {
   turnSeq: number;
   source: AgentStatusSource;
   prompt?: AgentPromptDetail;
+  // The StopFailure hook of the current turn, with its error type, for
+  // example "rate_limit" at a usage limit. `at` is Unix milliseconds.
+  stopFailure?: { error: string; at: number };
 };
 
 /** What the UI shows for one running agent pane. */

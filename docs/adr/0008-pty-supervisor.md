@@ -119,7 +119,35 @@ These rules keep that adoption safe.
    Each agent pane keeps the manual Resume / Start fresh choice.
    `terminal_supervisor_status` reports `protocolMismatch: true`.
    With rules 1 and 2, only a downgrade or a defect reaches this path.
-6. The session metadata keeps its shape.
+6. Revision 2 adds two requests for the usage limit continuation (#126).
+   `open` with `clean_environment: true` starts the program without the supervisor environment.
+   `cancel_open` settles an open whose reply the app lost.
+   The supervisor answers with the session that the open started.
+   Otherwise it records the id and refuses every later open of it.
+   The cancel and the open take the sessions lock, and the open checks for a cancel right before it spawns.
+   So the answer is final, even for an open that the supervisor reads late.
+   The app keeps the unsettled ids in `terminal-unconfirmed-opens.json` in the app data folder, before each isolated open.
+   If that write fails, the open does not go out.
+   One lock orders each change of the journal and its write: add, settle, a failed write, and the removal of an empty file.
+   The app keeps a change in memory only after the file has it, so an older snapshot never removes a newer entry or restores a settled one.
+   A launch of the same Claude conversation waits until the supervisor that received the open answers, or until that supervisor process is gone.
+   Elapsed time or an absent `list` entry settles nothing.
+   Other conversations, Codex panes and shells do not wait.
+   A missing journal is empty. A journal that the app cannot read or decode is not empty: an open of any conversation can be missing from it.
+   The app moves it aside as `terminal-unconfirmed-opens.unreadable-<time>.json`, never overwrites it, and saves a guard in a new journal.
+   The guard keeps the pid of the supervisor that answered at that time and the boot id of the computer (`kern.bootsessionuuid` on macOS, `boot_id` on Linux).
+   A journal set aside also restores the guard when the new journal is missing, so two restarts do not lose it.
+   While the guard stays, each resume of a Claude conversation waits, and the limit continuation is refused before it stops its source.
+   A new Claude conversation, Codex panes, shells and the in-process fallback do not wait.
+   Only a proof settles the guard: that supervisor process is gone (`ESRCH`), or the boot id changed.
+   An unknown supervisor, a pid that cannot be checked and elapsed time are not proof, and the app offers no discard action.
+   Recovery: choose Quit and Stop Agents, which ends the supervisor and its sessions, then open Halv again. The transcripts keep the history, so Resume works after that.
+   If no supervisor answered when the app found the unreadable journal, only a restart of the computer settles the guard.
+   A reused pid keeps the guard until a restart. Both cases fail closed.
+   After the proof, the app renames the journals set aside to `….settled` and keeps their bytes.
+   If the unreadable journal cannot be moved aside, the app never writes over it, and no continuation goes out.
+   A revision 1 supervisor keeps its sessions; the app refuses the continuation before it stops the source pane.
+7. The session metadata keeps its shape.
    A new `TerminalSession` field must be an `Option` or use `#[serde(default)]`.
    A frozen 0.7.1 metadata fixture must decode.
 

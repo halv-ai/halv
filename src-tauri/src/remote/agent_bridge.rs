@@ -115,6 +115,7 @@ mod tests {
             turn_seq: 3,
             source: StatusSource::Hook,
             prompt,
+            stop_failure: None,
         }
     }
 

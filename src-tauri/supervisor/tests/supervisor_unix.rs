@@ -146,6 +146,7 @@ impl TestServer {
                 cwd: "/tmp".to_string(),
                 env: Vec::new(),
                 env_remove: Vec::new(),
+                clean_environment: false,
                 cols: 80,
                 rows: 24,
                 meta: json!({"test": id}),
@@ -271,6 +272,7 @@ fn an_attach_to_an_ended_session_delivers_its_exit_once() {
             cwd: "/tmp".to_string(),
             env: Vec::new(),
             env_remove: Vec::new(),
+            clean_environment: false,
             cols: 80,
             rows: 24,
             meta: json!({"test": "ended"}),
@@ -440,6 +442,7 @@ fn sessions_do_not_inherit_orca_variables() {
             cwd: "/tmp".to_string(),
             env: Vec::new(),
             env_remove: Vec::new(),
+            clean_environment: false,
             cols: 200,
             rows: 50,
             meta: json!({"test": "env-check"}),
@@ -453,6 +456,37 @@ fn sessions_do_not_inherit_orca_variables() {
     );
     assert!(!output.contains("ORCA_"), "{output}");
     client.close("env-check").unwrap();
+}
+
+#[test]
+fn a_clean_spawn_does_not_inherit_the_supervisor_environment() {
+    let mut server = TestServer::start();
+    if !matches!(&server.backend, Some(Backend::Process(_))) {
+        return;
+    }
+    let mut client = server.connect();
+    let session = client
+        .open(OpenRequest {
+            id: "strict-env".into(),
+            program: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                "/usr/bin/env; printf 'ENV_%s\\n' DONE; sleep 5".into(),
+            ],
+            cwd: "/tmp".into(),
+            env: vec![["HALV_FIXTURE_PASSED".into(), "yes".into()]],
+            env_remove: Vec::new(),
+            clean_environment: true,
+            cols: 80,
+            rows: 24,
+            meta: Value::Null,
+        })
+        .unwrap();
+    server.session_pids.push(session.pid);
+    let output = output_until(&server, "strict-env", "ENV_DONE");
+    assert!(output.contains("HALV_FIXTURE_PASSED=yes"), "{output}");
+    assert!(!output.contains("HALV_SUPERVISOR_TEST_MARK"), "{output}");
+    client.close("strict-env").unwrap();
 }
 
 #[test]

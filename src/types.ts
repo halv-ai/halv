@@ -269,6 +269,7 @@ export type AppPreferences = {
   analyticsConsentAsked: AnalyticsConsentAsked;
   /** Always `analyticsConsent === "on"`. Use `analyticsConsent` in new code. */
   analyticsEnabled: boolean;
+  autoContinueAtUsageLimit?: boolean;
   defaultModel: string | null;
   defaultEffort: string | null;
   defaultAgentMode: boolean;
@@ -1461,6 +1462,12 @@ export type PatchFileChange = {
   changeType: "add" | "delete" | "update" | "move_source" | "move_target";
   requiresApproval: boolean;
   approved: boolean;
+};
+
+/** The state of the diff rail ship row (Rust `ProjectShipStatus`). */
+export type ProjectShipStatus = {
+  /** The index has changes that a commit would record. */
+  staged: boolean;
 };
 
 export type BranchStatus = {

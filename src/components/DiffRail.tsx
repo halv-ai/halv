@@ -10,7 +10,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { agentSessionStore, type AgentKind } from "../agentSessions";
+import { agentSessionStore } from "../agentSessions";
 import {
   parseUnifiedDiff,
   parseUnifiedDiffWithLimit,
@@ -39,6 +39,7 @@ import { useT } from "../i18n/runtime";
 import type {
   Project,
   ProjectReviewSnapshot,
+  ProjectShipStatus,
   ReviewFile,
   ReviewHunk,
   ReviewLine,
@@ -55,7 +56,13 @@ type ReviewScope =
 
 type ReviewAction = "stage" | "unstage" | "revert";
 
+// Share the slot across rail instances as well as close/reopen. Obsolete
+// effects leave the queue without starting another native read.
+let shipStatusInFlight: Promise<ProjectShipStatus | null> | null = null;
+
 type DiffRailProps = {
+  /** The label of the shortcut that toggles the rail, for example "⌘⌥B". */
+  closeShortcut?: string | null;
   conversationId?: string | null;
   focusSignal: number;
   projects: Project[];
@@ -92,12 +99,30 @@ function actionsForScope(scope: ReviewScope): ReviewAction[] {
   return [];
 }
 
-function agentMark(kind: AgentKind | null) {
-  if (kind === "claude") return "C";
-  if (kind === "codex") return "X";
-  if (kind === "kimi") return "K";
-  if (kind === "zai") return "G";
-  return ">_";
+// One icon set for the rail header and the file rows (16 px, 1.5 px stroke).
+const RAIL_ICON_PATHS = {
+  chevron: "M4 6l4 4 4-4",
+  close: "M4 4l8 8M12 4l-8 8",
+  collapse: "M4 2.5l4 4 4-4M4 13.5l4-4 4 4",
+  expand: "M4 6.5l4-4 4 4M4 9.5l4 4 4-4",
+  pin: "M6 2.5h4M7 2.5v3.5L4.5 9h7L9 6V2.5M8 9v4.5",
+  refresh: "M13 8a5 5 0 1 1-1.6-3.7M13.2 2.6v2.9h-2.9",
+} as const;
+
+function RailIcon({ name }: { name: keyof typeof RAIL_ICON_PATHS }) {
+  return (
+    <svg aria-hidden className="diff-rail-icon" focusable="false" viewBox="0 0 16 16">
+      <path d={RAIL_ICON_PATHS[name]} />
+    </svg>
+  );
+}
+
+function fileStatusLabel(status: ReviewFile["status"]) {
+  if (status === "added") return "Added";
+  if (status === "deleted") return "Deleted";
+  if (status === "renamed") return "Renamed";
+  if (status === "binary") return "Binary";
+  return "Modified";
 }
 
 function lineNumber(line: ReviewLine) {
@@ -137,6 +162,7 @@ function selectedGroup(
 }
 
 export function DiffRail({
+  closeShortcut = null,
   conversationId = null,
   focusSignal,
   projects,
@@ -152,6 +178,8 @@ export function DiffRail({
     agentSessionStore.getSnapshot,
   );
   const [scope, setScope] = useState<ReviewScope>("working_tree");
+  // The repository segment. Null shows every repository with its header.
+  const [repositoryFilter, setRepositoryFilter] = useState<string | null>(null);
   const [referenceDraft, setReferenceDraft] = useState("");
   const [loadedReference, setLoadedReference] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
@@ -165,10 +193,14 @@ export function DiffRail({
   const [sending, setSending] = useState<"comments" | "review" | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
   const [gitBusy, setGitBusy] = useState<"commit" | "push" | null>(null);
-  const [footerMessage, setFooterMessage] = useState<string | null>(null);
+  const [footerMessage, setFooterMessage] = useState<string | { root: string; text: string } | null>(null);
+  const [shipStatus, setShipStatus] = useState<{
+    request: object;
+    status: ProjectShipStatus | null;
+  } | null>(null);
+  const [shipStatusVersion, setShipStatusVersion] = useState(0);
   const [brokenRefreshKeys, setBrokenRefreshKeys] = useState<string[]>([]);
   const railRef = useRef<HTMLElement>(null);
-  const repositorySectionsRef = useRef(new Map<string, HTMLElement>());
   const loadedQueriesRef = useRef(new Map<string, string>());
   const previousTurnsRef = useRef(new Map<string, boolean>());
   const refreshTimersRef = useRef(new Map<string, number>());
@@ -601,55 +633,89 @@ export function DiffRail({
     }
   }
 
-  function workspaceIdForRoot(root: string) {
-    return workspaces.find(
-      (workspace) =>
-        workspace.kind === "worktree" && workspace.rootPath === root,
-    )?.id ?? null;
-  }
+  const activeSnapshotData = activeSnapshot?.snapshot ?? null;
+  const activeProject = projects.find(
+    (project) => project.id === activeSnapshotData?.projectId,
+  );
+  const shipWorkspaceId = workspaces.find(
+    (workspace) =>
+      workspace.kind === "worktree" && workspace.state === "available" &&
+      workspace.projectId === activeSnapshotData?.projectId && workspace.rootPath === activeRoot,
+  )?.id ?? null;
+  // A snapshot can name the enclosing project of an independent nested repo.
+  // Commit and Push accept only a registered project/worktree, not a path.
+  const shipProjectId = activeRoot && activeSnapshotData?.cwd === activeRoot &&
+    (activeProject?.rootPath === activeRoot || shipWorkspaceId !== null)
+    ? activeSnapshotData.projectId
+    : null;
+  const canReadShip = state.ui.open && activeSnapshot?.fetchState === "ready" &&
+    !activeSnapshot.stale && gitBusy === null && mutating === null;
+  // Invalidate during a refresh or mutation, not only when it returns a
+  // successful snapshot. Do not keep an obsolete staged state on error.
+  const shipRequest = useMemo(
+    () => canReadShip && shipProjectId !== null && activeRoot !== null
+      ? { id: shipProjectId, workspaceId: shipWorkspaceId, expectedRoot: activeRoot }
+      : null,
+    [canReadShip, shipProjectId, shipWorkspaceId, activeRoot, activeSnapshotData, shipStatusVersion],
+  );
+  useEffect(() => {
+    if (!shipRequest) return;
+    let cancelled = false;
+    void (async () => {
+      while (!cancelled && shipStatusInFlight) await shipStatusInFlight;
+      if (cancelled) return;
+      const read = Promise.resolve()
+        .then(() => ipc.project.shipStatus(shipRequest))
+        .catch(() => null)
+        .finally(() => { shipStatusInFlight = null; });
+      shipStatusInFlight = read;
+      const status = await read;
+      if (!cancelled) setShipStatus({ request: shipRequest, status });
+    })();
+    return () => { cancelled = true; };
+  }, [shipRequest]);
+  const ship = shipStatus?.request === shipRequest ? shipStatus.status : null;
+  // Local state cannot tell us whether Push will update the remote.
+  const showShipRow = shipProjectId !== null;
+  const canCommit = !ship || ship.staged;
+  const visibleFooterMessage = typeof footerMessage === "string" ? footerMessage
+    : footerMessage?.root === activeRoot ? footerMessage.text : null;
 
   async function commitStaged() {
-    const snapshot = activeSnapshot?.snapshot;
-    if (!snapshot || !activeRoot || !commitMessage.trim()) return;
+    if (!activeRoot || shipProjectId === null || gitBusy !== null || !canCommit || !commitMessage.trim()) return;
     setGitBusy("commit");
     setFooterMessage(null);
     try {
       const message = await ipc.project.commit({
-        id: snapshot.projectId,
-        workspaceId: workspaceIdForRoot(activeRoot),
+        id: shipProjectId,
+        workspaceId: shipWorkspaceId,
         message: commitMessage.trim(),
       });
       setCommitMessage("");
-      setFooterMessage(message);
+      setFooterMessage({ root: activeRoot, text: message });
       refreshGroup(activeGroup);
     } catch (error) {
-      setFooterMessage(errorMessage(error));
+      setFooterMessage({ root: activeRoot, text: errorMessage(error) });
     } finally {
+      setShipStatusVersion((version) => version + 1);
       setGitBusy(null);
     }
   }
 
   async function pushBranch() {
-    const snapshot = activeSnapshot?.snapshot;
-    if (!snapshot || !activeRoot) return;
+    if (!activeRoot || shipProjectId === null || gitBusy !== null) return;
     setGitBusy("push");
     setFooterMessage(null);
     try {
-      const message = await ipc.project.push({
-        id: snapshot.projectId,
-        workspaceId: workspaceIdForRoot(activeRoot),
-      });
-      setFooterMessage(message);
+      const message = await ipc.project.push({ id: shipProjectId, workspaceId: shipWorkspaceId });
+      setFooterMessage({ root: activeRoot, text: message });
     } catch (error) {
-      setFooterMessage(errorMessage(error));
+      setFooterMessage({ root: activeRoot, text: errorMessage(error) });
     } finally {
+      setShipStatusVersion((version) => version + 1);
       setGitBusy(null);
     }
   }
-
-  const activeProject = projects.find(
-    (project) => project.id === activeSnapshot?.snapshot?.projectId,
-  );
   const activeCommentCount = activeRoot
     ? Object.entries(comments).filter(
         ([key, value]) => key.startsWith(`${activeRoot}\0`) && value.trim(),
@@ -661,27 +727,35 @@ export function DiffRail({
     (group): group is DiffRailChipGroup & { gitRoot: string } =>
       Boolean(group.gitRoot),
   );
-  const allFilesCollapsed = areAllFilesCollapsed(state, repositoryGroups);
+  // A filter must never hide the root targeted by the review and ship actions.
+  // Follow-pane updates can change that root without a segment click.
+  const selectedRepository =
+    repositoryFilter === activeRoot &&
+    repositoryGroups.some((group) => group.gitRoot === repositoryFilter)
+      ? repositoryFilter
+      : null;
+  if (selectedRepository !== repositoryFilter) {
+    setRepositoryFilter(selectedRepository);
+  }
+  const visibleRepositoryGroups = selectedRepository
+    ? repositoryGroups.filter((group) => group.gitRoot === selectedRepository)
+    : repositoryGroups;
+  const allFilesCollapsed = areAllFilesCollapsed(
+    state,
+    visibleRepositoryGroups,
+  );
   const style = {
     "--diff-rail-width": `${state.ui.width}px`,
   } as CSSProperties;
 
-  const selectChipGroup = useCallback((group: DiffRailChipGroup) => {
-    if (!group.gitRoot) {
-      diffRailStore.setActivePane(group.panes[0]?.sessionId ?? null);
-      return;
-    }
-    const gitRoot = group.gitRoot;
+  const selectRepository = useCallback((gitRoot: string | null) => {
+    setRepositoryFilter(gitRoot);
+    if (!gitRoot) return;
     diffRailStore.selectRoot(gitRoot);
+    // The segment hides the repository header, so the files must show.
     if (diffRailStore.getSnapshot().ui.collapsedRoots.includes(gitRoot)) {
       diffRailStore.toggleRootCollapsed(gitRoot);
     }
-    window.requestAnimationFrame(() => {
-      repositorySectionsRef.current.get(gitRoot)?.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
-      });
-    });
   }, []);
 
   if (!state.ui.open) {
@@ -717,7 +791,7 @@ export function DiffRail({
       />
       <header className="diff-rail-header">
         <div className="diff-rail-title-row">
-          <div>
+          <div className="diff-rail-title">
             <strong>Diff</strong>
             <span title={activeRoot ?? undefined}>
               {activeProject?.name ?? activeRoot?.split("/").pop() ?? "Terminal panes"}
@@ -725,72 +799,82 @@ export function DiffRail({
           </div>
           <div className="diff-rail-header-actions">
             <button
+              aria-label={t(allFilesCollapsed ? "Expand all" : "Collapse all")}
+              className="diff-rail-icon-button"
+              data-tip={t(allFilesCollapsed ? "Expand all" : "Collapse all")}
               onClick={() =>
                 diffRailStore.setAllFilesCollapsed(
                   !allFilesCollapsed,
-                  repositoryGroups,
+                  visibleRepositoryGroups,
                 )
               }
               type="button"
             >
-              {t(allFilesCollapsed ? "Expand all" : "Collapse all")}
+              <RailIcon name={allFilesCollapsed ? "expand" : "collapse"} />
             </button>
             <button
+              aria-label="Pin this diff"
               aria-pressed={state.selection.pinned}
+              className="diff-rail-icon-button"
+              data-tip={state.selection.pinned ? "Follow the active pane" : "Pin this diff"}
               disabled={!activeRoot}
               onClick={() => diffRailStore.togglePin()}
-              title={state.selection.pinned ? "Follow the active pane" : "Pin this diff"}
               type="button"
             >
-              {state.selection.pinned ? "Pinned" : "Pin"}
+              <RailIcon name="pin" />
             </button>
             <button
               aria-label="Refresh diff"
+              className="diff-rail-icon-button"
+              data-tip="Refresh diff"
               disabled={!activeGroup || activeSnapshot?.fetchState === "loading"}
               onClick={() => manualRefresh(activeGroup)}
-              title="Refresh diff"
               type="button"
             >
-              ↻
+              <RailIcon name="refresh" />
             </button>
             <button
               aria-label="Close diff rail"
+              className="diff-rail-icon-button"
+              data-tip={closeShortcut ? `Close diff rail  ${closeShortcut}` : "Close diff rail"}
+              data-tip-end
               onClick={() => diffRailStore.setOpen(false)}
               type="button"
             >
-              ×
+              <RailIcon name="close" />
             </button>
           </div>
         </div>
-        <div className="diff-rail-chip-row" role="tablist">
-          {chipGroups.map((group) => (
-            <DiffChip
-              allRoots={chipGroups.map((candidate) => candidate.gitRoot)}
-              group={group}
-              key={group.key}
-              onSelect={() => selectChipGroup(group)}
-              selected={group.key === activeGroup?.key}
-            />
-          ))}
-        </div>
         <div className="diff-rail-toolbar">
-          <select
-            aria-label="Diff scope"
-            disabled={activeSnapshot?.fetchState === "loading"}
-            onChange={(event) => changeScope(event.target.value as ReviewScope)}
-            value={scope}
-          >
-            {REVIEW_SCOPES.map((option) => (
-              <option
-                disabled={option.value === "last_turn" && !conversationId}
-                key={option.value}
-                value={option.value}
+          {repositoryGroups.length > 1 ? (
+            <div
+              aria-label="Repository"
+              className="diff-rail-segmented diff-rail-repositories"
+              role="group"
+            >
+              <button
+                aria-pressed={selectedRepository === null}
+                onClick={() => selectRepository(null)}
+                type="button"
               >
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <div className="diff-rail-view-toggle" role="group" aria-label="Diff view">
+                {t("All")}
+              </button>
+              {repositoryGroups.map((group) => (
+                <RepositorySegment
+                  allRoots={repositoryGroups.map((candidate) => candidate.gitRoot)}
+                  group={group}
+                  key={group.key}
+                  onSelect={() => selectRepository(group.gitRoot)}
+                  selected={selectedRepository === group.gitRoot}
+                />
+              ))}
+            </div>
+          ) : null}
+          <div
+            aria-label="Diff view"
+            className="diff-rail-segmented diff-rail-view-toggle"
+            role="group"
+          >
             <button
               aria-pressed={state.ui.viewMode === "unified"}
               onClick={() => diffRailStore.setViewMode("unified")}
@@ -807,10 +891,39 @@ export function DiffRail({
             </button>
           </div>
         </div>
+        <div className="diff-rail-toolbar">
+          <span className="diff-rail-select">
+            <select
+              aria-label="Diff scope"
+              disabled={activeSnapshot?.fetchState === "loading"}
+              onChange={(event) => changeScope(event.target.value as ReviewScope)}
+              value={scope}
+            >
+              {REVIEW_SCOPES.map((option) => (
+                <option
+                  disabled={option.value === "last_turn" && !conversationId}
+                  key={option.value}
+                  value={option.value}
+                >
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <RailIcon name="chevron" />
+          </span>
+          <input
+            aria-label="Filter changed files"
+            className="diff-rail-field diff-rail-filter"
+            onChange={(event) => setFilter(event.target.value)}
+            placeholder="Filter files by path"
+            value={filter}
+          />
+        </div>
         {referenceRequired(scope) ? (
           <div className="diff-rail-reference-row">
             <input
               aria-label={`${scope} reference`}
+              className="diff-rail-field"
               onChange={(event) => setReferenceDraft(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter") loadReference();
@@ -818,18 +931,16 @@ export function DiffRail({
               placeholder={scope === "branch" ? "main or origin/main" : "HEAD~1 or SHA"}
               value={referenceDraft}
             />
-            <button disabled={!referenceDraft.trim()} onClick={loadReference} type="button">
+            <button
+              className="diff-rail-button"
+              disabled={!referenceDraft.trim()}
+              onClick={loadReference}
+              type="button"
+            >
               Load
             </button>
           </div>
         ) : null}
-        <input
-          aria-label="Filter changed files"
-          className="diff-rail-filter"
-          onChange={(event) => setFilter(event.target.value)}
-          placeholder="Filter files by path"
-          value={filter}
-        />
       </header>
 
       {activeSnapshot?.snapshot?.truncated ? (
@@ -871,10 +982,13 @@ export function DiffRail({
             }
           />
         ) : (
-          repositoryGroups.map((group) => (
+          visibleRepositoryGroups.map((group) => (
             <DiffRepositorySection
               actions={reviewActions}
-              collapsed={isDiffRailRootCollapsed(state, group.gitRoot)}
+              collapsed={
+                selectedRepository === null &&
+                isDiffRailRootCollapsed(state, group.gitRoot)
+              }
               collapsedFileIds={state.ui.collapsedFileIds[group.gitRoot] ?? []}
               comments={comments}
               expandedFiles={expandedFiles}
@@ -887,14 +1001,8 @@ export function DiffRail({
               onExpandContext={expandContext}
               onToggleFile={toggleFile}
               onToggleLine={toggleLine}
-              sectionRef={(element) => {
-                if (element) {
-                  repositorySectionsRef.current.set(group.gitRoot, element);
-                } else {
-                  repositorySectionsRef.current.delete(group.gitRoot);
-                }
-              }}
               selectedLineKey={selectedLineId}
+              showHeader={selectedRepository === null}
               viewMode={state.ui.viewMode}
             />
           ))
@@ -902,16 +1010,18 @@ export function DiffRail({
       </div>
 
       <footer className="diff-rail-footer">
-        <input
-          aria-label="AI review focus"
-          disabled={!canSendToAgent || sending !== null}
-          maxLength={1_000}
-          onChange={(event) => setReviewFocus(event.target.value)}
-          placeholder={canSendToAgent ? "Review focus (optional)" : "Select an agent pane to send feedback"}
-          value={reviewFocus}
-        />
-        <div className="diff-rail-footer-actions">
+        <div className="diff-rail-review-row">
+          <input
+            aria-label="AI review focus"
+            className="diff-rail-field"
+            disabled={!canSendToAgent || sending !== null}
+            maxLength={1_000}
+            onChange={(event) => setReviewFocus(event.target.value)}
+            placeholder={canSendToAgent ? "Review focus (optional)" : "Select an agent pane to send feedback"}
+            value={reviewFocus}
+          />
           <button
+            className="diff-rail-button"
             disabled={!canSendToAgent || !activeSnapshot?.snapshot || sending !== null}
             onClick={() => void sendReview()}
             type="button"
@@ -919,6 +1029,7 @@ export function DiffRail({
             {sending === "review" ? "Sending…" : "Review with AI"}
           </button>
           <button
+            className={`diff-rail-button${activeCommentCount > 0 ? " diff-rail-button-primary" : ""}`}
             disabled={!canSendToAgent || activeCommentCount === 0 || sending !== null}
             onClick={() => void sendComments()}
             type="button"
@@ -926,87 +1037,95 @@ export function DiffRail({
             {sending === "comments" ? "Sending…" : `Send comments (${activeCommentCount})`}
           </button>
         </div>
-        <form
-          className="diff-rail-publish-row"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void commitStaged();
-          }}
-        >
-          <input
-            aria-label="Commit message"
-            disabled={!activeSnapshot?.snapshot || gitBusy !== null}
-            maxLength={500}
-            onChange={(event) => setCommitMessage(event.target.value)}
-            placeholder="Commit message"
-            value={commitMessage}
-          />
-          <button disabled={!commitMessage.trim() || gitBusy !== null} type="submit">
-            {gitBusy === "commit" ? "Committing…" : "Commit"}
-          </button>
-          <button
-            disabled={!activeSnapshot?.snapshot || gitBusy !== null}
-            onClick={() => void pushBranch()}
-            type="button"
-          >
-            {gitBusy === "push" ? "Pushing…" : "Push"}
-          </button>
-        </form>
-        {footerMessage ? <p>{footerMessage}</p> : null}
+        {visibleFooterMessage ? (
+          <p className="diff-rail-footer-message" role="status">
+            {visibleFooterMessage}
+          </p>
+        ) : null}
+        {showShipRow ? (
+          <div className="diff-rail-ship">
+            <form
+              aria-label="Ship"
+              className="diff-rail-publish-row"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void commitStaged();
+              }}
+            >
+              {ship?.staged ? (
+                <span className="diff-rail-ship-label">{t("Staged changes")}</span>
+              ) : null}
+              <input
+                aria-label="Commit message"
+                className="diff-rail-field"
+                disabled={!activeSnapshot?.snapshot || gitBusy !== null || !canCommit}
+                maxLength={500}
+                onChange={(event) => setCommitMessage(event.target.value)}
+                placeholder="Commit message"
+                value={commitMessage}
+              />
+              <button
+                className={`diff-rail-button${ship?.staged ? " diff-rail-button-primary" : ""}`}
+                disabled={!commitMessage.trim() || gitBusy !== null || !canCommit}
+                type="submit"
+              >
+                {gitBusy === "commit" ? "Committing…" : "Commit"}
+              </button>
+              <button
+                className="diff-rail-button"
+                disabled={!activeSnapshot?.snapshot || gitBusy !== null}
+                onClick={() => void pushBranch()}
+                type="button"
+              >
+                {gitBusy === "push" ? "Pushing…" : "Push"}
+              </button>
+            </form>
+          </div>
+        ) : null}
       </footer>
     </aside>
   );
 }
 
-function DiffChip({
+function RepositorySegment({
   allRoots,
   group,
   selected,
   onSelect,
 }: {
-  allRoots: readonly (string | null)[];
-  group: DiffRailChipGroup;
+  allRoots: readonly string[];
+  group: DiffRailChipGroup & { gitRoot: string };
   selected: boolean;
   onSelect: () => void;
 }) {
-  const additions = group.snapshot?.files.reduce(
-    (sum, file) => sum + file.additions,
-    0,
-  ) ?? 0;
-  const deletions = group.snapshot?.files.reduce(
-    (sum, file) => sum + file.deletions,
-    0,
-  ) ?? 0;
   const titles = group.panes.map((pane) => pane.title);
   const paneTitle = titles.join(" · ") || "Pane";
-  const ended = group.panes.every((pane) => pane.sessionEnded);
-  const error = group.snapshot?.error;
+  const snapshot = group.snapshot;
+  const count = snapshot?.snapshot ? snapshot.files.length : null;
+  const status = group.panes.every((pane) => pane.sessionEnded)
+    ? "session ended"
+    : snapshot?.fetchState === "error"
+      ? snapshot.error?.toLowerCase().includes("not a git repository")
+        ? "not a git repository"
+        : "unavailable"
+      : null;
   return (
     <button
-      aria-selected={selected}
-      className="diff-rail-chip"
-      data-stale={group.snapshot?.stale || undefined}
+      aria-pressed={selected}
+      data-stale={snapshot?.stale || undefined}
       onClick={onSelect}
-      role="tab"
-      title={paneTitle}
+      title={[paneTitle, status, snapshot?.stale ? "Diff is stale" : null]
+        .filter(Boolean)
+        .join(" · ")}
       type="button"
     >
-      <span className="diff-rail-chip-mark" aria-hidden>
-        {agentMark(group.panes[0]?.agentKind ?? null)}
-      </span>
-      <span className="diff-rail-chip-copy">
-        <strong>{chipLabelForRoot(group.gitRoot, paneTitle, allRoots)}</strong>
-        <small>
-          {ended
-            ? "session ended"
-            : error
-              ? error.toLowerCase().includes("not a git repository")
-                ? "not a git repository"
-                : "unavailable"
-              : `+${additions} −${deletions}${group.panes.length > 1 ? ` · ${group.panes.length} panes` : ""}`}
-        </small>
-      </span>
-      {group.snapshot?.stale ? <span className="diff-rail-stale-dot" aria-label="Diff is stale" /> : null}
+      {chipLabelForRoot(group.gitRoot, paneTitle, allRoots)}
+      {count !== null ? (
+        <span className="diff-rail-segment-count">{count}</span>
+      ) : null}
+      {snapshot?.stale ? (
+        <span aria-label="Diff is stale" className="diff-rail-stale-dot" role="img" />
+      ) : null}
     </button>
   );
 }
@@ -1025,8 +1144,8 @@ function DiffRepositorySection({
   onExpandContext,
   onToggleFile,
   onToggleLine,
-  sectionRef,
   selectedLineKey,
+  showHeader,
   viewMode,
 }: {
   actions: ReviewAction[];
@@ -1047,8 +1166,8 @@ function DiffRepositorySection({
   onExpandContext: (gitRoot: string, file: ReviewFile) => void;
   onToggleFile: (gitRoot: string, file: ReviewFile) => void;
   onToggleLine: (gitRoot: string, line: ReviewLine) => void;
-  sectionRef: (element: HTMLElement | null) => void;
   selectedLineKey: string | null;
+  showHeader: boolean;
   viewMode: "unified" | "split";
 }) {
   const snapshot = group.snapshot;
@@ -1061,23 +1180,26 @@ function DiffRepositorySection({
     ? selectedLineKey.slice(selectedPrefix.length)
     : null;
   return (
-    <section className="diff-repository-section" ref={sectionRef}>
-      <button
-        className="diff-repository-header"
-        onClick={() => {
-          diffRailStore.selectRoot(group.gitRoot);
-          diffRailStore.toggleRootCollapsed(group.gitRoot);
-        }}
-        type="button"
-      >
-        <span aria-hidden>{collapsed ? "▸" : "▾"}</span>
-        <strong title={group.gitRoot}>
-          {group.gitRoot.split(/[\\/]/).pop() ?? group.gitRoot}
-        </strong>
-        <span>
-          {snapshot?.files.length ?? 0} changed {snapshot?.files.length === 1 ? "file" : "files"}
-        </span>
-      </button>
+    <section className="diff-repository-section">
+      {showHeader ? (
+        <button
+          aria-expanded={!collapsed}
+          className="diff-repository-header focus-inset"
+          onClick={() => {
+            diffRailStore.selectRoot(group.gitRoot);
+            diffRailStore.toggleRootCollapsed(group.gitRoot);
+          }}
+          type="button"
+        >
+          <RailIcon name="chevron" />
+          <strong title={group.gitRoot}>
+            {group.gitRoot.split(/[\\/]/).pop() ?? group.gitRoot}
+          </strong>
+          <span>
+            · {snapshot?.files.length ?? 0} changed {snapshot?.files.length === 1 ? "file" : "files"}
+          </span>
+        </button>
+      ) : null}
       {!collapsed ? (
         snapshot?.fetchState === "loading" && !snapshot.snapshot ? (
           <RailEmpty title="Loading changes" text={`Reading ${group.gitRoot}…`} />
@@ -1159,12 +1281,15 @@ const DiffFileCard = memo(function DiffFileCard({
   return (
     <article className="diff-file-card">
       <button
+        aria-expanded={!collapsed}
         className="diff-file-header"
         onClick={() => onToggle(gitRoot, file)}
         type="button"
       >
-        <span aria-hidden>{collapsed ? "▸" : "▾"}</span>
-        <span className="diff-file-status">{file.status.slice(0, 1).toUpperCase()}</span>
+        <RailIcon name="chevron" />
+        <span className="diff-file-status" title={fileStatusLabel(file.status)}>
+          {file.status.slice(0, 1).toUpperCase()}
+        </span>
         <strong title={file.path}>{file.path}</strong>
         <span className="diff-file-counts">
           <span>+{file.additions}</span> <span>−{file.deletions}</span>
@@ -1186,7 +1311,7 @@ const DiffFileCard = memo(function DiffFileCard({
                       const key = `${gitRoot}:${action}:${file.id}:${hunkIndex}`;
                       return (
                         <button
-                          className={action === "revert" ? "danger" : undefined}
+                          className={`diff-rail-button diff-rail-button-small${action === "revert" ? " danger" : ""}`}
                           disabled={truncated || mutating !== null || Boolean(context)}
                           key={action}
                           onClick={() => onAction(gitRoot, file, action, hunkIndex)}
@@ -1339,13 +1464,14 @@ const DiffSplitCell = memo(function DiffSplitCell({
   if (!line) return <div className="diff-split-cell diff-line-empty" />;
   return (
     <button
-      className={`diff-split-cell diff-line-${line.kind}`}
+      className={`diff-split-cell diff-line-${line.kind} focus-inset`}
       onClick={
         line.kind === "meta" ? undefined : () => onToggleLine(gitRoot, line)
       }
       type="button"
     >
       <span>{lineNumber(line) ?? ""}</span>
+      <span>{lineMarker(line)}</span>
       <code><LineContent line={line} /></code>
     </button>
   );
@@ -1367,12 +1493,13 @@ function DiffLine({
   return (
     <div className={`diff-line diff-line-${line.kind}`}>
       <button
+        className="focus-inset"
         onClick={line.kind === "meta" ? undefined : onToggle}
         type="button"
       >
         <span>{line.oldLine ?? ""}</span>
         <span>{line.newLine ?? ""}</span>
-        <span>{line.kind === "add" ? "+" : line.kind === "delete" ? "−" : ""}</span>
+        <span>{lineMarker(line)}</span>
         <code><LineContent line={line} /></code>
       </button>
       {selected ? (
@@ -1387,6 +1514,10 @@ function DiffLine({
       ) : null}
     </div>
   );
+}
+
+function lineMarker(line: ReviewLine) {
+  return line.kind === "add" ? "+" : line.kind === "delete" ? "−" : "";
 }
 
 function LineContent({ line }: { line: ReviewLine }) {
