@@ -482,7 +482,7 @@ for (const navigate of [true, false]) {
     });
     const bPrompt = page.locator('[data-message-id="api-user-1"]');
     if (navigate) {
-      await openFromSearch(page, "Which reasoning levels", "Model capability notes");
+      await openFromSearch(page, "Which reasoning levels", "Model capability notes", { focusTarget: composer });
       await expect(bPrompt).toBeVisible();
     }
     await expect(banner).toHaveCount(0);

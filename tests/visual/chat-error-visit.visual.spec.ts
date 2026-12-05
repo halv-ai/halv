@@ -20,7 +20,9 @@ const banner = (page: Page) => page.locator("div.border-danger\\/40").filter({ h
 const failedReply = (page: Page) => page.locator("article[data-message-id]", { hasText: PARTIAL });
 
 function open(page: Page, { query, title }: { query: string; title: string }) {
-  return openFromSearch(page, query, title);
+  return openFromSearch(page, query, title, {
+    focusTarget: page.getByRole("textbox", { name: "Message" }),
+  });
 }
 
 async function start(page: Page, scenario = "normal") {
