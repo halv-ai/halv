@@ -1021,6 +1021,7 @@ export function TerminalPane({
       ref={paneRef}
     >
       <div className="terminal-pane-header" ref={toolbarRef}>
+        {savingsHeadline}
         <div className="terminal-pane-toolbar">
           <span
             className="terminal-pane-title"
@@ -1106,7 +1107,6 @@ export function TerminalPane({
             </button>
           </span>
         </div>
-        {savingsHeadline}
       </div>
       <div
         className={`terminal-stage${processEnded ? " terminal-stage-exited" : ""}`}
