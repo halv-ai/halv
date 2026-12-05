@@ -9,6 +9,7 @@ import type {
   BillingPrices,
   BranchStatus,
   BriefSharing,
+  ProjectShipStatus,
   ChatDeltaPayload,
   ChatSendResponse,
   ConversationCompaction,
@@ -693,6 +694,9 @@ export class FixtureTransport implements Transport {
   private agentStatuses: AgentStatusEntry[] = [];
   // The ?environments=1 file is unapproved until local_environment_approve.
   private fixtureEnvironmentApproved = false;
+  // The diff rail ship row (project_ship_status). Stage, Commit and Push
+  // change it as git would. The fixture branch tracks origin/main.
+  private shipStatus: ProjectShipStatus = { staged: false, ahead: 0 };
   private readonly workspaceTabs = createFixtureWorkspaceTabs(() =>
     tabFacts({
       conversations: this.state.conversations,
@@ -2195,13 +2199,30 @@ export class FixtureTransport implements Transport {
       case "project_create_draft_pr":
         return "Draft pull request created: https://github.com/example/halv/pull/42";
       case "project_commit":
+        if (!this.shipStatus.staged) {
+          throw new Error("stage at least one change before committing");
+        }
+        this.shipStatus = {
+          staged: false,
+          ahead: (this.shipStatus.ahead ?? 0) + 1,
+        };
         return `[main abc1234] ${stringArg(args, "message")}`;
       case "project_push":
+        this.shipStatus = { ...this.shipStatus, ahead: 0 };
         return "Branch 'main' set up to track 'origin/main'.";
+      case "project_ship_status":
+        return { ...this.shipStatus };
       case "project_review_snapshot":
       case "project_review_snapshot_for_cwd":
       case "project_review_file_diff":
       case "project_review_apply_action": {
+        if (command === "project_review_apply_action") {
+          if (args.action === "stage") {
+            this.shipStatus = { ...this.shipStatus, staged: true };
+          } else if (args.action === "unstage") {
+            this.shipStatus = { ...this.shipStatus, staged: false };
+          }
+        }
         const requestedCwd =
           typeof args.cwd === "string" ? args.cwd : null;
         const project = [...this.state.projects]
@@ -5031,6 +5052,7 @@ export const fixtureCommandHandlers: Record<
   project_list: routeFixtureCommand("project_list"),
   project_open: routeFixtureCommand("project_open"),
   project_push: routeFixtureCommand("project_push"),
+  project_ship_status: routeFixtureCommand("project_ship_status"),
   project_remove: routeFixtureCommand("project_remove"),
   project_review_apply_action: routeFixtureCommand("project_review_apply_action"),
   project_review_file_diff: routeFixtureCommand("project_review_file_diff"),

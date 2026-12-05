@@ -31,12 +31,26 @@ const GIT_REPO_SCAN_ENTRY_LIMIT: usize = 5_000;
 const GIT_REPO_SCAN_LIMIT: usize = 20;
 const GIT_REPO_INSPECT_LIMIT: usize = 250;
 const GIT_REPO_STATUS_TIMEOUT: Duration = Duration::from_secs(2);
+const SHIP_STATUS_TIMEOUT: Duration = Duration::from_secs(5);
+const SHIP_STATUS_OUTPUT_LIMIT_BYTES: usize = 4 * 1024;
 const GIT_REPO_STATUS_OUTPUT_LIMIT_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectFileSearchResult {
     pub path: String,
+}
+
+/// The state that the ship row of the diff rail shows: staged changes, and
+/// commits that the upstream branch does not have yet.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectShipStatus {
+    /// The index has changes that a commit would record.
+    pub staged: bool,
+    /// Commits ahead of the upstream, when it matches the destination used
+    /// by Push. `None` if that comparison is not available.
+    pub ahead: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -301,6 +315,96 @@ pub async fn project_push(
 ) -> ProjectResult<String> {
     let root = project_workspace_root(&storage, id, workspace_id.as_deref())?;
     push_current_branch(&root)
+}
+
+/// Reads the ship status of the root that Commit and Push use. The command
+/// only reads: it changes no ref, no index and no file.
+#[tauri::command]
+pub async fn project_ship_status(
+    storage: tauri::State<'_, Storage>,
+    id: i64,
+    workspace_id: Option<String>,
+) -> ProjectResult<ProjectShipStatus> {
+    let root = project_workspace_root(&storage, id, workspace_id.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || read_ship_status(&root))
+        .await
+        .map_err(|error| format!("failed to read the ship status: {error}"))?
+}
+
+fn read_ship_status(root: &Path) -> ProjectResult<ProjectShipStatus> {
+    // The same check as Commit: does the index differ from HEAD?
+    let staged = run_ship_status_git(
+        root,
+        &[
+            "diff",
+            "--cached",
+            "--quiet",
+            "--exit-code",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=dirty",
+        ],
+    )?;
+    let staged = match staged.status.code() {
+        Some(0) => false,
+        Some(1) => true,
+        _ => {
+            return Err(format!(
+                "failed to inspect staged changes: {}",
+                String::from_utf8_lossy(&staged.output).trim()
+            ))
+        }
+    };
+    let ahead = read_ship_ahead(root)?;
+    Ok(ProjectShipStatus { staged, ahead })
+}
+
+fn read_ship_ahead(root: &Path) -> ProjectResult<Option<u32>> {
+    let refs = run_ship_status_git(
+        root,
+        &["rev-parse", "--symbolic-full-name", "HEAD", "@{upstream}"],
+    )?;
+    if !refs.status.success() || refs.truncated {
+        return Ok(None);
+    }
+    let refs = String::from_utf8_lossy(&refs.output);
+    let mut refs = refs
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("refs/"));
+    let branch = refs
+        .next()
+        .and_then(|name| name.strip_prefix("refs/heads/"));
+    let (Some(branch), Some(upstream), None) = (branch, refs.next(), refs.next()) else {
+        return Ok(None);
+    };
+    // Push explicitly targets the current branch on origin. An unrelated
+    // upstream is not evidence that there is nothing to push there.
+    if upstream.strip_prefix("refs/remotes/origin/") != Some(branch) {
+        return Ok(None);
+    }
+    let range = format!("{upstream}..HEAD");
+    let ahead = run_ship_status_git(root, &["rev-list", "--count", &range])?;
+    if !ahead.status.success() || ahead.truncated {
+        return Ok(None);
+    }
+    // The output can also hold warnings of a git launcher.
+    Ok(String::from_utf8_lossy(&ahead.output)
+        .lines()
+        .rev()
+        .find_map(|line| line.trim().parse::<u32>().ok()))
+}
+
+fn run_ship_status_git(root: &Path, args: &[&str]) -> ProjectResult<exec::BoundedProcessOutput> {
+    let mut command = exec::managed_git_command(root)?;
+    // Do not refresh the index or fetch missing objects from a promisor remote.
+    command
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .args(args);
+    exec::run_process_with_limits(command, SHIP_STATUS_TIMEOUT, SHIP_STATUS_OUTPUT_LIMIT_BYTES)
+        .map_err(|error| format!("git {} {error}", args.first().copied().unwrap_or_default()))
 }
 
 fn commit_staged_changes(root: &Path, message: &str) -> ProjectResult<String> {
@@ -2363,6 +2467,102 @@ mod tests {
         assert!(!pushed.trim().is_empty());
         let refname = format!("refs/heads/{branch}");
         assert_test_git(&remote, &["show-ref", "--verify", &refname]);
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn ship_status_reads_staged_changes_and_unpushed_commits() {
+        let base = test_path("ship-status");
+        let root = base.join("project");
+        let remote = base.join("remote.git");
+        fs::create_dir_all(&remote).expect("remote root should create");
+        let root = initialize_review_test_repo(&root);
+        assert_test_git(&remote, &["init", "--bare", "-q"]);
+
+        // No upstream branch: nothing staged, and the count is unknown.
+        assert_eq!(
+            read_ship_status(&root).expect("ship status should read"),
+            ProjectShipStatus {
+                staged: false,
+                ahead: None
+            }
+        );
+
+        let remote_path = remote.to_string_lossy().to_string();
+        assert_test_git(&root, &["remote", "add", "origin", &remote_path]);
+        let branch = run_test_git(&root, &["branch", "--show-current"]);
+        let branch = String::from_utf8_lossy(&branch.stdout).trim().to_string();
+        assert_test_git(&root, &["push", "-q", "--set-upstream", "origin", &branch]);
+        assert_eq!(
+            read_ship_status(&root).expect("ship status should read"),
+            ProjectShipStatus {
+                staged: false,
+                ahead: Some(0)
+            }
+        );
+
+        // An unstaged edit is not staged.
+        fs::write(root.join("tracked.txt"), "edited\n").expect("edit should write");
+        assert!(
+            !read_ship_status(&root)
+                .expect("ship status should read")
+                .staged
+        );
+
+        // The read does not change the index.
+        let index = root.join(".git").join("index");
+        make_stat_dirty(&root.join("tracked.txt"));
+        let index_before = fs::read(&index).expect("index should read");
+        let modified_before = fs::metadata(&index)
+            .and_then(|metadata| metadata.modified())
+            .expect("index time should read");
+        read_ship_status(&root).expect("ship status should read");
+        assert_eq!(fs::read(&index).expect("index should read"), index_before);
+        assert_eq!(
+            fs::metadata(&index)
+                .and_then(|metadata| metadata.modified())
+                .expect("index time should read"),
+            modified_before
+        );
+
+        assert_test_git(&root, &["add", "tracked.txt"]);
+        assert_eq!(
+            read_ship_status(&root).expect("ship status should read"),
+            ProjectShipStatus {
+                staged: true,
+                ahead: Some(0)
+            }
+        );
+
+        commit_staged_changes(&root, "ship status").expect("staged change should commit");
+        assert_eq!(
+            read_ship_status(&root).expect("ship status should read"),
+            ProjectShipStatus {
+                staged: false,
+                ahead: Some(1)
+            }
+        );
+
+        push_current_branch(&root).expect("current branch should push");
+        assert_eq!(
+            read_ship_status(&root).expect("ship status should read"),
+            ProjectShipStatus {
+                staged: false,
+                ahead: Some(0)
+            }
+        );
+
+        // Push targets the same-named branch on origin, not an arbitrary upstream.
+        assert_test_git(&root, &["push", "-q", "origin", "HEAD:refs/heads/other"]);
+        assert_test_git(&root, &["branch", "--set-upstream-to=origin/other"]);
+        assert_eq!(
+            read_ship_status(&root).expect("ship status should read"),
+            ProjectShipStatus {
+                staged: false,
+                ahead: None
+            }
+        );
 
         let _ = fs::remove_dir_all(base);
     }
