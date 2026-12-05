@@ -11,6 +11,7 @@ export const FEATURE_FLAG_NAMES = [
   "shellTabs",
   "mobileRemote",
   "agentChat",
+  "codexTerminalLimit",
 ] as const;
 
 export type FeatureFlagName = (typeof FEATURE_FLAG_NAMES)[number];
@@ -28,6 +29,7 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = Object.freeze({
   // New Agent Here opens the official CLI by default. Agent chat and its
   // stop card are Labs opt-ins (#126). Automatic continuation is separate.
   agentChat: false,
+  codexTerminalLimit: false,
 });
 
 export function isFeatureFlagName(value: string): value is FeatureFlagName {
@@ -93,6 +95,7 @@ export const NO_FEATURE_FLAGS: FeatureFlags = Object.freeze({
   shellTabs: false,
   mobileRemote: false,
   agentChat: false,
+  codexTerminalLimit: false,
 });
 
 /**

@@ -1,6 +1,7 @@
-// The Claude terminal limit, reset time, and confirmed destinations.
+// The terminal limit, reset time, and confirmed destinations (Claude only).
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { autoContinueSetting } from "../agentAutoContinue";
+import { featureFlagStore } from "../featureFlags";
 import { formatDateTime, useT, type Translate } from "../i18n/runtime";
 import {
   terminalLimitLedger,
@@ -12,15 +13,17 @@ import "./TerminalLimitCard.css";
 
 /** "Claude hit its weekly limit · resets Dec 9, 12:00 PM" */
 export function terminalLimitHeadline(
-  limit: Pick<TerminalUsageLimit, "window" | "resetsAt">,
+  limit: Pick<TerminalUsageLimit, "agentKind" | "window" | "resetsAt">,
   t: Translate,
 ) {
+  if (limit.resetsAt === null) return t("Codex hit its usage limit · reset not reported");
   const date = formatDateTime(limit.resetsAt, {
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
   });
+  if (limit.agentKind === "codex") return t("Codex hit its usage limit · resets {date}", { date });
   if (limit.window === "weekly") return t("Claude hit its weekly limit · resets {date}", { date });
   if (limit.window === "session") return t("Claude hit its 5-hour limit · resets {date}", { date });
   return t("Claude hit its usage limit · resets {date}", { date });
@@ -59,10 +62,15 @@ export function TerminalLimitCard({ sessionId, live }: { sessionId: string; live
     autoContinueSetting.getSnapshot,
     autoContinueSetting.getSnapshot,
   );
+  const codexEnabled = useSyncExternalStore(
+    featureFlagStore.subscribe,
+    () => featureFlagStore.getSnapshot().codexTerminalLimit,
+  );
   const [offered, setOffered] = useState(false);
+  const codex = entry?.limit.agentKind === "codex";
   const targets = entry?.targets ?? [];
   const phase = entry?.phase ?? null;
-  const showsTargets = live && (phase === "card" || phase === "failed");
+  const showsTargets = !codex && live && (phase === "card" || phase === "failed");
   // Halv offers the automatic continuation once, at the first limit with a
   // target. The same setting serves the Halv chat.
   useEffect(() => {
@@ -70,7 +78,7 @@ export function TerminalLimitCard({ sessionId, live }: { sessionId: string; live
       setOffered(true);
     }
   }, [showsTargets, targets.length]);
-  if (!entry) return null;
+  if (!entry || (codex && (!codexEnabled || !live))) return null;
 
   const buttons = targets.slice(0, MAX_ACCOUNT_BUTTONS);
   const continueOn = (target: TerminalLimitTarget) => {
@@ -100,7 +108,12 @@ export function TerminalLimitCard({ sessionId, live }: { sessionId: string; live
           {entry.error}
         </p>
       ) : null}
-      {entry.phase === "card" && live && targets.length === 0 ? (
+      {codex ? (
+        <p className="terminal-limit-card-body" role="status">
+          {t("This session stays open. Continue in this terminal when you have quota again.")}
+        </p>
+      ) : null}
+      {!codex && entry.phase === "card" && live && targets.length === 0 ? (
         <p className="terminal-limit-card-body" role="status">
           {t("No other Claude account is available. This session stays open.")}
         </p>

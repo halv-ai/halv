@@ -41,6 +41,7 @@ test("the shipped project tree and tabs are on by default, but agent chat is off
     shellTabs: true,
     mobileRemote: false,
     agentChat: false,
+    codexTerminalLimit: false,
   });
   assert.deepEqual(readFeatureFlags(null), DEFAULT_FEATURE_FLAGS);
 });
@@ -69,6 +70,7 @@ test("corrupt or wrongly typed values give the defaults", () => {
       shellTabs: false,
       mobileRemote: false,
       agentChat: false,
+    codexTerminalLimit: false,
     },
   );
 });
@@ -119,6 +121,7 @@ test("a flag list from the harness URL enables the named flags only", () => {
     shellTabs: false,
     mobileRemote: false,
     agentChat: false,
+    codexTerminalLimit: false,
   });
   assert.deepEqual(featureFlagsFromList("projectTree, shellTabs,bogus,"), {
     projectTree: true,
@@ -126,6 +129,7 @@ test("a flag list from the harness URL enables the named flags only", () => {
     shellTabs: true,
     mobileRemote: false,
     agentChat: false,
+    codexTerminalLimit: false,
   });
   assert.equal(featureFlagsFromList("mobileRemote").mobileRemote, true);
   assert.equal(featureFlagsFromList("agentChat").agentChat, true);
