@@ -104,6 +104,7 @@ export type AgentSessionLaneOptions = AgentSessionAgentOptions[];
 export type AgentSession = {
   id: string;
   accountId?: string;
+  pinnedAccountId?: string;
   defaultTitle?: string;
   generatedTitle?: string | null;
   aiVaultTitle?: AiVaultSessionTitle | null;
@@ -329,7 +330,30 @@ export function isResumeTranscriptMissing(cause: unknown) {
   return message.startsWith(RESUME_TRANSCRIPT_MISSING_ERROR);
 }
 
+export function pinnedClaudeResumeError(cause: unknown): string | null {
+  const message = errorMessage(cause);
+  switch (message) {
+    case "pinned_claude_account_unavailable":
+    case "pinned_claude_account_needs_login":
+    case "pinned_claude_account_identity_changed":
+    case "pinned_claude_account_unsafe":
+      return message;
+    default:
+      return null;
+  }
+}
+
 export function resumeErrorMessage(cause: unknown, t: Translate) {
+  switch (pinnedClaudeResumeError(cause)) {
+    case "pinned_claude_account_needs_login":
+      return t("Sign in again to the same Claude account in Connections, then select Resume.");
+    case "pinned_claude_account_unavailable":
+      return t("The selected Claude account is no longer available. Restore the same account in Connections if possible, then select Resume.");
+    case "pinned_claude_account_identity_changed":
+      return t("The selected Claude account has changed. Reconnect the original account in Connections, then select Resume.");
+    case "pinned_claude_account_unsafe":
+      return t("Halv could not safely resume this terminal on its selected Claude account. The saved terminal remains unchanged.");
+  }
   return isResumeTranscriptMissing(cause)
     ? t("This conversation is not available on the active account. Switch to the account that started it, then select Resume.")
     : errorMessage(cause);

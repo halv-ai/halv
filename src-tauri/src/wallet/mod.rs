@@ -14,10 +14,12 @@ mod claude;
 mod codex;
 mod files;
 mod launches;
+mod pinned_claude_resume;
 mod restart_check;
 
 pub(crate) use claude::read_keychain;
 pub(crate) use codex::eligible_subscription_plan;
+pub(crate) use pinned_claude_resume::pinned_claude_resume_account;
 
 use crate::agent_sessions::{AgentKind, AgentSessionManager, SessionLaneKind, SessionMode};
 use serde::{Deserialize, Serialize};
@@ -1929,6 +1931,7 @@ mod tests {
     use serde_json::json;
     mod legacy_wallet_tests;
     mod linked_reconnect_tests;
+    mod pinned_claude_resume_tests;
 
     struct Scratch(PathBuf);
 

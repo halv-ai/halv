@@ -32,6 +32,7 @@ import {
   agentSessionStore,
   forgetAgentSession,
   resumeErrorMessage,
+  pinnedClaudeResumeError,
   type AgentKind,
   type AgentResumeMissing,
   type AgentSessionEntry,
@@ -584,6 +585,7 @@ export function TerminalPanel({
   const [resumeFallbackPanes, setResumeFallbackPanes] = useState<
     Record<string, TerminalPaneState>
   >({});
+  const [pinnedResumeErrors, setPinnedResumeErrors] = useState<Record<string, string>>({});
   const [resumeFailures, setResumeFailures] = useState<
     Record<string, TerminalResumeFailure>
   >({});
@@ -1001,6 +1003,7 @@ export function TerminalPanel({
     setResumeFallbackPanes({});
     setResumeFailures({});
     resumeFailuresRef.current = {};
+    setPinnedResumeErrors({});
     setRestoreReadyKey(null);
     setRefreshedKey(null);
     setSupervisorReplayAlert(null);
@@ -1932,6 +1935,15 @@ export function TerminalPanel({
     }
   }
 
+  function showResumeError(paneId: string, cause: unknown) {
+    const message = resumeErrorMessage(cause, t);
+    if (pinnedClaudeResumeError(cause)) {
+      autoResumeClaimedPaneIds.add(paneId);
+      setPinnedResumeErrors((current) => ({ ...current, [paneId]: message }));
+    }
+    setError(message);
+  }
+
   // Creates the replacement session for a saved pane without touching any
   // panel state. Callers apply all state in one place.
   // `resumeMissing` decides what the CLI does without a transcript. A pane
@@ -2065,8 +2077,9 @@ export function TerminalPanel({
         } catch (cause) {
           // Delayed, capped claim release: the next effect pass retries a
           // transient failure without the infinite create/kill loop.
-          scheduleAutoResumeRetry(pane.paneId);
-          setError(resumeErrorMessage(cause, t));
+          if (storageKeyRef.current !== scopeKey) continue;
+          if (!pinnedClaudeResumeError(cause)) scheduleAutoResumeRetry(pane.paneId);
+          showResumeError(pane.paneId, cause);
         }
       }
       if (storageKeyRef.current !== scopeKey || replacements.length === 0) {
@@ -2162,6 +2175,11 @@ export function TerminalPanel({
       // (its stale saved pane is healed by the CLI-session match); applying
       // state here would save it under the wrong scope.
       if (storageKeyRef.current !== scopeKey) return;
+      setPinnedResumeErrors((current) => {
+        const next = { ...current };
+        delete next[paneId];
+        return next;
+      });
       const resumedPane: TerminalPaneState = {
         ...pane,
         sessionId: session.id,
@@ -2220,7 +2238,7 @@ export function TerminalPanel({
       }
       onSessionsChangedRef.current(await ipc.terminal.list());
     } catch (cause) {
-      setError(resumeErrorMessage(cause, t));
+      if (storageKeyRef.current === scopeKey) showResumeError(paneId, cause);
       return cause;
     } finally {
       endResume();
@@ -3508,6 +3526,7 @@ export function TerminalPanel({
             promptSubmitSignals={promptSubmitSignals}
             restoredPanes={restoredPanes}
             resumeFailures={resumeFailures}
+            pinnedResumeErrors={pinnedResumeErrors}
             resumeFallbackPanes={resumeFallbackPanes}
             resumingSessionIds={resumingSessionIds}
             sessions={sessions}
@@ -3713,6 +3732,7 @@ type TerminalLayoutRendererProps = {
   promptSubmitSignals: Readonly<Record<string, number>>;
   restoredPanes: Record<string, TerminalPaneState>;
   resumeFailures: Record<string, TerminalResumeFailure>;
+  pinnedResumeErrors: Record<string, string>;
   resumeFallbackPanes: Record<string, TerminalPaneState>;
   resumingSessionIds: ReadonlySet<string>;
   sessions: TerminalSession[];
@@ -3758,6 +3778,7 @@ function TerminalLayoutRenderer(props: TerminalLayoutRendererProps) {
         displayStatus={displayStatus}
         restoredScrollback={restoredPane?.scrollback}
         resumeFailure={props.resumeFailures[paneId] ?? null}
+        pinnedResumeError={props.pinnedResumeErrors[paneId]}
         resuming={props.resumingSessionIds.has(session.id)}
         onActivate={() => props.onActivate(paneId)}
         onAttached={props.onSessionAttached}
@@ -3805,7 +3826,7 @@ function TerminalLayoutRenderer(props: TerminalLayoutRendererProps) {
             : undefined
         }
         onStartFresh={
-          startFreshPane
+          startFreshPane && !props.pinnedResumeErrors[paneId] && !entry?.session.pinnedAccountId
             ? () => props.onResume(session, true, startFreshPane)
             : undefined
         }

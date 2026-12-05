@@ -681,6 +681,7 @@ export class FixtureTransport implements Transport {
   // Agent panes that still run an old account (wallet_stale_sessions).
   private walletStale: WalletStaleSession[] = [];
   private agentSessions: AgentSession[] = [];
+  private readonly claudePanePins = new Map<string, string>();
   private terminalSessions: TerminalSession[] = [];
   // Ids that terminal_forget removed. Rust answers any later call for them
   // with "terminal session `<id>` was not found".
@@ -824,6 +825,18 @@ export class FixtureTransport implements Transport {
         ? undefined
         : (window as HarnessWalletSeedWindow).__harnessWalletState;
     if (seededWallet) this.wallet = clone(seededWallet);
+    // The fixture database resets on reload. A test can carry one launch's
+    // conversation and, for a live reattach, its two supervisor-facing rows.
+    const terminalRestart = typeof window === "undefined"
+      ? undefined
+      : (window as HarnessTerminalRestartWindow).__harnessTerminalRestart;
+    if (terminalRestart) {
+      state.conversations.push(clone(terminalRestart.conversation));
+      if (terminalRestart.live) {
+        this.agentSessions.push(clone(terminalRestart.live.agent));
+        this.terminalSessions.push(clone(terminalRestart.live.terminal));
+      }
+    }
     if (state.fixture.agentClis === "claude-missing") this.claudeCliInstalled = false;
     switch (state.fixture.wallet) {
       case "native":
@@ -2988,10 +3001,37 @@ export class FixtureTransport implements Transport {
         }
         const finishAgentCreate = () => {
         const lane = args.lane as { kind?: AgentSessionCreateLaneKind };
+        const agentKind = stringArg(args, "agentKind") as AgentSession["agentKind"];
+        const embeddedClaude = command === "agent_terminal_create" && agentKind === "claude" && lane.kind === "claudeSubscription";
+        const previousId = nullableStringArg(args, "previousSessionId");
+        const explicitId = embeddedClaude ? nullableStringArg(args, "accountId") : null;
+        // A limit continuation intentionally selects a different account.
+        // Ordinary restore uses the mock native record, not the layout.
+        const limitContinuation = args.limitContinuation === "resume" || args.limitContinuation === "resumeAndContinue";
+        const storage = harnessSessionStorage();
+        const pinKey = "ux-audit.claude-pane-pin:";
+        const previousPin = embeddedClaude && previousId && !limitContinuation
+          ? this.claudePanePins.get(previousId) ?? storage?.getItem(`${pinKey}${previousId}`)
+          : undefined;
+        const accountId = embeddedClaude ? previousPin ?? explicitId ?? this.wallet.claude.activeId : null;
+        const requestedId = previousPin ?? explicitId;
+        let pinnedAccountId: string | undefined;
+        if (requestedId === "system") {
+          if (!this.wallet.claude.systemDefault.email) throw new Error("pinned_claude_account_needs_login");
+          pinnedAccountId = requestedId;
+        } else if (requestedId) {
+          const account = this.wallet.claude.accounts.find((entry) => entry.id === requestedId);
+          if (account?.needsSignIn) throw new Error("pinned_claude_account_needs_login");
+          if (!account || account.folderMissing) throw new Error("pinned_claude_account_unavailable");
+          if (!account.managed) throw new Error("pinned_claude_account_unsafe");
+          pinnedAccountId = account.id;
+        }
         const now = new Date().toISOString();
         const session: AgentSession = {
           id: crypto.randomUUID(),
-          agentKind: stringArg(args, "agentKind") as AgentSession["agentKind"],
+          agentKind,
+          ...(accountId ? { accountId } : {}),
+          ...(pinnedAccountId ? { pinnedAccountId } : {}),
           laneKind: lane.kind ?? "custom",
           mode:
             command === "agent_terminal_create"
@@ -3034,6 +3074,10 @@ export class FixtureTransport implements Transport {
             prompt: args.initialPrompt,
           });
         }
+        if (pinnedAccountId) {
+          this.claudePanePins.set(session.id, pinnedAccountId);
+          storage?.setItem(`${pinKey}${session.id}`, pinnedAccountId);
+        }
         this.agentSessions.unshift(session);
         if (session.mode === "terminal_embedded") {
           this.terminalSessions.push({
@@ -3050,9 +3094,7 @@ export class FixtureTransport implements Transport {
         const slow = new URLSearchParams(window.location.search).get("slow");
         if (slow) {
           const delay = Number(slow) > 1 ? Number(slow) : 700;
-          return new Promise((resolve) =>
-            setTimeout(() => resolve(finishAgentCreate()), delay),
-          );
+          return new Promise<void>((resolve) => setTimeout(resolve, delay)).then(finishAgentCreate);
         }
         return finishAgentCreate();
       }
@@ -5173,6 +5215,13 @@ type HarnessChatRegenerate = Pick<HarnessChatSend, "conversationId" | "agentBack
 type HarnessChatSendWindow = typeof window & {
   __harnessChatSends?: HarnessChatSend[];
   __harnessChatRegenerates?: HarnessChatRegenerate[];
+};
+
+export type HarnessTerminalRestartWindow = Window & {
+  __harnessTerminalRestart?: {
+    conversation: ConversationSummary;
+    live?: { agent: AgentSession; terminal: TerminalSession };
+  };
 };
 
 type HarnessWalletSeedWindow = typeof window & {

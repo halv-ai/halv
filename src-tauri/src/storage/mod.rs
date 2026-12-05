@@ -1811,6 +1811,46 @@ impl Storage {
             .map_err(StorageError::from)
     }
 
+    pub(crate) fn save_terminal_claude_pin(
+        &self,
+        session_id: &str,
+        account_id: &str,
+        permission_mode: &str,
+    ) -> StorageResult<()> {
+        self.connection
+            .lock()
+            .expect("storage lock poisoned")
+            .execute(
+                "INSERT INTO terminal_claude_account_pins (session_id, account_id, permission_mode)
+             VALUES (?1, ?2, ?3)",
+                params![session_id, account_id, permission_mode],
+            )?;
+        Ok(())
+    }
+
+    pub(crate) fn terminal_has_saved_turns(&self, session_id: &str) -> StorageResult<bool> {
+        self.connection
+            .lock()
+            .expect("storage lock poisoned")
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM agent_session_turns WHERE session_id = ?1)",
+                [session_id],
+                |row| row.get(0),
+            )
+            .map_err(StorageError::from)
+    }
+
+    pub(crate) fn terminal_claude_pin(
+        &self,
+        session_id: &str,
+    ) -> StorageResult<Option<(String, String)>> {
+        self.connection.lock().expect("storage lock poisoned").query_row(
+            "SELECT account_id, permission_mode FROM terminal_claude_account_pins WHERE session_id = ?1",
+            [session_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional().map_err(StorageError::from)
+    }
+
     pub(crate) fn get_agent_session(&self, id: &str) -> StorageResult<Option<AgentSessionRow>> {
         self.connection
             .lock()
@@ -6263,6 +6303,13 @@ pub(crate) fn run_migrations(connection: &Connection) -> StorageResult<()> {
         apply_credential_profiles_migration(connection)?;
         apply_usage_windows_migration(connection)?;
         apply_agent_sessions_migration(connection)?;
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS terminal_claude_account_pins (
+                session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id) ON DELETE CASCADE,
+                account_id TEXT NOT NULL,
+                permission_mode TEXT NOT NULL
+            )",
+        )?;
         apply_conversation_agent_backend_migration(connection)?;
         apply_agent_message_usage_migration(connection)?;
         apply_agent_session_custom_title_migration(connection)?;

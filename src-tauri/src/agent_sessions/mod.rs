@@ -1080,6 +1080,8 @@ pub struct AgentSession {
     pub cli_session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_account_id: Option<String>,
     pub created_at: String,
     pub last_active_at: String,
     pub exit_code: Option<i32>,
@@ -3831,6 +3833,7 @@ fn rehydrated_agent_session_record(
             status: "running".to_string(),
             cli_session_id: row.cli_session_id.clone(),
             account_id: row.account_id.clone(),
+            pinned_account_id: None,
             created_at: row.created_at.clone(),
             last_active_at: row.last_active_at.clone(),
             exit_code: row.exit_code,
@@ -4195,6 +4198,11 @@ impl AgentSessionManager {
                     sidecar.keep_for_restored_sessions();
                 }
             }
+            record.pinned_account_id = storage
+                .terminal_claude_pin(&row.id)
+                .ok()
+                .flatten()
+                .map(|pin| pin.0);
             record.last_active_at = Utc::now().to_rfc3339();
             let managed = build_rehydrated_managed_session(
                 record,
@@ -5034,6 +5042,7 @@ impl AgentSessionManager {
             account_id: launch_account
                 .as_ref()
                 .and_then(|account| account.id.clone()),
+            pinned_account_id: None,
             created_at: now.clone(),
             last_active_at: now,
             exit_code: None,
@@ -5181,6 +5190,14 @@ impl AgentSessionManager {
             Some(proxy) => (proxy.savings_meter(&id), proxy.nested_codex_home),
             None => (None, None),
         };
+        let pinned_account_id = launch_account
+            .filter(|account| {
+                account.pinned
+                    && mode == SessionMode::TerminalEmbedded
+                    && agent_kind == AgentKind::Claude
+                    && lane_kind == SessionLaneKind::ClaudeSubscription
+            })
+            .and_then(|account| account.id.clone());
         let managed = Arc::new(ManagedAgentSession {
             record: Mutex::new(AgentSession {
                 id: id.clone(),
@@ -5202,6 +5219,7 @@ impl AgentSessionManager {
                 status: "running".to_string(),
                 cli_session_id: None,
                 account_id: launch_account.and_then(|account| account.id.clone()),
+                pinned_account_id: pinned_account_id.clone(),
                 created_at: now.clone(),
                 last_active_at: now,
                 exit_code: None,
@@ -5251,6 +5269,11 @@ impl AgentSessionManager {
             pending_usage_window: Mutex::new(None),
         });
         managed.persist_with_storage_and_savings_paths(storage)?;
+        if let Some(account_id) = pinned_account_id {
+            storage
+                .save_terminal_claude_pin(&id, &account_id, &managed.permission_mode)
+                .map_err(|_| "pinned_claude_account_unsafe".to_string())?;
+        }
         // Registration keeps the session private until migration sets the
         // counter. The poller starts only after this ordering completes.
         let next_turn_index = match previous_session_id.filter(|previous| *previous != id.as_str())
@@ -6760,6 +6783,51 @@ struct SessionLauncher<'a> {
     sidecar: &'a SidecarManager,
 }
 
+static CLAUDE_PANE_RESUME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const PINNED_CLAUDE_UNSAFE: &str = "pinned_claude_account_unsafe";
+
+fn previous_terminal_claude_pin(
+    storage: &Storage,
+    req: &SessionRequest,
+) -> AgentSessionResult<Option<(String, String)>> {
+    let Some(previous) = req.previous_session_id.as_deref() else {
+        return Ok(None);
+    };
+    let unsafe_resume = || PINNED_CLAUDE_UNSAFE.to_string();
+    let Some(pin) = storage
+        .terminal_claude_pin(previous)
+        .map_err(|_| unsafe_resume())?
+    else {
+        return Ok(None);
+    };
+    let row = storage
+        .get_agent_session(previous)
+        .map_err(|_| unsafe_resume())?
+        .ok_or_else(unsafe_resume)?;
+    if req.agent_kind != AgentKind::Claude
+        || req.lane.kind() != SessionLaneKind::ClaudeSubscription
+        || !matches!(req.surface_mode, LaunchSurfaceMode::Embedded { .. })
+        || row.agent_kind != AgentKind::Claude.storage_name()
+        || row.mode != SessionMode::TerminalEmbedded.storage_name()
+        || row.lane != SessionLaneKind::ClaudeSubscription.storage_name()
+        || row.account_id.as_deref() != Some(pin.0.as_str())
+        || row.cwd != req.cwd
+        || row.project_id != req.project_id
+        || row.conversation_id != req.conversation.id
+        || row.cli_session_id.is_none()
+        || row.cli_session_id != req.resume_cli_session_id
+        || req.initial_prompt.is_some()
+        || req
+            .account_id
+            .as_ref()
+            .is_some_and(|requested| requested != &pin.0)
+    {
+        return Err(unsafe_resume());
+    }
+    Ok(Some(pin))
+}
+
 impl SessionLauncher<'_> {
     async fn prepare(&self, mut req: SessionRequest) -> AgentSessionResult<PreparedLaunch> {
         if req.validate_conversation {
@@ -6777,6 +6845,37 @@ impl SessionLauncher<'_> {
             if !ghostty_probe.applescript_ready {
                 return Err("Ghostty 1.3 or newer with AppleScript access is required".to_string());
             }
+        }
+        let previous_pin = previous_terminal_claude_pin(self.storage, &req)?;
+        if let Some((_, permission)) = &previous_pin {
+            if self.terminals.is_some_and(|terminals| {
+                terminals.list().iter().any(|terminal| {
+                    terminal.status == "running"
+                        && Some(&terminal.id) == req.previous_session_id.as_ref()
+                })
+            }) || self.manager.list().iter().any(|session| {
+                session.agent_kind == AgentKind::Claude
+                    && session.mode == SessionMode::TerminalEmbedded
+                    && session.cwd == req.cwd
+                    && session.cli_session_id == req.resume_cli_session_id
+                    && agent_session_is_live(&session.status)
+            }) {
+                return Err(PINNED_CLAUDE_UNSAFE.to_string());
+            }
+            let original = canonical_permission_mode(permission)?;
+            let current = match &req.permission_mode_source {
+                PermissionModeSource::Requested(mode) => mode.as_deref(),
+                PermissionModeSource::Inherited(mode) => Some(mode.as_str()),
+            };
+            // Do not broaden either the original or a newer approval policy.
+            req.permission_mode_source = PermissionModeSource::Inherited(
+                current
+                    .map(canonical_permission_mode)
+                    .transpose()?
+                    .filter(|current| *current != original)
+                    .map_or(original, |_| CanonicalMode::ReadOnly)
+                    .to_string(),
+            );
         }
         req.lane = match req.lane_credential_mode {
             LaneCredentialMode::Resolve => resolve_lane_credentials(self.storage, req.lane)?,
@@ -6838,12 +6937,21 @@ impl SessionLauncher<'_> {
             .session_proxy()
             .as_ref()
             .and_then(|proxy| proxy.nested_codex_home.as_deref());
-        let launch_account = crate::wallet::session_account(
-            req.agent_kind,
-            req.lane.kind(),
-            req.account_id.as_deref(),
-            nested_codex_home,
-        )?;
+        let launch_account = if let Some((pinned_account_id, _)) = &previous_pin {
+            Some(crate::wallet::pinned_claude_resume_account(
+                req.agent_kind,
+                req.lane.kind(),
+                pinned_account_id,
+                nested_codex_home,
+            )?)
+        } else {
+            crate::wallet::session_account(
+                req.agent_kind,
+                req.lane.kind(),
+                req.account_id.as_deref(),
+                nested_codex_home,
+            )?
+        };
         let cwd_path = PathBuf::from(&req.cwd);
         let extension_manager = self
             .app
@@ -6865,6 +6973,17 @@ impl SessionLauncher<'_> {
                 ResumeMissing::Fail
             }
             _ => req.resume_missing,
+        };
+        let resume_missing = match (previous_pin.as_ref(), req.previous_session_id.as_deref()) {
+            (Some(_), Some(previous))
+                if self
+                    .storage
+                    .terminal_has_saved_turns(previous)
+                    .map_err(|_| PINNED_CLAUDE_UNSAFE.to_string())? =>
+            {
+                ResumeMissing::Fail
+            }
+            _ => resume_missing,
         };
         let launch_spec = launch_spec(
             req.agent_kind,
@@ -6891,7 +7010,14 @@ impl SessionLauncher<'_> {
             matches!(req.surface_mode, LaunchSurfaceMode::Embedded { .. }),
             resume_missing,
             launch_account.as_ref().map(|account| &account.environment),
-        )?;
+        )
+        .map_err(|error| {
+            if previous_pin.is_some() && error.starts_with(RESUME_TRANSCRIPT_MISSING_ERROR) {
+                PINNED_CLAUDE_UNSAFE.to_string()
+            } else {
+                error
+            }
+        })?;
         let project_name = project_name(self.storage, req.project_id, &cwd_path)?;
         let project_name = (req.surface_mode != LaunchSurfaceMode::Ghostty).then_some(project_name);
         reserve_session_slot(&self.manager.active_sessions)?;
@@ -6925,7 +7051,11 @@ impl SessionLauncher<'_> {
             apply_title_state: req.apply_title_state,
             initial_prompt_marks_activity,
             discovery_mode: req.discovery_mode,
-            post_register_failure_mode: req.post_register_failure_mode,
+            post_register_failure_mode: if previous_pin.is_some() {
+                PostRegisterFailureMode::CloseEmbedded
+            } else {
+                req.post_register_failure_mode
+            },
         })
     }
 
@@ -7150,6 +7280,13 @@ pub async fn agent_terminal_create(
     let surface_mode = LaunchSurfaceMode::Embedded {
         cols: cols.unwrap_or(100),
         rows: rows.unwrap_or(24),
+    };
+    // Serialize Claude replacements across panels. A second caller must
+    // observe the first replacement (or its failure) before launching.
+    let _resume = if agent_kind == AgentKind::Claude && previous_session_id.is_some() {
+        Some(CLAUDE_PANE_RESUME.lock().await)
+    } else {
+        None
     };
     let launcher = SessionLauncher {
         app: &app,
@@ -7792,6 +7929,7 @@ mod tests {
             status: "running".to_string(),
             cli_session_id: Some("native-1".to_string()),
             account_id: account_id.map(str::to_string),
+            pinned_account_id: None,
             created_at: "2026-12-03T12:00:00Z".to_string(),
             last_active_at: "2026-12-03T12:00:00Z".to_string(),
             exit_code: None,
@@ -10859,6 +10997,7 @@ mod tests {
             status: status.to_string(),
             cli_session_id: Some("codex-thread".to_string()),
             account_id: None,
+            pinned_account_id: None,
             created_at: "2026-10-15T12:00:00Z".to_string(),
             last_active_at: "2026-10-15T12:01:00Z".to_string(),
             exit_code: None,
@@ -11646,6 +11785,7 @@ mod tests {
             status: "running".to_string(),
             cli_session_id: Some("claude-session".to_string()),
             account_id: None,
+            pinned_account_id: None,
             created_at: "2026-08-16T12:00:00Z".to_string(),
             last_active_at: "2026-08-16T12:01:00Z".to_string(),
             exit_code: None,
