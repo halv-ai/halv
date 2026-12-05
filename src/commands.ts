@@ -876,6 +876,17 @@ export const commandRegistry: CommandRegistryEntry[] = [
       featureFlagStore.toggle("agentChat");
     },
   },
+  {
+    id: "labs.codex_terminal_limit",
+    name: "labs-codex-limit",
+    argsHint: "",
+    description: "Show or hide Codex terminal usage limit notices.",
+    category: "Labs",
+    keywords: ["labs", "experimental", "codex", "terminal", "limit"],
+    handler() {
+      featureFlagStore.toggle("codexTerminalLimit");
+    },
+  },
 ];
 
 export function commandDescriptionLabel(
@@ -971,6 +982,8 @@ export function commandDescriptionLabel(
       return t("Turn shell tabs on or off.");
     case "Turn the phone remote on or off.":
       return t("Turn the phone remote on or off.");
+    case "Show or hide Codex terminal usage limit notices.":
+      return t("Show or hide Codex terminal usage limit notices.");
     case "Open a Halv chat from New agent here, with a manual continue after a usage limit.":
       return t("Open a Halv chat from New agent here, with a manual continue after a usage limit.");
     case "Show the QR code that connects your phone.":

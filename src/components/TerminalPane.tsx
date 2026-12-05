@@ -1115,7 +1115,7 @@ export function TerminalPane({
             </button>
           </span>
         </div>
-        {session.agentKind === "claude" ? (
+        {(session.agentKind === "claude" || session.agentKind === "codex") ? (
           <TerminalLimitCard sessionId={session.id} live={!processEnded} />
         ) : null}
       </div>

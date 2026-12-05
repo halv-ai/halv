@@ -1,4 +1,6 @@
 // Claude terminal continuations resume the same CLI session in the same pane.
+// A Codex pane at its usage limit only shows a notice (Labs flag
+// codexTerminalLimit): Halv never stops, resumes, or types in it.
 import { stoppedAccountEmail, SYSTEM_ACCOUNT_ID, type TurnStop, type UsageLimitWindow } from "./agentHandoff.ts";
 import { usageLimitMemory, type AutoContinuePrefs, type UsageLimitMemory } from "./agentAutoContinue.ts";
 import { walletStore, type WalletRestartCheck, type WalletState } from "./accountWallet.ts";
@@ -7,15 +9,20 @@ import type { AgentSession } from "./agentSessions.ts";
 
 export const TERMINAL_USAGE_LIMIT_EVENT = "terminal-usage-limit";
 
+/** The CLI of a pane at its usage limit. */
+export type TerminalLimitAgent = "claude" | "codex";
+
 /** The payload of `terminal-usage-limit`. */
 export type TerminalUsageLimit = {
+  agentKind: TerminalLimitAgent;
   sessionId: string;
   cliSessionId: string;
   // The wallet account of the pane launch. Null is System default.
   accountId: string | null;
   window: UsageLimitWindow;
-  // Unix milliseconds.
-  resetsAt: number;
+  // Unix milliseconds. Null when the CLI did not report a reset (Codex
+  // only): the card says "not reported", and Halv does not guess it.
+  resetsAt: number | null;
   // Unix milliseconds of the refusal record, when it had a timestamp.
   refusedAt: number | null;
   // The chain of records reaches the user prompt of the refused turn.
@@ -24,11 +31,21 @@ export type TerminalUsageLimit = {
   toolActivity: boolean;
   // Null when the CLI did not write the field.
   failedResponseHadNoToolCall: boolean | null;
+  // Claude: the refusal record. Codex: the refused turn id.
   refusalUuid: string;
+  // Codex only: the refused turn has assistant output.
+  partialOutput?: boolean;
+  // Codex only: the pane status turn of the refusal. A later turn answers it.
+  turnSeq?: number;
   restartAttempted?: boolean;
 };
 
 const WINDOWS: readonly UsageLimitWindow[] = ["weekly", "session", "unknown"];
+
+/** True when the reset time is known and has passed. */
+export function limitExpired(limit: Pick<TerminalUsageLimit, "resetsAt">, now: number) {
+  return limit.resetsAt !== null && now >= limit.resetsAt;
+}
 
 /** Reads the event payload. A malformed value gives null. */
 export function parseTerminalUsageLimit(value: unknown): TerminalUsageLimit | null {
@@ -39,31 +56,38 @@ export function parseTerminalUsageLimit(value: unknown): TerminalUsageLimit | nu
   const sessionId = text("sessionId");
   const cliSessionId = text("cliSessionId");
   const refusalUuid = text("refusalUuid");
+  // A payload of #152 has no agentKind: it was always a Claude pane.
+  const agentKind = record.agentKind === undefined ? "claude" : record.agentKind;
   const resetsAt = record.resetsAt;
+  const resetKnown = typeof resetsAt === "number" && Number.isFinite(resetsAt) &&
+    (agentKind !== "codex" || (Number.isSafeInteger(resetsAt) && resetsAt > 0 && resetsAt <= 8.64e15));
+  const refusedAt = typeof record.refusedAt === "number" && Number.isFinite(record.refusedAt)
+    ? record.refusedAt : null;
   if (
     !sessionId ||
     !cliSessionId ||
     !refusalUuid ||
-    typeof resetsAt !== "number" ||
-    !Number.isFinite(resetsAt) ||
+    (agentKind !== "claude" && agentKind !== "codex") ||
+    // A Claude refusal always has its reset. Only Codex may omit it.
+    !(resetKnown || (agentKind === "codex" && resetsAt === null)) ||
+    (agentKind === "codex" && (refusedAt === null || typeof record.partialOutput !== "boolean")) ||
     typeof record.promptKnown !== "boolean" ||
     typeof record.toolActivity !== "boolean"
   ) {
     return null;
   }
   const accountId = text("accountId");
+  const turnSeq = record.turnSeq;
   return {
+    agentKind,
     sessionId,
     cliSessionId,
     accountId: accountId === SYSTEM_ACCOUNT_ID ? null : accountId,
     window: WINDOWS.includes(record.window as UsageLimitWindow)
       ? (record.window as UsageLimitWindow)
       : "unknown",
-    resetsAt,
-    refusedAt:
-      typeof record.refusedAt === "number" && Number.isFinite(record.refusedAt)
-        ? record.refusedAt
-        : null,
+    resetsAt: resetKnown ? (resetsAt as number) : null,
+    refusedAt,
     promptKnown: record.promptKnown,
     toolActivity: record.toolActivity,
     failedResponseHadNoToolCall:
@@ -71,6 +95,12 @@ export function parseTerminalUsageLimit(value: unknown): TerminalUsageLimit | nu
         ? record.failedResponseHadNoToolCall
         : null,
     refusalUuid,
+    ...(agentKind === "codex" && typeof record.partialOutput === "boolean"
+      ? { partialOutput: record.partialOutput }
+      : {}),
+    ...(agentKind === "codex" && typeof turnSeq === "number" && Number.isSafeInteger(turnSeq) && turnSeq >= 0
+      ? { turnSeq }
+      : {}),
     ...(typeof record.restartAttempted === "boolean" ? { restartAttempted: record.restartAttempted } : {}),
   };
 }
@@ -78,15 +108,15 @@ export function parseTerminalUsageLimit(value: unknown): TerminalUsageLimit | nu
 /** The limit as a typed stop, so the handoff helpers of #144 apply. */
 export function terminalLimitStop(
   limit: TerminalUsageLimit,
-  progress: TurnStop["progress"] = limit.toolActivity ? "toolActivity" : "none",
-): TurnStop & { agentKind: "claude" } {
+  progress: TurnStop["progress"] = limit.toolActivity ? "toolActivity" : limit.partialOutput ? "partialText" : "none",
+): TurnStop & { agentKind: TerminalLimitAgent } {
   return {
     reason: "usageLimit",
     window: limit.window,
-    resetsAt: limit.resetsAt,
+    ...(limit.resetsAt === null ? {} : { resetsAt: limit.resetsAt }),
     progress,
-    agentKind: "claude",
-    laneKind: "claudeSubscription",
+    agentKind: limit.agentKind,
+    laneKind: limit.agentKind === "codex" ? "codexChatGpt" : "claudeSubscription",
     accountId: limit.accountId,
     agentSessionId: limit.sessionId,
   };
@@ -104,7 +134,8 @@ export function terminalLimitTargets({
   attempted?: ReadonlySet<string>;
   now?: number;
 }): TerminalLimitTarget[] {
-  if (!wallet || now >= limit.resetsAt) return [];
+  // A Codex pane has no destination in this slice.
+  if (!wallet || limit.agentKind !== "claude" || limit.resetsAt === null || now >= limit.resetsAt) return [];
   const sourceEmail = limitedAccountEmail(limit, wallet)?.trim().toLowerCase();
   return wallet.claude.accounts.filter((account) =>
     account.id !== (limit.accountId ?? SYSTEM_ACCOUNT_ID) &&
@@ -144,6 +175,10 @@ export function stopFailureAgrees(
  */
 export function recordAllowsAutomatic(limit: TerminalUsageLimit) {
   return (
+    // Never a Codex pane: its continuation is manual only, and the Claude
+    // setting does not apply to it.
+    limit.agentKind === "claude" &&
+    limit.resetsAt !== null &&
     limit.promptKnown &&
     !limit.toolActivity &&
     limit.failedResponseHadNoToolCall !== false
@@ -223,8 +258,13 @@ type LedgerRow = {
 
 type LedgerStorage = Pick<Storage, "getItem" | "setItem">;
 const LEDGER_KEY = "halv.terminal-limit.v1";
+// How long the ledger keeps a refusal with an unknown reset, such as a
+// dismissed Codex notice.
+export const UNKNOWN_RESET_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const refusalKey = (paneId: string, limit: TerminalUsageLimit) =>
-  JSON.stringify([paneId, limit.cliSessionId, limit.refusalUuid]);
+  JSON.stringify(limit.agentKind === "claude"
+    ? [paneId, limit.cliSessionId, limit.refusalUuid]
+    : [paneId, limit.agentKind, limit.cliSessionId, limit.refusalUuid]);
 
 /** Persist only refusal and account IDs. Claim the destination before the stop. */
 export function createTerminalLimitLedger(storage: () => LedgerStorage, now = Date.now) {
@@ -235,10 +275,11 @@ export function createTerminalLimitLedger(storage: () => LedgerStorage, now = Da
   }
   function update(paneId: string, limit: TerminalUsageLimit, change: (row: LedgerRow) => boolean) {
     try {
-      if (limit.resetsAt <= now()) return false;
+      if (limit.resetsAt !== null && limit.resetsAt <= now()) return false;
       const rows = read();
       const key = refusalKey(paneId, limit);
-      const row = rows.get(key) ?? { paneId, sessionId: limit.sessionId, resetsAt: limit.resetsAt, attempted: [], hidden: false };
+      const resetsAt = limit.resetsAt ?? now() + UNKNOWN_RESET_KEEP_MS;
+      const row = rows.get(key) ?? { paneId, sessionId: limit.sessionId, resetsAt, attempted: [], hidden: false };
       if (!change(row)) return false;
       rows.set(key, row);
       storage().setItem(LEDGER_KEY, JSON.stringify([...rows]));
@@ -258,6 +299,8 @@ export function createTerminalLimitLedger(storage: () => LedgerStorage, now = Da
       }
     },
     claim(paneId: string, limit: TerminalUsageLimit, accountId: string, automatic = false) {
+      // Only a Claude refusal can claim a destination.
+      if (limit.agentKind !== "claude") return false;
       return update(paneId, limit, (row) => {
         if (row.hidden || row.attempted.includes(accountId) ||
             (automatic && (limit.restartAttempted === true || row.attempted.length > 0))) return false;
@@ -316,9 +359,16 @@ export function createTerminalLimitStore({
     targets.filter((target) => !isTargetLimited?.(target));
   const recordQuotas = (limits: readonly TerminalUsageLimit[]) => {
     if (!recordQuota) return;
+    let recorded = false;
     for (const limit of limits) {
-      if (limit.resetsAt > now()) recordQuota(limit);
+      // A Codex notice does not affect quota or handoff eligibility. Halv does not infer
+      // the quota of an account from it.
+      if (limit.agentKind === "claude" && limit.resetsAt !== null && limit.resetsAt > now()) {
+        recordQuota(limit);
+        recorded = true;
+      }
     }
+    if (!recorded) return;
     let next: Record<string, TerminalLimitEntry> | undefined;
     for (const [id, entry] of Object.entries(snapshot.entries)) {
       const targets = withoutLimitedTargets(entry.targets);
@@ -329,7 +379,7 @@ export function createTerminalLimitStore({
     if (next) commit(next);
   };
 
-  const keyFor = (limit: TerminalUsageLimit) => JSON.stringify([limit.sessionId, limit.cliSessionId, limit.refusalUuid]);
+  const keyFor = (limit: TerminalUsageLimit) => JSON.stringify([limit.agentKind, limit.sessionId, limit.cliSessionId, limit.refusalUuid]);
   const suppressAutomatic = (limit: TerminalUsageLimit) => {
     const current = snapshot.entries[limit.sessionId];
     if (limit.restartAttempted === true && current && keyFor(current.limit) === keyFor(limit) &&
@@ -360,8 +410,14 @@ export function createTerminalLimitStore({
       if (!recovered) liveRevisions.set(limit.sessionId, ++revision);
       seen.add(key);
       const turnAt = newerTurnAt.get(limit.sessionId);
-      if (endedSessions.has(limit.sessionId) || limit.resetsAt <= now() ||
-          (turnAt !== undefined && (limit.refusedAt === null || limit.refusedAt < turnAt)) ||
+      const knownTurn = turnSequences.get(limit.sessionId);
+      // Claude compares the refusal time with the start of a newer turn.
+      // Codex reads the turn start and the refusal from the same rollout,
+      // often in one poll, so it compares the status turn numbers.
+      const answered = limit.agentKind === "codex"
+        ? limit.turnSeq !== undefined && knownTurn !== undefined && knownTurn > limit.turnSeq
+        : turnAt !== undefined && (limit.refusedAt === null || limit.refusedAt < turnAt);
+      if (endedSessions.has(limit.sessionId) || limitExpired(limit, now()) || answered ||
           (current?.limit.refusedAt != null && limit.refusedAt != null && current.limit.refusedAt > limit.refusedAt)) {
         return false;
       }
@@ -370,7 +426,7 @@ export function createTerminalLimitStore({
         if (paneId && isHidden?.(paneId, limit)) return false;
       }
       commit({ ...snapshot.entries, [limit.sessionId]: {
-        limit, automaticAllowed: !recovered && limit.restartAttempted !== true,
+        limit, automaticAllowed: limit.agentKind === "claude" && !recovered && limit.restartAttempted !== true,
         paneId: null, targets: [], phase: "checking", error: null,
       } });
       return true;
@@ -380,10 +436,12 @@ export function createTerminalLimitStore({
       return (rows: readonly TerminalLimitSession[]) => {
         const limits = new Map<string, TerminalUsageLimit>();
         for (const row of rows) {
-          if (row.agentKind !== "claude" || row.mode !== "terminal_embedded" ||
-              row.laneKind !== "claudeSubscription" || row.status !== "running") continue;
+          const lane = row.agentKind === "claude" ? "claudeSubscription" : row.agentKind === "codex" ? "codexChatGpt" : null;
+          if (!lane || row.mode !== "terminal_embedded" || row.laneKind !== lane ||
+              row.status !== "running") continue;
           const limit = parseTerminalUsageLimit(row.terminalLimitRefusal);
-          if (limit?.sessionId === row.id && limit.cliSessionId === row.cliSessionId && limit.resetsAt > now()) {
+          if (limit?.agentKind === row.agentKind && limit.sessionId === row.id &&
+              limit.cliSessionId === row.cliSessionId && !limitExpired(limit, now())) {
             limits.set(row.id, limit);
           }
         }
@@ -426,6 +484,15 @@ export function createTerminalLimitStore({
       const previous = turnSequences.get(sessionId);
       if (previous !== undefined && turnSeq <= previous) return;
       turnSequences.set(sessionId, turnSeq);
+      const codex = snapshot.entries[sessionId]?.limit;
+      if (codex?.agentKind === "codex") {
+        // A turn after the refused one answers the notice.
+        if (status === "working" && (codex.turnSeq === undefined || turnSeq > codex.turnSeq)) {
+          store.invalidate(sessionId);
+        }
+        if (previous !== undefined && status === "working") newerTurnAt.set(sessionId, updatedAt);
+        return;
+      }
       if (previous === undefined || status !== "working") return;
       newerTurnAt.set(sessionId, updatedAt);
       const limit = snapshot.entries[sessionId]?.limit;
@@ -459,6 +526,7 @@ export function createTerminalLimitStore({
     },
     /** The card asks the panel of the pane to continue on a target. */
     requestContinue(sessionId: string, target: TerminalLimitTarget) {
+      if (snapshot.entries[sessionId]?.limit.agentKind !== "claude") return false;
       for (const continuer of continuers) {
         if (continuer.paneId(sessionId)) {
           void continuer.continue(sessionId, target);
@@ -487,6 +555,7 @@ export const terminalLimitLedger = createTerminalLimitLedger(() => window.localS
 export const terminalLimitStore = createTerminalLimitStore({
   isHidden: (paneId, limit) => terminalLimitLedger.status(paneId, limit).hidden,
   recordQuota: (limit) => {
+    if (limit.agentKind !== "claude" || limit.resetsAt === null) return;
     const existing = usageLimitMemory.active().find((entry) => entry.agent === "claude" && entry.id === limit.accountId);
     const stop = terminalLimitStop(limit);
     usageLimitMemory.record({ ...stop, resetsAt: Math.max(limit.resetsAt, existing?.resetsAt ?? 0) }, walletStore.getSnapshot().state);

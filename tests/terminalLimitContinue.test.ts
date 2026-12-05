@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 
 // @ts-expect-error Node's test runner needs the source extension.
@@ -57,6 +57,7 @@ const wallet: WalletState = {
 const NOW = 1_796_385_610_000;
 
 const limit = (extra: Partial<TerminalUsageLimit> = {}): TerminalUsageLimit => ({
+  agentKind: "claude",
   sessionId: "pane-a",
   cliSessionId: "cli-a",
   accountId: "a",
@@ -67,6 +68,23 @@ const limit = (extra: Partial<TerminalUsageLimit> = {}): TerminalUsageLimit => (
   toolActivity: false,
   failedResponseHadNoToolCall: true,
   refusalUuid: "refusal-1",
+  ...extra,
+});
+
+const codexLimit = (extra: Partial<TerminalUsageLimit> = {}): TerminalUsageLimit => ({
+  agentKind: "codex",
+  sessionId: "pane-a",
+  cliSessionId: "codex-thread-a",
+  accountId: "a",
+  window: "unknown",
+  resetsAt: null,
+  refusedAt: NOW - 5_000,
+  promptKnown: true,
+  toolActivity: false,
+  failedResponseHadNoToolCall: null,
+  refusalUuid: "codex-turn-9",
+  partialOutput: true,
+  turnSeq: 9,
   ...extra,
 });
 
@@ -94,7 +112,7 @@ test("the event payload is read strictly and maps System default to null", () =>
     failedResponseHadNoToolCall: null,
     refusalUuid: "r",
   };
-  assert.deepEqual(parseTerminalUsageLimit(payload), { ...payload, accountId: null });
+  assert.deepEqual(parseTerminalUsageLimit(payload), { ...payload, agentKind: "claude", accountId: null });
   assert.equal(parseTerminalUsageLimit({ ...payload, window: "decade" })?.window, "unknown");
   for (const broken of [
     null,
@@ -108,13 +126,31 @@ test("the event payload is read strictly and maps System default to null", () =>
   }
 });
 
+test("a Codex refusal accepts an unknown reset, but requires a time and partial-output bit", () => {
+  const refusal = codexLimit();
+  assert.deepEqual(parseTerminalUsageLimit(refusal), refusal);
+  const { turnSeq: _turnSeq, ...withoutSeq } = refusal;
+  assert.deepEqual(parseTerminalUsageLimit({ ...withoutSeq, partialOutput: false }), {
+    ...withoutSeq, partialOutput: false,
+  });
+  for (const broken of [
+    { ...refusal, refusedAt: null },
+    { ...refusal, refusedAt: Infinity },
+    { ...refusal, partialOutput: undefined },
+    { ...refusal, agentKind: "claude" },
+    { ...refusal, agentKind: "other" },
+  ]) {
+    assert.equal(parseTerminalUsageLimit(broken), null);
+  }
+});
+
 test("the wallet supplies only other Claude candidates", () => {
   assert.deepEqual(targets(), ["b", "c"]);
   assert.deepEqual(targets({ attempted: new Set(["b"]) }), ["c"]);
   const memory = new UsageLimitMemory();
   memory.record(terminalLimitStop(limit({ accountId: "b", sessionId: "pane-b" })), wallet, NOW);
   assert.deepEqual(targets({ memory }), ["c"]);
-  assert.deepEqual(targets({ now: limit().resetsAt }), []);
+  assert.deepEqual(targets({ now: limit().resetsAt! }), []);
   assert.deepEqual(targets({ wallet: null }), []);
   assert.deepEqual(targets({ wallet: { ...wallet, claude: { ...wallet.claude, accounts: [account("a")] } } }), []);
 });
@@ -188,6 +224,20 @@ test("the ledger deduplicates a destination by pane and refusal after reload", (
   assert.equal(reloaded.hide("leaf-a", stop), true);
   assert.equal(open().status("leaf-a", stop).hidden, true);
   assert.equal(open().claim("leaf-a", stop, "d"), false);
+});
+
+test("dismissal of a Codex refusal with no reset survives reopening the ledger", () => {
+  const storage = new Map<string, string>();
+  const open = () => createTerminalLimitLedger(() => ({
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => { storage.set(key, value); },
+  }), () => NOW);
+  const refusal = codexLimit();
+  assert.equal(open().hide("leaf-a", refusal), true);
+  const reopened = open();
+  assert.equal(reopened.status("leaf-a", { ...refusal }).hidden, true);
+  assert.equal(reopened.status("leaf-a", codexLimit({ refusalUuid: "next-turn" })).hidden, false);
+  assert.equal(reopened.needsRecovery("leaf-a", refusal.sessionId), false);
 });
 
 test("an automatic claim is a synchronous one-shot across destinations and reloads", () => {
@@ -338,6 +388,45 @@ test("an exit invalidates a detached pane and rejects late events", () => {
   assert.equal(store.note(limit({ refusalUuid: "late" })), false);
 });
 
+test("a Codex refusal only recovers from its running embedded ChatGPT session", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const refusal = codexLimit();
+  const row = {
+    ...session(refusal),
+    agentKind: "codex",
+    laneKind: "codexChatGpt",
+    cliSessionId: refusal.cliSessionId,
+  } as const;
+  for (const mismatch of [
+    { ...row, laneKind: "claudeSubscription" },
+    { ...row, mode: "terminal_ghostty" },
+    { ...row, status: "exited" },
+    { ...row, cliSessionId: "another-thread" },
+    { ...row, terminalLimitRefusal: limit({ cliSessionId: refusal.cliSessionId }) },
+  ] as const) {
+    store.beginSessionList()([mismatch]);
+    assert.equal(store.getSnapshot().entries[refusal.sessionId], undefined, JSON.stringify(mismatch));
+  }
+  store.beginSessionList()([row]);
+  const recovered = store.getSnapshot().entries[refusal.sessionId];
+  assert.deepEqual(recovered?.limit, refusal);
+  assert.equal(recovered.automaticAllowed, false);
+  assert.equal(store.note({ ...refusal }), false);
+  assert.equal(store.getSnapshot().entries[refusal.sessionId], recovered);
+});
+
+test("a newer Codex turn clears the notice and blocks a delayed refusal", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const refusal = codexLimit();
+  const { sessionId } = refusal;
+  store.noteAgentStatus({ sessionId, status: "working", turnSeq: 9, updatedAt: NOW });
+  assert.equal(store.note(refusal), true, "the refused turn itself does not make the notice stale");
+  store.noteAgentStatus({ sessionId, status: "working", turnSeq: 10, updatedAt: NOW + 1 });
+  assert.equal(store.getSnapshot().entries[sessionId], undefined);
+  assert.equal(store.note(codexLimit({ refusalUuid: "delayed", refusedAt: NOW + 2 })), false);
+  assert.equal(store.note(codexLimit({ refusalUuid: "current", refusedAt: NOW + 2, turnSeq: 10 })), true);
+});
+
 test("the runner offers a recovered refusal manually even with matching StopFailure", async () => {
   const store = createTerminalLimitStore({ now: () => NOW });
   const calls: boolean[] = [];
@@ -362,6 +451,60 @@ test("the runner offers a recovered refusal manually even with matching StopFail
     assert.equal(store.requestContinue("pane-a", entry.targets[0]), true);
     await setImmediate();
     assert.deepEqual(calls, [false]);
+  } finally {
+    dispose();
+  }
+});
+
+test("the Codex runner shows a notice without wallet access or continuation despite Claude preferences", async (t: TestContext) => {
+  const calls: string[] = [];
+  const store = createTerminalLimitStore({ now: () => NOW, recordQuota: () => { calls.push("quota"); } });
+  const registered = t.mock.method(store, "registerContinuer");
+  let stored: string | null = null;
+  const ledger = createTerminalLimitLedger(() => ({
+    getItem: () => stored,
+    setItem: (_key, value) => { stored = value; },
+  }), () => NOW);
+  const prefs = { enabled: true, offered: true };
+  // A future reset keeps this from passing just because the reset is unknown.
+  const refusal = codexLimit({ resetsAt: NOW + 60_000 });
+  const { sessionId } = refusal;
+  const target = { accountId: "b", email: "b@example.test" };
+  const dispose = startTerminalLimitRunner(new Map([[sessionId, "leaf-a"]]), {
+    store,
+    ledger,
+    memory: new UsageLimitMemory(),
+    wallet: async () => { calls.push("wallet"); return wallet; },
+    check: async () => { calls.push("preflight"); return true; },
+    prefs: () => prefs,
+    statusFor: () => ({ status: "needsInput", reason: "dialog", stopFailure: { error: "rate_limit", at: refusal.refusedAt! } }),
+    restingMessage: () => "working",
+    now: () => NOW,
+    continueOn: async () => { calls.push("continue"); return "done"; },
+  });
+  try {
+    assert.equal(store.note(refusal), true);
+    await setImmediate();
+    assert.deepEqual(calls, []);
+    const entry = store.getSnapshot().entries[sessionId];
+    assert.equal(entry?.phase, "card");
+    assert.equal(entry.automaticAllowed, false);
+    assert.deepEqual(entry.targets, []);
+    assert.equal(terminalLimitMode({ limit: refusal, prefs, secondSource: true }), "manual");
+    assert.equal(ledger.claim("leaf-a", refusal, target.accountId), false);
+    assert.equal(stored, null);
+
+    // Bypass the UI and hand the runner an injected eligible target. The
+    // runner must refuse it independently of the store's public guard.
+    store.update(refusal, { targets: [target] });
+    const [registration] = registered.mock.calls;
+    const [continuer] = registration.arguments;
+    const accepted = store.requestContinue(sessionId, target);
+    await continuer.continue(sessionId, target);
+    await setImmediate();
+    assert.equal(accepted, false);
+    assert.deepEqual(calls, []);
+    assert.equal(store.getSnapshot().entries[sessionId]?.phase, "card");
   } finally {
     dispose();
   }
