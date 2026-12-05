@@ -250,10 +250,12 @@ test("the idle Codex notice follows watcher proof without a session refresh", as
   await emit(page, "terminal-usage-limit", refusal);
   await expect(dismiss).toBeVisible();
   await expect(notice).toContainText("Codex hit its usage limit · resets");
+  const original = await notice.elementHandle();
   const revised = { ...refusal, proofRevision: 2, resetsAt: null, toolActivity: true };
   await emit(page, "terminal-usage-limit", revised);
   await expect(notice).toHaveCount(1);
   await expect(notice).toContainText("Codex hit its usage limit · reset not reported");
+  expect(await notice.evaluate((node, initial) => node === initial, original)).toBe(true);
   const loss = { ...revised, proofRevision: 3, proofLost: true };
   await emit(page, "terminal-usage-limit", loss);
   await expect(notice).toHaveCount(0);
@@ -271,14 +273,24 @@ test("the idle Codex notice follows watcher proof without a session refresh", as
 });
 
 test("a Codex notice loses its proof while the next turn waits for approval", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
   await seed(page, wallet(), true);
   await openVisualState(page, "agent-status-dark", "flags=codexTerminalLimit");
   const refusal = { ...codexRefusal(), proofRevision: 1 };
   const { sessionId } = refusal;
+  const source = pane(page, sessionId);
   const notice = card(page, sessionId);
+  const surface = page.locator(".terminal-diff-surface", { has: source });
+  const rail = surface.getByRole("complementary", { name: "Diff rail", exact: true });
+  await rail.getByRole("button", { name: "Open diff rail", exact: true }).click();
+  await expect(rail.getByRole("button", { name: "Close diff rail", exact: true })).toBeVisible();
   await watchLimitIpc(page);
   await emit(page, "terminal-usage-limit", refusal);
   await expect(notice).toBeVisible();
+  const cardBox = (await notice.boundingBox())!;
+  const railBox = (await rail.boundingBox())!;
+  expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(railBox.x + 0.5);
+  await notice.getByRole("button", { name: "Dismiss", exact: true }).click({ trial: true });
 
   await emit(page, "agent-status", {
     sessionId, status: "needsApproval", reason: "permission", source: "presence",
