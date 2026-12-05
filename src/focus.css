@@ -16,6 +16,7 @@ body :focus-visible:is(
   .focus-inset,
   .agent-session-list-select,
   .diff-file-header,
+  .diff-rail-segmented button,
   .settings-category,
   .workspace-launcher-item,
   .workspace-tab,

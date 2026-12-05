@@ -1467,8 +1467,8 @@ export type PatchFileChange = {
 export type ProjectShipStatus = {
   /** The index has changes that a commit would record. */
   staged: boolean;
-  /** Commits that the upstream branch does not have. Null without an
-   *  upstream branch or when git cannot tell. */
+  /** Commits ahead of the upstream, when it matches the Push destination.
+   *  Null if that comparison is not available. */
   ahead: number | null;
 };
 

@@ -12427,6 +12427,7 @@ function App() {
                             />
                             <DiffRailErrorBoundary>
                               <DiffRail
+                                closeShortcut={chordHint("workspace.toggle_review")}
                                 conversationId={conversation.id}
                                 focusSignal={diffRailFocusSignal}
                                 projects={projects}
@@ -12749,6 +12750,7 @@ function App() {
             {terminalOpen ? (
               <DiffRailErrorBoundary>
                 <DiffRail
+                  closeShortcut={chordHint("workspace.toggle_review")}
                   conversationId={currentConversationId}
                   focusSignal={diffRailFocusSignal}
                   projects={projects}
