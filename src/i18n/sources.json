@@ -1847,6 +1847,7 @@
   "The source terminal pane is unavailable.",
   "The split agent terminal did not start.",
   "The step that failed (download, signature check, or install)",
+  "The subscription route was not confirmed. Choose a model before sending again.",
   "The suggested task asks for analysis, not file changes.",
   "The tab could not close: {error}",
   "The task stopped before a result arrived. You can try again.",

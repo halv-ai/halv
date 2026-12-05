@@ -1847,6 +1847,7 @@
   "The source terminal pane is unavailable.": "The source terminal pane is unavailable.",
   "The split agent terminal did not start.": "The split agent terminal did not start.",
   "The step that failed (download, signature check, or install)": "失敗したステップ (ダウンロード、署名の確認、インストール)",
+  "The subscription route was not confirmed. Choose a model before sending again.": "サブスクリプション経由の接続を確認できませんでした。再送信する前にモデルを選んでください。",
   "The suggested task asks for analysis, not file changes.": "提案されたタスクは分析を依頼し、ファイルの変更は求めません。",
   "The tab could not close: {error}": "タブを閉じられませんでした: {error}",
   "The task stopped before a result arrived. You can try again.": "結果が出る前にタスクが停止しました。再試行できます。",
