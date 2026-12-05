@@ -1294,9 +1294,16 @@ pub(crate) fn pinned_codex_launch_home(session_id: &str) -> Option<PathBuf> {
 /// Returns the projects directory of the Claude account recorded at launch.
 /// Never consult the current wallet selection for a running pane.
 pub(crate) fn recorded_claude_projects(session_id: &str) -> Option<PathBuf> {
-    let provider = WalletProvider::Claude;
-    let home = LAUNCHES.lock().ok()?.as_ref()?.home(session_id)?.clone();
-    match native_recorded_home(provider, home)? {
+    let home = recorded_claude_home(session_id)?;
+    claude_projects_for_home(native_recorded_home(WalletProvider::Claude, home)?)
+}
+
+fn recorded_claude_home(session_id: &str) -> Option<launches::LaunchHome> {
+    LAUNCHES.lock().ok()?.as_ref()?.home(session_id).cloned()
+}
+
+fn claude_projects_for_home(home: launches::LaunchHome) -> Option<PathBuf> {
+    match home {
         launches::LaunchHome::Folder(home) => Some(home.join("projects")),
         launches::LaunchHome::System => {
             claude::default_config_dir().map(|home| home.join("projects"))
@@ -1728,9 +1735,25 @@ pub(crate) fn claude_limit_destination(id: &str) -> Result<ClaudeLimitDestinatio
 
 pub(crate) fn with_current_claude_limit_destination<T>(
     expected: &ClaudeLimitDestination,
-    commit: impl FnOnce(&SessionAccount) -> Result<T, String>,
+    source_session_id: &str,
+    commit: impl FnOnce(&SessionAccount, Option<&Path>) -> Result<T, String>,
 ) -> Result<T, String> {
-    with_wallet(|wallet| commit_current_claude_limit_destination(wallet, expected, commit))
+    // Read the launch record before locking the wallet. Check its folder with
+    // the same wallet that validates the destination. Do not take either lock
+    // again during the commit.
+    let home = recorded_claude_home(source_session_id);
+    with_wallet(|wallet| {
+        commit_current_claude_limit_destination(wallet, expected, |account| {
+            let projects = home
+                .and_then(|home| {
+                    validate_recorded_home(home, |folder| {
+                        wallet.allows_recorded_home(WalletProvider::Claude, folder)
+                    })
+                })
+                .and_then(claude_projects_for_home);
+            commit(account, projects.as_deref())
+        })
+    })
 }
 
 fn commit_current_claude_limit_destination<T>(
@@ -2010,14 +2033,18 @@ fn native_recorded_home(
     provider: WalletProvider,
     home: launches::LaunchHome,
 ) -> Option<launches::LaunchHome> {
+    validate_recorded_home(home, |folder| {
+        with_wallet(|wallet| Ok(wallet.allows_recorded_home(provider, folder))).unwrap_or(false)
+    })
+}
+
+fn validate_recorded_home(
+    home: launches::LaunchHome,
+    allows_folder: impl FnOnce(&Path) -> bool,
+) -> Option<launches::LaunchHome> {
     match &home {
         launches::LaunchHome::System => Some(home),
-        launches::LaunchHome::Folder(folder)
-            if with_wallet(|wallet| Ok(wallet.allows_recorded_home(provider, folder)))
-                .unwrap_or(false) =>
-        {
-            Some(home)
-        }
+        launches::LaunchHome::Folder(folder) if allows_folder(folder) => Some(home),
         _ => None,
     }
 }

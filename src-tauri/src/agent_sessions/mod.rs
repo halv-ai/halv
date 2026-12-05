@@ -1044,11 +1044,12 @@ fn claude_limit_transcript(projects: &Path, cwd: &Path, cli_session_id: &str) ->
 fn read_current_limit_refusal(
     session: &AgentSession,
     refusal_uuid: &str,
+    projects: Option<&Path>,
 ) -> AgentSessionResult<(claude_limit::LimitRefusal, claude_limit::RefusalChain)> {
     let stale = || "Halv could not confirm that Claude is still at this limit.".to_string();
     let cli_id = session.cli_session_id.as_deref().ok_or_else(stale)?;
-    let path = crate::wallet::recorded_claude_projects(&session.id)
-        .and_then(|projects| claude_limit_transcript(&projects, Path::new(&session.cwd), cli_id))
+    let path = projects
+        .and_then(|projects| claude_limit_transcript(projects, Path::new(&session.cwd), cli_id))
         .ok_or_else(stale)?;
     let rows = claude_limit::read_restart_tail(&path).map_err(|_| stale())?;
     let started = chrono::DateTime::parse_from_rfc3339(&session.created_at)
@@ -1066,16 +1067,17 @@ fn limit_turn_status(app: &AppHandle, id: &str) -> Option<crate::agent_status::A
 }
 
 fn check_current_limit_refusal(
-    app: &AppHandle,
+    status: impl FnOnce() -> Option<crate::agent_status::AgentStatusEntry>,
     session: &AgentSession,
     refusal_uuid: &str,
     automatic: bool,
     expected_turn: Option<u64>,
+    projects: Option<&Path>,
 ) -> AgentSessionResult<()> {
     let stale = || "Halv could not confirm that Claude is still at this limit.".to_string();
-    let (refusal, chain) = read_current_limit_refusal(session, refusal_uuid)?;
+    let (refusal, chain) = read_current_limit_refusal(session, refusal_uuid, projects)?;
     use crate::agent_status::AgentStatus;
-    let status = limit_turn_status(app, &session.id);
+    let status = status();
     if expected_turn.is_some_and(|turn| status.as_ref().map(|entry| entry.turn_seq) != Some(turn)) {
         return Err(stale());
     }
@@ -7503,7 +7505,14 @@ pub async fn agent_terminal_create(
             let input = limit
                 .input
                 .ok_or("Could not confirm the terminal input state.")?;
-            check_current_limit_refusal(&app, &old, refusal, automatic_expected, limit.turn)?;
+            check_current_limit_refusal(
+                || limit_turn_status(&app, &old.id),
+                &old,
+                refusal,
+                automatic_expected,
+                limit.turn,
+                crate::wallet::recorded_claude_projects(old_id).as_deref(),
+            )?;
             limit.event.restart_attempted = true;
             (input, limit.turn)
         };
@@ -7599,7 +7608,7 @@ pub async fn agent_terminal_create(
                 {
                     return Err(RESUME_TRANSCRIPT_MISSING_ERROR.to_string());
                 }
-                crate::wallet::with_current_claude_limit_destination(&destination, |account| {
+                crate::wallet::with_current_claude_limit_destination(&destination, &old_id, |account, projects| {
                     if account.claude_credential_location().as_ref().map(|(path, _)| path) != Some(&directory)
                         || !claude::terminal_subscription_credential_matches(account, checked_fingerprint)
                     {
@@ -7614,7 +7623,9 @@ pub async fn agent_terminal_create(
                         if limits.get(destination.id()).is_some_and(|until| *until > now) {
                             return Err("The destination account is at its limit. The current pane stays open.".into());
                         }
-                        check_current_limit_refusal(&app, &current, &refusal, automatic, turn)?;
+                        check_current_limit_refusal(
+                            || limit_turn_status(&app, &current.id), &current, &refusal, automatic, turn, projects,
+                        )?;
                         sessions.kill(&app, &terminals, &old_id)?;
                         Ok(())
                     })
@@ -8158,7 +8169,12 @@ pub fn agent_session_list(
             .and_then(|limit| limit.as_ref().map(|limit| limit.event.clone()));
         if let Some(event) = event.filter(|event| {
             row.cli_session_id.as_deref() == Some(event.cli_session_id.as_str())
-                && read_current_limit_refusal(row, &event.refusal_uuid).is_ok()
+                && read_current_limit_refusal(
+                    row,
+                    &event.refusal_uuid,
+                    crate::wallet::recorded_claude_projects(&row.id).as_deref(),
+                )
+                .is_ok()
         }) {
             row.terminal_limit_refusal = Some(event);
         }
@@ -8238,6 +8254,173 @@ pub fn agent_session_forget(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_source_manual_limit_commit() {
+        managed_source_limit_commit("managed_source_manual_limit_commit", false);
+    }
+
+    #[test]
+    fn managed_source_automatic_limit_commit() {
+        managed_source_limit_commit("managed_source_automatic_limit_commit", true);
+    }
+
+    fn managed_source_limit_commit(test: &str, automatic: bool) {
+        const FIXTURE: &str = "HALV_TEST_MANAGED_LIMIT_COMMIT_DIR";
+        if let Some(root) = std::env::var_os(FIXTURE) {
+            check_managed_source_limit_commit(Path::new(&root), automatic);
+            return;
+        }
+        // A deadlocked thread would keep WALLET locked for the entire test run.
+        let root = std::env::temp_dir().join(format!("halv-limit-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir(&root).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("agent_sessions::tests::{test}"),
+                "--nocapture",
+            ])
+            .env(FIXTURE, &root)
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        let result = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().unwrap();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(result
+            .unwrap_or_else(|| panic!("{test}: managed-source commit timed out"))
+            .success());
+    }
+
+    fn check_managed_source_limit_commit(root: &Path, automatic: bool) {
+        use crate::agent_status::{AgentStatus, AgentStatusEntry, StatusSource, StopFailure};
+        use crate::wallet::{self, WalletProvider};
+        use serde_json::json;
+
+        const A: &str = "aaaaaaaaaaa1";
+        const B: &str = "bbbbbbbbbbb2";
+        let registry = root.join("accounts");
+        let home = |id: &str| registry.join("claude").join(id).join("home");
+        let cwd = root.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let projects = home(A).join("projects");
+        let project = claude_projects::project_folder(&cwd).directory_in(&projects);
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(home(B)).unwrap();
+        let now = chrono::Utc::now();
+        let records = [A, B].map(|id| {
+            json!({
+                "id": id, "email": format!("{id}@example.invalid"),
+                "createdAt": now.to_rfc3339(), "updatedAt": now.to_rfc3339(),
+            })
+        });
+        std::fs::write(
+            registry.join("wallet.json"),
+            json!({
+                "version": 1, "claude": {"activeId": A, "accounts": records},
+                "codex": {"activeId": null, "accounts": []},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        wallet::init(root);
+        let source = wallet::launch_environment_for(WalletProvider::Claude, Some(A)).unwrap();
+        assert_eq!(source.claude_credential_location().unwrap().0, home(A));
+        let mut session =
+            gui_session_for_stop_tests(AgentKind::Claude, SessionLane::ClaudeSubscription, Some(A))
+                .snapshot();
+        session.mode = SessionMode::TerminalEmbedded;
+        session.cwd = cwd.to_str().unwrap().into();
+        let started = now - chrono::Duration::seconds(2);
+        session.created_at = started.to_rfc3339();
+        wallet::record_launch(&session.id, &source, &source.environment.set);
+        assert_eq!(
+            wallet::recorded_claude_projects(&session.id).as_deref(),
+            Some(projects.as_path())
+        );
+        let cli_id = session.cli_session_id.as_deref().unwrap();
+        let in_session = |mut row: serde_json::Value| {
+            row["sessionId"] = json!(cli_id);
+            row["timestamp"] = json!(now.to_rfc3339());
+            row
+        };
+        let prompt = in_session(claude_limit::tests::prompt("ask", None, "Fixture request"));
+        let mut refusal = in_session(claude_limit::tests::refusal(
+            "refused",
+            "ask",
+            "seven_day",
+            Some(true),
+        ));
+        refusal["apiErrorParams"]["rate_limit_info"]["resetsAt"] = json!(now.timestamp() + 3_600);
+        let path = project.join(format!("{cli_id}.jsonl"));
+        std::fs::write(&path, format!("{prompt}\n{refusal}\n")).unwrap();
+        let status = AgentStatusEntry {
+            session_id: session.id.clone(),
+            status: AgentStatus::Failed,
+            reason: None,
+            updated_at: now.timestamp_millis() as u64,
+            unread: false,
+            wait_seq: 0,
+            turn_seq: 1,
+            source: StatusSource::Hook,
+            prompt: None,
+            stop_failure: automatic.then(|| StopFailure {
+                error: "rate_limit".into(),
+                at: now.timestamp_millis() as u64,
+                cli_session_id: Some(cli_id.into()),
+                turn_started_at: Some(started.timestamp_millis() as u64),
+            }),
+        };
+        std::fs::write(
+            crate::preferences::preferences_path(root),
+            json!({
+                "autoContinueAtUsageLimit": automatic,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let preferences = PreferencesManager::open(root).unwrap();
+        let destination = wallet::claude_limit_destination(B).unwrap();
+        let commit = |turn| {
+            wallet::with_current_claude_limit_destination(
+                &destination,
+                &session.id,
+                |account, projects| {
+                    assert_eq!(account.claude_credential_location().unwrap().0, home(B));
+                    preferences.with_limit_commit_permission(automatic, || {
+                        check_current_limit_refusal(
+                            || Some(status.clone()),
+                            &session,
+                            "refused",
+                            automatic,
+                            Some(turn),
+                            projects,
+                        )
+                    })
+                },
+            )
+        };
+        commit(1).unwrap();
+        assert!(commit(2).is_err(), "a changed turn must not commit");
+        let next = in_session(claude_limit::tests::prompt(
+            "next",
+            Some("refused"),
+            "Another request",
+        ));
+        std::fs::write(path, format!("{prompt}\n{refusal}\n{next}\n")).unwrap();
+        assert!(commit(1).is_err(), "a stale refusal must not commit");
+        let active = wallet::launch_environment_for(WalletProvider::Claude, None).unwrap();
+        assert_eq!(active.id.as_deref(), Some(A));
+    }
 
     struct FakeAdapter;
     static FAKE_ADAPTER: FakeAdapter = FakeAdapter;
