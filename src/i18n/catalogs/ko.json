@@ -1853,6 +1853,7 @@
   "The source terminal pane is unavailable.": "The source terminal pane is unavailable.",
   "The split agent terminal did not start.": "The split agent terminal did not start.",
   "The step that failed (download, signature check, or install)": "실패한 단계 (다운로드, 서명 확인 또는 설치)",
+  "The subscription route was not confirmed. Choose a model before sending again.": "구독 경로가 확인되지 않았습니다. 다시 보내기 전에 모델을 선택하세요.",
   "The suggested task asks for analysis, not file changes.": "제안된 작업은 파일 변경 없이 분석을 요청합니다.",
   "The tab could not close: {error}": "탭을 닫을 수 없습니다: {error}",
   "The task stopped before a result arrived. You can try again.": "결과가 나오기 전에 작업이 중단되었습니다. 다시 시도할 수 있습니다.",
