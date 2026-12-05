@@ -50,6 +50,9 @@ type MessageListProps = {
   conversationId: string | null;
   compaction: ConversationCompaction | null;
   messages: UiMessage[];
+  showTurnGutter?: boolean;
+  effortByMessageId?: ReadonlyMap<string, string>;
+  streamingEffort?: string;
   sessionBacked?: boolean;
   notices?: ThreadNotice[];
   toolCalls: ToolCallUi[];
@@ -98,6 +101,9 @@ export function MessageList({
   conversationId,
   compaction,
   messages,
+  effortByMessageId,
+  streamingEffort,
+  showTurnGutter = false,
   sessionBacked = false,
   notices = [],
   toolCalls,
@@ -361,6 +367,9 @@ export function MessageList({
                 approvalDecisionPending={approvalDecisionPending}
                 canRegenerate={item.message.id === regenerableAssistantId}
                 compaction={compaction}
+                effort={
+                  showTurnGutter ? (item.message.streaming ? streamingEffort : effortByMessageId?.get(item.message.id)) : undefined
+                }
                 groupedTurnDiffs={groupedTurnDiffs}
                 key={`stream-message-${item.message.id}`}
                 laterMessageCount={
@@ -381,6 +390,7 @@ export function MessageList({
                 pendingApproval={pendingApproval}
                 restartPending={restartPending}
                 sessionBacked={sessionBacked}
+                showTurnGutter={showTurnGutter}
                 showThinkingIndicator={showThinkingIndicator}
                 streaming={streaming}
                 subagents={stableSubagents}
@@ -437,6 +447,7 @@ type MessageRowProps = {
   approvalDecisionPending: boolean;
   canRegenerate: boolean;
   compaction: ConversationCompaction | null;
+  effort?: string;
   groupedTurnDiffs: GroupedTurnDiff[];
   laterMessageCount: number;
   latestUserMessageId: string | null;
@@ -454,6 +465,7 @@ type MessageRowProps = {
   pendingApproval: ToolCallUi | null;
   restartPending: boolean;
   sessionBacked: boolean;
+  showTurnGutter: boolean;
   showThinkingIndicator: boolean;
   streaming: boolean;
   subagents: SubagentThread[];
@@ -468,6 +480,7 @@ const MessageRow = memo(function MessageRow({
   approvalDecisionPending,
   canRegenerate,
   compaction,
+  effort,
   groupedTurnDiffs,
   laterMessageCount,
   latestUserMessageId,
@@ -485,6 +498,7 @@ const MessageRow = memo(function MessageRow({
   pendingApproval,
   restartPending,
   sessionBacked,
+  showTurnGutter,
   showThinkingIndicator,
   streaming,
   subagents,
@@ -544,9 +558,11 @@ const MessageRow = memo(function MessageRow({
       <MessageBubble
         actionsDisabled={actionsDisabled}
         canRegenerate={canRegenerate}
+        effort={effort}
         laterMessageCount={laterMessageCount}
         message={message}
         sessionBacked={sessionBacked}
+        showTurnGutter={showTurnGutter}
         onEdit={onEditMessage}
         onFork={onForkMessage}
         onOpenSettings={onOpenSettings}

@@ -536,6 +536,11 @@ test("after Continue with Codex, Codex turns keep its account and Claude turns d
     model: handoff.model,
   });
   expect(await storedUserTexts(page, conversationId)).toEqual([PROMPT, context]);
+  const headerMenu = page.locator("summary[aria-label='Workspace and application menu']");
+  await headerMenu.press("Enter");
+  await expect(page.locator('[data-conversation-account="codex"]')).toHaveText("Codex · codex@acme.example");
+  await expect(page.locator('[data-conversation-account="claude"]')).toHaveCount(0);
+  await headerMenu.press("Escape");
   await page.waitForTimeout(500);
   await sendPrompt(page);
   await expect.poll(async () => (await chatSends(page)).length).toBe(3);

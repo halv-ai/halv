@@ -408,7 +408,7 @@ async function expectRestoredConversation(page: Page) {
 }
 
 async function expectHydratedDraftDefaults(page: Page) {
-  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  await page.getByRole("button", { name: /^(New chat|New task)$/, exact: true }).first().click();
   await expect(responseOptions(page)).toHaveAccessibleName(/^Response options: gpt-5\.6-luna .*high/i);
 }
 

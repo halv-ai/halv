@@ -14,7 +14,7 @@ async function openWorkflowRoutes(page: Page, query = "") {
     .getByRole("button", { name: /Agent conversation Release readiness audit/ })
     .first()
     .click();
-  const dismissHint = page.getByRole("button", { name: "Dismiss Pro mode hint" });
+  const dismissHint = page.getByRole("button", { name: "Dismiss Agent terminals hint" });
   if (await dismissHint.isVisible()) await dismissHint.click();
   const surface = page.locator(".terminal-diff-surface-agent").first();
   await expect(surface.locator(".terminal-pane")).toHaveCount(1, {

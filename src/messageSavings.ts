@@ -88,3 +88,21 @@ export function replySavings(
     cached: usage.cachedTokens,
   };
 }
+
+/** The dollar receipt excludes usage-only and routing estimates. */
+export function measuredTurnDollars(message: UiMessage): number | null {
+  const { savingsUsd: amount, savingsSource, usdMethod, cruxTokensSaved } = message;
+  if (message.role !== "assistant" || message.streaming ||
+      amount == null || !Number.isFinite(amount) || amount <= 0 ||
+      (cruxTokensSaved ?? 0) > 0) return null;
+
+  // ADR 0015 prices RTK and Crux once. Only a stored zero for Crux
+  // proves that this combined dollar amount contains no Crux estimate.
+  const pricesOnce = usdMethod === "mixed" || usdMethod === "input_once";
+  if (pricesOnce && cruxTokensSaved !== 0) return null;
+  if (savingsSource != null) return savingsSource === "measured" ? amount : null;
+
+  // A savings snapshot can exist without a joined usage row.
+  return pricesOnce || usdMethod === "effective_rate" || usdMethod === "default_mix" ||
+    message.pricingSource === "headroom" ? amount : null;
+}

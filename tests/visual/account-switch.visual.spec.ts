@@ -748,7 +748,7 @@ for (const kind of Object.keys(walletSignIns) as WalletSignInKind[]) {
   test(`${kind} that only sends wallet-changed reloads the models, and a chosen draft model stays`, async ({ page }) => {
     if (kind === "Add account") await openChatWithoutClaude(page);
     else await openChatWithLegacyAccount(page);
-    await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+    await page.getByRole("button", { name: /^(New chat|New task)$/, exact: true }).first().click();
     // The user chooses a model for the draft.
     await responseOptions(page).focus();
     await page.keyboard.press("Enter");

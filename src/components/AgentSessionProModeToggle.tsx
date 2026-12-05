@@ -10,12 +10,14 @@ type AgentSessionProModeToggleProps = {
   ghostty: GhosttyProbe | null | undefined;
   variant?: "compact" | "panel";
   showIntroHint?: boolean;
+  iconOnly?: boolean;
 };
 
 export function AgentSessionProModeToggle({
   ghostty,
   variant = "compact",
   showIntroHint = true,
+  iconOnly = false,
 }: AgentSessionProModeToggleProps) {
   const t = useT();
   const enabled = useSyncExternalStore(
@@ -24,9 +26,9 @@ export function AgentSessionProModeToggle({
   );
   const caption = proModeCaptionLabel(ghostty, t);
   const proModeTooltip = t(
-    "Pro mode opens conversations in a real terminal. Turning it on also switches the current conversation.",
+    "Agent terminals open conversations in a real terminal. Turning them on also switches the current conversation.",
   );
-  const title = `${proModeTooltip} ${caption}.`;
+  const title = `${t("Agent terminals")} · ${proModeTooltip} ${caption}.`;
   const [hintOpen, setHintOpen] = useState(false);
 
   // Pro is on by default; the one-time hint doubles as onboarding for
@@ -49,11 +51,11 @@ export function AgentSessionProModeToggle({
     <div className="agent-session-pro-hint" role="status">
       <span>
         {t(
-          "Pro mode is on: conversations open in a real terminal running the agent CLI, with live token savings. Toggle it off anytime for the classic chat.",
+          "Agent terminals are on. Conversations open in a terminal with live token savings. Turn them off to use chat.",
         )}
       </span>
       <button
-        aria-label={t("Dismiss Pro mode hint")}
+        aria-label={t("Dismiss Agent terminals hint")}
         onClick={() => setHintOpen(false)}
         type="button"
       >
@@ -95,13 +97,17 @@ export function AgentSessionProModeToggle({
     >
       <button
         aria-checked={enabled}
-        aria-label={t("New conversations open in Pro mode")}
+        aria-label={t("Agent terminals")}
         className="composer-pro-toggle"
         onClick={toggleProMode}
         role="switch"
         type="button"
       >
-        <span>{t("Pro")}</span>
+        {iconOnly ? (
+          <svg aria-hidden className="composer-pro-toggle-icon" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <path d="m2 4 4 4-4 4m6 0h7" />
+          </svg>
+        ) : <span>{t("Agent terminals")}</span>}
         <span className="agent-session-toggle-track" aria-hidden>
           <span />
         </span>

@@ -1,3 +1,4 @@
+import { enableAgentTerminalsForConversation } from "./agentTerminalsSwitch";
 import { expect, test, type Page } from "@playwright/test";
 
 // Regression for the terminal-restore saga: the terminal opens at send in
@@ -36,11 +37,7 @@ test("pro terminals restore their split and resume after a relaunch", async ({
 
   await openFixtureConversation(page);
   // A real OFF→ON Pro click converts the open chat conversation.
-  const pro = page.getByRole("switch").first();
-  if ((await pro.getAttribute("aria-checked")) === "true") {
-    await pro.click();
-  }
-  await pro.click();
+  await enableAgentTerminalsForConversation(page);
 
   // The terminal opens at send — before any assistant response.
   await page
@@ -109,9 +106,7 @@ test("pro terminals restore their split and resume after a relaunch", async ({
 test("a launch failure preserves the saved conversation for retry", async ({ page }) => {
   await page.goto(HARNESS_URL);
   await openFixtureConversation(page);
-  const pro = page.getByRole("switch").first();
-  if ((await pro.getAttribute("aria-checked")) === "true") await pro.click();
-  await pro.click();
+  await enableAgentTerminalsForConversation(page);
   await page.getByPlaceholder(/describe a task|message/i).first().fill("restore failure check");
   await page.getByRole("button", { name: "Send" }).first().click();
   await expect(page.locator(".terminal-pane")).toHaveCount(1);
