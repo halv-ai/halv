@@ -99,6 +99,12 @@ test.describe("drag reorder", () => {
       const target = await centerOf(page, "Terminal 1");
       await page.mouse.move(target.box.x + 10, target.y + 6, { steps: 6 });
       await expect(stripTab(page, "Terminal 1")).toHaveAttribute("data-drop-indicator", "left");
+      // Pointer capture can leave :hover on the source or the target.
+      // Pin the status slot for this screenshot of the insertion bar.
+      await page.addStyleTag({ content: `
+        .workspace-tab .workspace-tab-close { visibility: hidden !important; }
+        .workspace-tab .workspace-tab-status { visibility: visible !important; }
+      ` });
       const header = (await page.locator("[data-app-header]").boundingBox())!;
       await expect(page).toHaveScreenshot(`workspace-strip-drag-${theme}.png`, {
         clip: { x: header.x, y: header.y, width: 900, height: header.height + 12 },

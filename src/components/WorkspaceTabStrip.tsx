@@ -123,6 +123,12 @@ type WorkspaceTabStripProps = {
 /** One press on a tab: a click, or a drag after 12 px. */
 type TabPress = { dragging: boolean; cleanup: () => void };
 
+type OverflowFocus = {
+  source: Element;
+  /** A menu item whose tab is coming back into the strip. */
+  returningKey?: string;
+};
+
 type TabDrag = {
   key: string;
   title: string;
@@ -164,6 +170,7 @@ export function WorkspaceTabStrip({
   const stripRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
+  const overflowFocusRef = useRef<OverflowFocus | null>(null);
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const draftKey = "draft";
   const draftLabel = draftTitle ?? t("New task");
@@ -291,17 +298,64 @@ export function WorkspaceTabStrip({
       others += child.getBoundingClientRect().width + gap;
     }
     const listGap = Number.parseFloat(window.getComputedStyle(list).columnGap) || 0;
-    const moreWidth = (moreRef.current?.getBoundingClientRect().width ?? 0) || 72;
+    const more = moreRef.current;
+    const moreWidth = (mode: "full" | "compact") =>
+      (more?.querySelector(`[data-more-measure="${mode}"]`)?.getBoundingClientRect().width ?? 0) +
+      gap - listGap;
     const next = fitWorkspaceTabs({
       tabs: entries,
       activeKey: selectedKey,
       // The strip pads nothing, so its client width is its content box.
       available: strip.clientWidth - others,
       gap: listGap,
-      moreWidth: moreWidth + gap - listGap,
+      moreWidth: moreWidth("full"),
+      compactMoreWidth: moreWidth("compact"),
     });
+
+    // Capture focus before the commit hides the tab or removes the menu item.
+    const source = document.activeElement;
+    const tabKey = source?.closest<HTMLElement>("[data-workspace-tab-key]")?.dataset.workspaceTabKey;
+    const entryKey = source?.closest<HTMLElement>("[data-more-tab-key]")?.dataset.moreTabKey;
+    overflowFocusRef.current = null;
+    if (source && more?.contains(source)) {
+      if (entryKey && !next.hidden.includes(entryKey)) {
+        overflowFocusRef.current = { source, returningKey: entryKey };
+      } else if (source.matches("[data-workspace-tab-more]") && next.hidden.length === 0) {
+        overflowFocusRef.current = { source };
+      }
+    } else if (source && list.contains(source) && tabKey && next.hidden.includes(tabKey)) {
+      overflowFocusRef.current = { source };
+    }
     setFit((current) => (sameTabFit(current, next) ? current : next));
   }, [selectedKey]);
+
+  useLayoutEffect(() => {
+    const handoff = overflowFocusRef.current;
+    overflowFocusRef.current = null;
+    if (!handoff) return;
+    const { source, returningKey } = handoff;
+    const lost = returningKey
+      ? !source.isConnected
+      : source.matches("[data-workspace-tab-more]")
+        ? source.matches(":disabled")
+        : source.closest("[data-overflow]") !== null;
+    // Do not steal focus if the source is still visible or focus moved elsewhere.
+    if (!lost || (document.activeElement !== source && document.activeElement !== document.body)) return;
+
+    const visibleTab = (key: string) => scrollRef.current?.querySelector<HTMLElement>(
+      `[data-workspace-tab-key="${CSS.escape(key)}"]:not([data-overflow])`,
+    );
+    const focus = (node: HTMLElement | null | undefined, preventScroll = true) => {
+      node?.focus({ preventScroll });
+      return node != null && document.activeElement === node;
+    };
+    const more = moreRef.current;
+    if (returningKey && (
+      focus(visibleTab(returningKey)) || focus(more?.querySelector('[role="menuitem"]'), false)
+    )) return;
+    if (focus(more?.querySelector("[data-workspace-tab-more]:not(:disabled)"))) return;
+    if (selectedKey !== null) focus(visibleTab(selectedKey));
+  }, [fit, selectedKey]);
 
   useLayoutEffect(() => {
     measureFit();
@@ -399,8 +453,10 @@ export function WorkspaceTabStrip({
         stripBox !== undefined &&
         moveEvent.clientY >= stripBox.top - TAB_DROP_VERTICAL_SLACK_PX &&
         moveEvent.clientY <= stripBox.bottom + TAB_DROP_VERTICAL_SLACK_PX;
-      target = inside ? dropTargetAt(tabSpans(), tab.key, moveEvent.clientX) : null;
-      const indicator = dropIndicatorEdge(tabKeysRef.current, target);
+      const spans = inside ? tabSpans() : [];
+      target = dropTargetAt(spans, tab.key, moveEvent.clientX);
+      // A hidden neighbor can be the move destination, but cannot draw a bar.
+      const indicator = dropIndicatorEdge(spans.map((span) => span.key), target);
       setDrag((current) =>
         current &&
         (current.indicator?.key !== indicator?.key || current.indicator?.side !== indicator?.side)
@@ -489,12 +545,7 @@ export function WorkspaceTabStrip({
       className="workspace-tab-strip"
       data-tab-dragging={drag ? "true" : undefined}
       data-tab-overflow={fit.hidden.length > 0 ? "true" : undefined}
-      data-tab-squeezed={
-        fit.hidden.length > 0 &&
-        Object.values(fit.basis ?? {}).some((width) => width < SHELL_TAB_MIN_WIDTH_PX)
-          ? "true"
-          : undefined
-      }
+      data-tab-squeezed={fit.compactMore ? "true" : undefined}
       data-workspace-tab-strip
       ref={stripRef}
     >
@@ -607,6 +658,7 @@ export function WorkspaceTabStrip({
       <MoreTabsMenu
         agentLabel={agentLabel}
         containerRef={moreRef}
+        maxHiddenCount={tabs.length + Number(draft) - Number(selectedKey !== null)}
         onActivate={(key) => {
           if (key !== draftKey) onActivate(key);
         }}
@@ -723,11 +775,13 @@ function MoreTabsMenu({
   tabs,
   agentLabel,
   containerRef,
+  maxHiddenCount,
   onActivate,
 }: {
   tabs: readonly HiddenTab[];
   agentLabel: (agentKind: string) => string;
   containerRef: { current: HTMLDivElement | null };
+  maxHiddenCount: number;
   onActivate: (key: string) => void;
 }) {
   const t = useT();
@@ -779,6 +833,7 @@ function MoreTabsMenu({
   }
 
   const label = t("{count} more tabs", { count: tabs.length });
+  const counts = Array.from({ length: maxHiddenCount }, (_, index) => index + 1);
   return (
     <div
       className="workspace-tab-more"
@@ -802,6 +857,22 @@ function MoreTabsMenu({
         <span className="workspace-tab-more-label">{t("{count} more", { count: tabs.length })}</span>
         <span aria-hidden className="workspace-tab-more-count">{tabs.length}</span>
       </button>
+      {/* Measure both labels with the button's chrome. Overlay the possible
+          counts so a change in the number hidden cannot change the budget. */}
+      <div aria-hidden className="pointer-events-none invisible absolute top-0 left-0 size-0 overflow-hidden">
+        {(["full", "compact"] as const).map((mode) => (
+          <span className="workspace-tab-more-button w-max" data-more-measure={mode} key={mode}>
+            <span>{"\u203A"}</span>
+            <span className="inline-grid">
+              {counts.map((count) => (
+                <span className="col-start-1 row-start-1" key={count}>
+                  {mode === "full" ? t("{count} more", { count }) : count}
+                </span>
+              ))}
+            </span>
+          </span>
+        ))}
+      </div>
       {open && !empty ? (
         <div
           aria-label={label}

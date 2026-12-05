@@ -125,6 +125,8 @@ export type TabFitEntry = {
 export type TabFit = {
   /** The tabs in the "› N more" menu, in strip order. */
   hidden: string[];
+  /** Whether the button shows "› N" instead of "› N more". */
+  compactMore: boolean;
   /** The flex basis of each shown tab while the strip overflows, else
    *  null: every tab then has its full width. */
   basis: Readonly<Record<string, number>> | null;
@@ -133,7 +135,7 @@ export type TabFit = {
   max: Readonly<Record<string, number>> | null;
 };
 
-export const NO_TAB_FIT: TabFit = { hidden: [], basis: null, max: null };
+export const NO_TAB_FIT: TabFit = { hidden: [], compactMore: false, basis: null, max: null };
 
 function tabNaturalWidth(entry: TabFitEntry) {
   const min = entry.shell ? SHELL_TAB_MIN_WIDTH_PX : TAB_MIN_WIDTH_PX;
@@ -147,8 +149,9 @@ function tabComfortWidth(entry: TabFitEntry) {
 
 /**
  * Which tabs show and how wide they are. `available` is the width for the
- * tabs and the "more" button together. `moreWidth` is the width of that
- * button. The first tabs show, in order, until the next one does not fit.
+ * tabs and the "more" button together. The two button widths must be
+ * independent of which label is showing. The first tabs show, in order,
+ * until the next one does not fit.
  * The active tab then takes the place of the last shown tabs.
  */
 export function fitWorkspaceTabs(input: {
@@ -157,6 +160,7 @@ export function fitWorkspaceTabs(input: {
   available: number;
   gap: number;
   moreWidth: number;
+  compactMoreWidth?: number;
 }): TabFit {
   const { tabs, activeKey, gap } = input;
   if (tabs.length === 0) return NO_TAB_FIT;
@@ -173,7 +177,12 @@ export function fitWorkspaceTabs(input: {
   const all = tabs.map((_, index) => index);
   if (total(all) <= input.available + OVERFLOW_EPSILON_PX) return shownFit(tabs, all);
 
-  const room = input.available - input.moreWidth - gap;
+  const fullRoom = input.available - input.moreWidth - gap;
+  const compactWidth = input.compactMoreWidth ?? input.moreWidth;
+  // Test the threshold with the full label even when compact is showing.
+  // Otherwise gaining room with the compact label can switch it back.
+  const compactMore = fullRoom < SHELL_TAB_MIN_WIDTH_PX && compactWidth < input.moreWidth;
+  const room = compactMore ? input.available - compactWidth - gap : fullRoom;
   const fits = (indices: readonly number[]) => total(indices) <= room + OVERFLOW_EPSILON_PX;
   const kept: number[] = [];
   for (let index = 0; index < tabs.length; index += 1) {
@@ -185,7 +194,7 @@ export function fitWorkspaceTabs(input: {
     while (kept.length > 0 && !fits([...kept, activeIndex])) kept.pop();
     kept.push(activeIndex);
   }
-  const fit = shownFit(tabs, kept);
+  const fit = shownFit(tabs, kept, compactMore);
   // A window too narrow for one whole tab: the one shown tab takes the
   // room that there is, under its floor.
   if (kept.length === 1 && !fits(kept) && fit.basis) {
@@ -200,7 +209,7 @@ export function fitWorkspaceTabs(input: {
 
 /** The fit that shows the tabs at `kept` at their comfortable width, each
  *  free to grow to its full width, and puts the others in the menu. */
-function shownFit(tabs: readonly TabFitEntry[], kept: readonly number[]): TabFit {
+function shownFit(tabs: readonly TabFitEntry[], kept: readonly number[], compactMore = false): TabFit {
   const shown = new Set(kept);
   const basis: Record<string, number> = {};
   const max: Record<string, number> = {};
@@ -210,12 +219,14 @@ function shownFit(tabs: readonly TabFitEntry[], kept: readonly number[]): TabFit
   }
   return {
     hidden: tabs.filter((_, index) => !shown.has(index)).map((entry) => entry.key),
+    compactMore: compactMore && shown.size < tabs.length,
     basis,
     max,
   };
 }
 
 export function sameTabFit(left: TabFit, right: TabFit) {
+  if (left.compactMore !== right.compactMore) return false;
   if (left.hidden.length !== right.hidden.length) return false;
   if (left.hidden.some((key, index) => key !== right.hidden[index])) return false;
   if (left.basis === null || right.basis === null) return left.basis === right.basis;

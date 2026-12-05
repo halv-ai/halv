@@ -266,15 +266,21 @@ function useQueuePopover(
       close(true);
     };
     const onResize = () => setAnchor(measure());
+    // The dock's nav scrolls under the fixed portal. Close without focusing
+    // the trigger, which could scroll the sidebar back to it.
+    const sidebar = placement === "below" ? trigger.current?.closest("nav") : null;
+    const onSidebarScroll = () => close();
+    sidebar?.addEventListener("scroll", onSidebarScroll);
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("resize", onResize);
     return () => {
+      sidebar?.removeEventListener("scroll", onSidebarScroll);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("resize", onResize);
     };
-  }, [close, measure, open, trigger]);
+  }, [close, measure, open, placement, trigger]);
 
   useEffect(() => {
     if (open) popoverRef.current?.focus();

@@ -259,6 +259,32 @@ function Chevron({ expanded }: { expanded: boolean }) {
   );
 }
 
+function TreeRowMenuButton({
+  open,
+  onClick,
+  title,
+}: {
+  open: boolean;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
+  title: string;
+}) {
+  // Keep the row's name and tab stop. The row's context menu keys still
+  // open the same menu.
+  return (
+    <button
+      aria-expanded={open}
+      aria-hidden
+      className="project-tree-row-button"
+      onClick={onClick}
+      tabIndex={-1}
+      title={title}
+      type="button"
+    >
+      {"\u2026"}
+    </button>
+  );
+}
+
 // The History disclosure icon (lucide History).
 function HistoryIcon() {
   return (
@@ -363,7 +389,8 @@ type AgentRowProps<T extends TreeTerminal> = {
   current: boolean;
   now: number;
   onActivate: (row: TreeAgentRow<T>) => void;
-  onMenu?: (row: TreeAgentRow<T>, event: MouseEvent<HTMLDivElement>) => void;
+  onMenu?: (row: TreeAgentRow<T>, event: MouseEvent<HTMLElement>) => void;
+  menuOpen: boolean;
   /** The draft title while this row is renamed. */
   renameDraft?: string | null;
   onRename?: (change: { draft: string } | { commit: true } | { cancel: true }) => void;
@@ -381,6 +408,7 @@ function AgentRowItem<T extends TreeTerminal>({
   now,
   onActivate,
   onMenu,
+  menuOpen,
   renameDraft = null,
   onRename,
   panesOpen = true,
@@ -465,6 +493,15 @@ function AgentRowItem<T extends TreeTerminal>({
           {row.ageAt !== null && !renaming ? (
             <span className="project-tree-age">
               {shortAgeLabel(shortAge(row.ageAt, now), t)}
+            </span>
+          ) : null}
+          {onMenu && !renaming ? (
+            <span className="project-tree-row-actions" data-open={menuOpen ? "" : undefined}>
+              <TreeRowMenuButton
+                onClick={(event) => onMenu(row, event)}
+                open={menuOpen}
+                title={row.kind === "conversation" ? t("Conversation actions") : t("Terminal actions")}
+              />
             </span>
           ) : null}
         </>
@@ -662,6 +699,7 @@ export function ProjectTree<T extends TreeTerminal>({
   const [showAll, setShowAll] = useState<ReadonlySet<string>>(() => new Set());
   const [menu, setMenu] = useState<TreeMenuRequest | null>(null);
   const menuTriggerRef = useRef<HTMLElement | null>(null);
+  const menuOpenKey = menu ? menuTriggerRef.current?.dataset.treeKey : null;
   const [rename, setRename] = useState<TreeRename | null>(null);
   const renameRef = useRef<TreeRename | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -761,10 +799,10 @@ export function ProjectTree<T extends TreeTerminal>({
     label: string,
     items: TreeMenuItem[],
     onSelect: (id: string) => void,
-    anchor?: DOMRect,
   ) => {
     event.preventDefault();
     event.stopPropagation();
+    const anchor = event.type === "click" ? event.currentTarget.getBoundingClientRect() : null;
     delete menuTriggerRef.current?.dataset.menuOpen;
     menuTriggerRef.current = event.currentTarget.closest<HTMLElement>('[role="treeitem"]');
     // The row keeps its highlight while its menu is open.
@@ -795,7 +833,7 @@ export function ProjectTree<T extends TreeTerminal>({
 
   // The latest menu and rename handlers, behind stable callbacks, so the
   // memoized rows do not render again on each status change.
-  const agentMenuRef = useRef<(row: TreeAgentRow<T>, event: MouseEvent<HTMLDivElement>) => void>();
+  const agentMenuRef = useRef<(row: TreeAgentRow<T>, event: MouseEvent<HTMLElement>) => void>();
   agentMenuRef.current = (row, event) => {
     if (!actions) return;
     const conversation = row.kind === "conversation" ? row.conversation : null;
@@ -842,7 +880,7 @@ export function ProjectTree<T extends TreeTerminal>({
     });
   };
   const onAgentMenu = useCallback(
-    (row: TreeAgentRow<T>, event: MouseEvent<HTMLDivElement>) => agentMenuRef.current?.(row, event),
+    (row: TreeAgentRow<T>, event: MouseEvent<HTMLElement>) => agentMenuRef.current?.(row, event),
     [],
   );
 
@@ -893,7 +931,6 @@ export function ProjectTree<T extends TreeTerminal>({
     event: MouseEvent<HTMLElement>,
     project: TreeProjectNode<T>,
     node: TreeWorkspaceNode<T>,
-    anchor?: DOMRect,
   ) => {
     if (!actions) return;
     const workspace = node.workspace;
@@ -951,7 +988,7 @@ export function ProjectTree<T extends TreeTerminal>({
         case "remove-project":
           return openRemoveProject(project);
       }
-    }, anchor);
+    });
   };
 
   const projectIsGitRepo = (project: TreeProjectNode<T>) =>
@@ -971,7 +1008,6 @@ export function ProjectTree<T extends TreeTerminal>({
   const projectMenu = (
     event: MouseEvent<HTMLElement>,
     project: TreeProjectNode<T>,
-    anchor?: DOMRect,
   ) => {
     if (!actions) return;
     const workspaceKeys = project.workspaces.map((node) => node.key);
@@ -1030,10 +1066,10 @@ export function ProjectTree<T extends TreeTerminal>({
         case "remove-project":
           return openRemoveProject(project);
       }
-    }, anchor);
+    });
   };
 
-  const groupMenu = (event: MouseEvent<HTMLElement>, node: TreeGroupNode<T>, anchor?: DOMRect) => {
+  const groupMenu = (event: MouseEvent<HTMLElement>, node: TreeGroupNode<T>) => {
     if (!onUpdateState) return;
     openMenu(event, t("Actions for {title}", { title: node.group.name }), groupRowMenu(t), (id) => {
       if (id === "rename-group") {
@@ -1046,7 +1082,7 @@ export function ProjectTree<T extends TreeTerminal>({
           projectNames: node.projects.map((project) => project.project.name),
         });
       }
-    }, anchor);
+    });
   };
 
   // Drag a project row with the pointer (the divider-drag pattern, no
@@ -1191,6 +1227,7 @@ export function ProjectTree<T extends TreeTerminal>({
       focusKey={rowFocusKey}
       key={row.key}
       level={level}
+      menuOpen={menuOpenKey === row.key}
       now={now}
       onActivate={activateRow}
       onActivatePane={onActivatePane}
@@ -1210,6 +1247,7 @@ export function ProjectTree<T extends TreeTerminal>({
     depth: number,
   ) => {
     const open = !collapsedKeys.has(node.key);
+    const menuOpen = menuOpenKey === node.key;
     const allShown = showAll.has(node.key);
     const rows = allShown ? node.allRows : node.rows;
     const unavailable = !node.workspace.available;
@@ -1285,23 +1323,32 @@ export function ProjectTree<T extends TreeTerminal>({
                 <AgentStateGlyph glyph={node.glyph} size="md" summary />
               </span>
             ) : null}
-            {node.history.length > 0 && !removing ? (
-              // It floats over the row end on hover, so the row layout
-              // never moves.
-              <button
-                aria-hidden
-                className="project-tree-history-button"
-                data-open={historyOpen ? "" : undefined}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  toggleHistory(node, historyOpen);
-                }}
-                tabIndex={-1}
-                title={historyOpen ? t("Hide history") : t("Show history ({count})", { count: node.history.length })}
-                type="button"
-              >
-                <HistoryIcon />
-              </button>
+            {!removing && (actions || node.history.length > 0) ? (
+              <span className="project-tree-row-actions" data-open={menuOpen ? "" : undefined}>
+                {node.history.length > 0 ? (
+                  <button
+                    aria-hidden
+                    className="project-tree-row-button project-tree-history-button"
+                    data-open={historyOpen ? "" : undefined}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      toggleHistory(node, historyOpen);
+                    }}
+                    tabIndex={-1}
+                    title={historyOpen ? t("Hide history") : t("Show history ({count})", { count: node.history.length })}
+                    type="button"
+                  >
+                    <HistoryIcon />
+                  </button>
+                ) : null}
+                {actions ? (
+                  <TreeRowMenuButton
+                    onClick={(event) => workspaceMenu(event, project, node)}
+                    open={menuOpen}
+                    title={t("Actions for {title}", { title: node.label })}
+                  />
+                ) : null}
+              </span>
             ) : null}
           </>
         }
@@ -1425,7 +1472,7 @@ export function ProjectTree<T extends TreeTerminal>({
 
   const renderProject = (project: TreeProjectNode<T>, depth: number) => {
     const open = !collapsedKeys.has(project.key);
-    const menuOpen = menu !== null && menuTriggerRef.current?.dataset.treeKey === project.key;
+    const menuOpen = menuOpenKey === project.key;
     return (
       <TreeItem
         className={drag?.projectId === project.project.id ? "project-tree-dragging" : undefined}
@@ -1479,44 +1526,32 @@ export function ProjectTree<T extends TreeTerminal>({
                 <AgentStateGlyph glyph={project.glyph} size="md" summary />
               </span>
             ) : null}
-            {/* The row actions show over the row end on hover and on
-                focus only (issue #128, S7). */}
-            <span className="project-tree-row-actions" data-open={menuOpen ? "" : undefined}>
-            {actions && projectIsGitRepo(project) ? (
-              // Orca's "+" on a project header. The menu has the same
-              // action for keyboard users.
-              <button
-                aria-hidden
-                className="project-tree-row-button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  openNewWorktree(project);
-                }}
-                tabIndex={-1}
-                title={t("New worktree in {project}", { project: project.project.name })}
-                type="button"
-              >
-                +
-              </button>
-            ) : null}
             {actions ? (
-              // The row keeps its accessible name. Keyboard users open the
-              // same menu with Shift+F10 or the context menu key.
-              <button
-                aria-expanded={menuOpen}
-                aria-hidden
-                className="project-tree-row-button"
-                onClick={(event) =>
-                  projectMenu(event, project, event.currentTarget.getBoundingClientRect())
-                }
-                tabIndex={-1}
-                title={t("Project actions")}
-                type="button"
-              >
-                {"\u2026"}
-              </button>
+              <span className="project-tree-row-actions" data-open={menuOpen ? "" : undefined}>
+                {projectIsGitRepo(project) ? (
+                  // Orca's "+" on a project header. The menu has the same
+                  // action for keyboard users.
+                  <button
+                    aria-hidden
+                    className="project-tree-row-button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      openNewWorktree(project);
+                    }}
+                    tabIndex={-1}
+                    title={t("New worktree in {project}", { project: project.project.name })}
+                    type="button"
+                  >
+                    +
+                  </button>
+                ) : null}
+                <TreeRowMenuButton
+                  onClick={(event) => projectMenu(event, project)}
+                  open={menuOpen}
+                  title={t("Project actions")}
+                />
+              </span>
             ) : null}
-            </span>
           </>
         }
         rowTitle={project.project.rootPath}
@@ -1586,7 +1621,7 @@ export function ProjectTree<T extends TreeTerminal>({
 
   const renderGroup = (node: TreeGroupNode<T>) => {
     const open = !collapsedKeys.has(node.key);
-    const menuOpen = menu !== null && menuTriggerRef.current?.dataset.treeKey === node.key;
+    const menuOpen = menuOpenKey === node.key;
     const dropInside = drag?.target?.key === node.key;
     return (
       <TreeItem
@@ -1610,19 +1645,11 @@ export function ProjectTree<T extends TreeTerminal>({
             ) : null}
             {onUpdateState ? (
               <span className="project-tree-row-actions" data-open={menuOpen ? "" : undefined}>
-                <button
-                  aria-expanded={menuOpen}
-                  aria-hidden
-                  className="project-tree-row-button"
-                  onClick={(event) =>
-                    groupMenu(event, node, event.currentTarget.getBoundingClientRect())
-                  }
-                  tabIndex={-1}
+                <TreeRowMenuButton
+                  onClick={(event) => groupMenu(event, node)}
+                  open={menuOpen}
                   title={t("Group actions")}
-                  type="button"
-                >
-                  {"\u2026"}
-                </button>
+                />
               </span>
             ) : null}
           </>

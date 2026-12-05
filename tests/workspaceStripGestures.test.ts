@@ -148,6 +148,7 @@ test("overflow: tabs shrink to their comfortable width before one hides", () => 
     fitWorkspaceTabs({ tabs, activeKey: "new", available: 473, gap: 4, moreWidth: 64 }),
     {
       hidden: [],
+      compactMore: false,
       basis: { parked: 143, audit: 153, new: 160 },
       max: { parked: 143, audit: 153, new: 177 },
     },
@@ -167,7 +168,7 @@ test("overflow: tabs shrink to a readable width, then the rest go to the more me
   assert.deepEqual(fit.basis, { a: 140, b: 160 });
   assert.deepEqual(fit.max, { a: 140, b: 220 });
   assert.equal(
-    sameTabFit(fit, { hidden: ["c", "d"], basis: { b: 160, a: 140 }, max: { a: 140, b: 220 } }),
+    sameTabFit(fit, { hidden: ["c", "d"], compactMore: false, basis: { b: 160, a: 140 }, max: { a: 140, b: 220 } }),
     true,
   );
   assert.equal(sameTabFit(fit, NO_TAB_FIT), false);
@@ -215,6 +216,22 @@ test("overflow: in a window too narrow for one tab, the active tab takes the roo
   const narrow = fitWorkspaceTabs({ tabs, activeKey: "b", available: 200, gap: 4, moreWidth: 70 });
   assert.deepEqual(narrow.basis, { b: 126 });
   assert.deepEqual(narrow.max, { b: 180 });
+});
+
+test("overflow: the compact label stays selected when only it leaves 72 px for the active tab", () => {
+  const tabs = ["a", "b", "c"].map((key) => ({ key, natural: 200 }));
+  const input = { tabs, activeKey: "b", gap: 4, moreWidth: 70, compactMoreWidth: 30 };
+  // Full leaves 61 px, compact leaves 101 px. Rechecking the fit after
+  // rendering compact must not change the decision to use compact.
+  const compact = fitWorkspaceTabs({ ...input, available: 135 });
+  assert.equal(compact.compactMore, true);
+  assert.deepEqual(compact.hidden, ["a", "c"]);
+  assert.deepEqual(compact.basis, { b: 101 });
+
+  const full = fitWorkspaceTabs({ ...input, available: 146 });
+  assert.equal(full.compactMore, false);
+  assert.deepEqual(full.basis, { b: 72 });
+  assert.equal(sameTabFit(compact, { ...compact, compactMore: false }), false);
 });
 
 test("the natural tab width swaps the clipped title for the whole title", () => {

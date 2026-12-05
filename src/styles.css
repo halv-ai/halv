@@ -4523,6 +4523,8 @@ summary::marker {
 .sidebar-control:hover { background: rgb(var(--surface-sunken)); }
 
 .sidebar-new-chat {
+  min-height: 24px;
+  background: transparent;
   display: flex;
   min-width: 0;
   height: 2rem;
@@ -4919,25 +4921,19 @@ summary::marker {
 .project-tree-row-button[aria-expanded="true"],
 .project-tree-row-button[data-visible] { opacity: 1; }
 
-/* The "+" and "…" of a project or group row float over the row end, so a
-   hidden button takes no room from the name (issue #128, S7). */
+/* The actions take room only while showing. The status stays visible. */
 .project-tree-row-actions {
-  position: absolute;
-  top: 50%;
-  right: 2px;
   display: none;
+  flex: none;
   align-items: center;
   gap: 2px;
-  border-radius: var(--radius-4);
-  background:
-    linear-gradient(rgb(var(--surface-raised) / 0.65), rgb(var(--surface-raised) / 0.65)),
-    rgb(var(--surface-panel));
-  transform: translateY(-50%);
 }
 
 .project-tree-row:hover > .project-tree-row-actions,
 .project-tree-item:focus-visible > .project-tree-row > .project-tree-row-actions,
 .project-tree-row-actions[data-open] { display: flex; }
+
+.project-tree-row-actions[data-open] > .project-tree-row-button { opacity: 1; }
 
 .project-tree-row-button:hover {
   background: rgb(var(--surface-raised));
@@ -4982,31 +4978,8 @@ summary::marker {
   background: rgb(var(--surface-border) / 0.35);
 }
 
-/* The History of a workspace (stage S7). Its button floats over the row
-   end on hover, so the row layout never moves. */
-.project-tree-row { position: relative; }
-
-.project-tree-history-button {
-  position: absolute;
-  top: 50%;
-  right: 26px;
-  display: inline-flex;
-  width: 22px;
-  height: 20px;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-4);
-  background: rgb(var(--surface-raised));
-  color: rgb(var(--content-muted));
-  opacity: 0;
-  transform: translateY(-50%);
-}
-
-.project-tree-row:hover .project-tree-history-button { opacity: 1; }
-
+.project-tree-history-button .project-tree-branch-icon { color: inherit; }
 .project-tree-history-button[data-open] { color: rgb(var(--accent)); }
-
-.project-tree-history-button:hover { color: rgb(var(--content-primary)); }
 
 .project-tree-history > .project-tree-row { min-height: 24px; }
 
@@ -5077,6 +5050,7 @@ summary::marker {
    row. Issue #128, direction A: a tab shows its full title between 132 px
    and 240 px. Tabs that do not fit go into the "› N more" menu. */
 .workspace-tab-strip {
+  position: relative;
   display: flex;
   min-width: 0;
   flex: 1 1 auto;
@@ -5235,7 +5209,7 @@ summary::marker {
 
 /* "› N more": the tabs that do not fit. The button keeps its box while no
    tab overflows, so the strip can measure it, but it does not show. */
-.workspace-tab-more { position: relative; flex: none; }
+.workspace-tab-more { flex: none; }
 
 .workspace-tab-more[data-empty] {
   position: absolute;
@@ -5269,8 +5243,6 @@ summary::marker {
 .workspace-tab-strip[data-tab-squeezed] .workspace-tab-more-label { display: none; }
 
 .workspace-tab-strip[data-tab-squeezed] .workspace-tab-more-count { display: inline; }
-
-.workspace-tab-more-menu { max-width: min(22rem, calc(100vw - 1rem)); }
 
 .workspace-tab-more-title {
   overflow: hidden;
@@ -5328,6 +5300,18 @@ summary::marker {
   background: rgb(var(--surface-glass) / 0.97);
   box-shadow: 0 16px 40px rgb(var(--shadow-color) / 0.22);
   backdrop-filter: blur(18px);
+}
+
+/* Keep the overflow menu inside the strip and scroll its entries. */
+.workspace-tab-more-menu {
+  right: 0;
+  left: auto;
+  width: max-content;
+  min-width: min(220px, 100%);
+  max-width: min(22rem, 100%);
+  max-height: min(24rem, max(0px, calc(100dvh - 6rem - 14px)));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 /* The tab menu opens at the pointer (a right click on a tab). */
@@ -5550,7 +5534,23 @@ summary::marker {
 /* One line only: the header keeps its height. */
 .workspace-header-meter .agent-session-savings-compact-note { display: none; }
 
-@media (max-width: 1023px) {
+/* At the desktop minimum, give the meter its own line in the header so
+   two readable tabs and the overflow button stay on the first line. */
+@media (768px <= width < 1024px) {
+  [data-app-header] > div:has(> .workspace-header-meter[data-reserved="true"]) {
+    flex-wrap: wrap;
+  }
+
+  .workspace-header-meter[data-reserved="true"] {
+    order: 1;
+    flex: 0 0 100%;
+    max-width: none;
+    min-height: 24px;
+    padding-left: 0;
+  }
+}
+
+@media (width < 768px) {
   .workspace-header-meter[data-reserved="true"] { display: none; }
 }
 

@@ -149,6 +149,28 @@ test("the +N more button opens a popover with every row", async ({ page }) => {
   await expect(more).toBeFocused();
 });
 
+test("sidebar scrolling dismisses the popover without blocking its own list scroll", async ({ page }) => {
+  await openQueue(page);
+  // Force both lists to overflow even when the fixture fits the viewport.
+  await page.addStyleTag({ content: `
+    nav:has(> [data-attention-queue="dock"])::after { content: ""; display: block; height: 100vh; }
+    [data-attention-list="popover"] { max-height: 80px; }
+  ` });
+  const more = dock(page).locator("[data-attention-more]");
+  await more.click();
+  const list = popover(page).locator('[data-attention-list="popover"]');
+  await list.hover();
+  await page.mouse.wheel(0, 40);
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await expect(popover(page)).toBeVisible();
+
+  const sidebar = page.getByRole("navigation", { name: "Conversations" });
+  await sidebar.evaluate((element) => { element.scrollTop = 64; });
+  await expect(popover(page)).toHaveCount(0);
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(await sidebar.evaluate((element) => element.scrollTop)).toBe(64);
+});
+
 test("a click outside closes the popover", async ({ page }) => {
   await openQueue(page);
   await dock(page).locator("[data-attention-more]").click();
