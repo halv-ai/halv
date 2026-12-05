@@ -1,14 +1,14 @@
 use super::*;
 
-const SOURCE_PROMPT: &str = "Review the fixture README";
-const SOURCE_ERROR: &str = "Claude Code turn failed: You've hit your weekly limit";
-const HANDOFF_PROMPT: &str = "Approved handoff preview";
-const REPLY: &str = "Destination reply";
-const NATIVE_ID: &str = "4b0f3a52-8d55-4f0c-9d1e-0d3c6a5b2e11";
+pub(super) const SOURCE_PROMPT: &str = "Review the fixture README";
+pub(super) const SOURCE_ERROR: &str = "Claude Code turn failed: You've hit your weekly limit";
+pub(super) const HANDOFF_PROMPT: &str = "Approved handoff preview";
+pub(super) const REPLY: &str = "Destination reply";
+pub(super) const NATIVE_ID: &str = "4b0f3a52-8d55-4f0c-9d1e-0d3c6a5b2e11";
 
 /// A conversation that stopped on the source account, with the source route
 /// and its error reply, and the exited source session with its typed stop.
-fn stopped_source(manager: &AgentSessionManager) -> (Storage, String) {
+pub(super) fn stopped_source(manager: &AgentSessionManager) -> (Storage, String) {
     let database = rusqlite::Connection::open_in_memory().unwrap();
     crate::storage::run_migrations(&database).unwrap();
     let storage = Storage::from_test_connection(database, "2026-12-03T12:00:00Z");
@@ -45,6 +45,8 @@ fn stopped_source(manager: &AgentSessionManager) -> (Storage, String) {
     source.tag_conversation(&conversation, "Fixture", "sonnet");
     source.set_status("exited");
     source.record.lock().unwrap().created_at = "2026-12-02T12:00:00Z".to_string();
+    // A unique ID, so that two conversations can each have a source.
+    source.record.lock().unwrap().id = new_uuid_v4();
     let source_id = source.snapshot().id;
     *source.stopped_turn.lock().unwrap() = Some(turn_stop::TurnStop {
         reason: turn_stop::TurnStopReason::UsageLimit,
@@ -61,7 +63,7 @@ fn stopped_source(manager: &AgentSessionManager) -> (Storage, String) {
     (storage, conversation)
 }
 
-fn automatic_launch() -> ConversationLaunch {
+pub(super) fn automatic_launch() -> ConversationLaunch {
     ConversationLaunch {
         account_id: Some("destination".to_string()),
         fresh_session: true,
@@ -70,7 +72,7 @@ fn automatic_launch() -> ConversationLaunch {
     }
 }
 
-fn stored(storage: &Storage, conversation: &str) -> Vec<(String, String, bool)> {
+pub(super) fn stored(storage: &Storage, conversation: &str) -> Vec<(String, String, bool)> {
     storage
         .get_messages(conversation)
         .unwrap()
@@ -79,7 +81,10 @@ fn stored(storage: &Storage, conversation: &str) -> Vec<(String, String, bool)> 
         .collect()
 }
 
-fn route(storage: &Storage, conversation: &str) -> (Option<String>, Option<String>, bool) {
+pub(super) fn route(
+    storage: &Storage,
+    conversation: &str,
+) -> (Option<String>, Option<String>, bool) {
     let summary = storage.conversation_summary(conversation).unwrap();
     (
         summary.agent_backend,
@@ -144,7 +149,7 @@ fn competing_turns() -> Vec<CompetingTurn> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn send<'a>(
+pub(super) fn send<'a>(
     manager: &'a AgentSessionManager,
     transport: &'a FakeTransport,
     storage: &'a Storage,
@@ -188,7 +193,10 @@ fn assert_held(
     let mut cx = Context::from_waker(Waker::noop());
     // What a reloaded webview reads to restore the running state.
     assert_eq!(
-        manager.pending_handoff_prompt(conversation).as_deref(),
+        manager
+            .pending_handoff(conversation)
+            .map(|pending| pending.text)
+            .as_deref(),
         Some(HANDOFF_PROMPT)
     );
     // chat_regenerate and storage_truncate_from: before any deletion.
@@ -298,17 +306,15 @@ fn a_running_handoff_holds_its_conversation_until_the_reply_commits() {
         &before,
         &source_route,
     );
-    let reply = NewMessage {
-        conversation_id: &conversation,
-        role: "assistant",
-        content: REPLY,
-        model: Some(&turn.model),
-        input_tokens: Some(1),
-        output_tokens: Some(1),
-        error: false,
-        mentions: None,
-    };
-    finish_conversation_reply(&storage, &turn, reply, None, None)
+    destination
+        .persist_conversation_reply(
+            &storage,
+            &turn,
+            REPLY,
+            Some(&TurnUsage::default()),
+            None,
+            |_| {},
+        )
         .unwrap()
         .unwrap();
     let committed = vec![
@@ -343,7 +349,7 @@ fn a_running_handoff_holds_its_conversation_until_the_reply_commits() {
     assert!(matches!(handoff.as_mut().poll(&mut cx), Poll::Ready(Ok(_))));
 
     // The turn returned: the claim is gone, and one prompt and one reply exist.
-    assert_eq!(manager.pending_handoff_prompt(&conversation), None);
+    assert_eq!(manager.pending_handoff(&conversation), None);
     manager.ensure_no_active_handoff(&conversation).unwrap();
     let messages = stored(&storage, &conversation);
     assert_eq!(messages, committed);
@@ -429,11 +435,7 @@ fn a_handoff_releases_its_conversation_after_an_error_or_a_drop() {
                 ));
             }
         }
-        assert_eq!(
-            manager.pending_handoff_prompt(&conversation),
-            None,
-            "{ending}"
-        );
+        assert_eq!(manager.pending_handoff(&conversation), None, "{ending}");
         manager.ensure_no_active_handoff(&conversation).unwrap();
         // The source error stays for Retry.
         chat::begin_agent_regenerate(&storage, &manager, &conversation).unwrap();
@@ -447,26 +449,102 @@ fn a_handoff_releases_its_conversation_after_an_error_or_a_drop() {
 #[test]
 fn handoff_claims_are_exclusive_per_conversation() {
     let manager = AgentSessionManager::default();
-    let first = manager.claim_handoff("conversation", "first").unwrap();
+    let first = manager
+        .claim_handoff("conversation", "first", None)
+        .unwrap();
+    let pending = manager.pending_handoff("conversation").unwrap();
+    assert_eq!(
+        serde_json::to_value(&pending).unwrap(),
+        json!({"attemptId": pending.attempt_id.to_string(), "requestId": null, "text": "first"})
+    );
     assert_eq!(
         manager
-            .claim_handoff("conversation", "second")
+            .claim_handoff("conversation", "second", None)
             .err()
             .as_deref(),
         Some(HANDOFF_IN_PROGRESS)
     );
-    let other = manager.claim_handoff("other", "other").unwrap();
+    let other = manager.claim_handoff("other", "other", None).unwrap();
     drop(first);
-    let second = manager.claim_handoff("conversation", "second").unwrap();
+    let second = manager
+        .claim_handoff("conversation", "second", None)
+        .unwrap();
     assert_eq!(
-        manager.pending_handoff_prompt("conversation").as_deref(),
+        manager
+            .pending_handoff("conversation")
+            .map(|pending| pending.text)
+            .as_deref(),
         Some("second")
     );
     drop(other);
     assert_eq!(
-        manager.pending_handoff_prompt("conversation").as_deref(),
+        manager
+            .pending_handoff("conversation")
+            .map(|pending| pending.text)
+            .as_deref(),
         Some("second")
     );
     drop(second);
     manager.ensure_no_active_handoff("conversation").unwrap();
+}
+
+#[test]
+fn a_handoff_request_id_requires_a_fresh_session() {
+    let mut launch = ConversationLaunch {
+        handoff_request_id: Some(Uuid::from_u128(1)),
+        ..ConversationLaunch::default()
+    };
+    assert!(launch.validate_request(true).is_err());
+    launch.fresh_session = true;
+    assert!(launch.validate_request(true).is_ok());
+}
+
+#[test]
+fn late_stop_cannot_cancel_a_replacement_with_the_same_prompt_and_request_id() {
+    let manager = AgentSessionManager::default();
+    let chat = chat::ChatManager::new();
+    let conversation = "conversation";
+    let request_id = Uuid::from_u128(1);
+    let first = manager
+        .claim_handoff(conversation, HANDOFF_PROMPT, Some(request_id))
+        .unwrap();
+    let a = manager.pending_handoff(conversation).unwrap();
+    assert_eq!(
+        serde_json::to_value(&a).unwrap(),
+        json!({"attemptId": a.attempt_id.to_string(), "requestId": request_id.to_string(), "text": HANDOFF_PROMPT})
+    );
+    assert_ne!(a.attempt_id, request_id);
+    drop(first);
+    assert!(manager.pending_handoff(conversation).is_none());
+
+    let second = manager
+        .claim_handoff(conversation, HANDOFF_PROMPT, Some(request_id))
+        .unwrap();
+    let b = manager.pending_handoff(conversation).unwrap();
+    assert_eq!(b.request_id, a.request_id);
+    assert_eq!(b.text, a.text);
+    assert_ne!(b.attempt_id, a.attempt_id);
+
+    chat::chat_cancel_inner(&chat, &manager, conversation, Some(a.attempt_id));
+    assert!(
+        !second.cancel_requested(),
+        "late Stop reached the replacement"
+    );
+    chat::chat_cancel_inner(&chat, &manager, conversation, Some(request_id));
+    assert!(
+        !second.cancel_requested(),
+        "request ID acted as a Stop target"
+    );
+    chat::chat_cancel_inner(&chat, &manager, conversation, None);
+    assert!(
+        !second.cancel_requested(),
+        "ordinary Stop reached the handoff"
+    );
+    assert_eq!(manager.pending_handoff(conversation).unwrap(), b);
+
+    chat::chat_cancel_inner(&chat, &manager, conversation, Some(b.attempt_id));
+    assert!(
+        second.cancel_requested(),
+        "matched Stop did not reach the handoff"
+    );
 }

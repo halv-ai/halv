@@ -81,6 +81,12 @@ type ChatComposerProps = {
   proxyDown: boolean;
   sendPending: boolean;
   steerAvailable: boolean;
+  /**
+   * False when the running turn belongs to no send of this view (a handoff
+   * that a reload reattached). Submit then neither sends nor queues, and
+   * the draft stays.
+   */
+  queueAvailable?: boolean;
   cancelAndRevertPending: boolean;
   stopAndRevertAvailable: boolean;
   stopRequested: boolean;
@@ -412,6 +418,7 @@ export function ChatComposer({
   proxyDown,
   sendPending,
   steerAvailable,
+  queueAvailable = true,
   cancelAndRevertPending,
   stopAndRevertAvailable,
   stopRequested,
@@ -611,7 +618,8 @@ export function ChatComposer({
     () => (shellMode ? null : parseSlashDraft(draft)),
     [draft, shellMode],
   );
-  const slashActive = slashDraft !== null && !slashDismissed;
+  const submissionHeld = sendPending && !queueAvailable;
+  const slashActive = slashDraft !== null && !slashDismissed && !submissionHeld;
   const presentationRoute: ComposerInputRoute =
     inputRoute.kind === "blocked_shell"
       ? inputRoute.reason === "empty_command"
@@ -638,6 +646,7 @@ export function ChatComposer({
       hasText: draft.trim().length > 0,
       inputRoute: presentationRoute,
       proxyDown,
+      queueAvailable,
       sendPending,
       slashCommand: slashDraft !== null,
       steerAvailable,
@@ -1343,6 +1352,8 @@ export function ChatComposer({
   }
 
   async function submitDraft() {
+    // Keep the draft. Only Stop applies while this turn holds the chat.
+    if (submissionHeld) return;
     if (primaryDisabledReason) {
       setSendAttempted(true);
       return;
