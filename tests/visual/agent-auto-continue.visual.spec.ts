@@ -1486,6 +1486,7 @@ test("first subscription route: another turn drains eligible input without consu
   await expect(page.getByText("Fixture: no route saved", { exact: true }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Stop response", exact: true })).toHaveCount(0);
   const before = await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId });
+  await page.clock.setFixedTime(RESETS_AT - 59_000);
 
   await newAgentHere(page);
   await chooseComposerModel(page, /^gpt-5\.6-sol · via Codex CLI$/);

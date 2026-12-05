@@ -8418,7 +8418,13 @@ function App() {
       if (
         options.clearComposerDraft &&
         startingConversationId &&
-        turnIsVisible(startingConversationId)
+        turnIsVisible(startingConversationId) &&
+        // Do not restore the submitted draft over input composed while this
+        // restricted turn was pending. The queue is separate from that input.
+        !(firstSubscriptionId && (
+          draftsByConversationRef.current.get(startingConversationId) ||
+          draftAttachmentsByConversationRef.current.get(startingConversationId)?.length
+        ))
       ) {
         const savedDraft = conversationsRef.current.find(
           (conversation) => conversation.id === startingConversationId,
