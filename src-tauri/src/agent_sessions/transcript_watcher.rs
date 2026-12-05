@@ -2305,6 +2305,7 @@ mod tests {
         let prompt =
             serde_json::json!({ "type": "event_msg", "payload": { "type": "user_message" } });
         for error in [
+            serde_json::json!({ "message": "HTTP 429", "codex_error_info": "rate_limit_exceeded" }),
             serde_json::json!({
                 "message": "HTTP 429: usage limit exceeded",
                 "codex_error_info": { "response_too_many_failed_attempts": { "http_status_code": 429 } },
@@ -2871,7 +2872,10 @@ mod tests {
         let initial = watcher.poll(&sessions, &roots, TODAY, &|_| None);
         assert_eq!(initial.codex_usage_limits.len(), 1);
 
-        let neutral = codex_rows(&[event(T0 + 2, json!({"type": "agent_reasoning"}))]);
+        let neutral = codex_rows(&[event(
+            T0 + 2,
+            serde_json::json!({"type": "agent_reasoning"}),
+        )]);
         append(&path, &neutral);
         let stable = watcher.poll_cached_codex_activity(&sessions);
         assert!(stable.codex_usage_limits.is_empty());

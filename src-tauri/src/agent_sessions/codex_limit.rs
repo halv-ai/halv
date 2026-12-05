@@ -7,7 +7,7 @@
 //! keeps its terminal error in `task_complete.error`:
 //! `{"message": …, "codex_error_info": "usage_limit_exceeded"}`. The live
 //! `error` event does not go into the rollout. `rate_limit_exceeded` (a 429)
-//! and the spend limits of API keys are other errors, and Halv ignores them.
+//! and the spend limits of API keys do not produce a quota notice.
 //!
 //! The error has no reset time. A `token_count` record of the same turn can
 //! carry `rate_limits.{primary,secondary}.resets_at` (Unix seconds). Halv
