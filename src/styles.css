@@ -2643,7 +2643,8 @@ summary::marker {
   .terminal-diff-surface[data-open="true"] .terminal-empty-state {
     justify-content: flex-start;
     gap: 4px;
-    padding: 4px 8px 8px;
+    /* Leave room for the overlay scrollbar beside the launcher buttons. */
+    padding: 4px 14px 8px;
   }
 
   .terminal-empty-state > .terminal-empty-mark {

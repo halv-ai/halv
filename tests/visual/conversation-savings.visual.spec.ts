@@ -229,18 +229,20 @@ async function expectInitialEmptyDock(page: Page, draft: string) {
   await expectInsideDock(launcherTitle, `Terminal launcher title (${draft})`, true);
 }
 
-async function exerciseDockControls(page: Page) {
+async function exerciseDockControls(page: Page, browserName: string) {
+  // Option+Tab includes buttons with the default WebKit keyboard settings.
+  const tab = browserName === "webkit" ? "Alt+Tab" : "Tab";
   const rail = page.locator(".diff-rail-open");
   const close = rail.getByRole("button", { name: "Close diff rail" });
   await expectInsideDock(close, "Close Diff before scrolling");
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(tab);
   await expect(rail.getByRole("button", { name: /^(Expand|Collapse) all$/ })).toBeFocused();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(tab);
   await expect(close).toBeFocused();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(tab);
   await expect(rail.getByRole("button", { name: "Unified" })).toBeFocused();
   const split = rail.getByRole("button", { name: "Split", exact: true });
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(tab);
   await expect(split).toBeFocused();
   await expectInsideDock(split, "Split after tabbing through Diff");
   await split.click();
@@ -279,7 +281,7 @@ async function exerciseDockControls(page: Page) {
 for (const theme of ["light", "dark"]) {
   for (const font of [14, 20]) {
     for (const [width, height] of [[900, 640], [1200, 800]]) {
-      test(`project chat fits above the status bar with Diff at ${width}×${height}, ${font}px, ${theme}`, async ({ page }) => {
+      test(`project chat fits above the status bar with Diff at ${width}×${height}, ${font}px, ${theme}`, async ({ page, browserName }) => {
         await page.setViewportSize({ width, height });
         await page.addInitScript((size) => {
           localStorage.setItem("halv.uiFontSize", String(size));
@@ -366,7 +368,7 @@ for (const theme of ["light", "dark"]) {
         if (narrow) {
           // Restore Diff focus without scrolling either column.
           await rail.evaluate((element) => element.focus({ preventScroll: true }));
-          await exerciseDockControls(page);
+          await exerciseDockControls(page, browserName);
           expect(await page.evaluate(() => localStorage.getItem("halv.uiFontSize"))).toBe("20");
         }
       });
