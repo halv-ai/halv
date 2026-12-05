@@ -234,6 +234,7 @@ type TerminalPanelProps = {
    *  savings meter in this element of the app header. */
   headerSlot?: HTMLElement | null;
   showPaneSavings?: boolean;
+  fullSavingsHeadline?: boolean;
 };
 
 type SurfaceStatus = AgentSessionStatus | TerminalSession["status"];
@@ -544,6 +545,7 @@ export function TerminalPanel({
   signInSessionId = null,
   headerSlot = null,
   showPaneSavings = false,
+  fullSavingsHeadline = false,
 }: TerminalPanelProps) {
   const t = useT();
   const agentSessionsState = useSyncExternalStore(
@@ -3369,6 +3371,8 @@ export function TerminalPanel({
       conversationTotals={conversationSavedTotals}
       planBilling={laneIsPlan(agentEntry.session.laneKind)}
       routing={routingSavingsFromTotals(routingReport?.totals)}
+      // The Diff view keeps its full headline. Other compact views shorten it.
+      shortBelowPx={fullSavingsHeadline ? null : 1260}
     />
   ) : null;
 

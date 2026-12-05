@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openVisualState } from "./capture";
 import {
   activeTab,
   openFromSearch,
@@ -218,6 +219,8 @@ test("a close with a working agent asks once; an idle agent closes without a pro
   await stripTab(page, "Audit agent refactor").click();
   // The audit agent rests (done): no prompt. Its successor is the most
   // recent tab (Parked), not its neighbor.
+  // The close button shows on hover or focus (issue #128).
+  await activeTab(page).hover();
   await activeTab(page).locator(".workspace-tab-close").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(stripTab(page, "Audit agent refactor")).toHaveCount(0);
@@ -228,6 +231,8 @@ test("a close with a working agent asks once; an idle agent closes without a pro
   // The docs agent works: one prompt for the whole tab.
   await treeRow(page, "conversation:audit-docs-sweep").click();
   await expect(activeTab(page)).toHaveText("Docs refresh sweep");
+  // The close button shows on hover or focus (issue #128).
+  await activeTab(page).hover();
   await activeTab(page).locator(".workspace-tab-close").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toHaveCount(1);
@@ -235,6 +240,8 @@ test("a close with a working agent asks once; an idle agent closes without a pro
   await expect(dialog).toContainText("1 agent is working.");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(activeTab(page)).toHaveText("Docs refresh sweep");
+  // The close button shows on hover or focus (issue #128).
+  await activeTab(page).hover();
   await activeTab(page).locator(".workspace-tab-close").click();
   await page.getByRole("dialog").getByRole("button", { name: "Close tab", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -338,11 +345,102 @@ test("the strip fits a 375 px window without a horizontal page scroll", async ({
   await expect(strip(page).locator(".workspace-tab")).toHaveCount(3);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);
-  // The active tab scrolls into view inside the strip.
-  const box = await activeTab(page).boundingBox();
-  expect(box).not.toBeNull();
-  expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+  // The active tab shows inside the window (issue #128: the other tabs go
+  // into the "› N more" menu).
+  await expect
+    .poll(async () => {
+      const box = await activeTab(page).boundingBox();
+      return box === null ? Number.POSITIVE_INFINITY : box.x + box.width;
+    })
+    .toBeLessThanOrEqual(375);
+  // The tab is not clipped by the strip.
+  const tabBox = (await activeTab(page).boundingBox())!;
+  const listBox = (await strip(page).locator(".workspace-tab-scroll").boundingBox())!;
+  expect(tabBox.x + tabBox.width).toBeLessThanOrEqual(listBox.x + listBox.width + 1);
   await expect(page).toHaveScreenshot("workspace-strip-narrow.png");
+});
+
+test("at 900 px the strip keeps two whole marketing titles and hands off focus on resize", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 760 });
+  await openVisualState(page, "marketing-workspace-dark");
+  const review = stripTab(page, "Review payment migration");
+  const more = strip(page).locator("[data-workspace-tab-more]");
+  await expect(more).toBeHidden();
+  await review.focus();
+  await expect(review).toBeFocused();
+
+  await page.setViewportSize({ width: 900, height: 760 });
+  await expect(more).toBeFocused();
+  const shown = strip(page).locator(".workspace-tab:not([data-overflow]) .workspace-tab-title");
+  await expect(shown).toHaveText(["Ship checkout v2", "Fix flaky webhook test"]);
+  await expect(activeTab(page)).toBeVisible();
+  await expect(activeTab(page)).toHaveText("Ship checkout v2");
+  const headline = page.locator("[data-app-header] .workspace-header-meter strong");
+  await expect(headline).toBeVisible();
+  await expect(headline).toHaveText("$6.42 saved");
+  await expect(headline).toHaveAttribute("title", /saved in this conversation/);
+  const hiddenCount = await strip(page).locator(".workspace-tab[data-overflow]").count();
+  await expect(more).toHaveAccessibleName(`${hiddenCount} more tabs`);
+  await expect(more.locator(".workspace-tab-more-label")).toHaveText(`${hiddenCount} more`);
+  await expect(more.locator(".workspace-tab-more-label")).toBeVisible();
+  const titleOverflow = await shown.evaluateAll((titles) => titles.map((title) => {
+    const text = document.createRange();
+    text.selectNodeContents(title);
+    return text.getBoundingClientRect().width - title.getBoundingClientRect().width;
+  }));
+  for (const clippedBy of titleOverflow) expect(clippedBy).toBeLessThanOrEqual(0);
+
+  await more.press("Enter");
+  const menu = strip(page).getByRole("menu");
+  const entry = menu.getByRole("menuitem", { name: /Review payment migration/ });
+  await entry.focus();
+  await expect(entry).toBeFocused();
+  await page.setViewportSize({ width: 1600, height: 760 });
+  await expect(menu).toBeHidden();
+  await expect(review).toBeFocused();
+});
+
+test("overflow drag draws the bar on a shown tab but drops before the hidden neighbor", async ({ page }) => {
+  // The marketing harness waits for a header meter that is hidden at 900 px.
+  await page.setViewportSize({ width: 1600, height: 760 });
+  await openVisualState(page, "marketing-workspace-dark");
+  await page.setViewportSize({ width: 900, height: 760 });
+  const source = stripTab(page, "Ship checkout v2");
+  const target = stripTab(page, "Fix flaky webhook test");
+  const review = strip(page).locator('[title="Review payment migration"][data-workspace-tab-key]');
+  await expect(review).toHaveAttribute("data-overflow", "true");
+  const before = await tabKeys(page);
+  expect(before.slice(0, 3)).toEqual([
+    await source.getAttribute("data-workspace-tab-key"),
+    await target.getAttribute("data-workspace-tab-key"),
+    await review.getAttribute("data-workspace-tab-key"),
+  ]);
+
+  const from = (await source.boundingBox())!;
+  const to = (await target.boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width - 4, to.y + to.height / 2, { steps: 5 });
+  await expect(target).toHaveAttribute("data-drop-indicator", "right");
+  await page.mouse.up();
+  await expect.poll(() => tabKeys(page)).toEqual([before[1], before[0], ...before.slice(2)]);
+});
+
+test("the more menu stays inside a short viewport and scrolls its entries", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 760 });
+  await openVisualState(page, "marketing-workspace-dark");
+  const more = strip(page).locator("[data-workspace-tab-more]");
+  await page.setViewportSize({ width: 900, height: 150 });
+  await more.click();
+  const menu = strip(page).getByRole("menu");
+  await expect(menu).toBeVisible();
+  const box = (await menu.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(900);
+  expect(box.y + box.height).toBeLessThanOrEqual(150);
+  expect(await menu.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+  await page.keyboard.press("End");
+  await expect(menu.getByRole("menuitem").last()).toBeInViewport({ ratio: 1 });
 });
 
 test("without the flag the header keeps the conversation title and shows no strip", async ({ page }) => {

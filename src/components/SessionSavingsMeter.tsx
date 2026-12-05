@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import {
   ponytailBadgeLabel,
   sessionSavingsDisplay,
@@ -44,7 +45,23 @@ type SessionSavingsMeterProps = {
   planBilling?: boolean;
   /** The JEV routing part (ADR 0016). The headline adds its low estimate. */
   routing?: RoutingSavings;
+  /** A window narrower than this shows the short headline, "$X saved". */
+  shortBelowPx?: number | null;
 };
+
+function subscribeWindowResize(listener: () => void) {
+  window.addEventListener("resize", listener);
+  return () => window.removeEventListener("resize", listener);
+}
+
+/** True while the window is narrower than `width`. Null never is. */
+function useNarrowWindow(width: number | null) {
+  return useSyncExternalStore(
+    subscribeWindowResize,
+    () => width !== null && window.innerWidth < width,
+    () => false,
+  );
+}
 
 export function SessionSavingsMeter({
   turns,
@@ -57,8 +74,10 @@ export function SessionSavingsMeter({
   conversationTotals = null,
   planBilling = false,
   routing = ROUTING_NOT_ESTIMATED,
+  shortBelowPx = null,
 }: SessionSavingsMeterProps) {
   const t = useT();
+  const narrow = useNarrowWindow(shortBelowPx);
   const lastTurn = turns.at(-1) ?? null;
   const savedTokens = Math.max(totals.savingsTokens, conversationTotals?.savingsTokens ?? 0);
   const savedDollars = Math.max(
@@ -133,6 +152,13 @@ export function SessionSavingsMeter({
           .map((usage) => sessionSavingsDisplay(usage).tokenCount),
   );
   const ponytailBadge = translatePonytailBadge(ponytailMode, t);
+  const headline = conversationTotals
+    ? approximate
+      ? t("\u2248 {amount} saved in this conversation", { amount })
+      : t("{amount} saved in this conversation", { amount })
+    : approximate
+      ? t("\u2248 {amount} saved this session", { amount })
+      : t("{amount} saved this session", { amount });
 
   return (
     <section
@@ -183,16 +209,22 @@ export function SessionSavingsMeter({
               {savings.label === "measured" ? t("measured") : t("estimated")}
             </span>
           )}
-          <strong>
+          <strong
+            title={
+              savings.label === "unmeasured"
+                ? undefined
+                : `${headline} · ${savings.label === "measured" ? t("measured") : t("estimated")}`
+            }
+          >
             {savings.label === "unmeasured"
               ? t("Not measured")
-              : conversationTotals
-                ? approximate
-                  ? t("\u2248 {amount} saved in this conversation", { amount })
-                  : t("{amount} saved in this conversation", { amount })
-                : approximate
-                  ? t("\u2248 {amount} saved this session", { amount })
-                  : t("{amount} saved this session", { amount })}
+              : // The app header shows the short form in a narrow window
+                // (issue #128, direction A). The title keeps the sentence.
+                narrow
+                ? t("{amount} saved", {
+                    amount: approximate ? t("\u2248 {amount}", { amount }) : amount,
+                  })
+                : headline}
           </strong>
           {compact && measurementNote ? (
             <span className="agent-session-savings-compact-note">

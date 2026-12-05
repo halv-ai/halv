@@ -11,7 +11,13 @@ test("terminal savings details explain the period and remain readable in a compa
   await expect(meter.getByText(/You pay a flat plan/)).toBeVisible();
   await expect(meter.getByText(/^Context reduction: .+ \(.+ tokens\)$/)).toBeVisible();
   await expect(meter.getByText("Routing savings not estimated yet")).toBeVisible();
-  await expect(meter.locator("strong")).toContainText(/^\$[\d.,K<]+ saved (in this conversation|this session)$/);
+  // Below 1260 px the meter shows the short form (issue #128, direction A).
+  // The full sentence stays in its tooltip.
+  await expect(meter.locator("strong")).toHaveText(/^\$[\d.,K<]+ saved$/);
+  await expect(meter.locator("strong")).toHaveAttribute(
+    "title",
+    /^\$[\d.,K<]+ saved (in this conversation|this session) · (measured|estimated)$/,
+  );
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("savings-details.png") });
 });

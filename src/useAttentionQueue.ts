@@ -18,6 +18,7 @@ import {
 } from "./attentionQueue.ts";
 import type { SidebarTerminalSession } from "./components/ThreadSidebar";
 import {
+  agentKindForBackend,
   conversationDisplayTitle,
   conversationNamingTitle,
 } from "./conversationMode.ts";
@@ -38,6 +39,9 @@ export type AttentionQueueRow = AttentionItem & {
   /** What the agent asks, or null when it gave no detail. */
   detail: string | null;
   glyph: AgentPaneGlyph;
+  /** The agent of the pane or conversation, "chat" for a chat, else null.
+   *  The "Needs you" rows show its glyph. */
+  agentKind: string | null;
 };
 
 export const NEXT_IN_QUEUE_SHORTCUT = "task.next_in_queue";
@@ -161,6 +165,7 @@ export function useAttentionQueue(input: {
             heading: text?.title ?? agentPaneTitle(view, t),
             detail: agentPromptSummary(view.prompt, agent, t),
             glyph,
+            agentKind: terminal.agentKind,
           },
         ];
       }
@@ -184,6 +189,9 @@ export function useAttentionQueue(input: {
           heading,
           detail,
           glyph,
+          agentKind:
+            agentKindForBackend(conversation.agentBackend) ??
+            (conversation.mode === "chat" ? "chat" : null),
         },
       ];
     });

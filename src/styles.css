@@ -942,8 +942,20 @@ summary::marker {
   transform: rotate(45deg);
 }
 
+/* Issue #128, direction A: the compact ⌘K button moved the Pro toggle to
+   the right. In the app header the coach mark opens to the left of the
+   toggle and points at its "Pro" label, so it does not cover the button at
+   the end of a notice under the header. */
+@media (min-width: 768px) {
+  [data-app-header] .agent-session-pro-hint { right: calc(100% - 1.5rem); }
+
+  [data-app-header] .agent-session-pro-hint::before { right: 0.45rem; }
+}
+
 .agent-session-pro-hint button {
   flex: none;
+  min-width: 24px;
+  min-height: 24px;
   color: rgb(var(--content-muted));
   font-size: var(--type-body);
   line-height: 1;
@@ -4605,7 +4617,167 @@ summary::marker {
 /* Projects tree of the sidebar (ADR 0010). Rows are 28 px high and indent
    14 px per level. The focus ring and the current mark sit on the row, not
    on the tree item, because an item also holds its children. */
-.project-tree { padding-top: 8px; }
+.project-tree { padding-top: 2px; }
+
+/* The sidebar head and its sections (issue #128, direction A). "New chat"
+   and the search field are neutral controls with their chords. A section
+   header is 11 px sans semibold in the secondary ink. */
+.sidebar-control {
+  border: 1px solid rgb(var(--line-strong));
+  border-radius: var(--radius-6);
+  background: rgb(var(--surface-raised));
+  color: rgb(var(--content-primary));
+  transition: background-color 120ms, color 120ms;
+}
+
+.sidebar-control:hover { background: rgb(var(--surface-sunken)); }
+
+.sidebar-new-chat {
+  min-height: 24px;
+  background: transparent;
+  display: flex;
+  min-width: 0;
+  height: 2rem;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  font-size: var(--type-body);
+  font-weight: 500;
+}
+
+.sidebar-icon-button {
+  display: inline-grid;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  place-items: center;
+  border-color: transparent;
+  background: transparent;
+  color: rgb(var(--content-secondary));
+}
+
+.sidebar-icon-button:hover {
+  background: rgb(var(--surface-raised));
+  color: rgb(var(--content-primary));
+}
+
+.sidebar-kbd {
+  flex: none;
+  color: rgb(var(--content-muted));
+  font-family: inherit;
+  font-size: var(--type-meta);
+  font-weight: 400;
+}
+
+/* The search field. The input fills the box, so its own focus ring (the
+   2 px accent of focus.css) circles the whole field. The icon and the
+   chord sit over it. */
+.sidebar-search {
+  position: relative;
+  display: block;
+  height: 2rem;
+  cursor: text;
+}
+
+.sidebar-search > input {
+  width: 100%;
+  height: 100%;
+  padding: 0 40px 0 28px;
+  border: 1px solid rgb(var(--line-strong));
+  border-radius: var(--radius-6);
+  background: rgb(var(--surface-raised));
+}
+
+.sidebar-search > svg,
+.sidebar-search > .sidebar-kbd {
+  position: absolute;
+  top: 50%;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.sidebar-search > svg { left: 9px; }
+
+.sidebar-search > .sidebar-kbd { right: 9px; }
+
+.sidebar-section-title {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 0 6px;
+  color: rgb(var(--content-secondary));
+  font-size: var(--type-meta);
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+}
+
+.sidebar-section-count { font-weight: 400; }
+
+.sidebar-section-end { margin-left: auto; font-weight: 400; }
+
+/* A "Needs you" row: agent glyph, title (and the question under it), one
+   status slot, then the age. */
+.attention-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: var(--radius-6);
+  text-align: left;
+  transition: background-color 120ms;
+}
+
+.attention-row:hover { background: rgb(var(--surface-raised) / 0.65); }
+
+.attention-row-two-lines { align-items: flex-start; }
+
+.attention-row-two-lines > .attention-row-agent,
+.attention-row-two-lines > .agent-state-glyph,
+.attention-row-two-lines > .attention-row-age { margin-top: 3px; }
+
+.attention-row-agent {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.attention-row-age {
+  min-width: 22px;
+  flex: none;
+  color: rgb(var(--content-secondary));
+  font-size: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Row actions ("•••") show on hover and on focus only (issue #128, S7). */
+.sidebar-row-actions { opacity: 0; transition: opacity 120ms; }
+
+.sidebar-row-actions > :is(button, summary) {
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.group:hover > .sidebar-row-actions,
+.group:focus-within > .sidebar-row-actions,
+.sidebar-row-actions:focus-within,
+.sidebar-row-actions[data-open],
+.sidebar-row-actions[open] { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-control,
+  .sidebar-row-actions { transition: none; }
+}
 
 .project-tree-row {
   display: flex;
@@ -4645,46 +4817,47 @@ summary::marker {
 
 .project-tree-chevron[data-expanded="true"] { transform: rotate(90deg); }
 
-.project-tree-avatar {
-  --avatar-color: 237 187 161;
-  display: grid;
-  width: 18px;
-  height: 18px;
-  flex: none;
-  place-items: center;
-  border-radius: var(--radius-4);
-  background: rgb(var(--avatar-color));
-  color: rgb(var(--accent-contrast));
-  font-size: var(--type-meta);
-  font-weight: 600;
-  line-height: 1;
-}
-
-.project-tree-avatar[data-color="sage"] { --avatar-color: 188 205 175; }
-.project-tree-avatar[data-color="lavender"] { --avatar-color: 205 191 215; }
-.project-tree-avatar[data-color="sand"] { --avatar-color: 228 209 165; }
-.project-tree-avatar[data-color="blue"] { --avatar-color: 177 199 211; }
-.project-tree-avatar[data-color="rose"] { --avatar-color: 225 181 185; }
-
-/* The folder project of a folder-scan group (ADR 0019). */
-.project-tree-folder-avatar {
-  display: grid;
-  width: 18px;
-  height: 18px;
-  flex: none;
-  place-items: center;
-  border: 1px solid rgb(var(--surface-border) / 0.35);
-  border-radius: var(--radius-4);
-  color: rgb(var(--content-secondary));
-}
-
+/* The chevron slot on the left of a row. A row without children keeps
+   the slot empty, so the glyphs of one level stay in a column. */
 .project-tree-lane {
   display: inline-flex;
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
   flex: none;
   align-items: center;
   justify-content: center;
+}
+
+/* The agent glyph of a row (issue #128, direction A). */
+.project-tree-agent {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: rgb(var(--content-secondary));
+}
+
+/* ONE status slot on the right of a row: shape and color. */
+.project-tree-status {
+  display: inline-flex;
+  min-width: 14px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+/* A worktree that is not the primary one. The primary is the normal case
+   and has no mark. */
+.project-tree-worktree-tag {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid rgb(var(--surface-border) / 0.35);
+  border-radius: var(--radius-4);
+  color: rgb(var(--content-secondary));
+  font-size: var(--type-meta);
+  line-height: 15px;
 }
 
 .project-tree-branch-icon {
@@ -4692,21 +4865,12 @@ summary::marker {
   color: rgb(var(--content-muted));
 }
 
-.project-tree-primary-badge {
-  flex: none;
-  padding: 0 5px;
-  border: 1px solid rgb(var(--surface-border) / 0.35);
-  border-radius: var(--radius-pill);
-  color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
-  font-size: var(--type-meta);
-  line-height: 14px;
-}
-
 .project-tree-disclosure {
   display: inline-flex;
-  width: 16px;
-  height: 16px;
+  /* Center the target on the 16px lane without moving the glyphs. */
+  width: 24px;
+  height: 24px;
+  margin-inline: -4px;
   flex: none;
   align-items: center;
   justify-content: center;
@@ -4716,19 +4880,19 @@ summary::marker {
 .project-tree-disclosure:hover { background: rgb(var(--surface-raised)); }
 
 /* The chevron of a project row (ADR 0020). A row click opens the project,
-   so only the chevron collapses it. It keeps the width of the old chevron,
-   so the row does not move. */
-.project-tree-project-chevron { width: 12px; }
+   so only the chevron collapses it. */
 
 .project-tree-age {
+  min-width: 22px;
   flex: none;
-  color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  color: rgb(var(--content-secondary));
   font-size: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .project-tree-detail {
-  color: rgb(var(--agent-question));
+  color: rgb(var(--content-secondary));
   font-size: var(--type-meta);
   line-height: 14px;
 }
@@ -4779,12 +4943,14 @@ summary::marker {
 }
 
 .project-tree-section-title {
-  padding: 0 4px 6px;
-  color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  margin-top: 8px;
+  padding: 0 6px;
+  color: rgb(var(--content-secondary));
   font-size: var(--type-meta);
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  font-weight: 600;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4855,8 +5021,8 @@ summary::marker {
    Orca. */
 .project-tree-row-button {
   display: inline-flex;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   flex: none;
   align-items: center;
   justify-content: center;
@@ -4871,6 +5037,20 @@ summary::marker {
 .project-tree-item:focus-visible > .project-tree-row .project-tree-row-button,
 .project-tree-row-button[aria-expanded="true"],
 .project-tree-row-button[data-visible] { opacity: 1; }
+
+/* The actions take room only while showing. The status stays visible. */
+.project-tree-row-actions {
+  display: none;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.project-tree-row:hover > .project-tree-row-actions,
+.project-tree-item:focus-visible > .project-tree-row > .project-tree-row-actions,
+.project-tree-row-actions[data-open] { display: flex; }
+
+.project-tree-row-actions[data-open] > .project-tree-row-button { opacity: 1; }
 
 .project-tree-row-button:hover {
   background: rgb(var(--surface-raised));
@@ -4915,36 +5095,21 @@ summary::marker {
   background: rgb(var(--surface-border) / 0.35);
 }
 
-/* The History of a workspace (stage S7). Its button floats over the row
-   end on hover, so the row layout never moves. */
-.project-tree-row { position: relative; }
-
-.project-tree-history-button {
-  position: absolute;
-  top: 50%;
-  right: 26px;
-  display: inline-flex;
-  width: 22px;
-  height: 20px;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-4);
-  background: rgb(var(--surface-raised));
-  color: rgb(var(--content-muted));
-  opacity: 0;
-  transform: translateY(-50%);
-}
-
-.project-tree-row:hover .project-tree-history-button { opacity: 1; }
-
+.project-tree-history-button .project-tree-branch-icon { color: inherit; }
 .project-tree-history-button[data-open] { color: rgb(var(--accent)); }
-
-.project-tree-history-button:hover { color: rgb(var(--content-primary)); }
 
 .project-tree-history > .project-tree-row { min-height: 24px; }
 
 /* Project groups (Orca's project groups) and the project drag. */
-.project-tree-group > .project-tree-row { min-height: 26px; }
+/* A project group is a section row (issue #128, direction A): 11 px sans
+   semibold, no icon. */
+.project-tree-group > .project-tree-row {
+  min-height: 28px;
+  margin-top: 4px;
+  color: rgb(var(--content-secondary));
+  font-size: var(--type-meta);
+  font-weight: 600;
+}
 
 .project-tree-dragging > .project-tree-row { opacity: 0.45; }
 
@@ -4999,87 +5164,96 @@ summary::marker {
 }
 
 /* Workspace tab strip (ADR 0010). One strip per workspace in the header
-   row. A fixed tab width keeps live titles from resizing the strip. */
+   row. Issue #128, direction A: a tab shows its full title between 132 px
+   and 240 px. Tabs that do not fit go into the "› N more" menu. */
 .workspace-tab-strip {
+  position: relative;
   display: flex;
   min-width: 0;
   flex: 1 1 auto;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
+}
+
+.workspace-tab-strip-main {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0;
+  align-items: center;
+  gap: inherit;
+}
+
+/* Wrap the optional controls as a unit. The measured basis reserves the
+   first row for an active tab, overflow and the plus button. */
+@media (width >= 768px) {
+  .workspace-tab-strip:has(> .workspace-tab-strip-end) { flex-wrap: wrap; }
+  .workspace-tab-strip:has(> .workspace-tab-strip-end) > .workspace-tab-strip-main {
+    flex-basis: var(--tab-row-floor, 0px);
+  }
 }
 
 .workspace-tab-scroll {
+  position: relative;
   display: flex;
   min-width: 0;
   flex: 0 1 auto;
   align-items: center;
-  gap: 2px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  gap: 4px;
+  overflow: hidden;
 }
 
-.workspace-tab-scroll::-webkit-scrollbar { display: none; }
+.workspace-tab-strip[data-tab-overflow] .workspace-tab-scroll { flex: 1 1 auto; }
 
 .workspace-tab {
   position: relative;
   display: flex;
   box-sizing: border-box;
-  width: 180px;
-  min-width: 72px;
+  min-width: 132px;
+  max-width: var(--tab-fit-max, 240px);
   height: 2rem;
   flex: 0 1 auto;
   align-items: center;
-  gap: 6px;
-  padding: 0 4px 0 10px;
+  gap: 4px;
+  padding: 0 2px 0 8px;
   border: 1px solid transparent;
-  border-radius: var(--radius-8);
-  color: rgb(var(--content-muted));
+  border-radius: var(--radius-6);
+  color: rgb(var(--content-secondary));
   cursor: default;
-  font-size: var(--type-meta);
+  font-size: var(--type-label);
   user-select: none;
+  white-space: nowrap;
 }
 
-@media (min-width: 1280px) {
-  .workspace-tab { width: 220px; }
+/* A tab in the "› N more" menu keeps a box of its full width, so the strip
+   can measure it, but it takes no room and does not show. */
+.workspace-tab[data-overflow] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
-.workspace-tab:hover { background: rgb(var(--surface-raised) / 0.55); color: rgb(var(--content-secondary)); }
+.workspace-tab:hover { background: rgb(var(--surface-raised) / 0.55); color: rgb(var(--content-primary)); }
 
 .workspace-tab[data-active="true"] {
-  border-color: rgb(var(--surface-border) / 0.22);
+  border-color: rgb(var(--line-strong) / 0.45);
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-primary));
+  font-weight: 500;
   box-shadow: 0 1px 2px rgb(var(--shadow-color) / 0.08);
 }
 
-.workspace-tab[data-active="true"]::after {
-  position: absolute;
-  right: 10px;
-  bottom: -1px;
-  left: 10px;
-  height: 2px;
-  border-radius: var(--radius-4);
-  background: rgb(var(--accent));
-  content: "";
+/* A resize can leave earlier tabs in the list until the fit commits.
+   Keep the selected tab inside the clip without changing tab order. */
+@media (width >= 768px) {
+  .workspace-tab[data-active="true"]:not([data-overflow]) {
+    position: sticky;
+    z-index: 1;
+    inset-inline: 0;
+    max-width: min(100%, var(--tab-fit-max, 240px));
+  }
 }
-
-/* A thin divider between two quiet tabs (Orca's border). It hides next
-   to the active tab. */
-.workspace-tab + .workspace-tab::before {
-  position: absolute;
-  top: 9px;
-  bottom: 9px;
-  left: -2px;
-  width: 1px;
-  background: rgb(var(--surface-border) / 0.28);
-  content: "";
-}
-
-.workspace-tab[data-active="true"]::before,
-.workspace-tab[data-active="true"] + .workspace-tab::before,
-.workspace-tab:hover::before,
-.workspace-tab:hover + .workspace-tab::before { display: none; }
 
 .workspace-tab[data-closing] { opacity: 0.55; }
 
@@ -5094,6 +5268,18 @@ summary::marker {
   white-space: nowrap;
 }
 
+/* The one slot at the end of a tab: the status glyph, or the close button
+   on hover and on focus (Cmd+W closes from the keyboard). */
+.workspace-tab-end {
+  position: relative;
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
 .workspace-tab .agent-state-glyph { flex: none; }
 
 .workspace-tab-spinner {
@@ -5103,27 +5289,31 @@ summary::marker {
 }
 
 .workspace-tab-close {
+  position: absolute;
+  inset: 0;
   display: flex;
-  width: 18px;
-  height: 18px;
-  flex: none;
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-4);
-  color: transparent;
+  color: rgb(var(--content-secondary));
+  visibility: hidden;
 }
 
 .workspace-tab:hover .workspace-tab-close,
 .workspace-tab:focus-visible .workspace-tab-close,
-.workspace-tab[data-active="true"] .workspace-tab-close { color: rgb(var(--content-muted)); }
+.workspace-tab:focus-within .workspace-tab-close { visibility: visible; }
+
+.workspace-tab:hover .workspace-tab-status,
+.workspace-tab:focus-visible .workspace-tab-status,
+.workspace-tab:focus-within .workspace-tab-status { visibility: hidden; }
 
 .workspace-tab-close:hover {
   background: rgb(var(--surface-sunken));
-  color: rgb(var(--content-primary)) !important;
+  color: rgb(var(--content-primary));
 }
 
-/* Orca's insertion bar: a vivid blue line on the tab edge where a dragged
-   tab lands. The tabs stay in place during a drag. */
+/* Orca's insertion bar: a line on the tab edge where a dragged tab lands.
+   The tabs stay in place during a drag. */
 .workspace-tab-drop {
   position: absolute;
   top: 0;
@@ -5150,57 +5340,95 @@ summary::marker {
   gap: 6px;
   padding: 0 10px;
   border: 1px solid rgb(var(--surface-border) / 0.4);
-  border-radius: var(--radius-8);
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-raised));
   box-shadow: 0 6px 16px rgb(var(--shadow-color) / 0.22);
   color: rgb(var(--content-primary));
-  font-size: var(--type-meta);
+  font-size: var(--type-label);
   /* Translucent like a native drag image, so the bar shows through. */
   opacity: 0.6;
   pointer-events: none;
 }
 
-/* Overflow (Orca): chevrons scroll the strip, and an edge with hidden tabs
-   fades out with a mask, so no overlay color covers a tab. */
-.workspace-tab-chevron {
-  display: flex;
-  width: 1.25rem;
-  height: 1.5rem;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-4);
-  color: rgb(var(--content-muted));
+/* "› N more": the tabs that do not fit. The button keeps its box while no
+   tab overflows, so the strip can measure it, but it does not show. */
+.workspace-tab-more { flex: none; }
+
+@media (width >= 768px) {
+  .workspace-tab-more {
+    max-width: max(var(--tab-more-compact, 0px), calc(100% - var(--tab-row-base, 0px)));
+  }
+
+  button.workspace-tab-more-button { max-width: 100%; }
+  .workspace-tab-more-button > [aria-hidden]:first-child { flex: none; }
+  .workspace-tab-more-label { overflow: hidden; text-overflow: ellipsis; }
 }
 
-.workspace-tab-chevron:hover:not(:disabled) {
+.workspace-tab-more[data-empty] {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.workspace-tab-more-button {
+  display: inline-flex;
+  height: 2rem;
+  align-items: center;
+  gap: 3px;
+  padding: 0 7px;
+  border: 1px solid rgb(var(--line-strong) / 0.45);
+  border-radius: var(--radius-6);
+  color: rgb(var(--content-secondary));
+  font-size: var(--type-label);
+  white-space: nowrap;
+}
+
+.workspace-tab-more-button:hover,
+.workspace-tab-more-button[aria-expanded="true"] {
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-primary));
 }
 
-.workspace-tab-chevron:disabled { opacity: 0.35; }
+.workspace-tab-more-count { display: none; }
 
-.workspace-tab-scroll--fade-start.workspace-tab-scroll--fade-end {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 1.5rem, #000 calc(100% - 1.5rem), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 1.5rem, #000 calc(100% - 1.5rem), transparent);
-}
+/* A window too narrow for one whole tab, such as 375 px: the button keeps
+   only "› N", so the active tab has more room. */
+.workspace-tab-strip[data-tab-squeezed] .workspace-tab-more-label { display: none; }
 
-.workspace-tab-scroll--fade-start:not(.workspace-tab-scroll--fade-end) {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 1.5rem, #000 100%);
-  mask-image: linear-gradient(to right, transparent, #000 1.5rem, #000 100%);
-}
+.workspace-tab-strip[data-tab-squeezed] .workspace-tab-more-count { display: inline; }
 
-.workspace-tab-scroll--fade-end:not(.workspace-tab-scroll--fade-start) {
-  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 1.5rem), transparent);
-  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 1.5rem), transparent);
+.workspace-tab-more-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .workspace-tab-plus { position: relative; flex: none; }
 
+/* The compact Command menu button of the app header (issue #128). */
+.workspace-command-button {
+  height: 2rem;
+  min-width: 2rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border: 1px solid rgb(var(--line-strong) / 0.45);
+  border-radius: var(--radius-6);
+  color: rgb(var(--content-secondary));
+  font-size: var(--type-label);
+}
+
+.workspace-command-button:hover {
+  background: rgb(var(--surface-raised));
+  color: rgb(var(--content-primary));
+}
+
+.workspace-command-button kbd { font-family: inherit; }
+
 .workspace-tab-plus-button {
   display: flex;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: max(24px, 1.75rem);
+  height: max(24px, 1.75rem);
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-6);
@@ -5225,6 +5453,18 @@ summary::marker {
   background: rgb(var(--surface-glass) / 0.97);
   box-shadow: 0 16px 40px rgb(var(--shadow-color) / 0.22);
   backdrop-filter: blur(18px);
+}
+
+/* Keep the overflow menu inside the strip and scroll its entries. */
+.workspace-tab-more-menu {
+  right: 0;
+  left: auto;
+  width: max-content;
+  min-width: min(220px, 100%);
+  max-width: min(22rem, 100%);
+  max-height: min(24rem, max(0px, calc(100dvh - 6rem - 14px)));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 /* The tab menu opens at the pointer (a right click on a tab). */
@@ -5587,8 +5827,16 @@ summary::marker {
 .workspace-header-meter[data-reserved="true"] {
   display: flex;
   box-sizing: border-box;
-  width: 16rem;
-  padding-left: 8px;
+  max-width: 24rem;
+  padding-left: 4px;
+}
+
+/* Issue #128, direction A: the amount first, then the "measured" badge.
+   Below 1260 px the meter shows "$X saved" (SessionSavingsMeter). */
+.workspace-header-meter .agent-session-savings-result strong {
+  order: -1;
+  color: rgb(var(--content-primary));
+  font-weight: 500;
 }
 
 .workspace-header-meter .agent-session-savings-meter-compact,
@@ -5612,6 +5860,47 @@ summary::marker {
 /* One line only: the header keeps its height. */
 .workspace-header-meter .agent-session-savings-compact-note { display: none; }
 
+/* Use the header width, which excludes the sidebar. The meter can take
+   up to 24rem. Leave room for one tab, the menu and the header controls
+   before placing the meter on the same line. */
+[data-app-header] { container: workspace-header / inline-size; }
+
+@container workspace-header (width < calc(132px + 42rem)) {
+  [data-app-header] > div:has(> .workspace-header-meter[data-reserved="true"]) {
+    --workspace-meter-line: 100%;
+    --workspace-meter-order: 1;
+    --workspace-meter-padding: 0px;
+  }
+}
+
+/* At the desktop minimum, keep two full titles at the default size. */
+@media (768px <= width < 1024px) {
+  [data-app-header] > div:has(> .workspace-header-meter[data-reserved="true"]) {
+    --workspace-meter-line: 100%;
+    --workspace-meter-order: 1;
+    --workspace-meter-padding: 0px;
+  }
+}
+
+@media (width >= 768px) {
+  [data-app-header] > div:has(> .workspace-header-meter[data-reserved="true"]) {
+    flex-wrap: wrap;
+  }
+
+  .workspace-header-meter[data-reserved="true"] {
+    order: var(--workspace-meter-order, 0);
+    flex-basis: var(--workspace-meter-line, auto);
+    max-width: var(--workspace-meter-line, 24rem);
+    padding-left: var(--workspace-meter-padding, 4px);
+    /* Reserve the second line on other tabs as well. */
+    min-height: 24px;
+  }
+}
+
+@media (width < 768px) {
+  .workspace-header-meter[data-reserved="true"] { display: none; }
+}
+
 .terminal-pane-savings {
   display: none;
   overflow-wrap: anywhere;
@@ -5621,9 +5910,11 @@ summary::marker {
   font-size: var(--type-meta);
 }
 
-/* Use one breakpoint for the header meter and the inline pane headline. */
-@media (max-width: 1023px) {
-  .workspace-header-meter[data-reserved="true"] { display: none; }
+/* With Diff open, show savings in the active pane instead of the header. */
+@media (width < 1024px) {
+  [data-app-header] > div:has(> .workspace-panel-toggle[aria-pressed="true"]) > .workspace-header-meter[data-reserved="true"] {
+    display: none;
+  }
   .terminal-pane-savings { display: block; }
 }
 
@@ -5877,7 +6168,7 @@ summary::marker {
 /* The inline rename field of a shell tab (double click). */
 .workspace-tab-rename {
   min-width: 0;
-  height: 1.375rem;
+  height: max(24px, 1.375rem);
   flex: 1 1 auto;
   padding: 0 6px;
   border: 1px solid rgb(var(--accent) / 0.45);
@@ -5892,7 +6183,8 @@ summary::marker {
 .workspace-run {
   position: relative;
   display: flex;
-  flex: none;
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 .workspace-run-main,
@@ -5906,6 +6198,7 @@ summary::marker {
 }
 
 .workspace-run-main {
+  min-width: 24px;
   max-width: 11rem;
   gap: 6px;
   padding: 0 10px;
@@ -5927,7 +6220,8 @@ summary::marker {
 }
 
 .workspace-run-more {
-  width: 1.75rem;
+  width: max(24px, 1.75rem);
+  flex: none;
   justify-content: center;
   border-left-width: 0;
   border-radius: 0 var(--radius-8) var(--radius-8) 0;
@@ -5952,6 +6246,7 @@ summary::marker {
    tab there. */
 .workspace-tab-strip-end {
   display: flex;
+  max-width: 100%;
   flex: none;
   align-items: center;
   margin-left: auto;
@@ -5960,7 +6255,7 @@ summary::marker {
 
 .workspace-tab-strip-end .workspace-run-main,
 .workspace-tab-strip-end .workspace-run-more {
-  height: 1.75rem;
+  height: max(24px, 1.75rem);
   font-size: var(--type-label);
 }
 
@@ -5977,76 +6272,6 @@ summary::marker {
 
 .project-tree-untabbed > .project-tree-row:hover { opacity: 1; }
 
-.project-tree-agents-pill > .project-tree-row { gap: 6px; }
-
-.project-tree-pill-label {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 8px;
-  border: 1px solid rgb(var(--surface-border) / 0.28);
-  border-radius: var(--radius-pill);
-  color: rgb(var(--content-secondary));
-  font-size: var(--type-meta);
-}
-
-/* Orca's agent summary chips: a state glyph, overlapped agent icons, and
-   a count of the agents without an icon. */
-.project-tree-chips {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  align-items: center;
-  gap: 4px;
-  overflow: hidden;
-}
-
-.project-tree-chip {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  height: 20px;
-  padding: 0 4px;
-  border: 1px solid rgb(var(--surface-border) / 0.28);
-  border-radius: var(--radius-6);
-  background: rgb(var(--surface-raised) / 0.7);
-}
-
-.project-tree-chip-icons {
-  display: inline-flex;
-  align-items: center;
-  padding-left: 2px;
-}
-
-.project-tree-chip-icon {
-  display: inline-flex;
-  width: 16px;
-  height: 16px;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgb(var(--surface-border) / 0.45);
-  border-radius: var(--radius-pill);
-  background: rgb(var(--surface-panel));
-}
-
-.project-tree-chip-icon + .project-tree-chip-icon { margin-left: -2px; }
-
-.project-tree-chip-extra {
-  flex: none;
-  color: rgb(var(--content-muted) / 0.8);
-  font-size: var(--type-meta);
-  font-variant-numeric: tabular-nums;
-}
-
-.project-tree-agents-pill > .project-tree-row:hover .project-tree-chip {
-  border-color: rgb(var(--surface-border) / 0.45);
-}
-
-.project-tree-agents-pill > .project-tree-row:hover .project-tree-pill-label {
-  border-color: rgb(var(--surface-border) / 0.45);
-  color: rgb(var(--content-primary));
-}
 
 /* The Agent sessions panel points to the tab of a conversation agent. */
 .agent-sessions-open-in-tab {
