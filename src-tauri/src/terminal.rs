@@ -56,7 +56,6 @@ const TERMINALS_STOPPING_ERROR: &str = "terminals are stopping";
 /// transcript keeps the history. The same Claude conversation does not start
 /// again until the supervisor that received the open settles it. The panel
 /// translates this exact text (`src/agentSessions.ts`).
-#[cfg(unix)]
 pub(crate) const UNCONFIRMED_OPEN_ERROR: &str = "Halv is waiting for the terminal supervisor to confirm whether the continued Claude session started. Its history is saved. Select Resume to check again; Halv starts it only once.";
 /// The supervisor confirmed that a continuation with a lost reply did not
 /// start, and that it will not start later.
