@@ -17,16 +17,20 @@ test.beforeEach(async ({ context, baseURL }) => {
 type Ipc = typeof import("../../src/ipc.ts").ipc;
 type CreateArgs = Parameters<Ipc["agent"]["terminalCreate"]>[0];
 type Created = AgentSession & { pinnedAccountId?: string };
-type Restart = NonNullable<HarnessTerminalRestartWindow["__harnessTerminalRestart"]> & { needsSignIn?: boolean };
+type Restart = NonNullable<HarnessTerminalRestartWindow["__harnessTerminalRestart"]> & { lostClaudeCredentials?: string };
 type Attempt = { args: CreateArgs; session?: Created; error?: string };
 type ProbeWindow = HarnessTerminalRestartWindow & {
   __harnessWalletState: WalletState;
+  __harnessClaudeAccountsWithoutCredentials?: string[];
   __installPaneLaunchProbe: () => Promise<void>;
   __paneLaunches: Attempt[];
 };
 
 const ACTIVE = "native-claude-work";
 const PIN = "native-claude-personal";
+const PIN_EMAIL = "auditor.personal@example.com";
+const NEEDS_LOGIN = "pinned_claude_account_needs_login";
+const RECONNECT_MESSAGE = "Sign in again to the same Claude account in Connections, then select Resume.";
 const PARKED_CONVERSATION = "audit-parked";
 const PARKED_SESSION = "parked-session";
 const PARKED_CLI = "cli-parked";
@@ -40,7 +44,9 @@ async function observeLaunches(page: Page, explicit = false) {
     if (saved) {
       const restart = JSON.parse(saved) as Restart;
       probe.__harnessTerminalRestart = restart;
-      if (restart.needsSignIn) wallet.claude.accounts.find((account) => account.id === pin)!.needsSignIn = true;
+      if (restart.lostClaudeCredentials) {
+        probe.__harnessClaudeAccountsWithoutCredentials = [restart.lostClaudeCredentials];
+      }
     }
     probe.__harnessWalletState = wallet;
     probe.__paneLaunches = [];
@@ -101,7 +107,7 @@ async function openAfterReload(page: Page, tabKey: string) {
   await strip(page).locator(`[data-workspace-tab-key="${tabKey}"]`).click();
 }
 
-test("the Claude launcher reattaches live and retries a cold pin without falling back to the active account", async ({ page }) => {
+test("a cold Claude pane resumes on its pin after reconnecting that account in Connections", async ({ page }) => {
   await observeLaunches(page, true);
   await openWorkspaceTabsWithShells(page);
   await treeRow(page, "project:2").click();
@@ -115,7 +121,8 @@ test("the Claude launcher reattaches live and retries a cold pin without falling
   const oldPane = body.locator(`.terminal-pane[data-terminal-session-id="${source.id}"]`);
   const card = body.locator(".terminal-exit-card");
   await expect(oldPane).toBeVisible();
-  await savedPane(page, source);
+  const paneId = await savedPane(page, source);
+  const panes = body.locator(".terminal-pane");
 
   await page.evaluate(async ({ source, restartKey, ipcPath }) => {
     const { ipc } = await import(ipcPath) as { ipc: Ipc };
@@ -130,54 +137,86 @@ test("the Claude launcher reattaches live and retries a cold pin without falling
   await expect(card).toHaveCount(0);
   expect(await launches(page)).toEqual([]);
 
-  await page.evaluate((restartKey) => {
+  await page.evaluate(({ restartKey, pin }) => {
     const restart = JSON.parse(sessionStorage.getItem(restartKey)!) as Restart;
     delete restart.live;
-    restart.needsSignIn = true;
+    // The managed account and its saved identity remain; only its local
+    // credentials are gone when the fixture starts the next renderer.
+    restart.lostClaudeCredentials = pin;
     sessionStorage.setItem(restartKey, JSON.stringify(restart));
-  }, RESTART_KEY);
+  }, { restartKey: RESTART_KEY, pin: PIN });
   await openAfterReload(page, tabKey);
   const resume = card.getByRole("button", { name: "Resume", exact: true });
-  const alert = body.locator('.terminal-error[role="alert"]');
-  await expect(alert).toBeVisible();
-  const alertText = await alert.innerText();
+  await expect(card).toContainText(RECONNECT_MESSAGE);
   await expect(oldPane).toHaveCount(1);
   await expect(resume).toBeEnabled();
-  await savedPane(page, source);
-  const failed = await launches(page);
-  expect(failed).not.toHaveLength(0);
-  expect(failed.every((attempt) => attempt.error === "pinned_claude_account_needs_login")).toBe(true);
+  expect(await savedPane(page, source)).toBe(paneId);
+  const automatic = await launches(page);
+  expect(automatic).toHaveLength(1);
+  expect(automatic[0]?.error).toBe(NEEDS_LOGIN);
 
-  // Repair the fixture account through its wallet IPC, not the renderer's
-  // retry. Keep A active even though finishing a sign-in temporarily selects B.
-  await page.evaluate(async ({ ipcPath, active, pin }) => {
-    const { ipc } = await import(ipcPath) as { ipc: Ipc };
-    const { pendingId } = await ipc.wallet.addLaunch({ provider: "claude" });
-    await ipc.wallet.addFinish({ provider: "claude", pendingId, targetAccountId: pin });
-    await ipc.wallet.select({ provider: "claude", accountId: active });
-  }, { ipcPath: IPC_PATH, active: ACTIVE, pin: PIN });
+  // Manual Resume also fails closed until B signs in. A remains usable.
+  await resume.click();
+  await expect.poll(async () => (await launches(page))[1]?.error).toBe(NEEDS_LOGIN);
+  await expect(resume).toBeEnabled();
+  const failed = await launches(page);
+  expect(failed).toHaveLength(2);
+
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await settings.getByRole("button", { name: /^AI connections/ }).click();
+  const accounts = settings.getByRole("group", { name: "Claude accounts", exact: true });
+  const active = accounts.getByRole("radio", { name: /^dev@acme\.example/ });
+  const pinned = accounts.getByRole("radio", { name: PIN_EMAIL });
+  const signInButton = accounts.getByRole("button", { name: `Sign in as ${PIN_EMAIL}`, exact: true });
+  await expect(active).toBeChecked();
+  await expect(pinned).toBeDisabled();
+  await signInButton.click();
+  const signIn = settings.getByRole("region", { name: "Add Claude account", exact: true });
+  await expect(signIn).toContainText(`In the terminal, sign in to Claude as ${PIN_EMAIL}.`);
+  await expect(signIn.locator(".terminal-pane")).toBeVisible();
+  // The click and Save handler are real renderer paths; the terminal login
+  // and successful credential write are simulated by the harness.
+  await signIn.getByRole("button", { name: "Save account", exact: true }).click();
+  await expect(signIn).toHaveCount(0);
+  await expect(signInButton).toHaveCount(0);
+  await expect(pinned).toHaveCount(1);
+  await expect(pinned).toBeEnabled();
+  // Select A again if reconnect made B active, so Resume cannot pass just
+  // by using the active account.
+  await active.check();
+  await expect(active).toBeChecked();
+  await settings.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(settings).toHaveCount(0);
+  await expect(resume).toBeEnabled();
+  expect(await launches(page)).toEqual(failed);
   await resume.click();
   await expect(card).toHaveCount(0);
   await expect(oldPane).toHaveCount(0);
   const attempts = await launches(page);
-  expect(attempts.length).toBeGreaterThan(failed.length);
+  expect(attempts).toHaveLength(failed.length + 1);
   for (const { args } of attempts) {
     expectResumeOnly(args, source.id, source.cliSessionId);
   }
   const replacement = attempts.at(-1)?.session;
   expect(replacement).toMatchObject({ accountId: PIN, pinnedAccountId: PIN, cliSessionId: source.cliSessionId });
   await expect(body.locator(`.terminal-pane[data-terminal-session-id="${replacement!.id}"]`)).toBeVisible();
-  await savedPane(page, replacement!);
-  const activeAfterRetry = await page.evaluate(async (ipcPath) => {
+  expect(await savedPane(page, replacement!)).toBe(paneId);
+  await expect(panes).toHaveCount(1);
+  const walletAfterRetry = await page.evaluate(async (ipcPath) => {
     const { ipc } = await import(ipcPath) as { ipc: Ipc };
-    return (await ipc.wallet.list()).claude.activeId;
+    return (await ipc.wallet.list()).claude;
   }, IPC_PATH);
-  expect(activeAfterRetry).toBe(ACTIVE);
-  // A subsequent cold start can resolve the replacement's saved pin with
-  // no manual Resume and with A still active in the seeded wallet.
+  expect(walletAfterRetry.activeId).toBe(ACTIVE);
+  expect(walletAfterRetry.accounts.map(({ id }) => id)).toEqual(
+    nativeWalletState().claude.accounts.map(({ id }) => id),
+  );
+  // Subsequent reloads reset the mock Wallet. Carry the healthy fixture
+  // forward and check that the renderer persisted the replacement binding.
   await page.evaluate((restartKey) => {
     const restart = JSON.parse(sessionStorage.getItem(restartKey)!) as Restart;
-    delete restart.needsSignIn;
+    delete restart.lostClaudeCredentials;
     sessionStorage.setItem(restartKey, JSON.stringify(restart));
   }, RESTART_KEY);
   await openAfterReload(page, tabKey);
@@ -189,9 +228,8 @@ test("the Claude launcher reattaches live and retries a cold pin without falling
   expect(cold!.session?.accountId).toBe(PIN);
   await expect(body.locator(`.terminal-pane[data-terminal-session-id="${cold!.session!.id}"]`)).toBeVisible();
   await expect(card).toHaveCount(0);
-
-  expect(alertText).toMatch(/sign in/i);
-  expect(alertText).not.toContain("pinned_claude_account_needs_login");
+  expect(await savedPane(page, cold!.session!)).toBe(paneId);
+  await expect(panes).toHaveCount(1);
 });
 
 test("a same-pane limit continuation changes the native pin used by a later cold Resume", async ({ page }) => {

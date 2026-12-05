@@ -7532,23 +7532,43 @@ fn previous_terminal_claude_pin(
     storage: &Storage,
     req: &mut SessionRequest,
 ) -> AgentSessionResult<Option<TerminalClaudePin>> {
-    // A limit continuation is a distinct native-authorized account change.
-    // It checks and stops the live source; an ordinary resume never does.
-    if req.limit_continuation.is_some() {
-        return Ok(None);
-    }
-    let Some(previous) = req.previous_session_id.as_deref() else {
-        return Ok(None);
-    };
     let unsafe_resume = || PINNED_CLAUDE_UNSAFE.to_string();
+    let pending = match (req.agent_kind, req.resume_cli_session_id.as_deref()) {
+        (AgentKind::Claude, Some(cli_id)) => storage
+            .terminal_claude_open_intent(cli_id)
+            .map_err(|_| unsafe_resume())?,
+        _ => None,
+    };
+    // An unresolved replacement is recovered only by Resume, never by
+    // replaying the refusal or starting a different account or surface.
+    if req.limit_continuation.is_some() || req.previous_session_id.is_none() {
+        return if pending.is_some() {
+            Err(unsafe_resume())
+        } else {
+            Ok(None)
+        };
+    }
     let binding = storage
-        .latest_terminal_claude_binding(previous)
+        .latest_terminal_claude_binding(
+            req.previous_session_id
+                .as_deref()
+                .ok_or_else(unsafe_resume)?,
+        )
         .map_err(|_| unsafe_resume())?;
-    let Some(pin) = storage
-        .terminal_claude_pin(&binding)
-        .map_err(|_| unsafe_resume())?
-    else {
-        return Ok(None);
+    let recovering = pending.is_some();
+    let pin = if let Some((source, pin)) = pending {
+        if source != binding {
+            return Err(unsafe_resume());
+        }
+        pin
+    } else {
+        let Some(pin) = storage
+            .terminal_claude_pin(&binding)
+            .map_err(|_| unsafe_resume())?
+        else {
+            return Ok(None);
+        };
+        pin
     };
     let row = storage
         .get_agent_session(&binding)
@@ -7560,7 +7580,7 @@ fn previous_terminal_claude_pin(
         || row.agent_kind != AgentKind::Claude.storage_name()
         || row.mode != SessionMode::TerminalEmbedded.storage_name()
         || row.lane != SessionLaneKind::ClaudeSubscription.storage_name()
-        || row.account_id.as_deref() != Some(pin.account_id.as_str())
+        || (!recovering && row.account_id.as_deref() != Some(pin.account_id.as_str()))
         || row.cwd != req.cwd
         || row.project_id != req.project_id
         || row.conversation_id != req.conversation.id
@@ -7907,6 +7927,38 @@ impl SessionLauncher<'_> {
                     })
                     .flatten();
                 let spawn = || {
+                    // The destination must survive loss of the Open reply or
+                    // of the SQLite binding commit. Store only native intent;
+                    // never store the prompt or authorize a replay.
+                    if prepared.clean_environment || prepared.pinned_resume {
+                        let source = prepared
+                            .previous_session_id
+                            .as_deref()
+                            .ok_or(PINNED_CLAUDE_UNSAFE)?;
+                        let cli_id = prepared
+                            .resume_cli_session_id
+                            .as_deref()
+                            .ok_or(PINNED_CLAUDE_UNSAFE)?;
+                        let account = prepared
+                            .launch_account
+                            .as_ref()
+                            .ok_or(PINNED_CLAUDE_UNSAFE)?;
+                        if !self
+                            .storage
+                            .record_terminal_claude_open_intent(
+                                cli_id,
+                                source,
+                                &TerminalClaudePin {
+                                    account_id: account.id.clone().ok_or(PINNED_CLAUDE_UNSAFE)?,
+                                    permission_mode: prepared.permission_mode.clone(),
+                                    subscription_only: prepared.clean_environment,
+                                },
+                            )
+                            .map_err(|_| PINNED_CLAUDE_UNSAFE)?
+                        {
+                            return Err(PINNED_CLAUDE_UNSAFE.into());
+                        }
+                    }
                     terminal::spawn_terminal(
                         self.app.clone(),
                         terminals,
@@ -8152,7 +8204,7 @@ pub async fn agent_terminal_create(
     };
     // Reject simultaneous replacements of this native conversation. Do not
     // hold an asynchronous preflight against unrelated panes.
-    let _resume = if agent_kind == AgentKind::Claude && previous_session_id.is_some() {
+    let _resume = if agent_kind == AgentKind::Claude {
         resume_cli_session_id
             .as_deref()
             .map(ClaudePaneResumeClaim::take)
@@ -12622,8 +12674,41 @@ mod tests {
             previous_terminal_claude_pin(&storage, &mut request).unwrap(),
             None
         );
-        // A continuation was committed natively, but the renderer still
-        // points to the original session. Use the confirmed replacement.
+        // Crash barrier before the binding transaction: the old layout and
+        // source (effective account A, no explicit pin) are unchanged.
+        let cli_id = launch_record.cli_session_id.unwrap();
+        let pending = TerminalClaudePin {
+            account_id: "test-b".into(),
+            permission_mode: "read_only".into(),
+            subscription_only: true,
+        };
+        storage
+            .upsert_agent_session_with_account(&launch_record, Some("test-a"))
+            .unwrap();
+        assert!(storage
+            .record_terminal_claude_open_intent(cli_id, launch_record.id, &pending)
+            .unwrap());
+        drop(storage);
+        let storage = Storage::open(&path).unwrap();
+        assert_eq!(storage.terminal_claude_pin(launch_record.id).unwrap(), None);
+        assert_eq!(
+            storage
+                .latest_terminal_claude_binding(launch_record.id)
+                .unwrap(),
+            launch_record.id
+        );
+        assert_eq!(
+            previous_terminal_claude_pin(&storage, &mut request).unwrap(),
+            Some(pending)
+        );
+        request.previous_session_id = None;
+        assert!(previous_terminal_claude_pin(&storage, &mut request).is_err());
+        request.previous_session_id = Some(launch_record.id.into());
+        request.initial_prompt = Some("must not replay".into());
+        assert!(previous_terminal_claude_pin(&storage, &mut request).is_err());
+        request.initial_prompt = None;
+        // Crash barrier after commit but before renderer saves the layout:
+        // select the native successor without another account switch.
         let replacement = AgentSessionRecord {
             id: "confirmed-replacement",
             ..launch_record
@@ -12644,6 +12729,7 @@ mod tests {
             .unwrap();
         drop(storage);
         let storage = Storage::open(&path).expect("saved pin should reopen");
+        assert_eq!(storage.terminal_claude_open_intent(cli_id).unwrap(), None);
         // A save using the old write shape doesn't touch the additive data.
         storage
             .upsert_agent_session_with_account(&launch_record, Some("test-b"))

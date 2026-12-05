@@ -30,6 +30,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[cfg(unix)]
+use tauri::Manager;
 use tauri::{AppHandle, Emitter};
 
 mod input;
@@ -1407,12 +1409,21 @@ impl TerminalManager {
     }
 
     #[cfg(unix)]
+    fn has_confirmed_open_binding(&self, id: &str, storage: &Storage) -> bool {
+        !self.unconfirmed_opens.contains(id)
+            || storage
+                .terminal_claude_pin(id)
+                .is_ok_and(|pin| pin.is_some())
+    }
+
+    #[cfg(unix)]
     pub fn adopt_supervised_sessions(&self, app: &AppHandle) {
         let app_version = app.package_info().version.to_string();
         if let Err(error) = self.adopt_supervised_sessions_with_sink(
             &app_version,
             terminal_event_sink(app),
             supervisor_connection_event_sink(app),
+            |id| self.has_confirmed_open_binding(id, &app.state::<Storage>()),
         ) {
             eprintln!("failed to adopt supervised terminals: {error}");
         }
@@ -1568,6 +1579,7 @@ impl TerminalManager {
         app_version: &str,
         sink: TerminalEventSink,
         supervisor_sink: SupervisorConnectionEventSink,
+        has_binding: impl Fn(&str) -> bool,
     ) -> TerminalResult<()> {
         let app_data_dir = self.supervisor_app_data_dir()?;
         let socket = crate::supervisor_link::socket_path(&app_data_dir);
@@ -1587,6 +1599,11 @@ impl TerminalManager {
         };
         let summaries = client.list()?;
         for summary in summaries {
+            // An accepted Open proves a process exists, not that it owns
+            // the pane. Leave the journal entry for scoped Resume to settle.
+            if !has_binding(&summary.id) {
+                continue;
+            }
             let mut record = match serde_json::from_value::<TerminalSession>(summary.meta.clone()) {
                 Ok(record) => record,
                 Err(error) => {
@@ -4024,7 +4041,17 @@ pub(crate) fn terminal_restore_shell(
 #[tauri::command]
 pub fn terminal_list(
     manager: tauri::State<'_, TerminalManager>,
+    _storage: tauri::State<'_, Storage>,
 ) -> TerminalResult<Vec<TerminalSession>> {
+    #[cfg(unix)]
+    {
+        Ok(manager
+            .list()
+            .into_iter()
+            .filter(|row| manager.has_confirmed_open_binding(&row.id, &_storage))
+            .collect())
+    }
+    #[cfg(not(unix))]
     Ok(manager.list())
 }
 
@@ -7470,6 +7497,7 @@ mod tests {
                 "integration-test",
                 Arc::new(|_| {}),
                 Arc::new(|_| {}),
+                |_| true,
             )
             .expect("running terminal should be adopted");
         wait_until("adopted output", Duration::from_secs(5), || {
@@ -8509,6 +8537,15 @@ mod tests {
             id: &str,
             cli_session_id: &str,
         ) -> TerminalResult<TerminalSession> {
+            launch_unsettled(manager, id, cli_session_id)
+                .inspect(|_| manager.settle_unconfirmed_open(id))
+        }
+
+        fn launch_unsettled(
+            manager: &TerminalManager,
+            id: &str,
+            cli_session_id: &str,
+        ) -> TerminalResult<TerminalSession> {
             spawn_supervised_terminal(
                 manager,
                 continuation_record(id),
@@ -8521,7 +8558,6 @@ mod tests {
                 Some(cli_session_id.to_string()),
                 true,
             )
-            .inspect(|_| manager.settle_unconfirmed_open(id))
         }
 
         fn listed(supervisor: &InProcessSupervisor) -> Vec<SessionSummary> {
@@ -8593,6 +8629,105 @@ mod tests {
             );
             assert_eq!(listed(&supervisor)[0].status, SessionStatus::Running);
             stop(&supervisor, id);
+        }
+
+        #[test]
+        fn adoption_requires_the_committed_pane_binding_after_open() {
+            use crate::storage::{AgentSessionRecord, TerminalClaudePin};
+
+            for committed in [false, true] {
+                for exited in [false, true] {
+                    let supervisor = Arc::new(InProcessSupervisor::new());
+                    let proxy = Proxy::start(&supervisor);
+                    let first = manager_on(&proxy);
+                    let db = proxy.dir.join("sessions.db");
+                    let storage = Storage::open(&db).unwrap();
+                    let id = "replacement";
+                    let child = launch_unsettled(&first, id, CLI_SESSION).unwrap();
+                    if exited {
+                        let closed = supervisor.connect(APP_VERSION).unwrap().close(id).unwrap();
+                        assert_eq!(closed.status, SessionStatus::Exited);
+                    }
+                    if committed {
+                        let row = AgentSessionRecord {
+                            id,
+                            agent_kind: "claude",
+                            lane: "claude_subscription",
+                            mode: "terminal_embedded",
+                            ponytail_mode: None,
+                            project_id: None,
+                            conversation_id: None,
+                            cwd: "/tmp",
+                            cli_session_id: Some(CLI_SESSION),
+                            custom_title: None,
+                            default_title: "Claude 1",
+                            generated_title: None,
+                            ai_vault_title: None,
+                            ai_vault_session_id: None,
+                            generation: 0,
+                            status: "running",
+                            created_at: "2026-12-05T00:00:00Z",
+                            last_active_at: "2026-12-05T00:00:00Z",
+                            exit_code: None,
+                        };
+                        let pin = TerminalClaudePin {
+                            account_id: "test-b".into(),
+                            permission_mode: "read_only".into(),
+                            subscription_only: true,
+                        };
+                        storage
+                            .upsert_agent_session_launch(
+                                &row,
+                                Some("test-b"),
+                                None,
+                                Some(&pin),
+                                Some("old-layout"),
+                            )
+                            .unwrap();
+                    }
+                    drop(storage);
+                    let storage = Storage::open(&db).unwrap();
+                    let restarted = manager_on(&proxy);
+                    restarted
+                        .adopt_supervised_sessions_with_sink(
+                            APP_VERSION,
+                            Arc::new(|_| {}),
+                            Arc::new(|_| {}),
+                            |id| restarted.has_confirmed_open_binding(id, &storage),
+                        )
+                        .unwrap();
+                    assert_eq!(restarted.list().len(), usize::from(committed && !exited));
+                    assert_eq!(
+                        storage
+                            .latest_terminal_claude_binding("old-layout")
+                            .unwrap(),
+                        if committed { id } else { "old-layout" }
+                    );
+                    if committed && !exited {
+                        assert_eq!(restarted.session(id).unwrap().pid, child.pid);
+                        assert_eq!(listed(&supervisor).len(), 1);
+                        assert_eq!(
+                            restarted.settle_unconfirmed_opens(
+                                APP_VERSION,
+                                Some(CLI_SESSION),
+                                true
+                            ),
+                            Err(RUNNING_CONTINUATION_ERROR.into())
+                        );
+                    } else {
+                        assert_eq!(
+                            restarted.settle_unconfirmed_opens(
+                                APP_VERSION,
+                                Some(CLI_SESSION),
+                                true
+                            ),
+                            Ok(())
+                        );
+                        assert!(listed(&supervisor).is_empty());
+                    }
+                    stop(&supervisor, id);
+                }
+            }
         }
 
         #[test]

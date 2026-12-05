@@ -40,6 +40,7 @@ import type {
   AgentSessionEvent,
 } from "../agentSessions";
 import type {
+  WalletAccount,
   WalletProvider,
   WalletStaleSession,
   WalletState,
@@ -682,6 +683,7 @@ export class FixtureTransport implements Transport {
   // False until agent_cli_install in the "claude-missing" fixture.
   private claudeCliInstalled = true;
   private wallet: WalletState = halvWalletState();
+  private readonly claudeAccountsWithoutCredentials: Set<string>;
   private walletPendingCount = 0;
   private agentLoginCount = 0;
   // Agent panes that still run an old account (wallet_stale_sessions).
@@ -826,11 +828,11 @@ export class FixtureTransport implements Transport {
         : new URLSearchParams(window.location.search).get("remote"),
     );
     // A spec can seed Halv's own wallet before the app starts (#126).
-    const seededWallet =
-      typeof window === "undefined"
-        ? undefined
-        : (window as HarnessWalletSeedWindow).__harnessWalletState;
-    if (seededWallet) this.wallet = clone(seededWallet);
+    const walletSeed = typeof window === "undefined"
+      ? undefined
+      : (window as HarnessWalletSeedWindow);
+    if (walletSeed?.__harnessWalletState) this.wallet = clone(walletSeed.__harnessWalletState);
+    this.claudeAccountsWithoutCredentials = new Set(walletSeed?.__harnessClaudeAccountsWithoutCredentials);
     // The fixture database resets on reload. A test can carry one launch's
     // conversation and, for a live reattach, its two supervisor-facing rows.
     const terminalRestart = typeof window === "undefined"
@@ -2885,18 +2887,20 @@ export class FixtureTransport implements Transport {
         return id;
       }
       case "wallet_list":
-        return clone(this.wallet);
+        return this.walletSnapshot();
       case "wallet_select": {
         const provider = stringArg(args, "provider") as WalletProvider;
         const nextId = nullableStringArg(args, "accountId");
         if (nextId !== null) {
           const account = this.wallet[provider].accounts.find((account) => account.id === nextId);
           if (!account) throw new Error("That account is no longer in the wallet.");
-          if (account.needsSignIn) throw new Error("Sign in to this account before selecting it.");
+          if (this.walletAccountNeedsSignIn(provider, account)) {
+            throw new Error("Sign in to this account before selecting it.");
+          }
           if (account.folderMissing) throw new Error("The account folder is missing.");
         }
         this.wallet[provider].activeId = nextId;
-        const state = clone(this.wallet);
+        const state = this.walletSnapshot();
         void this.emit("wallet-changed", state);
         return { state, staleSessions: this.liveStaleSessions() };
       }
@@ -2928,7 +2932,9 @@ export class FixtureTransport implements Transport {
         const accounts = this.wallet[provider].accounts;
         // By default the fixture signs in with the selected account.
         const targetAccountId = nullableStringArg(args, "targetAccountId");
-        const placeholder = accounts.findIndex((account) => account.needsSignIn && account.id === targetAccountId);
+        const placeholder = accounts.findIndex((account) =>
+          account.id === targetAccountId && this.walletAccountNeedsSignIn(provider, account),
+        );
         if (targetAccountId !== null && placeholder < 0) throw new Error("wallet-sign-in-mismatch");
         // A test can set the e-mail of the next new account.
         const nextEmail = (globalThis as typeof globalThis & { __harnessWalletAddEmail?: string }).__harnessWalletAddEmail;
@@ -2949,11 +2955,12 @@ export class FixtureTransport implements Transport {
         };
         if (placeholder < 0) accounts.push(signedIn);
         else accounts[placeholder] = signedIn;
+        if (provider === "claude") this.claudeAccountsWithoutCredentials.delete(id);
         this.wallet[provider].activeId = id;
         // As in Rust: the new account is active, and its login signs the
         // CLI lane in. The first Claude account adds the Claude models.
         this.agentLogins.add(provider);
-        const state = clone(this.wallet);
+        const state = this.walletSnapshot();
         void this.emit("wallet-changed", state);
         return { state, added: true };
       }
@@ -2967,7 +2974,8 @@ export class FixtureTransport implements Transport {
           (account) => account.id !== accountId,
         );
         if (providerState.activeId === accountId) providerState.activeId = null;
-        const state = clone(this.wallet);
+        if (provider === "claude") this.claudeAccountsWithoutCredentials.delete(accountId);
+        const state = this.walletSnapshot();
         void this.emit("wallet-changed", state);
         return state;
       }
@@ -3101,7 +3109,9 @@ export class FixtureTransport implements Transport {
           pinnedAccountId = requestedId;
         } else if (requestedId) {
           const account = this.wallet.claude.accounts.find((entry) => entry.id === requestedId);
-          if (account?.needsSignIn) throw new Error("pinned_claude_account_needs_login");
+          if (account && this.walletAccountNeedsSignIn("claude", account)) {
+            throw new Error("pinned_claude_account_needs_login");
+          }
           if (!account || account.folderMissing) throw new Error("pinned_claude_account_unavailable");
           if (!account.managed) throw new Error("pinned_claude_account_unsafe");
           pinnedAccountId = account.id;
@@ -3754,6 +3764,22 @@ export class FixtureTransport implements Transport {
     return clone(this.appUpdate);
   }
 
+  private walletAccountNeedsSignIn(provider: WalletProvider, account: WalletAccount) {
+    return account.needsSignIn === true || (
+      provider === "claude" && account.managed && !account.folderMissing &&
+      this.claudeAccountsWithoutCredentials.has(account.id)
+    );
+  }
+
+  private walletSnapshot() {
+    // Expose the reconnect action without changing the saved account record.
+    const state = clone(this.wallet);
+    for (const account of state.claude.accounts) {
+      if (this.walletAccountNeedsSignIn("claude", account)) account.needsSignIn = true;
+    }
+    return state;
+  }
+
   /** Marks the finished turns of a pane as read, as the Rust store does. */
   // A stopped pane no longer runs the old account.
   /** As Rust: the active account has a native login. */
@@ -3763,7 +3789,9 @@ export class FixtureTransport implements Transport {
 
   private walletActiveNeedsSignIn(provider: WalletProvider) {
     const { activeId, accounts } = this.wallet[provider];
-    return accounts.some((account) => account.id === activeId && account.needsSignIn === true);
+    return accounts.some((account) =>
+      account.id === activeId && this.walletAccountNeedsSignIn(provider, account),
+    );
   }
 
   private liveStaleSessions() {
@@ -5345,6 +5373,8 @@ export type HarnessTerminalRestartWindow = Window & {
 
 type HarnessWalletSeedWindow = typeof window & {
   __harnessWalletState?: WalletState;
+  // Loss of local credentials is independent of legacy account metadata.
+  __harnessClaudeAccountsWithoutCredentials?: string[];
 };
 
 // A spec can script one outcome per send (null uses the successful stream).

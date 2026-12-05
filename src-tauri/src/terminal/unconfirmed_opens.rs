@@ -392,6 +392,10 @@ impl UnconfirmedOpenJournal {
         Ok(())
     }
 
+    pub fn contains(&self, id: &str) -> bool {
+        self.lock().opens.iter().any(|open| open.id == id)
+    }
+
     #[cfg(test)]
     pub fn opens(&self) -> Vec<UnconfirmedOpen> {
         self.lock().opens.clone()

@@ -11,6 +11,7 @@
 //! Legacy links stay in the registry until the user signs in again or removes them.
 
 mod claude;
+mod claude_reconnect;
 mod codex;
 mod files;
 mod launches;
@@ -103,6 +104,7 @@ impl WalletProvider {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct AccountIdentity {
     pub email: String,
+    pub claude_account_uuid: Option<String>,
     /// Claude organization UUID, or ChatGPT account (workspace) ID.
     pub organization_id: Option<String>,
     pub organization_name: Option<String>,
@@ -198,6 +200,8 @@ impl ProviderRegistry {
 struct AccountRecord {
     id: String,
     email: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claude_account_uuid: Option<String>,
     #[serde(default)]
     organization_id: Option<String>,
     #[serde(default)]
@@ -226,6 +230,7 @@ impl AccountRecord {
         Self {
             id,
             email: identity.email,
+            claude_account_uuid: identity.claude_account_uuid,
             organization_id: identity.organization_id,
             organization_name: identity.organization_name,
             plan: identity.plan,
@@ -686,9 +691,12 @@ impl Wallet {
                 .accounts
                 .iter()
                 .map(|account| {
-                    let needs_sign_in = account.requires_sign_in();
+                    let requires_sign_in = account.requires_sign_in();
                     let home = self.account_home(provider, account);
-                    let missing = !needs_sign_in && !home.is_dir();
+                    let missing = !requires_sign_in && !home.is_dir();
+                    let needs_sign_in = requires_sign_in
+                        || (provider == WalletProvider::Claude
+                            && self.claude_reconnect_needed(account));
                     // Read the current login only from a native account folder.
                     let live = (!needs_sign_in && !missing)
                         .then(|| live_identity(provider, &home))
@@ -790,6 +798,14 @@ impl Wallet {
         }
         if self.folder_owner(provider, id).is_some() {
             return Ok(true);
+        }
+        if provider == WalletProvider::Claude {
+            if let Some(account) = target_account_id
+                .and_then(|target| self.find(provider, target))
+                .filter(|account| account.managed())
+            {
+                return self.finish_claude_reconnect(id, account);
+            }
         }
         let home = self.home(provider, id);
         let Some(mut identity) = read_identity(provider, &home) else {

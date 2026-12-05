@@ -1790,6 +1790,12 @@ impl Storage {
                     previous_session_id
                 ],
             )?;
+            // Confirm the binding and retire the recovery intent together.
+            transaction.execute(
+                "DELETE FROM terminal_claude_open_intents
+                 WHERE cli_session_id = ?1 AND source_session_id = ?2",
+                params![session.cli_session_id, previous_session_id],
+            )?;
         }
         let next_turn_index = match previous_session_id.filter(|previous| *previous != session.id) {
             Some(previous) => Self::move_agent_session_turns(&transaction, previous, session.id)?,
@@ -1868,6 +1874,63 @@ impl Storage {
                 [previous],
                 |row| row.get(0),
             )
+            .map_err(StorageError::from)
+    }
+
+    /// Record an authorized destination before Open. It is not a pane binding.
+    /// A retry may only use the same scope, destination and subscription gate.
+    pub(crate) fn record_terminal_claude_open_intent(
+        &self,
+        cli_session_id: &str,
+        source_session_id: &str,
+        pin: &TerminalClaudePin,
+    ) -> StorageResult<bool> {
+        let changed = self
+            .connection
+            .lock()
+            .expect("storage lock poisoned")
+            .execute(
+                "INSERT INTO terminal_claude_open_intents
+                 (cli_session_id, source_session_id, account_id, permission_mode, subscription_only)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(cli_session_id) DO UPDATE SET permission_mode = excluded.permission_mode
+             WHERE source_session_id = excluded.source_session_id
+               AND account_id = excluded.account_id
+               AND subscription_only = excluded.subscription_only",
+                params![
+                    cli_session_id,
+                    source_session_id,
+                    pin.account_id,
+                    pin.permission_mode,
+                    pin.subscription_only
+                ],
+            )?;
+        Ok(changed == 1)
+    }
+
+    pub(crate) fn terminal_claude_open_intent(
+        &self,
+        cli_session_id: &str,
+    ) -> StorageResult<Option<(String, TerminalClaudePin)>> {
+        self.connection
+            .lock()
+            .expect("storage lock poisoned")
+            .query_row(
+                "SELECT source_session_id, account_id, permission_mode, subscription_only
+             FROM terminal_claude_open_intents WHERE cli_session_id = ?1",
+                [cli_session_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        TerminalClaudePin {
+                            account_id: row.get(1)?,
+                            permission_mode: row.get(2)?,
+                            subscription_only: row.get(3)?,
+                        },
+                    ))
+                },
+            )
+            .optional()
             .map_err(StorageError::from)
     }
 
@@ -6362,6 +6425,13 @@ pub(crate) fn run_migrations(connection: &Connection) -> StorageResult<()> {
                 permission_mode TEXT NOT NULL,
                 subscription_only INTEGER NOT NULL CHECK (subscription_only IN (0, 1)),
                 replaces_session_id TEXT UNIQUE CHECK (replaces_session_id <> session_id)
+            );
+            CREATE TABLE IF NOT EXISTS terminal_claude_open_intents (
+                cli_session_id TEXT PRIMARY KEY,
+                source_session_id TEXT NOT NULL,
+                account_id TEXT NOT NULL,
+                permission_mode TEXT NOT NULL,
+                subscription_only INTEGER NOT NULL CHECK (subscription_only IN (0, 1))
             )",
         )?;
         apply_conversation_agent_backend_migration(connection)?;

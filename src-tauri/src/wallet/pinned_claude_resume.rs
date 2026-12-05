@@ -83,6 +83,7 @@ pub(super) fn resolve(
         if read_identity(provider, &home).is_some_and(|identity| {
             (!record.email.trim().is_empty() && !record.email.trim().eq_ignore_ascii_case(&identity.email))
                 || matches!((&record.organization_id, &identity.organization_id), (Some(saved), Some(current)) if saved != current)
+                || matches!((&record.claude_account_uuid, &identity.claude_account_uuid), (Some(saved), Some(current)) if saved != current)
         }) {
             return Err("pinned_claude_account_identity_changed".to_string());
         }
@@ -142,7 +143,7 @@ pub(crate) fn with_current_pinned_claude_account<T>(
 
 /// Read only this profile's store. State metadata can survive logout and is
 /// not proof of a login. This does not check remote revocation.
-fn has_local_login(home: &Path, service: &str) -> bool {
+pub(super) fn has_local_login(home: &Path, service: &str) -> bool {
     let contents = match claude::read_keychain(service) {
         Ok(Some(contents)) => contents,
         Ok(None) => {
@@ -153,10 +154,11 @@ fn has_local_login(home: &Path, service: &str) -> bool {
         }
         Err(()) => return false,
     };
-    let Ok(credentials) = serde_json::from_str::<Value>(&contents) else {
-        return false;
-    };
-    let oauth = &credentials["claudeAiOauth"];
+    serde_json::from_str::<Value>(&contents)
+        .is_ok_and(|credentials| usable_oauth(&credentials["claudeAiOauth"]))
+}
+
+pub(super) fn usable_oauth(oauth: &Value) -> bool {
     let has_token = |field| {
         oauth[field]
             .as_str()

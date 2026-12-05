@@ -153,7 +153,7 @@ pub(super) fn read_identity(state_file: &Path) -> Option<AccountIdentity> {
     identity_from_state(&state)
 }
 
-fn identity_from_state(state: &Value) -> Option<AccountIdentity> {
+pub(super) fn identity_from_state(state: &Value) -> Option<AccountIdentity> {
     let account = state.get("oauthAccount")?.as_object()?;
     let text = |key: &str| {
         account
@@ -165,6 +165,7 @@ fn identity_from_state(state: &Value) -> Option<AccountIdentity> {
     };
     Some(AccountIdentity {
         email: text("emailAddress")?,
+        claude_account_uuid: text("accountUuid"),
         organization_id: text("organizationUuid"),
         organization_name: text("organizationName"),
         plan: None,
