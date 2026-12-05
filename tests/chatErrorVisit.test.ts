@@ -14,6 +14,7 @@ const makeHandlers = (scope: Record<string, unknown>) => {
   const source = [
     "chatViewKey", "resetChatVisit", "updateChatVisit", "currentChatVisit",
     "publishChatError", "captureChatError", "flushConversationDraft", "sendMessage",
+    "chatSendIsHandoffBlocked", "chatSendIsPending",
     "sendIntoConversationTerminal", "handleCancel", "liveHandoffStopFor", "stopReattachedHandoff",
   ].map((name) => {
     const start = app.search(new RegExp(`\\n  (?:async )?function ${name}\\(`));
@@ -47,6 +48,7 @@ for (const reopen of [false, true]) {
       },
       conversationTargetForNewInput: () => currentConversationIdRef.current,
       reattachedHandoffs: { current: new Map() },
+      chatRouteIsHeld: () => false,
       liveHandoffStops: { current: new Map() },
       replaying: { current: new Set<string>() },
       conversationTurnKey: (id: string) => id,
@@ -141,7 +143,9 @@ for (const stopBeforeSend of [true, false]) {
       chatVisitRef: { current: { key: "chat:a", visit: 0 } },
       workspaceBusyRetryRef: { current: null }, setChatBanner: noOp,
       conversationTargetForNewInput: () => a.id, currentConversationIdRef: { current: a.id },
-      reattachedHandoffs: { current: new Map() }, replaying: { current: new Set() },
+      reattachedHandoffs: { current: new Map() },
+      chatRouteIsHeld: () => false,
+      replaying: { current: new Set() },
       conversationTurnKey: (id: string) => id, conversationTurnState: () => turn,
       conversationSendRoute: () => "send",
       conversationTurnStore: {

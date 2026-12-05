@@ -1850,6 +1850,7 @@
   "The source terminal pane is unavailable.": "The source terminal pane is unavailable.",
   "The split agent terminal did not start.": "The split agent terminal did not start.",
   "The step that failed (download, signature check, or install)": "失敗的步驟（下載、簽章檢查或安裝）",
+  "The subscription route was not confirmed. Choose a model before sending again.": "未能確認訂閱路由。請先選擇模型，再重新傳送。",
   "The suggested task asks for analysis, not file changes.": "建議的任務要求進行分析，不修改檔案。",
   "The tab could not close: {error}": "無法關閉分頁：{error}",
   "The task stopped before a result arrived. You can try again.": "任務在產生結果前停止了。你可以重試。",
