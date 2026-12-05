@@ -244,6 +244,223 @@ fn reconnect_signed_out_native_account_in_place_without_switching() {
     });
 }
 
+const LEGACY_ACTIVE: &str = "111111111111";
+const LEGACY_PINNED: &str = "222222222222";
+const LEGACY_PINNED_EMAIL: &str = "pinned@example.invalid";
+const LEGACY_PINNED_ORG: &str = "org-b";
+const LEGACY_PINNED_UUID: &str = "65b25d58-f931-4da0-a065-27700f43bba5";
+const LOGGED_OUT_STATE: &str = r#"{"localData":{"keep":true}}"#;
+
+fn legacy_native_wallet(scratch: &Scratch) -> Wallet {
+    let wallet = scratch.open();
+    let provider = WalletProvider::Claude;
+    for id in [LEGACY_ACTIVE, LEGACY_PINNED] {
+        fs::create_dir_all(wallet.home(provider, id)).unwrap();
+        wallet.write_marker(provider, id, id).unwrap();
+    }
+    // The v1.0.7 AccountRecord has no claudeAccountUuid field. Neither
+    // record was created through this version's finish_add.
+    let accounts = [
+        [LEGACY_ACTIVE, "active@example.invalid", "org-a"],
+        [LEGACY_PINNED, LEGACY_PINNED_EMAIL, LEGACY_PINNED_ORG],
+    ]
+    .map(|[id, email, org]| {
+        json!({
+            "id": id, "email": email, "organizationId": org,
+            "organizationName": "Org", "plan": null,
+            "createdAt": "2026-12-01T00:00:00Z", "updatedAt": "2026-12-01T00:00:00Z"
+        })
+    });
+    fs::write(
+        wallet.root.join(REGISTRY_FILE),
+        json!({
+            "version": 1,
+            "claude": {"activeId": LEGACY_ACTIVE, "accounts": accounts},
+            "codex": {"activeId": null, "accounts": []}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    scratch.open()
+}
+
+fn write_legacy_profile_identity(home: &Path, email: &str, org: &str, uuid: &str) {
+    fs::write(
+        home.join(".claude.json"),
+        json!({"oauthAccount": {
+            "emailAddress": email, "organizationUuid": org, "accountUuid": uuid
+        }})
+        .to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn legacy_profile_first_explicit_launch_survives_complete_logout() {
+    let scratch = Scratch::new("legacy-explicit-launch-reconnect");
+    let mut wallet = legacy_native_wallet(&scratch);
+    let provider = WalletProvider::Claude;
+    let home = wallet.home(provider, LEGACY_PINNED);
+    write_legacy_profile_identity(
+        &home,
+        LEGACY_PINNED_EMAIL,
+        LEGACY_PINNED_ORG,
+        LEGACY_PINNED_UUID,
+    );
+    write_oauth(&home, json!({"accessToken": "fixture-before-logout"}));
+    let credentials = home.join(".credentials.json");
+    let state = home.join(".claude.json");
+    let registry = wallet.root.join(REGISTRY_FILE);
+    let previous_credentials = fs::read(&credentials).unwrap();
+    let previous_state = fs::read(&state).unwrap();
+    let previous_registry = fs::read(&registry).unwrap();
+    let native_id = "4f7b81c1-7cd6-43d2-b80a-dd7a293d7f52";
+    let transcript = format!("projects/-fixture-project/{native_id}.jsonl");
+    fs::create_dir_all(home.join("projects/-fixture-project")).unwrap();
+    let history = b"private transcript of the explicit launch";
+
+    let active_home = wallet.home(provider, LEGACY_ACTIVE);
+    write_legacy_profile_identity(
+        &active_home,
+        "active@example.invalid",
+        "org-a",
+        "d4e61ff8-b289-4d6b-88ef-4e8406233cac",
+    );
+    write_oauth(&active_home, json!({"accessToken": "fixture-active"}));
+    // Wallet reads, the effective account, and old-pin resume do not seed
+    // proof. Only the commit check for a new explicit pin does.
+    assert!(!wallet.provider_state(provider).accounts[1].needs_sign_in);
+    let active = resolve_launch(Some(&wallet), provider, None).unwrap();
+    assert_eq!(active.id.as_deref(), Some(LEGACY_ACTIVE));
+    assert!(!active.pinned);
+    assert!(resume(&wallet, LEGACY_PINNED).is_ok());
+    let account = resolve_launch(Some(&wallet), provider, Some(LEGACY_PINNED)).unwrap();
+    assert_eq!(fs::read(&registry).unwrap(), previous_registry);
+    assert!(account.pinned);
+    assert_eq!(account.claude_credential_location().unwrap().0, home);
+    wallet.ensure_claude_pane_launch_account(&account).unwrap();
+    fs::write(home.join(&transcript), history).unwrap();
+    assert_eq!(fs::read(&credentials).unwrap(), previous_credentials);
+    assert_eq!(fs::read(&state).unwrap(), previous_state);
+
+    // Complete CLI logout removes both the OAuth credentials and account
+    // state. Reopen the Wallet to require durable proof, not a process cache.
+    fs::remove_file(&credentials).unwrap();
+    fs::write(&state, LOGGED_OUT_STATE).unwrap();
+    drop(wallet);
+    let mut wallet = scratch.open();
+    assert_eq!(
+        resume(&wallet, LEGACY_PINNED).err().as_deref(),
+        Some("pinned_claude_account_needs_login")
+    );
+    assert!(wallet.provider_state(provider).accounts[1].needs_sign_in);
+
+    let other = wallet.begin_add(provider).unwrap();
+    write_legacy_profile_identity(
+        &other.home,
+        LEGACY_PINNED_EMAIL,
+        LEGACY_PINNED_ORG,
+        "65b25d58-f931-4da0-a065-27700f43bba6",
+    );
+    write_oauth(&other.home, json!({"accessToken": "fixture-other-user"}));
+    assert_eq!(
+        wallet.finish_add(provider, &other.id, Some(LEGACY_PINNED)),
+        Err("wallet-sign-in-mismatch".into())
+    );
+    assert!(!credentials.exists());
+    assert_eq!(fs::read_to_string(&state).unwrap(), LOGGED_OUT_STATE);
+
+    let pending = wallet.begin_add(provider).unwrap();
+    write_legacy_profile_identity(
+        &pending.home,
+        LEGACY_PINNED_EMAIL,
+        LEGACY_PINNED_ORG,
+        LEGACY_PINNED_UUID,
+    );
+    write_oauth(&pending.home, json!({"accessToken": "fixture-reconnected"}));
+    assert_eq!(
+        wallet.finish_add(provider, &pending.id, Some(LEGACY_PINNED)),
+        Ok(true)
+    );
+    let wallet = scratch.open();
+    assert_eq!(wallet.active_id(provider).as_deref(), Some(LEGACY_ACTIVE));
+    let resumed_home = resume(&wallet, LEGACY_PINNED)
+        .unwrap()
+        .claude_credential_location()
+        .unwrap()
+        .0;
+    assert_eq!(resumed_home, home);
+    assert_eq!(fs::read(resumed_home.join(&transcript)).unwrap(), history);
+    assert!(!active_home.join(&transcript).exists());
+    let mut expected: serde_json::Value = serde_json::from_slice(&previous_registry).unwrap();
+    expected["claude"]["accounts"][1]["claudeAccountUuid"] = json!(LEGACY_PINNED_UUID);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&fs::read(registry).unwrap()).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn legacy_profile_without_proof_cannot_reconnect_after_complete_logout() {
+    let provider = WalletProvider::Claude;
+    for (email, org, uuid, has_credentials) in [
+        (
+            LEGACY_PINNED_EMAIL,
+            LEGACY_PINNED_ORG,
+            LEGACY_PINNED_UUID,
+            false,
+        ),
+        (LEGACY_PINNED_EMAIL, LEGACY_PINNED_ORG, " ", true),
+        (
+            "other@example.invalid",
+            LEGACY_PINNED_ORG,
+            LEGACY_PINNED_UUID,
+            true,
+        ),
+        (LEGACY_PINNED_EMAIL, "other-org", LEGACY_PINNED_UUID, true),
+    ] {
+        let scratch = Scratch::new("legacy-no-proof");
+        let mut wallet = legacy_native_wallet(&scratch);
+        let home = wallet.home(provider, LEGACY_PINNED);
+        write_legacy_profile_identity(&home, email, org, uuid);
+        if has_credentials {
+            write_oauth(&home, json!({"accessToken": "fixture-only"}));
+        }
+        let registry = wallet.root.join(REGISTRY_FILE);
+        let before = fs::read(&registry).unwrap();
+        let account = resolve_launch(Some(&wallet), provider, Some(LEGACY_PINNED)).unwrap();
+        wallet.ensure_claude_pane_launch_account(&account).unwrap();
+        assert_eq!(fs::read(&registry).unwrap(), before);
+
+        let credentials = home.join(".credentials.json");
+        if has_credentials {
+            fs::remove_file(&credentials).unwrap();
+        }
+        let state = home.join(".claude.json");
+        fs::write(&state, LOGGED_OUT_STATE).unwrap();
+        let pending = wallet.begin_add(provider).unwrap();
+        write_legacy_profile_identity(
+            &pending.home,
+            LEGACY_PINNED_EMAIL,
+            LEGACY_PINNED_ORG,
+            LEGACY_PINNED_UUID,
+        );
+        write_oauth(&pending.home, json!({"accessToken": "fixture-only"}));
+        assert_eq!(
+            wallet.finish_add(provider, &pending.id, Some(LEGACY_PINNED)),
+            Err("wallet-sign-in-identity-unavailable".into())
+        );
+        assert!(!pending.home.exists());
+        assert!(!credentials.exists());
+        assert_eq!(fs::read_to_string(&state).unwrap(), LOGGED_OUT_STATE);
+        assert_eq!(fs::read(&registry).unwrap(), before);
+        assert_eq!(
+            resume(&wallet, LEGACY_PINNED).err().as_deref(),
+            Some("pinned_claude_account_needs_login")
+        );
+    }
+}
+
 #[test]
 fn native_reconnect_keeps_shared_projects_and_restores_only_missing_login_state() {
     let scratch = Scratch::new("native-reconnect-shared-projects");

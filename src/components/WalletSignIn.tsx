@@ -114,9 +114,12 @@ export function useWalletSignIn({ prepare, onConnectionsChanged, onTerminalSessi
     } catch (cause) {
       void dismissLoginTerminal(current.terminalId);
       setWalletAdd(null);
-      setWalletAddMessage(errorText(cause) === "wallet-sign-in-mismatch"
+      const message = errorText(cause);
+      setWalletAddMessage(message === "wallet-sign-in-mismatch"
         ? t("The sign-in did not match the account you chose. Try again.")
-        : errorText(cause));
+        : message === "wallet-sign-in-identity-unavailable"
+          ? t("Halv could not verify this Claude account’s identity. Your panes and history are unchanged.")
+          : message);
     } finally {
       walletAddSavingRef.current = false;
       setWalletAddPending(false);

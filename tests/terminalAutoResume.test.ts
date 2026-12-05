@@ -192,6 +192,29 @@ test("terminal adopts a saved pane by CLI session id", () => {
   assert.equal(createdPaneCount, 0);
 });
 
+test("a published replacement reuses the original pane in a stale layout", () => {
+  const neighbor = terminalSession("unrelated-shell", "running");
+  const replacement = terminalSession("confirmed-replacement", "running");
+  const bindings = { "logical-pane": "old-launch", "neighbor-pane": neighbor.id };
+  const restored = { "logical-pane": { cliSessionId: "native-claude-id" } };
+  const noNewPane = () => assert.fail("an unproven Open must not add a pane");
+  const beforeCommit = reconcileListedTerminalPanes(
+    [neighbor], bindings, restored, [], new Set(), noNewPane,
+  );
+  assert.deepEqual(beforeCommit.paneSessionIds, bindings);
+  assert.equal(beforeCommit.appendablePaneIds.size, 0);
+  const afterCommit = reconcileListedTerminalPanes(
+    [neighbor, replacement], bindings, restored,
+    [{ session: { id: replacement.id, cliSessionId: "native-claude-id" } }],
+    new Set(), noNewPane,
+  );
+  assert.deepEqual(afterCommit.paneSessionIds, {
+    "logical-pane": replacement.id,
+    "neighbor-pane": neighbor.id,
+  });
+  assert.deepEqual([...afterCommit.appendablePaneIds], ["logical-pane"]);
+});
+
 test("four live terminals ignore four stale failed terminals", () => {
   const liveRows = Array.from({ length: 4 }, (_, index) =>
     terminalSession(`terminal-live-${index}`, "running"),

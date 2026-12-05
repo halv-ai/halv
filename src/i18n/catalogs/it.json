@@ -751,6 +751,7 @@
   "Halv could not safely resume this terminal on its selected Claude account. The saved terminal remains unchanged.": "Halv non ha potuto riprendere il terminale in sicurezza con l’account Claude selezionato. Il terminale salvato resta invariato.",
   "Halv could not start the terminal supervisor. Saved agent sessions will resume from their transcripts; in-flight work may be lost.": "Halv could not start the terminal supervisor. Saved agent sessions will resume from their transcripts; in-flight work may be lost.",
   "Halv could not switch Claude accounts": "Halv non è riuscito a cambiare account Claude",
+  "Halv could not verify this Claude account’s identity. Your panes and history are unchanged.": "Halv non ha potuto verificare l’identità di questo account Claude. I pannelli e la loro cronologia non sono cambiati.",
   "Halv couldn't start its local proxy. Restart it to try again.": "Halv couldn't start its local proxy. Restart it to try again.",
   "Halv counts the dollars that the same work would cost at API list prices.": "Halv conta i dollari che lo stesso lavoro costerebbe ai prezzi di listino dell’API.",
   "Halv creates checkpoints for sessions that use a Git repository.": "Halv crea checkpoint per le sessioni che usano un repository Git.",

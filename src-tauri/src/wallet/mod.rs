@@ -1771,8 +1771,14 @@ pub(crate) fn ensure_claude_pane_launch_account(expected: &SessionAccount) -> Re
 }
 
 impl Wallet {
-    fn ensure_claude_pane_launch_account(&self, expected: &SessionAccount) -> Result<(), String> {
+    fn ensure_claude_pane_launch_account(
+        &mut self,
+        expected: &SessionAccount,
+    ) -> Result<(), String> {
         let unavailable = || "pinned_claude_account_unavailable".to_string();
+        if expected.provider != WalletProvider::Claude || !expected.pinned {
+            return Err(unavailable());
+        }
         let id = expected.id.as_deref().ok_or_else(unavailable)?;
         if id == SYSTEM_ACCOUNT_ID {
             return Ok(());
@@ -1783,14 +1789,13 @@ impl Wallet {
         else {
             return Err(unavailable());
         };
-        if expected
+        if !expected
             .claude_credential_location()
             .is_some_and(|(path, _)| path == home)
         {
-            Ok(())
-        } else {
-            Err(unavailable())
+            return Err(unavailable());
         }
+        self.retain_claude_account_uuid(id, &home)
     }
 }
 

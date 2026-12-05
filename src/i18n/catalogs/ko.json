@@ -751,6 +751,7 @@
   "Halv could not safely resume this terminal on its selected Claude account. The saved terminal remains unchanged.": "Halv가 선택한 Claude 계정으로 이 터미널을 안전하게 재개하지 못했습니다. 저장된 터미널은 변경되지 않았습니다.",
   "Halv could not start the terminal supervisor. Saved agent sessions will resume from their transcripts; in-flight work may be lost.": "Halv could not start the terminal supervisor. Saved agent sessions will resume from their transcripts; in-flight work may be lost.",
   "Halv could not switch Claude accounts": "Halv가 Claude 계정을 전환하지 못했습니다",
+  "Halv could not verify this Claude account’s identity. Your panes and history are unchanged.": "Halv에서 이 Claude 계정의 신원을 확인하지 못했습니다. 터미널 창과 기록은 변경되지 않았습니다.",
   "Halv couldn't start its local proxy. Restart it to try again.": "Halv couldn't start its local proxy. Restart it to try again.",
   "Halv counts the dollars that the same work would cost at API list prices.": "Halv는 같은 작업을 API 정가로 처리했을 때의 비용을 달러로 셉니다.",
   "Halv creates checkpoints for sessions that use a Git repository.": "Halv는 Git 저장소를 사용하는 세션의 체크포인트를 생성합니다.",

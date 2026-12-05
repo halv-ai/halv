@@ -13,11 +13,62 @@ use std::{
 
 const CLAUDE: WalletProvider = WalletProvider::Claude;
 const MISMATCH: &str = "wallet-sign-in-mismatch";
+const NO_PROOF: &str = "wallet-sign-in-identity-unavailable";
 const UNAVAILABLE: &str = "Halv could not reconnect this Claude account safely.";
 const OAUTH: &str = "claudeAiOauth";
 const CREDENTIALS: &str = ".credentials.json";
 
 impl Wallet {
+    /// A full logout can erase the state file's account UUID. Keep it in
+    /// the Wallet before launching a new explicit pane pin, but only from
+    /// this managed profile's own usable login and matching account state.
+    pub(super) fn retain_claude_account_uuid(
+        &mut self,
+        id: &str,
+        home: &Path,
+    ) -> Result<(), String> {
+        let Some(index) = self
+            .provider(CLAUDE)
+            .accounts
+            .iter()
+            .position(|a| a.id == id)
+        else {
+            return Ok(());
+        };
+        let account = &self.provider(CLAUDE).accounts[index];
+        if account.claude_account_uuid.is_some()
+            || self.owned_claude_home(account.folder_name(), id).as_deref() != Some(home)
+        {
+            return Ok(());
+        }
+        let Some(identity) = claude::state_file(Some(home))
+            .and_then(|path| read_optional(&path).ok().flatten())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .and_then(|state| claude::identity_from_state(&state))
+        else {
+            return Ok(());
+        };
+        let Some(uuid) = identity.claude_account_uuid else {
+            return Ok(());
+        };
+        if !account.email.trim().eq_ignore_ascii_case(&identity.email)
+            || account
+                .organization_id
+                .as_ref()
+                .is_some_and(|saved| identity.organization_id.as_ref() != Some(saved))
+            || !LoginStore::read(home, &claude::keychain_service(Some(home)))
+                .is_ok_and(|login| login.usable())
+        {
+            return Ok(());
+        }
+        self.provider_mut(CLAUDE).accounts[index].claude_account_uuid = Some(uuid);
+        if let Err(error) = self.save() {
+            self.provider_mut(CLAUDE).accounts[index].claude_account_uuid = None;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub(super) fn claude_reconnect_needed(&self, account: &AccountRecord) -> bool {
         account.managed()
             && self
@@ -61,7 +112,7 @@ impl Wallet {
         let result = reconnect(account, &pending, &target);
         // Only the temporary sign-in folder is disposable. Keep an unfinished
         // login for the next Save, just as in the normal Add flow.
-        if matches!(result, Ok(true) | Err(MISMATCH)) {
+        if matches!(result, Ok(true) | Err(MISMATCH | NO_PROOF)) {
             self.discard_folder(CLAUDE, pending_id);
         }
         result.map_err(str::to_owned)
@@ -87,13 +138,6 @@ fn reconnect(account: &AccountRecord, pending: &Path, target: &Path) -> Result<b
     let Some(identity) = claude::identity_from_state(&pending_state) else {
         return Ok(false);
     };
-    if !identity.email.eq_ignore_ascii_case(&account.email)
-        || account.organization_id.as_ref().is_some_and(|saved| {
-            saved.trim().is_empty() || identity.organization_id.as_ref() != Some(saved)
-        })
-    {
-        return Err(MISMATCH);
-    }
     let mut pending_login = LoginStore::read(pending, &pending_service)?;
     if !pending_login.usable() {
         return Ok(false);
@@ -111,9 +155,14 @@ fn reconnect(account: &AccountRecord, pending: &Path, target: &Path) -> Result<b
     let saved_uuid = account.claude_account_uuid.as_deref();
     // A name, email or organization is not a stable user identity. A
     // legacy record may instead prove the UUID with its surviving state.
-    if saved_uuid
-        .or(local_uuid)
-        .is_none_or(|uuid| account_uuid(new_account) != Some(uuid))
+    let Some(expected_uuid) = saved_uuid.or(local_uuid) else {
+        return Err(NO_PROOF);
+    };
+    if !identity.email.eq_ignore_ascii_case(&account.email)
+        || account.organization_id.as_ref().is_some_and(|saved| {
+            saved.trim().is_empty() || identity.organization_id.as_ref() != Some(saved)
+        })
+        || account_uuid(new_account) != Some(expected_uuid)
         || matches!((saved_uuid, local_uuid), (Some(saved), Some(local)) if saved != local)
         || (old_account.is_some()
             && !claude::identity_from_state(&state).is_some_and(|old| {

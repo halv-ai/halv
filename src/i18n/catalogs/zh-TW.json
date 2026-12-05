@@ -751,6 +751,7 @@
   "Halv could not safely resume this terminal on its selected Claude account. The saved terminal remains unchanged.": "Halv 無法使用選取的 Claude 帳號安全地恢復此終端機。已儲存的終端機保持不變。",
   "Halv could not start the terminal supervisor. Saved agent sessions will resume from their transcripts; in-flight work may be lost.": "Halv could not start the terminal supervisor. Saved agent sessions will resume from their transcripts; in-flight work may be lost.",
   "Halv could not switch Claude accounts": "Halv 無法切換 Claude 帳戶",
+  "Halv could not verify this Claude account’s identity. Your panes and history are unchanged.": "Halv 無法驗證此 Claude 帳戶的身分。你的終端機窗格和歷史記錄未變更。",
   "Halv couldn't start its local proxy. Restart it to try again.": "Halv couldn't start its local proxy. Restart it to try again.",
   "Halv counts the dollars that the same work would cost at API list prices.": "Halv 統計同樣的工作按 API 定價需要花費的美元。",
   "Halv creates checkpoints for sessions that use a Git repository.": "Halv 會為使用 Git 儲存庫的工作階段建立檢查點。",

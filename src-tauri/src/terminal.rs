@@ -38,7 +38,7 @@ mod input;
 #[cfg(unix)]
 mod unconfirmed_opens;
 #[cfg(unix)]
-use unconfirmed_opens::{FileJournalStore, UnconfirmedOpen, UnconfirmedOpenJournal};
+use unconfirmed_opens::{FileJournalStore, OpenState, UnconfirmedOpen, UnconfirmedOpenJournal};
 
 use input::{InputGate, InputOrder, InputQueue, InputRequest, InputSink};
 pub(crate) use input::{TerminalInputReservation, TerminalInputStamp};
@@ -1416,7 +1416,7 @@ impl TerminalManager {
         let opens = self.unconfirmed_opens.opens_of(cli_id);
         if opens
             .iter()
-            .any(|open| !self.has_confirmed_open_binding(&open.id, storage))
+            .any(|open| !Self::has_confirmed_claude_pin(&open.id, storage))
             && !storage
                 .terminal_claude_open_intent(cli_id)
                 .is_ok_and(|intent| intent.is_some())
@@ -1430,11 +1430,42 @@ impl TerminalManager {
     }
 
     #[cfg(unix)]
-    fn has_confirmed_open_binding(&self, id: &str, storage: &Storage) -> bool {
-        !self.unconfirmed_opens.contains(id)
-            || storage
-                .terminal_claude_pin(id)
-                .is_ok_and(|pin| pin.is_some())
+    fn has_confirmed_claude_pin(id: &str, storage: &Storage) -> bool {
+        storage
+            .terminal_claude_pin(id)
+            .is_ok_and(|pin| pin.is_some())
+    }
+
+    #[cfg(unix)]
+    fn can_publish(&self, terminal: &TerminalSession, storage: &Storage) -> bool {
+        match self.unconfirmed_opens.open_state(&terminal.id) {
+            OpenState::Clear => true,
+            OpenState::Pending => Self::has_confirmed_claude_pin(&terminal.id, storage),
+            // Only the native Claude launcher journals an Open. Supervisor
+            // metadata is set by Halv, not by the child. Other terminals
+            // cannot be the hidden replacement.
+            OpenState::Unknown if terminal.agent_kind.as_deref() != Some("claude") => true,
+            // The journal lost its IDs. Require the exact committed row,
+            // not a match by Claude ID. #157 saves that row and its pin in
+            // one transaction. A legacy launch may have a row without a pin.
+            OpenState::Unknown => storage.get_agent_session(&terminal.id).is_ok_and(|row| {
+                row.is_some_and(|row| {
+                    row.agent_kind == "claude"
+                        && row.mode == "terminal_embedded"
+                        && row.cwd == terminal.cwd
+                        && row.project_id == terminal.project_id
+                        && row.conversation_id == terminal.conversation_id
+                })
+            }),
+        }
+    }
+
+    #[cfg(unix)]
+    fn list_published(&self, storage: &Storage) -> Vec<TerminalSession> {
+        self.list()
+            .into_iter()
+            .filter(|row| self.can_publish(row, storage))
+            .collect()
     }
 
     #[cfg(unix)]
@@ -1444,7 +1475,7 @@ impl TerminalManager {
             &app_version,
             terminal_event_sink(app),
             supervisor_connection_event_sink(app),
-            |id| self.has_confirmed_open_binding(id, &app.state::<Storage>()),
+            |row| self.can_publish(row, &app.state::<Storage>()),
         ) {
             eprintln!("failed to adopt supervised terminals: {error}");
         }
@@ -1600,7 +1631,7 @@ impl TerminalManager {
         app_version: &str,
         sink: TerminalEventSink,
         supervisor_sink: SupervisorConnectionEventSink,
-        has_binding: impl Fn(&str) -> bool,
+        can_publish: impl Fn(&TerminalSession) -> bool,
     ) -> TerminalResult<()> {
         let app_data_dir = self.supervisor_app_data_dir()?;
         let socket = crate::supervisor_link::socket_path(&app_data_dir);
@@ -1620,11 +1651,6 @@ impl TerminalManager {
         };
         let summaries = client.list()?;
         for summary in summaries {
-            // An accepted Open proves a process exists, not that it owns
-            // the pane. Leave the journal entry for scoped Resume to settle.
-            if !has_binding(&summary.id) {
-                continue;
-            }
             let mut record = match serde_json::from_value::<TerminalSession>(summary.meta.clone()) {
                 Ok(record) => record,
                 Err(error) => {
@@ -1636,6 +1662,11 @@ impl TerminalManager {
                 }
             };
             apply_supervisor_summary(&mut record, &summary);
+            // An accepted Open proves a process exists, not that it owns
+            // the pane. Do not attach it or emit its events without proof.
+            if !can_publish(&record) {
+                continue;
+            }
             match summary.status {
                 SessionStatus::Running => {
                     let attach_socket = socket.clone();
@@ -1796,7 +1827,10 @@ impl TerminalManager {
     ) -> TerminalResult<T> {
         let live = self.list();
         #[cfg(unix)]
-        let unconfirmed = self.unconfirmed_opens.unsettled_cli_ids();
+        let unconfirmed = self
+            .unconfirmed_opens
+            .unsettled_cli_ids()
+            .ok_or(crate::wallet::CLAUDE_ACCOUNT_PANES_UNKNOWN)?;
         #[cfg(not(unix))]
         let unconfirmed = [];
         let persistence = self
@@ -4089,11 +4123,7 @@ pub fn terminal_list(
 ) -> TerminalResult<Vec<TerminalSession>> {
     #[cfg(unix)]
     {
-        Ok(manager
-            .list()
-            .into_iter()
-            .filter(|row| manager.has_confirmed_open_binding(&row.id, &_storage))
-            .collect())
+        Ok(manager.list_published(&_storage))
     }
     #[cfg(not(unix))]
     Ok(manager.list())
@@ -8759,7 +8789,7 @@ mod tests {
                             APP_VERSION,
                             Arc::new(|_| {}),
                             Arc::new(|_| {}),
-                            |id| restarted.has_confirmed_open_binding(id, &storage),
+                            |row| restarted.can_publish(row, &storage),
                         )
                         .unwrap();
                     assert_eq!(restarted.list().len(), usize::from(committed && !exited));
@@ -8794,6 +8824,177 @@ mod tests {
                     stop(&supervisor, id);
                 }
             }
+        }
+
+        #[test]
+        fn unreadable_journal_hides_only_unproven_terminals_across_restarts() {
+            use crate::storage::{AgentSessionRecord, TerminalClaudePin};
+
+            let supervisor = Arc::new(InProcessSupervisor::new());
+            let proxy = Proxy::start(&supervisor);
+            let first = manager_on(&proxy);
+            let db = proxy.dir.join("sessions.db");
+            let source = "old-layout";
+            let replacement = "uncommitted-replacement";
+            let neighbor = "unrelated-shell";
+            let scope = "panel:global";
+            let pin = TerminalClaudePin {
+                account_id: "test-b".into(),
+                permission_mode: "read_only".into(),
+                subscription_only: true,
+            };
+            let row = |id| AgentSessionRecord {
+                id,
+                agent_kind: "claude",
+                lane: "claude_subscription",
+                mode: "terminal_embedded",
+                ponytail_mode: None,
+                project_id: None,
+                conversation_id: None,
+                cwd: "/tmp",
+                cli_session_id: Some(CLI_SESSION),
+                custom_title: None,
+                default_title: "Claude 1",
+                generated_title: None,
+                ai_vault_title: None,
+                ai_vault_session_id: None,
+                generation: 0,
+                status: if id == source { "exited" } else { "running" },
+                created_at: "2026-12-05T00:00:00Z",
+                last_active_at: "2026-12-05T00:00:00Z",
+                exit_code: None,
+            };
+            let layout =
+                serde_json::json!({"tabs": [{"id": "pane-tab", "paneId": "logical-pane"}]});
+            let mut persisted = TerminalPersistence::open(&proxy.dir).unwrap();
+            persisted
+                .save_panel(
+                    scope.into(),
+                    layout.clone(),
+                    vec![serde_json::from_value(serde_json::json!({
+                        "paneId": "logical-pane", "sessionId": source,
+                        "projectName": "fixture", "cwd": "/tmp", "executionProfile": "full_access",
+                        "agentKind": "claude", "laneKind": "claude_subscription",
+                        "cliSessionId": CLI_SESSION, "cols": 80, "rows": 24,
+                    }))
+                    .unwrap()],
+                    &HashMap::new(),
+                )
+                .unwrap();
+            let storage = Storage::open(&db).unwrap();
+            storage.upsert_agent_session(&row(source)).unwrap();
+            assert!(storage
+                .record_terminal_claude_open_intent(CLI_SESSION, source, &pin)
+                .unwrap());
+            let child = launch_unsettled(&first, replacement, CLI_SESSION).unwrap();
+            let shell = spawn_supervised_terminal(
+                &first,
+                test_terminal_record(neighbor, None, "running", None),
+                Path::new("/tmp"),
+                ResolvedCommand {
+                    program: PathBuf::from("/bin/cat"),
+                    args: Vec::new(),
+                    env: Vec::new(),
+                    env_remove: Vec::new(),
+                    clean_environment: false,
+                },
+                APP_VERSION.to_string(),
+                Arc::new(|_| {}),
+                Arc::new(|_| {}),
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+            let journal_path = proxy.dir.join(unconfirmed_opens::UNCONFIRMED_OPENS_FILE);
+            let unreadable = b"{\"opens\":[";
+            std::fs::write(&journal_path, unreadable).unwrap();
+            drop(storage);
+            drop(first);
+
+            for committed in [false, true] {
+                let storage = Storage::open(&db).unwrap();
+                if committed {
+                    // Do not save the renderer's new layout. Also exercise
+                    // reconstruction from the quarantine file alone.
+                    std::fs::remove_file(&journal_path).unwrap();
+                    storage
+                        .upsert_agent_session_launch(
+                            &row(replacement),
+                            Some("test-b"),
+                            None,
+                            Some(&pin),
+                            Some(source),
+                        )
+                        .unwrap();
+                }
+                let restarted = manager_on(&proxy);
+                restarted
+                    .adopt_supervised_sessions_with_sink(
+                        APP_VERSION,
+                        Arc::new(|_| {}),
+                        Arc::new(|_| {}),
+                        |row| restarted.can_publish(row, &storage),
+                    )
+                    .unwrap();
+
+                assert_eq!(restarted.session(neighbor).unwrap().pid, shell.pid);
+                assert_eq!(
+                    restarted.session(replacement).ok().map(|row| row.pid),
+                    committed.then_some(child.pid)
+                );
+                assert_eq!(
+                    restarted.list_published(&storage).len(),
+                    if committed { 2 } else { 1 }
+                );
+                assert_eq!(
+                    storage.latest_terminal_claude_binding(source).unwrap(),
+                    if committed { replacement } else { source }
+                );
+                assert_eq!(
+                    storage.terminal_claude_open_intent(CLI_SESSION).unwrap(),
+                    (!committed).then_some((
+                        source.into(),
+                        TerminalClaudePin {
+                            account_id: pin.account_id.clone(),
+                            permission_mode: pin.permission_mode.clone(),
+                            subscription_only: pin.subscription_only,
+                        }
+                    ))
+                );
+                let panel = TerminalPersistence::open(&proxy.dir)
+                    .unwrap()
+                    .panel(scope)
+                    .unwrap();
+                assert_eq!(panel.layout, layout);
+                assert_eq!(panel.panes.len(), 1);
+                assert_eq!(panel.panes[0].session_id, source);
+                assert_eq!(panel.panes[0].pane_id, "logical-pane");
+                assert_eq!(
+                    restarted.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION), true),
+                    Err(UNKNOWN_OPENS_ERROR.into())
+                );
+                assert_eq!(
+                    restarted.with_claude_pane_references(|_, _| Ok(())),
+                    Err(crate::wallet::CLAUDE_ACCOUNT_PANES_UNKNOWN.into())
+                );
+                assert_eq!(listed(&supervisor).len(), 2);
+                assert_eq!(proxy.cancels(), 0);
+                let quarantined = unreadable_journals(&proxy.dir);
+                assert_eq!(quarantined.len(), 1);
+                assert_eq!(quarantined[0].1, unreadable);
+            }
+            wait_until("fake CLI output", TEST_TIMEOUT, || {
+                scrollback(&supervisor, replacement).contains(CONTINUE_PROMPT)
+            });
+            assert_eq!(
+                scrollback(&supervisor, replacement)
+                    .matches(CONTINUE_PROMPT)
+                    .count(),
+                1
+            );
+            stop(&supervisor, replacement);
+            stop(&supervisor, neighbor);
         }
 
         #[test]
