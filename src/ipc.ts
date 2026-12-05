@@ -817,7 +817,7 @@ export interface IpcContract {
   preferences_set_analytics_consent: { args: AnalyticsConsentArgs; result: AppPreferences };
   preferences_set_claude_subscription_proxy: { args: ClaudeSubscriptionProxyArgs; result: AppPreferences };
   preferences_set_headroom_enabled: { args: HeadroomEnabledArgs; result: AppPreferences };
-  preferences_set_conversation_defaults: { args: ConversationDefaultsArgs; result: AppPreferences };
+  preferences_set_conversation_defaults: { args: ConversationDefaultsArgs | { autoContinueAtUsageLimit: boolean }; result: AppPreferences };
   preferences_set_keyboard_shortcuts: { args: KeyboardShortcutsArgs; result: AppPreferences };
   preferences_set_memories_enabled: { args: MemoriesEnabledArgs; result: AppPreferences };
   preferences_set_notifications: { args: NotificationsArgs; result: AppPreferences };

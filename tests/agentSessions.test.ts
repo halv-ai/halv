@@ -16,6 +16,10 @@ import {
   agentSessionProModeCaption,
   buildAgentSessionLane,
   claimAgentSessionProModeHint,
+  CONTINUATION_CANCELLED_ERROR,
+  CONTINUATION_RUNNING_ERROR,
+  CONTINUATION_UNCONFIRMED_ERROR,
+  CONTINUATION_UNKNOWN_ERROR,
   defaultLaneKindForAgent,
   defaultLaneSelectionForAgent,
   emptyAgentSessionsState,
@@ -41,6 +45,22 @@ test("resume errors translate a missing transcript without exposing the backend 
   assert.equal(resumeErrorMessage(cause, t), message);
   assert.equal(resumeErrorMessage(new Error(cause), t), message);
   assert.equal(resumeErrorMessage(new Error("offline"), t), "offline");
+});
+
+test("limit continuation launch errors match the native texts and translate", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const native = (await readFile(new URL("../src-tauri/src/terminal.rs", import.meta.url), "utf8"))
+    .replace(/&str =\s+"/g, '&str = "');
+  const t = (message: string) => `Traduzido: ${message}`;
+  for (const [name, text] of [
+    ["UNCONFIRMED_OPEN_ERROR", CONTINUATION_UNCONFIRMED_ERROR],
+    ["CANCELLED_OPEN_ERROR", CONTINUATION_CANCELLED_ERROR],
+    ["RUNNING_CONTINUATION_ERROR", CONTINUATION_RUNNING_ERROR],
+    ["UNKNOWN_OPENS_ERROR", CONTINUATION_UNKNOWN_ERROR],
+  ]) {
+    assert.ok(native.includes(`const ${name}: &str = ${JSON.stringify(text)};`), name);
+    assert.equal(resumeErrorMessage(new Error(text), t), `Traduzido: ${text}`);
+  }
 });
 
 const session: AgentSession = {

@@ -228,6 +228,7 @@ export function SettingsConnections(props: Props) {
       </div>
       <p className="text-xs leading-5 text-content-muted">{t("Your AI subscriptions are separate from your Halv plan.")}</p>
       <AccountSwitchSettings account={props.account} onAccountStatusChange={props.onAccountStatusChange} onHalvSignIn={props.onHalvSignIn} />
+      <TerminalAutoContinueSetting />
       {installer.progress ? <p className="text-xs text-content-muted" role="status">{installer.progress.line}</p> : null}
       {error || installer.error ? <p className="text-xs text-danger" role="alert">{error || installer.error?.message}</p> : null}
       <section className="settings-chat-connection">
@@ -239,14 +240,10 @@ export function SettingsConnections(props: Props) {
   );
 }
 
-const getAgentChatEnabled = () => featureFlagStore.getSnapshot().agentChat;
-
 function AccountSwitchSettings({ account, onAccountStatusChange, onHalvSignIn }: { account: AccountAuthStatus | null; onAccountStatusChange: (status: AccountAuthStatus) => void; onHalvSignIn: () => void }) {
   const t = useT();
   const swapNotice = useSyncExternalStore(accountSwapSetting.subscribe, accountSwapSetting.getSnapshot, accountSwapSetting.getSnapshot);
   const rotation = useSyncExternalStore(autoRotationSetting.subscribe, autoRotationSetting.getSnapshot, autoRotationSetting.getSnapshot);
-  const autoContinue = useSyncExternalStore(autoContinueSetting.subscribe, autoContinueSetting.getSnapshot, autoContinueSetting.getSnapshot);
-  const agentChatEnabled = useSyncExternalStore(featureFlagStore.subscribe, getAgentChatEnabled, getAgentChatEnabled);
   // Connections mounts for each visit, so this state lasts one visit.
   const [cloudCardDismissed, setCloudCardDismissed] = useState(false);
   const access = cloudAccess(account);
@@ -268,25 +265,38 @@ function AccountSwitchSettings({ account, onAccountStatusChange, onHalvSignIn }:
           </div>
         ) : null}
       </div>
-      {agentChatEnabled ? (
-        <label className="flex items-start gap-2 text-xs leading-5 text-content-secondary">
-          <input
-            id="agent-auto-continue-setting"
-            type="checkbox"
-            className="mt-1 accent-accent"
-            aria-labelledby="agent-auto-continue-label"
-            aria-describedby="agent-auto-continue-description agent-auto-continue-terms"
-            checked={autoContinue.enabled}
-            onChange={(event) => autoContinueSetting.setEnabled(event.target.checked)}
-          />
-          <span>
-            <span id="agent-auto-continue-label" className="block text-content-primary">{t("Continue automatically after a usage limit")}</span>
-            <span id="agent-auto-continue-description" className="block text-content-muted">{t("Halv can send a shortened request, recent context, and any partial answer to another account or provider. It never falls back to a paid API. If the agent used tools, you must continue manually.")}</span>
-            <span id="agent-auto-continue-terms" className="block text-content-muted">{t("Automatically switching accounts with the same provider may violate its terms of service. Enable this only where the provider allows it.")}</span>
-          </span>
-        </label>
-      ) : null}
     </div>
+  );
+}
+
+const getAgentChatEnabled = () => featureFlagStore.getSnapshot().agentChat;
+
+// The same setting serves Halv chat and the terminal. It is off by default
+// and does not require Labs (#126).
+function TerminalAutoContinueSetting() {
+  const t = useT();
+  const autoContinue = useSyncExternalStore(autoContinueSetting.subscribe, autoContinueSetting.getSnapshot, autoContinueSetting.getSnapshot);
+  const agentChatEnabled = useSyncExternalStore(featureFlagStore.subscribe, getAgentChatEnabled, getAgentChatEnabled);
+  return (
+    <label className="flex items-start gap-2 text-xs leading-5 text-content-secondary">
+      <input
+        id="agent-auto-continue-setting"
+        type="checkbox"
+        className="mt-1 accent-accent"
+        aria-labelledby="agent-auto-continue-label"
+        aria-describedby="agent-auto-continue-description agent-auto-continue-terms"
+        checked={autoContinue.enabled}
+        onChange={(event) => autoContinueSetting.setEnabled(event.target.checked)}
+      />
+      <span>
+        <span id="agent-auto-continue-label" className="block text-content-primary">{t("Continue automatically after a usage limit")}</span>
+        <span id="agent-auto-continue-description" className="block text-content-muted">
+          {t("Halv can resume this terminal on another eligible Claude subscription. If Claude used tools, you must continue manually.")}
+          {agentChatEnabled ? <> {t("Halv can send a shortened request, recent context, and any partial answer to another account or provider. It never falls back to a paid API. If the agent used tools, you must continue manually.")}</> : null}
+        </span>
+        <span id="agent-auto-continue-terms" className="block text-content-muted">{t("Automatically switching accounts with the same provider may violate its terms of service. Enable this only where the provider allows it.")}</span>
+      </span>
+    </label>
   );
 }
 

@@ -37,6 +37,8 @@ pub struct WalletRestartCheck {
     /// The CLI session ran no turn, so no account has its transcript. The
     /// restart starts it again under the same id and loses nothing.
     pub fresh: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub terminal_limit_eligible: bool,
 }
 
 impl WalletRestartCheck {
@@ -44,6 +46,7 @@ impl WalletRestartCheck {
         Self {
             blocker: Some(blocker),
             fresh: false,
+            terminal_limit_eligible: false,
         }
     }
 }
@@ -79,6 +82,7 @@ pub(super) fn check(
         return WalletRestartCheck {
             blocker: None,
             fresh: false,
+            terminal_limit_eligible: false,
         };
     }
     // Without a transcript in the old folder too, the session ran no turn.
@@ -90,6 +94,7 @@ pub(super) fn check(
         Some(previous) if !transcript(&previous) => WalletRestartCheck {
             blocker: None,
             fresh: true,
+            terminal_limit_eligible: false,
         },
         _ => WalletRestartCheck::blocked(RestartBlocker::TranscriptMissing),
     }
@@ -277,6 +282,7 @@ mod tests {
         WalletRestartCheck {
             blocker: None,
             fresh: false,
+            terminal_limit_eligible: false,
         }
     }
 
@@ -400,7 +406,8 @@ mod tests {
             result,
             WalletRestartCheck {
                 blocker: None,
-                fresh: true
+                fresh: true,
+                terminal_limit_eligible: false,
             }
         );
     }

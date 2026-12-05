@@ -33,6 +33,7 @@ import {
   forgetAgentSession,
   resumeErrorMessage,
   type AgentKind,
+  type AgentLimitContinuation,
   type AgentResumeMissing,
   type AgentSessionEntry,
   type AgentSessionStatus,
@@ -119,6 +120,20 @@ import {
   waitForTerminalExit,
 } from "../accountRestart";
 import { useAccountRestartRunner } from "../useAccountRestartRunner";
+import { walletStore } from "../accountWallet";
+import { terminalAutoContinueEnabled, usageLimitMemory } from "../agentAutoContinue";
+import {
+  limitedAccountEmail,
+  paneRestsAtLimit,
+  stopFailureAgrees,
+  terminalLimitLedger,
+  terminalLimitStore,
+  terminalLimitTargets,
+  type TerminalUsageLimit,
+  type TerminalLimitTarget,
+} from "../terminalLimitContinue";
+import { checkTerminalLimitAccount, useTerminalLimitRunner, type TerminalLimitOutcome } from "../useTerminalLimitRunner";
+import { terminalLimitAccountNote } from "./TerminalLimitCard";
 import { terminalStopping } from "../terminalStopping";
 import {
   terminalPanelRegistry,
@@ -283,6 +298,17 @@ type PaneRootResolution = {
 
 type TrackedResumeAttempt = TerminalResumeAttempt & {
   pane: TerminalPaneState;
+};
+
+/** Launch options of a resume that a usage limit continuation runs. */
+type PaneLaunchOptions = {
+  // A wallet account for this pane only.
+  accountId?: string;
+  limitContinuation?: AgentLimitContinuation;
+  limitRefusalUuid?: string;
+  automatic?: boolean;
+  // Runs when the new session exists, before the pane binds it.
+  onCreated?: (session: TerminalSession) => void;
 };
 
 type TerminalResumeFailure = {
@@ -1268,6 +1294,7 @@ export function TerminalPanel({
     }
     const panes = Object.values(restoredPanes).filter((pane) => {
       if (autoResumeClaimedPaneIds.has(pane.paneId)) return false;
+      if (terminalLimitLedger.needsRecovery(pane.paneId, pane.sessionId)) return false;
       if (
         dismissedSessionIdsRef.current.has(
           paneSessionIds[pane.paneId] ?? pane.sessionId,
@@ -1941,12 +1968,14 @@ export function TerminalPanel({
     pane: TerminalPaneState,
     startFresh: boolean,
     resumeMissing: AgentResumeMissing,
+    options: PaneLaunchOptions = {},
   ): Promise<TerminalSession> {
     if (pane.agentKind) {
-      const lane = resumeLaneForTerminalPane(
-        pane,
-        agentSessionsState.laneOptions,
-      );
+      const lane =
+        resumeLaneForTerminalPane(
+          pane,
+          agentSessionsState.laneOptions,
+        );
       if (!lane) {
         throw new Error(
           t("Reconnect this terminal lane before you resume the session."),
@@ -1972,6 +2001,10 @@ export function TerminalPanel({
           rows: pane.rows,
           titleState: terminalPaneTitleState(pane),
           permissionMode: conversationApprovalPolicy ?? undefined,
+          accountId: options.accountId,
+          limitContinuation: options.limitContinuation,
+          limitRefusalUuid: options.limitRefusalUuid,
+          automatic: options.automatic,
         });
       // A launch error does not prove that the saved transcript is missing.
       // Preserve the session ID so the user can retry the same conversation.
@@ -2128,6 +2161,7 @@ export function TerminalPanel({
     startFresh = false,
     paneOverride: TerminalPaneState | null = null,
     resumeMissing: AgentResumeMissing = "startFresh",
+    options: PaneLaunchOptions = {},
   ): Promise<unknown> {
     const paneId =
       paneOverride?.paneId ??
@@ -2152,7 +2186,13 @@ export function TerminalPanel({
     clearResumeFailure(paneId);
     setError(null);
     try {
-      const session = await createResumedSession(pane, startFresh, resumeMissing);
+      const session = await createResumedSession(
+        pane,
+        startFresh,
+        resumeMissing,
+        options,
+      );
+      options.onCreated?.(session);
       // The new session replaces a session that an account restart stopped.
       if (source.id !== session.id && restartStoppedSessionIds.delete(source.id)) {
         void forgetRestartStoppedSession(source.id).catch(() => undefined);
@@ -2364,16 +2404,10 @@ export function TerminalPanel({
     }
   }
 
-  // After an account switch, a queued pane restarts on the active account
-  // when it rests. The same CLI session resumes in the same pane.
-  const resumeSessionRef = useRef(resumeSession);
-  resumeSessionRef.current = resumeSession;
-  useAccountRestartRunner(Object.values(paneSessionIds), (sessionId) => {
-    const scopeKey = storageKeyRef.current;
-    const restartEntry = accountRestartStore.getSnapshot().entries[sessionId];
-    // The same account signed in again has no other account to go back to.
-    const restartSignedInAgain = restartEntry !== undefined && isAccountSignedInAgain(restartEntry);
-    const restart = restartPaneOnActiveAccount(sessionId, {
+  // The pane steps of a restart in this panel. An account switch and a
+  // usage limit continuation share them.
+  function paneRestartBaseSteps(sessionId: string, scopeKey: string) {
+    return {
       find: () => {
         const paneId = paneIdForSession(paneSessionIdsRef.current, sessionId);
         const row = sessionsRef.current.find((session) => session.id === sessionId);
@@ -2385,7 +2419,6 @@ export function TerminalPanel({
         return { paneId, row, saved, cliSessionId: entry.session.cliSessionId ?? null };
       },
       resumeBusy: () => resumeGuardRef.current.active(),
-      check: () => ipc.wallet.restartCheck({ sessionId }),
       stop: () => {
         expectedTerminalSessionIds.delete(sessionId);
         // The close drops the PTY, but the pane shows the old session until
@@ -2395,7 +2428,7 @@ export function TerminalPanel({
           restartExitChecks.delete(sessionId);
         });
       },
-      waitForExit: async ({ saved }) => {
+      waitForExit: async ({ saved }: { saved: TerminalPaneState }) => {
         try {
           await waitForTerminalExit(sessionId, () => ipc.terminal.list());
         } catch (cause) {
@@ -2405,10 +2438,8 @@ export function TerminalPanel({
           throw cause;
         }
       },
-      resume: (row, saved, resumeMissing) =>
-        resumeSessionRef.current(row, false, saved, resumeMissing),
-      boundSessionId: (paneId) => paneSessionIdsRef.current[paneId] ?? null,
-      keepForRetry: (_paneId, saved) => {
+      boundSessionId: (paneId: string) => paneSessionIdsRef.current[paneId] ?? null,
+      keepForRetry: (_paneId: string, saved: TerminalPaneState) => {
         // The failed resume did not refresh the app list after the stop.
         void ipc.terminal
           .list()
@@ -2437,10 +2468,100 @@ export function TerminalPanel({
           refreshAgentSessions: () => agentSessionStore.refreshSessions(),
         });
       },
+    };
+  }
+
+  // After an account switch, a queued pane restarts on the active account
+  // when it rests. The same CLI session resumes in the same pane.
+  const resumeSessionRef = useRef(resumeSession);
+  resumeSessionRef.current = resumeSession;
+  useAccountRestartRunner(Object.values(paneSessionIds), (sessionId) => {
+    const scopeKey = storageKeyRef.current;
+    const restartEntry = accountRestartStore.getSnapshot().entries[sessionId];
+    // The same account signed in again has no other account to go back to.
+    const restartSignedInAgain = restartEntry !== undefined && isAccountSignedInAgain(restartEntry);
+    const restart = restartPaneOnActiveAccount(sessionId, {
+      ...paneRestartBaseSteps(sessionId, scopeKey),
+      check: () => ipc.wallet.restartCheck({ sessionId }),
+      resume: (row, saved, resumeMissing) =>
+        resumeSessionRef.current(row, false, saved, resumeMissing),
       messages: paneRestartMessages(t, restartSignedInAgain),
     });
     return restart.finally(() => terminalStopping.delete(sessionId));
   });
+
+  // The same Claude session resumes in this pane. The wallet stays unchanged.
+  async function continueAfterLimit(
+    paneId: string,
+    limit: TerminalUsageLimit,
+    target: TerminalLimitTarget,
+    automatic: boolean,
+    isCurrent: () => boolean,
+  ): Promise<TerminalLimitOutcome> {
+    const { sessionId } = limit;
+    const turnSeq = terminalActivityStore.getSnapshot().agentStatuses[sessionId]?.turnSeq;
+    const scopeKey = storageKeyRef.current;
+    const base = paneRestartBaseSteps(sessionId, scopeKey);
+    const find = () => {
+      if (!isCurrent() || !restartScopeIsCurrent(scopeKey)) return null;
+      const pane = base.find();
+      return pane?.paneId === paneId && pane.cliSessionId === limit.cliSessionId &&
+        pane.saved.agentKind === "claude" && pane.saved.laneKind === "claudeSubscription" ? pane : null;
+    };
+    const eligible = () => {
+      const ledger = terminalLimitLedger.status(paneId, limit);
+      return ledger.available && !ledger.hidden && terminalLimitTargets({
+        limit, wallet: walletStore.getSnapshot().state, memory: usageLimitMemory, attempted: ledger.attempted,
+      }).some((item) => item.accountId === target.accountId);
+    };
+    const previous = limitedAccountEmail(limit, walletStore.getSnapshot().state) ?? t("System default");
+    try {
+      if (!eligible() || !(await checkTerminalLimitAccount(sessionId, target.accountId))) return "ineligible";
+      if (automatic && !(await terminalAutoContinueEnabled())) return "later";
+      const pane = find();
+      if (!pane) return "gone";
+      if (base.resumeBusy()) return "later";
+      const status = terminalActivityStore.getSnapshot().agentStatuses[sessionId];
+      if (status?.turnSeq !== turnSeq || !paneRestsAtLimit(status) ||
+          (automatic && (!stopFailureAgrees(limit, status)))) {
+        throw new Error(t("Halv could not confirm that Claude is still at this limit."));
+      }
+      if (!eligible() || !terminalLimitLedger.claim(paneId, limit, target.accountId, automatic)) return "ineligible";
+      // Native code prepares the exact destination before it stops the source.
+      terminalStopping.add(sessionId);
+      const failure = await resumeSessionRef.current(pane.row, false, pane.saved, "fail", {
+        accountId: target.accountId,
+        limitContinuation: automatic ? "resumeAndContinue" : "resume",
+        limitRefusalUuid: limit.refusalUuid,
+        automatic: automatic ? true : undefined,
+        onCreated: (created) => {
+          terminalLimitLedger.hide(paneId, limit);
+          if (automatic) terminalLimitStore.setNote(created.id, terminalLimitAccountNote(limit.window, target.email, previous, t));
+        },
+      });
+      if (base.boundSessionId(paneId) !== sessionId) {
+        await base.forgetOld().catch(() => undefined);
+        return "done";
+      }
+      // A denied native preflight leaves the source running. Only a stop
+      // followed by a launch failure needs the manual recovery controls.
+      if (failure) {
+        const listed = await ipc.terminal.list();
+        if (!listed.some((row) => row.id === sessionId && row.status === "running")) {
+          base.keepForRetry(paneId, pane.saved);
+        }
+        throw new Error(resumeErrorMessage(failure, t));
+      }
+      return "gone";
+    } finally {
+      terminalStopping.delete(sessionId);
+    }
+  }
+  useTerminalLimitRunner(
+    paneSessionIds,
+    continueAfterLimit,
+    t("Claude Code is still working. Halv continues when it rests."),
+  );
 
   async function resumeAllSessions() {
     if (resumingAll) return;

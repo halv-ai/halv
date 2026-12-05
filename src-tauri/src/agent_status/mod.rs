@@ -25,7 +25,9 @@ mod title;
 
 pub(crate) use hooks::{claude_status_hooks_for, ClaudeStatusHooks};
 pub(crate) use launch::orca_variables;
-pub use machine::{AgentStatus, AgentStatusEntry, PromptDetail, RolloutTurn, StatusSource};
+pub use machine::{
+    AgentStatus, AgentStatusEntry, PromptDetail, RolloutTurn, StatusSource, StopFailure,
+};
 
 use halv_supervisor::agent_hook::{SESSION_ID_ENV, STATUS_DIR_ENV};
 use hooks::{HookRecord, JournalTail};

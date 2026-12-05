@@ -36,7 +36,7 @@ test("settings separates billing and AI connections and preserves provider acces
   await expect(dialog).toBeHidden();
 });
 
-test("turning off agent chat hides the auto-continue setting without resetting it", async ({ page, context, baseURL }) => {
+test("the auto-continue setting shows without agent chat and keeps its value", async ({ page, context, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   await context.route("**/*", (route) =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
@@ -54,8 +54,7 @@ test("turning off agent chat hides the auto-continue setting without resetting i
   });
   const readPreference = () => page.evaluate(() => localStorage.getItem("halv.agent-auto-continue.v1"));
 
-  await expect(checkbox).toHaveCount(0);
-  await toggleAgentChat();
+  // Agent terminals use the setting too, so Labs does not hide it (#126).
   await expect(checkbox).toBeVisible();
   await expect(checkbox).not.toBeChecked();
   await checkbox.check();
@@ -63,7 +62,7 @@ test("turning off agent chat hides the auto-continue setting without resetting i
   expect(JSON.parse(saved ?? "null")).toEqual({ enabled: true, offered: false });
 
   await toggleAgentChat();
-  await expect(checkbox).toHaveCount(0);
+  await expect(checkbox).toBeChecked();
   expect(await readPreference()).toBe(saved);
   await toggleAgentChat();
   await expect(checkbox).toBeChecked();

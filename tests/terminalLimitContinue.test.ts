@@ -1,0 +1,468 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { setImmediate } from "node:timers/promises";
+
+// @ts-expect-error Node's test runner needs the source extension.
+import type { WalletState } from "../src/accountWallet.ts";
+// @ts-expect-error Node's test runner needs the source extension.
+import { UsageLimitMemory } from "../src/agentAutoContinue.ts";
+import {
+  createTerminalLimitStore,
+  createTerminalLimitLedger,
+  confirmTerminalLimitTarget,
+  parseTerminalUsageLimit,
+  paneRestsAtLimit,
+  recordAllowsAutomatic,
+  stopFailureAgrees,
+  terminalLimitMode,
+  terminalLimitStop,
+  terminalLimitTargets,
+  type TerminalUsageLimit,
+  // @ts-expect-error Node's test runner needs the source extension.
+} from "../src/terminalLimitContinue.ts";
+import {
+  restartPaneOnAccount,
+  type AccountPaneRestartSteps,
+  // @ts-expect-error Node's test runner needs the source extension.
+} from "../src/accountRestart.ts";
+
+import { startTerminalLimitRunner } from "../src/useTerminalLimitRunner.ts";
+
+const account = (id: string, extra = {}) => ({
+  id,
+  email: `${id}@example.test`,
+  plan: "max",
+  organizationName: null,
+  createdAt: "",
+  managed: true,
+  folderMissing: false,
+  ...extra,
+});
+
+const wallet: WalletState = {
+  claude: {
+    activeId: "a",
+    systemDefault: { email: null, plan: null },
+    accounts: [account("a"), account("b"), account("waiting", { needsSignIn: true }), account("c")],
+  },
+  codex: {
+    activeId: null,
+    systemDefault: { email: "codex@example.test", plan: "plus" },
+    accounts: [],
+    handoffEligible: true,
+  },
+  recovered: false,
+};
+
+const NOW = 1_796_385_610_000;
+
+const limit = (extra: Partial<TerminalUsageLimit> = {}): TerminalUsageLimit => ({
+  sessionId: "pane-a",
+  cliSessionId: "cli-a",
+  accountId: "a",
+  window: "weekly",
+  resetsAt: 1_796_817_600_000,
+  refusedAt: 1_796_385_605_000,
+  promptKnown: true,
+  toolActivity: false,
+  failedResponseHadNoToolCall: true,
+  refusalUuid: "refusal-1",
+  ...extra,
+});
+
+const targets = (
+  options: Partial<Parameters<typeof terminalLimitTargets>[0]> = {},
+) =>
+  terminalLimitTargets({
+    limit: limit(),
+    wallet,
+    memory: new UsageLimitMemory(),
+    now: NOW,
+    ...options,
+  }).map((target) => target.accountId);
+
+test("the event payload is read strictly and maps System default to null", () => {
+  const payload = {
+    sessionId: "pane-a",
+    cliSessionId: "cli-a",
+    accountId: "system",
+    window: "session",
+    resetsAt: 1,
+    refusedAt: null,
+    promptKnown: true,
+    toolActivity: false,
+    failedResponseHadNoToolCall: null,
+    refusalUuid: "r",
+  };
+  assert.deepEqual(parseTerminalUsageLimit(payload), { ...payload, accountId: null });
+  assert.equal(parseTerminalUsageLimit({ ...payload, window: "decade" })?.window, "unknown");
+  for (const broken of [
+    null,
+    "text",
+    { ...payload, sessionId: "" },
+    { ...payload, refusalUuid: undefined },
+    { ...payload, resetsAt: "soon" },
+    { ...payload, promptKnown: "yes" },
+  ]) {
+    assert.equal(parseTerminalUsageLimit(broken), null);
+  }
+});
+
+test("the wallet supplies only other Claude candidates", () => {
+  assert.deepEqual(targets(), ["b", "c"]);
+  assert.deepEqual(targets({ attempted: new Set(["b"]) }), ["c"]);
+  const memory = new UsageLimitMemory();
+  memory.record(terminalLimitStop(limit({ accountId: "b", sessionId: "pane-b" })), wallet, NOW);
+  assert.deepEqual(targets({ memory }), ["c"]);
+  assert.deepEqual(targets({ now: limit().resetsAt }), []);
+  assert.deepEqual(targets({ wallet: null }), []);
+  assert.deepEqual(targets({ wallet: { ...wallet, claude: { ...wallet.claude, accounts: [account("a")] } } }), []);
+});
+
+test("only an explicit successful preflight confirms a resumable Claude destination", async () => {
+  const check = (reply: unknown) => confirmTerminalLimitTarget(async () => reply as never);
+  assert.equal(await check({ blocker: null, fresh: false, terminalLimitEligible: true }), true);
+  for (const reply of [
+    null, {}, { blocker: null }, { blocker: null, fresh: false },
+    { blocker: null, fresh: false, terminalLimitEligible: false },
+    { blocker: null, fresh: true, terminalLimitEligible: true },
+    { blocker: "signedOut", fresh: false, terminalLimitEligible: true },
+  ]) {
+    assert.equal(await check(reply), false);
+  }
+  assert.equal(await confirmTerminalLimitTarget(async () => { throw new Error("offline"); }), false);
+});
+
+test("the automatic rule needs the known prompt, no tool, a second source and the setting", () => {
+  const on = { enabled: true, offered: true };
+  const off = { enabled: false, offered: true };
+  assert.equal(terminalLimitMode({ limit: limit(), prefs: on, secondSource: true }), "automatic");
+  assert.equal(terminalLimitMode({ limit: limit(), prefs: off, secondSource: true }), "manual");
+  assert.equal(terminalLimitMode({ limit: limit(), prefs: on, secondSource: false }), "manual");
+  for (const extra of [
+    { promptKnown: false },
+    { toolActivity: true },
+    { failedResponseHadNoToolCall: false },
+  ]) {
+    assert.equal(recordAllowsAutomatic(limit(extra)), false, JSON.stringify(extra));
+    assert.equal(terminalLimitMode({ limit: limit(extra), prefs: on, secondSource: true }), "manual");
+  }
+  // An older CLI does not write the flag.
+  assert.equal(recordAllowsAutomatic(limit({ failedResponseHadNoToolCall: null })), true);
+});
+
+test("a StopFailure agrees only with its type and within 10 s", () => {
+  const at = limit().refusedAt!;
+  assert.equal(stopFailureAgrees(limit(), { stopFailure: { error: "rate_limit", at: at + 9_000 } }), true);
+  assert.equal(stopFailureAgrees(limit(), { stopFailure: { error: "rate_limit", at: at - 10_000 } }), true);
+  assert.equal(stopFailureAgrees(limit(), { stopFailure: { error: "rate_limit", at: at + 10_001 } }), false);
+  assert.equal(stopFailureAgrees(limit(), { stopFailure: { error: "server_error", at } }), false);
+  assert.equal(stopFailureAgrees(limit(), {}), false);
+  assert.equal(stopFailureAgrees(limit({ refusedAt: null }), { stopFailure: { error: "rate_limit", at } }), false);
+});
+
+test("the limit menu counts as rest; work, approvals and questions do not", () => {
+  assert.equal(paneRestsAtLimit(undefined), true);
+  assert.equal(paneRestsAtLimit({ status: "failed", reason: "error" }), true);
+  assert.equal(paneRestsAtLimit({ status: "needsInput", reason: "dialog" }), true);
+  assert.equal(paneRestsAtLimit({ status: "needsInput", reason: "question" }), false);
+  assert.equal(paneRestsAtLimit({ status: "needsApproval", reason: "permission" }), false);
+  assert.equal(paneRestsAtLimit({ status: "working" }), false);
+});
+
+test("the ledger deduplicates a destination by pane and refusal after reload", () => {
+  const data = new Map<string, string>();
+  const open = () => createTerminalLimitLedger(() => ({
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => { data.set(key, value); },
+  }), () => NOW);
+  const stop = limit();
+  assert.equal(open().claim("leaf-a", stop, "b"), true);
+  const reloaded = open();
+  assert.equal(reloaded.claim("leaf-a", { ...stop, sessionId: "replacement" }, "b"), false);
+  assert.equal(reloaded.needsRecovery("leaf-a", stop.sessionId), true);
+  assert.equal(reloaded.needsRecovery("leaf-a", "replacement"), false);
+  assert.equal(reloaded.claim("leaf-a", stop, "c"), true);
+  assert.equal(reloaded.claim("leaf-b", stop, "b"), true);
+  assert.equal(reloaded.claim("leaf-a", limit({ refusalUuid: "new" }), "b"), true);
+  assert.equal(reloaded.hide("leaf-a", stop), true);
+  assert.equal(open().status("leaf-a", stop).hidden, true);
+  assert.equal(open().claim("leaf-a", stop, "d"), false);
+});
+
+test("an automatic claim is a synchronous one-shot across destinations and reloads", () => {
+  let stored: string | null = null;
+  const open = () => createTerminalLimitLedger(() => ({
+    getItem: () => stored,
+    setItem: (_key, value) => { stored = value; },
+  }), () => NOW);
+  const refusal = limit();
+  assert.equal(open().claim("leaf-a", refusal, "b", true), true);
+  assert.equal(open().claim("leaf-a", refusal, "c", true), false);
+  assert.equal(open().claim("leaf-a", refusal, "c"), true);
+});
+
+test("an unavailable ledger does not authorize a stop", () => {
+  const ledger = createTerminalLimitLedger(() => ({
+    getItem: () => null,
+    setItem: () => { throw new Error("quota exceeded"); },
+  }), () => NOW);
+  assert.equal(ledger.claim("leaf-a", limit(), "b"), false);
+});
+
+test("a duplicate refusal does not replace a newer card", () => {
+  const store = createTerminalLimitStore();
+  assert.equal(store.note(limit()), true);
+  const next = limit({ refusalUuid: "refusal-2" });
+  assert.equal(store.note(next), true);
+  assert.equal(store.note(limit()), false);
+  assert.equal(store.getSnapshot().entries["pane-a"].limit, next);
+});
+
+const session = (refusal: TerminalUsageLimit | undefined) => ({
+  id: "pane-a",
+  agentKind: "claude" as const,
+  mode: "terminal_embedded" as const,
+  laneKind: "claudeSubscription" as const,
+  status: "running" as const,
+  cliSessionId: "cli-a",
+  terminalLimitRefusal: refusal,
+});
+
+test("a refusal recovered from the session list remains manual after a duplicate live event", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const refusal = limit({ restartAttempted: true });
+  store.beginSessionList()([session(refusal)]);
+  const recovered = store.getSnapshot().entries["pane-a"];
+  assert.equal(recovered?.automaticAllowed, false);
+  assert.equal(recovered?.limit.restartAttempted, true);
+  assert.equal(store.note(limit()), false);
+  assert.equal(store.getSnapshot().entries["pane-a"], recovered);
+});
+
+test("a list in flight cannot replace or remove a newer live refusal", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const fromList = store.beginSessionList();
+  const live = limit({ refusalUuid: "live" });
+  store.note(live);
+  fromList([session(limit())]);
+  assert.equal(store.getSnapshot().entries["pane-a"].limit, live);
+  assert.equal(store.note(limit()), false);
+  assert.equal(store.getSnapshot().entries["pane-a"].limit, live);
+  const withoutRow = store.beginSessionList();
+  const later = limit({ refusalUuid: "later" });
+  store.note(later);
+  withoutRow([]);
+  assert.equal(store.getSnapshot().entries["pane-a"].limit, later);
+});
+
+test("global invalidation drops pending work and prevents a held list from restoring it", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const refusal = limit();
+  const fromList = store.beginSessionList();
+  store.note(refusal);
+  store.invalidate(refusal.sessionId);
+  fromList([session(refusal)]);
+  store.update(refusal, { phase: "card" });
+  assert.equal(store.getSnapshot().entries["pane-a"], undefined);
+  assert.equal(store.note(refusal), false);
+});
+
+test("a newer session list invalidates an absent refusal without allowing an older list to restore it", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  store.note(limit());
+  const older = store.beginSessionList();
+  store.beginSessionList()([session(undefined)]);
+  older([session(limit({ refusalUuid: "stale" }))]);
+  assert.equal(store.getSnapshot().entries["pane-a"], undefined);
+});
+
+test("an out-of-order list still records quota without restoring its stale card", () => {
+  const memory = new UsageLimitMemory();
+  const store = createTerminalLimitStore({
+    now: () => NOW,
+    recordQuota: (stop) => memory.record(terminalLimitStop(stop), wallet, NOW),
+  });
+  const older = store.beginSessionList();
+  store.beginSessionList()([session(undefined)]);
+  older([session(limit())]);
+  assert.equal(memory.isLimited("claude", "a", null, NOW), true);
+  assert.equal(store.getSnapshot().entries["pane-a"], undefined);
+});
+
+test("a native claim on the same refusal revokes automatic permission without destroying its card", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const fromList = store.beginSessionList();
+  const refusal = limit();
+  store.note(refusal);
+  store.update(refusal, { phase: "card" });
+  fromList([session(limit({ restartAttempted: true }))]);
+  assert.equal(store.getSnapshot().entries["pane-a"].automaticAllowed, false);
+  assert.deepEqual(store.getSnapshot().entries["pane-a"].limit, { ...refusal, restartAttempted: true });
+  store.update(refusal, { phase: "continuing" });
+  assert.equal(store.getSnapshot().entries["pane-a"].phase, "card");
+});
+
+test("a refusal without an owning pane records quota and removes a target from other cards", () => {
+  const memory = new UsageLimitMemory();
+  const store = createTerminalLimitStore({
+    now: () => NOW,
+    recordQuota: (stop) => memory.record(terminalLimitStop(stop), wallet, NOW),
+    isTargetLimited: (target) => memory.isLimited("claude", target.accountId, target.email, NOW),
+  });
+  const source = limit();
+  store.note(source);
+  store.update(source, { phase: "card", targets: [{ accountId: "b", email: "b@example.test" }] });
+  store.note(limit({ sessionId: "unowned", accountId: "b" }));
+  assert.equal(memory.isLimited("claude", "b", null, NOW), true);
+  assert.deepEqual(store.getSnapshot().entries["pane-a"].targets, []);
+  store.update(source, { targets: [{ accountId: "b", email: "b@example.test" }] });
+  assert.deepEqual(store.getSnapshot().entries["pane-a"].targets, []);
+});
+
+test("a later turn invalidates a refusal without a mounted pane and rejects a delayed refusal", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  store.noteAgentStatus({ sessionId: "pane-a", status: "needsInput", turnSeq: 1, updatedAt: NOW });
+  store.note(limit());
+  store.noteAgentStatus({ sessionId: "pane-a", status: "working", turnSeq: 2, updatedAt: NOW + 1 });
+  assert.equal(store.getSnapshot().entries["pane-a"], undefined);
+  assert.equal(store.note(limit({ refusalUuid: "delayed" })), false);
+  assert.equal(store.note(limit({ refusalUuid: "next", refusedAt: NOW + 2 })), true);
+});
+
+test("an exit invalidates a detached pane and rejects late events", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  store.note(limit());
+  store.endSession("pane-a");
+  assert.equal(store.getSnapshot().entries["pane-a"], undefined);
+  assert.equal(store.note(limit({ refusalUuid: "late" })), false);
+});
+
+test("the runner offers a recovered refusal manually even with matching StopFailure", async () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const calls: boolean[] = [];
+  const dispose = startTerminalLimitRunner(new Map([["pane-a", "leaf-a"]]), {
+    store,
+    ledger: createTerminalLimitLedger(() => ({ getItem: () => null, setItem: () => undefined }), () => NOW),
+    memory: new UsageLimitMemory(),
+    wallet: async () => wallet,
+    check: async () => true,
+    prefs: () => ({ enabled: true, offered: true }),
+    statusFor: () => ({ status: "needsInput", reason: "dialog", stopFailure: { error: "rate_limit", at: limit().refusedAt! } }),
+    restingMessage: () => "working",
+    now: () => NOW,
+    continueOn: async (_pane, _limit, _target, automatic) => { calls.push(automatic); return "done"; },
+  });
+  try {
+    store.beginSessionList()([session(limit())]);
+    await setImmediate();
+    const entry = store.getSnapshot().entries["pane-a"];
+    assert.equal(entry?.phase, "card");
+    assert.deepEqual(calls, []);
+    assert.equal(store.requestContinue("pane-a", entry.targets[0]), true);
+    await setImmediate();
+    assert.deepEqual(calls, [false]);
+  } finally {
+    dispose();
+  }
+});
+
+test("a newer turn cancels an automatic restart still in preflight", async () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const calls: boolean[] = [];
+  const entered = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<void>();
+  const dispose = startTerminalLimitRunner(new Map([["pane-a", "leaf-a"]]), {
+    store,
+    ledger: createTerminalLimitLedger(() => ({ getItem: () => null, setItem: () => undefined }), () => NOW),
+    memory: new UsageLimitMemory(),
+    wallet: async () => wallet,
+    check: async () => true,
+    prefs: () => ({ enabled: true, offered: true }),
+    statusFor: () => ({ status: "needsInput", reason: "dialog", stopFailure: { error: "rate_limit", at: limit().refusedAt! } }),
+    restingMessage: () => "working",
+    now: () => NOW,
+    continueOn: async (_pane, _limit, _target, automatic, isCurrent) => {
+      entered.resolve();
+      await pending.promise;
+      if (!isCurrent()) return "gone";
+      calls.push(automatic);
+      return "done";
+    },
+  });
+  try {
+    store.noteAgentStatus({ sessionId: "pane-a", status: "needsInput", turnSeq: 1, updatedAt: NOW });
+    store.note(limit());
+    await entered.promise;
+    store.noteAgentStatus({ sessionId: "pane-a", status: "working", turnSeq: 2, updatedAt: NOW + 1 });
+    pending.resolve();
+    await setImmediate();
+    assert.deepEqual(calls, []);
+    assert.equal(store.getSnapshot().entries["pane-a"], undefined);
+  } finally {
+    pending.resolve();
+    dispose();
+  }
+});
+
+type Row = { id: string };
+type Saved = { paneId: string };
+
+function paneSteps(calls: string[], bound: () => string) {
+  return {
+    find: () => ({ paneId: "p", row: { id: "pane-a" }, saved: { paneId: "p" }, cliSessionId: "cli-a" }),
+    resumeBusy: () => false,
+    stop: async () => {
+      calls.push("stop");
+    },
+    waitForExit: async () => {
+      calls.push("wait");
+    },
+    boundSessionId: bound,
+    keepForRetry: () => {
+      calls.push("keep");
+    },
+  };
+}
+
+test("a restart on a named account checks and resumes that account only", async () => {
+  const calls: string[] = [];
+  let bound = "pane-a";
+  const steps: AccountPaneRestartSteps<Row, Saved> = {
+    ...paneSteps(calls, () => bound),
+    check: async (accountId: string) => {
+      calls.push(`check:${accountId}`);
+      return { blocker: null, fresh: false };
+    },
+    resume: async (_row: Row, _saved: Saved, missing: string, accountId: string) => {
+      calls.push(`resume:${missing}:${accountId}`);
+      bound = "pane-a2";
+    },
+    forgetOld: async () => {
+      calls.push("forget");
+    },
+    messages: {
+      noCliSession: "no cli",
+      resumeFailed: "failed",
+      resumeTranscriptMissing: "missing",
+      blocked: { accountFolderMissing: "folder", signedOut: "signed out", transcriptMissing: "transcript" },
+    },
+  };
+  assert.equal(await restartPaneOnAccount("pane-a", "b", steps), "done");
+  assert.deepEqual(calls, ["check:b", "stop", "wait", "resume:fail:b", "forget"]);
+
+  // The TranscriptMissing block keeps the pane running.
+  calls.length = 0;
+  bound = "pane-a";
+  await assert.rejects(
+    restartPaneOnAccount("pane-a", "b", {
+      ...steps,
+      check: async () => {
+        calls.push("check");
+        return { blocker: "transcriptMissing", fresh: false };
+      },
+    }),
+    /transcript/,
+  );
+  assert.deepEqual(calls, ["check"]);
+});

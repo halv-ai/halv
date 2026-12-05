@@ -6,7 +6,7 @@ import { createServer } from "vite";
 
 type SettingsModule = typeof import("../src/components/SettingsConnections.tsx");
 
-test("the auto-continue opt-in is available with no Halv account only while agent chat is enabled", async () => {
+test("the auto-continue opt-in is available with no Halv account and without agent chat", async () => {
   // Xterm is browser-only, and the sign-in terminal is not open in this test.
   const terminal = "\0settings-test-terminal";
   const server = await createServer({
@@ -46,9 +46,8 @@ test("the auto-continue opt-in is available with no Halv account only while agen
       onChatGptLogout: noop,
       onConnectionsChanged: noop,
     }));
-    assert.doesNotMatch(render(), /Continue automatically after a usage limit/);
-    featureFlagStore.set("agentChat", true);
-
+    // The agent terminals use the setting too, so Labs does not hide it (#126).
+    featureFlagStore.set("agentChat", false);
     const html = render();
     const checkboxMarkup = (markup: string) => markup.match(/<input\b[^>]*\bid="agent-auto-continue-setting"[^>]*>/)?.[0];
     const checkbox = checkboxMarkup(html);
@@ -56,14 +55,13 @@ test("the auto-continue opt-in is available with no Halv account only while agen
     assert.match(checkbox, /\btype="checkbox"/);
     assert.doesNotMatch(checkbox, /\b(?:checked|disabled)(?:=|\s|\/?>)/);
     assert.match(html, /Continue automatically after a usage limit/);
-    assert.match(html, /shortened request, recent context, and any partial answer to another account or provider\./);
-    assert.match(html, /never falls back to a paid API\./);
-    assert.match(html, /If the agent used tools, you must continue manually\./);
+    assert.match(html, /resume this terminal on another eligible Claude subscription\./);
+    assert.match(html, /If Claude used tools, you must continue manually\./);
+    assert.doesNotMatch(html, /shortened request, recent context/);
     assert.match(html, /may violate its terms of service\./);
 
     autoContinueSetting.setEnabled(true);
-    featureFlagStore.set("agentChat", false);
-    assert.equal(checkboxMarkup(render()), undefined);
+    assert.match(checkboxMarkup(render()) ?? "", /\bchecked=""/);
     featureFlagStore.set("agentChat", true);
     assert.match(checkboxMarkup(render()) ?? "", /\bchecked=""/);
   } finally {
