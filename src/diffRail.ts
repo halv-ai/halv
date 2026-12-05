@@ -638,11 +638,34 @@ export function installDiffRailSnapshot(
   files: readonly ReviewFile[],
   requestId?: number,
 ): DiffRailState {
-  const sourceKey = resolveSnapshotKey(state, paneOrKey);
+  const sourceKey = resolveCompletionKey(state, paneOrKey, requestId);
   const source = state.snapshots[sourceKey];
   if (requestId !== undefined && source?.requestId !== requestId) return state;
   const gitRoot = normalizeGitRoot(snapshot.cwd) ?? rootFromKey(sourceKey);
   if (!gitRoot) return state;
+  const sourceRoot = rootFromKey(sourceKey);
+  if (
+    requestId !== undefined &&
+    source &&
+    sourceRoot !== null &&
+    sourceRoot !== gitRoot
+  ) {
+    // The pane moved to another root while the fetch ran, and a publication
+    // moved the request to the new root. The result belongs to the old root.
+    // Drop it, and let the row fetch its own root again.
+    return {
+      ...state,
+      snapshots: {
+        ...state.snapshots,
+        [sourceKey]: {
+          ...source,
+          fetchState: "idle",
+          stale: false,
+          error: null,
+        },
+      },
+    };
+  }
   const target = state.snapshots[gitRoot];
   const previous = target ?? source ?? emptySnapshot(gitRoot);
   const previousFiles = target?.files ?? source?.files ?? [];
@@ -707,7 +730,6 @@ export function installDiffRailSnapshot(
       pane.sessionId === paneOrKey || snapshotKeysForPane(pane).includes(sourceKey),
   )?.sessionId;
   let activeGitRoot = state.selection.activeGitRoot;
-  const sourceRoot = rootFromKey(sourceKey);
   if (
     (sourceRoot !== null && activeGitRoot === sourceRoot) ||
     (!state.selection.pinned &&
@@ -742,7 +764,7 @@ export function failDiffRailSnapshot(
   error: unknown,
   requestId?: number,
 ): DiffRailState {
-  const key = resolveSnapshotKey(state, paneOrKey);
+  const key = resolveCompletionKey(state, paneOrKey, requestId);
   const current = state.snapshots[key] ?? emptySnapshot(rootFromKey(key));
   if (requestId !== undefined && current.requestId !== requestId) return state;
   return {
@@ -983,6 +1005,26 @@ function resolveSnapshotKey(state: DiffRailState, paneOrKey: string) {
       pendingSnapshotKey(candidate.sessionId) === paneOrKey,
   );
   return pane ? snapshotKeyForPane(pane) : rootFromKey(paneOrKey) ?? paneOrKey;
+}
+
+// A fetch completes on the row that holds its request id. A publication can
+// move that row to a root key, and the pane that started the fetch can close
+// after that. The pane key then no longer leads to the row. Request ids are
+// unique in a store, and only one row holds a given id, so the id finds it.
+function resolveCompletionKey(
+  state: DiffRailState,
+  paneOrKey: string,
+  requestId: number | undefined,
+) {
+  const key = resolveSnapshotKey(state, paneOrKey);
+  if (requestId === undefined || state.snapshots[key]?.requestId === requestId) {
+    return key;
+  }
+  return (
+    Object.entries(state.snapshots).find(
+      ([, row]) => row.requestId === requestId,
+    )?.[0] ?? key
+  );
 }
 
 function primaryRootForPane(

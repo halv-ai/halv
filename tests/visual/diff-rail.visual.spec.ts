@@ -165,6 +165,8 @@ test("diff rail expanded in split mode", async ({ page }) => {
 // than it reads a dirty worktree (about 100 ms). With the rail already open,
 // the first fetch starts with the pane's pending key, and the root arrives
 // before the snapshot. The group must still leave "Loading changes".
+// Gates, not delays, make this order: the root waits for the first fetch,
+// and the snapshot waits until the rail published the resolved root.
 test("an open rail loads changes when the pane root resolves during the fetch", async ({
   page,
 }) => {
@@ -184,19 +186,49 @@ test("an open rail loads changes when the pane root resolves during the fetch", 
     target.__diffRailOrder = [];
     // @ts-expect-error Served by the harness dev server.
     const { ipc } = await import("/src/ipc.ts");
-    const wait = (ms: number) =>
-      new Promise((resolve) => window.setTimeout(resolve, ms));
+    // @ts-expect-error Served by the harness dev server.
+    const { diffRailStore } = await import("/src/diffRail.ts");
+    let fetchStarted!: () => void;
+    const firstFetch = new Promise<void>((resolve) => {
+      fetchStarted = resolve;
+    });
+    let rootReturned!: (root: string | null) => void;
+    const resolvedRoot = new Promise<string | null>((resolve) => {
+      rootReturned = resolve;
+    });
+    const normalize = (path: string) => path.replace(/\/+$/, "");
+    const rootPublished = (root: string) =>
+      new Promise<void>((resolve) => {
+        const published = () =>
+          diffRailStore
+            .getSnapshot()
+            .panes.some((pane: { gitRoots: string[] }) =>
+              pane.gitRoots.includes(normalize(root)),
+            );
+        if (published()) {
+          resolve();
+          return;
+        }
+        const unsubscribe = diffRailStore.subscribe(() => {
+          if (!published()) return;
+          unsubscribe();
+          resolve();
+        });
+      });
     const readRoot = ipc.project.gitRootForPath;
     ipc.project.gitRootForPath = async (args: { path: string }) => {
-      await wait(50);
+      await firstFetch;
       const root = await readRoot(args);
       target.__diffRailOrder!.push("root");
+      rootReturned(root);
       return root;
     };
     const readSnapshot = ipc.project.reviewSnapshotForCwd;
     ipc.project.reviewSnapshotForCwd = async (args: { cwd: string }) => {
       target.__diffRailOrder!.push("fetch");
-      await wait(400);
+      fetchStarted();
+      const root = await resolvedRoot;
+      if (root) await rootPublished(root);
       const snapshot = await readSnapshot(args);
       target.__diffRailOrder!.push("snapshot");
       return snapshot;

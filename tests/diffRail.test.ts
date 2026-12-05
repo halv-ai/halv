@@ -301,6 +301,221 @@ test("fails a pending fetch after the pane root resolves during the fetch", () =
   assert.equal(root.error, "git failed");
 });
 
+test("completes a fetch on the root row after its only pane closed", () => {
+  for (const outcome of ["success", "failure"] as const) {
+    const store = new DiffRailStore(null);
+    store.setOpen(true);
+    store.publishPanes([pane("one", "/repo", null)]);
+    const requestId = store.beginSnapshot("pane:one");
+    store.publishPanes([pane("one", "/repo", "/repo")]);
+    store.publishPanes([]);
+    assert.equal(store.getSnapshot().snapshots["/repo"].fetchState, "loading");
+
+    if (outcome === "success") {
+      store.installSnapshot(
+        "pane:one",
+        reviewSnapshot("/repo", "snapshot-one"),
+        [file("one.ts")],
+        requestId,
+      );
+    } else {
+      store.failSnapshot("pane:one", new Error("git failed"), requestId);
+    }
+
+    const expected = outcome === "success" ? "ready" : "error";
+    assert.equal(
+      store.getSnapshot().snapshots["/repo"].fetchState,
+      expected,
+      outcome,
+    );
+
+    // A new pane in the same repository joins the row. It must not inherit
+    // a fetch that can never end, and the rail must be able to fetch again.
+    store.publishPanes([pane("three", "/repo", "/repo")]);
+    const groups = buildDiffRailChipGroups(
+      store.getSnapshot().panes,
+      store.getSnapshot().snapshots,
+      "three",
+    );
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].snapshot?.fetchState, expected, outcome);
+    assert.equal(
+      shouldRefreshSnapshot(groups[0].snapshot, undefined, "working::", false),
+      true,
+      outcome,
+    );
+  }
+});
+
+test("completes a fetch on the root row after the pane that owns it closed", () => {
+  // Two panes in one repository start a fetch each. The publication keeps
+  // the request id of pane one on the root row, then pane one closes.
+  for (const order of [
+    ["one", "two"],
+    ["two", "one"],
+  ] as const) {
+    for (const outcome of ["success", "failure"] as const) {
+      const label = `${order.join(", ")} / ${outcome}`;
+      const store = new DiffRailStore(null);
+      store.setOpen(true);
+      store.publishPanes([
+        pane("one", "/repo", null),
+        pane("two", "/repo", null),
+      ]);
+      store.setActivePane("two");
+      const requests = {
+        one: store.beginSnapshot("pane:one"),
+        two: store.beginSnapshot("pane:two"),
+      };
+      store.publishPanes([
+        pane("one", "/repo", "/repo"),
+        pane("two", "/repo", "/repo"),
+      ]);
+      assert.equal(
+        store.getSnapshot().snapshots["/repo"].requestId,
+        requests.one,
+      );
+      store.publishPanes([pane("two", "/repo", "/repo")]);
+
+      for (const sessionId of order) {
+        if (sessionId === "one" && outcome === "failure") {
+          store.failSnapshot("pane:one", new Error("git failed"), requests.one);
+          continue;
+        }
+        store.installSnapshot(
+          `pane:${sessionId}`,
+          reviewSnapshot("/repo", `snapshot-${sessionId}`),
+          [file(`${sessionId}.ts`)],
+          requests[sessionId],
+        );
+      }
+
+      const root = store.getSnapshot().snapshots["/repo"];
+      if (outcome === "success") {
+        assert.equal(root.fetchState, "ready", label);
+        assert.equal(root.snapshot?.id, "snapshot-one", label);
+      } else {
+        assert.equal(root.fetchState, "error", label);
+        assert.equal(root.error, "git failed", label);
+      }
+      assert.deepEqual(Object.keys(store.getSnapshot().snapshots), ["/repo"]);
+      assert.equal(store.getSnapshot().selection.activeGitRoot, "/repo");
+    }
+  }
+});
+
+test("ignores a completion from before a Refresh after its pane closed", () => {
+  for (const late of ["success", "failure"] as const) {
+    for (const arrival of ["during refresh", "after refresh"] as const) {
+      const label = `${late} ${arrival}`;
+      const store = new DiffRailStore(null);
+      store.publishPanes([
+        pane("one", "/repo", null),
+        pane("two", "/repo", null),
+      ]);
+      const requests = {
+        one: store.beginSnapshot("pane:one"),
+        two: store.beginSnapshot("pane:two"),
+      };
+      store.publishPanes([
+        pane("one", "/repo", "/repo"),
+        pane("two", "/repo", "/repo"),
+      ]);
+      store.publishPanes([pane("two", "/repo", "/repo")]);
+      store.installSnapshot(
+        "pane:one",
+        reviewSnapshot("/repo", "first"),
+        [file("one.ts")],
+        requests.one,
+      );
+      assert.equal(store.getSnapshot().snapshots["/repo"].fetchState, "ready");
+
+      // Refresh, then the old fetch of pane two ends.
+      const refresh = store.beginSnapshot("/repo");
+      const completeLate = () => {
+        if (late === "success") {
+          store.installSnapshot(
+            "pane:two",
+            reviewSnapshot("/repo", "late"),
+            [file("late.ts")],
+            requests.two,
+          );
+        } else {
+          store.failSnapshot("pane:two", new Error("late failure"), requests.two);
+        }
+      };
+      if (arrival === "during refresh") {
+        completeLate();
+        const row = store.getSnapshot().snapshots["/repo"];
+        assert.equal(row.fetchState, "loading", label);
+        assert.equal(row.requestId, refresh, label);
+      }
+      store.installSnapshot(
+        "/repo",
+        reviewSnapshot("/repo", "refreshed"),
+        [file("refreshed.ts")],
+        refresh,
+      );
+      if (arrival === "after refresh") completeLate();
+
+      const root = store.getSnapshot().snapshots["/repo"];
+      assert.equal(root.fetchState, "ready", label);
+      assert.equal(root.snapshot?.id, "refreshed", label);
+      assert.deepEqual(
+        root.files.map((row) => row.id),
+        ["refreshed.ts"],
+        label,
+      );
+    }
+  }
+});
+
+test("drops a result for the root a pane left while its fetch ran", () => {
+  for (const pinned of [false, true]) {
+    const label = pinned ? "pinned" : "unpinned";
+    const store = new DiffRailStore(null);
+    store.publishPanes([pane("one", "/a", null), pane("other", "/c", "/c")]);
+    store.setActivePane("one");
+    const requestId = store.beginSnapshot("pane:one");
+    store.publishPanes([pane("one", "/b", "/b"), pane("other", "/c", "/c")]);
+    assert.equal(store.getSnapshot().snapshots["/b"].requestId, requestId);
+    if (pinned) {
+      store.selectRoot("/b");
+      store.setPinned(true);
+    }
+
+    store.installSnapshot(
+      "pane:one",
+      reviewSnapshot("/a", "old-root"),
+      [file("a.ts")],
+      requestId,
+    );
+
+    const state = store.getSnapshot();
+    assert.equal(state.snapshots["/a"], undefined, label);
+    assert.equal(state.snapshots["/b"].fetchState, "idle", label);
+    assert.equal(state.snapshots["/b"].snapshot, null, label);
+    assert.equal(state.selection.activeGitRoot, "/b", label);
+    assert.equal(state.selection.pinned, pinned, label);
+    assert.equal(
+      shouldRefreshSnapshot(state.snapshots["/b"], "working::", "working::", false),
+      true,
+      label,
+    );
+
+    const refetch = store.beginSnapshot("/b");
+    store.installSnapshot(
+      "/b",
+      reviewSnapshot("/b", "new-root"),
+      [file("b.ts")],
+      refetch,
+    );
+    assert.equal(store.getSnapshot().snapshots["/b"].fetchState, "ready", label);
+    assert.equal(store.getSnapshot().snapshots["/b"].snapshot?.id, "new-root");
+    assert.equal(store.getSnapshot().selection.activeGitRoot, "/b", label);
+  }
+});
+
 test("follows the active pane unless the selected root is pinned", () => {
   let state = publishDiffRailPanes(createDiffRailState(), [
     pane("one", "/one", "/one"),
