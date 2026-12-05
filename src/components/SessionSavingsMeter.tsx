@@ -30,6 +30,8 @@ type SessionSavingsMeterProps = {
   turns: AgentSessionUsage[];
   totals: AgentSessionUsageTotals;
   compact?: boolean;
+  /** In a narrow pane, show only positive measured savings for its session. */
+  measuredHeadlineOnly?: boolean;
   measurementNote?: string | null;
   unmeasured?: boolean;
   ponytailMode?: PonytailMode | null;
@@ -48,6 +50,7 @@ export function SessionSavingsMeter({
   turns,
   totals,
   compact = false,
+  measuredHeadlineOnly = false,
   measurementNote = null,
   unmeasured = false,
   ponytailMode = null,
@@ -105,6 +108,16 @@ export function SessionSavingsMeter({
     cruxIncludedInTotal: totals.cruxIncludedInTotal,
     savingsSource: measurementInput.savingsSource,
   });
+  if (measuredHeadlineOnly) {
+    if (savings.label !== "measured" || !Number.isFinite(savedDollars) || savedDollars <= 0) {
+      return null;
+    }
+    return (
+      <strong className="terminal-pane-savings">
+        {t("{amount} saved this session", { amount: contextAmount })}
+      </strong>
+    );
+  }
   const breakdown = deriveSavingsMeasurementBreakdown(measurementInput);
   const includedBreakdown = formatIncludedSavingsBreakdown(breakdown, t);
   const separateBreakdown = formatSeparateSavingsBreakdown(breakdown, t);
