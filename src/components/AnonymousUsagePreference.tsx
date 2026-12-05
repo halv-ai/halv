@@ -268,7 +268,7 @@ export function ConsentDetails({
   ];
   return (
     <details className="consent-details text-xs text-content-muted">
-      <summary className="w-fit cursor-pointer rounded font-medium text-content-secondary hover:text-content-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40">
+      <summary className="w-fit cursor-pointer rounded font-medium text-content-secondary hover:text-content-primary">
         {t("What is sent")}
       </summary>
       <div className="mt-3 space-y-4 leading-5">
@@ -281,7 +281,7 @@ export function ConsentDetails({
               <ul className="mt-1.5 space-y-1.5">
                 {group.events.map((event) => (
                   <li key={event.id}>
-                    <code className="block font-mono text-[11px] text-content-secondary">
+                    <code className="block font-mono text-meta text-content-secondary">
                       {event.id}
                     </code>
                     <span>{event.label}</span>
@@ -470,7 +470,7 @@ export function ConsentCardView({
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <div>
-            <p className="text-[13px] font-medium text-content-primary">
+            <p className="text-body font-medium text-content-primary">
               {t("Halv now also sends a daily usage summary")}
             </p>
             <p className="mt-0.5 leading-5">
@@ -501,7 +501,7 @@ export function ConsentCardView({
         className="consent-banner space-y-2 border-b border-surface-border/25 bg-surface-panel px-5 py-3 text-xs text-content-secondary"
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <p className="text-[13px] font-medium text-content-primary">
+          <p className="text-body font-medium text-content-primary">
             {t("Halv now asks before it sends usage events.")}
           </p>
           <ConsentAnswerChoices preference={preference} onAnswer={onAnswer} />
@@ -552,7 +552,7 @@ export function ConsentCardView({
 
   return (
     <div className="space-y-2 text-xs font-normal tracking-normal text-content-muted">
-      <label className="flex items-center gap-2 text-[13px] font-medium text-content-secondary">
+      <label className="flex items-center gap-2 text-body font-medium text-content-secondary">
         <input
           aria-describedby={description ? descriptionId : undefined}
           checked={preference.consent === "on"}

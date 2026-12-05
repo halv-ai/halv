@@ -461,7 +461,8 @@ for (const anchoring of ["auto", "none"]) {
     await expect.poll(() => page.evaluate(() => {
       const top = document.querySelector(".settings-content")!.getBoundingClientRect().top;
       const section = document.querySelector("section[aria-label='Add Codex account']")!.getBoundingClientRect().top;
-      return Math.round(section - top);
+      // Rem layout can leave a fraction of a pixel; -0 must count as 0.
+      return Math.abs(Math.round(section - top));
     })).toBe(0);
     const saveBox = await save.boundingBox();
     await save.evaluate((button: HTMLButtonElement) => button.click());

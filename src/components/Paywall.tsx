@@ -77,13 +77,13 @@ export function Paywall({
     <main className="flex min-h-screen items-center justify-center bg-surface-base px-4 py-8 text-content-primary">
       <section className="w-full max-w-4xl rounded-2xl border border-surface-border/30 bg-surface-panel p-5 sm:p-8 shadow-2xl shadow-[rgb(var(--shadow-color)/0.24)]">
         <button
-          className="mb-5 rounded-md border border-surface-border/30 px-2.5 py-1.5 text-xs text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+          className="mb-5 rounded-md border border-surface-border/30 px-2.5 py-1.5 text-xs text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
           onClick={onBack}
           type="button"
         >
           {t("Back to chat")}
         </button>
-        <p className="font-mono text-xs uppercase tracking-[0.22em] text-accent">
+        <p className="text-xs uppercase tracking-[0.22em] text-accent">
           {t("Halv Cloud")}
         </p>
         <h1 className="mt-2 text-2xl font-semibold text-content-primary">
@@ -122,7 +122,7 @@ export function Paywall({
                 )}
               </p>
               <button
-                className="mt-4 rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+                className="mt-4 rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
                 disabled={pending !== null}
                 onClick={() => void openBillingPortal()}
                 type="button"
@@ -139,7 +139,7 @@ export function Paywall({
 
         <div className="mt-5 flex flex-col gap-2 border-t border-surface-border/25 pt-4 sm:flex-row">
           <button
-            className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
             disabled={pending !== null || checkout.phase !== "idle"}
             onClick={() => void refreshStatus()}
             type="button"
@@ -147,7 +147,7 @@ export function Paywall({
             {pending === "refresh" ? t("Refreshing...") : t("Refresh status")}
           </button>
           <button
-            className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
             disabled={pending !== null || checkout.phase !== "idle"}
             onClick={() => void signOut()}
             type="button"

@@ -61,17 +61,17 @@ function TreeDialog({
         </div>
         <div className="flex justify-end gap-2 border-t border-surface-border/25 bg-surface-raised/30 px-5 py-3">
           <button
-            className="rounded-md border border-surface-border/35 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="rounded-md border border-surface-border/35 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
             onClick={onCancel}
             type="button"
           >
             {t("Cancel")}
           </button>
           <button
-            className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+            className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
               danger
-                ? "border-danger/35 bg-danger/10 text-danger hover:bg-danger/15 focus:ring-danger/30"
-                : "border-accent bg-accent text-accent-contrast hover:bg-accent-strong focus:ring-accent/40"
+                ? "border-danger/35 bg-danger/10 text-danger hover:bg-danger/15"
+                : "border-accent bg-accent text-accent-contrast hover:bg-accent-strong"
             }`}
             disabled={confirmDisabled}
             type="submit"
@@ -101,7 +101,7 @@ function DialogNote({
           ? "border-surface-border/30 bg-surface-raised/40 text-content-secondary"
           : "border-surface-border/30 bg-surface-raised/40 text-content-muted";
   return (
-    <p className={`rounded-lg border px-3 py-2 text-[12px] leading-[17px] ${color}`} role="status">
+    <p className={`rounded-lg border px-3 py-2 text-label leading-[17px] ${color}`} role="status">
       {children}
     </p>
   );
@@ -182,7 +182,7 @@ export function RemoveWorktreeDialog({
       <p className="text-sm leading-5 text-content-secondary">
         {t("Remove {name} from git and delete its worktree folder.", { name })}
       </p>
-      <p className="truncate font-mono text-[11px] text-content-muted" title={rootPath}>
+      <p className="truncate font-mono text-meta text-content-muted" title={rootPath}>
         {rootPath}
       </p>
       {status.kind === "checking" ? (
@@ -310,23 +310,23 @@ export function NewWorktreeDialog({
         {t("A new worktree of {project}, in its own folder.", { project: projectName })}
       </p>
       <label className="block space-y-1" htmlFor={branchId}>
-        <span className="text-[12px] font-medium text-content-secondary">{t("Branch name")}</span>
+        <span className="text-label font-medium text-content-secondary">{t("Branch name")}</span>
         <input
-          className="w-full rounded-lg border border-surface-border/35 bg-surface-raised px-3 py-2 font-mono text-sm text-content-primary outline-none placeholder:text-content-muted focus:border-accent/60 focus:ring-2 focus:ring-accent/20"
+          className="w-full rounded-lg border border-line-strong bg-surface-raised px-3 py-2 font-mono text-sm text-content-primary placeholder:text-content-muted"
           id={branchId}
           onChange={(event) => setBranch(event.target.value)}
           placeholder="feature/my-branch"
           spellCheck={false}
           value={branch}
         />
-        <span className="block text-[11px] text-content-muted">
+        <span className="block text-meta text-content-muted">
           {t("Optional. Without a name, the worktree starts on a detached HEAD.")}
         </span>
       </label>
       <label className="block space-y-1" htmlFor={baseId}>
-        <span className="text-[12px] font-medium text-content-secondary">{t("Create from")}</span>
+        <span className="text-label font-medium text-content-secondary">{t("Create from")}</span>
         <select
-          className="w-full rounded-lg border border-surface-border/35 bg-surface-raised px-3 py-2 font-mono text-sm text-content-primary outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/20"
+          className="w-full rounded-lg border border-line-strong bg-surface-raised px-3 py-2 font-mono text-sm text-content-primary"
           disabled={baseRefs === null}
           id={baseId}
           onChange={(event) => setBaseRef(event.target.value)}
@@ -372,9 +372,9 @@ export function ProjectGroupNameDialog({
           : t("Change the group name that the sidebar shows.")}
       </p>
       <label className="block space-y-1" htmlFor={nameId}>
-        <span className="text-[12px] font-medium text-content-secondary">{t("Group name")}</span>
+        <span className="text-label font-medium text-content-secondary">{t("Group name")}</span>
         <input
-          className="w-full rounded-lg border border-surface-border/35 bg-surface-raised px-3 py-2 text-sm text-content-primary outline-none placeholder:text-content-muted focus:border-accent/60 focus:ring-2 focus:ring-accent/20"
+          className="w-full rounded-lg border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary placeholder:text-content-muted"
           id={nameId}
           onChange={(event) => setName(event.target.value)}
           onFocus={(event) => event.currentTarget.select()}
@@ -412,10 +412,10 @@ export function DeleteProjectGroupDialog({
       </p>
       {shown.length > 0 ? (
         <div className="rounded-lg border border-surface-border/30 bg-surface-raised/40 px-3 py-2">
-          <p className="pb-1 text-[11px] font-medium uppercase tracking-[0.08em] text-content-muted">
+          <p className="pb-1 text-meta font-medium uppercase tracking-[0.08em] text-content-muted">
             {t("Projects in this group")}
           </p>
-          <ul className="space-y-0.5 text-[12px] text-content-secondary">
+          <ul className="space-y-0.5 text-label text-content-secondary">
             {shown.map((project) => (
               <li className="truncate" key={project}>
                 {project}

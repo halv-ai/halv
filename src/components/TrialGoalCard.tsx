@@ -59,7 +59,7 @@ export function TrialGoalCard({ progress, onOpenPlans }: TrialGoalCardProps) {
         />
       </div>
       <button
-        className="rounded text-xs text-content-secondary underline underline-offset-4 hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
+        className="rounded text-xs text-content-secondary underline underline-offset-4 hover:text-content-primary"
         onClick={onOpenPlans}
         type="button"
       >

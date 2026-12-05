@@ -53,7 +53,7 @@ export function SubagentActivityPanel({
           <span className="text-xs font-medium text-content-secondary">
             {t("Agents")}
           </span>
-          <span className="rounded-full border border-surface-border/25 px-1.5 py-0.5 font-mono text-[10px] text-content-muted">
+          <span className="rounded-full border border-surface-border/25 px-1.5 py-0.5 font-mono text-meta text-content-muted">
             {activeCount > 0
               ? t("{count} active", { count: activeCount })
               : t("{count} finished", { count: agents.length })}
@@ -61,7 +61,7 @@ export function SubagentActivityPanel({
         </div>
         {activeCount > 0 && onStopAll ? (
           <button
-            className="rounded-md border border-danger/35 px-2 py-1 text-[11px] text-danger transition-colors hover:bg-danger-surface/60"
+            className="rounded-md border border-danger/35 px-2 py-1 text-meta text-danger transition-colors hover:bg-danger-surface/60"
             onClick={onStopAll}
             type="button"
           >
@@ -89,7 +89,7 @@ export function SubagentActivityPanel({
               <code className="min-w-0 flex-1 truncate font-mono text-xs text-content-secondary">
                 {agent.taskName}
               </code>
-              <span className="shrink-0 font-mono text-[10px] text-content-muted">
+              <span className="shrink-0 font-mono text-meta text-content-muted">
                 {subagentStatusLabel(agent.status, t)}
               </span>
             </div>
@@ -97,7 +97,7 @@ export function SubagentActivityPanel({
               <p className="line-clamp-2 text-xs leading-5 text-content-muted">{agent.task}</p>
             ) : null}
             {agent.output ? (
-              <p className="line-clamp-2 whitespace-pre-wrap font-mono text-[11px] leading-4 text-content-muted">
+              <p className="line-clamp-2 whitespace-pre-wrap font-mono text-meta leading-4 text-content-muted">
                 {agent.output}
               </p>
             ) : null}
@@ -105,7 +105,7 @@ export function SubagentActivityPanel({
               <div className="flex items-center gap-2">
                 {onOpen || thread ? (
                   <button
-                    className="rounded-md border border-surface-border/30 px-2 py-1 text-[11px] text-content-secondary hover:bg-surface-raised"
+                    className="rounded-md border border-surface-border/30 px-2 py-1 text-meta text-content-secondary hover:bg-surface-raised"
                     onClick={() => {
                       onOpen?.(agent.agentId);
                       if (!onOpen) {
@@ -121,7 +121,7 @@ export function SubagentActivityPanel({
                 ) : null}
                 {agent.active && onInterrupt ? (
                   <button
-                    className="rounded-md border border-danger/35 px-2 py-1 text-[11px] text-danger hover:bg-danger-surface/60"
+                    className="rounded-md border border-danger/35 px-2 py-1 text-meta text-danger hover:bg-danger-surface/60"
                     onClick={() => onInterrupt(agent.agentId)}
                     type="button"
                   >
@@ -144,7 +144,7 @@ export function SubagentActivityPanel({
                       }`}
                       key={message.id}
                     >
-                      <div className="mb-1 font-mono text-[9px] uppercase tracking-[0.12em] text-content-muted">
+                      <div className="mb-1 text-meta uppercase tracking-[0.12em] text-content-muted">
                         {subagentMessageRunLabel(
                           message.role,
                           message.generation,
@@ -180,14 +180,14 @@ export function SubagentActivityPanel({
                       aria-label={t("Message {agent}", {
                         agent: agent.taskName,
                       })}
-                      className="min-w-0 flex-1 rounded-md border border-surface-border/30 bg-surface-raised px-2.5 py-1.5 text-xs text-content-primary outline-none focus:border-accent"
+                      className="min-w-0 flex-1 rounded-md border border-line-strong bg-surface-raised px-2.5 py-1.5 text-xs text-content-primary"
                       disabled={messagePending}
                       onChange={(event) => setMessageDraft(event.target.value)}
                       placeholder={t("Send guidance…")}
                       value={messageDraft}
                     />
                     <button
-                      className="rounded-md bg-accent px-2.5 py-1.5 text-[11px] font-semibold text-accent-contrast disabled:opacity-50"
+                      className="rounded-md bg-accent px-2.5 py-1.5 text-meta font-semibold text-accent-contrast disabled:opacity-50"
                       disabled={messagePending || !messageDraft.trim()}
                       type="submit"
                     >
@@ -196,7 +196,7 @@ export function SubagentActivityPanel({
                   </form>
                 ) : null}
                 {messageError ? (
-                  <p className="text-[11px] text-danger">{messageError}</p>
+                  <p className="text-meta text-danger">{messageError}</p>
                 ) : null}
               </div>
             ) : null}

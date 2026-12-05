@@ -71,7 +71,7 @@ function CruxStatusChip({
 
   return (
     <span
-      className={`shrink-0 rounded-full border px-2 py-1 font-mono text-[10px] ${tone}`}
+      className={`shrink-0 rounded-full border px-2 py-1 font-mono text-meta ${tone}`}
     >
       {label}
     </span>
@@ -324,7 +324,7 @@ export function ExtensionsPanel({
   }
 
   return (
-    <div className="fixed inset-0 z-[75] flex justify-end bg-black/30 backdrop-blur-sm">
+    <div className="fixed inset-0 z-extensions flex justify-end bg-black/30 backdrop-blur-sm">
       <section
         aria-labelledby="extensions-title"
         aria-modal="true"
@@ -435,7 +435,7 @@ export function ExtensionsPanel({
                   <label className="text-xs text-content-muted">
                     {t("Project size gate")}
                     <select
-                      className="ml-2 rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm text-content-primary"
+                      className="ml-2 rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm text-content-primary"
                       disabled={busy}
                       onChange={(event) =>
                         void mutate(() =>
@@ -469,7 +469,7 @@ export function ExtensionsPanel({
                       : t("Reindex")}
                   </button>
                 </div>
-                <p className="mt-2 text-[10px] leading-4 text-content-muted">
+                <p className="mt-2 text-meta leading-4 text-content-muted">
                   {t(
                 "Auto enables Crux when one language has 200 files or 75,000 lines.",
                   )}
@@ -480,7 +480,7 @@ export function ExtensionsPanel({
                   <label className="text-xs text-content-muted">
                     {t("Name")}
                     <input
-                      className="mt-1 w-full rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm text-content-primary"
+                      className="mt-1 w-full rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm text-content-primary"
                       onChange={(event) => setMcpName(event.target.value)}
                       value={mcpName}
                     />
@@ -488,7 +488,7 @@ export function ExtensionsPanel({
                   <label className="text-xs text-content-muted">
                     {t("Transport")}
                     <select
-                      className="mt-1 w-full rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm text-content-primary"
+                      className="mt-1 w-full rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm text-content-primary"
                       onChange={(event) => {
                         const transport = event.target.value as typeof mcpTransport;
                         setMcpTransport(transport);
@@ -508,7 +508,7 @@ export function ExtensionsPanel({
                 <label className="mt-3 block text-xs text-content-muted">
                   {mcpTransport === "stdio" ? t("Command") : t("HTTPS URL")}
                   <input
-                    className="mt-1 w-full rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm text-content-primary"
+                    className="mt-1 w-full rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm text-content-primary"
                     onChange={(event) => setMcpEndpoint(event.target.value)}
                     placeholder={
                       mcpTransport === "stdio"
@@ -523,7 +523,7 @@ export function ExtensionsPanel({
                     <label className="mt-3 block text-xs text-content-muted">
                       {t("Arguments, one per line")}
                       <textarea
-                        className="mt-1 min-h-20 w-full rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 font-mono text-xs text-content-primary"
+                        className="mt-1 min-h-20 w-full rounded-lg border border-line-strong bg-surface-base px-3 py-2 font-mono text-xs text-content-primary"
                         onChange={(event) => setMcpArgs(event.target.value)}
                         value={mcpArgs}
                       />
@@ -531,7 +531,7 @@ export function ExtensionsPanel({
                     <label className="mt-3 block text-xs text-content-muted">
                       {t("Environment variable names, comma separated")}
                       <input
-                        className="mt-1 w-full rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm text-content-primary"
+                        className="mt-1 w-full rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm text-content-primary"
                         onChange={(event) => setMcpEnvVars(event.target.value)}
                         placeholder="GITHUB_TOKEN"
                         value={mcpEnvVars}
@@ -543,7 +543,7 @@ export function ExtensionsPanel({
                     <label className="text-xs text-content-muted">
                       {t("Authentication")}
                       <select
-                        className="mt-1 w-full rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm text-content-primary"
+                        className="mt-1 w-full rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm text-content-primary"
                         onChange={(event) =>
                           setMcpAuthMode(event.target.value as McpAuthMode)
                         }
@@ -558,7 +558,7 @@ export function ExtensionsPanel({
                       <label className="text-xs text-content-muted">
                         {t("Bearer token")}
                         <input
-                          className="mt-1 w-full rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm text-content-primary"
+                          className="mt-1 w-full rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm text-content-primary"
                           onChange={(event) =>
                             setMcpBearerToken(event.target.value)
                           }
@@ -575,7 +575,7 @@ export function ExtensionsPanel({
                     <label className="block text-xs text-content-muted">
                       {t("OAuth scopes, comma separated")}
                       <input
-                        className="mt-1 w-full rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm text-content-primary"
+                        className="mt-1 w-full rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm text-content-primary"
                         onChange={(event) =>
                           setMcpOauthScopes(event.target.value)
                         }
@@ -586,7 +586,7 @@ export function ExtensionsPanel({
                     <label className="block text-xs text-content-muted">
                       {t("Client ID or metadata URL (optional)")}
                       <input
-                        className="mt-1 w-full rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 font-mono text-xs text-content-primary"
+                        className="mt-1 w-full rounded-lg border border-line-strong bg-surface-base px-3 py-2 font-mono text-xs text-content-primary"
                         onChange={(event) =>
                           setMcpOauthClientId(event.target.value)
                         }
@@ -594,7 +594,7 @@ export function ExtensionsPanel({
                         value={mcpOauthClientId}
                       />
                     </label>
-                    <p className="rounded-lg border border-accent/20 bg-accent/5 px-3 py-2 text-[10px] leading-4 text-content-muted">
+                    <p className="rounded-lg border border-accent/20 bg-accent/5 px-3 py-2 text-meta leading-4 text-content-muted">
                       {t(
                         "Halv discovers the authorization server, uses PKCE in your browser, and stores access and refresh tokens in the system Keychain.",
                       )}{" "}
@@ -608,7 +608,7 @@ export function ExtensionsPanel({
                   <label className="text-xs text-content-muted">
                     {t("Tool approval")}
                     <select
-                      className="mt-1 w-full rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm text-content-primary"
+                      className="mt-1 w-full rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm text-content-primary"
                       onChange={(event) =>
                         setMcpApprovalMode(
                           event.target.value as McpApprovalMode,
@@ -635,7 +635,7 @@ export function ExtensionsPanel({
                     {t("Trust server read-only hints")}
                   </label>
                 </div>
-                <p className="mt-3 text-[10px] leading-4 text-content-muted">
+                <p className="mt-3 text-meta leading-4 text-content-muted">
                   {t("Secrets are never written to extensions.json.")}{" "}
                   {t(
                     "Tool annotations are untrusted hints unless you opt in; missing hints classify a tool as a write.",
@@ -679,12 +679,12 @@ export function ExtensionsPanel({
                                 <Badge>{t("disabled")}</Badge>
                               ) : null}
                             </div>
-                            <p className="mt-1 truncate font-mono text-[10px] text-content-muted">
+                            <p className="mt-1 truncate font-mono text-meta text-content-muted">
                               {server.transport === "stdio"
                                 ? [server.command, ...server.args].join(" ")
                                 : server.url}
                             </p>
-                            <p className="mt-1 text-[10px] text-accent">
+                            <p className="mt-1 text-meta text-accent">
                               {server.trustToolAnnotations
                                 ? t(
                                     "approval: {approvalMode} · read-only hints trusted",
@@ -706,7 +706,7 @@ export function ExtensionsPanel({
                                   )}
                             </p>
                             {auth ? (
-                              <p className="mt-1 text-[10px] leading-4 text-content-muted">
+                              <p className="mt-1 text-meta leading-4 text-content-muted">
                                 {t("auth {state} · {message}", {
                                   state: mcpAuthStateLabel(auth.state, t),
                                   message: auth.message,
@@ -830,7 +830,7 @@ export function ExtensionsPanel({
         <div
           aria-labelledby="skill-contents-title"
           aria-modal="true"
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/45 p-6"
+          className="fixed inset-0 z-portal flex items-center justify-center bg-black/45 p-6"
           onMouseDown={(event) =>
             event.target === event.currentTarget && setSkillContents(null)
           }
@@ -914,25 +914,25 @@ function SkillsTab({
                   {skill.shortDescription}
                 </p>
                 {skill.displayName !== skill.name ? (
-                  <p className="mt-1 font-mono text-[10px] text-content-muted">
+                  <p className="mt-1 font-mono text-meta text-content-muted">
                     ${skill.name}
                   </p>
                 ) : null}
-                <p className="mt-1 truncate font-mono text-[9px] uppercase tracking-[0.1em] text-accent">
+                <p className="mt-1 truncate text-meta uppercase tracking-[0.1em] text-accent">
                   {t("{scope} · {source}", {
                     scope: skillScopeLabel(skill.scope, t),
                     source: skill.source,
                   })}
                 </p>
                 {skill.dependencyTools.length ? (
-                  <p className="mt-1 text-[10px] text-content-muted">
+                  <p className="mt-1 text-meta text-content-muted">
                     {t("MCP dependencies: {dependencies}", {
                       dependencies: skill.dependencyTools.join(", "),
                     })}
                   </p>
                 ) : null}
                 {skill.defaultPrompt ? (
-                  <p className="mt-1 truncate text-[10px] italic text-content-muted">
+                  <p className="mt-1 truncate text-meta italic text-content-muted">
                     {skill.defaultPrompt}
                   </p>
                 ) : null}
@@ -998,7 +998,7 @@ function PluginsTab({
         </label>
         <div className="mt-2 flex gap-2">
           <input
-            className="min-w-0 flex-1 rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm outline-none focus:border-accent"
+            className="min-w-0 flex-1 rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm"
             onChange={(event) => setPluginPath(event.target.value)}
             placeholder="/path/to/plugin"
             value={pluginPath}
@@ -1020,7 +1020,7 @@ function PluginsTab({
             {t("Install")}
           </button>
         </div>
-        <p className="mt-2 text-[10px] text-content-muted">
+        <p className="mt-2 text-meta text-content-muted">
           {t("Requires .codex-plugin/plugin.json.")}{" "}
           {t(
             "Bundled skills and MCP servers are validated and loaded from the copied plugin.",
@@ -1036,7 +1036,7 @@ function PluginsTab({
             <p className="text-sm font-medium text-content-primary">
               {t("Available from Codex")}
             </p>
-            <p className="mt-1 text-[10px] text-content-muted">
+            <p className="mt-1 text-meta text-content-muted">
               {t(
                 "Halv found compatible packages in your local Codex plugin cache.",
               )}{" "}
@@ -1054,7 +1054,7 @@ function PluginsTab({
                     <span className="text-sm font-medium text-content-primary">
                       {plugin.displayName || plugin.name}
                     </span>
-                    <span className="font-mono text-[10px] text-content-muted">
+                    <span className="font-mono text-meta text-content-muted">
                       {t("v{version}", { version: plugin.version })}
                     </span>
                     {plugin.installed ? <Badge>{t("installed")}</Badge> : null}
@@ -1098,7 +1098,7 @@ function PluginsTab({
                     <p className="text-sm font-medium">
                       {plugin.displayName || plugin.name}
                     </p>
-                    <span className="font-mono text-[10px] text-content-muted">
+                    <span className="font-mono text-meta text-content-muted">
                       {t("v{version}", { version: plugin.version })}
                     </span>
                     {!plugin.enabled ? <Badge>{t("disabled")}</Badge> : null}
@@ -1106,7 +1106,7 @@ function PluginsTab({
                   <p className="mt-1 text-xs leading-5 text-content-muted">
                     {plugin.description}
                   </p>
-                  <p className="mt-1 text-[10px] text-content-muted">
+                  <p className="mt-1 text-meta text-content-muted">
                     {plugin.developerName
                       ? t(
                           "{skillCount} skills · {mcpServerCount} MCP servers · by {developerName}",
@@ -1125,12 +1125,12 @@ function PluginsTab({
                         )}
                   </p>
                   {plugin.capabilities?.length ? (
-                    <p className="mt-1 text-[10px] text-accent">
+                    <p className="mt-1 text-meta text-accent">
                       {plugin.capabilities.join(" · ")}
                     </p>
                   ) : null}
                   {plugin.unsupportedComponents.length ? (
-                    <p className="mt-1 text-[10px] text-warning">
+                    <p className="mt-1 text-meta text-warning">
                       {t("Not loaded by Halv yet: {components}", {
                         components: plugin.unsupportedComponents.join(", "),
                       })}
@@ -1192,7 +1192,7 @@ function McpTestResult({ result }: { result: McpConnectionResult }) {
           })}
         </p>
       ) : null}
-      <p className="mt-2 font-mono text-[10px] text-content-muted">
+      <p className="mt-2 font-mono text-meta text-content-muted">
         {t("Capabilities: {capabilities}", {
           capabilities: JSON.stringify(result.serverCapabilities ?? {}),
         })}
@@ -1220,7 +1220,7 @@ function McpTestResult({ result }: { result: McpConnectionResult }) {
                   </Badge>
                 </div>
                 {metadata ? (
-                  <p className="mt-1 text-[10px] text-content-muted">
+                  <p className="mt-1 text-meta text-content-muted">
                     {mcpToolAnnotationsLabel(metadata, t)}
                   </p>
                 ) : null}
@@ -1323,7 +1323,7 @@ function mcpToolAnnotationsLabel(
 
 function Badge({ children }: { children: ReactNode }) {
   return (
-    <span className="rounded-full border border-surface-border/30 px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-content-muted">
+    <span className="rounded-full border border-surface-border/30 px-1.5 py-0.5 text-meta uppercase tracking-wide text-content-muted">
       {children}
     </span>
   );

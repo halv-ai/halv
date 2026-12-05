@@ -111,7 +111,7 @@ export function ResourceUsageSegment({
           memory: totalLabel,
           terminals: countLabel,
         })}
-        className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1 font-mono text-[11px] tabular-nums transition-colors hover:bg-surface-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
+        className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1 font-mono text-meta tabular-nums transition-colors hover:bg-surface-raised ${
           failed ? "text-warning" : "text-content-secondary"
         }`}
         data-resource-usage-segment={failed ? "failed" : snapshot ? "ready" : "loading"}
@@ -138,7 +138,7 @@ export function ResourceUsageSegment({
       {open ? (
         <div
           aria-label={t("Resource usage")}
-          className="fixed bottom-8 right-2 z-[60] flex max-h-[calc(100vh-5rem)] w-[300px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden whitespace-normal rounded-lg border border-surface-border/30 bg-surface-panel text-content-primary shadow-2xl shadow-black/25 outline-none"
+          className="fixed bottom-8 right-2 z-popover flex max-h-[calc(100vh-5rem)] w-[300px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden whitespace-normal rounded-lg border border-surface-border/30 bg-surface-panel text-content-primary shadow-2xl shadow-black/25"
           data-resource-usage-popover
           id={popoverId}
           ref={popoverRef}
@@ -149,20 +149,20 @@ export function ResourceUsageSegment({
             <span className="min-w-0 flex-1 truncate text-xs font-semibold">
               {t("Resource usage")}
             </span>
-            <span className="shrink-0 font-mono text-[10px] tabular-nums text-content-muted">
+            <span className="shrink-0 font-mono text-meta tabular-nums text-content-muted">
               {totalLabel}
             </span>
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
             {failed ? (
-              <p className="text-[10px] leading-relaxed text-warning">
+              <p className="text-meta leading-relaxed text-warning">
                 {t("Could not read the memory of Halv.")}
               </p>
             ) : null}
             <ul className="space-y-1">
               {rows.map((row) => (
                 <li
-                  className="flex items-center gap-2 text-[11px]"
+                  className="flex items-center gap-2 text-meta"
                   data-resource-usage-row={row.kind}
                   key={row.id}
                 >
@@ -175,19 +175,19 @@ export function ResourceUsageSegment({
                   <span className="min-w-0 flex-1 truncate text-content-primary">
                     {row.label}
                   </span>
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-content-secondary">
+                  <span className="shrink-0 font-mono text-meta tabular-nums text-content-secondary">
                     {row.bytes === null ? "—" : formatMemoryBytes(row.bytes)}
                   </span>
                 </li>
               ))}
             </ul>
             {count === 0 ? (
-              <p className="mt-1.5 text-[10px] leading-relaxed text-content-muted">
+              <p className="mt-1.5 text-meta leading-relaxed text-content-muted">
                 {t("No terminals open")}
               </p>
             ) : null}
           </div>
-          <footer className="border-t border-surface-border/25 px-3 py-1.5 text-[10px] text-content-muted">
+          <footer className="border-t border-surface-border/25 px-3 py-1.5 text-meta text-content-muted">
             {t("Resident memory of each process tree. Terminals include the agents they run.")}
           </footer>
         </div>

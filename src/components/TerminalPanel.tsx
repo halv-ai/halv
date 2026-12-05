@@ -3768,14 +3768,14 @@ function TerminalInlineNotice({
       <div className="terminal-notice-message">
         <div>{message}</div>
         {detail ? (
-          <div className="mt-0.5 text-[0.6rem] opacity-80">{detail}</div>
+          <div className="mt-0.5 text-meta opacity-80">{detail}</div>
         ) : null}
       </div>
       <div className="terminal-notice-controls">
         {actions}
         <button
           aria-label={dismissLabel}
-          className="terminal-notice-dismiss flex h-5 w-5 shrink-0 items-center justify-center rounded text-sm hover:bg-danger/10 focus:outline-none focus:ring-2 focus:ring-danger/30"
+          className="terminal-notice-dismiss flex h-5 w-5 shrink-0 items-center justify-center rounded text-sm hover:bg-danger/10"
           onClick={onDismiss}
           type="button"
         >

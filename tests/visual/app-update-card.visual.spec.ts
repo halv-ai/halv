@@ -16,6 +16,12 @@ function updateSegment(page: Page) {
     .locator("[data-app-update-segment]");
 }
 
+// With the same layout, Chromium sometimes paints the card content one
+// device pixel apart (the card top sits at a fractional y). At the 14 px
+// root this moves up to about 615 pixels on the bullets, the progress bar
+// and the buttons, in every step of the card.
+const FRACTIONAL_Y = { maxDiffPixels: 800 };
+
 for (const theme of ["dark", "light"] as const) {
   test(`the ready card sits above the status bar and clear of the composer in ${theme} mode`, async ({ page }) => {
     await openVisualState(page, "chat-active", `update=ready&theme=${theme}`);
@@ -43,12 +49,7 @@ for (const theme of ["dark", "light"] as const) {
       send.y + send.height > box.y;
     expect(overlaps).toBe(false);
     await expect(updateSegment(page)).toHaveText("Update ready");
-    // With the same layout, Chromium sometimes paints the card content one
-    // device pixel apart (the card top sits at a fractional y): 331 to 496
-    // pixels on the bullets and the Restart now button.
-    await expect(card).toHaveScreenshot(`app-update-card-ready-${theme}.png`, {
-      maxDiffPixels: 600,
-    });
+    await expect(card).toHaveScreenshot(`app-update-card-ready-${theme}.png`, FRACTIONAL_Y);
   });
 
   test(`the download and the blockers step render in ${theme} mode`, async ({ page }) => {
@@ -58,14 +59,14 @@ for (const theme of ["dark", "light"] as const) {
     await expect(card).toContainText("41% · 72.5 of 176.9 MB");
     await expect(card.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "41");
     await expect(updateSegment(page)).toHaveText("↓ 41%");
-    await expect(card).toHaveScreenshot(`app-update-card-downloading-${theme}.png`);
+    await expect(card).toHaveScreenshot(`app-update-card-downloading-${theme}.png`, FRACTIONAL_Y);
 
     await openVisualState(page, "chat-active", `update=blockers&theme=${theme}`);
     await expect(card).toContainText("Work is still running");
     await expect(card).toContainText("1 chat reply");
     await expect(card).toContainText("2 agent turns");
     await expect(card.getByRole("button", { name: "Restart when done", exact: true })).toBeVisible();
-    await expect(card).toHaveScreenshot(`app-update-card-blockers-${theme}.png`);
+    await expect(card).toHaveScreenshot(`app-update-card-blockers-${theme}.png`, FRACTIONAL_Y);
   });
 }
 

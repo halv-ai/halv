@@ -24,7 +24,7 @@ export function ReasoningSummary({ text }: ReasoningSummaryProps) {
   return (
     <section className="rounded-lg border border-surface-border/25 bg-surface-panel/75">
       <button
-        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-surface-raised/70 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent/30"
+        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-surface-raised/70"
         onClick={() => {
           const next = !open;
           setOpen(next);
@@ -32,10 +32,10 @@ export function ReasoningSummary({ text }: ReasoningSummaryProps) {
         }}
         type="button"
       >
-        <span className="font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-content-secondary">
+        <span className="text-meta font-medium uppercase tracking-[0.16em] text-content-secondary">
           {t("Reasoning summary")}
         </span>
-        <span className="font-mono text-[11px] text-content-muted">
+        <span className="font-mono text-meta text-content-muted">
           {open ? t("Hide") : t("Show")}
         </span>
       </button>

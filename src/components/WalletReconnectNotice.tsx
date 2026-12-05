@@ -37,7 +37,7 @@ export function WalletReconnectNotice({
               </p>
             </div>
             <button
-              className="min-h-[24px] shrink-0 rounded-md bg-accent px-3 py-1 text-xs font-semibold text-accent-contrast transition-colors hover:bg-accent-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              className="min-h-[24px] shrink-0 rounded-md bg-accent px-3 py-1 text-xs font-semibold text-accent-contrast transition-colors hover:bg-accent-strong"
               onClick={() => onSignIn(provider, account)}
               type="button"
             >

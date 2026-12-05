@@ -83,12 +83,12 @@ export function TaskFindBar({ open, messages, onClose }: TaskFindBarProps) {
         move(1);
       }}
     >
-      <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-content-muted">
+      <span className="text-meta uppercase tracking-[0.14em] text-content-muted">
         {t("Find")}
       </span>
       <input
         aria-label={t("Find in task")}
-        className="min-w-0 flex-1 rounded-md border border-surface-border/30 bg-surface-base px-3 py-1.5 text-sm text-content-primary outline-none placeholder:text-content-muted focus:border-accent/55 focus:ring-2 focus:ring-accent/15"
+        className="min-w-0 flex-1 rounded-md border border-line-strong bg-surface-base px-3 py-1.5 text-sm text-content-primary placeholder:text-content-muted"
         onChange={(event) => {
           setQuery(event.target.value);
           setSelectedIndex(0);
@@ -106,7 +106,7 @@ export function TaskFindBar({ open, messages, onClose }: TaskFindBarProps) {
         ref={inputRef}
         value={query}
       />
-      <span className="w-16 text-center font-mono text-[10px] text-content-muted">
+      <span className="w-16 text-center font-mono text-meta text-content-muted">
         {matchIds.length ? `${selectedIndex + 1}/${matchIds.length}` : "0/0"}
       </span>
       <button

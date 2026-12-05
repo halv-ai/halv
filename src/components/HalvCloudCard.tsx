@@ -140,7 +140,7 @@ export function HalvCloudCard({
       }
       data-halv-cloud-card={placement === "pitch" ? "pitch" : feature}
     >
-      <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-accent">
+      <p className="text-meta uppercase tracking-[0.2em] text-accent">
         {t("Halv Cloud")}
       </p>
       <h3
@@ -155,7 +155,7 @@ export function HalvCloudCard({
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <button
-          className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
+          className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
           disabled={checkoutBusy || portalPending}
           onClick={primary.run}
           type="button"
@@ -163,7 +163,7 @@ export function HalvCloudCard({
           {primary.label}
         </button>
         <button
-          className="rounded-md border border-surface-border/30 px-3 py-1.5 text-xs text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+          className="rounded-md border border-surface-border/30 px-3 py-1.5 text-xs text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
           onClick={onDismiss}
           type="button"
         >
@@ -178,7 +178,7 @@ export function HalvCloudCard({
         <p className="mt-2 text-xs text-content-muted" role="status">
           {t("Checkout is taking longer than expected.")}{" "}
           <button
-            className="underline underline-offset-4 hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+            className="underline underline-offset-4 hover:text-content-primary"
             onClick={checkout.retryActivation}
             type="button"
           >
@@ -186,7 +186,7 @@ export function HalvCloudCard({
           </button>
         </p>
       ) : access.reason !== "payment_issue" && !trialUsed ? (
-        <p className="mt-2 text-[11px] text-content-muted">
+        <p className="mt-2 text-meta text-content-muted">
           {monthlyPrice
             ? t("Card required · {price}/month after 7 days · cancel anytime", {
                 price: monthlyPrice,
@@ -336,7 +336,7 @@ function InviteCode({
     <div className="mt-2">
       <button
         aria-expanded={open}
-        className="text-[11px] text-content-muted underline decoration-surface-border underline-offset-4 transition-colors hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+        className="text-meta text-content-muted underline decoration-surface-border underline-offset-4 transition-colors hover:text-content-primary"
         onClick={() => {
           setOpen((current) => !current);
           setError(null);
@@ -355,7 +355,7 @@ function InviteCode({
             <input
               autoCapitalize="characters"
               autoComplete="off"
-              className="w-full rounded-md border border-surface-border/30 bg-surface-raised px-2.5 py-1.5 font-mono text-xs uppercase tracking-[0.12em] text-content-primary outline-none placeholder:text-content-muted focus:border-accent focus:ring-2 focus:ring-accent/30"
+              className="w-full rounded-md border border-line-strong bg-surface-raised px-2.5 py-1.5 text-xs uppercase tracking-[0.12em] text-content-primary placeholder:text-content-muted"
               disabled={pending}
               maxLength={8}
               onChange={(event) => {
@@ -372,7 +372,7 @@ function InviteCode({
             />
           </label>
           <button
-            className="rounded-md border border-surface-border/30 px-2.5 py-1.5 text-xs text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-md border border-surface-border/30 px-2.5 py-1.5 text-xs text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
             disabled={pending || inviteCode.length !== 8}
             type="submit"
           >

@@ -126,7 +126,7 @@ function MobileHeaderButtonInner() {
     <div className="agent-session-pro-toggle-anchor hidden shrink-0 sm:flex">
       <button
         aria-haspopup="dialog"
-        className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-accent/30 ${
+        className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${
           pairedCount === 0
             ? "border-accent/40 bg-accent/10 text-accent hover:bg-accent/15"
             : "border-surface-border/25 text-content-secondary hover:bg-surface-raised hover:text-content-primary"
@@ -179,7 +179,7 @@ function MobileStatusButtonInner() {
   return (
     <button
       aria-haspopup="dialog"
-      className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1.5 transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
+      className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1.5 transition-colors hover:bg-surface-raised hover:text-content-primary ${
         connected ? "text-accent" : "text-content-secondary"
       }`}
       onClick={() => mobileConnectStore.open()}
@@ -371,7 +371,7 @@ function ConnectDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-portal flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -379,7 +379,7 @@ function ConnectDialog({ onClose }: { onClose: () => void }) {
       <div
         aria-labelledby={titleId}
         aria-modal="true"
-        className="flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/30 outline-none"
+        className="flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/30"
         onKeyDown={handleKeyDown}
         ref={panelRef}
         role="dialog"
@@ -397,7 +397,7 @@ function ConnectDialog({ onClose }: { onClose: () => void }) {
           </div>
           <button
             aria-label={t("Close")}
-            className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary"
             onClick={onClose}
             type="button"
           >
@@ -569,7 +569,7 @@ function ConnectDialog({ onClose }: { onClose: () => void }) {
         <div className="flex items-center justify-between gap-2 border-t border-surface-border/25 bg-surface-raised/30 px-5 py-3">
           {enabled ? (
             <button
-              className="rounded-md px-2 py-1.5 text-xs text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 disabled:opacity-50"
+              className="rounded-md px-2 py-1.5 text-xs text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary disabled:opacity-50"
               disabled={busy !== null}
               onClick={() => void turnOff()}
               type="button"
@@ -580,7 +580,7 @@ function ConnectDialog({ onClose }: { onClose: () => void }) {
             <span />
           )}
           <button
-            className="rounded-md border border-accent bg-accent px-3 py-1.5 text-sm font-medium text-accent-contrast transition-colors hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40"
+            className="rounded-md border border-accent bg-accent px-3 py-1.5 text-sm font-medium text-accent-contrast transition-colors hover:bg-accent-strong"
             onClick={onClose}
             type="button"
           >

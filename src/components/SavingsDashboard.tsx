@@ -212,7 +212,7 @@ export function SavingsMethod({ totals }: { totals: SavingsTotals | null }) {
           )}
         </li>
       </ul>
-      <p className="mt-2 font-mono text-[10px] text-content-muted">
+      <p className="mt-2 font-mono text-meta text-content-muted">
         {pricesDate ? t("Prices as of {date}.", { date: pricesDate }) : null}
         {pricesDate && since ? " " : null}
         {since
@@ -242,7 +242,7 @@ function Metric({
 }) {
   return (
     <div className="rounded-md border border-surface-border/25 bg-surface-raised/55 p-3">
-      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted">
+      <div className="text-meta uppercase tracking-[0.16em] text-content-muted">
         {label}
       </div>
       <div className="mt-1 font-mono text-base font-semibold text-content-primary">

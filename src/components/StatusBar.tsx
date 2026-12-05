@@ -269,7 +269,7 @@ export function StatusBar({
         {visibleGroups.length > 0 ? (
           <button
             aria-label={t("Refresh usage")}
-            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-surface-raised hover:text-content-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-40 ${
+            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-surface-raised hover:text-content-primary disabled:opacity-40 ${
               loadFailed ? "text-warning" : "text-content-muted"
             }`}
             disabled={refreshing}
@@ -283,7 +283,7 @@ export function StatusBar({
         <button
           aria-controls="savings-drawer"
           aria-expanded={savingsDrawerOpen}
-          className="inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1 text-content-primary transition-colors hover:bg-surface-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          className="inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1 text-content-primary transition-colors hover:bg-surface-raised"
           onClick={onToggleSavingsDrawer}
           title={
             hasSavings
@@ -292,7 +292,7 @@ export function StatusBar({
           }
           type="button"
         >
-          <span aria-hidden className="text-[9px] text-accent">{"▲"}</span>
+          <span aria-hidden className="text-meta text-accent">{"▲"}</span>
           <span className="font-medium">
             {hasSavings
               ? t("{amount} saved", {
@@ -305,7 +305,7 @@ export function StatusBar({
               : t("Tracking savings")}
           </span>
           {hasSavings ? (
-            <span className="font-mono text-[10px] text-content-muted">
+            <span className="font-mono text-meta text-content-muted">
               {"· "}
               {t("7d")}
             </span>
@@ -416,7 +416,7 @@ function ProviderPill({
       aria-expanded={open}
       aria-haspopup="dialog"
       aria-label={t("{provider} usage: {summary}", { provider: name, summary })}
-      className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1 transition-colors hover:bg-surface-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
+      className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1 transition-colors hover:bg-surface-raised ${
         open ? "bg-surface-raised" : ""
       }`}
       data-status-provider={group.id}
@@ -517,7 +517,7 @@ function ProviderPopover({
   return (
     <div
       aria-label={t("{provider} usage and accounts", { provider: name })}
-      className="fixed z-[60] flex max-h-[calc(100vh-5rem)] w-[360px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden whitespace-normal rounded-lg border border-surface-border/30 bg-surface-panel text-content-primary shadow-2xl shadow-black/25 outline-none"
+      className="fixed z-popover flex max-h-[calc(100vh-5rem)] w-[360px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden whitespace-normal rounded-lg border border-surface-border/30 bg-surface-panel text-content-primary shadow-2xl shadow-black/25"
       data-status-popover={group.id}
       id={id}
       ref={popoverRef}
@@ -535,7 +535,7 @@ function ProviderPopover({
         <div className="space-y-2.5 px-3 py-2.5">
           {signInAccount ? (
             // No usage exists until the account signs in again.
-            <p className="text-[11px] leading-4 text-content-secondary" data-status-popover-sign-in>
+            <p className="text-meta leading-4 text-content-secondary" data-status-popover-sign-in>
               {t("Sign in to {email} again in Halv to use this account. Select it below.", {
                 email: signInAccount.email,
               })}
@@ -544,7 +544,7 @@ function ProviderPopover({
             <UsageRow key={`${window.label}-${index}`} window={window} />
           ))}
           {!signInAccount && group.unavailableReason ? (
-            <p className="text-[10px] leading-relaxed text-content-muted">
+            <p className="text-meta leading-relaxed text-content-muted">
               {group.unavailableReason}
             </p>
           ) : null}
@@ -552,7 +552,7 @@ function ProviderPopover({
         {walletProvider && providerState && walletLoaded &&
         providerState.accounts.length > 0 ? (
           <div className="border-t border-surface-border/25 px-3 py-2.5">
-            <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted">
+            <div className="mb-1.5 text-meta uppercase tracking-[0.16em] text-content-muted">
               {t("Accounts")}
             </div>
             <div
@@ -606,7 +606,7 @@ function ProviderPopover({
         {walletProvider ? <AccountRestartPrompt provider={walletProvider} /> : null}
         {message ? (
           <p
-            className={`border-t border-surface-border/25 px-3 py-2 text-[11px] leading-4 ${
+            className={`border-t border-surface-border/25 px-3 py-2 text-meta leading-4 ${
               message.kind === "error" ? "text-danger" : "text-content-muted"
             }`}
             role={message.kind === "error" ? "alert" : "status"}
@@ -615,7 +615,7 @@ function ProviderPopover({
           </p>
         ) : null}
       </div>
-      <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-surface-border/25 px-3 py-2 text-[11px]">
+      <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-surface-border/25 px-3 py-2 text-meta">
         {walletProvider ? (
           <>
             <PopoverLink onClick={() => onAddAccount(walletProvider)}>
@@ -641,7 +641,7 @@ function UsageRow({ window }: { window: ProviderPlanWindowGroup["windows"][numbe
   const tone = usedPercent == null ? "normal" : usageTone(usedPercent);
   return (
     <div>
-      <div className="flex items-baseline gap-2 text-[11px]">
+      <div className="flex items-baseline gap-2 text-meta">
         <span className="w-7 shrink-0 font-mono text-content-secondary">
           {window.label || "—"}
         </span>
@@ -702,7 +702,7 @@ function AccountRow({
     <button
       aria-current={active ? "true" : undefined}
       aria-label={accessibleLabel}
-      className={`block w-full rounded-md px-2 py-1.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed ${
+      className={`focus-inset block w-full rounded-md px-2 py-1.5 text-left transition-colors disabled:cursor-not-allowed ${
         active ? "bg-accent/[0.08]" : "hover:bg-surface-raised"
       } ${busy && !pending ? "opacity-60" : ""} ${blocked ? "opacity-60" : ""}`}
       disabled={busy || blocked}
@@ -714,21 +714,21 @@ function AccountRow({
           {label}
         </span>
         {pending ? (
-          <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-content-muted">
+          <span className="inline-flex shrink-0 items-center gap-1 text-meta text-content-muted">
             <Spinner />
             {t("Switching…")}
           </span>
         ) : active ? (
           // Some catalogs translate "Active" as "running". The lowercase
           // label fits an account in every catalog.
-          <span className="shrink-0 rounded bg-accent/15 px-1.5 py-px text-[10px] font-medium capitalize text-accent">
+          <span className="shrink-0 rounded bg-accent/15 px-1.5 py-px text-meta font-medium capitalize text-accent">
             {t("active")}
           </span>
         ) : null}
       </span>
       {detail ? (
         <span
-          className={`block truncate text-[10px] ${
+          className={`block truncate text-meta ${
             blocked ? "text-warning" : "text-content-muted"
           }`}
           title={detail}
@@ -749,7 +749,7 @@ function PopoverLink({
 }) {
   return (
     <button
-      className="rounded text-accent underline-offset-4 transition-colors hover:text-accent-strong hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+      className="rounded text-accent underline-offset-4 transition-colors hover:text-accent-strong hover:underline"
       onClick={onClick}
       type="button"
     >
@@ -794,7 +794,7 @@ function ProviderIcon({ id }: { id: PlanProviderId }) {
   return (
     <span
       aria-hidden
-      className="inline-flex h-[13px] min-w-[13px] shrink-0 items-center justify-center rounded-sm bg-surface-raised px-px font-mono text-[9px] font-semibold leading-none text-content-secondary"
+      className="inline-flex h-[13px] min-w-[13px] shrink-0 items-center justify-center rounded-sm bg-surface-raised px-px font-mono text-meta font-semibold leading-none text-content-secondary"
     >
       {providerLetter(id)}
     </span>

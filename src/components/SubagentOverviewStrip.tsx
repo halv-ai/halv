@@ -36,20 +36,20 @@ export function SubagentOverviewStrip({
     >
       <button
         aria-label={subagentSummaryAriaLabel(activeCount, failedCount, t)}
-        className="absolute inset-0 z-0 rounded-full focus:outline-none focus:ring-2 focus:ring-accent/30"
+        className="absolute inset-0 z-base rounded-full"
         onClick={onExpand}
         type="button"
       />
-      <span className="pointer-events-none relative z-10 flex min-w-0 items-center gap-2">
+      <span className="pointer-events-none relative z-raised-content flex min-w-0 items-center gap-2">
         <span
           aria-hidden
           className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-warning"
         />
         <span className="truncate font-medium">{summary}</span>
       </span>
-      <span className="relative z-10 flex flex-none items-center gap-1.5">
+      <span className="relative z-raised-content flex flex-none items-center gap-1.5">
         <button
-          className="rounded-md px-2 py-1 text-[11px] text-content-muted transition-colors hover:bg-surface-panel hover:text-content-secondary focus:outline-none focus:ring-2 focus:ring-accent/30"
+          className="rounded-md px-2 py-1 text-meta text-content-muted transition-colors hover:bg-surface-panel hover:text-content-secondary"
           onClick={(event) => {
             event.stopPropagation();
             onExpand();
@@ -59,7 +59,7 @@ export function SubagentOverviewStrip({
           {t("View")}
         </button>
         <button
-          className="rounded-md border border-danger/35 px-2 py-1 text-[11px] text-danger transition-colors hover:bg-danger-surface/60"
+          className="rounded-md border border-danger/35 px-2 py-1 text-meta text-danger transition-colors hover:bg-danger-surface/60"
           onClick={(event) => {
             event.stopPropagation();
             onStopAll();

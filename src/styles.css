@@ -3,26 +3,25 @@
 @tailwind utilities;
 
 /* Settings keeps a steady canvas while its sections scroll independently. */
-.settings-dialog { height: min(800px, calc(100dvh - 48px)); border-radius: 20px; }
+.settings-dialog { height: min(800px, calc(100dvh - 48px)); border-radius: var(--radius-12); }
 .settings-navigation { background: rgb(var(--surface-base) / .55); }
 .settings-category { min-height: 82px; }
 .settings-category[aria-current="page"] { box-shadow: inset 3px 0 0 rgb(var(--accent)); }
-.settings-content > section:not([hidden]) { padding: 20px; border: 1px solid rgb(var(--surface-border) / .35); border-radius: 16px; background: rgb(var(--surface-panel)); }
+.settings-content > section:not([hidden]) { padding: 20px; border: 1px solid rgb(var(--surface-border) / .35); border-radius: var(--radius-12); background: rgb(var(--surface-panel)); }
 .settings-content > section:not([hidden]) + section:not([hidden]) { margin-top: 16px; }
-.settings-content input:not([type="checkbox"]):not([type="radio"]), .settings-content select { border-radius: 8px; }
+.settings-content input:not([type="checkbox"]):not([type="radio"]), .settings-content select { border-radius: var(--radius-8); }
 .settings-provider-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.settings-provider-card { display: flex; flex-direction: column; min-width: 0; padding: 20px; border: 1px solid rgb(var(--surface-border) / .5); border-radius: 14px; background: rgb(var(--surface-base) / .55); }
-.settings-provider-mark { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; }
+.settings-provider-card { display: flex; flex-direction: column; min-width: 0; padding: 20px; border: 1px solid rgb(var(--surface-border) / .5); border-radius: var(--radius-12); background: rgb(var(--surface-base) / .55); }
+.settings-provider-mark { display: grid; place-items: center; width: 42px; height: 42px; border-radius: var(--radius-12); }
 .settings-provider-mark svg { width: 24px; height: 24px; }
-.settings-provider-codex .settings-provider-mark { background: rgb(157 184 165 / .16); color: rgb(112 155 129); }
+.settings-provider-codex .settings-provider-mark { background: rgb(var(--add-bg)); color: rgb(var(--add)); }
 .settings-provider-claude .settings-provider-mark { background: rgb(var(--accent) / .13); color: rgb(var(--accent)); }
-.settings-connection-state { display: inline-flex; align-items: center; gap: 6px; color: rgb(var(--content-muted)); font-size: 11px; }
+.settings-connection-state { display: inline-flex; align-items: center; gap: 6px; color: rgb(var(--content-muted)); font-size: var(--type-meta); }
 .settings-connection-state > span { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .settings-connection-state.is-ready { color: rgb(var(--accent)); }
-.settings-provider-action, .settings-secondary-action { padding: 9px 13px; border: 1px solid rgb(var(--surface-border) / .6); border-radius: 9px; font-size: 12px; font-weight: 500; color: rgb(var(--content-primary)); background: rgb(var(--surface-panel)); transition: background .15s, border-color .15s; }
+.settings-provider-action, .settings-secondary-action { padding: 9px 13px; border: 1px solid rgb(var(--surface-border) / .6); border-radius: var(--radius-8); font-size: var(--type-label); font-weight: 500; color: rgb(var(--content-primary)); background: rgb(var(--surface-panel)); transition: background .15s, border-color .15s; }
 .settings-provider-action { margin-top: 20px; width: 100%; }
 .settings-provider-action:hover, .settings-secondary-action:hover { border-color: rgb(var(--accent) / .5); background: rgb(var(--accent) / .08); }
-.settings-provider-action:focus-visible, .settings-secondary-action:focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 3px; }
 .settings-provider-action:disabled, .settings-secondary-action:disabled { opacity: .5; cursor: not-allowed; }
 .settings-chat-connection { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-top: 1px solid rgb(var(--surface-border) / .35); padding-top: 20px; }
 .settings-chat-connection button { flex-shrink: 0; }
@@ -34,8 +33,60 @@
 }
 
 :root {
+
+  /* Type sizes use the 14 px design grid and scale with the root. */
+  --type-meta: calc(11rem / 14);
+  --type-label: calc(12rem / 14);
+  --type-body: calc(13rem / 14);
+  --type-reading: calc(15rem / 14);
+  --type-title: calc(18rem / 14);
+  --type-display: calc(24rem / 14);
+  /* Hero sizes, only for the Decide/Learn screens (welcome, connect gate,
+     first run, offers) and brand marks. Work surfaces use the scale above. */
+  --type-hero: calc(30rem / 14);
+  --type-hero-lg: calc(38rem / 14);
+  --type-hero-xl: calc(46rem / 14);
+  --type-mark: calc(56rem / 14);
+
+  --radius-4: 4px;
+  --radius-6: 6px;
+  --radius-8: 8px;
+  --radius-12: 12px;
+  --radius-pill: 999px;
+
+  /* Keep the existing paint order across panes and portals. */
+  --layer-base: 0;
+  --layer-content: 1;
+  --layer-indicator: 2;
+  --layer-inline-action: 3;
+  --layer-explanation: 4;
+  --layer-floating-content: 5;
+  --layer-agent-activity: 6;
+  --layer-pane-action: 7;
+  --layer-pane-controls: 8;
+  --layer-raised-content: 10;
+  --layer-local-actions: 20;
+  --layer-dot-panel: 25;
+  --layer-local-menu: 30;
+  --layer-panel: 40;
+  --layer-overlay: 50;
+  --layer-popover: 60;
+  --layer-secondary-dialog: 70;
+  --layer-extensions: 75;
+  --layer-automations: 76;
+  --layer-modal-backdrop: 77;
+  --layer-environments: 78;
+  --layer-palette: 80;
+  --layer-portal: 90;
+  --layer-confirm: 100;
+  --layer-tab-menu: 200;
+  --layer-tab-tooltip: 205;
+  --layer-tab-context-menu: 210;
+  --layer-tab-drag: 220;
+
   color-scheme: light;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
   background: rgb(var(--surface-base));
   --surface-base: 245 243 237;
   --surface-panel: 247 245 240;
@@ -43,9 +94,10 @@
   --surface-sunken: 238 235 226;
   --surface-glass: 247 245 240;
   --surface-border: 107 100 85;
+  --line-strong: 130 124 109;
   --content-primary: 34 32 27;
   --content-secondary: 91 86 74;
-  --content-muted: 138 133 120;
+  --content-muted: 107 102 89;
   --content-inverse: 247 245 240;
   --accent: 168 72 47;
   --accent-strong: 136 56 34;
@@ -53,16 +105,20 @@
   --accent-contrast: 255 255 255;
   --danger: 185 28 28;
   --danger-surface: 254 242 242;
-  --diff-add: 31 122 78;
-  --diff-delete: 185 28 28;
+  --add: 25 107 67;
+  --add-bg: 228 239 230;
+  --del: 185 28 28;
+  --del-bg: 248 227 224;
   --warning: 146 64 14;
   --warning-surface: 255 247 237;
   --code-bg: 237 234 225;
-  --code-header: 227 223 212;
+  --code-header: 232 228 218;
+  /* Fixed dark backdrop behind a browser page preview, in both themes. */
+  --preview-canvas: 27 27 27;
   --syntax-fg: 34 32 27;
-  --syntax-comment: 138 133 120;
+  --syntax-comment: var(--content-muted);
   --syntax-keyword: 168 72 47;
-  --syntax-string: 191 89 62;
+  --syntax-string: 160 77 56;
   --syntax-number: 138 92 31;
   --syntax-title: 23 21 16;
   --syntax-params: 91 86 74;
@@ -99,9 +155,10 @@
   --surface-sunken: 11 10 7;
   --surface-glass: 20 18 10;
   --surface-border: 138 133 122;
+  --line-strong: 125 118 101;
   --content-primary: 240 237 228;
   --content-secondary: 179 174 159;
-  --content-muted: 126 120 106;
+  --content-muted: 140 134 118;
   --content-inverse: 10 26 16;
   --accent: 220 114 87;
   --accent-strong: 228 135 110;
@@ -109,14 +166,16 @@
   --accent-contrast: 15 14 10;
   --danger: 248 113 113;
   --danger-surface: 69 10 10;
-  --diff-add: 135 220 169;
-  --diff-delete: 248 129 129;
+  --add: 135 220 169;
+  --add-bg: 19 38 27;
+  --del: 248 129 129;
+  --del-bg: 46 21 18;
   --warning: 251 191 36;
   --warning-surface: 69 45 14;
   --code-bg: 8 7 4;
   --code-header: 18 16 11;
   --syntax-fg: 232 228 216;
-  --syntax-comment: 111 106 92;
+  --syntax-comment: var(--content-muted);
   --syntax-keyword: 220 114 87;
   --syntax-string: 232 148 126;
   --syntax-number: 230 192 123;
@@ -176,10 +235,18 @@ body {
 
 button {
   font: inherit;
+  font-variant-numeric: inherit;
 }
 
 summary {
   list-style: none;
+}
+
+/* Muted text stays readable on an accent-tinted row: the tint darkens the
+   row below the 4.5:1 that muted text has on plain surfaces. :where() keeps
+   the specificity of the utility, so hover colors still win. */
+:where(.bg-accent\/10, .bg-accent-muted) .text-content-muted {
+  color: rgb(var(--content-secondary));
 }
 
 summary::-webkit-details-marker {
@@ -190,30 +257,16 @@ summary::marker {
   content: none;
 }
 
-button.bg-accent:not(:disabled),
-a.bg-accent {
-  box-shadow:
-    0 8px 22px rgb(var(--accent) / 0.18),
-    0 0 14px rgb(var(--accent) / 0.14);
-}
-
-button.bg-accent:not(:disabled):hover,
-a.bg-accent:hover {
-  box-shadow:
-    0 10px 28px rgb(var(--accent) / 0.22),
-    0 0 18px rgb(var(--accent) / 0.18);
-}
-
 .markdown-body {
   color: rgb(var(--content-primary));
-  font-size: 0.925rem;
+  font-size: var(--type-reading);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
 .markdown-body-user {
   color: rgb(var(--content-primary));
-  font-size: 0.9rem;
+  font-size: var(--type-reading);
   line-height: 1.55;
 }
 
@@ -308,7 +361,7 @@ a.bg-accent:hover {
 *::-webkit-scrollbar-thumb {
   background: rgb(var(--surface-border) / 0.55);
   border: 2px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background-clip: padding-box;
 }
 
@@ -323,7 +376,7 @@ a.bg-accent:hover {
   height: 1rem;
   margin-left: 0.25rem;
   vertical-align: -0.15rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--accent));
   box-shadow: 0 0 16px rgb(var(--accent) / 0.45);
   animation: streaming-caret 1s ease-in-out infinite;
@@ -333,7 +386,7 @@ a.bg-accent:hover {
   display: inline-block;
   width: 0.5rem;
   height: 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--accent));
   box-shadow: 0 0 16px rgb(var(--accent) / 0.45);
   animation: streaming-caret 1s ease-in-out infinite;
@@ -355,7 +408,7 @@ a.bg-accent:hover {
 .conversation-spinner {
   border: 1.5px solid rgb(var(--accent) / 0.28);
   border-top-color: rgb(var(--accent));
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   animation: conversation-spinner 0.75s linear infinite;
 }
 
@@ -366,9 +419,7 @@ a.bg-accent:hover {
 }
 
 .markdown-body :not(pre) > code {
-  font-family:
-    ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", "Fira Code",
-    monospace;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 }
 
 .markdown-body-user :not(pre) > code {
@@ -379,9 +430,7 @@ a.bg-accent:hover {
 .hljs {
   background: rgb(var(--code-bg));
   color: rgb(var(--syntax-fg));
-  font-family:
-    ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", "Fira Code",
-    monospace;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 }
 
 .hljs-comment,
@@ -436,23 +485,13 @@ a.bg-accent:hover {
 }
 
 .hljs-addition {
-  background: rgb(46 106 80 / 0.14);
-  color: #2e6a50;
+  background: rgb(var(--add-bg));
+  color: rgb(var(--add));
 }
 
 .hljs-deletion {
-  background: rgb(160 45 45 / 0.12);
-  color: #a02d2d;
-}
-
-.dark .hljs-addition {
-  background: rgb(29 83 57 / 0.42);
-  color: #a5e6bd;
-}
-
-.dark .hljs-deletion {
-  background: rgb(100 31 31 / 0.42);
-  color: #f0a7a7;
+  background: rgb(var(--del-bg));
+  color: rgb(var(--del));
 }
 
 .hljs-emphasis {
@@ -460,13 +499,13 @@ a.bg-accent:hover {
 }
 
 .hljs-strong {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .agent-sessions-overlay {
   position: fixed;
   inset: 0;
-  z-index: 77;
+  z-index: var(--layer-modal-backdrop);
   display: flex;
   justify-content: flex-end;
   background: rgb(var(--surface-sunken) / 0.72);
@@ -507,7 +546,7 @@ a.bg-accent:hover {
   gap: 0.35rem;
   padding: 0.65rem;
   border: 1px solid rgb(var(--surface-border) / 0.28);
-  border-radius: 0.65rem;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-sunken) / 0.45);
 }
 
@@ -517,8 +556,8 @@ a.bg-accent:hover {
 .agent-sessions-pro-empty h3 {
   margin: 0;
   color: rgb(var(--content-primary));
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: var(--type-body);
+  font-weight: 600;
 }
 
 .agent-sessions-sidebar-header p,
@@ -526,13 +565,13 @@ a.bg-accent:hover {
 .agent-sessions-pro-empty p {
   margin: 0.25rem 0 0;
   color: rgb(var(--content-muted));
-  font-size: 0.75rem;
+  font-size: var(--type-meta);
 }
 
 .agent-sessions-close,
 .agent-session-list-kill {
   border: 0;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-4);
   background: transparent;
   color: rgb(var(--content-muted));
   cursor: pointer;
@@ -540,7 +579,7 @@ a.bg-accent:hover {
 
 .agent-sessions-close {
   padding: 0.1rem 0.45rem;
-  font-size: 1.4rem;
+  font-size: var(--type-title);
   line-height: 1.4;
 }
 
@@ -558,11 +597,11 @@ a.bg-accent:hover {
   gap: 0.5rem;
   padding: 0.65rem 0.8rem;
   border: 1px solid rgb(var(--accent) / 0.35);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-8);
   background: rgb(var(--accent) / 0.1);
   color: rgb(var(--accent-strong));
-  font-size: 0.8rem;
-  font-weight: 650;
+  font-size: var(--type-meta);
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -575,7 +614,7 @@ a.bg-accent:hover {
   overflow-y: auto;
   padding: 0.75rem;
   border: 1px solid rgb(var(--surface-border) / 0.28);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-sunken) / 0.6);
 }
 
@@ -590,8 +629,8 @@ a.bg-accent:hover {
 .agent-session-connection-disclosure > summary {
   width: fit-content;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.625rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   cursor: pointer;
   user-select: none;
 }
@@ -616,8 +655,8 @@ a.bg-accent:hover {
 .agent-session-message-role {
   margin-bottom: 0.4rem;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.625rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
@@ -651,10 +690,10 @@ a.bg-accent:hover {
   padding: 0.55rem 0.35rem;
   overflow: hidden;
   border: 1px solid rgb(var(--surface-border) / 0.28);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-secondary));
-  font-size: 0.75rem;
+  font-size: var(--type-meta);
   cursor: pointer;
 }
 
@@ -673,8 +712,8 @@ a.bg-accent:hover {
 .agent-session-choice small {
   overflow: hidden;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.55rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -686,22 +725,13 @@ a.bg-accent:hover {
   box-sizing: border-box;
   width: 100%;
   padding: 0.6rem 0.7rem;
-  border: 1px solid rgb(var(--surface-border) / 0.34);
-  border-radius: 0.5rem;
-  outline: none;
+  border: 1px solid rgb(var(--line-strong));
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-primary));
   font: inherit;
-  font-size: 0.78rem;
+  font-size: var(--type-meta);
   resize: vertical;
-}
-
-.agent-session-new-form input:focus,
-.agent-session-new-form select:focus,
-.agent-session-new-form textarea:focus,
-.agent-session-composer textarea:focus {
-  border-color: rgb(var(--accent) / 0.75);
-  box-shadow: 0 0 0 2px rgb(var(--accent) / 0.16);
 }
 
 .agent-session-form-stack {
@@ -718,7 +748,7 @@ a.bg-accent:hover {
   gap: 0.5rem;
   margin-top: 0.45rem;
   color: rgb(var(--content-muted));
-  font-size: 0.68rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-account-status button,
@@ -728,10 +758,10 @@ a.bg-accent:hover {
   flex: none;
   padding: 0.45rem 0.6rem;
   border: 1px solid rgb(var(--surface-border) / 0.34);
-  border-radius: 0.45rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-secondary));
-  font-size: 0.68rem;
+  font-size: var(--type-meta);
   cursor: pointer;
 }
 
@@ -748,7 +778,7 @@ a.bg-accent:hover {
 .agent-session-advanced {
   margin-top: 0.55rem;
   color: rgb(var(--content-muted));
-  font-size: 0.68rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-advanced summary {
@@ -777,7 +807,7 @@ a.bg-accent:hover {
   gap: 0.75rem;
   padding: 0.65rem 0.7rem;
   border: 1px solid rgb(var(--surface-border) / 0.34);
-  border-radius: 0.6rem;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-primary));
   cursor: pointer;
@@ -792,13 +822,13 @@ a.bg-accent:hover {
 }
 
 .agent-session-pro-toggle-copy strong {
-  font-size: 0.78rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-pro-toggle-copy small,
 .agent-session-pro-caption {
   color: rgb(var(--content-muted));
-  font-size: 0.62rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-toggle-track {
@@ -808,7 +838,7 @@ a.bg-accent:hover {
   flex: none;
   align-items: center;
   padding: 0.12rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--surface-border) / 0.75);
   transition: background 150ms ease;
 }
@@ -816,7 +846,7 @@ a.bg-accent:hover {
 .agent-session-toggle-track > span {
   width: 0.86rem;
   height: 0.86rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--surface-panel));
   box-shadow: 0 1px 3px rgb(var(--shadow-color) / 0.3);
   transition: transform 150ms ease;
@@ -838,11 +868,11 @@ a.bg-accent:hover {
   gap: 0.45rem;
   padding: 0.42rem 0.55rem;
   border: 1px solid rgb(var(--surface-border) / 0.34);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-sunken));
   color: rgb(var(--content-secondary));
-  font-size: 0.75rem;
-  font-weight: 650;
+  font-size: var(--type-meta);
+  font-weight: 600;
   cursor: pointer;
   transition:
     background 150ms ease,
@@ -853,11 +883,6 @@ a.bg-accent:hover {
 .composer-pro-toggle:hover {
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-primary));
-}
-
-.composer-pro-toggle:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px rgb(var(--accent) / 0.3);
 }
 
 .composer-pro-toggle[aria-checked="true"] {
@@ -887,7 +912,7 @@ a.bg-accent:hover {
 
 .agent-session-pro-hint {
   position: absolute;
-  z-index: 40;
+  z-index: var(--layer-panel);
   top: calc(100% + 0.55rem);
   right: 0;
   display: flex;
@@ -896,11 +921,11 @@ a.bg-accent:hover {
   gap: 0.65rem;
   padding: 0.75rem;
   border: 1px solid rgb(var(--accent) / 0.35);
-  border-radius: 0.65rem;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-panel));
   box-shadow: 0 12px 28px rgb(var(--shadow-color) / 0.2);
   color: rgb(var(--content-secondary));
-  font-size: 0.72rem;
+  font-size: var(--type-meta);
   line-height: 1.45;
 }
 
@@ -920,7 +945,7 @@ a.bg-accent:hover {
 .agent-session-pro-hint button {
   flex: none;
   color: rgb(var(--content-muted));
-  font-size: 1rem;
+  font-size: var(--type-body);
   line-height: 1;
 }
 
@@ -930,7 +955,7 @@ a.bg-accent:hover {
 
 .agent-session-new-form textarea {
   margin-top: 0.45rem;
-  font-family: ui-monospace, "SF Mono", monospace;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 }
 
 .agent-session-folder-field {
@@ -943,20 +968,20 @@ a.bg-accent:hover {
   flex: none;
   padding: 0.55rem 0.65rem;
   border: 1px solid rgb(var(--surface-border) / 0.34);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-secondary));
-  font-size: 0.72rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-form-error,
 .agent-sessions-error {
   padding: 0.55rem 0.65rem;
   border: 1px solid rgb(var(--danger) / 0.3);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--danger-surface) / 0.65);
   color: rgb(var(--danger));
-  font-size: 0.7rem;
+  font-size: var(--type-meta);
   overflow-wrap: anywhere;
 }
 
@@ -966,11 +991,11 @@ a.bg-accent:hover {
   margin-top: 0.65rem;
   padding: 0.6rem 0.8rem;
   border: 0;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--accent));
   color: rgb(var(--accent-contrast));
-  font-size: 0.75rem;
-  font-weight: 650;
+  font-size: var(--type-meta);
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -995,7 +1020,7 @@ a.bg-accent:hover {
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 0.65rem;
+  font-size: var(--type-meta);
   text-decoration: underline;
   cursor: pointer;
 }
@@ -1009,7 +1034,7 @@ a.bg-accent:hover {
 .agent-session-list-empty {
   padding: 2rem 0.75rem;
   color: rgb(var(--content-muted));
-  font-size: 0.75rem;
+  font-size: var(--type-meta);
   line-height: 1.5;
   text-align: center;
 }
@@ -1019,7 +1044,7 @@ a.bg-accent:hover {
   align-items: center;
   margin-bottom: 0.3rem;
   border: 1px solid transparent;
-  border-radius: 0.625rem;
+  border-radius: var(--radius-8);
 }
 
 .agent-session-list-row:hover {
@@ -1054,14 +1079,14 @@ a.bg-accent:hover {
 }
 
 .agent-session-list-copy strong {
-  font-size: 0.78rem;
+  font-size: var(--type-meta);
   font-weight: 600;
 }
 
 .agent-session-list-copy small {
   overflow: hidden;
   color: rgb(var(--content-muted));
-  font-size: 0.62rem;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1078,7 +1103,7 @@ a.bg-accent:hover {
   flex: none;
   margin-top: 0.2rem;
   background: rgb(var(--surface-border));
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 
 .agent-session-status-dot[hidden] {
@@ -1132,7 +1157,7 @@ a.bg-accent:hover {
   height: auto;
   margin: auto;
   border: 1px solid rgb(var(--surface-border) / 0.3);
-  border-radius: 0.9rem;
+  border-radius: var(--radius-12);
   background: rgb(var(--surface-raised) / 0.55);
 }
 
@@ -1151,11 +1176,11 @@ a.bg-accent:hover {
   gap: 0.15rem;
   padding: 0.7rem;
   border: 1px solid rgb(var(--accent) / 0.28);
-  border-radius: 0.55rem;
+  border-radius: var(--radius-8);
   background: rgb(var(--accent) / 0.08);
   color: rgb(var(--content-primary));
-  font-size: 0.76rem;
-  font-weight: 650;
+  font-size: var(--type-meta);
+  font-weight: 600;
 }
 
 .agent-sessions-quick-agents button:hover:not(:disabled) {
@@ -1171,8 +1196,8 @@ a.bg-accent:hover {
 .agent-sessions-quick-agents small {
   overflow: hidden;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.58rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1181,7 +1206,7 @@ a.bg-accent:hover {
 .agent-sessions-welcome-mark {
   margin-bottom: 0.8rem;
   color: rgb(var(--accent));
-  font-size: 2.25rem;
+  font-size: var(--type-hero);
 }
 
 .agent-session-view {
@@ -1246,7 +1271,7 @@ a.bg-accent:hover {
   margin-top: 0.3rem;
   overflow: hidden;
   color: rgb(var(--content-muted));
-  font-size: 0.65rem;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1256,10 +1281,10 @@ a.bg-accent:hover {
 .agent-session-savings-chip {
   padding: 0.2rem 0.45rem;
   border: 1px solid rgb(var(--surface-border) / 0.3);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.58rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
 }
 
 .agent-session-model-badge {
@@ -1271,7 +1296,7 @@ a.bg-accent:hover {
 
 .agent-session-status-label {
   color: rgb(var(--content-secondary));
-  font-size: 0.68rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-status-label .agent-session-status-dot {
@@ -1281,10 +1306,10 @@ a.bg-accent:hover {
 .agent-session-kill-button {
   padding: 0.4rem 0.65rem;
   border: 1px solid rgb(var(--danger) / 0.35);
-  border-radius: 0.45rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--danger-surface) / 0.55);
   color: rgb(var(--danger));
-  font-size: 0.68rem;
+  font-size: var(--type-meta);
   cursor: pointer;
 }
 
@@ -1299,7 +1324,7 @@ a.bg-accent:hover {
   margin: 0 1rem;
   padding: 0.5rem 0.75rem;
   border: 1px solid rgb(var(--surface-border) / 0.22);
-  border-radius: 0.65rem;
+  border-radius: var(--radius-8);
 }
 
 .agent-session-savings-meter-compact .agent-session-savings-content {
@@ -1317,9 +1342,9 @@ a.bg-accent:hover {
   justify-content: space-between;
   margin-bottom: 0.5rem;
   color: rgb(var(--accent));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.58rem;
-  font-weight: 650;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
+  font-weight: 600;
   letter-spacing: 0.16em;
 }
 
@@ -1354,8 +1379,8 @@ a.bg-accent:hover {
   flex-wrap: wrap;
   gap: 0.25rem 0.7rem;
   color: rgb(var(--content-secondary));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.66rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -1367,12 +1392,12 @@ a.bg-accent:hover {
   align-items: center;
   gap: 0.4rem;
   color: rgb(var(--content-primary));
-  font-size: 0.7rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-savings-result strong {
   color: rgb(var(--accent-strong));
-  font-size: 0.78rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-savings-chip-measured {
@@ -1384,8 +1409,8 @@ a.bg-accent:hover {
 .agent-session-savings-source,
 .agent-session-savings-cost {
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.58rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
 }
 
 .agent-session-savings-compact-note {
@@ -1401,14 +1426,14 @@ a.bg-accent:hover {
   justify-content: flex-end;
   gap: 0.22rem;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.55rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
 }
 
 .agent-session-savings-bar {
   width: 0.28rem;
   min-height: 2px;
-  border-radius: 0.2rem 0.2rem 0 0;
+  border-radius: var(--radius-4) var(--radius-4) 0 0;
   background: rgb(var(--surface-border) / 0.55);
 }
 
@@ -1431,8 +1456,8 @@ a.bg-accent:hover {
   padding: 0 1.25rem;
   color: rgb(var(--content-secondary));
   cursor: pointer;
-  font-size: 0.7rem;
-  font-weight: 650;
+  font-size: var(--type-meta);
+  font-weight: 600;
   list-style: none;
 }
 
@@ -1460,8 +1485,8 @@ a.bg-accent:hover {
 .agent-session-checkpoint-result span,
 .agent-session-checkpoint-confirmation span {
   color: rgb(var(--content-muted));
-  font-size: 0.65rem;
-  font-weight: 450;
+  font-size: var(--type-meta);
+  font-weight: 500;
 }
 
 .agent-session-checkpoint-panel {
@@ -1487,7 +1512,7 @@ a.bg-accent:hover {
   gap: 0.75rem;
   padding: 0.55rem 0.65rem;
   border: 1px solid rgb(var(--surface-border) / 0.35);
-  border-radius: 0.55rem;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-elevated) / 0.4);
 }
 
@@ -1508,7 +1533,7 @@ a.bg-accent:hover {
 .agent-session-checkpoint-empty strong,
 .agent-session-checkpoint-error strong {
   color: rgb(var(--content-primary));
-  font-size: 0.7rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-checkpoint-row button,
@@ -1517,12 +1542,12 @@ a.bg-accent:hover {
   flex: none;
   padding: 0.35rem 0.6rem;
   border: 1px solid rgb(var(--surface-border) / 0.55);
-  border-radius: 0.45rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-glass) / 0.8);
   color: rgb(var(--content-secondary));
   cursor: pointer;
   font: inherit;
-  font-size: 0.65rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-checkpoint-row button:disabled,
@@ -1535,10 +1560,10 @@ a.bg-accent:hover {
 .agent-session-checkpoint-empty,
 .agent-session-checkpoint-error {
   padding: 0.65rem;
-  border-radius: 0.55rem;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-elevated) / 0.34);
   color: rgb(var(--content-muted));
-  font-size: 0.65rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-checkpoint-error {
@@ -1552,7 +1577,7 @@ a.bg-accent:hover {
   gap: 0.65rem;
   padding: 0.75rem;
   border: 1px solid rgb(var(--accent) / 0.4);
-  border-radius: 0.6rem;
+  border-radius: var(--radius-8);
   background: rgb(var(--accent) / 0.06);
 }
 
@@ -1577,7 +1602,7 @@ a.bg-accent:hover {
 .agent-session-checkpoint-file-group li {
   min-width: 0;
   color: rgb(var(--content-secondary));
-  font-size: 0.62rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-checkpoint-file-group code {
@@ -1618,7 +1643,7 @@ a.bg-accent:hover {
   flex-direction: column;
   gap: 0.3rem;
   color: rgb(var(--content-muted));
-  font-size: 0.78rem;
+  font-size: var(--type-meta);
   text-align: center;
 }
 
@@ -1630,7 +1655,7 @@ a.bg-accent:hover {
   max-width: min(75%, 46rem);
   align-self: flex-end;
   padding: 0.65rem 0.85rem;
-  border-radius: 1rem 1rem 0.25rem 1rem;
+  border-radius: var(--radius-12) var(--radius-12) var(--radius-4) var(--radius-12);
   background: rgb(var(--accent) / 0.11);
   color: rgb(var(--content-primary));
 }
@@ -1652,7 +1677,7 @@ a.bg-accent:hover {
   box-sizing: border-box;
   align-self: flex-start;
   border: 1px solid rgb(var(--surface-border) / 0.3);
-  border-radius: 0.65rem;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-raised) / 0.7);
 }
 
@@ -1662,7 +1687,7 @@ a.bg-accent:hover {
   gap: 0.55rem;
   padding: 0.65rem 0.75rem;
   color: rgb(var(--content-secondary));
-  font-size: 0.72rem;
+  font-size: var(--type-meta);
   cursor: pointer;
 }
 
@@ -1672,17 +1697,17 @@ a.bg-accent:hover {
   height: 1.15rem;
   align-items: center;
   justify-content: center;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--accent) / 0.1);
   color: rgb(var(--accent-strong));
-  font-family: ui-monospace, "SF Mono", monospace;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 }
 
 .agent-session-tool-status {
   margin-left: auto;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.58rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
 }
 
 .agent-session-tool-call pre,
@@ -1694,8 +1719,8 @@ a.bg-accent:hover {
   border-top: 1px solid rgb(var(--surface-border) / 0.24);
   background: rgb(var(--code-bg));
   color: rgb(var(--content-secondary));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.65rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   white-space: pre-wrap;
 }
 
@@ -1708,7 +1733,7 @@ a.bg-accent:hover {
 .agent-session-permission-card strong {
   display: block;
   color: rgb(var(--content-primary));
-  font-size: 0.8rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-permission-card details {
@@ -1717,14 +1742,14 @@ a.bg-accent:hover {
 
 .agent-session-permission-card details summary {
   color: rgb(var(--content-muted));
-  font-size: 0.65rem;
+  font-size: var(--type-meta);
   cursor: pointer;
 }
 
 .agent-session-permission-card pre {
   margin-top: 0.45rem;
   border: 1px solid rgb(var(--surface-border) / 0.25);
-  border-radius: 0.45rem;
+  border-radius: var(--radius-6);
 }
 
 .agent-session-permission-actions {
@@ -1743,7 +1768,7 @@ a.bg-accent:hover {
   display: block;
   margin-top: 0.5rem;
   color: rgb(var(--danger));
-  font-size: 0.7rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-protocol-error {
@@ -1754,14 +1779,14 @@ a.bg-accent:hover {
   border-color: rgb(var(--danger) / 0.35);
   background: rgb(var(--danger-surface) / 0.55);
   color: rgb(var(--danger));
-  font-size: 0.72rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-system-message {
   align-self: center;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.6rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   text-align: center;
 }
 
@@ -1775,7 +1800,7 @@ a.bg-accent:hover {
 .agent-session-composer textarea {
   min-height: 4.5rem;
   max-height: 12rem;
-  font-size: 0.85rem;
+  font-size: var(--type-meta);
   line-height: 1.45;
 }
 
@@ -1790,7 +1815,7 @@ a.bg-accent:hover {
   gap: 1rem;
   margin-top: 0.45rem;
   color: rgb(var(--content-muted));
-  font-size: 0.6rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-composer-footer button {
@@ -1828,7 +1853,7 @@ a.bg-accent:hover {
 }
 
 .conversation-mode-surface[data-active="true"] {
-  z-index: 1;
+  z-index: var(--layer-content);
   visibility: visible;
   opacity: 1;
   pointer-events: auto;
@@ -1842,10 +1867,10 @@ a.bg-accent:hover {
   flex: none;
   align-items: center;
   justify-content: center;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-4);
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.52rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   letter-spacing: -0.06em;
 }
 
@@ -1857,8 +1882,8 @@ a.bg-accent:hover {
   gap: 0.4rem;
   padding: 0.4rem 1rem 0;
   color: rgb(var(--accent));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.66rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
 }
 
 .terminal-panel {
@@ -1892,7 +1917,7 @@ a.bg-accent:hover {
   flex-direction: column;
   overflow: hidden;
   border: 1px solid rgb(var(--surface-border) / 0.32);
-  border-radius: 0.9rem;
+  border-radius: var(--radius-12);
   background: rgb(var(--terminal-background));
   box-shadow:
     0 18px 45px rgb(var(--shadow-color) / 0.14),
@@ -1941,12 +1966,12 @@ a.bg-accent:hover {
   flex: none;
   place-items: center;
   border: 1px solid rgb(var(--accent) / 0.35);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--accent) / 0.1);
   color: rgb(var(--accent-strong));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.68rem;
-  font-weight: 750;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
+  font-weight: 600;
   letter-spacing: -0.04em;
 }
 
@@ -1960,8 +1985,8 @@ a.bg-accent:hover {
 .terminal-identity-copy strong {
   overflow: hidden;
   color: rgb(var(--content-primary));
-  font-size: 0.74rem;
-  font-weight: 670;
+  font-size: var(--type-meta);
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1969,8 +1994,8 @@ a.bg-accent:hover {
 .terminal-identity-copy code {
   overflow: hidden;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.58rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2020,21 +2045,21 @@ a.bg-accent:hover {
   display: block;
   flex-basis: 100%;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.5rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   line-height: 1.1;
 }
 
 .terminal-header .agent-session-savings-result strong,
 .workspace-header-meter .agent-session-savings-result strong {
-  font-size: 0.67rem;
+  font-size: var(--type-meta);
 }
 
 .terminal-status-label {
   gap: 0.35rem;
   color: rgb(var(--content-secondary));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.6rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -2052,8 +2077,8 @@ a.bg-accent:hover {
 .terminal-kill-button,
 .terminal-icon-button {
   flex: none;
-  border-radius: 0.42rem;
-  font-size: 0.66rem;
+  border-radius: var(--radius-6);
+  font-size: var(--type-meta);
   transition:
     color 120ms ease,
     background 120ms ease,
@@ -2082,7 +2107,7 @@ a.bg-accent:hover {
   width: 1.75rem;
   height: 1.75rem;
   color: rgb(var(--content-muted));
-  font-size: 1rem;
+  font-size: var(--type-body);
   line-height: 1;
 }
 
@@ -2097,7 +2122,7 @@ a.bg-accent:hover {
   border-bottom: 1px solid rgb(var(--danger) / 0.2);
   background: rgb(var(--danger-surface) / 0.72);
   color: rgb(var(--danger));
-  font-size: 0.66rem;
+  font-size: var(--type-meta);
 }
 
 .terminal-inline-notice {
@@ -2147,10 +2172,10 @@ a.bg-accent:hover {
   flex: none;
   padding: 0.3rem 0.55rem;
   border: 1px solid rgb(var(--accent) / 0.35);
-  border-radius: 0.42rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--accent) / 0.1);
   color: rgb(var(--accent-strong));
-  font-size: 0.66rem;
+  font-size: var(--type-meta);
   white-space: nowrap;
   transition:
     color 120ms ease,
@@ -2230,7 +2255,7 @@ a.bg-accent:hover {
 
 .terminal-xterm-host .xterm-viewport::-webkit-scrollbar-thumb {
   border: 2px solid rgb(var(--terminal-background));
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--surface-border) / 0.52);
 }
 
@@ -2248,16 +2273,16 @@ a.bg-accent:hover {
   position: absolute;
   right: 1.1rem;
   bottom: 2.45rem;
-  z-index: 3;
+  z-index: var(--layer-inline-action);
   padding: 0.34rem 0.62rem;
   border: 1px solid rgb(var(--accent) / 0.34);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--surface-panel) / 0.94);
   box-shadow: 0 6px 18px rgb(var(--shadow-color) / 0.2);
   color: rgb(var(--accent-strong));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.58rem;
-  font-weight: 650;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
+  font-weight: 600;
 }
 
 .terminal-new-output:hover {
@@ -2269,14 +2294,14 @@ a.bg-accent:hover {
    and top from the mouse position. */
 .terminal-link-tooltip {
   position: absolute;
-  z-index: 5;
+  z-index: var(--layer-floating-content);
   display: flex;
   max-width: min(32rem, calc(100% - 1rem));
   flex-direction: column;
   gap: 0.15rem;
   padding: 0.35rem 0.5rem;
   border: 1px solid rgb(var(--surface-border) / 0.45);
-  border-radius: 0.45rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-panel));
   box-shadow: 0 12px 30px rgb(var(--shadow-color) / 0.3);
   pointer-events: none;
@@ -2288,14 +2313,14 @@ a.bg-accent:hover {
 
 .terminal-link-tooltip-path {
   color: rgb(var(--content-primary));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.58rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   overflow-wrap: anywhere;
 }
 
 .terminal-link-tooltip-hint {
   color: rgb(var(--content-muted));
-  font-size: 0.54rem;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -2303,13 +2328,13 @@ a.bg-accent:hover {
   position: absolute;
   right: 1.05rem;
   bottom: 0.65rem;
-  z-index: 2;
+  z-index: var(--layer-indicator);
   padding: 0.18rem 0.38rem;
-  border-radius: 0.28rem;
+  border-radius: var(--radius-4);
   background: rgb(var(--terminal-background) / 0.86);
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.48rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   letter-spacing: 0.08em;
   pointer-events: none;
   text-transform: uppercase;
@@ -2318,7 +2343,7 @@ a.bg-accent:hover {
 .terminal-exit-overlay {
   position: absolute;
   inset: 0;
-  z-index: 4;
+  z-index: var(--layer-explanation);
   display: grid;
   place-items: center;
   padding: 1rem;
@@ -2336,11 +2361,11 @@ a.bg-accent:hover {
   gap: 0.7rem;
   padding: 1rem;
   border: 1px solid rgb(var(--surface-border) / 0.32);
-  border-radius: 0.7rem;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-panel) / 0.94);
   box-shadow: 0 12px 32px rgb(var(--shadow-color) / 0.2);
   color: rgb(var(--content-muted));
-  font-size: 0.65rem;
+  font-size: var(--type-meta);
   text-align: center;
 }
 
@@ -2353,12 +2378,12 @@ a.bg-accent:hover {
 
 .terminal-exit-card strong {
   color: rgb(var(--content-primary));
-  font-size: 0.7rem;
+  font-size: var(--type-meta);
 }
 
 .terminal-exit-icon {
   color: rgb(var(--content-muted));
-  font-size: 0.45rem;
+  font-size: var(--type-meta);
 }
 
 .terminal-exit-message {
@@ -2380,11 +2405,11 @@ a.bg-accent:hover {
   flex: none;
   padding: 0.36rem 0.62rem;
   border: 1px solid rgb(var(--accent) / 0.36);
-  border-radius: 0.45rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--accent) / 0.1);
   color: rgb(var(--accent-strong));
-  font-size: 0.64rem;
-  font-weight: 650;
+  font-size: var(--type-meta);
+  font-weight: 600;
 }
 
 .terminal-exit-card button:hover,
@@ -2404,19 +2429,22 @@ a.bg-accent:hover {
   position: absolute;
   top: 0.6rem;
   right: 0.75rem;
-  z-index: 5;
+  z-index: var(--layer-floating-content);
   display: flex;
   box-sizing: border-box;
   width: min(calc(100% - 1.5rem), 19rem);
+  /* In a narrow split pane the body scrolls; the title and the actions
+     stay in view. */
+  max-height: calc(100% - 1.2rem);
   flex-direction: column;
   gap: 0.35rem;
   padding: 0.7rem 0.8rem 0.75rem;
   border: 1px solid rgb(var(--surface-border) / 0.34);
-  border-radius: 0.6rem;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-panel) / 0.97);
   box-shadow: 0 12px 32px rgb(var(--shadow-color) / 0.22);
   color: rgb(var(--content-muted));
-  font-size: 0.62rem;
+  font-size: var(--type-meta);
   line-height: 1.45;
 }
 
@@ -2425,9 +2453,9 @@ a.bg-accent:hover {
   align-items: center;
   gap: 0.35rem;
   color: rgb(var(--accent-strong));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.5rem;
-  font-weight: 650;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -2436,9 +2464,19 @@ a.bg-accent:hover {
   margin: 0;
   overflow-wrap: anywhere;
   color: rgb(var(--content-primary));
-  font-size: 0.7rem;
-  font-weight: 650;
+  font-size: var(--type-meta);
+  font-weight: 600;
   line-height: 1.35;
+}
+
+.terminal-account-chip > * {
+  flex: none;
+}
+
+.terminal-account-chip > .terminal-account-chip-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .terminal-account-chip-body {
@@ -2461,11 +2499,11 @@ a.bg-accent:hover {
 .terminal-account-chip-actions button {
   padding: 0.32rem 0.6rem;
   border: 1px solid rgb(var(--surface-border) / 0.5);
-  border-radius: 0.45rem;
+  border-radius: var(--radius-6);
   background: transparent;
   color: rgb(var(--content-secondary));
-  font-size: 0.62rem;
-  font-weight: 650;
+  font-size: var(--type-meta);
+  font-weight: 600;
 }
 
 .terminal-account-chip-actions button:hover {
@@ -2481,11 +2519,6 @@ a.bg-accent:hover {
 
 .terminal-account-chip-actions button[data-primary]:hover {
   background: rgb(var(--accent) / 0.17);
-}
-
-.terminal-account-chip-actions button:focus-visible {
-  outline: 2px solid rgb(var(--accent) / 0.45);
-  outline-offset: 1px;
 }
 
 /* After a clean agent exit, a continuation shell normally replaces the pane
@@ -2543,20 +2576,20 @@ a.bg-accent:hover {
 
 .terminal-empty-state strong {
   color: rgb(var(--content-primary));
-  font-size: 0.82rem;
+  font-size: var(--type-meta);
 }
 
 .terminal-empty-state p {
   max-width: 28rem;
   margin: 0;
-  font-size: 0.68rem;
+  font-size: var(--type-meta);
   line-height: 1.5;
 }
 
 .terminal-empty-mark {
   color: rgb(var(--accent));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 1.4rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-title);
 }
 
 .terminal-diff-surface {
@@ -2594,7 +2627,7 @@ a.bg-accent:hover {
 
 .task-board {
   position: relative;
-  z-index: 7;
+  z-index: var(--layer-pane-action);
   min-width: 0;
   min-height: 0;
   flex: none;
@@ -2618,9 +2651,9 @@ a.bg-accent:hover {
   border: 0;
   background: transparent;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.62rem;
-  font-weight: 650;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
+  font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
@@ -2635,7 +2668,7 @@ a.bg-accent:hover {
   display: block;
   min-height: 0;
   color: rgb(var(--content-secondary));
-  font-size: 0.54rem;
+  font-size: var(--type-meta);
   letter-spacing: 0.04em;
   line-height: 1.15;
 }
@@ -2650,10 +2683,10 @@ a.bg-accent:hover {
   min-width: 1.2rem;
   min-height: 1.2rem;
   place-items: center;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--accent) / 0.13);
   color: rgb(var(--accent));
-  font-size: 0.64rem;
+  font-size: var(--type-meta);
   letter-spacing: 0;
 }
 
@@ -2677,8 +2710,8 @@ a.bg-accent:hover {
 .task-board-header h4 {
   margin: 0;
   color: rgb(var(--content-secondary));
-  font-size: 0.66rem;
-  font-weight: 650;
+  font-size: var(--type-meta);
+  font-weight: 600;
   letter-spacing: 0.07em;
   line-height: 1.45;
   text-transform: uppercase;
@@ -2694,10 +2727,10 @@ a.bg-accent:hover {
 .task-board-close-all {
   padding: 0.35rem 0.5rem;
   border: 1px solid rgb(var(--surface-border) / 0.34);
-  border-radius: 0.4rem;
+  border-radius: var(--radius-6);
   color: rgb(var(--content-secondary));
-  font-size: 0.65rem;
-  font-weight: 650;
+  font-size: var(--type-meta);
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -2720,10 +2753,10 @@ a.bg-accent:hover {
   flex: none;
   place-items: center;
   border: 1px solid rgb(var(--surface-border) / 0.34);
-  border-radius: 0.4rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-base) / 0.72);
   color: rgb(var(--content-muted));
-  font-size: 1rem;
+  font-size: var(--type-body);
   line-height: 1;
 }
 
@@ -2737,7 +2770,7 @@ a.bg-accent:hover {
   margin: 0;
   padding: 0.45rem 0.75rem 0;
   color: rgb(var(--content-muted));
-  font-size: 0.66rem;
+  font-size: var(--type-meta);
 }
 
 .task-board-list {
@@ -2756,7 +2789,7 @@ a.bg-accent:hover {
   gap: 0.4rem;
   padding: 0.55rem 0 0.55rem 1rem;
   border-bottom: 1px solid rgb(var(--surface-border) / 0.24);
-  font-size: 0.72rem;
+  font-size: var(--type-meta);
 }
 
 .task-board-row:last-child {
@@ -2773,16 +2806,16 @@ a.bg-accent:hover {
   width: 100%;
   padding-right: 1.9rem;
   overflow-wrap: anywhere;
-  font-weight: 620;
+  font-weight: 600;
 }
 
 .task-board-status-label {
   border: 1px solid rgb(var(--surface-border) / 0.36);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 0.12rem 0.42rem;
   color: rgb(var(--content-secondary));
-  font-size: 0.62rem;
-  font-weight: 650;
+  font-size: var(--type-meta);
+  font-weight: 600;
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -2811,10 +2844,10 @@ a.bg-accent:hover {
   height: 1.55rem;
   place-items: center;
   border: 1px solid transparent;
-  border-radius: 0.35rem;
+  border-radius: var(--radius-4);
   background: transparent;
   color: rgb(var(--content-muted));
-  font-size: 0.92rem;
+  font-size: var(--type-label);
   line-height: 1;
 }
 
@@ -2836,8 +2869,8 @@ a.bg-accent:hover {
 .task-board-batch-title {
   display: block;
   color: rgb(var(--content-secondary));
-  font-size: 0.66rem;
-  font-weight: 650;
+  font-size: var(--type-meta);
+  font-weight: 600;
   letter-spacing: 0.04em;
   overflow-wrap: anywhere;
 }
@@ -2850,30 +2883,26 @@ a.bg-accent:hover {
 }
 
 .task-board-workflow-key {
-  border-radius: 0.25rem;
+  border-radius: var(--radius-4);
   background: rgb(var(--accent) / 0.1);
   padding: 0.1rem 0.35rem;
   color: rgb(var(--content-secondary));
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.66rem;
+  font-size: var(--type-meta);
 }
 
 .task-board-not-applied {
   border: 1px solid rgb(var(--warning) / 0.5);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 0.08rem 0.4rem;
   color: rgb(var(--warning));
-  font-size: 0.62rem;
-  font-weight: 650;
+  font-size: var(--type-meta);
+  font-weight: 600;
 }
 
 .diff-rail {
-  --diff-font-xs: 0.68rem;
-  --diff-font-sm: 0.75rem;
-  --diff-font-md: 0.8rem;
-  --diff-font-lg: 0.92rem;
   position: relative;
-  z-index: 8;
+  z-index: var(--layer-pane-controls);
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -2901,22 +2930,22 @@ a.bg-accent:hover {
   border-left: 1px solid rgb(var(--surface-border) / 0.36);
   background: rgb(var(--surface-panel) / 0.96);
   color: rgb(var(--content-secondary));
-  font-size: var(--diff-font-sm);
+  font-size: var(--type-label);
 }
 
 .diff-rail-error strong {
   color: rgb(var(--content-primary));
-  font-size: var(--diff-font-lg);
+  font-size: var(--type-body);
 }
 
 .diff-rail-error button {
   padding: 0.28rem 0.52rem;
   border: 1px solid rgb(var(--surface-border) / 0.4);
-  border-radius: 0.36rem;
+  border-radius: var(--radius-4);
   background: rgb(var(--surface-base) / 0.72);
   color: rgb(var(--content-secondary));
-  font-size: var(--diff-font-sm);
-  font-weight: 650;
+  font-size: var(--type-label);
+  font-weight: 600;
 }
 
 .diff-rail-edge-button {
@@ -2928,8 +2957,8 @@ a.bg-accent:hover {
   border: 0;
   background: transparent;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: var(--diff-font-xs);
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   letter-spacing: 0.16em;
   text-orientation: mixed;
   writing-mode: vertical-rl;
@@ -2946,18 +2975,11 @@ a.bg-accent:hover {
   border-left: 1px solid rgb(var(--surface-border) / 0.36);
   background: rgb(var(--surface-panel));
   box-shadow: -16px 0 36px rgb(var(--shadow-color) / 0.12);
-  outline: none;
-}
-
-.diff-rail-open:focus-visible {
-  box-shadow:
-    inset 2px 0 rgb(var(--accent) / 0.72),
-    -16px 0 36px rgb(var(--shadow-color) / 0.12);
 }
 
 .diff-rail-resize-handle {
   position: absolute;
-  z-index: 20;
+  z-index: var(--layer-local-actions);
   top: 0;
   bottom: 0;
   left: -0.25rem;
@@ -3014,7 +3036,7 @@ a.bg-accent:hover {
 
 .diff-rail-title-row strong {
   color: rgb(var(--content-primary));
-  font-size: var(--diff-font-lg);
+  font-size: var(--type-body);
   letter-spacing: 0.02em;
 }
 
@@ -3022,8 +3044,8 @@ a.bg-accent:hover {
   min-width: 0;
   overflow: hidden;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: var(--diff-font-sm);
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-label);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3042,11 +3064,11 @@ a.bg-accent:hover {
   flex: none;
   padding: 0.25rem 0.46rem;
   border: 1px solid rgb(var(--surface-border) / 0.34);
-  border-radius: 0.36rem;
+  border-radius: var(--radius-4);
   background: rgb(var(--surface-base) / 0.54);
   color: rgb(var(--content-secondary));
-  font-size: var(--diff-font-sm);
-  font-weight: 650;
+  font-size: var(--type-label);
+  font-weight: 600;
 }
 
 .diff-rail-header-actions button:hover:not(:disabled),
@@ -3083,7 +3105,7 @@ a.bg-accent:hover {
   gap: 0.42rem;
   padding: 0.38rem 0.48rem;
   border: 1px solid rgb(var(--surface-border) / 0.28);
-  border-radius: 0.52rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-base) / 0.46);
   color: rgb(var(--content-secondary));
   text-align: left;
@@ -3106,10 +3128,10 @@ a.bg-accent:hover {
   flex: none;
   place-items: center;
   border: 1px solid rgb(var(--accent) / 0.3);
-  border-radius: 0.35rem;
+  border-radius: var(--radius-4);
   color: rgb(var(--accent));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: var(--diff-font-xs);
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
 }
 
 .diff-rail-chip-copy {
@@ -3127,15 +3149,15 @@ a.bg-accent:hover {
 
 .diff-rail-chip-copy strong {
   color: rgb(var(--content-primary));
-  font-size: var(--diff-font-sm);
-  font-weight: 650;
+  font-size: var(--type-label);
+  font-weight: 600;
 }
 
 .diff-rail-chip-copy small {
   margin-top: 0.06rem;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: var(--diff-font-xs);
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
 }
 
 .diff-rail-stale-dot {
@@ -3144,7 +3166,7 @@ a.bg-accent:hover {
   right: 0.3rem;
   width: 0.35rem;
   height: 0.35rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--warning));
   box-shadow: 0 0 0 2px rgb(var(--surface-panel));
 }
@@ -3158,21 +3180,11 @@ a.bg-accent:hover {
 .diff-rail-filter,
 .diff-rail-footer input {
   min-width: 0;
-  border: 1px solid rgb(var(--surface-border) / 0.34);
-  border-radius: 0.4rem;
-  outline: none;
+  border: 1px solid rgb(var(--line-strong));
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-base) / 0.72);
   color: rgb(var(--content-primary));
-  font-size: var(--diff-font-sm);
-}
-
-.diff-rail-toolbar select:focus,
-.diff-rail-reference-row input:focus,
-.diff-rail-filter:focus,
-.diff-rail-footer input:focus,
-.diff-line-comment:focus {
-  border-color: rgb(var(--accent) / 0.62);
-  box-shadow: 0 0 0 2px rgb(var(--accent) / 0.1);
+  font-size: var(--type-label);
 }
 
 .diff-rail-toolbar select {
@@ -3183,8 +3195,8 @@ a.bg-accent:hover {
 .diff-rail-view-toggle {
   display: flex;
   overflow: hidden;
-  border: 1px solid rgb(var(--surface-border) / 0.32);
-  border-radius: 0.38rem;
+  border: 1px solid rgb(var(--line-strong));
+  border-radius: var(--radius-4);
 }
 
 .diff-rail-view-toggle button {
@@ -3193,7 +3205,7 @@ a.bg-accent:hover {
   border-right: 1px solid rgb(var(--surface-border) / 0.25);
   background: transparent;
   color: rgb(var(--content-muted));
-  font-size: var(--diff-font-sm);
+  font-size: var(--type-label);
 }
 
 .diff-rail-view-toggle button:last-child {
@@ -3219,7 +3231,7 @@ a.bg-accent:hover {
   border-bottom: 1px solid rgb(var(--warning) / 0.25);
   background: rgb(var(--warning-surface) / 0.55);
   color: rgb(var(--warning));
-  font-size: var(--diff-font-sm);
+  font-size: var(--type-label);
   line-height: 1.45;
 }
 
@@ -3246,13 +3258,13 @@ a.bg-accent:hover {
 
 .diff-rail-empty strong {
   color: rgb(var(--content-primary));
-  font-size: var(--diff-font-md);
+  font-size: var(--type-label);
 }
 
 .diff-rail-empty p {
   max-width: 20rem;
   margin: 0;
-  font-size: var(--diff-font-sm);
+  font-size: var(--type-label);
   line-height: 1.5;
 }
 
@@ -3282,19 +3294,19 @@ a.bg-accent:hover {
 .diff-repository-header strong {
   overflow: hidden;
   color: rgb(var(--content-primary));
-  font-size: var(--diff-font-lg);
+  font-size: var(--type-body);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .diff-repository-header > span:last-child {
   color: rgb(var(--content-muted));
-  font-size: var(--diff-font-sm);
+  font-size: var(--type-label);
 }
 
 .diff-file-header {
   position: sticky;
-  z-index: 5;
+  z-index: var(--layer-floating-content);
   top: 0;
   display: grid;
   width: 100%;
@@ -3316,8 +3328,8 @@ a.bg-accent:hover {
 .diff-file-header strong {
   overflow: hidden;
   color: rgb(var(--content-primary));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: var(--diff-font-md);
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-label);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3328,16 +3340,16 @@ a.bg-accent:hover {
   width: 1rem;
   height: 1rem;
   place-items: center;
-  border-radius: 0.24rem;
+  border-radius: var(--radius-4);
   background: rgb(var(--accent) / 0.12);
   color: rgb(var(--accent));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: var(--diff-font-xs);
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
 }
 
 .diff-file-counts {
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: var(--diff-font-xs);
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
 }
 
 .diff-file-counts span:first-child {
@@ -3354,8 +3366,8 @@ a.bg-accent:hover {
   padding: 0.8rem;
   overflow: auto;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: var(--diff-font-sm);
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-label);
 }
 
 .diff-hunk {
@@ -3387,7 +3399,7 @@ a.bg-accent:hover {
   min-width: 0;
   overflow: hidden;
   color: rgb(var(--accent));
-  font-size: var(--diff-font-xs);
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3400,7 +3412,7 @@ a.bg-accent:hover {
 
 .diff-hunk-header button {
   padding: 0.16rem 0.3rem;
-  font-size: var(--diff-font-xs);
+  font-size: var(--type-meta);
   text-transform: capitalize;
 }
 
@@ -3430,9 +3442,9 @@ a.bg-accent:hover {
 .diff-split-cell > span {
   padding: 0.08rem 0.28rem;
   border-right: 1px solid rgb(var(--surface-border) / 0.13);
-  color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: var(--diff-font-xs);
+  color: rgb(var(--content-secondary));
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-label);
   line-height: 1.45rem;
   text-align: right;
   user-select: none;
@@ -3449,40 +3461,40 @@ a.bg-accent:hover {
   overflow: hidden;
   padding: 0.08rem 0.4rem;
   color: rgb(var(--content-primary));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: var(--diff-font-md);
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-label);
   line-height: 1.45rem;
   white-space: pre;
 }
 
 .diff-line-add,
 .diff-split-cell.diff-line-add {
-  border-left: 3px solid rgb(var(--diff-add));
-  background: rgb(var(--diff-add) / 0.16);
+  border-left: 3px solid rgb(var(--add));
+  background: rgb(var(--add-bg));
 }
 
 .diff-line-delete,
 .diff-split-cell.diff-line-delete {
-  border-left: 3px solid rgb(var(--diff-delete));
-  background: rgb(var(--diff-delete) / 0.16);
+  border-left: 3px solid rgb(var(--del));
+  background: rgb(var(--del-bg));
 }
 
 .diff-line-add > button > span:nth-child(3) {
-  color: rgb(var(--diff-add));
+  color: rgb(var(--add));
 }
 
 .diff-line-delete > button > span:nth-child(3) {
-  color: rgb(var(--diff-delete));
+  color: rgb(var(--del));
 }
 
 .diff-line-add code,
 .diff-split-cell.diff-line-add code {
-  color: rgb(var(--diff-add) / 0.92);
+  color: rgb(var(--add));
 }
 
 .diff-line-delete code,
 .diff-split-cell.diff-line-delete code {
-  color: rgb(var(--diff-delete) / 0.92);
+  color: rgb(var(--del));
 }
 
 .diff-line-meta code,
@@ -3492,9 +3504,9 @@ a.bg-accent:hover {
 
 .diff-line mark,
 .diff-split-cell mark {
-  border-radius: 0.12rem;
+  border-radius: var(--radius-4);
   background: rgb(var(--warning) / 0.24);
-  color: inherit;
+  color: rgb(var(--content-primary));
   box-shadow: 0 0 0 1px rgb(var(--warning) / 0.08);
 }
 
@@ -3505,12 +3517,11 @@ a.bg-accent:hover {
   margin: 0.35rem 0.5rem;
   resize: vertical;
   padding: 0.45rem 0.52rem;
-  border: 1px solid rgb(var(--accent) / 0.35);
-  border-radius: 0.42rem;
-  outline: none;
+  border: 1px solid rgb(var(--line-strong));
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-panel));
   color: rgb(var(--content-primary));
-  font-size: var(--diff-font-sm);
+  font-size: var(--type-label);
 }
 
 .diff-split-lines {
@@ -3553,10 +3564,10 @@ a.bg-accent:hover {
   margin: 0.35rem auto;
   padding: 0.2rem 0.55rem;
   border: 1px dashed rgb(var(--surface-border) / 0.36);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--surface-panel) / 0.55);
   color: rgb(var(--content-muted));
-  font-size: var(--diff-font-xs);
+  font-size: var(--type-meta);
 }
 
 .diff-expand-context:hover:not(:disabled) {
@@ -3592,8 +3603,8 @@ a.bg-accent:hover {
   margin: 0;
   overflow: hidden;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: var(--diff-font-xs);
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3708,7 +3719,7 @@ a.bg-accent:hover {
   }
 }
 [data-task-find-match="true"] {
-    border-radius: 0.5rem;
+    border-radius: var(--radius-6);
     outline: 1px solid rgb(var(--accent) / 0.28);
     outline-offset: 0.35rem;
 }
@@ -3761,12 +3772,12 @@ a.bg-accent:hover {
   overflow: hidden;
   padding: 0.16rem 0.36rem;
   border: 1px solid rgb(var(--warning) / 0.22);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--warning-surface) / 0.4);
   color: rgb(var(--warning));
   flex: none;
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.57rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3778,8 +3789,8 @@ a.bg-accent:hover {
   gap: 0.35rem;
   overflow: hidden;
   color: rgb(var(--content-secondary));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.57rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3801,9 +3812,9 @@ a.bg-accent:hover {
   width: 1.45rem;
   height: 1.35rem;
   place-items: center;
-  border-radius: 0.3rem;
+  border-radius: var(--radius-4);
   color: rgb(var(--content-muted));
-  font-size: 0.72rem;
+  font-size: var(--type-meta);
   line-height: 1;
 }
 
@@ -3853,14 +3864,14 @@ a.bg-accent:hover {
 
 .terminal-split-divider {
   position: relative;
-  z-index: 6;
+  z-index: var(--layer-agent-activity);
   flex: none;
   touch-action: none;
 }
 
 .terminal-split-divider::after {
   position: absolute;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--surface-border) / 0.44);
   content: "";
   transition: background 100ms ease;
@@ -3893,8 +3904,8 @@ a.bg-accent:hover {
   max-width: 8.5rem;
   overflow: hidden;
   color: rgb(var(--accent));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 0.55rem;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3910,9 +3921,9 @@ a.bg-accent:hover {
   cursor: pointer;
   list-style: none;
   place-items: center;
-  border-radius: 0.3rem;
+  border-radius: var(--radius-4);
   color: rgb(var(--content-muted));
-  font-size: 0.68rem;
+  font-size: var(--type-meta);
 }
 
 .terminal-split-menu > summary::-webkit-details-marker {
@@ -3928,14 +3939,14 @@ a.bg-accent:hover {
   position: absolute;
   top: calc(100% + 0.3rem);
   right: 0;
-  z-index: 60;
+  z-index: var(--layer-popover);
   display: flex;
   width: 17rem;
   flex-direction: column;
   gap: 0.15rem;
   padding: 0.3rem;
   border: 1px solid rgb(var(--surface-border) / 0.45);
-  border-radius: 0.55rem;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-panel));
   box-shadow: 0 12px 30px rgb(var(--shadow-color) / 0.3);
 }
@@ -3949,7 +3960,7 @@ a.bg-accent:hover {
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.35rem 0.45rem;
-  border-radius: 0.35rem;
+  border-radius: var(--radius-4);
   color: rgb(var(--content-primary));
   text-align: left;
 }
@@ -3980,7 +3991,7 @@ a.bg-accent:hover {
   align-items: center;
   gap: 0.25rem;
   color: rgb(var(--content-muted));
-  font-size: 0.5rem;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -4009,7 +4020,7 @@ a.bg-accent:hover {
      misaligned. A modal belongs to the window. */
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: var(--layer-palette);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4025,7 +4036,7 @@ a.bg-accent:hover {
   gap: 0.5rem;
   overflow: auto;
   padding: 1rem;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-8);
   border: 1px solid rgb(var(--surface-border) / 0.4);
   background: rgb(var(--surface-panel));
   box-shadow: 0 18px 48px rgb(var(--shadow-color) / 0.28);
@@ -4034,7 +4045,7 @@ a.bg-accent:hover {
 .terminal-project-picker-label {
   margin-top: 0.35rem;
   font-family: var(--font-mono, monospace);
-  font-size: 0.65rem;
+  font-size: var(--type-meta);
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: rgb(var(--content-muted));
@@ -4059,7 +4070,7 @@ a.bg-accent:hover {
   overflow: hidden;
   padding: 0.5rem 0.6rem;
   border: 1px solid rgb(var(--surface-border) / 0.3);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-base));
   text-align: left;
 }
@@ -4067,7 +4078,7 @@ a.bg-accent:hover {
 .terminal-project-picker-list button small {
   max-width: 100%;
   color: rgb(var(--content-muted));
-  font-size: 0.7rem;
+  font-size: var(--type-meta);
   overflow-wrap: anywhere;
 }
 
@@ -4091,9 +4102,9 @@ a.bg-accent:hover {
 .terminal-project-picker-agents button {
   padding: 0.35rem 0.6rem;
   border: 1px solid rgb(var(--surface-border) / 0.3);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--surface-base));
-  font-size: 0.8rem;
+  font-size: var(--type-meta);
 }
 
 .terminal-project-picker-agents button[data-ready="false"] {
@@ -4109,7 +4120,7 @@ a.bg-accent:hover {
 
 .terminal-project-picker-actions button {
   padding: 0.4rem 0.9rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-6);
   border: 1px solid rgb(var(--surface-border) / 0.35);
   background: rgb(var(--surface-base));
 }
@@ -4146,26 +4157,25 @@ a.bg-accent:hover {
   width: 100%;
   padding: 8px 10px;
   border: 1px solid rgb(var(--surface-border) / .25);
-  border-radius: 10px;
+  border-radius: var(--radius-8);
   background: rgb(var(--accent) / .06);
   transition: background .15s;
 }
 .dot-shortcut-button:hover { background: rgb(var(--accent) / .13); }
-.dot-shortcut-button:focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; }
 .dot-shortcut-button:disabled { opacity: .6; cursor: wait; }
 .dot-shortcut-mark { --dot-eye: rgb(var(--surface-panel)); color: rgb(var(--accent)); flex-shrink: 0; }
 .dot-shortcut-compact .dot-shortcut-button { width: 36px; height: 36px; padding: 5px; }
-.dot-shortcut-error { margin-top: 8px; font-size: 12px; line-height: 1.5; color: rgb(var(--content-secondary)); }
+.dot-shortcut-error { margin-top: 8px; font-size: var(--type-label); line-height: 1.5; color: rgb(var(--content-secondary)); }
 .dot-shortcut-compact .dot-shortcut-error {
   position: fixed;
   left: 64px;
   top: 140px;
-  z-index: 50;
+  z-index: var(--layer-overlay);
   width: 240px;
   padding: 12px;
   background: rgb(var(--surface-panel));
   border: 1px solid rgb(var(--surface-border));
-  border-radius: 10px;
+  border-radius: var(--radius-8);
 }
 
 .sidebar-pinned-rail::-webkit-scrollbar { display: none; }
@@ -4187,11 +4197,11 @@ a.bg-accent:hover {
   width: 36px;
   height: 36px;
   border: 1px solid rgb(var(--pin-color) / 0.65);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: rgb(var(--pin-color));
-  color: #352c29;
-  font-size: 15px;
-  font-weight: 650;
+  color: rgb(var(--accent-contrast));
+  font-size: var(--type-reading);
+  font-weight: 600;
   line-height: 1;
   transition: box-shadow 150ms, filter 150ms;
 }
@@ -4204,8 +4214,7 @@ a.bg-accent:hover {
 
 .sidebar-pinned-conversation:hover { filter: brightness(1.07); }
 
-.sidebar-pinned-conversation[aria-current="page"],
-.sidebar-pinned-conversation:focus-visible {
+.sidebar-pinned-conversation[aria-current="page"] {
   outline: 2px solid rgb(var(--accent));
   outline-offset: 3px;
 }
@@ -4226,7 +4235,7 @@ a.bg-accent:hover {
 /* Keep savings explanations reachable in compact terminal headers. */
 .agent-session-savings-details {
   min-width: 0;
-  font-size: 0.68rem;
+  font-size: var(--type-meta);
   white-space: normal;
 }
 .agent-session-savings-details > summary {
@@ -4251,7 +4260,7 @@ a.bg-accent:hover {
   display: block;
   white-space: normal;
   font-family: inherit;
-  font-size: 0.68rem;
+  font-size: var(--type-meta);
 }
 
 .agent-session-savings-method-link {
@@ -4261,16 +4270,12 @@ a.bg-accent:hover {
   background: none;
   color: rgb(var(--accent));
   font-family: inherit;
-  font-size: 0.68rem;
+  font-size: var(--type-meta);
   text-align: left;
   cursor: pointer;
 }
 .agent-session-savings-method-link:hover {
   text-decoration: underline;
-}
-.agent-session-savings-method-link:focus-visible {
-  outline: 2px solid rgb(var(--accent) / 0.45);
-  outline-offset: 2px;
 }
 
 .terminal-header:has(.agent-session-savings-details[open]) {
@@ -4283,7 +4288,7 @@ a.bg-accent:hover {
 }
 
 .dot-shortcut-button[aria-current="page"] { background: rgb(var(--accent) / .17); border-color: rgb(var(--accent) / .5); }
-.dot-panel { position: absolute; inset: 0; z-index: 25; display: flex; flex-direction: column; min-width: 0; background: rgb(var(--surface-base)); }
+.dot-panel { position: absolute; inset: 0; z-index: var(--layer-dot-panel); display: flex; flex-direction: column; min-width: 0; background: rgb(var(--surface-base)); }
 .dot-panel-host { display: flex; flex: 1; min-height: 0; }
 
 .dot-shortcut-button { border-color: transparent; background: transparent; padding: 6px 10px; }
@@ -4422,7 +4427,7 @@ a.bg-accent:hover {
    medium box. */
 .agent-state-glyph-dot {
   display: block;
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   background: currentColor;
 }
 
@@ -4436,7 +4441,7 @@ a.bg-accent:hover {
   box-sizing: border-box;
   border: 2px solid currentColor;
   border-top-color: transparent;
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   animation: agent-spinner-rotate 86400s steps(1036800, end) infinite;
 }
 
@@ -4457,7 +4462,7 @@ a.bg-accent:hover {
 /* The pinned rail badge is a 10 px circle; the glyph fills it. */
 .sidebar-pin-activity.agent-state-glyph:not(.conversation-spinner) {
   background-color: rgb(var(--surface-panel));
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
 }
 
 .terminal-pane[data-attention-flash="true"] {
@@ -4494,8 +4499,6 @@ a.bg-accent:hover {
    on the tree item, because an item also holds its children. */
 .project-tree { padding-top: 8px; }
 
-.project-tree-item { outline: none; }
-
 .project-tree-row {
   display: flex;
   min-height: 28px;
@@ -4503,7 +4506,7 @@ a.bg-accent:hover {
   align-items: center;
   gap: 6px;
   padding-right: 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-6);
   color: rgb(var(--content-primary));
   cursor: pointer;
   user-select: none;
@@ -4513,10 +4516,6 @@ a.bg-accent:hover {
 
 .project-tree-item[aria-current="page"] > .project-tree-row {
   background: rgb(var(--accent) / 0.1);
-}
-
-.project-tree-item:focus-visible > .project-tree-row {
-  box-shadow: inset 0 0 0 2px rgb(var(--accent) / 0.35);
 }
 
 .project-tree-unavailable > .project-tree-row { opacity: 0.55; }
@@ -4531,7 +4530,7 @@ a.bg-accent:hover {
   flex: none;
   justify-content: center;
   color: rgb(var(--content-muted));
-  font-size: 14px;
+  font-size: var(--type-body);
   line-height: 1;
   transition: transform 120ms;
 }
@@ -4545,11 +4544,11 @@ a.bg-accent:hover {
   height: 18px;
   flex: none;
   place-items: center;
-  border-radius: 5px;
+  border-radius: var(--radius-4);
   background: rgb(var(--avatar-color));
-  color: #352c29;
-  font-size: 11px;
-  font-weight: 650;
+  color: rgb(var(--accent-contrast));
+  font-size: var(--type-meta);
+  font-weight: 600;
   line-height: 1;
 }
 
@@ -4567,7 +4566,7 @@ a.bg-accent:hover {
   flex: none;
   place-items: center;
   border: 1px solid rgb(var(--surface-border) / 0.35);
-  border-radius: 5px;
+  border-radius: var(--radius-4);
   color: rgb(var(--content-secondary));
 }
 
@@ -4589,10 +4588,10 @@ a.bg-accent:hover {
   flex: none;
   padding: 0 5px;
   border: 1px solid rgb(var(--surface-border) / 0.35);
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 9px;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   line-height: 14px;
 }
 
@@ -4603,7 +4602,7 @@ a.bg-accent:hover {
   flex: none;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
 }
 
 .project-tree-disclosure:hover { background: rgb(var(--surface-raised)); }
@@ -4616,13 +4615,13 @@ a.bg-accent:hover {
 .project-tree-age {
   flex: none;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 10px;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
 }
 
 .project-tree-detail {
   color: rgb(var(--agent-question));
-  font-size: 11px;
+  font-size: var(--type-meta);
   line-height: 14px;
 }
 
@@ -4630,19 +4629,19 @@ a.bg-accent:hover {
   margin: 4px 0;
   padding: 14px 12px;
   border: 1px dashed rgb(var(--surface-border) / 0.35);
-  border-radius: 10px;
+  border-radius: var(--radius-8);
 }
 
 .project-tree-empty-title {
   color: rgb(var(--content-primary));
-  font-size: 13px;
+  font-size: var(--type-body);
   font-weight: 600;
 }
 
 .project-tree-empty-body {
   margin-top: 4px;
   color: rgb(var(--content-muted));
-  font-size: 12px;
+  font-size: var(--type-label);
   line-height: 17px;
 }
 
@@ -4656,9 +4655,9 @@ a.bg-accent:hover {
 .project-tree-empty-action {
   padding: 5px 10px;
   border: 1px solid rgb(var(--surface-border) / 0.35);
-  border-radius: 7px;
+  border-radius: var(--radius-6);
   color: rgb(var(--content-secondary));
-  font-size: 12px;
+  font-size: var(--type-label);
 }
 
 .project-tree-empty-action:hover {
@@ -4671,16 +4670,11 @@ a.bg-accent:hover {
   color: rgb(var(--accent));
 }
 
-.project-tree-empty-action:focus-visible {
-  outline: 2px solid rgb(var(--accent) / 0.45);
-  outline-offset: 1px;
-}
-
 .project-tree-section-title {
   padding: 0 4px 6px;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 10px;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   letter-spacing: 0.16em;
   text-transform: uppercase;
 }
@@ -4691,7 +4685,7 @@ a.bg-accent:hover {
 
 /* Row menus of the Projects tree (ADR 0010, stage S7). The menu renders
    in a portal, so the sidebar scroll box never clips it. */
-.tree-menu-layer { position: fixed; inset: 0; z-index: 90; pointer-events: none; }
+.tree-menu-layer { position: fixed; inset: 0; z-index: var(--layer-portal); pointer-events: none; }
 
 .tree-menu {
   position: fixed;
@@ -4699,9 +4693,9 @@ a.bg-accent:hover {
   max-width: 260px;
   padding: 4px;
   border: 1px solid rgb(var(--surface-border) / 0.3);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-glass) / 0.97);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
+  box-shadow: 0 12px 32px rgb(var(--shadow-color) / 0.28);
   pointer-events: auto;
   backdrop-filter: blur(18px);
 }
@@ -4712,12 +4706,11 @@ a.bg-accent:hover {
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-6);
   color: rgb(var(--content-secondary));
-  font-size: 12px;
+  font-size: var(--type-label);
   line-height: 16px;
   text-align: left;
-  outline: none;
 }
 
 .tree-menu-item:hover,
@@ -4742,7 +4735,7 @@ a.bg-accent:hover {
   cursor: default;
 }
 
-.tree-menu-chevron { color: rgb(var(--content-muted)); font-size: 14px; line-height: 1; }
+.tree-menu-chevron { color: rgb(var(--content-muted)); font-size: var(--type-body); line-height: 1; }
 
 .tree-menu-separator {
   height: 1px;
@@ -4759,9 +4752,9 @@ a.bg-accent:hover {
   flex: none;
   align-items: center;
   justify-content: center;
-  border-radius: 5px;
+  border-radius: var(--radius-4);
   color: rgb(var(--content-muted));
-  font-size: 12px;
+  font-size: var(--type-label);
   line-height: 1;
   opacity: 0;
 }
@@ -4781,11 +4774,10 @@ a.bg-accent:hover {
   flex: 1;
   padding: 2px 6px;
   border: 1px solid rgb(var(--accent) / 0.45);
-  border-radius: 5px;
+  border-radius: var(--radius-4);
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-primary));
-  font-size: 13px;
-  outline: none;
+  font-size: var(--type-body);
 }
 
 .project-tree-notice {
@@ -4795,10 +4787,10 @@ a.bg-accent:hover {
   margin: 0 0 6px;
   padding: 6px 8px;
   border: 1px solid rgb(var(--danger) / 0.3);
-  border-radius: 7px;
+  border-radius: var(--radius-6);
   background: rgb(var(--danger) / 0.08);
   color: rgb(var(--danger));
-  font-size: 12px;
+  font-size: var(--type-label);
   line-height: 16px;
 }
 
@@ -4828,7 +4820,7 @@ a.bg-accent:hover {
   height: 20px;
   align-items: center;
   justify-content: center;
-  border-radius: 5px;
+  border-radius: var(--radius-4);
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-muted));
   opacity: 0;
@@ -4855,7 +4847,7 @@ a.bg-accent:hover {
 
 .project-tree-drop-line {
   position: fixed;
-  z-index: 60;
+  z-index: var(--layer-popover);
   height: 2px;
   border-radius: 1px;
   background: rgb(var(--accent));
@@ -4873,9 +4865,9 @@ a.bg-accent:hover {
   gap: 5px;
   padding: 0 7px;
   border: 1px solid rgb(var(--surface-border) / 0.35);
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   color: rgb(var(--content-secondary));
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 16px;
 }
 
@@ -4886,14 +4878,14 @@ a.bg-accent:hover {
   min-width: 0;
   flex: 1;
   color: rgb(var(--danger));
-  font-size: 12px;
+  font-size: var(--type-label);
 }
 
 .project-tree-failed-detail {
   display: block;
   overflow: hidden;
   color: rgb(var(--danger) / 0.8);
-  font-size: 11px;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -4933,11 +4925,10 @@ a.bg-accent:hover {
   gap: 6px;
   padding: 0 4px 0 10px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   color: rgb(var(--content-muted));
   cursor: default;
-  font-size: 0.8125rem;
-  outline: none;
+  font-size: var(--type-meta);
   user-select: none;
 }
 
@@ -4960,12 +4951,10 @@ a.bg-accent:hover {
   bottom: -1px;
   left: 10px;
   height: 2px;
-  border-radius: 2px;
+  border-radius: var(--radius-4);
   background: rgb(var(--accent));
   content: "";
 }
-
-.workspace-tab:focus-visible { box-shadow: 0 0 0 2px rgb(var(--accent) / 0.35); }
 
 /* A thin divider between two quiet tabs (Orca's border). It hides next
    to the active tab. */
@@ -5012,7 +5001,7 @@ a.bg-accent:hover {
   flex: none;
   align-items: center;
   justify-content: center;
-  border-radius: 5px;
+  border-radius: var(--radius-4);
   color: transparent;
 }
 
@@ -5031,10 +5020,10 @@ a.bg-accent:hover {
   position: absolute;
   top: 0;
   bottom: 0;
-  z-index: 2;
+  z-index: var(--layer-indicator);
   width: 2px;
   border-radius: 1px;
-  background: #3b82f6;
+  background: rgb(var(--accent));
   pointer-events: none;
 }
 
@@ -5046,18 +5035,18 @@ a.bg-accent:hover {
 /* The tab under the pointer during a drag (Orca's drag preview). */
 .workspace-tab-drag-ghost {
   position: fixed;
-  z-index: 200;
+  z-index: var(--layer-tab-menu);
   display: flex;
   box-sizing: border-box;
   align-items: center;
   gap: 6px;
   padding: 0 10px;
   border: 1px solid rgb(var(--surface-border) / 0.4);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-raised));
   box-shadow: 0 6px 16px rgb(var(--shadow-color) / 0.22);
   color: rgb(var(--content-primary));
-  font-size: 0.8125rem;
+  font-size: var(--type-meta);
   /* Translucent like a native drag image, so the bar shows through. */
   opacity: 0.6;
   pointer-events: none;
@@ -5072,7 +5061,7 @@ a.bg-accent:hover {
   flex: none;
   align-items: center;
   justify-content: center;
-  border-radius: 5px;
+  border-radius: var(--radius-4);
   color: rgb(var(--content-muted));
 }
 
@@ -5106,7 +5095,7 @@ a.bg-accent:hover {
   height: 1.75rem;
   align-items: center;
   justify-content: center;
-  border-radius: 7px;
+  border-radius: var(--radius-6);
   color: rgb(var(--content-muted));
 }
 
@@ -5116,17 +5105,15 @@ a.bg-accent:hover {
   color: rgb(var(--content-primary));
 }
 
-.workspace-tab-plus-button:focus-visible { outline: none; box-shadow: 0 0 0 2px rgb(var(--accent) / 0.35); }
-
 .workspace-tab-menu {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  z-index: 60;
+  z-index: var(--layer-popover);
   min-width: 220px;
   padding: 5px;
   border: 1px solid rgb(var(--surface-border) / 0.3);
-  border-radius: 12px;
+  border-radius: var(--radius-12);
   background: rgb(var(--surface-glass) / 0.97);
   box-shadow: 0 16px 40px rgb(var(--shadow-color) / 0.22);
   backdrop-filter: blur(18px);
@@ -5136,7 +5123,7 @@ a.bg-accent:hover {
 .workspace-tab-context-menu {
   position: fixed;
   top: auto;
-  z-index: 210;
+  z-index: var(--layer-tab-context-menu);
   min-width: 13rem;
   max-width: calc(100vw - 1rem);
   white-space: nowrap;
@@ -5148,15 +5135,14 @@ a.bg-accent:hover {
   align-items: center;
   gap: 8px;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   color: rgb(var(--content-secondary));
-  font-size: 13px;
+  font-size: var(--type-body);
   text-align: left;
 }
 
 .workspace-tab-menu-item:hover:not(:disabled),
 .workspace-tab-menu-item:focus-visible {
-  outline: none;
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-primary));
 }
@@ -5172,18 +5158,18 @@ a.bg-accent:hover {
 
 .workspace-tab-menu-item kbd {
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 10px;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
 }
 
 /* An agent whose active account must sign in again. */
 .workspace-tab-menu-badge {
   flex: none;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--warning) / 0.15);
   color: rgb(var(--warning));
-  font-size: 10px;
+  font-size: var(--type-meta);
   font-weight: 600;
 }
 
@@ -5196,7 +5182,7 @@ a.bg-accent:hover {
 /* Orca's tab hover card: 256 px wide, below the tab, left aligned. */
 .workspace-tab-hover-card {
   position: fixed;
-  z-index: 205;
+  z-index: var(--layer-tab-tooltip);
   display: flex;
   box-sizing: border-box;
   width: 16rem;
@@ -5205,11 +5191,11 @@ a.bg-accent:hover {
   gap: 6px;
   padding: 12px;
   border: 1px solid rgb(var(--surface-border) / 0.35);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-panel));
   box-shadow: 0 10px 24px rgb(var(--shadow-color) / 0.18);
   color: rgb(var(--content-primary));
-  font-size: 12px;
+  font-size: var(--type-label);
   line-height: 1.4;
   pointer-events: none;
 }
@@ -5242,7 +5228,7 @@ a.bg-accent:hover {
 .recent-tab-switcher-layer {
   position: fixed;
   inset: 0;
-  z-index: 220;
+  z-index: var(--layer-tab-drag);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -5254,7 +5240,7 @@ a.bg-accent:hover {
   width: min(520px, calc(100vw - 48px));
   overflow: hidden;
   border: 1px solid rgb(var(--surface-border) / 0.35);
-  border-radius: 10px;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-panel));
   box-shadow: 0 10px 24px rgb(var(--shadow-color) / 0.18);
   color: rgb(var(--content-primary));
@@ -5264,7 +5250,7 @@ a.bg-accent:hover {
   padding: 8px 12px;
   border-bottom: 1px solid rgb(var(--surface-border) / 0.25);
   color: rgb(var(--content-muted));
-  font-size: 12px;
+  font-size: var(--type-label);
   font-weight: 600;
 }
 
@@ -5280,7 +5266,7 @@ a.bg-accent:hover {
   align-items: center;
   gap: 8px;
   padding: 0 12px;
-  font-size: 13px;
+  font-size: var(--type-body);
 }
 
 .recent-tab-switcher-item[aria-selected="true"] {
@@ -5361,11 +5347,11 @@ a.bg-accent:hover {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  z-index: 60;
+  z-index: var(--layer-popover);
   width: 22rem;
   padding: 10px 12px;
   border: 1px solid rgb(var(--surface-border) / 0.3);
-  border-radius: 10px;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-panel));
   box-shadow: 0 12px 30px rgb(var(--shadow-color) / 0.2);
   white-space: normal;
@@ -5382,14 +5368,14 @@ a.bg-accent:hover {
   border-bottom: 1px solid rgb(var(--surface-border) / 0.24);
   background: rgb(var(--surface-panel));
   color: rgb(var(--content-secondary));
-  font-size: 12px;
+  font-size: var(--type-label);
 }
 
 .terminal-resume-banner button {
   flex: none;
   padding: 3px 10px;
   border: 1px solid rgb(var(--surface-border) / 0.4);
-  border-radius: 6px;
+  border-radius: var(--radius-6);
   color: rgb(var(--content-primary));
 }
 
@@ -5406,7 +5392,7 @@ a.bg-accent:hover {
   justify-content: center;
   gap: 10px;
   color: rgb(var(--content-muted));
-  font-size: 13px;
+  font-size: var(--type-body);
 }
 
 /* The loading state waits a moment, so a fast load never flashes. */
@@ -5452,15 +5438,15 @@ a.bg-accent:hover {
   width: 40px;
   height: 40px;
   margin-bottom: 12px;
-  border-radius: 11px;
+  border-radius: var(--radius-12);
   box-shadow: 0 8px 24px rgb(var(--shadow-color) / 0.18);
-  font-size: 18px;
+  font-size: var(--type-title);
 }
 
 .workspace-launcher-project {
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 10px;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
   letter-spacing: 0.16em;
   text-transform: uppercase;
 }
@@ -5473,15 +5459,15 @@ a.bg-accent:hover {
   gap: 8px;
   margin-top: 6px;
   color: rgb(var(--content-primary));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 17px;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-title);
   font-weight: 600;
 }
 
 .workspace-launcher-hint {
   margin-top: 8px;
   color: rgb(var(--content-muted));
-  font-size: 13px;
+  font-size: var(--type-body);
   line-height: 19px;
 }
 
@@ -5490,7 +5476,7 @@ a.bg-accent:hover {
   flex-direction: column;
   padding: 4px;
   border: 1px solid rgb(var(--surface-border) / 0.25);
-  border-radius: 12px;
+  border-radius: var(--radius-12);
   background: rgb(var(--surface-raised) / 0.35);
 }
 
@@ -5500,7 +5486,7 @@ a.bg-accent:hover {
   align-items: center;
   gap: 12px;
   padding: 9px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   color: rgb(var(--content-primary));
   text-align: left;
 }
@@ -5510,9 +5496,7 @@ a.bg-accent:hover {
 }
 
 .workspace-launcher-item:focus-visible {
-  outline: none;
   background: rgb(var(--surface-raised));
-  box-shadow: 0 0 0 2px rgb(var(--accent) / 0.35);
 }
 
 .workspace-launcher-icon {
@@ -5522,7 +5506,7 @@ a.bg-accent:hover {
   flex: none;
   place-items: center;
   border: 1px solid rgb(var(--surface-border) / 0.25);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-base));
 }
 
@@ -5535,8 +5519,8 @@ a.bg-accent:hover {
 
 .workspace-launcher-label {
   overflow: hidden;
-  font-size: 13.5px;
-  font-weight: 550;
+  font-size: var(--type-body);
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -5544,7 +5528,7 @@ a.bg-accent:hover {
 .workspace-launcher-detail {
   overflow: hidden;
   color: rgb(var(--content-muted));
-  font-size: 12px;
+  font-size: var(--type-label);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -5552,8 +5536,8 @@ a.bg-accent:hover {
 .workspace-launcher-kbd {
   flex: none;
   color: rgb(var(--content-muted));
-  font-family: ui-monospace, "SF Mono", monospace;
-  font-size: 11px;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: var(--type-meta);
 }
 
 .terminal-starting-spinner {
@@ -5568,7 +5552,7 @@ a.bg-accent:hover {
   align-items: center;
   justify-content: center;
   color: rgb(var(--content-muted));
-  font-size: 12px;
+  font-size: var(--type-label);
 }
 
 .workspace-panel-toggle {
@@ -5579,7 +5563,7 @@ a.bg-accent:hover {
   align-items: center;
   justify-content: center;
   border: 1px solid rgb(var(--surface-border) / 0.25);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   color: rgb(var(--content-muted));
 }
 
@@ -5593,8 +5577,6 @@ a.bg-accent:hover {
   color: rgb(var(--accent));
 }
 
-.workspace-panel-toggle:focus-visible { outline: none; box-shadow: 0 0 0 2px rgb(var(--accent) / 0.3); }
-
 /* A phone-width window gives the strip the room of the panel toggle. */
 @media (max-width: 639px) {
   .workspace-panel-toggle { display: none; }
@@ -5607,11 +5589,10 @@ a.bg-accent:hover {
   flex: 1 1 auto;
   padding: 0 6px;
   border: 1px solid rgb(var(--accent) / 0.45);
-  border-radius: 5px;
+  border-radius: var(--radius-4);
   background: rgb(var(--surface-base));
   color: rgb(var(--content-primary));
-  font-size: 0.8125rem;
-  outline: none;
+  font-size: var(--type-meta);
 }
 
 /* The Run split button (ADR 0010, stage S5b). A local environment action
@@ -5629,21 +5610,21 @@ a.bg-accent:hover {
   align-items: center;
   border: 1px solid rgb(var(--surface-border) / 0.25);
   color: rgb(var(--content-secondary));
-  font-size: 13px;
+  font-size: var(--type-body);
 }
 
 .workspace-run-main {
   max-width: 11rem;
   gap: 6px;
   padding: 0 10px;
-  border-radius: 8px 0 0 8px;
+  border-radius: var(--radius-8) 0 0 var(--radius-8);
 }
 
-.workspace-run-main:only-child { border-radius: 8px; }
+.workspace-run-main:only-child { border-radius: var(--radius-8); }
 
 .workspace-run-main > span[aria-hidden] {
   color: rgb(var(--accent));
-  font-size: 10px;
+  font-size: var(--type-meta);
 }
 
 .workspace-run-label {
@@ -5657,7 +5638,7 @@ a.bg-accent:hover {
   width: 1.75rem;
   justify-content: center;
   border-left-width: 0;
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 var(--radius-8) var(--radius-8) 0;
 }
 
 .workspace-run-main:hover:not(:disabled),
@@ -5668,9 +5649,6 @@ a.bg-accent:hover {
 }
 
 .workspace-run-main:disabled { opacity: 0.5; }
-
-.workspace-run-main:focus-visible,
-.workspace-run-more:focus-visible { outline: none; box-shadow: 0 0 0 2px rgb(var(--accent) / 0.3); }
 
 .workspace-run-menu {
   right: 0;
@@ -5691,7 +5669,7 @@ a.bg-accent:hover {
 .workspace-tab-strip-end .workspace-run-main,
 .workspace-tab-strip-end .workspace-run-more {
   height: 1.75rem;
-  font-size: 12px;
+  font-size: var(--type-label);
 }
 
 /* A narrow window keeps the header for the strip. The actions stay in the
@@ -5715,9 +5693,9 @@ a.bg-accent:hover {
   height: 20px;
   padding: 0 8px;
   border: 1px solid rgb(var(--surface-border) / 0.28);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: rgb(var(--content-secondary));
-  font-size: 11.5px;
+  font-size: var(--type-meta);
 }
 
 /* Orca's agent summary chips: a state glyph, overlapped agent icons, and
@@ -5739,7 +5717,7 @@ a.bg-accent:hover {
   height: 20px;
   padding: 0 4px;
   border: 1px solid rgb(var(--surface-border) / 0.28);
-  border-radius: 6px;
+  border-radius: var(--radius-6);
   background: rgb(var(--surface-raised) / 0.7);
 }
 
@@ -5756,7 +5734,7 @@ a.bg-accent:hover {
   align-items: center;
   justify-content: center;
   border: 1px solid rgb(var(--surface-border) / 0.45);
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   background: rgb(var(--surface-panel));
 }
 
@@ -5765,7 +5743,7 @@ a.bg-accent:hover {
 .project-tree-chip-extra {
   flex: none;
   color: rgb(var(--content-muted) / 0.8);
-  font-size: 10px;
+  font-size: var(--type-meta);
   font-variant-numeric: tabular-nums;
 }
 
@@ -5793,23 +5771,23 @@ a.bg-accent:hover {
 .agent-sessions-open-in-tab h3 {
   margin: 0;
   color: rgb(var(--content-primary));
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: var(--type-body);
+  font-weight: 600;
 }
 
 .agent-sessions-open-in-tab p {
   margin: 0;
   color: rgb(var(--content-muted));
-  font-size: 0.75rem;
+  font-size: var(--type-meta);
 }
 
 .agent-sessions-open-in-tab button {
   margin-top: 0.5rem;
   padding: 0.45rem 0.9rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-6);
   background: rgb(var(--accent));
   color: rgb(var(--accent-contrast));
-  font-size: 0.8125rem;
+  font-size: var(--type-meta);
   font-weight: 600;
 }
 
@@ -5818,25 +5796,17 @@ a.bg-accent:hover {
 /* Consent card and banner (ADR 0021). Both answers look the same on purpose. */
 .consent-choice {
   padding: 7px 14px;
-  border: 1px solid rgb(var(--surface-border) / 0.5);
-  border-radius: 9px;
+  border: 1px solid rgb(var(--line-strong));
+  border-radius: var(--radius-8);
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-primary));
-  font-size: 12px;
+  font-size: var(--type-label);
   font-weight: 600;
-  transition:
-    background 0.15s,
-    border-color 0.15s;
+  transition: background 0.15s;
 }
 
 .consent-choice:hover:not(:disabled) {
-  border-color: rgb(var(--accent) / 0.55);
   background: rgb(var(--accent) / 0.08);
-}
-
-.consent-choice:focus-visible {
-  outline: 2px solid rgb(var(--accent));
-  outline-offset: 2px;
 }
 
 .consent-choice:disabled {

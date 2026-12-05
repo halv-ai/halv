@@ -487,6 +487,39 @@ export function ChatComposer({
     new Map<string, Exclude<ChatMode, "chat" | "legacy_restricted">>(),
   );
   const [composerFocused, setComposerFocused] = useState(false);
+  // A pointer press outside the composer moves the focus on pointerdown.
+  // The disabled-send hint must stay until the press ends: if it went at
+  // pointerdown, a transcript scrolled to the bottom would move the target
+  // under the pointer, and pointerup would miss it (#128).
+  const composerBlurDuringPressRef = useRef(false);
+  const pointerPressedRef = useRef(false);
+  useEffect(() => {
+    let hideTimer: number | undefined;
+    const press = () => {
+      pointerPressedRef.current = true;
+    };
+    const release = () => {
+      pointerPressedRef.current = false;
+      if (!composerBlurDuringPressRef.current) return;
+      composerBlurDuringPressRef.current = false;
+      // After the click of this press.
+      window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        if (!composerDropZoneRef.current?.contains(document.activeElement)) {
+          setComposerFocused(false);
+        }
+      }, 0);
+    };
+    window.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    return () => {
+      window.clearTimeout(hideTimer);
+      window.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+    };
+  }, []);
   const [sendAttempted, setSendAttempted] = useState(false);
   const [responseMenuOpen, setResponseMenuOpen] = useState(false);
   const responseMenuRef = useRef<HTMLDivElement>(null);
@@ -1530,7 +1563,7 @@ export function ChatComposer({
                   className="flex items-center gap-2 rounded-lg border border-surface-border/40 bg-surface-raised/50 px-3 py-2 text-xs text-content-secondary"
                   key={message.id}
                 >
-                  <span className="shrink-0 rounded-full bg-accent/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-accent">
+                  <span className="shrink-0 rounded-full bg-accent/10 px-2 py-0.5 text-meta font-semibold uppercase tracking-[0.08em] text-accent">
                     {t("Queued")}
                   </span>
                   <span className="min-w-0 flex-1 truncate" title={message.text}>
@@ -1549,7 +1582,7 @@ export function ChatComposer({
                   ) : null}
                   <button
                     aria-label={t("Remove queued message")}
-                    className="shrink-0 rounded-full px-1.5 text-content-muted transition-colors duration-150 hover:bg-surface-panel hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+                    className="shrink-0 rounded-full px-1.5 text-content-muted transition-colors duration-150 hover:bg-surface-panel hover:text-content-primary"
                     onClick={() => onRemoveQueued(message.id)}
                     type="button"
                   >
@@ -1558,7 +1591,7 @@ export function ChatComposer({
                 </div>
               ))}
             </div>
-            <div className="px-1 text-[11px] text-content-muted">
+            <div className="px-1 text-meta text-content-muted">
               {t(
                 "Sends after the current response. Press Esc to stop and continue with the next item.",
               )}
@@ -1568,7 +1601,7 @@ export function ChatComposer({
 
         {shellMode ? (
           <div
-            className={`flex w-fit items-center gap-2 rounded-full border px-3 py-1 font-mono text-[11px] ${
+            className={`flex w-fit items-center gap-2 rounded-full border px-3 py-1 font-mono text-meta ${
               currentProject
                 ? "border-accent/55 bg-accent/10 text-accent"
                 : "border-danger/40 bg-danger/10 text-danger"
@@ -1586,10 +1619,10 @@ export function ChatComposer({
 
         <div
           ref={composerDropZoneRef}
-          className={`rounded-xl border bg-surface-raised/75 shadow-sm shadow-[rgb(var(--shadow-color)/0.06)] transition-colors focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/15 ${
+          className={`rounded-xl border bg-surface-raised/75 shadow-sm shadow-[rgb(var(--shadow-color)/0.06)] transition-colors ${
             draggingImages
               ? "border-accent ring-2 ring-accent/20"
-              : "border-surface-border/30"
+              : "border-line-strong"
           }`}
           onDragEnter={(event) => {
             if (event.dataTransfer.types.includes("Files")) {
@@ -1610,11 +1643,17 @@ export function ChatComposer({
           }}
           onDrop={handleImageDrop}
           onBlurCapture={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-              setComposerFocused(false);
+            if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+            if (pointerPressedRef.current) {
+              composerBlurDuringPressRef.current = true;
+              return;
             }
+            setComposerFocused(false);
           }}
-          onFocusCapture={() => setComposerFocused(true)}
+          onFocusCapture={() => {
+            composerBlurDuringPressRef.current = false;
+            setComposerFocused(true);
+          }}
         >
           {attachments.length > 0 ? (
             <div className="flex flex-wrap gap-2 px-3 pt-3">
@@ -1632,7 +1671,7 @@ export function ChatComposer({
                     <span className="block truncate text-xs font-medium text-content-secondary">
                       {attachment.name}
                     </span>
-                    <span className="block font-mono text-[10px] text-content-muted">
+                    <span className="block font-mono text-meta text-content-muted">
                       {t("{size} KB", {
                         size: Math.max(
                           1,
@@ -1645,7 +1684,7 @@ export function ChatComposer({
                     aria-label={t("Remove {name}", {
                       name: attachment.name,
                     })}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-base text-content-muted transition-colors hover:bg-danger/10 hover:text-danger focus:outline-none focus:ring-2 focus:ring-accent/40"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-base text-content-muted transition-colors hover:bg-danger/10 hover:text-danger"
                     onClick={() => removeImageAttachment(attachment.id)}
                     type="button"
                   >
@@ -1665,7 +1704,7 @@ export function ChatComposer({
               aria-label={
                 shellMode ? t("Direct shell command") : t("Message")
               }
-              className={`max-h-48 min-h-14 w-full resize-none border-0 bg-transparent pb-2 pt-3 text-sm leading-6 text-content-primary outline-none placeholder:text-content-muted focus:ring-0 ${
+              className={`max-h-48 min-h-14 w-full resize-none border-0 bg-transparent pb-2 pt-3 text-sm leading-6 text-content-primary placeholder:text-content-muted ${
                 shellMode
                   ? "pl-9 pr-4 font-mono"
                   : "px-4"
@@ -1720,7 +1759,7 @@ export function ChatComposer({
           ) : null}
           {credentialProfileNotice ? (
             <p
-              className="mx-3 mb-1 rounded-md border border-warning/30 bg-warning-surface/45 px-2.5 py-1.5 text-[11px] text-warning"
+              className="mx-3 mb-1 rounded-md border border-warning/30 bg-warning-surface/45 px-2.5 py-1.5 text-meta text-warning"
               role="status"
             >
               {credentialProfileNotice}
@@ -1744,7 +1783,7 @@ export function ChatComposer({
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
               <button
                 aria-label={t("Attach PNG, JPEG, or WebP images")}
-                className="rounded-md px-2 py-1.5 text-xs font-medium text-content-muted transition-colors hover:bg-surface-sunken hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-40"
+                className="rounded-md px-2 py-1.5 text-xs font-medium text-content-muted transition-colors hover:bg-surface-sunken hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-40"
                 disabled={shellMode}
                 onClick={() => fileInputRef.current?.click()}
                 title={
@@ -1763,7 +1802,7 @@ export function ChatComposer({
                     : t("Start dictation")
                 }
                 aria-pressed={dictationListening}
-                className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-40 ${
+                className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                   dictationListening
                     ? "bg-danger/10 text-danger"
                     : "text-content-muted hover:bg-surface-sunken hover:text-content-primary"
@@ -1790,7 +1829,7 @@ export function ChatComposer({
                       })
                     : t("Project: none. Choose project")
                 }
-                className={`flex max-w-48 items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs transition-colors focus:outline-none focus:ring-2 focus:ring-accent/30 ${
+                className={`flex max-w-48 items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs transition-colors ${
                   currentProject
                     ? "border-accent/25 bg-accent/10 text-accent"
                     : "border-surface-border/35 bg-surface-sunken text-content-muted"
@@ -1802,7 +1841,7 @@ export function ChatComposer({
                 }
                 type="button"
               >
-                <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.1em]">
+                <span className="shrink-0 text-meta uppercase tracking-[0.1em]">
                   {t("Project")}
                 </span>
                 <span className="min-w-0 truncate font-semibold">
@@ -1819,7 +1858,7 @@ export function ChatComposer({
                       aria-label={t("Workflow and access: {label}", {
                         label: modePresentation.label,
                       })}
-                      className="inline-flex max-w-52 items-center gap-1.5 rounded-md border border-warning/30 bg-warning-surface/55 px-2 py-1.5 text-xs font-semibold text-warning outline-none transition-colors focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex max-w-52 items-center gap-1.5 rounded-md border border-warning/30 bg-warning-surface/55 px-2 py-1.5 text-xs font-semibold text-warning transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                       disabled={sendPending}
                       onClick={() => {
                         setResponseMenuOpen(false);
@@ -1832,19 +1871,19 @@ export function ChatComposer({
                       type="button"
                     >
                       <span className="truncate">{modePresentation.label}</span>
-                      <span aria-hidden className="text-[9px]">▾</span>
+                      <span aria-hidden className="text-meta">▾</span>
                     </button>
                     {modeMenuOpen ? (
                       <div
                         aria-label={t("Workflow and access: {label}", {
                           label: modePresentation.label,
                         })}
-                        className="absolute bottom-full left-0 z-30 mb-2 w-80 max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border border-surface-border/35 bg-surface-panel p-1.5 text-xs text-content-secondary shadow-xl shadow-[rgb(var(--shadow-color)/0.24)]"
+                        className="absolute bottom-full left-0 z-local-menu mb-2 w-80 max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border border-surface-border/35 bg-surface-panel p-1.5 text-xs text-content-secondary shadow-xl shadow-[rgb(var(--shadow-color)/0.24)]"
                         role="listbox"
                       >
                         <button
                           aria-selected="true"
-                          className="flex w-full items-start gap-2 rounded-lg bg-warning-surface/55 px-2.5 py-2 text-left text-warning outline-none focus:bg-surface-raised"
+                          className="flex w-full items-start gap-2 rounded-lg bg-warning-surface/55 px-2.5 py-2 text-left text-warning focus:bg-surface-raised"
                           onClick={() => setModeMenuOpen(false)}
                           role="option"
                           type="button"
@@ -1852,7 +1891,7 @@ export function ChatComposer({
                           <span className="w-3 pt-0.5 text-center" aria-hidden>✓</span>
                           <span>
                             <span className="block font-semibold">{t("Plan · read-only")}</span>
-                            <span className="mt-0.5 block text-[11px] text-content-muted">
+                            <span className="mt-0.5 block text-meta text-content-muted">
                               {t("Explore and propose a plan without changing files.")}
                             </span>
                           </span>
@@ -1869,7 +1908,7 @@ export function ChatComposer({
                           return (
                             <button
                               aria-selected="false"
-                              className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left outline-none transition-colors hover:bg-surface-raised hover:text-content-primary focus:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-45"
+                              className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-surface-raised hover:text-content-primary focus:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-45"
                               disabled={disabled}
                               key={mode}
                               onClick={() => void selectComposerMode("default", mode)}
@@ -1880,7 +1919,7 @@ export function ChatComposer({
                               <span className="w-3 pt-0.5 text-center" aria-hidden />
                               <span>
                                 <span className="block font-semibold">{option.label}</span>
-                                <span className="mt-0.5 block text-[11px] text-content-muted">
+                                <span className="mt-0.5 block text-meta text-content-muted">
                                   {disabled ? disabledReason : option.description}
                                 </span>
                               </span>
@@ -1894,13 +1933,13 @@ export function ChatComposer({
                   <div className="flex items-center gap-1.5" ref={modeMenuRef}>
                     <div
                       aria-label={t("Chat mode")}
-                      className="flex rounded-lg border border-surface-border/20 bg-surface-sunken p-0.5"
+                      className="flex rounded-lg border border-line-strong bg-surface-sunken p-0.5"
                       role="radiogroup"
                     >
                       <button
                         aria-checked={chatMode === "chat"}
                         aria-label={t("Chat")}
-                        className={`rounded-md px-2 py-1 text-xs outline-none transition-colors focus:ring-2 focus:ring-accent/30 ${
+                        className={`rounded-md px-2 py-1 text-xs transition-colors ${
                           chatMode === "chat"
                             ? "bg-surface-raised font-semibold text-accent"
                             : "text-content-muted"
@@ -1915,7 +1954,7 @@ export function ChatComposer({
                       <button
                         aria-checked={chatMode !== "chat"}
                         aria-label={t("Agent")}
-                        className={`rounded-md px-2 py-1 text-xs outline-none transition-colors focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-45 ${
+                        className={`rounded-md px-2 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                           chatMode !== "chat"
                             ? "bg-surface-raised font-semibold text-accent"
                             : "text-content-muted"
@@ -1943,7 +1982,7 @@ export function ChatComposer({
                           aria-label={t("Agent access: {access}", {
                             access: accessLabel,
                           })}
-                          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-semibold outline-none transition-colors focus:ring-2 focus:ring-accent/30 ${
+                          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-semibold transition-colors ${
                             chatMode === "full_access"
                               ? "border-danger/25 bg-danger/10 text-danger"
                               : chatMode === "legacy_restricted"
@@ -1958,12 +1997,12 @@ export function ChatComposer({
                           type="button"
                         >
                           <span>{accessLabel}</span>
-                          <span aria-hidden className="text-[9px]">▾</span>
+                          <span aria-hidden className="text-meta">▾</span>
                         </button>
                         {modeMenuOpen ? (
                           <div
                             aria-label={t("Agent access")}
-                            className="absolute bottom-full left-0 z-30 mb-2 w-80 max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border border-surface-border/35 bg-surface-panel p-1.5 text-xs text-content-secondary shadow-xl shadow-[rgb(var(--shadow-color)/0.24)]"
+                            className="absolute bottom-full left-0 z-local-menu mb-2 w-80 max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border border-surface-border/35 bg-surface-panel p-1.5 text-xs text-content-secondary shadow-xl shadow-[rgb(var(--shadow-color)/0.24)]"
                             role="listbox"
                           >
                             {(["sandbox", "on_failure", "ask", "full_access"] as const).map((mode) => {
@@ -1972,7 +2011,7 @@ export function ChatComposer({
                               return (
                                 <button
                                   aria-selected={selected}
-                                  className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left outline-none transition-colors focus:bg-surface-raised ${
+                                  className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors focus:bg-surface-raised ${
                                     selected ? "bg-accent/10 text-accent" : "hover:bg-surface-raised hover:text-content-primary"
                                   }`}
                                   key={mode}
@@ -1986,7 +2025,7 @@ export function ChatComposer({
                                     <span className="block font-semibold">
                                       {composerModeAccessLabelTranslated(mode, t)}
                                     </span>
-                                    <span className="mt-0.5 block text-[11px] text-content-muted">{option.description}</span>
+                                    <span className="mt-0.5 block text-meta text-content-muted">{option.description}</span>
                                   </span>
                                 </button>
                               );
@@ -2000,7 +2039,7 @@ export function ChatComposer({
                                 <span className="w-3 text-center" aria-hidden>✓</span>
                                 <span>
                                   <span className="block font-semibold">{t("Restricted (legacy)")}</span>
-                                  <span className="mt-0.5 block text-[11px]">{t("Legacy policy; choose a current access mode.")}</span>
+                                  <span className="mt-0.5 block text-meta">{t("Legacy policy; choose a current access mode.")}</span>
                                 </span>
                               </div>
                             ) : null}
@@ -2020,7 +2059,7 @@ export function ChatComposer({
                     })}
                     aria-expanded={responseMenuOpen}
                     aria-haspopup="dialog"
-                    className="inline-flex max-w-56 items-center gap-1.5 rounded-md border border-surface-border/35 bg-surface-sunken px-2 py-1.5 text-xs text-content-secondary outline-none transition-colors hover:text-content-primary focus:ring-2 focus:ring-accent/30"
+                    className="inline-flex max-w-56 items-center gap-1.5 rounded-md border border-surface-border/35 bg-surface-sunken px-2 py-1.5 text-xs text-content-secondary transition-colors hover:text-content-primary"
                     onClick={() => {
                       setModeMenuOpen(false);
                       setResponseMenuOpen((open) => !open);
@@ -2029,12 +2068,12 @@ export function ChatComposer({
                     type="button"
                   >
                     <span className="truncate">{responseOptionsLabel}</span>
-                    <span aria-hidden className="text-[9px]">▾</span>
+                    <span aria-hidden className="text-meta">▾</span>
                   </button>
                   {responseMenuOpen ? (
                     <div
                       aria-label={t("Response options")}
-                      className="absolute bottom-full right-0 z-30 mb-2 w-72 max-w-[calc(100vw-3rem)] space-y-3 rounded-xl border border-surface-border/35 bg-surface-panel p-3 text-xs text-content-secondary shadow-xl shadow-[rgb(var(--shadow-color)/0.24)]"
+                      className="absolute bottom-full right-0 z-local-menu mb-2 w-72 max-w-[calc(100vw-3rem)] space-y-3 rounded-xl border border-surface-border/35 bg-surface-panel p-3 text-xs text-content-secondary shadow-xl shadow-[rgb(var(--shadow-color)/0.24)]"
                       data-update-card-yield=""
                       role="dialog"
                     >
@@ -2043,7 +2082,7 @@ export function ChatComposer({
                           {t("Model")}
                         </span>
                         <select
-                          className="w-full rounded-lg border border-surface-border/40 bg-surface-raised px-2.5 py-2 text-sm text-content-primary outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/20"
+                          className="w-full rounded-lg border border-line-strong bg-surface-raised px-2.5 py-2 text-sm text-content-primary"
                           onChange={(event) => onModelChange(event.target.value)}
                           value={selectedModelInfo.id}
                         >
@@ -2070,12 +2109,12 @@ export function ChatComposer({
                   ))}
                 </select>
                 {selectedModelInfo.modelBadge ? (
-                  <span className="inline-flex w-fit rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[10px] font-semibold text-accent-strong">
+                  <span className="inline-flex w-fit rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-meta font-semibold text-accent-strong">
                     {modelBadgeLabel(selectedModelInfo.modelBadge, t)}
                   </span>
                 ) : null}
                 {selectedModelInfo.agentBackend && resolvedModel ? (
-                  <span className="font-mono text-[10px] text-content-muted">
+                  <span className="font-mono text-meta text-content-muted">
                     {t("Resolved: {model}", { model: resolvedModel })}
                   </span>
                 ) : null}
@@ -2085,7 +2124,7 @@ export function ChatComposer({
                           {t("Credential profile")}
                         </span>
                         <select
-                          className="w-full rounded-lg border border-surface-border/40 bg-surface-raised px-2.5 py-2 text-sm text-content-primary outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/20 disabled:cursor-not-allowed disabled:opacity-60"
+                          className="w-full rounded-lg border border-line-strong bg-surface-raised px-2.5 py-2 text-sm text-content-primary disabled:cursor-not-allowed disabled:opacity-60"
                           disabled={credentialProfilePending}
                           onChange={(event) =>
                             void changeCredentialProfile(
@@ -2120,7 +2159,7 @@ export function ChatComposer({
                           {t("Reasoning effort")}
                         </span>
                         <select
-                          className="w-full rounded-lg border border-surface-border/40 bg-surface-raised px-2.5 py-2 text-sm text-content-primary outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/20"
+                          className="w-full rounded-lg border border-line-strong bg-surface-raised px-2.5 py-2 text-sm text-content-primary"
                           onChange={(event) => onEffortChange(event.target.value)}
                           value={selectedEffort}
                         >
@@ -2134,7 +2173,7 @@ export function ChatComposer({
                       {fastModeAvailable ? (
                         <button
                           aria-pressed={fastMode}
-                          className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-accent/30 ${
+                          className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left transition-colors ${
                             fastMode ? "border-accent/40 bg-accent/10 text-accent" : "border-surface-border/40 hover:bg-surface-raised"
                           }`}
                           onClick={() => onFastModeChange(!fastMode)}
@@ -2144,11 +2183,11 @@ export function ChatComposer({
                             <span className="block font-semibold">
                               {t("Fast responses")}
                             </span>
-                            <span className="mt-0.5 block text-[11px] text-content-muted">
+                            <span className="mt-0.5 block text-meta text-content-muted">
                               {t("Uses more ChatGPT credits.")}
                             </span>
                           </span>
-                          <span className="font-mono text-[10px] font-semibold uppercase">
+                          <span className="text-meta font-semibold uppercase">
                             {fastMode ? t("On") : t("Off")}
                           </span>
                         </button>
@@ -2162,7 +2201,7 @@ export function ChatComposer({
             <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
               {sendPending && primaryAction.kind !== "stop" ? (
                 <button
-                  className="rounded-lg border border-danger/35 px-3 py-2 text-xs font-semibold text-danger transition-colors hover:bg-danger/10 focus:outline-none focus:ring-2 focus:ring-danger/30 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-lg border border-danger/35 px-3 py-2 text-xs font-semibold text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50"
                   disabled={cancelAndRevertPending || stopRequested}
                   onClick={onCancel}
                   type="button"
@@ -2172,7 +2211,7 @@ export function ChatComposer({
               ) : null}
               {sendPending && stopAndRevertAvailable ? (
                 <button
-                  className="rounded-lg border border-danger/35 px-3 py-2 text-xs font-semibold text-danger transition-colors hover:bg-danger/10 focus:outline-none focus:ring-2 focus:ring-danger/30 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-lg border border-danger/35 px-3 py-2 text-xs font-semibold text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50"
                   disabled={cancelAndRevertPending || stopRequested}
                   onClick={onCancelAndRevert}
                   title={
@@ -2202,10 +2241,10 @@ export function ChatComposer({
                     : undefined
                 }
                 aria-label={primaryAction.ariaLabel}
-                className={`inline-flex min-h-9 items-center justify-center rounded-lg px-4 py-2 text-xs font-bold transition-colors focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-45 ${
+                className={`inline-flex min-h-9 items-center justify-center rounded-lg px-4 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                   primaryAction.kind === "stop"
-                    ? "border border-danger/35 bg-danger/10 text-danger hover:bg-danger/15 focus:ring-danger/30"
-                    : "bg-accent text-accent-contrast hover:bg-accent-strong focus:ring-accent/40"
+                    ? "border border-danger/35 bg-danger/10 text-danger hover:bg-danger/15"
+                    : "bg-accent text-accent-contrast hover:bg-accent-strong"
                 }`}
                 disabled={primaryDisabledReason !== null}
                 onClick={primaryAction.kind === "stop" ? onCancel : undefined}
@@ -2226,7 +2265,7 @@ export function ChatComposer({
           {primaryDisabledReason && (composerFocused || sendAttempted) ? (
             <p
               aria-live="polite"
-              className="px-3 pb-2 text-[11px] text-content-muted"
+              className="px-3 pb-2 text-meta text-content-muted"
               id="composer-primary-help"
             >
               {primaryDisabledReason}
@@ -2254,7 +2293,7 @@ function ComposerErrorNotice({
       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{message}</span>
       <button
         aria-label={t("Dismiss error")}
-        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-base transition-colors hover:bg-danger/10 focus:outline-none focus:ring-2 focus:ring-danger/30"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-base transition-colors hover:bg-danger/10"
         onClick={onDismiss}
         type="button"
       >
@@ -2282,10 +2321,10 @@ function CommandPalette({
   const t = useT();
   return (
     <div
-      className="absolute bottom-[calc(100%+0.75rem)] left-0 z-20 w-full max-w-2xl overflow-hidden rounded-lg border border-surface-border/30 bg-surface-glass/95 shadow-2xl shadow-[rgb(var(--shadow-color)/0.22)] backdrop-blur-xl"
+      className="absolute bottom-[calc(100%+0.75rem)] left-0 z-local-actions w-full max-w-2xl overflow-hidden rounded-lg border border-surface-border/30 bg-surface-glass/95 shadow-2xl shadow-[rgb(var(--shadow-color)/0.22)] backdrop-blur-xl"
       data-update-card-yield=""
     >
-      <div className="border-b border-surface-border/25 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted">
+      <div className="border-b border-surface-border/25 px-3 py-2 text-meta uppercase tracking-[0.16em] text-content-muted">
         {slashDraft.hasArgs ? `/${slashDraft.commandName}` : t("Commands")}
       </div>
       {items.length === 0 ? (
@@ -2312,12 +2351,12 @@ function CommandPalette({
                 <span className="block truncate text-sm font-medium">
                   {paletteItemDisplayLabel(item, t)}
                 </span>
-                <span className="mt-0.5 block truncate font-mono text-[11px] text-content-muted">
+                <span className="mt-0.5 block truncate font-mono text-meta text-content-muted">
                   {itemDescription(item, t)}
                 </span>
               </span>
               {index === selectedIndex ? (
-                <span className="shrink-0 rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5 font-mono text-[11px] text-accent">
+                <span className="shrink-0 rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5 font-mono text-meta text-accent">
                   {t("Enter")}
                 </span>
               ) : null}
@@ -2357,10 +2396,10 @@ function FileMentionPalette({
 
   return (
     <div
-      className="absolute bottom-[calc(100%+0.75rem)] left-0 z-20 w-full max-w-2xl overflow-hidden rounded-lg border border-surface-border/30 bg-surface-glass/95 shadow-2xl shadow-[rgb(var(--shadow-color)/0.22)] backdrop-blur-xl"
+      className="absolute bottom-[calc(100%+0.75rem)] left-0 z-local-actions w-full max-w-2xl overflow-hidden rounded-lg border border-surface-border/30 bg-surface-glass/95 shadow-2xl shadow-[rgb(var(--shadow-color)/0.22)] backdrop-blur-xl"
       data-update-card-yield=""
     >
-      <div className="border-b border-surface-border/25 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted">
+      <div className="border-b border-surface-border/25 px-3 py-2 text-meta uppercase tracking-[0.16em] text-content-muted">
         {t("Files")}
       </div>
       {disabledLabel ? (
@@ -2387,12 +2426,12 @@ function FileMentionPalette({
                 <span className="block truncate font-mono text-sm font-medium">
                   {result.path}
                 </span>
-                <span className="mt-0.5 block truncate font-mono text-[11px] text-content-muted">
+                <span className="mt-0.5 block truncate font-mono text-meta text-content-muted">
                   {t("Reference this file")}
                 </span>
               </span>
               {index === selectedIndex ? (
-                <span className="shrink-0 rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5 font-mono text-[11px] text-accent">
+                <span className="shrink-0 rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5 font-mono text-meta text-accent">
                   {t("Enter")}
                 </span>
               ) : null}

@@ -8,7 +8,7 @@ export function StepIndicator({ step }: StepIndicatorProps) {
   return (
     <ol
       aria-label={t("Step {step} of 3", { step })}
-      className="flex w-full items-center gap-2 text-[11px] sm:gap-3 sm:text-xs"
+      className="flex w-full items-center gap-2 text-meta sm:gap-3 sm:text-xs"
     >
       {labels.map((label, index) => (
         <li
@@ -18,7 +18,7 @@ export function StepIndicator({ step }: StepIndicatorProps) {
         >
           <span
             aria-hidden="true"
-            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold ${index + 1 < step ? "border-accent/20 bg-accent/10" : index + 1 === step ? "border-accent/50 bg-accent/5" : "border-surface-border/30"}`}
+            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-meta font-semibold ${index + 1 < step ? "border-accent/20 bg-accent/10" : index + 1 === step ? "border-accent/50 bg-accent/5" : "border-surface-border/30"}`}
           >
             {index + 1 < step ? "✓" : index + 1}
           </span>

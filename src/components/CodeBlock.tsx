@@ -39,11 +39,11 @@ export function CodeBlock({ code, language }: CodeBlockProps) {
   return (
     <div className="group/code my-3 overflow-hidden rounded-md border border-surface-border/30 bg-code-bg">
       <div className="flex items-center justify-between border-b border-surface-border/25 bg-code-header px-3 py-2">
-        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-content-muted">
+        <span className="text-meta uppercase tracking-[0.16em] text-content-muted">
           {language || "plain text"}
         </span>
         <button
-          className="rounded border border-surface-border/30 px-2 py-1 font-mono text-[11px] text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+          className="rounded border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
           onClick={() => void handleCopy()}
           type="button"
         >

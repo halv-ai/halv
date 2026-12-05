@@ -128,7 +128,7 @@ function runTone(status: string) {
 }
 
 const inputClass =
-  "mt-1 w-full rounded-lg border border-surface-border/35 bg-surface-base px-3 py-2 text-sm text-content-primary";
+  "mt-1 w-full rounded-lg border border-line-strong bg-surface-base px-3 py-2 text-sm text-content-primary";
 
 export function AutomationsPanel({
   open,
@@ -358,7 +358,7 @@ export function AutomationsPanel({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[76] flex justify-end bg-black/30 backdrop-blur-sm">
+    <div className="fixed inset-0 z-automations flex justify-end bg-black/30 backdrop-blur-sm">
       <section
         aria-labelledby="automations-title"
         aria-modal="true"
@@ -425,7 +425,7 @@ export function AutomationsPanel({
           >
             <div className="min-w-0 flex-1">
               <p className="font-medium">{t("Could not load automations.")}</p>
-              <p className="mt-0.5 break-words text-[10px] opacity-80">
+              <p className="mt-0.5 break-words text-meta opacity-80">
                 {initialLoadError}
               </p>
             </div>
@@ -499,11 +499,11 @@ export function AutomationsPanel({
                             <p className="text-sm font-medium text-content-primary">
                               {automationName}
                             </p>
-                            <span className={`font-mono text-[10px] ${runTone(run.status)}`}>
+                            <span className={`font-mono text-meta ${runTone(run.status)}`}>
                               {automationStatusLabel(run.status, t)}
                             </span>
                           </div>
-                          <p className="mt-1 font-mono text-[10px] text-content-muted">
+                          <p className="mt-1 font-mono text-meta text-content-muted">
                             {run.workspaceId
                               ? t("{startedAt} · worktree {workspaceId}", {
                                   startedAt: formatWhen(run.startedAt, t),
@@ -628,7 +628,7 @@ export function AutomationsPanel({
                       placeholder="RRULE:FREQ=WEEKLY;BYDAY=MO,FR;BYHOUR=9;BYMINUTE=0"
                       value={rrule}
                     />
-                    <span className="mt-1 block text-[10px] text-content-subtle">
+                    <span className="mt-1 block text-meta text-content-subtle">
                       {t(
                         "Supports minutely, hourly, daily, weekly, and monthly rules. RRULE times use the IANA zone below.",
                       )}
@@ -728,11 +728,11 @@ export function AutomationsPanel({
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="text-sm font-medium text-content-primary">{automation.name}</p>
-                            {!automation.enabled || cloudHandoffPaused(automation) ? <span className="rounded bg-surface-raised px-1.5 py-0.5 text-[9px] uppercase text-content-muted">{t("paused")}</span> : null}
-                            {automation.runs.some((run) => run.unread) ? <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[9px] uppercase text-accent">{t("unread")}</span> : null}
+                            {!automation.enabled || cloudHandoffPaused(automation) ? <span className="rounded bg-surface-raised px-1.5 py-0.5 text-meta uppercase text-content-muted">{t("paused")}</span> : null}
+                            {automation.runs.some((run) => run.unread) ? <span className="rounded bg-accent/15 px-1.5 py-0.5 text-meta uppercase text-accent">{t("unread")}</span> : null}
                           </div>
                           <p className="mt-1 line-clamp-2 text-xs text-content-muted">{automation.prompt}</p>
-                          <p className="mt-2 font-mono text-[10px] text-accent">
+                          <p className="mt-2 font-mono text-meta text-accent">
                             {t("{target} · {schedule} · {timezone} · next {nextRun}", {
                               target: automationTargetLabel(automation.target, t),
                               schedule: scheduleLabel(automation, t),
@@ -740,12 +740,12 @@ export function AutomationsPanel({
                               nextRun: formatWhen(automation.nextRunAt, t),
                             })}
                           </p>
-                          <p className="mt-1 font-mono text-[10px] text-content-muted">
+                          <p className="mt-1 font-mono text-meta text-content-muted">
                             {automationContextLabel(automation, t)}
                           </p>
                           {cloudHandoffPaused(automation) ? (
                             <p
-                              className="mt-1 text-[10px] text-warning"
+                              className="mt-1 text-meta text-warning"
                               data-testid="automation-cloud-paused"
                             >
                               {t(
@@ -754,7 +754,7 @@ export function AutomationsPanel({
                             </p>
                           ) : null}
                           {automation.lastStatus ? (
-                            <p className={`mt-1 text-[10px] ${automation.lastStatus === "failed" ? "text-danger" : "text-content-muted"}`}>
+                            <p className={`mt-1 text-meta ${automation.lastStatus === "failed" ? "text-danger" : "text-content-muted"}`}>
                               {lastRunLabel(automation, t)}
                             </p>
                           ) : null}

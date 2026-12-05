@@ -77,7 +77,7 @@ export function AgentGlyph({ kind, size = 13, className }: AgentGlyphProps) {
   return (
     <span
       aria-hidden
-      className={`${classes} inline-flex min-w-[13px] items-center justify-center rounded-sm bg-surface-raised px-px font-mono text-[9px] font-semibold leading-none text-content-secondary`}
+      className={`${classes} inline-flex min-w-[13px] items-center justify-center rounded-sm bg-surface-raised px-px font-mono text-meta font-semibold leading-none text-content-secondary`}
       data-agent-kind={kind ?? "terminal"}
       style={{ height: size }}
     >

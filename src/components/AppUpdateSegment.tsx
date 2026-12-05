@@ -21,7 +21,7 @@ export function AppUpdateSegment() {
     // The visible label is the accessible name, and the title adds detail.
     <button
       aria-expanded={isAppUpdateCardVisible(snapshot, ui)}
-      className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1 font-medium tabular-nums transition-colors hover:bg-surface-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${toneClass}`}
+      className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1 font-medium tabular-nums transition-colors hover:bg-surface-raised ${toneClass}`}
       data-app-update-segment={snapshot.status.state}
       onClick={() => appUpdateStore.toggleCard()}
       title={segment.title}

@@ -82,7 +82,7 @@ export const MessageBubble = memo(function MessageBubble({
               <>
                 {onFork ? (
                   <button
-                    className="rounded-full border border-surface-border/30 px-2 py-0.5 text-[11px] text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-full border border-surface-border/30 px-2 py-0.5 text-meta text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
                     disabled={actionsDisabled || forkSequence === null}
                     data-message-action="fork"
                     onClick={() => onFork(message)}
@@ -93,7 +93,7 @@ export const MessageBubble = memo(function MessageBubble({
                 ) : null}
                 {onEdit ? (
                   <button
-                    className="rounded-full border border-surface-border/30 px-2 py-0.5 text-[11px] text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-full border border-surface-border/30 px-2 py-0.5 text-meta text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
                     disabled={actionsDisabled}
                     data-message-action="edit"
                     onClick={() => setEditConfirmationOpen(true)}
@@ -116,7 +116,7 @@ export const MessageBubble = memo(function MessageBubble({
             <div className="flex flex-wrap justify-end gap-2">
               {message.attachments.map((attachment) => (
                 <a
-                  className="block max-w-full overflow-hidden rounded-xl border border-surface-border/30 bg-surface-sunken focus:outline-none focus:ring-2 focus:ring-accent/40"
+                  className="block max-w-full overflow-hidden rounded-xl border border-surface-border/30 bg-surface-sunken"
                   href={imageAttachmentDataUrl(attachment)}
                   key={attachment.id}
                   rel="noreferrer"
@@ -140,7 +140,7 @@ export const MessageBubble = memo(function MessageBubble({
           ) : null}
         </div>
         {editConfirmationOpen && onEdit ? (
-          <div className="mt-2 flex max-w-[75%] flex-wrap items-center justify-end gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 font-mono text-[11px] text-danger">
+          <div className="mt-2 flex max-w-[75%] flex-wrap items-center justify-end gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 font-mono text-meta text-danger">
             <span>
               {laterMessageCount === 1
                 ? t("Editing removes {count} later message \u2014", {
@@ -151,7 +151,7 @@ export const MessageBubble = memo(function MessageBubble({
                   })}
             </span>
             <button
-              className="rounded-md border border-danger/35 bg-danger/10 px-2 py-1 font-medium text-danger transition-colors duration-150 hover:bg-danger/15 focus:outline-none focus:ring-2 focus:ring-danger/30 disabled:cursor-not-allowed disabled:opacity-45"
+              className="rounded-md border border-danger/35 bg-danger/10 px-2 py-1 font-medium text-danger transition-colors duration-150 hover:bg-danger/15 disabled:cursor-not-allowed disabled:opacity-45"
               disabled={actionsDisabled}
               onClick={() => {
                 setEditConfirmationOpen(false);
@@ -162,7 +162,7 @@ export const MessageBubble = memo(function MessageBubble({
               {t("Edit")}
             </button>
             <button
-              className="rounded-md border border-surface-border/30 px-2 py-1 text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+              className="rounded-md border border-surface-border/30 px-2 py-1 text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
               onClick={() => setEditConfirmationOpen(false)}
               type="button"
             >
@@ -186,7 +186,7 @@ export const MessageBubble = memo(function MessageBubble({
           message.role === "assistant" ? (
             <>
               <button
-                className="rounded-full border border-surface-border/30 px-2 py-0.5 text-[11px] text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+                className="rounded-full border border-surface-border/30 px-2 py-0.5 text-meta text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
                 onClick={() => void copyMessage()}
                 type="button"
               >
@@ -194,7 +194,7 @@ export const MessageBubble = memo(function MessageBubble({
               </button>
               {!message.error && canRegenerate && onRegenerate ? (
                 <button
-                  className="rounded-full border border-surface-border/30 px-2 py-0.5 text-[11px] text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-full border border-surface-border/30 px-2 py-0.5 text-meta text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
                   disabled={actionsDisabled}
                   onClick={() => onRegenerate(message)}
                   type="button"
@@ -218,7 +218,7 @@ export const MessageBubble = memo(function MessageBubble({
       </div>
 
       {savingsLine ? (
-        <div className="mt-1.5 font-mono text-[11px] text-accent">
+        <div className="mt-1.5 font-mono text-meta text-accent">
           {savingsLine}
         </div>
       ) : null}
@@ -280,7 +280,7 @@ export function ErrorRecoveryActions({
     return (
       <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-danger/20 pt-2">
         <button
-          className="rounded-md border border-accent bg-accent px-2.5 py-1 font-mono text-[11px] font-medium text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-45"
+          className="rounded-md border border-accent bg-accent px-2.5 py-1 font-mono text-meta font-medium text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-45"
           data-message-action="run-in-new-worktree"
           disabled={runInNewWorktreePending}
           onClick={() => {
@@ -307,7 +307,7 @@ export function ErrorRecoveryActions({
     <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-danger/20 pt-2">
       {onRetry ? (
         <button
-          className="rounded-md border border-accent bg-accent px-2.5 py-1 font-mono text-[11px] font-medium text-accent-contrast transition-colors duration-150 hover:bg-accent-strong focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-45"
+          className="rounded-md border border-accent bg-accent px-2.5 py-1 font-mono text-meta font-medium text-accent-contrast transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-45"
           data-message-action="retry"
           disabled={retryDisabled}
           onClick={onRetry}
@@ -318,7 +318,7 @@ export function ErrorRecoveryActions({
       ) : null}
       {headroomProxyError && onRestartProxy ? (
         <button
-          className="rounded-md border border-danger/35 bg-danger/10 px-2 py-1 font-mono text-[11px] font-medium text-danger transition-colors duration-150 hover:bg-danger/15 focus:outline-none focus:ring-2 focus:ring-danger/30 disabled:cursor-not-allowed disabled:opacity-45"
+          className="rounded-md border border-danger/35 bg-danger/10 px-2 py-1 font-mono text-meta font-medium text-danger transition-colors duration-150 hover:bg-danger/15 disabled:cursor-not-allowed disabled:opacity-45"
           disabled={restartPending}
           onClick={onRestartProxy}
           type="button"
@@ -328,7 +328,7 @@ export function ErrorRecoveryActions({
       ) : null}
       {onOpenSettings ? (
         <button
-          className="rounded-md border border-surface-border/30 px-2 py-1 font-mono text-[11px] text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary focus:outline-none focus:ring-2 focus:ring-accent/30"
+          className="rounded-md border border-surface-border/30 px-2 py-1 font-mono text-meta text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
           onClick={onOpenSettings}
           type="button"
         >
@@ -336,7 +336,7 @@ export function ErrorRecoveryActions({
         </button>
       ) : null}
       {usageLimitReached ? (
-        <span className="font-mono text-[11px] text-content-muted">
+        <span className="font-mono text-meta text-content-muted">
           {t("Switch model with /model, or add an API key in Settings.")}
         </span>
       ) : null}
@@ -364,7 +364,7 @@ function MessageMetadata({
   const t = useT();
   return (
     <div
-      className={`pointer-events-auto absolute -top-5 z-10 flex items-center gap-1.5 whitespace-nowrap rounded-md bg-surface-glass/95 px-1.5 py-0.5 font-mono text-[10px] text-content-muted opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${
+      className={`pointer-events-auto absolute -top-5 z-raised-content flex items-center gap-1.5 whitespace-nowrap rounded-md bg-surface-glass/95 px-1.5 py-0.5 font-mono text-meta text-content-muted opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${
         align === "right" ? "right-0 justify-end" : "left-0"
       }`}
     >
