@@ -19,6 +19,7 @@ import {
 import { isMacPlatform } from "../shortcuts.ts";
 import {
   type DragEvent,
+  type ReactNode,
   useEffect,
   useRef,
   useState,
@@ -73,6 +74,7 @@ type TerminalPaneProps = {
   splitChoices: TerminalPaneSplitChoice[];
   shortcutOverrides: KeyboardShortcutOverrides;
   title: string;
+  savingsHeadline?: ReactNode;
   onActivate: () => void;
   onAttached: (sessionId: string) => void;
   onAttachError: (sessionId: string, message: string) => void;
@@ -272,6 +274,7 @@ export function TerminalPane({
   splitChoices,
   shortcutOverrides,
   title,
+  savingsHeadline,
   onActivate,
   onAttached,
   onAttachError,
@@ -1103,6 +1106,7 @@ export function TerminalPane({
             </button>
           </span>
         </div>
+        {savingsHeadline}
       </div>
       <div
         className={`terminal-stage${processEnded ? " terminal-stage-exited" : ""}`}

@@ -5612,8 +5612,19 @@ summary::marker {
 /* One line only: the header keeps its height. */
 .workspace-header-meter .agent-session-savings-compact-note { display: none; }
 
+.terminal-pane-savings {
+  display: none;
+  overflow-wrap: anywhere;
+  padding: 0.2rem 0.5rem;
+  background: rgb(var(--surface-sunken));
+  color: rgb(var(--content-primary));
+  font-size: var(--type-meta);
+}
+
+/* Use one breakpoint for the header meter and the inline pane headline. */
 @media (max-width: 1023px) {
   .workspace-header-meter[data-reserved="true"] { display: none; }
+  .terminal-pane-savings { display: block; }
 }
 
 /* "Details" of the meter opens as a popover, so the header keeps its

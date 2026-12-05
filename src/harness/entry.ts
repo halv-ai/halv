@@ -11,6 +11,7 @@ import {
 } from "../onboarding.ts";
 import { FIRST_RESULT_STORAGE_KEY } from "../activation.ts";
 import {
+  DEFAULT_FEATURE_FLAGS,
   featureFlagsFromList,
   NO_FEATURE_FLAGS,
   writeFeatureFlags,
@@ -253,7 +254,7 @@ export function prepareHarnessStorage(
   }
 }
 
-// ?flags= sets the feature flags. A harness page without it starts with
+// ?flags=defaults uses the app defaults. A harness page without ?flags= starts with
 // every flag off, also the flags that are on by default, so the specs and
 // baselines keep the classic sidebar. The tree state stays as it is, so a
 // reload keeps the collapsed rows of the Projects tree. The sidebar has no
@@ -262,10 +263,10 @@ export function prepareHarnessViewStorage(
   selection: HarnessSelection,
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
 ) {
-  writeFeatureFlags(
-    selection.flags != null ? featureFlagsFromList(selection.flags) : NO_FEATURE_FLAGS,
-    storage,
-  );
+  const flags = selection.flags === "defaults"
+    ? DEFAULT_FEATURE_FLAGS
+    : selection.flags != null ? featureFlagsFromList(selection.flags) : NO_FEATURE_FLAGS;
+  writeFeatureFlags(flags, storage);
 }
 
 async function bootstrapState(
