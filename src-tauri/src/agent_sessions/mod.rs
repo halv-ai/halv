@@ -5,6 +5,8 @@ mod claude_projects;
 mod cli_binary;
 mod codex;
 mod codex_limit;
+#[cfg(test)]
+mod codex_limit_launch_tests;
 mod ghostty;
 mod google;
 pub mod install;
@@ -7463,6 +7465,19 @@ struct PreparedLaunch {
     post_register_failure_mode: PostRegisterFailureMode,
 }
 
+fn codex_limit_resume_binding(resume_id: &str, spec: &LaunchSpec) -> Option<(String, PathBuf)> {
+    // Trust only the home that the launch passes to the CLI. A running
+    // supervisor can inherit a different home from the desktop process.
+    if spec.env_remove.iter().any(|name| name == "CODEX_HOME") {
+        return None;
+    }
+    let (_, value) = spec.env.iter().find(|(name, _)| name == "CODEX_HOME")?;
+    // The supervisor sends paths as strings. Do not bind a lossy path.
+    let home = Path::new(value.to_str()?);
+    home.is_absolute()
+        .then(|| (resume_id.to_owned(), home.join("sessions")))
+}
+
 struct SpawnedSurface {
     terminal_id: Option<String>,
     pid: u32,
@@ -7713,11 +7728,23 @@ impl SessionLauncher<'_> {
             return Err("prepared launch surface does not match the requested surface".to_string());
         }
         let spawned_at = SystemTime::now();
-        // Um pane Codex com conta explícita pode ter histórico separado.
+        // Keep the pinned home for status discovery. Notice proof is separate.
         let codex_launch_home = prepared
             .launch_account
             .as_ref()
             .and_then(crate::wallet::SessionAccount::codex_home);
+        // Only an explicit resume can bind a rollout to this launch.
+        let codex_limit_resume = match (prepared.agent_kind, prepared.lane.kind(), surface_mode) {
+            (
+                AgentKind::Codex,
+                SessionLaneKind::CodexChatGpt,
+                LaunchSurfaceMode::Embedded { .. },
+            ) => prepared
+                .resume_cli_session_id
+                .as_deref()
+                .and_then(|id| codex_limit_resume_binding(id, &prepared.launch_spec)),
+            _ => None,
+        };
         let spawned_surface = match surface_mode {
             LaunchSurfaceMode::Embedded { cols, rows } => {
                 let terminals = self
@@ -7865,16 +7892,9 @@ impl SessionLauncher<'_> {
                 }
             }
         }
-        // An explicit resume binds the rollout to this launch. Do not
-        // promote IDs guessed by file discovery into refusal evidence.
-        if prepared.agent_kind == AgentKind::Codex && session_mode == SessionMode::TerminalEmbedded
-        {
-            if let (Some(id), Some(root), Ok(managed)) = (
-                prepared.resume_cli_session_id.as_ref(),
-                codex::sessions_root_for(codex_launch_home.as_deref()),
-                self.manager.get(&prepared.session_id),
-            ) {
-                let _ = managed.codex_limit_resume.set((id.clone(), root));
+        if let Some(binding) = codex_limit_resume {
+            if let Ok(managed) = self.manager.get(&prepared.session_id) {
+                let _ = managed.codex_limit_resume.set(binding);
             }
         }
         let discover_session = match prepared.discovery_mode {
