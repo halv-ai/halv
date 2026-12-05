@@ -238,6 +238,23 @@ pub(super) enum OpenState {
     Unknown,
 }
 
+pub(super) struct RestoreJournalSnapshot {
+    pub opens: Vec<UnconfirmedOpen>,
+    pub unknown: bool,
+}
+
+impl RestoreJournalSnapshot {
+    pub fn open_state(&self, id: &str) -> OpenState {
+        if self.opens.iter().any(|open| open.id == id) {
+            OpenState::Pending
+        } else if self.unknown {
+            OpenState::Unknown
+        } else {
+            OpenState::Clear
+        }
+    }
+}
+
 /// The unconfirmed opens, in memory and in the app data folder.
 #[derive(Default)]
 pub(super) struct UnconfirmedOpenJournal {
@@ -406,6 +423,14 @@ impl UnconfirmedOpenJournal {
             OpenState::Unknown
         } else {
             OpenState::Clear
+        }
+    }
+
+    pub fn restore_snapshot(&self) -> RestoreJournalSnapshot {
+        let state = self.lock();
+        RestoreJournalSnapshot {
+            opens: state.opens.clone(),
+            unknown: state.unknown.is_some(),
         }
     }
 

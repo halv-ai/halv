@@ -709,6 +709,98 @@ impl From<rusqlite::Error> for StorageError {
 
 pub(crate) type StorageResult<T> = Result<T, StorageError>;
 
+pub(crate) struct TerminalRestoreRead<'a>(&'a Connection);
+
+pub(crate) struct TerminalRestoreLink {
+    pub(crate) id: String,
+    pub(crate) cli_id: Option<String>,
+    pub(crate) valid: bool,
+    pub(crate) leaf: bool,
+    pub(crate) has_intent: bool,
+}
+
+impl TerminalRestoreRead<'_> {
+    /// Walk all explicit links for suppression, but only a fully validated
+    /// path to the leaf can authorize a binding. UNION bounds a broken cycle.
+    pub(crate) fn claude_chain(
+        &self,
+        source: &crate::terminal::TerminalRestoreSource,
+    ) -> StorageResult<Vec<TerminalRestoreLink>> {
+        let mut statement = self.0.prepare_cached(
+            "WITH RECURSIVE bindings(id, cli_id, valid) AS (
+                SELECT ?1, launch.cli_session_id, COALESCE(
+                    launch.cwd = ?2 AND launch.project_id IS ?3 AND launch.conversation_id IS ?4
+                    AND launch.agent_kind = 'claude' AND launch.mode = 'terminal_embedded'
+                    AND launch.lane = 'claude_subscription' AND launch.cli_session_id <> ''
+                    AND (?5 IS NULL OR launch.cli_session_id = ?5), 0)
+                FROM (SELECT 1) LEFT JOIN agent_sessions launch ON launch.id = ?1
+                UNION
+                SELECT pin.session_id, source.cli_id, source.valid AND COALESCE(
+                    launch.cwd = ?2 AND launch.project_id IS ?3 AND launch.conversation_id IS ?4
+                    AND launch.agent_kind = 'claude' AND launch.mode = 'terminal_embedded'
+                    AND launch.lane = 'claude_subscription' AND launch.cli_session_id = source.cli_id
+                    AND launch.account_id = pin.account_id, 0)
+                FROM bindings source
+                JOIN terminal_claude_account_pins pin ON pin.replaces_session_id = source.id
+                LEFT JOIN agent_sessions launch ON launch.id = pin.session_id
+             )
+             SELECT b.id, b.cli_id, b.valid,
+                    NOT EXISTS (SELECT 1 FROM terminal_claude_account_pins pin WHERE pin.replaces_session_id = b.id),
+                    EXISTS (SELECT 1 FROM terminal_claude_open_intents intent
+                            WHERE intent.cli_session_id = b.cli_id AND intent.source_session_id = b.id)
+             FROM bindings b",
+        )?;
+        let links = statement
+            .query_map(
+                params![
+                    source.session_id,
+                    source.cwd,
+                    source.project_id,
+                    source.conversation_id,
+                    source.cli_session_id
+                ],
+                |row| {
+                    Ok(TerminalRestoreLink {
+                        id: row.get(0)?,
+                        cli_id: row.get(1)?,
+                        valid: row.get(2)?,
+                        leaf: row.get(3)?,
+                        has_intent: row.get(4)?,
+                    })
+                },
+            )?
+            .collect::<Result<_, _>>()?;
+        Ok(links)
+    }
+
+    pub(crate) fn has_claude_pin(&self, id: &str) -> StorageResult<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM terminal_claude_account_pins WHERE session_id = ?1)",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn has_exact_embedded_claude(
+        &self,
+        terminal: &crate::terminal::TerminalSession,
+    ) -> StorageResult<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM agent_sessions WHERE id = ?1 AND cwd = ?2
+                            AND project_id IS ?3 AND conversation_id IS ?4
+                            AND agent_kind = 'claude' AND mode = 'terminal_embedded')",
+            params![
+                terminal.id,
+                terminal.cwd,
+                terminal.project_id,
+                terminal.conversation_id
+            ],
+            |row| row.get(0),
+        )?)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct AgentMemorySessionCandidate {
     pub id: String,
@@ -1926,46 +2018,15 @@ impl Storage {
             .map_err(StorageError::from)
     }
 
-    /// Resolve a stale saved pane from the committed launch chain, using one
-    /// SQLite snapshot. An Open intent, a shared CLI id, or a partial chain
-    /// never establishes a replacement.
-    pub(crate) fn terminal_claude_restore_successor(
+    // Give all scoped-list checks the same SQLite read snapshot. The observer
+    // must not acquire a terminal, journal, or Wallet lock.
+    pub(crate) fn with_terminal_restore_read<T>(
         &self,
-        pane: &crate::terminal_state::TerminalPaneState,
-    ) -> StorageResult<Option<(String, String)>> {
-        self.connection
-            .lock()
-            .expect("storage lock poisoned")
-            .query_row(
-                "WITH RECURSIVE bindings(id, cli_id) AS (
-                    SELECT id, cli_session_id FROM agent_sessions
-                    WHERE id = ?1 AND cwd = ?2 AND project_id IS ?3 AND conversation_id IS ?4
-                      AND agent_kind = 'claude' AND mode = 'terminal_embedded'
-                      AND lane = 'claude_subscription' AND cli_session_id <> ''
-                      AND (?5 IS NULL OR cli_session_id = ?5)
-                    UNION
-                    SELECT launch.id, source.cli_id FROM bindings source
-                    JOIN terminal_claude_account_pins pin ON pin.replaces_session_id = source.id
-                    JOIN agent_sessions launch ON launch.id = pin.session_id
-                    WHERE launch.cwd = ?2 AND launch.project_id IS ?3 AND launch.conversation_id IS ?4
-                      AND launch.agent_kind = 'claude' AND launch.mode = 'terminal_embedded'
-                      AND launch.lane = 'claude_subscription' AND launch.cli_session_id = source.cli_id
-                      AND launch.account_id = pin.account_id
-                 )
-                 SELECT b.id, b.cli_id FROM bindings b WHERE b.id <> ?1
-                   AND NOT EXISTS (SELECT 1 FROM terminal_claude_account_pins pin
-                                   WHERE pin.replaces_session_id = b.id)",
-                params![
-                    pane.session_id,
-                    pane.cwd,
-                    pane.project_id,
-                    pane.conversation_id,
-                    pane.cli_session_id,
-                ],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(StorageError::from)
+        read: impl FnOnce(TerminalRestoreRead<'_>) -> StorageResult<T>,
+    ) -> StorageResult<T> {
+        let mut connection = self.connection.lock().expect("storage lock poisoned");
+        let transaction = connection.transaction()?;
+        read(TerminalRestoreRead(&transaction))
     }
 
     /// Record an authorized destination before Open. It is not a pane binding.

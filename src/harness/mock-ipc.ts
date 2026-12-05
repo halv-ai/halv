@@ -3316,8 +3316,33 @@ export class FixtureTransport implements Transport {
         return clone(session);
       }
 
-      case "terminal_list":
-        return clone(this.terminalSessions);
+      case "terminal_list": {
+        const restore = args.restore as NonNullable<IpcContract["terminal_list"]["args"]>["restore"] | undefined;
+        const rows = clone(this.terminalSessions);
+        const harness = typeof window === "undefined" ? null : window as HarnessTerminalRestartWindow;
+        const pending = harness?.__harnessPendingTerminalSuccessor;
+        const visible = pending ? rows.filter(({ id }) => id !== pending.successor.id) : rows;
+        if (!restore) return visible;
+        const committed = harness?.__harnessCommittedTerminalSuccessor;
+        const link = committed ?? pending;
+        const source = link && restore.sources.find((pane) => pane.sessionId === link.sourceId);
+        const successor = link?.successor;
+        const inScope = link?.scope === restore.scope && source && successor?.cliSessionId &&
+          source.cwd === successor.cwd && source.projectId === (successor.projectId ?? null) &&
+          source.conversationId === (successor.conversationId ?? null) &&
+          (!source.cliSessionId || source.cliSessionId === successor.cliSessionId);
+        if (link && source && successor?.cliSessionId && inScope) {
+          if (committed) {
+            return {
+              rows: visible.filter(({ id }) => id !== source.sessionId),
+              bindings: [{ sourceSessionId: source.sessionId, sessionId: successor.id, cliSessionId: successor.cliSessionId }],
+              heldSourceIds: [], pendingSourceIds: [],
+            };
+          }
+          return { rows: visible, bindings: [], heldSourceIds: [source.sessionId], pendingSourceIds: [source.sessionId] };
+        }
+        return { rows: visible, bindings: [], heldSourceIds: [], pendingSourceIds: [] };
+      }
       case "terminal_supervisor_status":
       case "terminal_supervisor_retry":
       case "terminal_supervisor_restart":
@@ -5442,13 +5467,16 @@ type HarnessChatSendWindow = typeof window & {
   __harnessChatRegenerates?: HarnessChatRegenerate[];
 };
 
+type HarnessTerminalSuccessor = {
+  scope: string;
+  paneId: string;
+  sourceId: string;
+  successor: AgentSession;
+};
+
 export type HarnessTerminalRestartWindow = Window & {
-  __harnessCommittedTerminalSuccessor?: {
-    scope: string;
-    paneId: string;
-    sourceId: string;
-    successor: AgentSession;
-  };
+  __harnessCommittedTerminalSuccessor?: HarnessTerminalSuccessor;
+  __harnessPendingTerminalSuccessor?: HarnessTerminalSuccessor;
   __harnessTerminalRestart?: {
     conversation: ConversationSummary;
     live?: { agent: AgentSession; terminal: TerminalSession };

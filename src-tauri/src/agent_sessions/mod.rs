@@ -7500,22 +7500,48 @@ struct SessionLauncher<'a> {
     sidecar: &'a SidecarManager,
 }
 
-static CLAUDE_PANE_RESUMES: std::sync::LazyLock<Mutex<HashSet<String>>> =
-    std::sync::LazyLock::new(|| Mutex::new(HashSet::new()));
+static CLAUDE_PANE_RESUMES: std::sync::LazyLock<Mutex<HashMap<String, Option<String>>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+// Keep claim admission and release out of the snapshot. The launch does not
+// hold this mutex during preflight, terminal Open, or the SQLite commit.
+pub(crate) fn with_claude_pane_resume_sources<T>(
+    observe: impl FnOnce(&dyn Fn(&str) -> bool) -> T,
+) -> T {
+    let claims = CLAUDE_PANE_RESUMES
+        .lock()
+        .expect("Claude resume lock poisoned");
+    observe(&|id| claims.values().any(|source| source.as_deref() == Some(id)))
+}
 
 const PINNED_CLAUDE_UNSAFE: &str = "pinned_claude_account_unsafe";
 
-struct ClaudePaneResumeClaim(String);
+pub(crate) struct ClaudePaneResumeClaim(String);
 
 impl ClaudePaneResumeClaim {
-    fn take(cli_session_id: &str) -> AgentSessionResult<Self> {
+    pub(crate) fn take(
+        cli_session_id: &str,
+        previous_session_id: Option<&str>,
+    ) -> AgentSessionResult<Self> {
         let mut claims = CLAUDE_PANE_RESUMES
             .lock()
             .expect("Claude resume lock poisoned");
-        if !claims.insert(cli_session_id.to_owned()) {
+        let std::collections::hash_map::Entry::Vacant(entry) =
+            claims.entry(cli_session_id.to_owned())
+        else {
             return Err(PINNED_CLAUDE_UNSAFE.into());
-        }
+        };
+        entry.insert(previous_session_id.map(str::to_owned));
         Ok(Self(cli_session_id.to_owned()))
+    }
+
+    fn set_prepared_source(&self, previous_session_id: Option<&str>) {
+        let mut claims = CLAUDE_PANE_RESUMES
+            .lock()
+            .expect("Claude resume lock poisoned");
+        *claims
+            .get_mut(&self.0)
+            .expect("Claude resume claim missing") = previous_session_id.map(str::to_owned);
     }
 }
 
@@ -8251,10 +8277,10 @@ pub async fn agent_terminal_create(
     };
     // Reject simultaneous replacements of this native conversation. Do not
     // hold an asynchronous preflight against unrelated panes.
-    let _resume = if agent_kind == AgentKind::Claude {
+    let resume = if agent_kind == AgentKind::Claude {
         resume_cli_session_id
             .as_deref()
-            .map(ClaudePaneResumeClaim::take)
+            .map(|cli_id| ClaudePaneResumeClaim::take(cli_id, previous_session_id.as_deref()))
             .transpose()?
     } else {
         None
@@ -8371,6 +8397,10 @@ pub async fn agent_terminal_create(
             post_register_failure_mode: PostRegisterFailureMode::LeaveRunning,
         })
         .await?;
+    if let Some(claim) = &resume {
+        // Preparation may resolve an old saved launch to a newer binding.
+        claim.set_prepared_source(prepared.previous_session_id.as_deref());
+    }
     let _destination_hold = if let Some((old, refusal, automatic, input, turn, destination)) =
         source
     {
@@ -12669,11 +12699,11 @@ mod tests {
     #[test]
     fn a_pinned_resume_claim_blocks_only_the_same_native_session() {
         let id = "pinned-test-native-id";
-        let claim = ClaudePaneResumeClaim::take(id).unwrap();
-        assert!(ClaudePaneResumeClaim::take(id).is_err());
-        assert!(ClaudePaneResumeClaim::take("pinned-test-neighbor").is_ok());
+        let claim = ClaudePaneResumeClaim::take(id, None).unwrap();
+        assert!(ClaudePaneResumeClaim::take(id, Some("other-source")).is_err());
+        assert!(ClaudePaneResumeClaim::take("pinned-test-neighbor", None).is_ok());
         drop(claim);
-        assert!(ClaudePaneResumeClaim::take(id).is_ok());
+        assert!(ClaudePaneResumeClaim::take(id, None).is_ok());
     }
 
     #[test]

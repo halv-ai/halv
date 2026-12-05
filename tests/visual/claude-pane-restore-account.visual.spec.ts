@@ -7,7 +7,7 @@ import { nativeWalletState } from "../../src/harness/wallet-fixtures.ts";
 import { FIXED_VISUAL_NOW } from "../../src/harness/states.ts";
 import type { TerminalUsageLimit } from "../../src/terminalLimitContinue.ts";
 import type { TerminalPanelLayoutSnapshot } from "../../src/terminalLayout.ts";
-import type { TerminalPanelState } from "../../src/terminalRestore.ts";
+import type { TerminalPaneState, TerminalPanelState } from "../../src/terminalRestore.ts";
 import { openVisualState } from "./capture";
 import { activeTab, openWorkspaceTabs, openWorkspaceTabsWithShells, strip, stripTab, tabBody, treeRow } from "./workspaceTabsProbe";
 
@@ -346,33 +346,60 @@ const STARTUP_LAYOUT: TerminalPanelLayoutSnapshot = {
 };
 
 type StartupOrder = "terminal list first" | "agent store first";
+type CommitTiming = "before restore read" | "between restore read and first list" | "after first pending list";
 type StartupFrame = { panes: string[]; split: string[][] | null };
+type RestoreSource = Pick<TerminalPaneState, "cwd" | "projectId" | "conversationId" | "sessionId" | "cliSessionId">;
+type TerminalRows = Awaited<ReturnType<Ipc["terminal"]["list"]>>;
+// Optional only so the rejected renderer can run the same fixture with its old list.
+type RestoreList = (args: { scope: string; sources: RestoreSource[] }) => Promise<{
+  rows: TerminalRows;
+  bindings: { sourceSessionId: string; sessionId: string; cliSessionId: string }[];
+  heldSourceIds: string[];
+  pendingSourceIds: string[];
+}>;
 type StartupProbe = {
   agentListReplied: boolean;
   agentPublished: boolean;
   probeHeld: boolean;
   restoreRead: boolean;
+  scopedList: boolean;
+  restoreReadSource: string | null;
+  firstListStarted: boolean;
   publicationAtFirstPanelList: boolean | null;
+  lists: {
+    sources: RestoreSource[];
+    rows: { id: string; pid: number }[];
+    bindings: Awaited<ReturnType<RestoreList>>["bindings"];
+    heldSourceIds: string[];
+    pendingSourceIds: string[];
+  }[];
+  source: RestoreSource;
+  pid: number;
+  neighborPid: number;
+  attaches: { sessionId: string; pid: number }[];
   frames: StartupFrame[];
   writes: Parameters<Ipc["terminal"]["restoreWrite"]>[0][];
   unexpectedCalls: string[];
   releaseProbe: () => void;
+  commit: () => void;
 };
+type StartupSuccessor = { scope: string; paneId: string; sourceId: string; successor: AgentSession };
 type StartupWindow = Window & {
   __installStartupRecoveryProbe: () => Promise<void>;
   __startupRecovery: StartupProbe;
-  __harnessCommittedTerminalSuccessor: {
-    scope: string; paneId: string; sourceId: string; successor: AgentSession;
-  };
+  __harnessCommittedTerminalSuccessor?: StartupSuccessor;
+  __harnessPendingTerminalSuccessor?: StartupSuccessor;
 };
 
-async function observeStartupRecovery(page: Page, order: StartupOrder) {
+async function observeStartupRecovery(page: Page, order: StartupOrder, timing: CommitTiming) {
   await page.addInitScript((fixture) => {
     const harness = window as unknown as StartupWindow;
     harness.__installStartupRecoveryProbe = async () => {
       const agentPath = "/src/agentSessions.ts";
       const { agentSessionStore } = await import(agentPath) as typeof import("../../src/agentSessions.ts");
       const { ipc } = await import(fixture.ipcPath) as { ipc: Ipc };
+      const scopedTerminal = ipc.terminal as { listForRestore?: RestoreList };
+      const listForRestore = scopedTerminal.listForRestore;
       const listTerminals = ipc.terminal.list;
       const rows = await listTerminals();
       const replacement = rows.find((row) => row.id === fixture.replacement && row.status === "running")!;
@@ -400,23 +427,32 @@ async function observeStartupRecovery(page: Page, order: StartupOrder) {
           scrollback: "", updatedAt: fixture.now,
         })),
       };
-      // The disk layout is stale even though the scoped successor is committed.
-      // The old fixture transport returns the disk layout without this evidence.
-      harness.__harnessCommittedTerminalSuccessor = {
-        scope: fixture.scope, paneId: first, sourceId: fixture.source, successor,
-      };
+      const link = { scope: fixture.scope, paneId: first, sourceId: fixture.source, successor };
       localStorage.setItem(`ux-audit.terminal-restore:${fixture.scope}`, JSON.stringify(saved));
       localStorage.setItem(fixture.scope, JSON.stringify(fixture.layout));
       localStorage.setItem("halv.workspace.last-active-conversation.v1", fixture.conversationId);
 
       let releaseProbe!: () => void;
       let releaseTerminalLists!: () => void;
+      let releaseCommit!: () => void;
       const probeGate = new Promise<void>((resolve) => { releaseProbe = resolve; });
       const publicationGate = new Promise<void>((resolve) => { releaseTerminalLists = resolve; });
+      const commitGate = new Promise<void>((resolve) => { releaseCommit = resolve; });
+      const commit = () => {
+        delete harness.__harnessPendingTerminalSuccessor;
+        harness.__harnessCommittedTerminalSuccessor = link;
+        releaseCommit();
+      };
+      if (fixture.timing === "before restore read") commit();
+      else harness.__harnessPendingTerminalSuccessor = link;
+
+      const { sessionId, cwd, projectId, conversationId, cliSessionId } = saved.panes[0]!;
       const probe: StartupProbe = harness.__startupRecovery = {
         agentListReplied: false, agentPublished: false, probeHeld: false,
-        restoreRead: false, publicationAtFirstPanelList: null, frames: [], writes: [],
-        unexpectedCalls: [], releaseProbe,
+        restoreRead: false, scopedList: Boolean(listForRestore), restoreReadSource: null, firstListStarted: false,
+        publicationAtFirstPanelList: null, lists: [], source: { sessionId, cwd, projectId, conversationId, cliSessionId },
+        pid: replacement.pid, neighborPid: neighbor.pid, attaches: [], frames: [], writes: [],
+        unexpectedCalls: [], releaseProbe, commit,
       };
       const unsubscribe = agentSessionStore.subscribe(() => {
         if (!agentSessionStore.getSnapshot().entries.some(({ session }) => session.id === successor.id)) return;
@@ -442,19 +478,53 @@ async function observeStartupRecovery(page: Page, order: StartupOrder) {
         }
         return result;
       };
-      ipc.terminal.list = async () => {
-        const afterRestoreRead = probe.restoreRead;
-        const result = await listTerminals();
+      const beforeScopedList = async () => {
+        const firstList = !probe.firstListStarted;
+        probe.firstListStarted = true;
         if (fixture.order === "agent store first") await publicationGate;
-        if (afterRestoreRead && probe.publicationAtFirstPanelList === null) {
-          probe.publicationAtFirstPanelList = probe.agentPublished;
-        }
-        return result;
+        if (firstList) probe.publicationAtFirstPanelList = probe.agentPublished;
+      };
+      const recordList = (sources: RestoreSource[], result: Awaited<ReturnType<RestoreList>>) => {
+        probe.lists.push(structuredClone({
+          ...result, sources, rows: result.rows.map(({ id, pid }) => ({ id, pid })),
+        }));
+      };
+      if (listForRestore) {
+        scopedTerminal.listForRestore = async (args) => {
+          if (args.scope !== fixture.scope) return listForRestore(args);
+          await beforeScopedList();
+          const result = await listForRestore(args);
+          recordList(args.sources, result);
+          return result;
+        };
+      }
+      ipc.terminal.list = async () => {
+        // The rejected renderer has no scoped list. Model only the pending
+        // row's visibility; the legacy renderer gets rows, never a binding.
+        const legacyPanelList = !listForRestore && probe.restoreRead && !probe.firstListStarted;
+        if (legacyPanelList) await beforeScopedList();
+        if (fixture.order === "agent store first") await publicationGate;
+        const pending = Boolean(harness.__harnessPendingTerminalSuccessor);
+        const result = await listTerminals();
+        const rows = !listForRestore && pending ? result.filter(({ id }) => id !== successor.id) : result;
+        if (legacyPanelList) recordList([], { rows, bindings: [], heldSourceIds: [], pendingSourceIds: [] });
+        return rows;
       };
       const restoreRead = ipc.terminal.restoreRead;
       ipc.terminal.restoreRead = async (args) => {
         const result = await restoreRead(args);
-        if (args.scope === fixture.scope) probe.restoreRead = true;
+        if (args.scope === fixture.scope) {
+          probe.restoreRead = true;
+          probe.restoreReadSource = result?.panes.find(({ paneId }) => paneId === first)?.sessionId ?? null;
+          // Snapshot the stale read, then commit before the panel can list.
+          if (fixture.timing === "between restore read and first list") await commitGate;
+        }
+        return result;
+      };
+      const attach = ipc.terminal.attach;
+      ipc.terminal.attach = async (args) => {
+        const result = await attach(args);
+        probe.attaches.push({ sessionId: result.session.id, pid: result.session.pid });
         return result;
       };
       const restoreWrite = ipc.terminal.restoreWrite;
@@ -468,6 +538,7 @@ async function observeStartupRecovery(page: Page, order: StartupOrder) {
       };
       ipc.agent.terminalCreate = watch("agent_terminal_create", ipc.agent.terminalCreate);
       ipc.agent.sessionCreate = watch("agent_session_create", ipc.agent.sessionCreate);
+      ipc.chat.send = watch("chat_send", ipc.chat.send);
       ipc.agent.sessionSend = watch("agent_session_send", ipc.agent.sessionSend);
       ipc.terminal.open = watch("terminal_open", ipc.terminal.open);
       ipc.terminal.openShell = watch("terminal_open_shell", ipc.terminal.openShell);
@@ -478,10 +549,10 @@ async function observeStartupRecovery(page: Page, order: StartupOrder) {
         (pane) => pane.dataset.terminalSessionId!);
       new MutationObserver(() => {
         const body = document.querySelector(`.conversation-agent-mode-surface[data-active="true"] [data-terminal-scope="${fixture.scope}"]`);
-        if (!body) return;
-        const panes = paneIds(body);
-        if (panes.length === 0) return;
-        const split = body.querySelector(".terminal-split-vertical");
+        if (!body && probe.frames.length === 0) return;
+        const panes = body ? paneIds(body) : [];
+        if (panes.length === 0 && probe.frames.length === 0) return;
+        const split = body?.querySelector(".terminal-split-vertical");
         const frame = {
           panes,
           split: split ? Array.from(split.querySelectorAll(":scope > .terminal-split-child"), paneIds) : null,
@@ -493,7 +564,7 @@ async function observeStartupRecovery(page: Page, order: StartupOrder) {
       });
     };
   }, {
-    order, ipcPath: IPC_PATH, now: FIXED_VISUAL_NOW, scope: STARTUP_SCOPE, layout: STARTUP_LAYOUT,
+    order, timing, ipcPath: IPC_PATH, now: FIXED_VISUAL_NOW, scope: STARTUP_SCOPE, layout: STARTUP_LAYOUT,
     conversationId: STARTUP_CONVERSATION, cliSessionId: STARTUP_CLI,
     source: STARTUP_SOURCE, replacement: STARTUP_REPLACEMENT, neighbor: STARTUP_NEIGHBOR,
   });
@@ -506,48 +577,120 @@ async function observeStartupRecovery(page: Page, order: StartupOrder) {
   });
 }
 
-for (const order of ["terminal list first", "agent store first"] as const) {
-  test(`startup recovery keeps the committed Claude replacement in its split (${order})`, async ({ page }) => {
-    await observeStartupRecovery(page, order);
-    // Workspace tab hydration waits for the store. Restore the conversation directly.
-    await openVisualState(page, "workspace-tabs-dark", "flags=projectTree&ghostty=off&panes=1");
-    await page.waitForFunction(() => {
-      const probe = (window as unknown as StartupWindow).__startupRecovery;
-      return probe.agentListReplied && probe.publicationAtFirstPanelList !== null && probe.writes.length > 0;
-    });
-    // Wait for the live pane, not just the list response, before releasing the store.
-    const panel = page.locator(`[data-terminal-scope="${STARTUP_SCOPE}"]`);
-    await expect(panel.locator(`[data-terminal-session-id="${STARTUP_REPLACEMENT}"]`))
-      .toHaveAttribute("data-terminal-scene-complete", "true");
-    const beforeRelease = await page.evaluate(() => {
-      const probe = (window as unknown as StartupWindow).__startupRecovery;
-      return { published: probe.publicationAtFirstPanelList, held: probe.probeHeld, nowPublished: probe.agentPublished };
-    });
-    expect(beforeRelease).toEqual(order === "terminal list first"
-      ? { published: false, held: true, nowPublished: false }
-      : { published: true, held: false, nowPublished: true });
-    await page.evaluate(() => (window as unknown as StartupWindow).__startupRecovery.releaseProbe());
-    await page.waitForFunction(() => (window as unknown as StartupWindow).__startupRecovery.agentPublished);
-    // Let the publication render and run its restore-write effect.
-    const { frames, writes, unexpectedCalls } = await page.evaluate(async () => {
-      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-      const probe = (window as unknown as StartupWindow).__startupRecovery;
-      return { frames: probe.frames, writes: probe.writes, unexpectedCalls: probe.unexpectedCalls };
-    });
-    const expectedFrame: StartupFrame = {
-      panes: [STARTUP_REPLACEMENT, STARTUP_NEIGHBOR], split: [[STARTUP_REPLACEMENT], [STARTUP_NEIGHBOR]],
-    };
-    expect.soft(frames, "first non-empty DOM layout and every transition").toEqual([expectedFrame]);
-    const invalidWrites = writes.map(({ layout, panes }) => ({
-      layout,
-      bindings: panes.map(({ paneId, sessionId }) => [paneId, sessionId]).sort(),
-      claudeCliId: panes.find(({ paneId }) => paneId === "startup-source-pane")?.cliSessionId,
-    }));
-    expect.soft(invalidWrites, "every scoped restore write").toEqual(writes.map(() => ({
-      layout: STARTUP_LAYOUT,
-      bindings: [["startup-neighbor-pane", STARTUP_NEIGHBOR], ["startup-source-pane", STARTUP_REPLACEMENT]],
-      claudeCliId: STARTUP_CLI,
-    })));
-    expect(unexpectedCalls, "no launch or prompt replay during recovery").toEqual([]);
+function startupFrame(sessionId: string): StartupFrame {
+  return { panes: [sessionId, STARTUP_NEIGHBOR], split: [[sessionId], [STARTUP_NEIGHBOR]] };
+}
+
+function expectStartupWrites(writes: StartupProbe["writes"], phases: string[]) {
+  const observed = writes.map(({ layout, panes }) => ({
+    layout,
+    bindings: panes.map(({ paneId, sessionId }) => [paneId, sessionId]).sort(),
+    claudeCliId: panes.find(({ paneId }) => paneId === "startup-source-pane")?.cliSessionId,
+  }));
+  const expected = (sessionId: string) => ({
+    layout: STARTUP_LAYOUT,
+    bindings: [["startup-neighbor-pane", STARTUP_NEIGHBOR], ["startup-source-pane", sessionId]],
+    claudeCliId: STARTUP_CLI,
   });
+  const sourceIds = writes.map(({ panes }) => panes.find(({ paneId }) => paneId === "startup-source-pane")?.sessionId);
+  expect.soft(sourceIds.filter((id, index) => index === 0 || id !== sourceIds[index - 1]),
+    "first durable binding and every transition").toEqual(phases);
+  expect.soft(observed, "every scoped restore write preserves split, leaves and CLI ID")
+    .toEqual(sourceIds.map((id) => expected(id ?? phases[0]!)));
+}
+
+async function startupSnapshot(page: Page) {
+  return page.evaluate(async () => {
+    // Flush the publication's render and restore-write effect.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const { commit: _commit, releaseProbe: _releaseProbe, ...snapshot } =
+      (window as unknown as StartupWindow).__startupRecovery;
+    return snapshot;
+  });
+}
+
+const commitTimings: CommitTiming[] = [
+  "before restore read", "between restore read and first list", "after first pending list",
+];
+for (const order of ["terminal list first", "agent store first"] as const) {
+  for (const timing of commitTimings) {
+    test(`startup recovery keeps the Claude split when commit lands ${timing} (${order})`, async ({ page }) => {
+      await observeStartupRecovery(page, order, timing);
+      // Workspace tab hydration waits for the store. Restore the conversation directly.
+      await openVisualState(page, "workspace-tabs-dark", "flags=projectTree&ghostty=off&panes=1");
+      if (timing === "between restore read and first list") {
+        await page.waitForFunction(() => (window as unknown as StartupWindow).__startupRecovery.restoreRead);
+        await page.evaluate(() => (window as unknown as StartupWindow).__startupRecovery.commit());
+      }
+      await page.waitForFunction(() => {
+        const probe = (window as unknown as StartupWindow).__startupRecovery;
+        return probe.agentListReplied && probe.lists.length > 0 && probe.frames.length > 0 && probe.writes.length > 0;
+      });
+      const panel = page.locator(`[data-terminal-scope="${STARTUP_SCOPE}"]`);
+      await expect(panel.locator(`[data-terminal-session-id="${STARTUP_NEIGHBOR}"]`))
+        .toHaveAttribute("data-terminal-scene-complete", "true");
+      const first = await startupSnapshot(page);
+      expect(first.publicationAtFirstPanelList).toBe(order === "agent store first");
+      expect(first.agentPublished).toBe(order === "agent store first");
+      expect(first.probeHeld).toBe(order === "terminal list first");
+      const pending = timing === "after first pending list";
+      const firstList = first.lists[0]!;
+      const binding = { sourceSessionId: STARTUP_SOURCE, sessionId: STARTUP_REPLACEMENT, cliSessionId: STARTUP_CLI };
+      if (timing !== "before restore read") {
+        expect(first.restoreReadSource, "restore read captured the original source").toBe(STARTUP_SOURCE);
+      }
+      expect(firstList.rows.filter(({ id }) => id === STARTUP_REPLACEMENT))
+        .toEqual(pending ? [] : [{ id: STARTUP_REPLACEMENT, pid: first.pid }]);
+      if (first.scopedList && timing !== "before restore read") {
+        expect(firstList.sources).toContainEqual(first.source);
+        expect(firstList.bindings).toEqual(pending ? [] : [binding]);
+      }
+      const successorPane = panel.locator(`[data-terminal-session-id="${STARTUP_REPLACEMENT}"]`);
+      if (pending) {
+        // Legacy IPC cannot report a hold; it still tests the renderer's behavior.
+        if (first.scopedList) {
+          expect(firstList.heldSourceIds).toEqual([STARTUP_SOURCE]);
+          expect(firstList.pendingSourceIds).toEqual([STARTUP_SOURCE]);
+        }
+        expect.soft(first.frames, "only the source and its neighbor are rendered while pending")
+          .toEqual([startupFrame(STARTUP_SOURCE)]);
+        expectStartupWrites(first.writes, [STARTUP_SOURCE]);
+        expect.soft(first.attaches.some(({ sessionId }) => sessionId === STARTUP_REPLACEMENT)).toBe(false);
+        expect.soft(first.unexpectedCalls, "no launch or replay while pending").toEqual([]);
+        await page.evaluate(() => (window as unknown as StartupWindow).__startupRecovery.commit());
+      } else if (first.scopedList || timing === "before restore read") {
+        // The first refresh reattaches even if the store has not published yet.
+        await expect(successorPane).toHaveAttribute("data-terminal-scene-complete", "true");
+      }
+      await page.evaluate(() => (window as unknown as StartupWindow).__startupRecovery.releaseProbe());
+      await page.waitForFunction(() => (window as unknown as StartupWindow).__startupRecovery.agentPublished);
+      if (first.scopedList && pending) {
+        await expect(successorPane).toHaveAttribute("data-terminal-scene-complete", "true");
+        await page.waitForFunction((sessionId) => {
+          const { writes } = (window as unknown as StartupWindow).__startupRecovery;
+          return writes.some(({ panes }) => panes.some((pane) => pane.sessionId === sessionId));
+        }, STARTUP_REPLACEMENT);
+      }
+      const final = await startupSnapshot(page);
+      if (first.scopedList && pending) {
+        const firstListWithSuccessor = final.lists.find(({ rows }) => rows.some(({ id }) => id === STARTUP_REPLACEMENT));
+        expect(firstListWithSuccessor?.bindings, "first eligible list resolves the original source").toEqual([binding]);
+        expect(firstListWithSuccessor?.heldSourceIds).toEqual([]);
+        expect(firstListWithSuccessor?.pendingSourceIds).toEqual([]);
+      }
+      // Until the first scoped list arrives, the stale restore read can
+      // show the source placeholder. That placeholder must never be saved
+      // instead of a successor already proven by the first list.
+      expect.soft(final.frames, "first non-empty DOM layout and every transition").toEqual(
+        timing === "before restore read" ? [startupFrame(STARTUP_REPLACEMENT)]
+          : [startupFrame(STARTUP_SOURCE), startupFrame(STARTUP_REPLACEMENT)],
+      );
+      expectStartupWrites(final.writes, pending ? [STARTUP_SOURCE, STARTUP_REPLACEMENT] : [STARTUP_REPLACEMENT]);
+      const attachedPids = (sessionId: string) => [...new Set(final.attaches
+        .filter((attach) => attach.sessionId === sessionId).map(({ pid }) => pid))];
+      expect.soft(attachedPids(STARTUP_REPLACEMENT), "reattaches the seeded PTY PID").toEqual([first.pid]);
+      expect.soft(attachedPids(STARTUP_NEIGHBOR), "keeps the neighbor's PTY PID").toEqual([first.neighborPid]);
+      expect(final.unexpectedCalls, "no agent/terminal creation, send, write or replay during recovery").toEqual([]);
+    });
+  }
 }

@@ -35,6 +35,9 @@ use tauri::Manager;
 use tauri::{AppHandle, Emitter};
 
 mod input;
+mod restore_list;
+pub(crate) use restore_list::TerminalRestoreSource;
+use restore_list::{restore_scope_matches, TerminalList, TerminalRestoreRequest};
 #[cfg(unix)]
 mod unconfirmed_opens;
 #[cfg(unix)]
@@ -672,6 +675,9 @@ impl Drop for CloseGuard<'_> {
 
 struct ManagedTerminal {
     record: Mutex<TerminalSession>,
+    // This Open must have a committed SQLite pin before scoped publication.
+    // In-process terminals have no supervisor journal to carry this fact.
+    requires_claude_pin: bool,
     output: Mutex<ScrollbackRing>,
     // Keep the gate when the input queue or output connection changes.
     input_gate: InputGate,
@@ -1750,6 +1756,7 @@ impl TerminalManager {
     {
         let managed = Arc::new(ManagedTerminal {
             record: Mutex::new(record),
+            requires_claude_pin: false,
             output: Mutex::new(ScrollbackRing::new(MAX_SCROLLBACK_BYTES)),
             closing: AtomicBool::new(false),
             #[cfg(unix)]
@@ -2822,13 +2829,11 @@ fn spawn_terminal_with(
     let agent_cli_session_id = request.agent_cli_session_id;
     #[cfg(unix)]
     let agent_resumes_cli_session = request.agent_resumes_cli_session;
-    #[cfg(unix)]
     let journal_open = command.clean_environment || request.journal_agent_open;
     #[cfg(not(unix))]
     let _ = (
         request.agent_cli_session_id,
         request.agent_resumes_cli_session,
-        request.journal_agent_open,
     );
     let (continued_from, prelude) = match continuation {
         Some(continuation) => (
@@ -2918,7 +2923,7 @@ fn spawn_terminal_with(
         }
     }
 
-    spawn_in_process_terminal(manager, session, cwd, command, sink, prelude)
+    spawn_in_process_terminal(manager, session, cwd, command, sink, prelude, journal_open)
 }
 
 fn spawn_in_process_terminal(
@@ -2928,6 +2933,7 @@ fn spawn_in_process_terminal(
     command: ResolvedCommand,
     sink: TerminalEventSink,
     prelude: Option<TerminalPrelude>,
+    requires_claude_pin: bool,
 ) -> TerminalResult<TerminalSession> {
     let pty_system = native_pty_system();
     let pair = pty_system
@@ -2953,6 +2959,7 @@ fn spawn_in_process_terminal(
     session.pid = pid;
     let managed = Arc::new(ManagedTerminal {
         record: Mutex::new(session.clone()),
+        requires_claude_pin,
         output: Mutex::new(ScrollbackRing::new(MAX_SCROLLBACK_BYTES)),
         closing: AtomicBool::new(false),
         #[cfg(unix)]
@@ -3109,6 +3116,7 @@ fn spawn_supervised_terminal(
     apply_supervisor_summary(&mut session, &summary);
     let managed = Arc::new(ManagedTerminal {
         record: Mutex::new(session.clone()),
+        requires_claude_pin: journal_open,
         output: Mutex::new(ScrollbackRing::new(MAX_SCROLLBACK_BYTES)),
         closing: AtomicBool::new(false),
         #[cfg(unix)]
@@ -3998,9 +4006,6 @@ fn restore_panel_bindings(
     panel: &mut TerminalPanelState,
     storage: &Storage,
 ) -> TerminalResult<()> {
-    let Some(owner) = scope.strip_prefix("halv.terminal-layout.v1:") else {
-        return Ok(());
-    };
     let mut claimed = panel
         .panes
         .iter()
@@ -4010,24 +4015,17 @@ fn restore_panel_bindings(
         if pane.agent_kind.as_deref() != Some("claude") {
             continue;
         }
-        let in_scope = if let Some(conversation) = owner.strip_prefix("conversation:") {
-            pane.conversation_id.as_deref() == Some(conversation)
-        } else if let Some(project) = owner.strip_prefix("project:") {
-            pane.conversation_id.is_none()
-                && project.parse::<i64>().ok() == pane.project_id
-                && pane.project_id.is_some()
-        } else {
-            owner.starts_with("agent:")
-                || (pane.conversation_id.is_none()
-                    && (owner.starts_with("workspace:") || owner == "panel:global"))
-        };
-        if !in_scope {
+        let source = TerminalRestoreSource::from(&*pane);
+        if !restore_scope_matches(scope, &source) {
             continue;
         }
-        if let Some((successor, cli_id)) = storage
-            .terminal_claude_restore_successor(pane)
+        let successor = storage
+            .with_terminal_restore_read(|db| db.claude_chain(&source))
             .map_err(|error| format!("failed to read saved Claude pane binding: {error}"))?
-        {
+            .into_iter()
+            .find(|link| link.valid && link.leaf && link.id != source.session_id)
+            .and_then(|link| Some((link.id, link.cli_id?)));
+        if let Some((successor, cli_id)) = successor {
             if !claimed.insert(successor.clone()) {
                 continue;
             }
@@ -4166,16 +4164,24 @@ pub(crate) fn terminal_restore_shell(
 }
 
 #[tauri::command]
-pub fn terminal_list(
+pub(crate) fn terminal_list(
     manager: tauri::State<'_, TerminalManager>,
-    _storage: tauri::State<'_, Storage>,
-) -> TerminalResult<Vec<TerminalSession>> {
-    #[cfg(unix)]
-    {
-        Ok(manager.list_published(&_storage))
+    storage: tauri::State<'_, Storage>,
+    restore: Option<TerminalRestoreRequest>,
+) -> TerminalResult<TerminalList> {
+    if let Some(restore) = restore {
+        if restore.scope.trim().is_empty() {
+            return Err("terminal restore scope cannot be empty".to_string());
+        }
+        return manager
+            .restore_list(&storage, &restore)
+            .map(TerminalList::Restore);
     }
+    #[cfg(unix)]
+    let rows = manager.list_published(&storage);
     #[cfg(not(unix))]
-    Ok(manager.list())
+    let rows = manager.list();
+    Ok(TerminalList::Rows(rows))
 }
 
 #[tauri::command]
@@ -5533,6 +5539,8 @@ mod tests {
         }
     }
 
+    mod restore_list_tests;
+
     #[cfg(unix)]
     fn insert_test_terminal(
         manager: &TerminalManager,
@@ -5543,6 +5551,7 @@ mod tests {
         output.append(scrollback.as_bytes());
         let session = Arc::new(ManagedTerminal {
             record: Mutex::new(record.clone()),
+            requires_claude_pin: false,
             output: Mutex::new(output),
             closing: AtomicBool::new(false),
             #[cfg(unix)]
@@ -6127,6 +6136,7 @@ mod tests {
             record.status = status.to_string();
             let session = Arc::new(ManagedTerminal {
                 record: Mutex::new(record),
+                requires_claude_pin: false,
                 output: Mutex::new(ScrollbackRing::new(MAX_SCROLLBACK_BYTES)),
                 closing: AtomicBool::new(false),
                 #[cfg(unix)]
@@ -7814,6 +7824,7 @@ mod tests {
             shell_command(&["-c", "printf HALV_AGENT_DONE; exit 0"]),
             Arc::new(|_| {}),
             None,
+            false,
         )
         .expect("the agent stand-in should start");
         wait_until("agent exit", Duration::from_secs(5), || {
@@ -7843,6 +7854,7 @@ mod tests {
                     shell_command(&[]),
                     Arc::new(|_| {}),
                     Some(continuation.prelude),
+                    false,
                 )
             })
             .expect("the continuation shell should start");
