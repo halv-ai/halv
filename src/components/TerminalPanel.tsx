@@ -2502,6 +2502,7 @@ export function TerminalPanel({
     automatic: boolean,
     isCurrent: () => boolean,
   ): Promise<TerminalLimitOutcome> {
+    if (limit.agentKind !== "claude") return "ineligible";
     const { sessionId } = limit;
     const turnSeq = terminalActivityStore.getSnapshot().agentStatuses[sessionId]?.turnSeq;
     const scopeKey = storageKeyRef.current;

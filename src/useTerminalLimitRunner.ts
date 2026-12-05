@@ -6,6 +6,7 @@ import { ipc } from "./ipc.ts";
 import { terminalActivityStore } from "./terminalActivityStore.ts";
 import {
   confirmTerminalLimitTarget,
+  limitExpired,
   paneRestsAtLimit,
   recordAllowsAutomatic,
   SECOND_SOURCE_WINDOW_MS,
@@ -67,18 +68,18 @@ export function startTerminalLimitRunner(owned: ReadonlyMap<string, string>, {
   };
   const isCurrent = (limit: TerminalUsageLimit) => entryFor(limit) !== undefined;
   const mayAuto = (paneId: string, limit: TerminalUsageLimit) => {
-    if (entryFor(limit)?.automaticAllowed !== true || !prefs().enabled || now() >= limit.resetsAt) return false;
+    if (entryFor(limit)?.automaticAllowed !== true || !prefs().enabled || limitExpired(limit, now())) return false;
     const saved = ledger.status(paneId, limit);
     return saved.available && !saved.hidden && saved.attempted.size === 0;
   };
 
   const run = async (paneId: string, limit: TerminalUsageLimit, targets: readonly TerminalLimitTarget[], automatic: boolean) => {
     const { sessionId } = limit;
-    const canRun = () => isCurrent(limit) && now() < limit.resetsAt && (!automatic || mayAuto(paneId, limit));
+    const canRun = () => isCurrent(limit) && !limitExpired(limit, now()) && (!automatic || mayAuto(paneId, limit));
     const rests = await waitFor(() => paneRestsAtLimit(statusFor(sessionId)), 10_000, canRun);
     if (!isCurrent(limit)) return;
     if (!canRun()) {
-      store.update(limit, { phase: "card", ...(now() >= limit.resetsAt ? { targets: [] } : {}) });
+      store.update(limit, { phase: "card", ...(limitExpired(limit, now()) ? { targets: [] } : {}) });
       return;
     }
     if (!rests) {
@@ -119,6 +120,11 @@ export function startTerminalLimitRunner(owned: ReadonlyMap<string, string>, {
       store.dismiss(limit);
       return;
     }
+    // A Codex refusal is notice-only, before any wallet read or preflight.
+    if (limit.agentKind === "codex") {
+      store.update(limit, { paneId, phase: "card", targets: [] });
+      return;
+    }
     const state = await wallet();
     if (!isCurrent(limit)) return;
     const saved = ledger.status(paneId, limit);
@@ -127,7 +133,7 @@ export function startTerminalLimitRunner(owned: ReadonlyMap<string, string>, {
       : [];
     const checks = await Promise.all(candidates.map((target) => check(sessionId, target.accountId)));
     if (!isCurrent(limit)) return;
-    const targets = now() < limit.resetsAt ? candidates.filter((target, index) =>
+    const targets = !limitExpired(limit, now()) ? candidates.filter((target, index) =>
       checks[index] && !memory.isLimited("claude", target.accountId, target.email, now())) : [];
     store.update(limit, { paneId, targets });
     if (targets.length && recordAllowsAutomatic(limit) && mayAuto(paneId, limit)) {
@@ -144,7 +150,7 @@ export function startTerminalLimitRunner(owned: ReadonlyMap<string, string>, {
         return;
       }
     }
-    store.update(limit, { phase: "card", ...(now() >= limit.resetsAt ? { targets: [] } : {}) });
+    store.update(limit, { phase: "card", ...(limitExpired(limit, now()) ? { targets: [] } : {}) });
   };
 
   const launch = (limit: TerminalUsageLimit, work: () => Promise<void>) => {
@@ -170,7 +176,7 @@ export function startTerminalLimitRunner(owned: ReadonlyMap<string, string>, {
     continue: async (sessionId, requested) => {
       const entry = store.getSnapshot().entries[sessionId];
       const paneId = owned.get(sessionId);
-      if (!paneId || !entry || (entry.phase !== "card" && entry.phase !== "failed")) return;
+      if (!paneId || entry?.limit.agentKind !== "claude" || (entry.phase !== "card" && entry.phase !== "failed")) return;
       const target = entry.targets.find((item) => item.accountId === requested.accountId);
       if (!target) return;
       launch(entry.limit, () => {
