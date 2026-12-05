@@ -12522,6 +12522,7 @@ function App() {
                           fill={tabs}
                           headerSlot={active ? headerMeterSlot : null}
                           showPaneSavings={tabs && active && diffRailState.ui.open}
+                          fullSavingsHeadline={active && diffRailState.ui.open}
                           shellExitRules={shellTabsOn && navigation.kind === "workspace"}
                           onLastPaneClosed={
                             shellTabsOn && navigation.kind === "workspace"
