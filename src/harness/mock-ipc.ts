@@ -59,6 +59,7 @@ import {
   setIpcTransport,
   type CommandName,
   type IpcContract,
+  type PendingHandoff,
   type RemoteStatus,
   type Transport,
 } from "../ipc.ts";
@@ -527,7 +528,8 @@ type ActiveStream = {
   // A fresh handoff stores its route and synthetic prompt only if it does work.
   persistHandoff?: () => void;
   // As in Rust, a handoff holds its conversation until the stream ends.
-  handoffPrompt?: string;
+  handoff?: PendingHandoff;
+  handoffFinished?: boolean;
   resolve: (response: ChatSendResponse) => void;
   reject: (reason: unknown) => void;
   revertibleFiles: number;
@@ -565,11 +567,15 @@ export function emitHarnessEvent(event: string, payload: unknown) {
 export const HARNESS_HANDOFF_IN_PROGRESS =
   "This conversation is still continuing in another session. Wait for its reply, then send or retry.";
 
+// Mirrors agent_sessions::HANDOFF_CANCELLED.
+export const HARNESS_HANDOFF_CANCELLED =
+  "The continuation was stopped before its reply was saved. Retry sends the last message again.";
+
 // Mirrors chat::SUBSCRIPTION_ROUTE_CHANGED.
 export const HARNESS_SUBSCRIPTION_ROUTE_CHANGED =
   "The saved subscription route does not match the requested agent or account.";
 
-export type HarnessPendingHandoff = {
+export type HarnessPendingHandoff = Omit<PendingHandoff, "text"> & {
   prompt: string;
   agentBackend: NonNullable<ConversationSummary["agentBackend"]>;
   model: string;
@@ -2087,7 +2093,7 @@ export class FixtureTransport implements Transport {
         return cleared;
       }
       case "storage_truncate_from":
-        if (this.pendingHandoffPrompt(stringArg(args, "conversationId")) !== null) {
+        if (this.pendingHandoff(stringArg(args, "conversationId")) !== null) {
           throw { code: "storage", message: HARNESS_HANDOFF_IN_PROGRESS };
         }
         return this.truncateConversation(
@@ -2132,9 +2138,17 @@ export class FixtureTransport implements Transport {
         return this.startShellStream(args);
       case "chat_regenerate":
         return this.startChatStream(args, true);
-      case "chat_cancel":
-        this.cancelStream(stringArg(args, "conversationId"), false);
+      case "chat_cancel": {
+        const conversationId = stringArg(args, "conversationId");
+        const attemptId = nullableStringArg(args, "handoffAttemptId");
+        if (attemptId === null) {
+          this.cancelStream(conversationId, false);
+        } else {
+          this.cancelPendingHandoff(conversationId, attemptId);
+          this.cancelStream(conversationId, false, attemptId);
+        }
         return null;
+      }
       case "chat_cancel_and_revert": {
         const revertedFiles = this.cancelStream(
           stringArg(args, "conversationId"),
@@ -2789,7 +2803,7 @@ export class FixtureTransport implements Transport {
         }
         return [];
       case "agent_session_pending_handoff":
-        return this.pendingHandoffPrompt(stringArg(args, "conversationId"));
+        return this.pendingHandoff(stringArg(args, "conversationId"));
       case "agent_session_list":
         if (
           this.state.fixture.marketingWorkspace &&
@@ -3910,8 +3924,12 @@ export class FixtureTransport implements Transport {
     }
 
     const requestedConversationId = nullableStringArg(args, "conversationId");
+    const requestId = nullableStringArg(args, "handoffRequestId");
+    if (requestId !== null && args.freshSession !== true) {
+      return Promise.reject("A handoff request ID requires a fresh session.");
+    }
     // As in Rust, before any change to the conversation or its route.
-    if (requestedConversationId && this.pendingHandoffPrompt(requestedConversationId) !== null) {
+    if (requestedConversationId && this.pendingHandoff(requestedConversationId) !== null) {
       return Promise.reject(HARNESS_HANDOFF_IN_PROGRESS);
     }
     let conversation = requestedConversationId
@@ -4084,7 +4102,7 @@ export class FixtureTransport implements Transport {
         cancelled: false,
         snapshotTurnDiffs,
         persistHandoff,
-        handoffPrompt: isHandoff ? stringArg(args, "text") : undefined,
+        handoff: isHandoff ? { attemptId: crypto.randomUUID(), requestId, text: stringArg(args, "text") } : undefined,
         resolve,
         reject,
         revertibleFiles: 0,
@@ -4092,6 +4110,7 @@ export class FixtureTransport implements Transport {
         replyMessageId,
       };
       this.activeStreams.set(conversation.id, task);
+      if (isHandoff ? streamFixture.__harnessHoldLiveHandoff : streamFixture.__harnessHoldOrdinaryChat) return;
       if (failure) {
         this.scheduleFailingStream(task, failure);
       } else {
@@ -4145,6 +4164,7 @@ export class FixtureTransport implements Transport {
         });
         syncConversationSummary(this.state, conversationId);
       }
+      if (task.handoff) task.handoffFinished = true;
       await this.emitChatDelta({
         conversationId,
         kind: "error",
@@ -4404,6 +4424,7 @@ export class FixtureTransport implements Transport {
       });
       syncConversationSummary(this.state, conversationId);
       this.bumpSavingsAfterTurn();
+      if (task.handoff) task.handoffFinished = true;
       // goalSignal is intentionally omitted: Rust serializes goalSignal: None this way.
       await this.emitChatDelta({
         conversationId,
@@ -4456,15 +4477,24 @@ export class FixtureTransport implements Transport {
     return this.emit("chat_delta", payload);
   }
 
-  private pendingHandoffPrompt(conversationId: string) {
+  private readonly seededHandoffSettled = new WeakSet<HarnessPendingHandoff>();
+
+  private pendingHandoff(conversationId: string): PendingHandoff | null {
     const seeded = (window as HarnessPendingHandoffWindow).__harnessPendingHandoffs?.[conversationId];
-    return seeded?.prompt ?? this.activeStreams.get(conversationId)?.handoffPrompt ?? null;
+    if (seeded) {
+      const { attemptId, requestId, prompt: text } = seeded;
+      return { attemptId, requestId, text };
+    }
+    const live = this.activeStreams.get(conversationId)?.handoff;
+    return live ? { ...live } : null;
   }
 
   async releasePendingHandoff(conversationId: string, reply: string, holdMs: number) {
     const handoffs = (window as HarnessPendingHandoffWindow).__harnessPendingHandoffs;
     const handoff = handoffs?.[conversationId];
     if (!handoffs || !handoff) throw new Error(`No pending handoff for ${conversationId}`);
+    if (this.seededHandoffSettled.has(handoff)) return;
+    this.seededHandoffSettled.add(handoff);
     const conversation = this.requireConversation(conversationId);
     conversation.agentBackend = handoff.agentBackend;
     conversation.agentSessionModel = handoff.model;
@@ -4491,12 +4521,26 @@ export class FixtureTransport implements Transport {
     await this.emitChatDelta({ conversationId, kind: "conversation_updated" });
     await this.emitChatDelta({ conversationId, kind: "done" });
     if (holdMs > 0) await new Promise((resolve) => window.setTimeout(resolve, holdMs));
-    delete handoffs[conversationId];
+    if (handoffs[conversationId] === handoff) delete handoffs[conversationId];
   }
 
-  private cancelStream(conversationId: string, revert: boolean) {
+  // A Stop that arrives after commit or after another claim took over is a no-op.
+  private cancelPendingHandoff(conversationId: string, attemptId: string) {
+    const fixture = window as HarnessPendingHandoffWindow;
+    const handoffs = fixture.__harnessPendingHandoffs;
+    const handoff = handoffs?.[conversationId];
+    if (!handoffs || !handoff || handoff.attemptId !== attemptId || this.seededHandoffSettled.has(handoff)) return;
+    this.seededHandoffSettled.add(handoff);
+    window.setTimeout(() => {
+      if (handoffs[conversationId] !== handoff) return;
+      void this.emitChatDelta({ conversationId, kind: "error", text: HARNESS_HANDOFF_CANCELLED })
+        .finally(() => { if (handoffs[conversationId] === handoff) delete handoffs[conversationId]; });
+    }, fixture.__harnessHandoffCancelMs ?? 0);
+  }
+
+  private cancelStream(conversationId: string, revert: boolean, attemptId?: string) {
     const task = this.activeStreams.get(conversationId);
-    if (!task) {
+    if (!task || task.cancelled || task.handoff?.attemptId !== attemptId || task.handoffFinished) {
       return 0;
     }
     task.cancelled = true;
@@ -4504,8 +4548,17 @@ export class FixtureTransport implements Transport {
       window.clearTimeout(timer);
     }
     task.timers.clear();
-    this.activeStreams.delete(conversationId);
+    if (task.handoff) {
+      // Keep the claim visible through the error, with no changes to storage.
+      void this.emitChatDelta({ conversationId, kind: "error", text: HARNESS_HANDOFF_CANCELLED })
+        .finally(() => {
+          this.activeStreams.delete(conversationId);
+          task.reject(HARNESS_HANDOFF_CANCELLED);
+        });
+      return 0;
+    }
 
+    this.activeStreams.delete(conversationId);
     if (revert) {
       this.state.turnDiffs[conversationId] = clone(task.snapshotTurnDiffs);
     }
@@ -5301,9 +5354,12 @@ type HarnessWalletSeedWindow = typeof window & {
 // as Rust does. A retry always does as Rust: the ID of its reply.
 type HarnessPendingHandoffWindow = typeof window & {
   __harnessPendingHandoffs?: Record<string, HarnessPendingHandoff>;
+  __harnessHandoffCancelMs?: number;
 };
 
 type HarnessChatStreamWindow = typeof window & {
+  __harnessHoldLiveHandoff?: boolean;
+  __harnessHoldOrdinaryChat?: boolean;
   __harnessChatStreamFailures?: Array<HarnessChatStreamFailure | null>;
   __harnessChatStreamFailure?: HarnessChatStreamFailure | null;
   __harnessStreamTurnDiff?: string | null;

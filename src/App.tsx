@@ -12,7 +12,7 @@ import {
   ConsentNoticeBanner,
   useAnonymousUsagePreference,
 } from "./components/AnonymousUsagePreference";
-import { ipc, setAgentLaunchGate, type UnlistenFn } from "./ipc.ts";
+import { ipc, setAgentLaunchGate, type PendingHandoff, type UnlistenFn } from "./ipc.ts";
 import { briefSharingGate } from "./briefSharingGate.ts";
 import { BRIEF_SHARING_NEEDED_EVENT } from "./briefSharing.ts";
 import { openExternalLink } from "./externalLinks.ts";
@@ -208,7 +208,7 @@ import {
   type ConversationAccountOverrides,
   type TurnStop,
 } from "./agentHandoff";
-import { createHandoffReleaseWatcher } from "./handoffRelease";
+import { createHandoffReleaseWatcher, createHandoffStop } from "./handoffRelease";
 import { automaticTargets, autoContinueSetting, connectTerminalAutoContinue, mayOffer, mayReplay, nextAutomaticStop, parsePreSubmitRejection, routeKey, subscriptionStop, targetProvider, usageLimitMemory, type HandoffOutcome } from "./agentAutoContinue";
 import { AgentStopCard, type AgentStopTarget } from "./components/AgentStopCard";
 import { useWalletSnapshot } from "./components/AccountWallet";
@@ -506,6 +506,12 @@ const WORKSPACE_BUSY_ERROR_TEXT =
   "workspace is busy in another conversation";
 const EMPTY_NOTICES: ThreadNotice[] = [];
 const PROJECT_SELECTION_STORAGE_KEY = "halv.selectedProject";
+
+type ReattachedHandoff = {
+  pending: PendingHandoff | null;
+  stopRequested: "pending" | "sent" | null;
+  refreshing: boolean;
+};
 
 // The manual continue of a stopped agent turn (#126). It replaces the
 // model and the backend of one send, and it always starts a new native
@@ -1583,7 +1589,9 @@ function App() {
   // The Claude usage limits of each conversation in this app session. An
   // account that stopped there is not offered again (#126).
   const usageLimitStopsRef = useRef(new Map<string, TurnStop[]>());
-  const [handoffPending, setHandoffPending] = useState(false);
+  const liveHandoffStops = useRef(new Map<string | PendingNewTurn, ReturnType<typeof createHandoffStop>>());
+  const [liveHandoffs, setLiveHandoffs] = useState<ReadonlySet<string>>(() => new Set());
+  const handoffPending = liveHandoffs.size > 0;
   const replaying = useRef(new Set<string>());
   const seenStops = useRef(new Set<string>());
   const [offeredStop, setOfferedStop] = useState<TurnStop | null>(null);
@@ -1596,13 +1604,15 @@ function App() {
   useEffect(() => {
     connectTerminalAutoContinue((enabled) => ipc.preferences.setConversationDefaults({ autoContinueAtUsageLimit: enabled }));
   }, []);
-  const reattachedHandoff = useRef<{ conversationId: string; text: string } | null>(null);
-  const [reattachedPrompt, setReattachedPrompt] = useState<{ conversationId: string; text: string } | null>(null);
-  const setReattachedHandoff = (handoff: typeof reattachedHandoff.current) => {
-    reattachedHandoff.current = handoff;
-    setReattachedPrompt(handoff);
+  const [reattachedHandoffState, setReattachedHandoffState] = useState(new Map<string, ReattachedHandoff>());
+  const reattachedHandoffs = useRef(reattachedHandoffState);
+  const setReattachedHandoff = (conversationId: string, handoff: ReattachedHandoff | null) => {
+    const next = new Map(reattachedHandoffs.current);
+    if (handoff) next.set(conversationId, handoff);
+    else next.delete(conversationId);
+    reattachedHandoffs.current = next;
+    setReattachedHandoffState(next);
   };
-  // The native claim, not this marker, decides when the conversation is free.
   const handoffErrors = useRef(new Map<string, string | null>());
   const handoffRelease = useMemo(() => createHandoffReleaseWatcher({
     readPending: (conversationId) => ipc.agent.sessionPendingHandoff({ conversationId }),
@@ -1610,24 +1620,68 @@ function App() {
   }), []);
   const watchReattachedHandoff = (conversationId: string) => handoffRelease.watch(
     conversationId,
-    () => reattachedHandoff.current?.conversationId === conversationId,
-    () => {
-      setReattachedHandoff(null);
-      const error = handoffErrors.current.get(conversationId) ?? null;
-      handoffErrors.current.delete(conversationId);
-      // The commit can pin the destination route. The saved route, not the
-      // selection that the load before the commit stored, gives the model,
-      // backend and account of the next Send or Retry. That selection was
-      // not a choice of the user.
-      conversationRequestSettingsRef.current.delete(conversationId);
-      const generation = navigationGenerationRef.current;
-      void loadConversations().catch(() => undefined).then(() => {
-        if (currentConversationIdRef.current !== conversationId ||
-            !navigationIsCurrent(generation)) return;
-        return loadMessages(conversationId, { navigationGeneration: generation }).then(() => {
-          if (error && navigationIsCurrent(generation)) setChatError(error);
+    () => reattachedHandoffs.current.has(conversationId),
+    async (confirmRelease) => {
+      const handoff = reattachedHandoffs.current.get(conversationId)!;
+      if (!handoff.refreshing) setReattachedHandoff(conversationId, { ...handoff, refreshing: true });
+      const getCurrent = () => {
+        const current = reattachedHandoffs.current.get(conversationId);
+        return current?.refreshing && current.pending?.attemptId === handoff.pending?.attemptId
+          ? current : null;
+      };
+      const isCurrent = () => getCurrent() !== null;
+      // A commit can pin a new route. Stage the summary before the transcript.
+      // Publish neither if the claim changed during those reads.
+      const summaries = await ipc.storage.listConversations();
+      if (!isCurrent() || pendingConversationLoadRef.current === conversationId) return false;
+      const summary = summaries.find((row) => row.id === conversationId);
+      const applyRoute = () => {
+        if (!isCurrent()) return false;
+        if (summary && !deletedConversationIdsRef.current.has(conversationId)) {
+          replaceConversations(upsertConversation(conversationsRef.current, summary));
+        }
+        conversationRequestSettingsRef.current.delete(conversationId);
+        return true;
+      };
+      const viewed = currentConversationIdRef.current === conversationId;
+      const confirm = () => confirmRelease(isCurrent);
+      if (viewed) {
+        if (pendingConversationNavigationRef.current) return false;
+        const generation = navigationGenerationRef.current;
+        const visit = currentChatVisit();
+        const rows = await loadMessages(conversationId, {
+          navigationGeneration: generation,
+          handoffRefresh: { confirm, applyRoute },
         });
-      }).catch(() => undefined);
+        if (!rows || !navigationIsCurrent(generation) || visit !== currentChatVisit()) return false;
+      } else {
+        if (!await confirm() || currentConversationIdRef.current === conversationId || !applyRoute()) return false;
+      }
+      const released = getCurrent();
+      if (!released) return false;
+      const ended = handoffErrors.current.has(conversationId);
+      const error = handoffErrors.current.get(conversationId);
+      handoffErrors.current.delete(conversationId);
+      setReattachedHandoff(conversationId, null);
+      if (viewed && error) {
+        captureChatError(conversationId)(error);
+      } else if (released.stopRequested && (error || (!ended && released.stopRequested === "sent"))) {
+        // Keep the result if the user left the chat or missed the event.
+        appendNotice(conversationId, error || tRef.current("Turn stopped"));
+      }
+      return true;
+    },
+    (pending) => {
+      const handoff = reattachedHandoffs.current.get(conversationId)!;
+      const isReplacement = handoff.pending?.attemptId !== pending.attemptId;
+      if (isReplacement) handoffErrors.current.delete(conversationId);
+      if (isReplacement || handoff.refreshing) {
+        setReattachedHandoff(conversationId, {
+          pending,
+          stopRequested: isReplacement ? null : handoff.stopRequested,
+          refreshing: false,
+        });
+      }
     },
   );
   const conversationDefaultsRef = useRef<ConversationDefaults>({
@@ -1854,8 +1908,15 @@ function App() {
     );
   }
 
+  function liveHandoffStopFor(conversationId: string | null) {
+    const turn = conversationTurnState(conversationId);
+    return liveHandoffStops.current.get(turn?.pendingNewTurn ?? conversationTurnKey(conversationId));
+  }
+
   function runningTurnKeyForView(conversationId: string | null) {
-    return conversationTurnStore.runningTurnKeyForView(conversationId);
+    // A done delta can arrive before the send returns and refreshes storage.
+    return conversationTurnStore.runningTurnKeyForView(conversationId) ??
+      (liveHandoffStopFor(conversationId) ? conversationTurnKey(conversationId) : null);
   }
 
   function resolvePendingNewTurnConversation(
@@ -3244,6 +3305,7 @@ function App() {
     transcript: Parameters<typeof buildHandoffMessage>[0],
     options: { automatic?: boolean; returning?: boolean; text?: string; claudeModel?: string } = {},
   ) {
+    if (reattachedHandoffs.current.has(conversationId) || runningTurnKeyForView(conversationId)) return;
     const conversation = conversationsRef.current.find((item) => item.id === conversationId);
     const defaultClaude = modelsRef.current.find((model) => model.agentBackend === "claude_session");
     const claudeModel = options.claudeModel ?? (
@@ -3284,10 +3346,9 @@ function App() {
       launch.agentBackend,
     );
     const previousSettings = conversationRequestSettingsRef.current.get(conversationId);
-    const previousSelection = {
-      model: selectedModelRef.current,
-      effort: selectedEffortRef.current,
-    };
+    const previousSelection = currentConversationIdRef.current !== conversationId && conversation
+      ? requestSettingsForConversation(conversation, false)
+      : { model: selectedModelRef.current, effort: selectedEffortRef.current };
     // Later turns of this backend keep the account of the continue: a Codex
     // follow-up must reach the session that the continue pinned. The choice
     // of the other backend does not change.
@@ -3309,7 +3370,7 @@ function App() {
       setSelectedEffort(effort);
     }
     const outcome: HandoffSend["outcome"] = { sent: false, failed: false };
-    setHandoffPending(true);
+    setLiveHandoffs((current) => new Set(current).add(conversationId));
     try {
       await sendMessageRef.current(text, conversationId, {
         origin: "user",
@@ -3325,7 +3386,11 @@ function App() {
         },
       });
     } finally {
-      setHandoffPending(false);
+      setLiveHandoffs((current) => {
+        const next = new Set(current);
+        next.delete(conversationId);
+        return next;
+      });
       // A continue that did no work on the target gives the conversation
       // back its earlier account and model. Otherwise every later send would
       // go to a target that could not start. Work on the target (text or a
@@ -5600,6 +5665,7 @@ function App() {
     options: {
       preserveToolCalls?: boolean;
       navigationGeneration?: number;
+      handoffRefresh?: { confirm: () => Promise<boolean>; applyRoute: () => boolean };
       onApplied?: () => void;
     } = {},
   ) {
@@ -5640,12 +5706,12 @@ function App() {
           conversationId,
         }),
         ipc.storage.getLatestConversationCompaction({ conversationId }),
-        conversationTurnStore.getSnapshot().runningConversationIds.has(conversationId)
-          ? null : ipc.agent.sessionPendingHandoff({ conversationId }).catch(() => null),
+        runningTurnKeyForView(conversationId) || reattachedHandoffs.current.has(conversationId)
+          ? null : ipc.agent.sessionPendingHandoff({ conversationId }).catch(() => undefined),
       ]);
-      if (!navigationIsCurrent(navigationGeneration)) {
-        return null;
-      }
+      if (!navigationIsCurrent(navigationGeneration)) return null;
+      if (options.handoffRefresh && (!await options.handoffRefresh.confirm() ||
+          !navigationIsCurrent(navigationGeneration) || !options.handoffRefresh.applyRoute())) return null;
       const streamBuffer = conversationTurnStore
         .getSnapshot()
         .streamBuffersByConversation.get(conversationId);
@@ -5656,8 +5722,10 @@ function App() {
           streamBuffer,
         ),
       );
-      if (pendingHandoff && !rows.some((row) => row.role === "user" && row.content === pendingHandoff)) {
-        setReattachedHandoff({ conversationId, text: pendingHandoff });
+      if (pendingHandoff !== null && !reattachedHandoffs.current.has(conversationId) &&
+          !runningTurnKeyForView(conversationId)) {
+        // A failed read is unknown. Wait for a descriptor before enabling Stop.
+        setReattachedHandoff(conversationId, { pending: pendingHandoff ?? null, stopRequested: null, refreshing: false });
         // Keep Send, Retry and Edit off until the native claim ends. A
         // completion event can be lost during the reload, so read the claim.
         watchReattachedHandoff(conversationId);
@@ -7706,8 +7774,9 @@ function App() {
       targetConversationId !== undefined
         ? targetConversationId
         : conversationTargetForNewInput();
-    if (startingConversationId && (reattachedHandoff.current?.conversationId === startingConversationId ||
-        (replaying.current.has(startingConversationId) && !options.handoff))) return;
+    if (liveHandoffStopFor(startingConversationId) ||
+        (startingConversationId && (reattachedHandoffs.current.has(startingConversationId) ||
+          (replaying.current.has(startingConversationId) && !options.handoff)))) return;
     const chatErrorVisit = conversationTargetForNewInput() === startingConversationId
       ? currentChatVisit() : undefined;
     const reportChatError = (message: string | null) => publishChatError(chatErrorVisit, message);
@@ -7744,6 +7813,8 @@ function App() {
       } catch {
         return;
       }
+      if (liveHandoffStopFor(startingConversationId) || reattachedHandoffs.current.has(startingConversationId) ||
+          (options.handoff && runningTurnKeyForView(startingConversationId))) return;
     }
 
     // A new request hides the stop card. A continue keeps it, so that a
@@ -7769,6 +7840,7 @@ function App() {
     );
     let responseConversationId: string | null = null;
     let turnFailed = false;
+    let handoffDispatched = false;
     const requestSettings = startingConversation
       ? requestSettingsForConversation(
           startingConversation,
@@ -7945,6 +8017,16 @@ function App() {
             ),
           }
         : null;
+    const handoffStopKey = pendingNewTurn ?? startingTurnKey;
+    const handoffStop: ReturnType<typeof createHandoffStop> | null = handoff && createHandoffStop({
+      requestId: window.crypto.randomUUID(),
+      isCurrent: () => liveHandoffStops.current.get(handoffStopKey) === handoffStop,
+      conversationId: () => pendingNewTurn?.conversationId ?? startingConversationId,
+      readPending: (conversationId) => ipc.agent.sessionPendingHandoff({ conversationId }),
+      cancel: (conversationId, handoffAttemptId) => ipc.chat.cancel({ conversationId, handoffAttemptId }),
+      schedule: (callback, delayMs) => { window.setTimeout(callback, delayMs); },
+    });
+    if (handoffStop) liveHandoffStops.current.set(handoffStopKey, handoffStop);
     const turnIsVisible = (conversationId: string | null) =>
       navigationIsCurrent(turnNavigationGeneration) &&
       (pendingNewTurn === null || chatErrorVisit === currentChatVisit()) &&
@@ -7964,7 +8046,7 @@ function App() {
       cancelAndRevertTurn: false,
       cancelAndRevertDrain: false,
       stopAndRevertAvailable:
-        requestProjectId !== null &&
+        !handoff && requestProjectId !== null &&
         requestWorkflowMode !== "plan" &&
         (inputRoute.kind === "shell" || requestAgentMode),
     });
@@ -7983,17 +8065,14 @@ function App() {
     if (opensTerminalForSend) {
       updateTerminalOpening(startingTurnKey, { type: "start" });
     }
-    if (turnIsVisible(startingConversationId)) {
-      reportChatError(null);
-    }
-    if (startingConversationId) {
+    const prepareTranscript = () => {
+      if (turnIsVisible(startingConversationId)) reportChatError(null);
+      if (!startingConversationId) return;
       conversationTurnStore.setStreamBuffer(startingConversationId, "");
       setReasoningByConversation((current) => ({
         ...current,
         [startingConversationId]: "",
       }));
-    }
-    if (startingConversationId) {
       setToolCallsByConversation((current) => {
         const next = { ...current };
         delete next[startingConversationId];
@@ -8009,15 +8088,18 @@ function App() {
         delete next[startingConversationId];
         return next;
       });
-    }
+    };
+    // Keep the source transcript state and retry action until dispatch.
+    if (!handoffStop) prepareTranscript();
     const optimisticConversationVisible =
       currentConversationIdRef.current === startingConversationId ||
       (startingConversationId === null && currentConversationIdRef.current === null);
+    const optimisticMessageId = `local-${handoffStop?.requestId ?? Date.now()}`;
     if (optimisticConversationVisible) {
       setMessages((current) => [
         ...current,
         {
-          id: `local-${Date.now()}`,
+          id: optimisticMessageId,
           conversationId: optimisticConversationId,
           role: "user",
           content: trimmedText,
@@ -8039,7 +8121,41 @@ function App() {
       const requestWorkspaceId = startingConversationId
         ? await workspaceIdForConversation(startingConversationId)
         : (options.pinnedWorkspaceId ?? selectedWorkspaceIdRef.current);
-      if (handoff) handoff.outcome.sent = true;
+      if (handoffStop?.stopped) return;
+      if (handoffStop) prepareTranscript();
+      if (handoff) {
+        handoffDispatched = true;
+        handoff.outcome.sent = true;
+      }
+      const sendChat = () => ipc.chat.send({
+        conversationId: startingConversationId,
+        text: trimmedText,
+        model: requestModel,
+        effort: requestEffort,
+        agentSessionEffort: requestAgentSessionEffort,
+        fastMode: requestFastMode,
+        projectId: requestProjectId,
+        workspaceId: requestWorkspaceId,
+        agentMode: requestAgentMode,
+        approvalPolicy:
+          options.guidedTask
+            ? "read_only"
+            : startingConversationId === null ? draftApprovalPolicy : null,
+        workflowMode: requestWorkflowMode,
+        ...(requestCredentialProfileId
+          ? { credentialProfileId: requestCredentialProfileId }
+          : {}),
+        userInitiated: options.origin !== "goal",
+        mentions: options.mentions?.length ? options.mentions : undefined,
+        attachments: attachments.length > 0 ? attachments : undefined,
+        agentBackend: requestAgentBackend,
+        conversationMode:
+          startingConversationId === null ? requestConversationMode : undefined,
+        ...(requestAccountId ? { accountId: requestAccountId } : {}),
+        ...(handoffStop ? { freshSession: true, handoffRequestId: handoffStop.requestId } : {}),
+        ...(handoff?.automatic ? { automaticContinuation: true } : {}),
+        ...(subscriptionOnly ? { subscriptionOnly: true } : {}),
+      });
       const response = inputRoute.kind === "shell"
         ? await ipc.chat.runShell({
             conversationId: startingConversationId,
@@ -8054,37 +8170,7 @@ function App() {
                 : startingConversationId === null ? draftApprovalPolicy : null,
             fastMode: requestFastMode,
           })
-          : await ipc.chat.send({
-            conversationId: startingConversationId,
-            text: trimmedText,
-            model: requestModel,
-            effort: requestEffort,
-            agentSessionEffort: requestAgentSessionEffort,
-            fastMode: requestFastMode,
-            projectId: requestProjectId,
-            workspaceId: requestWorkspaceId,
-            agentMode: requestAgentMode,
-            approvalPolicy:
-              options.guidedTask
-                ? "read_only"
-                : startingConversationId === null ? draftApprovalPolicy : null,
-            workflowMode: requestWorkflowMode,
-            ...(requestCredentialProfileId
-              ? { credentialProfileId: requestCredentialProfileId }
-              : {}),
-            userInitiated: options.origin !== "goal",
-            mentions: options.mentions?.length ? options.mentions : undefined,
-              attachments: attachments.length > 0 ? attachments : undefined,
-              agentBackend: requestAgentBackend,
-              conversationMode:
-                startingConversationId === null
-                  ? requestConversationMode
-                  : undefined,
-              ...(requestAccountId ? { accountId: requestAccountId } : {}),
-              ...(handoff ? { freshSession: true } : {}),
-              ...(handoff?.automatic ? { automaticContinuation: true } : {}),
-              ...(subscriptionOnly ? { subscriptionOnly: true } : {}),
-        });
+          : await (handoffStop ? handoffStop.dispatch(sendChat) : sendChat());
       responseConversationId = response.conversationId;
       if (options.guidedTask) {
         guidedChatConversationIdRef.current = response.conversationId;
@@ -8126,8 +8212,9 @@ function App() {
       await refreshStatus();
       await refreshSavingsTotals();
     } catch (error) {
+      if (handoffStop?.stopped && !handoffDispatched) return;
       turnFailed = true;
-      const rejection = handoff?.automatic && handoff.outcome.sent ? parsePreSubmitRejection(error) : null;
+      const rejection = handoff?.automatic && handoffDispatched ? parsePreSubmitRejection(error) : null;
       if (handoff) {
         handoff.outcome.failed = true;
         if (rejection) handoff.outcome.preSubmitRejection = rejection;
@@ -8243,8 +8330,15 @@ function App() {
       const cancelAndRevertDrain =
         finishedTurnState?.cancelAndRevertDrain ?? false;
       setConversationRunning(drainConversationId, false);
+      if (handoffStop && liveHandoffStops.current.get(handoffStopKey) === handoffStop) {
+        liveHandoffStops.current.delete(handoffStopKey);
+      }
+      const stoppedBeforeSend = handoffStop?.stopped === true && !handoffDispatched;
+      if (stoppedBeforeSend && optimisticConversationVisible) {
+        setMessages((current) => current.filter((message) => message.id !== optimisticMessageId));
+      }
       if (handoff) {
-        handoff.outcome.cancelled = wasCancelRequested || wasCancelAndRevert;
+        handoff.outcome.cancelled = handoffStop?.stopped || wasCancelRequested || wasCancelAndRevert;
         if (handoff.outcome.preSubmitRejection && drainConversationId) {
           const turn = conversationTurnStore.getSnapshot();
           handoff.outcome.observedProgress = Boolean(
@@ -8253,7 +8347,7 @@ function App() {
           );
         }
       }
-      if (drainConversationId) {
+      if (drainConversationId && !stoppedBeforeSend) {
         conversationTurnStore.deleteStreamBuffer(drainConversationId);
       }
       if (drainConversationId === null) {
@@ -8270,8 +8364,8 @@ function App() {
       if (cancelAndRevertDrain) {
         dispatchNextQueuedMessage(drainConversationId);
       } else if (
-        !wasCancelAndRevert &&
-        (!turnFailed || wasCancelRequested)
+        !stoppedBeforeSend && !wasCancelAndRevert &&
+        (!turnFailed || wasCancelRequested || handoffStop?.stopped)
       ) {
         dispatchNextQueuedMessage(drainConversationId);
       }
@@ -8350,7 +8444,7 @@ function App() {
 
   async function handleEditMessage(message: UiMessage) {
     if (
-      reattachedHandoff.current?.conversationId === message.conversationId ||
+      reattachedHandoffs.current.has(message.conversationId) || liveHandoffStopFor(message.conversationId) ||
       conversationTurnStore
         .getSnapshot()
         .runningConversationIds.has(message.conversationId) ||
@@ -8446,7 +8540,7 @@ function App() {
 
   async function handleRegenerateMessage(message: UiMessage) {
     if (
-      reattachedHandoff.current?.conversationId === message.conversationId ||
+      reattachedHandoffs.current.has(message.conversationId) ||
       conversationTurnState(message.conversationId)?.cancelAndRevertPending ||
       conversationTurnStore
         .getSnapshot()
@@ -8609,10 +8703,40 @@ function App() {
     }
   }
 
+  // After a reload, no send of this view owns the running handoff. The
+  // Stop goes to the native claim of the conversation, which ends the
+  // handoff turn and the session that it opened (`chat_cancel`).
+  async function stopReattachedHandoff(conversationId: string) {
+    const handoff = reattachedHandoffs.current.get(conversationId);
+    if (!handoff?.pending || handoff.stopRequested || handoff.refreshing) return;
+    const handoffAttemptId = handoff.pending.attemptId;
+    const reportChatError = captureChatError(conversationId);
+    setReattachedHandoff(conversationId, { ...handoff, stopRequested: "pending" });
+    const getStopping = () => {
+      const current = reattachedHandoffs.current.get(conversationId);
+      return current?.stopRequested === "pending" && current.pending?.attemptId === handoffAttemptId
+        ? current : null;
+    };
+    try {
+      await ipc.chat.cancel({ conversationId, handoffAttemptId });
+      const current = getStopping();
+      if (current) setReattachedHandoff(conversationId, { ...current, stopRequested: "sent" });
+    } catch (error) {
+      const current = getStopping();
+      if (current) {
+        setReattachedHandoff(conversationId, { ...current, stopRequested: null });
+        reportChatError(errorMessage(error));
+      }
+    }
+  }
+
   async function handleCancel() {
     const viewedConversationId = currentConversationIdRef.current;
     const turnKey = runningTurnKeyForView(viewedConversationId);
     if (!turnKey) {
+      if (viewedConversationId && reattachedHandoffs.current.has(viewedConversationId)) {
+        await stopReattachedHandoff(viewedConversationId);
+      }
       return;
     }
     if (guidedTaskPhase === "waiting" && guidedTaskRunMode === "chat" &&
@@ -8628,11 +8752,20 @@ function App() {
     ) {
       return;
     }
+    const pendingNewTurn = viewedTurnState.pendingNewTurn;
+    const handoffStop = liveHandoffStopFor(turnConversationId);
+    if (handoffStop) {
+      if (handoffStop.settled) return;
+      handoffStop.stop();
+      // Do not set cancelRequested. It can dispatch an ordinary Stop
+      // when the first delta assigns a conversation ID to a new turn.
+      updateConversationTurnState(turnConversationId, { normalCancelRequested: true });
+      return;
+    }
     updateConversationTurnState(turnConversationId, {
       cancelRequested: true,
       normalCancelRequested: true,
     });
-    const pendingNewTurn = viewedTurnState.pendingNewTurn;
     const conversationId =
       pendingNewTurn?.conversationId ??
       (pendingNewTurn ? null : turnConversationId);
@@ -8663,6 +8796,7 @@ function App() {
     const viewedTurnState = conversationTurnState(turnConversationId);
     if (
       !viewedTurnState ||
+      liveHandoffStopFor(turnConversationId) ||
       viewedTurnState.cancelAndRevertRequested ||
       viewedTurnState.cancelRequested
     ) {
@@ -10803,6 +10937,10 @@ function App() {
     selectedTurnState?.stopAndRevertAvailable ?? false;
   const normalCancelRequested =
     selectedTurnState?.normalCancelRequested ?? false;
+  // A handoff that a reload reattached holds this conversation: show its
+  // real state (Stop, or stopping) instead of a Send that would be refused.
+  const reattachedHere = currentConversationId === null
+    ? undefined : reattachedHandoffState.get(currentConversationId);
   const turnStartedAt = selectedTurnState?.startedAt ?? null;
   const streaming =
     selectedSendPending || messages.some((message) => message.streaming);
@@ -10946,10 +11084,9 @@ function App() {
       .listen<ChatDeltaPayload>("chat_delta", (payload) => {
         if (disposed) return;
         if ((payload.kind === "done" || payload.kind === "error") &&
-            reattachedHandoff.current?.conversationId === payload.conversationId) {
-          // The claim ends after this event, when the turn returns.
-          if (payload.kind === "error") handoffErrors.current.set(payload.conversationId, payload.text ?? null);
-          watchReattachedHandoff(payload.conversationId);
+            reattachedHandoffs.current.has(payload.conversationId)) {
+          // The event is not proof that the native claim has ended.
+          handoffErrors.current.set(payload.conversationId, payload.kind === "error" ? payload.text ?? null : null);
         }
         // The send path repeats the error without a stop; that copy keeps
         // the card.
@@ -10984,7 +11121,7 @@ function App() {
     };
   }, []);
   const currentTurnStop =
-    featureFlags.agentChat && currentConversationId && !streaming
+    featureFlags.agentChat && currentConversationId && !streaming && !reattachedHere
       ? (turnStops[currentConversationId] ?? null)
       : null;
   const currentTargets = currentTurnStop ? handoffTargets({
@@ -12577,7 +12714,7 @@ function App() {
                     actionsDisabled={
                       selectedSendPending ||
                       cancelAndRevertPending ||
-                      reattachedPrompt?.conversationId === currentConversationId
+                      Boolean(reattachedHere)
                     }
                     chatError={chatError}
                     connectPending={loginPending}
@@ -12631,10 +12768,10 @@ function App() {
                       selectedIsForegroundTurn ? turnStartedAt : null
                     }
                     turnDiffs={turnDiffs}
-                    continuationNotice={reattachedPrompt?.conversationId === currentConversationId && reattachedPrompt ? (
+                    continuationNotice={reattachedHere?.pending ? (
                       <details open data-agent-reattached-handoff className="rounded-lg border border-surface-border/40 bg-surface-panel/60 p-3 text-xs text-content-secondary">
                         <summary>{t("Continue in this conversation")}</summary>
-                        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words">{reattachedPrompt.text}</pre>
+                        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words">{reattachedHere.pending.text}</pre>
                       </details>
                     ) : currentConversationId && renewal ? (
                       <div data-agent-auto-continue-notice={renewal.automatic ? "" : undefined} role="status" className="rounded-lg border border-surface-border/40 bg-surface-panel/60 p-3 text-xs text-content-secondary">
@@ -12853,8 +12990,11 @@ function App() {
               resolvedModel={resolvedAgentModel}
           selectedEffort={selectedEffort}
           selectedModel={selectedModel}
-          sendPending={selectedSendPending || cancelAndRevertPending}
+          sendPending={selectedSendPending || cancelAndRevertPending || Boolean(reattachedHere)}
+          queueAvailable={!reattachedHere && !liveHandoffs.has(currentConversationId ?? "")}
           steerAvailable={
+            !reattachedHere &&
+            currentConversationId !== null && !liveHandoffs.has(currentConversationId) &&
             currentAgentSessionEntry?.session.mode === "gui" &&
             currentAgentSessionEntry.session.status === "running" &&
             currentAgentSessionEntry.session.agentKind !== "kimi"
@@ -12862,7 +13002,10 @@ function App() {
           stopAndRevertAvailable={
             selectedIsForegroundTurn && stopAndRevertAvailable
           }
-          stopRequested={selectedIsForegroundTurn && normalCancelRequested}
+          stopRequested={
+            (selectedIsForegroundTurn && (normalCancelRequested || liveHandoffStopFor(currentConversationId)?.settled)) ||
+            Boolean(reattachedHere && (reattachedHere.stopRequested || reattachedHere.refreshing || !reattachedHere.pending))
+          }
           />
         )}
         </section>

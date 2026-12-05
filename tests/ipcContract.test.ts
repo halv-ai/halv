@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 
-import { commandNames } from "../src/ipc.ts";
+import { commandNames, type PendingHandoff } from "../src/ipc.ts";
 import { createUxAuditHarnessMock, fixtureCommandHandlers } from "../src/harness/mock-ipc.ts";
 import { readHarnessSelection } from "../src/harness/states.ts";
 import type { WalletState } from "../src/accountWallet.ts";
@@ -57,6 +57,51 @@ test("fixture transport handles every contract command", () => {
     Object.keys(fixtureCommandHandlers).sort(),
     [...commandNames].sort(),
   );
+});
+
+test("fixture handoff Stop requires the exact claim and never falls through to ordinary Stop", async (t) => {
+  const mock = createUxAuditHarnessMock(readHarnessSelection("?state=workspace-tabs-dark"));
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    location: { search: "" }, setTimeout, clearTimeout,
+    __harnessHoldLiveHandoff: true, __harnessHoldOrdinaryChat: true,
+  } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "window", original);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+  const conversationId = "audit-api";
+  const route = { conversationId, model: "opus", effort: "medium", agentBackend: "claude_session" };
+  const requestId = crypto.randomUUID();
+  const cancel = (id: string, attemptId?: string) =>
+    mock.invoke("chat_cancel", { conversationId: id, handoffAttemptId: attemptId });
+  const pending = () => mock.invoke<PendingHandoff | null>(
+    "agent_session_pending_handoff", { conversationId },
+  );
+  await assert.rejects(mock.invoke("chat_send", { ...route, text: "Ordinary send", handoffRequestId: requestId }),
+    /requires a fresh session/);
+  const handoff = mock.invoke("chat_send", { ...route, text: "Handoff", freshSession: true, handoffRequestId: requestId });
+  const stoppedHandoff = assert.rejects(handoff, /continuation was stopped/);
+  const claim = await pending();
+  assert.ok(claim);
+  assert.equal(claim.requestId, requestId);
+  assert.notEqual(claim.attemptId, requestId);
+  assert.equal(claim.text, "Handoff");
+  await cancel(conversationId);
+  await cancel(conversationId, requestId);
+  await cancel("audit-other", claim.attemptId);
+  assert.deepEqual(await pending(), claim);
+  await cancel(conversationId, claim.attemptId);
+  await stoppedHandoff;
+  assert.equal(await pending(), null);
+
+  const ordinary = mock.invoke("chat_send", { ...route, text: "Ordinary response" });
+  const stoppedOrdinary = assert.rejects(ordinary, /Chat request cancelled/);
+  await cancel(conversationId, claim.attemptId);
+  await cancel(conversationId, claim.attemptId);
+  await assert.rejects(mock.invoke("chat_send", { ...route, text: "Still running" }), /already running/);
+  await cancel(conversationId);
+  await stoppedOrdinary;
 });
 
 test("fixture signs in to a retained external account without changing its id or list position", async () => {
