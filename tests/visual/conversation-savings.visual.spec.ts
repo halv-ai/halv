@@ -193,6 +193,89 @@ async function expectClearOfDiffAndStatus(target: Locator, label: string) {
   expect.soft(hits, `${label} wins the hit test at the center and all four edges`).toEqual(Array(5).fill(true));
 }
 
+// DOM visibility alone passes for text clipped by a scrollport. Check each painted line.
+async function expectInsideDock(target: Locator, label: string, text = false) {
+  const hits = await target.evaluate((element, text) => {
+    const region = element.closest(".diff-rail-open, .terminal-frame")!.getBoundingClientRect();
+    const status = document.querySelector('[aria-label="Status bar"]')!.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const boxes = text ? Array.from(range.getClientRects()) : [element.getBoundingClientRect()];
+    return boxes.map((box) => {
+      const x = (box.left + box.right) / 2;
+      const y = (box.top + box.bottom) / 2;
+      const points = [[x, y], [x, box.top + 2], [x, box.bottom - 2], [box.left + 2, y], [box.right - 2, y]];
+      return {
+        inside: box.top >= region.top && box.bottom <= Math.min(region.bottom, status.top)
+          && box.left >= region.left && box.right <= region.right,
+        hits: points.map(([px, py]) => element.contains(document.elementFromPoint(px, py))),
+      };
+    });
+  }, text);
+  expect.soft(hits.length, `${label} has a rectangle`).toBeGreaterThan(0);
+  for (const line of hits) {
+    expect.soft(line.inside, `${label} fits inside the dock and above the status bar`).toBe(true);
+    expect.soft(line.hits, `${label} wins the hit test at the center and all four edges`).toEqual(Array(5).fill(true));
+  }
+}
+
+async function expectInitialEmptyDock(page: Page, draft: string) {
+  const rail = page.locator(".diff-rail-open");
+  const emptyTitle = rail.getByText("No terminal panes", { exact: true });
+  const emptyHelp = rail.getByText("Open a terminal pane to review its changes.", { exact: true });
+  const launcherTitle = page.locator(".terminal-empty-state strong", { hasText: "Open agent terminal" });
+  await expectInsideDock(emptyTitle, `Diff empty title (${draft})`, true);
+  await expectInsideDock(emptyHelp, `Diff empty instructions (${draft})`, true);
+  await expectInsideDock(launcherTitle, `Terminal launcher title (${draft})`, true);
+}
+
+async function exerciseDockControls(page: Page) {
+  const rail = page.locator(".diff-rail-open");
+  const close = rail.getByRole("button", { name: "Close diff rail" });
+  await expectInsideDock(close, "Close Diff before scrolling");
+  await page.keyboard.press("Tab");
+  await expect(rail.getByRole("button", { name: /^(Expand|Collapse) all$/ })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(rail.getByRole("button", { name: "Unified" })).toBeFocused();
+  const split = rail.getByRole("button", { name: "Split", exact: true });
+  await page.keyboard.press("Tab");
+  await expect(split).toBeFocused();
+  await expectInsideDock(split, "Split after tabbing through Diff");
+  await split.click();
+  await expect(split).toHaveAttribute("aria-pressed", "true");
+  const scope = rail.getByRole("combobox", { name: "Diff scope" });
+  await scope.selectOption("branch");
+  const reference = rail.getByRole("textbox", { name: "branch reference" });
+  await reference.fill("main");
+  await expectInsideDock(reference, "Diff reference after scrolling");
+  await expect(rail.getByRole("button", { name: "Load", exact: true })).toBeEnabled();
+  await scope.selectOption("working_tree");
+  await close.click();
+  await expect(rail).toHaveCount(0);
+  await page.getByRole("button", { name: "Review changes", exact: true }).press("Enter");
+  await expect(rail).toBeFocused();
+  await expectInitialEmptyDock(page, "reopened Diff");
+
+  const terminal = page.locator(".terminal-empty-state");
+  const terminalHelp = terminal.getByText("Choose Claude, Codex, Kimi, GLM, or Grok for this project.", { exact: true });
+  await terminalHelp.scrollIntoViewIfNeeded();
+  await expectInsideDock(terminalHelp, "Terminal launcher instructions after scrolling", true);
+  const openAgent = terminal.getByRole("button", { name: "Open agent terminal", exact: true });
+  await openAgent.scrollIntoViewIfNeeded();
+  await expectInsideDock(openAgent, "Open agent terminal action after scrolling");
+  await openAgent.click();
+  const dialog = page.getByRole("dialog", { name: "Agent sessions" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Close agent sessions" }).click();
+  const openShell = terminal.getByRole("button", { name: /^Open shell in / });
+  await openShell.scrollIntoViewIfNeeded();
+  await expectInsideDock(openShell, "Open shell action after scrolling");
+  await openShell.click();
+  await expect(page.locator(".terminal-pane")).toBeVisible();
+}
+
 for (const theme of ["light", "dark"]) {
   for (const font of [14, 20]) {
     for (const [width, height] of [[900, 640], [1200, 800]]) {
@@ -223,20 +306,38 @@ for (const theme of ["light", "dark"]) {
           await review.focus();
           await page.keyboard.press("Enter");
         }
-        await expect(page.locator(".diff-rail-open").getByText("No terminal panes", { exact: true })).toBeVisible();
+        const rail = page.locator(".diff-rail-open");
+        await expect(rail).toBeFocused();
         const composer = page.getByRole("textbox", { name: "Message", exact: true });
-        await composer.fill("q");
         const send = page.getByRole("button", { name: "Send message", exact: true });
+        const narrow = width === 900 && font === 20;
+        const checkDraft = async (draft: string) => {
+          await expect(page.locator(`${TOTAL}:visible`)).toHaveCount(1);
+          await expect(total.locator(".chat-console-savings-short")).toHaveText("≈ $0.08 saved");
+          await expect(total.locator(".chat-console-savings-full")).toBeHidden();
+          await expectClearOfDiffAndStatus(total, `Measured total (${draft})`);
+          await expectClearOfDiffAndStatus(send, `Send (${draft})`);
+          await expectInitialEmptyDock(page, draft);
+          await page.screenshot({ path: test.info().outputPath(`${draft}.png`) });
+        };
+        if (narrow) {
+          await expect(composer).toHaveValue("");
+          await expect(send).toBeDisabled();
+          await checkDraft("empty");
+        }
+        await composer.fill("q");
+        if (narrow) await checkDraft("short");
         await expect(send).toBeEnabled();
         await expectClearOfDiffAndStatus(total, "Measured total");
         await expectClearOfDiffAndStatus(composer, "Message input");
         await expectClearOfDiffAndStatus(send, "Send");
 
-        if (width === 900 && font === 20) {
+        if (narrow) {
           await composer.press("End");
           await composer.press("Shift+Enter");
           await expect(composer).toHaveValue("q\n");
-          await expectClearOfDiffAndStatus(send, "Send after Shift+Enter");
+          await expect(composer).toBeFocused();
+          await checkDraft("multiline");
         }
 
         // Hold the send so Stop remains available for the geometry check.
@@ -255,8 +356,19 @@ for (const theme of ["light", "dark"]) {
         await expect(stop).toBeEnabled();
         await expectClearOfDiffAndStatus(total, "Measured total during Send");
         await expectClearOfDiffAndStatus(stop, "Stop");
+        if (narrow) {
+          await expect(page.locator(`${TOTAL}:visible`)).toHaveCount(1);
+          await expectInitialEmptyDock(page, "pending Send");
+          await page.screenshot({ path: test.info().outputPath("stop.png") });
+        }
         await page.evaluate(() => window.dispatchEvent(new Event("release-fit-send")));
         await expect(stop).toHaveCount(0);
+        if (narrow) {
+          // Restore Diff focus without scrolling either column.
+          await rail.evaluate((element) => element.focus({ preventScroll: true }));
+          await exerciseDockControls(page);
+          expect(await page.evaluate(() => localStorage.getItem("halv.uiFontSize"))).toBe("20");
+        }
       });
     }
   }
