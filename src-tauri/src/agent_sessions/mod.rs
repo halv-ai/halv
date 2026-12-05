@@ -4,6 +4,9 @@ pub(crate) mod claude_limit;
 mod claude_projects;
 mod cli_binary;
 mod codex;
+mod codex_limit;
+#[cfg(test)]
+mod codex_limit_launch_tests;
 mod ghostty;
 mod google;
 pub mod install;
@@ -917,6 +920,16 @@ pub(crate) async fn verify_claude_terminal_destination(
     claude::check_terminal_subscription_account(account).await
 }
 
+/// The pairs of source pane and destination CLI that a usage limit
+/// continuation may run. Only Claude to Claude: a Codex pane shows a notice
+/// only, and Codex is never a destination.
+fn limit_continuation_route_allowed(source: AgentKind, destination: AgentKind) -> bool {
+    matches!(
+        (source, destination),
+        (AgentKind::Claude, AgentKind::Claude)
+    )
+}
+
 fn check_limit_continuation(
     agent_kind: AgentKind,
     lane: &SessionLane,
@@ -1059,6 +1072,32 @@ fn read_current_limit_refusal(
         .ok_or_else(stale)?;
     let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
     claude_limit::current_refusal(&rows, cli_id, refusal_uuid, started, now).ok_or_else(stale)
+}
+
+/// A Codex refusal stays on the pane after a reload while the pane still
+/// owns it and the refused turn is still the last turn of the rollout.
+fn codex_limit_still_current(
+    row: &AgentSession,
+    event: &transcript_watcher::TerminalUsageLimit,
+    rollout: Option<&codex_limit::BoundRollout>,
+) -> bool {
+    event.agent_kind == AgentKind::Codex
+        && !event.proof_lost
+        && event.session_id == row.id
+        && transcript_watcher::codex_limit_account(row, &event.cli_session_id)
+            .is_some_and(|account| account == event.account_id)
+        && rollout
+            .filter(|rollout| rollout.thread_id() == event.cli_session_id)
+            .and_then(codex_limit::BoundRollout::current_refusal)
+            .is_some_and(|refusal| {
+                refusal.turn_id == event.refusal_uuid
+                    && Some(refusal.at) == event.refused_at
+                    && refusal.resets_at == event.resets_at
+                    && refusal.window == event.window
+                    && refusal.prompt_known == event.prompt_known
+                    && refusal.tool_activity == event.tool_activity
+                    && Some(refusal.partial_output) == event.partial_output
+            })
 }
 
 fn limit_turn_status(app: &AppHandle, id: &str) -> Option<crate::agent_status::AgentStatusEntry> {
@@ -2446,6 +2485,8 @@ struct ObservedTerminalLimit {
     event: transcript_watcher::TerminalUsageLimit,
     input: Option<crate::terminal::TerminalInputStamp>,
     turn: Option<u64>,
+    /// Codex only: the rollout that holds the refusal.
+    rollout: Option<Arc<codex_limit::BoundRollout>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -2477,6 +2518,8 @@ enum HandoffNativeId {
 
 struct ManagedAgentSession {
     terminal_limit: Mutex<Option<ObservedTerminalLimit>>,
+    // A discovered rollout id is not proof of which process wrote it.
+    codex_limit_resume: std::sync::OnceLock<(String, PathBuf)>,
     record: Mutex<AgentSession>,
     adapter: &'static dyn AgentAdapter,
     adapter_state: Mutex<AdapterState>,
@@ -4470,6 +4513,7 @@ fn build_rehydrated_managed_session(
         });
     Arc::new(ManagedAgentSession {
         terminal_limit: Mutex::new(None),
+        codex_limit_resume: std::sync::OnceLock::new(),
         record: Mutex::new(record),
         adapter,
         adapter_state: Mutex::new(adapter_state),
@@ -5732,6 +5776,7 @@ impl AgentSessionManager {
         };
         let managed = Arc::new(ManagedAgentSession {
             terminal_limit: Mutex::new(None),
+            codex_limit_resume: std::sync::OnceLock::new(),
             restricted_billing: launch.restricts_billing(),
             claude_token_fingerprint: claude_token.as_deref().map(claude_token_fingerprint),
             stopped_turn: Mutex::new(None),
@@ -5883,6 +5928,7 @@ impl AgentSessionManager {
             .and_then(|account| account.id.clone());
         let managed = Arc::new(ManagedAgentSession {
             terminal_limit: Mutex::new(None),
+            codex_limit_resume: std::sync::OnceLock::new(),
             record: Mutex::new(AgentSession {
                 id: id.clone(),
                 agent_kind,
@@ -7477,6 +7523,19 @@ struct PreparedLaunch {
     post_register_failure_mode: PostRegisterFailureMode,
 }
 
+fn codex_limit_resume_binding(resume_id: &str, spec: &LaunchSpec) -> Option<(String, PathBuf)> {
+    // Trust only the home that the launch passes to the CLI. A running
+    // supervisor can inherit a different home from the desktop process.
+    if spec.env_remove.iter().any(|name| name == "CODEX_HOME") {
+        return None;
+    }
+    let (_, value) = spec.env.iter().find(|(name, _)| name == "CODEX_HOME")?;
+    // The supervisor sends paths as strings. Do not bind a lossy path.
+    let home = Path::new(value.to_str()?);
+    home.is_absolute()
+        .then(|| (resume_id.to_owned(), home.join("sessions")))
+}
+
 struct SpawnedSurface {
     terminal_id: Option<String>,
     pid: u32,
@@ -7964,11 +8023,23 @@ impl SessionLauncher<'_> {
             None
         };
         let spawned_at = SystemTime::now();
-        // Um pane Codex com conta explícita pode ter histórico separado.
+        // Keep the pinned home for status discovery. Notice proof is separate.
         let codex_launch_home = prepared
             .launch_account
             .as_ref()
             .and_then(crate::wallet::SessionAccount::codex_home);
+        // Only an explicit resume can bind a rollout to this launch.
+        let codex_limit_resume = match (prepared.agent_kind, prepared.lane.kind(), surface_mode) {
+            (
+                AgentKind::Codex,
+                SessionLaneKind::CodexChatGpt,
+                LaunchSurfaceMode::Embedded { .. },
+            ) => prepared
+                .resume_cli_session_id
+                .as_deref()
+                .and_then(|id| codex_limit_resume_binding(id, &prepared.launch_spec)),
+            _ => None,
+        };
         let spawned_surface = match surface_mode {
             LaunchSurfaceMode::Embedded { cols, rows } => {
                 let terminals = self
@@ -8210,6 +8281,11 @@ impl SessionLauncher<'_> {
                 }
             }
         }
+        if let Some(binding) = codex_limit_resume {
+            if let Ok(managed) = self.manager.get(&prepared.session_id) {
+                let _ = managed.codex_limit_resume.set(binding);
+            }
+        }
         let discover_session = match prepared.discovery_mode {
             SessionDiscoveryMode::Always => true,
             SessionDiscoveryMode::FreshOnly => prepared.resume_cli_session_id.is_none(),
@@ -8308,7 +8384,7 @@ pub async fn agent_terminal_create(
             .as_deref()
             .ok_or("The source terminal is missing.")?;
         let old = manager.get(old_id)?.snapshot();
-        if old.agent_kind != AgentKind::Claude
+        if !limit_continuation_route_allowed(old.agent_kind, agent_kind)
             || old.mode != SessionMode::TerminalEmbedded
             || old.lane_kind != SessionLaneKind::ClaudeSubscription
             || old.status != "running"
@@ -8340,7 +8416,8 @@ pub async fn agent_terminal_create(
             let limit = state
                 .as_mut()
                 .filter(|limit| {
-                    limit.event.refusal_uuid == refusal
+                    limit.event.agent_kind == AgentKind::Claude
+                        && limit.event.refusal_uuid == refusal
                         && Some(limit.event.cli_session_id.as_str())
                             == old.cli_session_id.as_deref()
                         && !limit.event.restart_attempted
@@ -9005,30 +9082,75 @@ pub fn agent_session_list(
     manager: tauri::State<'_, AgentSessionManager>,
 ) -> AgentSessionResult<Vec<AgentSession>> {
     let mut rows = manager.list();
+    let codex_counts = rows
+        .iter()
+        .filter(|row| {
+            row.agent_kind == AgentKind::Codex
+                && row.status == "running"
+                && row.mode == SessionMode::TerminalEmbedded
+        })
+        .filter_map(|row| row.cli_session_id.clone())
+        .fold(HashMap::<String, usize>::new(), |mut counts, id| {
+            *counts.entry(id).or_default() += 1;
+            counts
+        });
     for row in &mut rows {
         if row.status != "running"
             || row.mode != SessionMode::TerminalEmbedded
-            || row.agent_kind != AgentKind::Claude
+            || !matches!(row.agent_kind, AgentKind::Claude | AgentKind::Codex)
         {
             continue;
         }
         let Ok(managed) = manager.get(&row.id) else {
             continue;
         };
-        let event = managed
+        if row.agent_kind == AgentKind::Codex {
+            // Serialize a list recheck with publication of the same pane's proof.
+            let Ok(mut observed) = managed.terminal_limit.lock() else {
+                continue;
+            };
+            let Some(limit) = observed
+                .as_mut()
+                .filter(|limit| limit.event.agent_kind == AgentKind::Codex)
+            else {
+                continue;
+            };
+            if codex_counts.get(&limit.event.cli_session_id) == Some(&1)
+                && codex_limit_still_current(row, &limit.event, limit.rollout.as_deref())
+            {
+                row.terminal_limit_refusal = Some(limit.event.clone());
+            } else if row.cli_session_id.as_deref() == Some(limit.event.cli_session_id.as_str()) {
+                // The list can be the only read that sees an incomplete append.
+                // Ask the watcher to publish the next proof even if it is unchanged.
+                if !limit.event.proof_lost {
+                    if let Some(rollout) = &limit.rollout {
+                        rollout.request_notice_refresh();
+                    }
+                }
+                row.terminal_limit_refusal = Some(transcript_watcher::withdraw_codex_limit(limit));
+            }
+            continue;
+        }
+        let observed = managed
             .terminal_limit
             .lock()
             .ok()
             .and_then(|limit| limit.as_ref().map(|limit| limit.event.clone()));
-        if let Some(event) = event.filter(|event| {
-            row.cli_session_id.as_deref() == Some(event.cli_session_id.as_str())
-                && read_current_limit_refusal(
-                    row,
-                    &event.refusal_uuid,
-                    crate::wallet::recorded_claude_projects(&row.id).as_deref(),
-                )
-                .is_ok()
-        }) {
+        let Some(event) = observed else {
+            continue;
+        };
+        if event.agent_kind != row.agent_kind
+            || row.cli_session_id.as_deref() != Some(event.cli_session_id.as_str())
+        {
+            continue;
+        }
+        let current = read_current_limit_refusal(
+            row,
+            &event.refusal_uuid,
+            crate::wallet::recorded_claude_projects(&row.id).as_deref(),
+        )
+        .is_ok();
+        if current {
             row.terminal_limit_refusal = Some(event);
         }
     }
@@ -11402,6 +11524,149 @@ mod tests {
         ] {
             assert!(check_limit_continuation(agent, &lane, id, account, prompt).is_err());
         }
+    }
+
+    #[test]
+    fn a_limit_continuation_runs_only_from_a_claude_pane_to_claude() {
+        assert!(limit_continuation_route_allowed(
+            AgentKind::Claude,
+            AgentKind::Claude
+        ));
+        for (source, destination) in [
+            (AgentKind::Codex, AgentKind::Claude),
+            (AgentKind::Codex, AgentKind::Codex),
+            (AgentKind::Claude, AgentKind::Codex),
+            (AgentKind::Antigravity, AgentKind::Claude),
+            (AgentKind::Claude, AgentKind::Antigravity),
+            (AgentKind::Gemini, AgentKind::Claude),
+        ] {
+            assert!(
+                !limit_continuation_route_allowed(source, destination),
+                "{source:?} -> {destination:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_codex_refusal_survives_a_reload_only_while_the_pane_and_turn_own_it() {
+        use codex_limit::tests::{refused, started, user, T0};
+        let directory = std::env::temp_dir().join(format!(
+            "halv-codex-limit-reload-{:032x}",
+            rand::random::<u128>()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let rollout = directory.join("rollout.jsonl");
+        let rows = [
+            started(T0, "turn-1"),
+            user(T0 + 1),
+            refused(T0 + 2, "turn-1"),
+        ];
+        let text = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"rollout-1\",\"cwd\":\"/work/project\"}}\n".to_owned()
+            + &rows
+                .iter()
+                .map(|row| format!("{row}\n"))
+                .collect::<String>();
+        std::fs::write(&rollout, &text).unwrap();
+        let canonical_root = directory.canonicalize().unwrap();
+        let bound = codex_limit::BoundRollout::bind(
+            &directory,
+            canonical_root.clone(),
+            canonical_root.join("rollout.jsonl"),
+            "rollout-1",
+            Path::new("/work/project"),
+        )
+        .unwrap();
+        let managed = gui_session_for_stop_tests(
+            AgentKind::Codex,
+            SessionLane::CodexChatGpt { proxied: false },
+            Some("acct-pane"),
+        );
+        let mut row = managed.snapshot();
+        row.mode = SessionMode::TerminalEmbedded;
+        row.cli_session_id = Some("rollout-1".to_string());
+        let event = transcript_watcher::TerminalUsageLimit {
+            agent_kind: AgentKind::Codex,
+            session_id: row.id.clone(),
+            cli_session_id: "rollout-1".to_string(),
+            account_id: Some("acct-pane".to_string()),
+            window: claude_limit::LimitWindow::Unknown,
+            resets_at: None,
+            refused_at: Some((T0 + 2) * 1_000),
+            prompt_known: true,
+            tool_activity: false,
+            failed_response_had_no_tool_call: None,
+            partial_output: Some(false),
+            refusal_uuid: "turn-1".to_string(),
+            turn_seq: Some(1),
+            proof_revision: Some(1),
+            proof_lost: false,
+            restart_attempted: false,
+        };
+        assert!(codex_limit_still_current(&row, &event, Some(&bound)));
+        assert!(!codex_limit_still_current(&row, &event, None));
+
+        let mut other_account = event.clone();
+        other_account.account_id = Some("acct-global".to_string());
+        assert!(!codex_limit_still_current(
+            &row,
+            &other_account,
+            Some(&bound)
+        ));
+        let mut claude = event.clone();
+        claude.agent_kind = AgentKind::Claude;
+        assert!(!codex_limit_still_current(&row, &claude, Some(&bound)));
+        let mut other_rollout = event.clone();
+        other_rollout.cli_session_id = "rollout-2".to_string();
+        assert!(!codex_limit_still_current(
+            &row,
+            &other_rollout,
+            Some(&bound)
+        ));
+        let mut other_pane = event.clone();
+        other_pane.session_id = "another-pane".to_string();
+        assert!(!codex_limit_still_current(&row, &other_pane, Some(&bound)));
+        let mut api_key_row = row.clone();
+        api_key_row.lane_kind = SessionLaneKind::Custom;
+        assert!(!codex_limit_still_current(
+            &api_key_row,
+            &event,
+            Some(&bound)
+        ));
+        let mut exited = row.clone();
+        exited.status = "exited".to_string();
+        assert!(!codex_limit_still_current(&exited, &event, Some(&bound)));
+
+        // A partial ordinary record hides the refusal until that record completes.
+        let neutral = codex_limit::tests::event(
+            T0 + 3,
+            serde_json::json!({"type": "thread_settings_applied"}),
+        );
+        use std::io::Write as _;
+        let mut writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&rollout)
+            .unwrap();
+        write!(writer, "{neutral}").unwrap();
+        assert!(!codex_limit_still_current(&row, &event, Some(&bound)));
+        writeln!(writer).unwrap();
+        drop(writer);
+        assert!(codex_limit_still_current(&row, &event, Some(&bound)));
+        // Neither a missing path nor a replacement with identical bytes keeps the proof.
+        let backup = directory.join("original.jsonl");
+        std::fs::rename(&rollout, &backup).unwrap();
+        assert!(!codex_limit_still_current(&row, &event, Some(&bound)));
+        std::fs::copy(&backup, &rollout).unwrap();
+        assert!(!codex_limit_still_current(&row, &event, Some(&bound)));
+        std::fs::remove_file(&rollout).unwrap();
+        std::fs::rename(backup, &rollout).unwrap();
+
+        // A later turn answers the refusal.
+        std::fs::write(&rollout, format!("{text}{}", started(T0 + 60, "turn-2"))).unwrap();
+        assert!(!codex_limit_still_current(&row, &event, Some(&bound)));
+        std::fs::write(&rollout, format!("{text}{}\n", started(T0 + 60, "turn-2"))).unwrap();
+        assert!(!codex_limit_still_current(&row, &event, Some(&bound)));
+        drop(bound);
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
