@@ -735,6 +735,7 @@
   "Halv can resume this terminal on another eligible Claude subscription. If Claude used tools, you must continue manually.": "Halv 可以使用另一個符合條件的 Claude 訂閱恢復此終端機。如果 Claude 使用過工具，你必須手動繼續。",
   "Halv can run at most {count} terminal sessions at once. Close a pane before splitting.": "Halv can run at most {count} terminal sessions at once. Close a pane before splitting.",
   "Halv can send a shortened request, recent context, and any partial answer to another account or provider. It never falls back to a paid API. If the agent used tools, you must continue manually.": "Halv 可以將精簡後的請求、近期脈絡及未完成的回覆傳給其他帳號或供應商。Halv 不會改用付費 API。如果代理程式用過工具，你需要手動繼續。",
+  "Halv cannot read its record of continued Claude sessions, so it cannot confirm that none of them is still starting. The record is kept and the history is saved. To resume, choose Quit and Stop Agents from the Halv icon in the menu bar, then open Halv again. If this message stays, restart the computer.": "Halv 無法讀取續接的 Claude 工作階段記錄，因此無法確認沒有工作階段仍在啟動。該記錄會被保留，歷史記錄已儲存。若要繼續，請在選單列的 Halv 圖示中選取「結束並停止代理」，然後重新開啟 Halv。如果此訊息仍然存在，請重新啟動電腦。",
   "Halv cannot resume this session. Restart it yourself to use the new account.": "Halv 無法繼續此工作階段。請手動重新啟動以使用新帳戶。",
   "Halv cannot resume this session. Restart it yourself to use the new sign-in.": "Halv 無法繼續此工作階段。請手動重新啟動以使用新的登入。",
   "Halv cannot update itself in this folder. Move Halv to your Applications folder, then open it again.": "Halv 無法在此資料夾中自行更新。請將 Halv 移到「應用程式」資料夾，然後重新開啟。",

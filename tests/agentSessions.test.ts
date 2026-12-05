@@ -19,6 +19,7 @@ import {
   CONTINUATION_CANCELLED_ERROR,
   CONTINUATION_RUNNING_ERROR,
   CONTINUATION_UNCONFIRMED_ERROR,
+  CONTINUATION_UNKNOWN_ERROR,
   defaultLaneKindForAgent,
   defaultLaneSelectionForAgent,
   emptyAgentSessionsState,
@@ -55,6 +56,7 @@ test("limit continuation launch errors match the native texts and translate", as
     ["UNCONFIRMED_OPEN_ERROR", CONTINUATION_UNCONFIRMED_ERROR],
     ["CANCELLED_OPEN_ERROR", CONTINUATION_CANCELLED_ERROR],
     ["RUNNING_CONTINUATION_ERROR", CONTINUATION_RUNNING_ERROR],
+    ["UNKNOWN_OPENS_ERROR", CONTINUATION_UNKNOWN_ERROR],
   ]) {
     assert.ok(native.includes(`const ${name}: &str = ${JSON.stringify(text)};`), name);
     assert.equal(resumeErrorMessage(new Error(text), t), `Traduzido: ${text}`);

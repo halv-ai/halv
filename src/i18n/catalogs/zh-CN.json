@@ -735,6 +735,7 @@
   "Halv can resume this terminal on another eligible Claude subscription. If Claude used tools, you must continue manually.": "Halv 可以使用另一个符合条件的 Claude 订阅恢复此终端。如果 Claude 使用过工具，你必须手动继续。",
   "Halv can run at most {count} terminal sessions at once. Close a pane before splitting.": "Halv can run at most {count} terminal sessions at once. Close a pane before splitting.",
   "Halv can send a shortened request, recent context, and any partial answer to another account or provider. It never falls back to a paid API. If the agent used tools, you must continue manually.": "Halv 可以将精简后的请求、近期上下文和未完成的回复发送给其他账号或提供商。Halv 不会回退到付费 API。如果代理使用了工具，你需要手动继续。",
+  "Halv cannot read its record of continued Claude sessions, so it cannot confirm that none of them is still starting. The record is kept and the history is saved. To resume, choose Quit and Stop Agents from the Halv icon in the menu bar, then open Halv again. If this message stays, restart the computer.": "Halv 无法读取续接的 Claude 会话记录，因此无法确认没有会话仍在启动。该记录会被保留，历史记录已保存。要恢复，请在菜单栏的 Halv 图标中选择“退出并停止智能体”，然后重新打开 Halv。如果此消息仍然存在，请重新启动电脑。",
   "Halv cannot resume this session. Restart it yourself to use the new account.": "Halv 无法恢复此会话。请手动重新启动以使用新账户。",
   "Halv cannot resume this session. Restart it yourself to use the new sign-in.": "Halv 无法恢复此会话。请手动重新启动以使用新的登录。",
   "Halv cannot update itself in this folder. Move Halv to your Applications folder, then open it again.": "Halv 无法在此文件夹中自行更新。请将 Halv 移到“应用程序”文件夹，然后重新打开。",

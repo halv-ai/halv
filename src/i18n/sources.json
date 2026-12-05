@@ -735,6 +735,7 @@
   "Halv can resume this terminal on another eligible Claude subscription. If Claude used tools, you must continue manually.",
   "Halv can run at most {count} terminal sessions at once. Close a pane before splitting.",
   "Halv can send a shortened request, recent context, and any partial answer to another account or provider. It never falls back to a paid API. If the agent used tools, you must continue manually.",
+  "Halv cannot read its record of continued Claude sessions, so it cannot confirm that none of them is still starting. The record is kept and the history is saved. To resume, choose Quit and Stop Agents from the Halv icon in the menu bar, then open Halv again. If this message stays, restart the computer.",
   "Halv cannot resume this session. Restart it yourself to use the new account.",
   "Halv cannot resume this session. Restart it yourself to use the new sign-in.",
   "Halv cannot update itself in this folder. Move Halv to your Applications folder, then open it again.",

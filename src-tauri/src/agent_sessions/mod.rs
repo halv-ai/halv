@@ -6654,6 +6654,7 @@ pub(crate) fn spawn_login_terminal(
             }),
             shell_tab_id: None,
             agent_cli_session_id: None,
+            agent_resumes_cli_session: false,
         },
     )?;
     Ok(terminal.id)
@@ -7287,6 +7288,10 @@ impl SessionLauncher<'_> {
                                     .or_else(|| prepared.assigned_cli_session_id.clone())
                             })
                             .flatten(),
+                        // Only a resume can have a lost continuation that
+                        // an unreadable journal hides.
+                        agent_resumes_cli_session: prepared.agent_kind == AgentKind::Claude
+                            && prepared.resume_cli_session_id.is_some(),
                     },
                 )?;
                 SpawnedSurface {

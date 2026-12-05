@@ -33,6 +33,10 @@ use std::{
 use tauri::{AppHandle, Emitter};
 
 mod input;
+#[cfg(unix)]
+mod unconfirmed_opens;
+#[cfg(unix)]
+use unconfirmed_opens::{FileJournalStore, UnconfirmedOpen, UnconfirmedOpenJournal};
 
 use input::{InputGate, InputOrder, InputQueue, InputRequest, InputSink};
 pub(crate) use input::{TerminalInputReservation, TerminalInputStamp};
@@ -65,10 +69,12 @@ const RUNNING_CONTINUATION_ERROR: &str = "The continued Claude session still run
 const OPEN_RECONCILE_ATTEMPTS: usize = 5;
 #[cfg(unix)]
 const OPEN_RECONCILE_INTERVAL: Duration = Duration::from_millis(200);
-/// The file that keeps the unconfirmed continuations across an app restart.
-/// The supervisor outlives the app, so a late open can still start.
+/// Halv could not read its journal of unconfirmed continuations, so a lost
+/// continuation of any Claude conversation can still start. Resumes wait
+/// until the supervisor that could hold it is gone. The panel translates
+/// this exact text (`src/agentSessions.ts`).
 #[cfg(unix)]
-const UNCONFIRMED_OPENS_FILE: &str = "terminal-unconfirmed-opens.json";
+const UNKNOWN_OPENS_ERROR: &str = "Halv cannot read its record of continued Claude sessions, so it cannot confirm that none of them is still starting. The record is kept and the history is saved. To resume, choose Quit and Stop Agents from the Halv icon in the menu bar, then open Halv again. If this message stays, restart the computer.";
 #[cfg(unix)]
 const SUPERVISOR_FALLBACK_INTERVAL: Duration = Duration::from_secs(30);
 #[cfg(unix)]
@@ -879,10 +885,10 @@ pub struct TerminalManager {
     stale_supervisor_swapped: Arc<AtomicBool>,
     /// Isolated opens that the supervisor did not settle yet. A launch of the
     /// same Claude conversation first settles its entry, so a lost
-    /// continuation never runs next to a manual resume. The list is saved in
-    /// the app data folder before each isolated open.
+    /// continuation never runs next to a manual resume. The journal is saved
+    /// in the app data folder before each isolated open.
     #[cfg(unix)]
-    unconfirmed_opens: Arc<Mutex<Vec<UnconfirmedOpen>>>,
+    unconfirmed_opens: Arc<UnconfirmedOpenJournal>,
     // Set when the app quits. A late continuation shell must not start a
     // supervisor during the quit.
     stopping: Arc<AtomicBool>,
@@ -923,6 +929,10 @@ pub(crate) struct TerminalSpawnRequest {
     /// launch of a conversation whose continuation is unconfirmed waits for
     /// the supervisor. Other launches do not wait.
     pub agent_cli_session_id: Option<String>,
+    /// True when the agent pane resumes `agent_cli_session_id`. While the
+    /// journal of unconfirmed continuations is unreadable, only a resume
+    /// waits: a new conversation cannot have a lost continuation.
+    pub agent_resumes_cli_session: bool,
 }
 
 impl TerminalManager {
@@ -977,6 +987,9 @@ impl TerminalManager {
     pub(crate) fn check_isolated_launch(&self, _app_version: &str) -> TerminalResult<()> {
         #[cfg(unix)]
         {
+            // The continuation resumes a conversation, so it waits like a
+            // resume. Refuse it here, before the source stops.
+            self.settle_unknown_opens()?;
             self.with_supervisor(_app_version, |client| {
                 if client.negotiated_protocol() < 2 {
                     return Err("The terminal supervisor cannot isolate this launch. Restart Halv and try again.".into());
@@ -991,23 +1004,23 @@ impl TerminalManager {
     /// launch of that conversation. The supervisor closes and removes a
     /// session that the late open started, or refuses the open from now on.
     /// Until it answers, this conversation does not start. Other
-    /// conversations, Codex and shells never wait here.
+    /// conversations, Codex and shells never wait here. `resumes` is true
+    /// for a resume of an existing conversation.
     #[cfg(unix)]
     fn settle_unconfirmed_opens(
         &self,
         app_version: &str,
         cli_session_id: Option<&str>,
+        resumes: bool,
     ) -> TerminalResult<()> {
         let Some(cli_session_id) = cli_session_id else {
             return Ok(());
         };
-        if !self
-            .unconfirmed_opens
-            .lock()
-            .expect("terminal unconfirmed opens lock poisoned")
-            .iter()
-            .any(|open| open.holds(cli_session_id))
-        {
+        if resumes {
+            self.settle_unknown_opens()?;
+        }
+        let opens = self.unconfirmed_opens.opens_of(cli_session_id);
+        if opens.is_empty() {
             return Ok(());
         }
         // Read before the supervisor lock, so the two locks never nest.
@@ -1021,8 +1034,8 @@ impl TerminalManager {
         self.with_supervisor(app_version, |client| {
             settle_unconfirmed_opens_with(
                 &self.unconfirmed_opens,
+                opens,
                 client,
-                cli_session_id,
                 &|id| managed.contains(id),
                 &supervisor_process_is_gone,
             )
@@ -1033,99 +1046,58 @@ impl TerminalManager {
             }
             eprintln!("terminal supervisor: unconfirmed continuation is unsettled: {error}");
             UNCONFIRMED_OPEN_ERROR.to_string()
-        })?;
-        self.save_unconfirmed_opens()
-            .unwrap_or_else(|error| eprintln!("{error}"));
-        Ok(())
+        })
     }
 
+    /// Fails while an unreadable journal can hide a lost continuation, that
+    /// is until the supervisor that answered when Halv found it is gone or
+    /// the computer restarted. Elapsed time settles nothing.
     #[cfg(unix)]
-    fn unconfirmed_opens_path(&self) -> TerminalResult<PathBuf> {
-        Ok(self.supervisor_app_data_dir()?.join(UNCONFIRMED_OPENS_FILE))
-    }
-
-    /// Writes the unconfirmed continuations to the app data folder.
-    #[cfg(unix)]
-    fn save_unconfirmed_opens(&self) -> TerminalResult<()> {
-        let path = self.unconfirmed_opens_path()?;
-        let opens = self
-            .unconfirmed_opens
-            .lock()
-            .expect("terminal unconfirmed opens lock poisoned")
-            .clone();
-        if opens.is_empty() {
-            return match std::fs::remove_file(&path) {
-                Ok(()) => Ok(()),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(format!(
-                    "failed to clear the unconfirmed continuations: {error}"
-                )),
-            };
-        }
-        let bytes = serde_json::to_vec(&opens)
-            .map_err(|error| format!("failed to encode the unconfirmed continuations: {error}"))?;
-        crate::exec::apply_patch::atomic_write_file(&path, &bytes)
-            .map_err(|error| format!("failed to save the unconfirmed continuations: {error}"))
+    fn settle_unknown_opens(&self) -> TerminalResult<()> {
+        self.unconfirmed_opens
+            .settle_unknown(current_boot_id().as_deref(), &supervisor_process_is_gone)
+            .map_err(|error| {
+                eprintln!("terminal supervisor: the continuation journal is unreadable: {error}");
+                UNKNOWN_OPENS_ERROR.to_string()
+            })
     }
 
     /// Reads the continuations that an earlier app run did not settle.
     #[cfg(unix)]
     fn load_unconfirmed_opens(&self) {
-        let Ok(path) = self.unconfirmed_opens_path() else {
+        let Ok(app_data_dir) = self.supervisor_app_data_dir() else {
             return;
         };
-        let opens = match std::fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice::<Vec<UnconfirmedOpen>>(&bytes) {
-                Ok(opens) => opens,
-                Err(error) => {
-                    eprintln!("failed to read the unconfirmed continuations: {error}");
-                    return;
-                }
+        let probe_dir = app_data_dir.clone();
+        self.unconfirmed_opens.load(
+            Arc::new(FileJournalStore::new(&app_data_dir)),
+            // Only for an unreadable journal: the supervisor that answers
+            // now is the one that could hold a lost open. It does not start
+            // a supervisor.
+            move || {
+                crate::supervisor_link::connect_existing(&probe_dir, env!("CARGO_PKG_VERSION"))
+                    .ok()
+                    .flatten()
+                    .map(|client| client.supervisor_pid())
             },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-            Err(error) => {
-                eprintln!("failed to read the unconfirmed continuations: {error}");
-                return;
-            }
-        };
-        let mut pending = self
-            .unconfirmed_opens
-            .lock()
-            .expect("terminal unconfirmed opens lock poisoned");
-        for open in opens {
-            if !pending.iter().any(|known| known.id == open.id) {
-                pending.push(open);
-            }
-        }
+            current_boot_id(),
+        );
     }
 
     /// Records an isolated open before the request goes out. A crash or a
-    /// quit before the reply then still holds the conversation.
+    /// quit before the reply then still holds the conversation. On an error
+    /// the open must not go out.
     #[cfg(unix)]
     fn record_unconfirmed_open(&self, open: UnconfirmedOpen) -> TerminalResult<()> {
-        self.unconfirmed_opens
-            .lock()
-            .expect("terminal unconfirmed opens lock poisoned")
-            .push(open.clone());
-        self.save_unconfirmed_opens().inspect_err(|_| {
-            self.forget_unconfirmed_open(&open.id);
-        })
+        self.unconfirmed_opens.record(open)
     }
 
-    #[cfg(unix)]
-    fn forget_unconfirmed_open(&self, id: &str) {
-        self.unconfirmed_opens
-            .lock()
-            .expect("terminal unconfirmed opens lock poisoned")
-            .retain(|open| open.id != id);
-    }
-
-    /// Drops a settled open and saves the list. A failed save keeps the
-    /// entry on disk only, and the next run settles it again.
+    /// Drops a settled open. A failed save keeps the entry in memory and on
+    /// disk, and the next launch of the conversation settles it again.
     #[cfg(unix)]
     fn settle_unconfirmed_open(&self, id: &str) {
-        self.forget_unconfirmed_open(id);
-        self.save_unconfirmed_opens()
+        self.unconfirmed_opens
+            .settle(id)
             .unwrap_or_else(|error| eprintln!("{error}"));
     }
 
@@ -2505,6 +2477,7 @@ pub fn terminal_open(
             program: None,
             shell_tab_id,
             agent_cli_session_id: None,
+            agent_resumes_cli_session: false,
         },
     )
 }
@@ -2579,6 +2552,7 @@ pub fn terminal_duplicate(
             program: None,
             shell_tab_id: source.shell_tab_id,
             agent_cli_session_id: None,
+            agent_resumes_cli_session: false,
         },
     )
 }
@@ -2639,6 +2613,7 @@ fn plain_shell_request(source: ShellSource, cols: u16, rows: u16) -> TerminalSpa
         program: None,
         shell_tab_id: source.shell_tab_id,
         agent_cli_session_id: None,
+        agent_resumes_cli_session: false,
     }
 }
 
@@ -2745,8 +2720,13 @@ fn spawn_terminal_with(
     // Only the supervised spawn waits for an unconfirmed continuation.
     #[cfg(unix)]
     let agent_cli_session_id = request.agent_cli_session_id;
+    #[cfg(unix)]
+    let agent_resumes_cli_session = request.agent_resumes_cli_session;
     #[cfg(not(unix))]
-    let _ = request.agent_cli_session_id;
+    let _ = (
+        request.agent_cli_session_id,
+        request.agent_resumes_cli_session,
+    );
     let (continued_from, prelude) = match continuation {
         Some(continuation) => (
             Some(continuation.continued_from),
@@ -2789,6 +2769,7 @@ fn spawn_terminal_with(
             manager.settle_unconfirmed_opens(
                 &app.package_info().version.to_string(),
                 agent_cli_session_id.as_deref(),
+                agent_resumes_cli_session,
             )?;
         }
         let supervised = if let Some(message) = (!command.clean_environment)
@@ -3097,26 +3078,6 @@ fn reconcile_isolated_open(
     IsolatedOpen::Unconfirmed(error)
 }
 
-/// An isolated open that the supervisor did not settle yet.
-#[cfg(unix)]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UnconfirmedOpen {
-    /// The terminal id of the open.
-    id: String,
-    /// The supervisor that received the open. Only it can start it.
-    supervisor_pid: u32,
-    /// The Claude conversation that the open resumes.
-    cli_session_id: String,
-}
-
-#[cfg(unix)]
-impl UnconfirmedOpen {
-    fn holds(&self, cli_session_id: &str) -> bool {
-        self.cli_session_id == cli_session_id
-    }
-}
-
 /// The supervisor calls that settle an unconfirmed open.
 #[cfg(unix)]
 trait SupervisorSessionControl {
@@ -3200,25 +3161,19 @@ fn supervisor_process_is_gone(pid: u32) -> bool {
     result == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
-/// Settles each unconfirmed open of `cli_session_id`. A session that the late
-/// open started is closed and removed, unless a pane of this app manages it.
-/// Any other case keeps the entry and fails, so this conversation does not
-/// start. Entries of other conversations are not touched.
+/// Settles each unconfirmed open in `opens`, all of one conversation. A
+/// session that the late open started is closed and removed, unless a pane
+/// of this app manages it. Any other case keeps the entry and fails, so this
+/// conversation does not start. The journal drops an entry only after the
+/// file no longer has it.
 #[cfg(unix)]
 fn settle_unconfirmed_opens_with(
-    pending: &Mutex<Vec<UnconfirmedOpen>>,
+    journal: &UnconfirmedOpenJournal,
+    opens: Vec<UnconfirmedOpen>,
     client: &mut impl SupervisorSessionControl,
-    cli_session_id: &str,
     is_managed: &dyn Fn(&str) -> bool,
     is_gone: &dyn Fn(u32) -> bool,
 ) -> TerminalResult<()> {
-    let opens = pending
-        .lock()
-        .expect("terminal unconfirmed opens lock poisoned")
-        .iter()
-        .filter(|open| open.holds(cli_session_id))
-        .cloned()
-        .collect::<Vec<_>>();
     for open in opens {
         match check_open(&open, client, is_gone) {
             OpenCheck::Started(found) if is_managed(&open.id) => {
@@ -3239,12 +3194,49 @@ fn settle_unconfirmed_opens_with(
             OpenCheck::NotStarted => {}
             OpenCheck::Unknown(error) => return Err(error),
         }
-        pending
-            .lock()
-            .expect("terminal unconfirmed opens lock poisoned")
-            .retain(|pending| pending.id != open.id);
+        journal.settle(&open.id)?;
     }
     Ok(())
+}
+
+/// Identifies the current boot of the computer. A process of an earlier
+/// boot cannot run, whatever its pid. The wall clock does not change it.
+#[cfg(target_os = "macos")]
+fn current_boot_id() -> Option<String> {
+    let mut buffer = [0u8; 128];
+    let mut length = buffer.len();
+    // SAFETY: the name is NUL-terminated, and the length is the buffer size.
+    let result = unsafe {
+        libc::sysctlbyname(
+            c"kern.bootsessionuuid".as_ptr(),
+            buffer.as_mut_ptr().cast(),
+            &mut length,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if result != 0 {
+        return None;
+    }
+    let value = std::ffi::CStr::from_bytes_until_nul(&buffer[..length.min(buffer.len())])
+        .ok()?
+        .to_str()
+        .ok()?
+        .trim();
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn current_boot_id() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
+fn current_boot_id() -> Option<String> {
+    None
 }
 
 #[cfg(unix)]
@@ -4010,6 +4002,7 @@ pub(crate) fn terminal_restore_shell(
             program: None,
             shell_tab_id,
             agent_cli_session_id: None,
+            agent_resumes_cli_session: false,
         },
     )
 }
@@ -8460,6 +8453,7 @@ mod tests {
                 .app_data_dir
                 .lock()
                 .expect("terminal app data lock poisoned") = Some(proxy.dir.clone());
+            manager.load_unconfirmed_opens();
             manager
         }
 
@@ -8531,13 +8525,16 @@ mod tests {
         }
 
         fn pending(manager: &TerminalManager) -> Vec<UnconfirmedOpen> {
-            manager.unconfirmed_opens.lock().unwrap().clone()
+            manager.unconfirmed_opens.opens()
         }
 
         fn saved(proxy: &Proxy) -> Option<Vec<UnconfirmedOpen>> {
-            std::fs::read(proxy.dir.join(UNCONFIRMED_OPENS_FILE))
+            std::fs::read(proxy.dir.join(unconfirmed_opens::UNCONFIRMED_OPENS_FILE))
                 .ok()
-                .map(|bytes| serde_json::from_slice(&bytes).unwrap())
+                .map(|bytes| {
+                    let file = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap();
+                    serde_json::from_value(file["opens"].clone()).unwrap()
+                })
         }
 
         /// Waits long enough for a late open to reach the supervisor and,
@@ -8574,7 +8571,7 @@ mod tests {
             assert!(output.contains("[--resume] [cli-session-1]"), "{output}");
             // The conversation is settled, so a later resume does not wait.
             assert_eq!(
-                manager.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION)),
+                manager.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION), true),
                 Ok(())
             );
             assert_eq!(listed(&supervisor)[0].status, SessionStatus::Running);
@@ -8658,9 +8655,12 @@ mod tests {
 
             // Codex, shells and other conversations do not wait, and do not
             // even ask the supervisor.
-            assert_eq!(manager.settle_unconfirmed_opens(APP_VERSION, None), Ok(()));
             assert_eq!(
-                manager.settle_unconfirmed_opens(APP_VERSION, Some("other-conversation")),
+                manager.settle_unconfirmed_opens(APP_VERSION, None, false),
+                Ok(())
+            );
+            assert_eq!(
+                manager.settle_unconfirmed_opens(APP_VERSION, Some("other-conversation"), true),
                 Ok(())
             );
             assert_eq!(proxy.cancels(), OPEN_RECONCILE_ATTEMPTS);
@@ -8671,7 +8671,7 @@ mod tests {
             // The same conversation waits. The gate does not look at the
             // terminal id, so a resume in a new pane waits too.
             assert_eq!(
-                manager.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION)),
+                manager.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION), true),
                 Err(UNCONFIRMED_OPEN_ERROR.to_string())
             );
             assert_eq!(pending(&manager), std::slice::from_ref(&entry));
@@ -8684,7 +8684,7 @@ mod tests {
                 .expect("the app data folder should open");
             assert_eq!(pending(&restarted), std::slice::from_ref(&entry));
             assert_eq!(
-                restarted.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION)),
+                restarted.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION), true),
                 Err(UNCONFIRMED_OPEN_ERROR.to_string())
             );
 
@@ -8697,12 +8697,117 @@ mod tests {
             // by any pane, so it is closed before the resume.
             proxy.drop_cancels(false);
             assert_eq!(
-                restarted.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION)),
+                restarted.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION), true),
                 Ok(())
             );
             assert!(pending(&restarted).is_empty());
             assert_eq!(saved(&proxy), None);
             assert!(listed(&supervisor).iter().all(|session| session.id != id));
+        }
+
+        #[test]
+        fn a_continuation_whose_intent_is_not_saved_is_not_sent() {
+            let supervisor = Arc::new(InProcessSupervisor::new());
+            let proxy = Proxy::start(&supervisor);
+            let manager = manager_on(&proxy);
+            let store = Arc::new(unconfirmed_opens::test_store::MemoryStore::default());
+            store.fail_writes.store(true, Ordering::SeqCst);
+            manager.unconfirmed_opens.load(store.clone(), || None, None);
+
+            let error = launch(&manager, "continuation-unsaved")
+                .expect_err("an open without a saved intent must not go out");
+            assert!(error.contains("continuation journal"), "{error}");
+            assert!(pending(&manager).is_empty());
+            settle_time();
+            assert!(listed(&supervisor).is_empty(), "the supervisor got no open");
+            assert!(!scrollback(&supervisor, "continuation-unsaved").contains("fake-claude-start"));
+        }
+
+        fn unreadable_journals(dir: &Path) -> Vec<(String, Vec<u8>)> {
+            let mut found = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| name.starts_with("terminal-unconfirmed-opens.unreadable-"))
+                .map(|name| {
+                    let bytes = std::fs::read(dir.join(&name)).unwrap();
+                    (name, bytes)
+                })
+                .collect::<Vec<_>>();
+            found.sort();
+            found
+        }
+
+        #[test]
+        fn an_unreadable_journal_holds_only_claude_resumes_across_restarts() {
+            let supervisor = Arc::new(InProcessSupervisor::new());
+            let proxy = Proxy::start(&supervisor);
+            let journal_path = proxy.dir.join(unconfirmed_opens::UNCONFIRMED_OPENS_FILE);
+            std::fs::write(&journal_path, b"{\"opens\": [{\"id\": tru").unwrap();
+
+            let manager = manager_on(&proxy);
+            // The unreadable bytes are moved aside, not overwritten.
+            let aside = unreadable_journals(&proxy.dir);
+            assert_eq!(aside.len(), 1, "{aside:?}");
+            assert_eq!(aside[0].1, b"{\"opens\": [{\"id\": tru");
+            let unknown = manager
+                .unconfirmed_opens
+                .unknown()
+                .expect("resumes must wait");
+            // The in-process supervisor runs in the test process.
+            assert_eq!(unknown.supervisor_pid, Some(std::process::id()));
+
+            // A resume of any Claude conversation waits, and so does a
+            // continuation, before it stops its source.
+            for cli_session_id in [CLI_SESSION, "other-conversation"] {
+                assert_eq!(
+                    manager.settle_unconfirmed_opens(APP_VERSION, Some(cli_session_id), true),
+                    Err(UNKNOWN_OPENS_ERROR.to_string())
+                );
+            }
+            assert_eq!(
+                manager.check_isolated_launch(APP_VERSION),
+                Err(UNKNOWN_OPENS_ERROR.to_string())
+            );
+            // A new Claude conversation, Codex and shells do not wait.
+            assert_eq!(
+                manager.settle_unconfirmed_opens(APP_VERSION, Some("new-conversation"), false),
+                Ok(())
+            );
+            assert_eq!(
+                manager.settle_unconfirmed_opens(APP_VERSION, None, false),
+                Ok(())
+            );
+            assert_eq!(proxy.cancels(), 0);
+
+            // Two restarts keep the guard, also without the new journal.
+            drop(manager);
+            for remove_journal in [false, true] {
+                if remove_journal {
+                    std::fs::remove_file(&journal_path).unwrap();
+                }
+                let restarted = TerminalManager::default();
+                restarted
+                    .set_app_data_dir(&proxy.dir)
+                    .expect("the app data folder should open");
+                assert_eq!(
+                    restarted.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION), true),
+                    Err(UNKNOWN_OPENS_ERROR.to_string())
+                );
+                assert_eq!(
+                    restarted.settle_unconfirmed_opens(APP_VERSION, Some("new"), false),
+                    Ok(())
+                );
+                assert_eq!(unreadable_journals(&proxy.dir), aside, "the bytes stay");
+            }
+        }
+
+        #[test]
+        fn the_boot_id_is_stable() {
+            let first = current_boot_id();
+            if cfg!(any(target_os = "macos", target_os = "linux")) {
+                assert!(first.as_deref().is_some_and(|id| !id.is_empty()));
+            }
+            assert_eq!(current_boot_id(), first);
         }
 
         #[test]
@@ -8848,38 +8953,50 @@ mod tests {
         const ALIVE: &dyn Fn(u32) -> bool = &alive;
         const GONE: &dyn Fn(u32) -> bool = &gone;
 
-        fn ids(pending: &Mutex<Vec<UnconfirmedOpen>>) -> Vec<String> {
-            pending
-                .lock()
-                .unwrap()
-                .iter()
-                .map(|open| open.id.clone())
-                .collect()
+        fn journal(opens: Vec<UnconfirmedOpen>) -> UnconfirmedOpenJournal {
+            let journal = UnconfirmedOpenJournal::default();
+            journal.load(
+                Arc::new(unconfirmed_opens::test_store::MemoryStore::default()),
+                || None,
+                None,
+            );
+            for open in opens {
+                journal.record(open).unwrap();
+            }
+            journal
+        }
+
+        fn settle(
+            journal: &UnconfirmedOpenJournal,
+            client: &mut FakeControl,
+            cli_session_id: &str,
+            is_managed: &dyn Fn(&str) -> bool,
+            is_gone: &dyn Fn(u32) -> bool,
+        ) -> TerminalResult<()> {
+            let opens = journal.opens_of(cli_session_id);
+            settle_unconfirmed_opens_with(journal, opens, client, is_managed, is_gone)
+        }
+
+        fn ids(journal: &UnconfirmedOpenJournal) -> Vec<String> {
+            journal.opens().into_iter().map(|open| open.id).collect()
         }
 
         #[test]
         fn only_a_definitive_answer_settles_an_open_and_only_for_its_conversation() {
-            let pending = Mutex::new(vec![open("a", "cli-a"), open("b", "cli-b")]);
+            let pending = journal(vec![open("a", "cli-a"), open("b", "cli-b")]);
 
             // No answer: the entry stays, whatever the time.
             let mut unreachable = FakeControl::new(
                 7,
                 Err("failed to read supervisor response: connection closed".into()),
             );
-            assert!(settle_unconfirmed_opens_with(
-                &pending,
-                &mut unreachable,
-                "cli-a",
-                NOT_MANAGED,
-                GONE
-            )
-            .is_err());
+            assert!(settle(&pending, &mut unreachable, "cli-a", NOT_MANAGED, GONE).is_err());
             assert_eq!(ids(&pending), ["a", "b"]);
 
             // The supervisor that received it refuses it from now on.
             let mut refused = FakeControl::new(7, Ok(None));
             assert_eq!(
-                settle_unconfirmed_opens_with(&pending, &mut refused, "cli-a", NOT_MANAGED, ALIVE),
+                settle(&pending, &mut refused, "cli-a", NOT_MANAGED, ALIVE),
                 Ok(())
             );
             assert_eq!(refused.cancelled, ["a"], "only this conversation is asked");
@@ -8889,20 +9006,13 @@ mod tests {
 
         #[test]
         fn another_supervisor_settles_an_open_only_when_the_first_one_is_gone() {
-            let pending = Mutex::new(vec![open("a", "cli-a")]);
+            let pending = journal(vec![open("a", "cli-a")]);
             let mut other = FakeControl::new(8, Ok(None));
-            assert!(settle_unconfirmed_opens_with(
-                &pending,
-                &mut other,
-                "cli-a",
-                NOT_MANAGED,
-                ALIVE
-            )
-            .is_err());
+            assert!(settle(&pending, &mut other, "cli-a", NOT_MANAGED, ALIVE).is_err());
             assert!(other.cancelled.is_empty(), "a new supervisor cannot answer");
             assert_eq!(ids(&pending), ["a"]);
             assert_eq!(
-                settle_unconfirmed_opens_with(&pending, &mut other, "cli-a", NOT_MANAGED, GONE),
+                settle(&pending, &mut other, "cli-a", NOT_MANAGED, GONE),
                 Ok(())
             );
             assert!(ids(&pending).is_empty());
@@ -8910,17 +9020,10 @@ mod tests {
 
         #[test]
         fn a_started_late_open_is_closed_unless_a_pane_manages_it() {
-            let pending = Mutex::new(vec![open("a", "cli-a")]);
+            let pending = journal(vec![open("a", "cli-a")]);
             let mut stuck = FakeControl::new(7, Ok(Some(summary("a"))));
             stuck.closes_to = SessionStatus::Running;
-            assert!(settle_unconfirmed_opens_with(
-                &pending,
-                &mut stuck,
-                "cli-a",
-                NOT_MANAGED,
-                ALIVE
-            )
-            .is_err());
+            assert!(settle(&pending, &mut stuck, "cli-a", NOT_MANAGED, ALIVE).is_err());
             assert_eq!(stuck.closed, ["a"]);
             assert!(stuck.removed.is_empty());
             assert_eq!(ids(&pending), ["a"]);
@@ -8929,7 +9032,7 @@ mod tests {
             // while it runs.
             let mut adopted = FakeControl::new(7, Ok(Some(summary("a"))));
             assert_eq!(
-                settle_unconfirmed_opens_with(&pending, &mut adopted, "cli-a", &managed, ALIVE),
+                settle(&pending, &mut adopted, "cli-a", &managed, ALIVE),
                 Err(RUNNING_CONTINUATION_ERROR.to_string())
             );
             assert!(adopted.closed.is_empty());
@@ -8942,16 +9045,16 @@ mod tests {
                 })),
             );
             assert_eq!(
-                settle_unconfirmed_opens_with(&pending, &mut ended, "cli-a", &managed, ALIVE),
+                settle(&pending, &mut ended, "cli-a", &managed, ALIVE),
                 Ok(())
             );
             assert!(ended.closed.is_empty() && ended.removed.is_empty());
             assert!(ids(&pending).is_empty());
 
-            let pending = Mutex::new(vec![open("a", "cli-a")]);
+            let pending = journal(vec![open("a", "cli-a")]);
             let mut running = FakeControl::new(7, Ok(Some(summary("a"))));
             assert_eq!(
-                settle_unconfirmed_opens_with(&pending, &mut running, "cli-a", NOT_MANAGED, ALIVE),
+                settle(&pending, &mut running, "cli-a", NOT_MANAGED, ALIVE),
                 Ok(())
             );
             assert_eq!(running.closed, ["a"]);

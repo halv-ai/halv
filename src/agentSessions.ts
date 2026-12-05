@@ -339,6 +339,8 @@ export const CONTINUATION_CANCELLED_ERROR =
   "The continued Claude session did not start. Its history is saved. Select Resume to try again.";
 export const CONTINUATION_RUNNING_ERROR =
   "The continued Claude session still runs in another Halv pane. Close it there before you resume this conversation.";
+export const CONTINUATION_UNKNOWN_ERROR =
+  "Halv cannot read its record of continued Claude sessions, so it cannot confirm that none of them is still starting. The record is kept and the history is saved. To resume, choose Quit and Stop Agents from the Halv icon in the menu bar, then open Halv again. If this message stays, restart the computer.";
 
 export function resumeErrorMessage(cause: unknown, t: Translate) {
   if (isResumeTranscriptMissing(cause)) {
@@ -352,6 +354,8 @@ export function resumeErrorMessage(cause: unknown, t: Translate) {
       return t("The continued Claude session did not start. Its history is saved. Select Resume to try again.");
     case CONTINUATION_RUNNING_ERROR:
       return t("The continued Claude session still runs in another Halv pane. Close it there before you resume this conversation.");
+    case CONTINUATION_UNKNOWN_ERROR:
+      return t("Halv cannot read its record of continued Claude sessions, so it cannot confirm that none of them is still starting. The record is kept and the history is saved. To resume, choose Quit and Stop Agents from the Halv icon in the menu bar, then open Halv again. If this message stays, restart the computer.");
     default:
       return message;
   }
