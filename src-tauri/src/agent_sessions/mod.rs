@@ -11211,6 +11211,96 @@ mod tests {
             .expect("terminal test session should insert");
     }
 
+    #[test]
+    fn saved_terminal_claude_pin_does_not_infer_the_effective_account() {
+        let path =
+            std::env::temp_dir().join(format!("halv-terminal-pin-{}.sqlite3", new_uuid_v4()));
+        let storage = Storage::open(&path).expect("fixture storage should open");
+        let launch_record = AgentSessionRecord {
+            id: "launch-id",
+            agent_kind: "claude",
+            lane: "claude_subscription",
+            mode: "terminal_embedded",
+            ponytail_mode: None,
+            project_id: None,
+            conversation_id: None,
+            cwd: "/test/project",
+            cli_session_id: Some("original-cli-id"),
+            custom_title: None,
+            default_title: "Claude 1",
+            generated_title: None,
+            ai_vault_title: None,
+            ai_vault_session_id: None,
+            generation: 0,
+            status: "exited",
+            created_at: "2026-12-05T00:00:00Z",
+            last_active_at: "2026-12-05T00:00:00Z",
+            exit_code: Some(0),
+        };
+        // This is also how a release without pins saves the effective account.
+        storage
+            .upsert_agent_session_with_account(&launch_record, Some("test-b"))
+            .unwrap();
+        let mut request = SessionRequest {
+            agent_kind: AgentKind::Claude,
+            lane: SessionLane::ClaudeSubscription,
+            lane_credential_mode: LaneCredentialMode::Resolve,
+            permission_mode_source: PermissionModeSource::Requested(None),
+            cwd: launch_record.cwd.into(),
+            project_id: None,
+            conversation: ConversationTag {
+                id: None,
+                title: None,
+                model: None,
+            },
+            surface_mode: LaunchSurfaceMode::Embedded { cols: 80, rows: 24 },
+            initial_prompt: None,
+            resume_cli_session_id: launch_record.cli_session_id.map(str::to_owned),
+            resume_missing: ResumeMissing::StartFresh,
+            previous_session_id: Some(launch_record.id.into()),
+            title_state: None,
+            account_id: None,
+            validate_conversation: true,
+            apply_title_state: true,
+            touch_conversation_activity: true,
+            discovery_mode: SessionDiscoveryMode::FreshOnly,
+            post_register_failure_mode: PostRegisterFailureMode::LeaveRunning,
+        };
+        assert_eq!(
+            previous_terminal_claude_pin(&storage, &request).unwrap(),
+            None
+        );
+        storage
+            .save_terminal_claude_pin(launch_record.id, "test-b", "read_only")
+            .unwrap();
+        drop(storage);
+        let storage = Storage::open(&path).expect("saved pin should reopen");
+        // A save using the old write shape doesn't touch the additive data.
+        storage
+            .upsert_agent_session_with_account(&launch_record, Some("test-b"))
+            .unwrap();
+        assert_eq!(
+            previous_terminal_claude_pin(&storage, &request).unwrap(),
+            Some(("test-b".into(), "read_only".into()))
+        );
+        request.account_id = Some("test-a".into());
+        assert_eq!(
+            previous_terminal_claude_pin(&storage, &request).unwrap_err(),
+            PINNED_CLAUDE_UNSAFE
+        );
+        request.account_id = None;
+        request.cwd = "/test/other".into();
+        assert!(previous_terminal_claude_pin(&storage, &request).is_err());
+        request.cwd = launch_record.cwd.into();
+        request.resume_cli_session_id = None;
+        assert!(previous_terminal_claude_pin(&storage, &request).is_err());
+        request.resume_cli_session_id = launch_record.cli_session_id.map(str::to_owned);
+        request.initial_prompt = Some("must not replay".into());
+        assert!(previous_terminal_claude_pin(&storage, &request).is_err());
+        drop(storage);
+        fs::remove_file(path).unwrap();
+    }
+
     fn persist_terminal_test_sample(
         storage: &Storage,
         session_id: &str,

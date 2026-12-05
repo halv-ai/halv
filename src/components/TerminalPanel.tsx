@@ -3610,13 +3610,16 @@ export function TerminalPanel({
                       : t("Resume")}
                   </button>
                 ) : null}
-                <button
-                  disabled={resumingSessionIds.has(agentEntry.session.id)}
-                  onClick={() => void recoverAgentTerminal(true)}
-                  type="button"
-                >
-                  {t("Start fresh")}
-                </button>
+                {!agentEntry.session.pinnedAccountId &&
+                !pinnedResumeErrors[agentEntryFallbackPane(agentEntry).paneId] ? (
+                  <button
+                    disabled={resumingSessionIds.has(agentEntry.session.id)}
+                    onClick={() => void recoverAgentTerminal(true)}
+                    type="button"
+                  >
+                    {t("Start fresh")}
+                  </button>
+                ) : null}
               </div>
             ) : null}
             {!agentEntry ? (
