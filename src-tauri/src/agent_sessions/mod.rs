@@ -7096,7 +7096,7 @@ impl Drop for ClaudePaneResumeClaim {
 
 fn previous_terminal_claude_pin(
     storage: &Storage,
-    req: &SessionRequest,
+    req: &mut SessionRequest,
 ) -> AgentSessionResult<Option<TerminalClaudePin>> {
     // A limit continuation is a distinct native-authorized account change.
     // It checks and stops the live source; an ordinary resume never does.
@@ -7107,14 +7107,17 @@ fn previous_terminal_claude_pin(
         return Ok(None);
     };
     let unsafe_resume = || PINNED_CLAUDE_UNSAFE.to_string();
+    let binding = storage
+        .latest_terminal_claude_binding(previous)
+        .map_err(|_| unsafe_resume())?;
     let Some(pin) = storage
-        .terminal_claude_pin(previous)
+        .terminal_claude_pin(&binding)
         .map_err(|_| unsafe_resume())?
     else {
         return Ok(None);
     };
     let row = storage
-        .get_agent_session(previous)
+        .get_agent_session(&binding)
         .map_err(|_| unsafe_resume())?
         .ok_or_else(unsafe_resume)?;
     if req.agent_kind != AgentKind::Claude
@@ -7137,6 +7140,7 @@ fn previous_terminal_claude_pin(
     {
         return Err(unsafe_resume());
     }
+    req.previous_session_id = Some(binding);
     Ok(Some(pin))
 }
 
@@ -7158,7 +7162,7 @@ impl SessionLauncher<'_> {
                 return Err("Ghostty 1.3 or newer with AppleScript access is required".to_string());
             }
         }
-        let previous_pin = previous_terminal_claude_pin(self.storage, &req)?;
+        let previous_pin = previous_terminal_claude_pin(self.storage, &mut req)?;
         let subscription_only = req.limit_continuation.is_some()
             || previous_pin
                 .as_ref()
@@ -12181,16 +12185,28 @@ mod tests {
             limit_continuation: None,
         };
         assert_eq!(
-            previous_terminal_claude_pin(&storage, &request).unwrap(),
+            previous_terminal_claude_pin(&storage, &mut request).unwrap(),
             None
         );
+        // A continuation was committed natively, but the renderer still
+        // points to the original session. Use the confirmed replacement.
+        let replacement = AgentSessionRecord {
+            id: "confirmed-replacement",
+            ..launch_record
+        };
         let pin = TerminalClaudePin {
             account_id: "test-b".into(),
             permission_mode: "read_only".into(),
             subscription_only: true,
         };
         storage
-            .upsert_agent_session_launch(&launch_record, Some("test-b"), None, Some(&pin), None)
+            .upsert_agent_session_launch(
+                &replacement,
+                Some("test-b"),
+                None,
+                Some(&pin),
+                Some(launch_record.id),
+            )
             .unwrap();
         drop(storage);
         let storage = Storage::open(&path).expect("saved pin should reopen");
@@ -12199,23 +12215,24 @@ mod tests {
             .upsert_agent_session_with_account(&launch_record, Some("test-b"))
             .unwrap();
         assert_eq!(
-            previous_terminal_claude_pin(&storage, &request).unwrap(),
+            previous_terminal_claude_pin(&storage, &mut request).unwrap(),
             Some(pin)
         );
+        assert_eq!(request.previous_session_id.as_deref(), Some(replacement.id));
         request.account_id = Some("test-a".into());
         assert_eq!(
-            previous_terminal_claude_pin(&storage, &request).unwrap_err(),
+            previous_terminal_claude_pin(&storage, &mut request).unwrap_err(),
             PINNED_CLAUDE_UNSAFE
         );
         request.account_id = None;
         request.cwd = "/test/other".into();
-        assert!(previous_terminal_claude_pin(&storage, &request).is_err());
+        assert!(previous_terminal_claude_pin(&storage, &mut request).is_err());
         request.cwd = launch_record.cwd.into();
         request.resume_cli_session_id = None;
-        assert!(previous_terminal_claude_pin(&storage, &request).is_err());
+        assert!(previous_terminal_claude_pin(&storage, &mut request).is_err());
         request.resume_cli_session_id = launch_record.cli_session_id.map(str::to_owned);
         request.initial_prompt = Some("must not replay".into());
-        assert!(previous_terminal_claude_pin(&storage, &request).is_err());
+        assert!(previous_terminal_claude_pin(&storage, &mut request).is_err());
         request.initial_prompt = None;
         request.account_id = Some("test-c".into());
         // A live switch must use the separate refusal, Wallet and stop gates.
@@ -12225,7 +12242,7 @@ mod tests {
         ] {
             request.limit_continuation = Some(continuation);
             assert_eq!(
-                previous_terminal_claude_pin(&storage, &request).unwrap(),
+                previous_terminal_claude_pin(&storage, &mut request).unwrap(),
                 None
             );
         }

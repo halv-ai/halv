@@ -1780,13 +1780,14 @@ impl Storage {
         if let Some(pin) = pin {
             transaction.execute(
                 "INSERT INTO terminal_claude_account_pins
-                 (session_id, account_id, permission_mode, subscription_only)
-                 VALUES (?1, ?2, ?3, ?4)",
+                 (session_id, account_id, permission_mode, subscription_only, replaces_session_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![
                     session.id,
                     pin.account_id,
                     pin.permission_mode,
-                    pin.subscription_only
+                    pin.subscription_only,
+                    previous_session_id
                 ],
             )?;
         }
@@ -1845,6 +1846,28 @@ impl Storage {
                 },
             )
             .optional()
+            .map_err(StorageError::from)
+    }
+
+    // A confirmed replacement can reach SQLite before the renderer saves
+    // its new layout. Follow only native links, not matching CLI ids or accounts.
+    pub(crate) fn latest_terminal_claude_binding(&self, previous: &str) -> StorageResult<String> {
+        self.connection
+            .lock()
+            .expect("storage lock poisoned")
+            .query_row(
+                "WITH RECURSIVE successors(id) AS (
+                 SELECT ?1
+                 UNION
+                 SELECT p.session_id FROM terminal_claude_account_pins p
+                 JOIN successors s ON p.replaces_session_id = s.id
+             )
+             SELECT s.id FROM successors s
+             WHERE NOT EXISTS (SELECT 1 FROM terminal_claude_account_pins p
+                               WHERE p.replaces_session_id = s.id)",
+                [previous],
+                |row| row.get(0),
+            )
             .map_err(StorageError::from)
     }
 
@@ -6337,7 +6360,8 @@ pub(crate) fn run_migrations(connection: &Connection) -> StorageResult<()> {
                 session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id) ON DELETE CASCADE,
                 account_id TEXT NOT NULL,
                 permission_mode TEXT NOT NULL,
-                subscription_only INTEGER NOT NULL CHECK (subscription_only IN (0, 1))
+                subscription_only INTEGER NOT NULL CHECK (subscription_only IN (0, 1)),
+                replaces_session_id TEXT UNIQUE CHECK (replaces_session_id <> session_id)
             )",
         )?;
         apply_conversation_agent_backend_migration(connection)?;
