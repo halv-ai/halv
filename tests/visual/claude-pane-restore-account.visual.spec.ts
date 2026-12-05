@@ -329,6 +329,7 @@ const STARTUP_CONVERSATION = PROJECT_TREE_DOCS_CONVERSATION_ID;
 const STARTUP_SCOPE = `halv.terminal-layout.v1:conversation:${STARTUP_CONVERSATION}`;
 const STARTUP_SOURCE = "startup-claude-source";
 const STARTUP_REPLACEMENT = SECOND_DOCS_PANE_ID;
+const STARTUP_CHAIN = "startup-claude-chain";
 const STARTUP_NEIGHBOR = PROJECT_TREE_SESSION_IDS.docs;
 const STARTUP_CLI = "startup-claude-cli";
 const STARTUP_LAYOUT: TerminalPanelLayoutSnapshot = {
@@ -348,6 +349,7 @@ const STARTUP_LAYOUT: TerminalPanelLayoutSnapshot = {
 type StartupOrder = "terminal list first" | "agent store first";
 type CommitTiming = "before restore read" | "between restore read and first list" | "after first pending list";
 type StartupFrame = { panes: string[]; split: string[][] | null };
+type SourceVisibility = "running" | "exited" | "omitted";
 type RestoreSource = Pick<TerminalPaneState, "cwd" | "projectId" | "conversationId" | "sessionId" | "cliSessionId">;
 type TerminalRows = Awaited<ReturnType<Ipc["terminal"]["list"]>>;
 // Optional only so the rejected renderer can run the same fixture with its old list.
@@ -357,6 +359,20 @@ type RestoreList = (args: { scope: string; sources: RestoreSource[] }) => Promis
   heldSourceIds: string[];
   pendingSourceIds: string[];
 }>;
+type StartupListObservation = Omit<Awaited<ReturnType<RestoreList>>, "rows"> & {
+  sources: RestoreSource[];
+  rows: Pick<TerminalRows[number], "id" | "pid" | "status">[];
+  delivered: boolean;
+};
+type LiveSourceProbe = {
+  publishAgents: () => Promise<void>;
+  claim: (sourceId: string) => void;
+  stop: (visibility: Exclude<SourceVisibility, "running">) => Promise<void>;
+  refreshPanel: (sourceId: string) => Promise<void>;
+  commitChainFrom: (sourceId: string) => void;
+  holdNextList: () => void;
+  releaseList: () => void;
+};
 type StartupProbe = {
   agentListReplied: boolean;
   agentPublished: boolean;
@@ -366,13 +382,11 @@ type StartupProbe = {
   restoreReadSource: string | null;
   firstListStarted: boolean;
   publicationAtFirstPanelList: boolean | null;
-  lists: {
-    sources: RestoreSource[];
-    rows: { id: string; pid: number }[];
-    bindings: Awaited<ReturnType<RestoreList>>["bindings"];
-    heldSourceIds: string[];
-    pendingSourceIds: string[];
-  }[];
+  lists: StartupListObservation[];
+  bareReads: number;
+  publishedAgents: string[];
+  sourcePid: number;
+  chainPid: number;
   source: RestoreSource;
   pid: number;
   neighborPid: number;
@@ -387,11 +401,14 @@ type StartupSuccessor = { scope: string; paneId: string; sourceId: string; succe
 type StartupWindow = Window & {
   __installStartupRecoveryProbe: () => Promise<void>;
   __startupRecovery: StartupProbe;
+  __liveSource: LiveSourceProbe;
   __harnessCommittedTerminalSuccessor?: StartupSuccessor;
   __harnessPendingTerminalSuccessor?: StartupSuccessor;
 };
 
-async function observeStartupRecovery(page: Page, order: StartupOrder, timing: CommitTiming) {
+async function observeStartupRecovery(
+  page: Page, order: StartupOrder, timing: CommitTiming, liveSource?: "pending" | "later claim",
+) {
   await page.addInitScript((fixture) => {
     const harness = window as unknown as StartupWindow;
     harness.__installStartupRecoveryProbe = async () => {
@@ -411,6 +428,10 @@ async function observeStartupRecovery(page: Page, order: StartupOrder, timing: C
         cwd: replacement.cwd, projectId: replacement.projectId, conversationId: fixture.conversationId,
         createdAt: fixture.now, lastActiveAt: fixture.now,
       };
+      const sourcePty = { ...replacement, id: fixture.source, pid: replacement.pid + 900 };
+      const chainPty = { ...replacement, id: fixture.chain, pid: replacement.pid + 901 };
+      const sourceAgent: AgentSession = { ...successor, id: sourcePty.id, pid: sourcePty.pid, pinnedAccountId: undefined };
+      let sourceVisibility: SourceVisibility = "running";
       const [first, second] = ["startup-source-pane", "startup-neighbor-pane"];
       const saved: TerminalPanelState = {
         layout: fixture.layout,
@@ -427,7 +448,7 @@ async function observeStartupRecovery(page: Page, order: StartupOrder, timing: C
           scrollback: "", updatedAt: fixture.now,
         })),
       };
-      const link = { scope: fixture.scope, paneId: first, sourceId: fixture.source, successor };
+      let link = { scope: fixture.scope, paneId: first, sourceId: fixture.source, successor };
       localStorage.setItem(`ux-audit.terminal-restore:${fixture.scope}`, JSON.stringify(saved));
       localStorage.setItem(fixture.scope, JSON.stringify(fixture.layout));
       localStorage.setItem("halv.workspace.last-active-conversation.v1", fixture.conversationId);
@@ -439,23 +460,26 @@ async function observeStartupRecovery(page: Page, order: StartupOrder, timing: C
       const publicationGate = new Promise<void>((resolve) => { releaseTerminalLists = resolve; });
       const commitGate = new Promise<void>((resolve) => { releaseCommit = resolve; });
       const commit = () => {
+        sourceVisibility = "omitted";
         delete harness.__harnessPendingTerminalSuccessor;
         harness.__harnessCommittedTerminalSuccessor = link;
         releaseCommit();
       };
       if (fixture.timing === "before restore read") commit();
-      else harness.__harnessPendingTerminalSuccessor = link;
+      else if (fixture.liveSource !== "later claim") harness.__harnessPendingTerminalSuccessor = link;
 
       const { sessionId, cwd, projectId, conversationId, cliSessionId } = saved.panes[0]!;
       const probe: StartupProbe = harness.__startupRecovery = {
         agentListReplied: false, agentPublished: false, probeHeld: false,
         restoreRead: false, scopedList: Boolean(listForRestore), restoreReadSource: null, firstListStarted: false,
         publicationAtFirstPanelList: null, lists: [], source: { sessionId, cwd, projectId, conversationId, cliSessionId },
-        pid: replacement.pid, neighborPid: neighbor.pid, attaches: [], frames: [], writes: [],
+        pid: replacement.pid, neighborPid: neighbor.pid, sourcePid: sourcePty.pid, chainPid: chainPty.pid,
+        bareReads: 0, publishedAgents: [], attaches: [], frames: [], writes: [],
         unexpectedCalls: [], releaseProbe, commit,
       };
+      const initialAgent = fixture.liveSource ? sourceAgent : successor;
       const unsubscribe = agentSessionStore.subscribe(() => {
-        if (!agentSessionStore.getSnapshot().entries.some(({ session }) => session.id === successor.id)) return;
+        if (!agentSessionStore.getSnapshot().entries.some(({ session }) => session.id === initialAgent.id)) return;
         probe.agentPublished = true;
         releaseTerminalLists();
         unsubscribe();
@@ -464,7 +488,11 @@ async function observeStartupRecovery(page: Page, order: StartupOrder, timing: C
       ipc.agent.sessionList = async () => {
         const agents = await listAgents();
         probe.agentListReplied = true;
-        return [...agents, successor];
+        const committed = harness.__harnessCommittedTerminalSuccessor;
+        const agent = !fixture.liveSource ? successor
+          : committed ? committed.successor
+          : sourceVisibility === "running" ? sourceAgent : { ...sourceAgent, status: "exited" as const };
+        return [...agents.filter(({ id }) => !fixture.liveSource || id !== replacement.id), agent];
       };
       const sessionProbe = ipc.agent.sessionProbe;
       let probeReads = 0;
@@ -484,17 +512,75 @@ async function observeStartupRecovery(page: Page, order: StartupOrder, timing: C
         if (fixture.order === "agent store first") await publicationGate;
         if (firstList) probe.publicationAtFirstPanelList = probe.agentPublished;
       };
+      let watchBareReads = false;
+      let nextListGate: Promise<void> | undefined;
+      let releaseList: (() => void) | undefined;
+      const mockPath = "/src/harness/mock-ipc.ts";
+      const emit = async (event: string, payload: unknown) => {
+        const { emitHarnessEvent } = await import(mockPath) as typeof import("../../src/harness/mock-ipc.ts");
+        await emitHarnessEvent(event, payload);
+      };
+      harness.__liveSource = {
+        publishAgents: async () => {
+          await agentSessionStore.refreshSessions();
+          probe.publishedAgents = agentSessionStore.getSnapshot().entries.map(({ session }) => session.id);
+          watchBareReads = true;
+        },
+        claim: (sourceId) => {
+          delete harness.__harnessCommittedTerminalSuccessor;
+          link = sourceId === sourcePty.id ? { ...link, sourceId, successor } : {
+            ...link, sourceId, successor: { ...successor, id: chainPty.id, pid: chainPty.pid },
+          };
+          harness.__harnessPendingTerminalSuccessor = link;
+        },
+        stop: async (visibility) => {
+          sourceVisibility = visibility;
+          await emit("terminal_event", { sessionId: sourcePty.id, sequence: 1, kind: "exit", exitCode: 0 });
+        },
+        // Exercise a renderer refresh listener when no pending poll is armed.
+        // This event is a trigger, not evidence of a Claude binding.
+        refreshPanel: (sourceId) => emit("terminal_continued", { fromSessionId: sourceId, session: neighbor }),
+        commitChainFrom: (sourceId) => {
+          link = { ...link, sourceId, successor: { ...successor, id: chainPty.id, pid: chainPty.pid } };
+          commit();
+        },
+        holdNextList: () => {
+          nextListGate = new Promise<void>((resolve) => { releaseList = resolve; });
+        },
+        releaseList: () => releaseList!(),
+      };
+      const withLiveRows = (rows: TerminalRows): TerminalRows => {
+        if (!fixture.liveSource) return rows;
+        const committed = harness.__harnessCommittedTerminalSuccessor;
+        const pending = harness.__harnessPendingTerminalSuccessor;
+        const visible = rows.filter(({ id }) => id !== replacement.id ||
+          (committed ? committed.successor.id === id : pending?.sourceId === id));
+        if (sourceVisibility !== "omitted") {
+          visible.push(sourceVisibility === "running" ? sourcePty : { ...sourcePty, status: "exited", exitCode: 0 });
+        }
+        if (committed?.successor.id === chainPty.id) visible.push(chainPty);
+        return visible;
+      };
       const recordList = (sources: RestoreSource[], result: Awaited<ReturnType<RestoreList>>) => {
-        probe.lists.push(structuredClone({
-          ...result, sources, rows: result.rows.map(({ id, pid }) => ({ id, pid })),
-        }));
+        const read = structuredClone({
+          ...result, sources, rows: result.rows.map(({ id, pid, status }) => ({ id, pid, status })),
+          delivered: false,
+        });
+        probe.lists.push(read);
+        return read;
       };
       if (listForRestore) {
         scopedTerminal.listForRestore = async (args) => {
           if (args.scope !== fixture.scope) return listForRestore(args);
+          const gate = nextListGate;
+          nextListGate = undefined;
           await beforeScopedList();
-          const result = await listForRestore(args);
-          recordList(args.sources, result);
+          const snapshot = await listForRestore(args);
+          const result = { ...snapshot, rows: withLiveRows(snapshot.rows) };
+          const read = recordList(args.sources, result);
+          // Delay delivery, not capture, so the reply can be stale on purpose.
+          await gate;
+          read.delivered = true;
           return result;
         };
       }
@@ -505,9 +591,17 @@ async function observeStartupRecovery(page: Page, order: StartupOrder, timing: C
         if (legacyPanelList) await beforeScopedList();
         if (fixture.order === "agent store first") await publicationGate;
         const pending = Boolean(harness.__harnessPendingTerminalSuccessor);
-        const result = await listTerminals();
+        if (fixture.liveSource && probe.firstListStarted) probe.bareReads += 1;
+        if (watchBareReads) {
+          // Let the rejected renderer's bare recovery read see the commit,
+          // so it reaches the layout assertions instead of timing out.
+          await commitGate;
+        }
+        const result = withLiveRows(await listTerminals());
         const rows = !listForRestore && pending ? result.filter(({ id }) => id !== successor.id) : result;
-        if (legacyPanelList) recordList([], { rows, bindings: [], heldSourceIds: [], pendingSourceIds: [] });
+        if (legacyPanelList) {
+          recordList([], { rows, bindings: [], heldSourceIds: [], pendingSourceIds: [] }).delivered = true;
+        }
         return rows;
       };
       const restoreRead = ipc.terminal.restoreRead;
@@ -521,9 +615,16 @@ async function observeStartupRecovery(page: Page, order: StartupOrder, timing: C
         }
         return result;
       };
+      const syntheticPty = (id: string) => !fixture.liveSource ? undefined
+        : id === sourcePty.id ? sourcePty : id === chainPty.id ? chainPty : undefined;
+      const resize = ipc.terminal.resize;
+      ipc.terminal.resize = async (args) => {
+        if (!syntheticPty(args.sessionId)) await resize(args);
+      };
       const attach = ipc.terminal.attach;
       ipc.terminal.attach = async (args) => {
-        const result = await attach(args);
+        const pty = syntheticPty(args.sessionId);
+        const result = pty ? { session: pty, sequence: 0, scrollback: "$ startup fixture\r\n" } : await attach(args);
         probe.attaches.push({ sessionId: result.session.id, pid: result.session.pid });
         return result;
       };
@@ -564,9 +665,9 @@ async function observeStartupRecovery(page: Page, order: StartupOrder, timing: C
       });
     };
   }, {
-    order, timing, ipcPath: IPC_PATH, now: FIXED_VISUAL_NOW, scope: STARTUP_SCOPE, layout: STARTUP_LAYOUT,
+    order, timing, liveSource, ipcPath: IPC_PATH, now: FIXED_VISUAL_NOW, scope: STARTUP_SCOPE, layout: STARTUP_LAYOUT,
     conversationId: STARTUP_CONVERSATION, cliSessionId: STARTUP_CLI,
-    source: STARTUP_SOURCE, replacement: STARTUP_REPLACEMENT, neighbor: STARTUP_NEIGHBOR,
+    source: STARTUP_SOURCE, replacement: STARTUP_REPLACEMENT, chain: STARTUP_CHAIN, neighbor: STARTUP_NEIGHBOR,
   });
   await page.route("**/src/harness/entry.ts", async (route) => {
     const response = await route.fetch();
@@ -640,7 +741,7 @@ for (const order of ["terminal list first", "agent store first"] as const) {
         expect(first.restoreReadSource, "restore read captured the original source").toBe(STARTUP_SOURCE);
       }
       expect(firstList.rows.filter(({ id }) => id === STARTUP_REPLACEMENT))
-        .toEqual(pending ? [] : [{ id: STARTUP_REPLACEMENT, pid: first.pid }]);
+        .toEqual(pending ? [] : [{ id: STARTUP_REPLACEMENT, pid: first.pid, status: "running" }]);
       if (first.scopedList && timing !== "before restore read") {
         expect(firstList.sources).toContainEqual(first.source);
         expect(firstList.bindings).toEqual(pending ? [] : [binding]);
@@ -694,3 +795,254 @@ for (const order of ["terminal list first", "agent store first"] as const) {
     });
   }
 }
+
+function startupPane(page: Page, sessionId: string) {
+  return page.locator(`[data-terminal-scope="${STARTUP_SCOPE}"] .terminal-pane[data-terminal-session-id="${sessionId}"]`);
+}
+
+async function expectStartupAttach(page: Page, sessionId: string) {
+  await expect(startupPane(page, sessionId)).toHaveAttribute("data-terminal-scene-complete", "true");
+}
+
+async function openLiveStartup(page: Page, initial: "pending" | "later claim" = "pending") {
+  await observeStartupRecovery(page, "agent store first", "after first pending list", initial);
+  await openVisualState(page, "workspace-tabs-dark", "flags=projectTree&ghostty=off&panes=1");
+  await expectStartupAttach(page, STARTUP_SOURCE);
+  await expectStartupAttach(page, STARTUP_NEIGHBOR);
+  const first = await startupSnapshot(page);
+  expect(first.publicationAtFirstPanelList).toBe(true);
+  expectPendingSource(first.lists[0], first.source, "running", first.sourcePid, initial === "pending");
+  expect(first.frames).toEqual([startupFrame(STARTUP_SOURCE)]);
+  expectStartupWrites(first.writes, [STARTUP_SOURCE]);
+  expect(first.unexpectedCalls).toEqual([]);
+  return first;
+}
+
+function expectPendingSource(
+  read: StartupListObservation | undefined, source: RestoreSource, visibility: SourceVisibility, pid: number, pending = true,
+) {
+  expect(read, "scoped source snapshot").toMatchObject({
+    delivered: true,
+    sources: [source],
+    bindings: [],
+    heldSourceIds: pending ? [source.sessionId] : [],
+    pendingSourceIds: pending ? [source.sessionId] : [],
+  });
+  expect(read!.rows.filter(({ id }) => id === source.sessionId)).toEqual(
+    visibility === "omitted" ? [] : [{ id: source.sessionId, pid, status: visibility }],
+  );
+  const successor = source.sessionId === STARTUP_REPLACEMENT ? STARTUP_CHAIN : STARTUP_REPLACEMENT;
+  expect(read!.rows.some(({ id }) => id === successor), "uncommitted successor is hidden").toBe(false);
+}
+
+function expectStartupBinding(
+  read: StartupListObservation | undefined, source: RestoreSource, sessionId: string, pid: number, delivered = true,
+) {
+  expect.soft(read, `scoped binding from ${source.sessionId} to ${sessionId}`).toMatchObject({
+    delivered,
+    sources: [source],
+    rows: expect.arrayContaining([{ id: sessionId, pid, status: "running" }]),
+    bindings: [{ sourceSessionId: source.sessionId, sessionId, cliSessionId: STARTUP_CLI }],
+    heldSourceIds: [],
+    pendingSourceIds: [],
+  });
+  expect.soft(read?.rows.some(({ id }) => id === source.sessionId), "committed source is suppressed").toBe(false);
+}
+
+async function commitStartupBinding(page: Page, sessionId = STARTUP_REPLACEMENT) {
+  await page.evaluate(() => (window as unknown as StartupWindow).__startupRecovery.commit());
+  await expectStartupAttach(page, sessionId);
+  return startupSnapshot(page);
+}
+
+function expectLiveStartupRecovery(final: Awaited<ReturnType<typeof startupSnapshot>>, phases: string[]) {
+  expect.soft(final.frames, "every nonempty layout keeps the same two leaves in order").toEqual(phases.map(startupFrame));
+  expectStartupWrites(final.writes, phases);
+  const livePids = new Map([
+    [STARTUP_SOURCE, final.sourcePid], [STARTUP_REPLACEMENT, final.pid],
+    [STARTUP_CHAIN, final.chainPid], [STARTUP_NEIGHBOR, final.neighborPid],
+  ]);
+  const expected = [...phases, STARTUP_NEIGHBOR].map((sessionId) => ({ sessionId, pid: livePids.get(sessionId) }));
+  expect.soft(final.attaches, "each pane attaches to its original simulated PTY").toEqual(expect.arrayContaining(expected));
+  expect.soft(final.attaches.every((row) => expected.some(({ sessionId, pid }) =>
+    row.sessionId === sessionId && row.pid === pid)), "no foreign session or PID is attached").toBe(true);
+  expect(final.unexpectedCalls, "no Open, Resume or replay").toEqual([]);
+}
+
+for (const publishAgents of [false, true]) {
+  test(`a live Claude source rebinds in place ${publishAgents ? "after an agent-store refresh" : "without an agent-store refresh"}`, async ({ page }) => {
+    const first = await openLiveStartup(page);
+    if (publishAgents) {
+      await page.evaluate(() => (window as unknown as StartupWindow).__liveSource.publishAgents());
+      const published = await startupSnapshot(page);
+      expect(published.publishedAgents).toContain(STARTUP_SOURCE);
+      expect(published.publishedAgents).not.toContain(STARTUP_REPLACEMENT);
+      // Wait for a read after publication, not a timer delay. A bare read is
+      // allowed to reach the assertions, but cannot prove a committed binding.
+      await page.waitForFunction(({ reads, bare }) => {
+        const probe = (window as unknown as StartupWindow).__startupRecovery;
+        return probe.lists.slice(reads).some(({ delivered }) => delivered) || probe.bareReads > bare;
+      }, { reads: published.lists.length, bare: first.bareReads });
+    }
+    const final = await commitStartupBinding(page);
+    expectStartupBinding(final.lists.find(({ bindings }) => bindings.length > 0), first.source, STARTUP_REPLACEMENT, first.pid);
+    expectLiveStartupRecovery(final, [STARTUP_SOURCE, STARTUP_REPLACEMENT]);
+  });
+}
+
+async function stopPendingStartupSource(page: Page, visibility: "exited" | "omitted") {
+  const index = await page.evaluate(async (visibility) => {
+    const { __startupRecovery, __liveSource } = window as unknown as StartupWindow;
+    const index = __startupRecovery.lists.length;
+    await __liveSource.stop(visibility);
+    return index;
+  }, visibility);
+  await page.waitForFunction(({ index, visibility }) => {
+    const probe = (window as unknown as StartupWindow).__startupRecovery;
+    return probe.lists.slice(index).some((read) => {
+      const row = read.rows.find(({ id }) => id === probe.source.sessionId);
+      return read.delivered && (visibility === "omitted" ? !row : row?.status === "exited");
+    });
+  }, { index, visibility });
+  const stopped = await startupSnapshot(page);
+  const read = stopped.lists.slice(index).find(({ rows }) => visibility === "omitted"
+    ? !rows.some(({ id }) => id === STARTUP_SOURCE)
+    : rows.some(({ id, status }) => id === STARTUP_SOURCE && status === "exited"));
+  expectPendingSource(read, stopped.source, visibility, stopped.sourcePid);
+  expectLiveStartupRecovery(stopped, [STARTUP_SOURCE]);
+}
+
+for (const visibility of ["exited", "omitted"] as const) {
+  test(`a stopped Claude source stays in its split while it is ${visibility === "exited" ? "listed as exited" : "omitted from IPC"}`, async ({ page }) => {
+    const first = await openLiveStartup(page);
+    await stopPendingStartupSource(page, visibility);
+    const final = await commitStartupBinding(page);
+    expectStartupBinding(final.lists.find(({ bindings }) => bindings.length > 0), first.source, STARTUP_REPLACEMENT, first.pid);
+    expectLiveStartupRecovery(final, [STARTUP_SOURCE, STARTUP_REPLACEMENT]);
+  });
+}
+
+async function admitStartupClaim(page: Page, source: RestoreSource, pid: number) {
+  const marker = await page.evaluate(async (sourceId) => {
+    const { __startupRecovery, __liveSource } = window as unknown as StartupWindow;
+    const marker = { index: __startupRecovery.lists.length, bare: __startupRecovery.bareReads };
+    __liveSource.claim(sourceId);
+    await __liveSource.refreshPanel(sourceId);
+    return marker;
+  }, source.sessionId);
+  await page.waitForFunction(({ index, bare }) => {
+    const probe = (window as unknown as StartupWindow).__startupRecovery;
+    return probe.lists.slice(index).some(({ delivered }) => delivered) || probe.bareReads > bare;
+  }, marker);
+  const claimed = await startupSnapshot(page);
+  expectPendingSource(claimed.lists[marker.index], source, "running", pid);
+  return claimed;
+}
+
+test("an earlier no-hold read does not lose a later Claude claim on the live source", async ({ page }) => {
+  const first = await openLiveStartup(page, "later claim");
+  const claimed = await admitStartupClaim(page, first.source, first.sourcePid);
+  expectLiveStartupRecovery(claimed, [STARTUP_SOURCE]);
+  const final = await commitStartupBinding(page);
+  expectStartupBinding(final.lists.find(({ bindings }) => bindings.length > 0), first.source, STARTUP_REPLACEMENT, first.pid);
+  expectLiveStartupRecovery(final, [STARTUP_SOURCE, STARTUP_REPLACEMENT]);
+});
+
+test("a recovered Claude successor can itself be replaced in the original leaf", async ({ page }) => {
+  const first = await openLiveStartup(page);
+  const recovered = await commitStartupBinding(page);
+  expectStartupBinding(recovered.lists.find(({ bindings }) => bindings.length > 0), first.source, STARTUP_REPLACEMENT, first.pid);
+  expectLiveStartupRecovery(recovered, [STARTUP_SOURCE, STARTUP_REPLACEMENT]);
+  await page.evaluate(() => (window as unknown as StartupWindow).__liveSource.publishAgents());
+  const published = await startupSnapshot(page);
+  expect(published.publishedAgents).toContain(STARTUP_REPLACEMENT);
+  const source = { ...first.source, sessionId: STARTUP_REPLACEMENT };
+  await admitStartupClaim(page, source, first.pid);
+  const final = await commitStartupBinding(page, STARTUP_CHAIN);
+  expectStartupBinding(final.lists.find(({ bindings }) => bindings.some(({ sessionId }) => sessionId === STARTUP_CHAIN)),
+    source, STARTUP_CHAIN, first.chainPid);
+  expectLiveStartupRecovery(final, [STARTUP_SOURCE, STARTUP_REPLACEMENT, STARTUP_CHAIN]);
+});
+
+test("a stale scoped Claude binding does not recreate a pane closed before delivery", async ({ page }) => {
+  const first = await openLiveStartup(page);
+  await stopPendingStartupSource(page, "exited");
+  await page.evaluate(() => {
+    const { __startupRecovery, __liveSource } = window as unknown as StartupWindow;
+    __liveSource.holdNextList();
+    __startupRecovery.commit();
+  });
+  await page.waitForFunction(() => (window as unknown as StartupWindow).__startupRecovery.lists.some(({ delivered }) => !delivered));
+  const captured = await startupSnapshot(page);
+  expectStartupBinding(captured.lists.find(({ delivered }) => !delivered), first.source, STARTUP_REPLACEMENT, first.pid, false);
+  await startupPane(page, STARTUP_SOURCE).locator(".terminal-exit-card").getByRole("button", { name: "Close pane", exact: true }).click();
+  await expect(startupPane(page, STARTUP_SOURCE)).toHaveCount(0);
+  const closed = await startupSnapshot(page);
+  expect(closed.frames).toEqual([startupFrame(STARTUP_SOURCE), { panes: [STARTUP_NEIGHBOR], split: null }]);
+  const closeWrite = closed.writes.findIndex(({ panes }) => panes.length === 1);
+  expect(closeWrite).toBeGreaterThan(0);
+  expectStartupWrites(closed.writes.slice(0, closeWrite), [STARTUP_SOURCE]);
+  for (const { layout, panes } of closed.writes.slice(closeWrite)) {
+    expect(layout).toEqual({
+      ...STARTUP_LAYOUT, activeLeafId: "startup-neighbor-pane",
+      tabs: [{ tabId: "startup-tab", root: { type: "leaf", leafId: "startup-neighbor-pane" } }],
+    });
+    expect(panes).toMatchObject([{ paneId: "startup-neighbor-pane", sessionId: STARTUP_NEIGHBOR }]);
+  }
+  await page.evaluate(() => (window as unknown as StartupWindow).__liveSource.releaseList());
+  const final = await startupSnapshot(page);
+  expectStartupBinding(final.lists.find(({ bindings }) => bindings.length > 0), first.source, STARTUP_REPLACEMENT, first.pid);
+  expect(final.frames).toEqual(closed.frames);
+  expect(final.writes).toEqual(closed.writes);
+  expect(final.attaches).toEqual(closed.attaches);
+  expect(final.unexpectedCalls, "no Open, Resume or replay after close").toEqual([]);
+});
+
+test("a newer Claude rebind wins over an older scoped reply", async ({ page }) => {
+  const first = await openLiveStartup(page);
+  await page.evaluate(() => {
+    const { __startupRecovery, __liveSource } = window as unknown as StartupWindow;
+    __liveSource.holdNextList();
+    __startupRecovery.commit();
+  });
+  await page.waitForFunction(() => (window as unknown as StartupWindow).__startupRecovery.lists.some(({ delivered }) => !delivered));
+  const captured = await startupSnapshot(page);
+  expectStartupBinding(captured.lists.find(({ delivered }) => !delivered), first.source, STARTUP_REPLACEMENT, first.pid, false);
+  await page.evaluate(async () => {
+    const { __startupRecovery, __liveSource } = window as unknown as StartupWindow;
+    __liveSource.commitChainFrom(__startupRecovery.source.sessionId);
+    await __liveSource.refreshPanel(__startupRecovery.source.sessionId);
+  });
+  await expectStartupAttach(page, STARTUP_CHAIN);
+  await page.evaluate(() => (window as unknown as StartupWindow).__liveSource.releaseList());
+  const final = await startupSnapshot(page);
+  expectStartupBinding(final.lists.find(({ bindings }) => bindings.some(({ sessionId }) => sessionId === STARTUP_CHAIN)),
+    first.source, STARTUP_CHAIN, first.chainPid);
+  expectLiveStartupRecovery(final, [STARTUP_SOURCE, STARTUP_CHAIN]);
+});
+
+test("a scoped Claude reply cannot publish after leaving its panel", async ({ page }) => {
+  const first = await openLiveStartup(page);
+  await page.evaluate(() => {
+    const { __startupRecovery, __liveSource } = window as unknown as StartupWindow;
+    __liveSource.holdNextList();
+    __startupRecovery.commit();
+  });
+  await page.waitForFunction(() => (window as unknown as StartupWindow).__startupRecovery.lists.some(({ delivered }) => !delivered));
+  const captured = await startupSnapshot(page);
+  expectStartupBinding(captured.lists.find(({ delivered }) => !delivered), first.source, STARTUP_REPLACEMENT, first.pid, false);
+  // Switching chats retains terminal panels. The browser surface actually
+  // unmounts them, so the old scope must not publish when its read returns.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("combobox", { name: "Search commands" }).fill("browser");
+  await page.locator('[id="halv-command-option-workspace.browser"]').click();
+  await expect(page.locator(`[data-terminal-scope="${STARTUP_SCOPE}"]`)).toHaveCount(0);
+  const left = await startupSnapshot(page);
+  await page.evaluate(() => (window as unknown as StartupWindow).__liveSource.releaseList());
+  const final = await startupSnapshot(page);
+  expect(final.writes).toEqual(left.writes);
+  expect(final.frames).toEqual(left.frames);
+  expect(final.attaches.filter(({ sessionId }) => sessionId === STARTUP_REPLACEMENT)).toEqual([]);
+  expect(final.unexpectedCalls).toEqual([]);
+});

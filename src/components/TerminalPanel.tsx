@@ -78,6 +78,7 @@ import {
   resumeLaneForTerminalPane,
   supervisorReplayNotice,
   terminalPaneResolvedTitle,
+  terminalPaneStateInput,
   terminalPaneTitleState,
   type TerminalPaneState,
   type TerminalPanelState,
@@ -486,7 +487,15 @@ function writeStoredLayout(key: string, layout: TerminalPanelLayoutSnapshot) {
   }
 }
 
-// Restored panes without a backend row, as sessions for the owner list.
+function currentClaudeAnchors(
+  anchors: Record<string, TerminalPaneState>,
+  paneSessionIds: Record<string, string>,
+) {
+  return Object.fromEntries(Object.entries(anchors).filter(([paneId, pane]) =>
+    paneSessionIds[paneId] === pane.sessionId,
+  ));
+}
+
 function claudeRestoreSource({ sessionId, cwd, projectId, conversationId, cliSessionId }: TerminalPaneState) {
   return { sessionId, cwd, projectId, conversationId, cliSessionId };
 }
@@ -713,6 +722,10 @@ export function TerminalPanel({
   const paneSessionIdsRef = useRef(paneSessionIds);
   const restoredPanesRef = useRef(restoredPanes);
   const resumeFallbackPanesRef = useRef(resumeFallbackPanes);
+  // The scoped list needs the exact launch bound to a leaf even after attach
+  // and agent metadata hydration remove that leaf's display fallbacks.
+  const claudeRestoreAnchorsRef = useRef<Record<string, TerminalPaneState>>({});
+  const supersededClaudeLaunchesRef = useRef(new Set<string>());
   const resumingSessionIdsRef = useRef(resumingSessionIds);
   const sessionsRef = useRef(sessions);
   const onSessionsChangedRef = useRef(onSessionsChanged);
@@ -1041,7 +1054,11 @@ export function TerminalPanel({
     setPaneSessionIds({});
     paneSessionIdsRef.current = {};
     setRestoredPanes({});
+    restoredPanesRef.current = {};
     setResumeFallbackPanes({});
+    resumeFallbackPanesRef.current = {};
+    claudeRestoreAnchorsRef.current = {};
+    supersededClaudeLaunchesRef.current.clear();
     setResumeFailures({});
     resumeFailuresRef.current = {};
     setPinnedResumeErrors({});
@@ -1099,6 +1116,9 @@ export function TerminalPanel({
           paneSessionIdsRef.current = restored.paneSessionIds;
           restoredPanesRef.current = restored.panes;
           setRestoredPanes(restored.panes);
+          claudeRestoreAnchorsRef.current = Object.fromEntries(
+            Object.entries(restored.panes).filter(([, pane]) => pane.agentKind === "claude"),
+          );
           setSessionTitles(
             Object.fromEntries(
               Object.entries(restored.panes).map(([paneId, pane]) => [
@@ -1123,6 +1143,7 @@ export function TerminalPanel({
       });
     return () => {
       disposed = true;
+      refreshTicketRef.current += 1;
     };
   }, [claimed, savesPanes, storageKey]);
 
@@ -1152,7 +1173,10 @@ export function TerminalPanel({
       paneSessionIds,
       agentEntries: agentSessionsState.entries,
       restoredPanes,
-      resumeFallbackPanes,
+      resumeFallbackPanes: {
+        ...currentClaudeAnchors(claudeRestoreAnchorsRef.current, paneSessionIds),
+        ...resumeFallbackPanes,
+      },
       laneOptions: agentSessionsState.laneOptions,
     });
     // The poller commits entries every few seconds; identical payloads
@@ -1213,6 +1237,8 @@ export function TerminalPanel({
         .filter(
           ([paneId, pane]) =>
             pane.cliSessionId &&
+            (pane.agentKind !== "claude" ||
+              (refreshedKey === storageKey && !bindingHold.held.has(pane.sessionId))) &&
             liveCliSessionIds.has(pane.cliSessionId) &&
             // A resume in flight still owns its current session binding.
             !resumingSessionIds.has(
@@ -1274,7 +1300,7 @@ export function TerminalPanel({
     );
     paneSessionIdsRef.current = nextPaneSessionIds;
     setPaneSessionIds(nextPaneSessionIds);
-  }, [agentSessionsState.entries, resumingSessionIds]);
+  }, [agentSessionsState.entries, bindingHold, refreshedKey, resumingSessionIds, storageKey]);
 
   // A new shell tab opens its first shell once, when the panel has read its
   // scope and found no pane. A reload of an empty tab shows "Open shell".
@@ -1358,10 +1384,22 @@ export function TerminalPanel({
       const scopeKey = storageKeyRef.current;
       if (resumeGuardRef.current.active() || closingGuardRef.current) return [];
       const ticket = ++refreshTicketRef.current;
-      const saved = { ...resumeFallbackPanesRef.current, ...restoredPanesRef.current };
-      const sources = Object.values(saved).filter((pane) =>
-        pane.agentKind === "claude" && pane.sessionId === paneSessionIdsRef.current[pane.paneId],
-      );
+      const agentState = agentSessionStore.getSnapshot();
+      const sources = Object.entries(paneSessionIdsRef.current).flatMap<TerminalPaneState>(([paneId, sessionId]) => {
+        const anchor = claudeRestoreAnchorsRef.current[paneId];
+        const entry = agentState.entries.find(({ session }) => session.id === sessionId) ?? null;
+        if (anchor?.sessionId === sessionId) {
+          return [{ ...anchor, cliSessionId: anchor.cliSessionId ?? entry?.session.cliSessionId ?? null }];
+        }
+        const row = sessionsRef.current.find(({ id }) => id === sessionId);
+        if (row?.agentKind !== "claude") return [];
+        return [{
+          ...terminalPaneStateInput(row, entry, null, agentState.laneOptions, paneId),
+          agentKind: "claude", conversationId: row.conversationId ?? null,
+          scrollback: "", updatedAt: row.startedAt,
+        }];
+      });
+      claudeRestoreAnchorsRef.current = Object.fromEntries(sources.map((pane) => [pane.paneId, pane]));
       const snapshot = sources.length > 0
         ? await ipc.terminal.listForRestore({ scope: scopeKey, sources: sources.map(claudeRestoreSource) })
         : null;
@@ -1375,31 +1413,44 @@ export function TerminalPanel({
       ) {
         return [];
       }
-      let pendingBindings: ReadonlySet<string> = new Set();
+      let bindingHolds = new Set<string>();
+      let pendingBindings = new Set<string>();
+      const suppressed = supersededClaudeLaunchesRef.current;
       if (snapshot) {
-        const held = new Set(snapshot.heldSourceIds);
-        const pending = new Set(snapshot.pendingSourceIds);
+        const isCurrent = (pane: TerminalPaneState) =>
+          paneSessionIdsRef.current[pane.paneId] === pane.sessionId &&
+          !dismissedSessionIdsRef.current.has(pane.sessionId);
+        const currentSources = new Set(sources.filter(isCurrent).map(({ sessionId }) => sessionId));
+        const held = new Set(snapshot.heldSourceIds.filter((id) => currentSources.has(id)));
+        const pending = new Set(snapshot.pendingSourceIds.filter((id) => currentSources.has(id)));
         const rebound: Record<string, TerminalPaneState> = {};
-        const suppressed = new Set<string>();
         for (const binding of snapshot.bindings) {
           const source = sources.find((pane) => pane.sessionId === binding.sourceSessionId);
-          if (!source || paneSessionIdsRef.current[source.paneId] !== source.sessionId ||
-              dismissedSessionIdsRef.current.has(source.sessionId)) {
-            // A close or local replacement can win while the list is in flight.
-            // Do not let a late reply attach a new leaf for a closed source.
-            if (!paneIdForSession(paneSessionIdsRef.current, binding.sessionId)) suppressed.add(binding.sessionId);
+          const owner = paneIdForSession(paneSessionIdsRef.current, binding.sessionId);
+          if (!source || !isCurrent(source)) {
+            // A close or local replacement won. Do not rediscover this reply
+            // as a new leaf, or hide a leaf that already owns the destination.
+            if (!owner) suppressed.add(binding.sessionId);
+            continue;
+          }
+          if (owner && owner !== source.paneId) {
+            held.add(source.sessionId);
             continue;
           }
           rebound[source.paneId] = {
-            ...source, sessionId: binding.sessionId, cliSessionId: binding.cliSessionId, scrollback: "",
+            ...(resumeFallbackPanesRef.current[source.paneId]?.sessionId === source.sessionId
+              ? resumeFallbackPanesRef.current[source.paneId] : source),
+            sessionId: binding.sessionId, cliSessionId: binding.cliSessionId,
+            laneKind: "claudeSubscription", scrollback: "",
           };
           paneSessionIdsRef.current = bindPaneToSession(paneSessionIdsRef.current, source.paneId, binding.sessionId);
           suppressed.add(source.sessionId);
-          if (held.has(source.sessionId)) held.add(binding.sessionId);
-          if (pending.has(source.sessionId)) pending.add(binding.sessionId);
+          if (held.delete(source.sessionId)) held.add(binding.sessionId);
+          if (pending.delete(source.sessionId)) pending.add(binding.sessionId);
         }
         const reboundIds = Object.keys(rebound);
         if (reboundIds.length > 0) {
+          claudeRestoreAnchorsRef.current = { ...claudeRestoreAnchorsRef.current, ...rebound };
           restoredPanesRef.current = { ...restoredPanesRef.current, ...rebound };
           setRestoredPanes(restoredPanesRef.current);
           resumeFallbackPanesRef.current = omitPaneIds(resumeFallbackPanesRef.current, reboundIds);
@@ -1412,12 +1463,11 @@ export function TerminalPanel({
             ...Object.fromEntries(Object.values(rebound).map((pane) => [pane.sessionId, terminalPaneResolvedTitle(pane)])),
           }));
         }
-        listedRows = listedRows.filter(({ id }) => !suppressed.has(id));
-        // Drop a previously attached source in the same publication as its successor.
-        if (suppressed.size > 0) setSessions((current) => current.filter(({ id }) => !suppressed.has(id)));
+        bindingHolds = held;
         pendingBindings = pending;
-        setBindingHold({ held, pending });
       }
+      setBindingHold({ held: bindingHolds, pending: pendingBindings });
+      listedRows = listedRows.filter(({ id }) => !suppressed.has(id));
       // A shell that continues an ended agent takes over the agent's pane.
       // The new binding must exist before the stale-restore cleanup and the
       // row filter below.
@@ -1524,10 +1574,21 @@ export function TerminalPanel({
       rows.push(...detachedRows.filter((session) =>
         !listedIds.has(session.id) && !isPanelLoginTerminal(session.id),
       ));
+      // The source can disappear from the list between Stop and commit. Keep
+      // its leaf during the hold without turning it into a new auto-Resume.
+      const visibleIds = new Set(rows.map(({ id }) => id));
+      for (const [paneId, pane] of Object.entries(claudeRestoreAnchorsRef.current)) {
+        if (paneSessionIdsRef.current[paneId] !== pane.sessionId ||
+            !bindingHolds.has(pane.sessionId) || visibleIds.has(pane.sessionId)) continue;
+        const previous = sessionsRef.current.find(({ id }) => id === pane.sessionId);
+        rows.push(previous ?? restoredTerminalSession(pane));
+      }
       const reconciledPanes = reconcileListedTerminalPanes(
         rows,
         paneSessionIdsRef.current,
-        restoredPanesRef.current,
+        Object.fromEntries(Object.entries(restoredPanesRef.current).filter(([, pane]) =>
+          !bindingHolds.has(pane.sessionId),
+        )),
         agentEntries,
         expectedTerminalSessionIds,
       );
@@ -1540,6 +1601,7 @@ export function TerminalPanel({
       // Keep the pane while its session changes or remains locally live.
       const rowIds = new Set(rows.map((session) => session.id));
       const preservedRow = (session: TerminalSession) =>
+        !suppressed.has(session.id) &&
         !dismissedSessionIdsRef.current.has(session.id) &&
         !rowIds.has(session.id) &&
         (resumingSessionIdsRef.current.has(session.id) ||
@@ -1665,6 +1727,8 @@ export function TerminalPanel({
     }
     const exitedAt = new Date(exitedAtMs).toISOString();
     const paneId = attempt.pane.paneId;
+    const currentId = paneSessionIdsRef.current[paneId];
+    if (currentId !== attempt.pane.sessionId && currentId !== sessionId) return false;
     const failedPane: TerminalPaneState = {
       ...attempt.pane,
       sessionId,
@@ -2971,18 +3035,24 @@ export function TerminalPanel({
       setError(t("The terminal pane is unavailable."));
       return;
     }
-    const agentState = agentSessionStore.getSnapshot();
-    const closeSnapshot: TerminalCloseSnapshot = {
-      scope: storageKeyRef.current,
-      layout: layoutRef.current,
-      sessions: sessionsRef.current,
-      paneSessionIds: paneSessionIdsRef.current,
-      agentEntries: agentState.entries,
-      laneOptions: agentState.laneOptions,
-      restoredPanes: restoredPanesRef.current,
-      resumeFallbackPanes: resumeFallbackPanesRef.current,
-      excludedPaneIds: new Set([paneId]),
+    const captureCloseSnapshot = (): TerminalCloseSnapshot => {
+      const agentState = agentSessionStore.getSnapshot();
+      return {
+        scope: storageKeyRef.current,
+        layout: layoutRef.current,
+        sessions: sessionsRef.current,
+        paneSessionIds: paneSessionIdsRef.current,
+        agentEntries: agentState.entries,
+        laneOptions: agentState.laneOptions,
+        restoredPanes: restoredPanesRef.current,
+        resumeFallbackPanes: {
+          ...currentClaudeAnchors(claudeRestoreAnchorsRef.current, paneSessionIdsRef.current),
+          ...resumeFallbackPanesRef.current,
+        },
+        excludedPaneIds: new Set([paneId]),
+      };
     };
+    const closeSnapshot = captureCloseSnapshot();
     if (
       session.status === "running" &&
       options.prompt !== false &&
@@ -3095,7 +3165,12 @@ export function TerminalPanel({
 
       try {
         if (savesPanes) {
-          const payload = await writeClosedTerminalRestore(closeSnapshot, {
+          // A different leaf may have rebound while this close waited for
+          // the PTY. Do not overwrite its new binding with the old snapshot.
+          const writeSnapshot = storageKeyRef.current === closeSnapshot.scope
+            ? captureCloseSnapshot()
+            : closeSnapshot;
+          const payload = await writeClosedTerminalRestore(writeSnapshot, {
             writeLayout: writeStoredLayout,
             writeRestore: (value) => ipc.terminal.restoreWrite(value),
           });
@@ -3314,7 +3389,10 @@ export function TerminalPanel({
       agentEntries: agentState.entries,
       laneOptions: agentState.laneOptions,
       restoredPanes: restoredPanesRef.current,
-      resumeFallbackPanes: resumeFallbackPanesRef.current,
+      resumeFallbackPanes: {
+        ...currentClaudeAnchors(claudeRestoreAnchorsRef.current, paneSessionIdsRef.current),
+        ...resumeFallbackPanesRef.current,
+      },
     };
     const payload = options.park
       ? parkedTerminalRestorePayload(snapshot)
