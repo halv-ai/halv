@@ -81,11 +81,11 @@ for (const theme of ["dark", "light"] as const) {
   test(`switching tabs never shows the previous conversation or moves the layout (${theme})`, async ({ page }) => {
     await openWorkspaceTabs(page, theme);
     // A chat conversation and an agent conversation share the strip.
-    await openFromSearch(page, "release verification", "Release checklist");
+    const composer = page.getByRole("textbox", { name: "Message" });
+    await openFromSearch(page, "release verification", "Release checklist", { focusTarget: composer });
     await expect(activeTab(page)).toHaveText("Release checklist");
     await page.getByRole("button", { name: "New tab" }).click();
     await page.getByRole("menuitem", { name: "Text conversation" }).click();
-    const composer = page.getByRole("textbox", { name: "Message" });
     await composer.pressSequentially("Draft the release notes", { delay: 5 });
     await expect(activeTab(page)).toHaveText("Draft the release notes");
 
@@ -166,6 +166,7 @@ for (const theme of ["dark", "light"] as const) {
     await expect(activeTab(page)).toHaveText("Release checklist");
     await expect(activeTab(page).locator('[data-agent-kind="chat"]')).toBeVisible();
     // The search hit stays in the sidebar; the message shows in the body.
+    await expect(page.getByRole("searchbox", { name: "Search conversations" })).toHaveValue("release verification");
     await expect(
       page
         .locator('.conversation-chat-mode-surface[data-active="true"]')
@@ -179,6 +180,13 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page).toHaveScreenshot(`workspace-flow-chat-in-project-${theme}.png`);
   });
 }
+
+test("clearing an agent search hit waits for its terminal to take focus", async ({ page }) => {
+  await openWorkspaceTabs(page);
+  const terminalInput = tabBody(page, "audit-proxy").locator(".xterm-helper-textarea");
+  await openFromSearch(page, "managed proxy", "Proxy restart investigation", { focusTarget: terminalInput });
+  await expect(activeTab(page)).toHaveText("Proxy restart investigation");
+});
 
 test("a chat conversation's first message keeps its tab and never shows a loading gap", async ({ page }) => {
   await openWorkspaceTabs(page);
