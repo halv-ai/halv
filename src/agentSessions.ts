@@ -2,6 +2,7 @@ import { ipc } from "./ipc.ts";
 import { launchPanelLogin } from "./signInTerminalOwnership.ts";
 import type { Translate } from "./i18n/runtime.tsx";
 import { deriveSavingsMeasurement } from "./savingsMeasurement.ts";
+import { terminalLimitStore, TERMINAL_USAGE_LIMIT_EVENT, type TerminalUsageLimit } from "./terminalLimitContinue.ts";
 import type {
   CredentialProfile,
   PonytailMode,
@@ -122,6 +123,7 @@ export type AgentSession = {
   pid: number;
   status: AgentSessionStatus;
   cliSessionId?: string | null;
+  terminalLimitRefusal?: TerminalUsageLimit;
   createdAt: string;
   lastActiveAt: string;
   exitCode?: number | null;
@@ -343,8 +345,23 @@ export function pinnedClaudeResumeError(cause: unknown): string | null {
   }
 }
 
+// The exact texts of a held or failed limit continuation launch
+// (`src-tauri/src/terminal.rs`). A test keeps both sides equal.
+export const CONTINUATION_UNCONFIRMED_ERROR =
+  "Halv is waiting for the terminal supervisor to confirm whether the continued Claude session started. Its history is saved. Select Resume to check again; Halv starts it only once.";
+export const CONTINUATION_CANCELLED_ERROR =
+  "The continued Claude session did not start. Its history is saved. Select Resume to try again.";
+export const CONTINUATION_RUNNING_ERROR =
+  "The continued Claude session still runs in another Halv pane. Close it there before you resume this conversation.";
+export const CONTINUATION_UNKNOWN_ERROR =
+  "Halv cannot read its record of continued Claude sessions, so it cannot confirm that none of them is still starting. The record is kept and the history is saved. To resume, choose Quit and Stop Agents from the Halv icon in the menu bar, then open Halv again. If this message stays, restart the computer.";
+
 export function resumeErrorMessage(cause: unknown, t: Translate) {
-  switch (pinnedClaudeResumeError(cause)) {
+  if (isResumeTranscriptMissing(cause)) {
+    return t("This conversation is not available on the active account. Switch to the account that started it, then select Resume.");
+  }
+  const message = errorMessage(cause);
+  switch (message) {
     case "pinned_claude_account_needs_login":
       return t("Sign in again to the same Claude account in Connections, then select Resume.");
     case "pinned_claude_account_unavailable":
@@ -353,10 +370,17 @@ export function resumeErrorMessage(cause: unknown, t: Translate) {
       return t("The selected Claude account has changed. Reconnect the original account in Connections, then select Resume.");
     case "pinned_claude_account_unsafe":
       return t("Halv could not safely resume this terminal on its selected Claude account. The saved terminal remains unchanged.");
+    case CONTINUATION_UNCONFIRMED_ERROR:
+      return t("Halv is waiting for the terminal supervisor to confirm whether the continued Claude session started. Its history is saved. Select Resume to check again; Halv starts it only once.");
+    case CONTINUATION_CANCELLED_ERROR:
+      return t("The continued Claude session did not start. Its history is saved. Select Resume to try again.");
+    case CONTINUATION_RUNNING_ERROR:
+      return t("The continued Claude session still runs in another Halv pane. Close it there before you resume this conversation.");
+    case CONTINUATION_UNKNOWN_ERROR:
+      return t("Halv cannot read its record of continued Claude sessions, so it cannot confirm that none of them is still starting. The record is kept and the history is saved. To resume, choose Quit and Stop Agents from the Halv icon in the menu bar, then open Halv again. If this message stays, restart the computer.");
+    default:
+      return message;
   }
-  return isResumeTranscriptMissing(cause)
-    ? t("This conversation is not available on the active account. Switch to the account that started it, then select Resume.")
-    : errorMessage(cause);
 }
 
 export type AgentSessionCreateInput = {
@@ -381,7 +405,18 @@ export type AgentSessionCreateInput = {
   // Conta só desta sessão: ID da carteira do Halv ou "system" para a pasta
   // padrão do CLI. Sem o campo, usa a conta ativa.
   accountId?: string;
+  // A terminal launch that continues a pane after a usage limit (#126).
+  // Rust checks the launch shape and removes the paid API variables.
+  limitContinuation?: AgentLimitContinuation;
+  limitRefusalUuid?: string;
+  automatic?: boolean;
 };
+
+/**
+ * "resume" resumes the same Claude session on another account.
+ * "resumeAndContinue" also sends a fixed continue prompt (automatic only).
+ */
+export type AgentLimitContinuation = "resume" | "resumeAndContinue";
 
 // Savings accumulated since the current message started. Poll samples
 // mark a boundary when the request count grew; the burst is the trailing
@@ -1202,7 +1237,11 @@ export async function listAgentSessionSavedTotals() {
 }
 
 export async function listAgentSessions() {
-  return ipc.agent.sessionList();
+  await terminalLimitStore.ensureStarted((handler) => ipc.events.listen(TERMINAL_USAGE_LIMIT_EVENT, handler));
+  const applyLimits = terminalLimitStore.beginSessionList();
+  const sessions = await ipc.agent.sessionList();
+  applyLimits(sessions);
+  return sessions;
 }
 
 export async function listAgentSessionCheckpoints(sessionId: string) {
@@ -1248,6 +1287,9 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       initialPrompt,
       previousSessionId,
       accountId,
+      limitContinuation,
+      limitRefusalUuid,
+      automatic,
     } = commandInput;
     return ipc.agent.terminalCreate({
       agentKind,
@@ -1267,6 +1309,9 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       initialPrompt,
       previousSessionId,
       accountId,
+      limitContinuation,
+      limitRefusalUuid,
+      ...(limitContinuation === "resumeAndContinue" && automatic === true ? { automatic: true } : {}),
     });
   }
   if (mode === "terminal_ghostty") {

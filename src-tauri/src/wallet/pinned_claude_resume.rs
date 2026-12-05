@@ -113,6 +113,33 @@ pub(super) fn resolve(
     })
 }
 
+/// Recheck the same Wallet profile at the spawn boundary. The callback must
+/// not take the Wallet lock, including indirectly through shell environment.
+pub(crate) fn with_current_pinned_claude_account<T>(
+    expected: &SessionAccount,
+    commit: impl FnOnce(&SessionAccount) -> Result<T, String>,
+) -> Result<T, String> {
+    let guard = WALLET.lock().expect("wallet lock poisoned");
+    let wallet = guard.as_ref().ok_or("pinned_claude_account_unsafe")?;
+    let id = expected
+        .id
+        .as_deref()
+        .ok_or("pinned_claude_account_unsafe")?;
+    let current = resolve(
+        wallet,
+        AgentKind::Claude,
+        SessionLaneKind::ClaudeSubscription,
+        id,
+        std::env::var_os(WalletProvider::Claude.home_variable()),
+        // Only the Claude credential location is checked at commit.
+        Some(Path::new("")),
+    )?;
+    if current.claude_credential_location() != expected.claude_credential_location() {
+        return Err("pinned_claude_account_unsafe".into());
+    }
+    commit(&current)
+}
+
 /// Read only this profile's store. State metadata can survive logout and is
 /// not proof of a login. This does not check remote revocation.
 fn has_local_login(home: &Path, service: &str) -> bool {

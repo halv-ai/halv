@@ -63,6 +63,7 @@ import {
   unreportedAgentPaneView,
   type AgentStatusEntry,
 } from "./agentPaneStatus";
+import { terminalLimitStore } from "./terminalLimitContinue";
 import { createAgentStatusNotifier } from "./agentStatusNotifications";
 import { terminalFocusBridge } from "./terminalFocusBridge";
 import { sanitizeTerminalPaste } from "./terminalPaste";
@@ -208,7 +209,7 @@ import {
   type TurnStop,
 } from "./agentHandoff";
 import { createHandoffReleaseWatcher } from "./handoffRelease";
-import { automaticTargets, autoContinueSetting, mayOffer, mayReplay, nextAutomaticStop, parsePreSubmitRejection, routeKey, subscriptionStop, targetProvider, usageLimitMemory, type HandoffOutcome } from "./agentAutoContinue";
+import { automaticTargets, autoContinueSetting, connectTerminalAutoContinue, mayOffer, mayReplay, nextAutomaticStop, parsePreSubmitRejection, routeKey, subscriptionStop, targetProvider, usageLimitMemory, type HandoffOutcome } from "./agentAutoContinue";
 import { AgentStopCard, type AgentStopTarget } from "./components/AgentStopCard";
 import { useWalletSnapshot } from "./components/AccountWallet";
 import { WalletReconnectNotice } from "./components/WalletReconnectNotice";
@@ -1130,6 +1131,7 @@ function App() {
         if (disposed) return;
         received.add(entry.sessionId);
         terminalActivityStore.noteAgentStatus(entry);
+        terminalLimitStore.noteAgentStatus(entry);
       })
       .then(async (cleanup) => {
         if (disposed) {
@@ -1138,7 +1140,12 @@ function App() {
         }
         unlisten = cleanup;
         const entries = await ipc.agent.statusSnapshot();
-        if (!disposed) terminalActivityStore.hydrateAgentStatuses(entries, received);
+        if (!disposed) {
+          terminalActivityStore.hydrateAgentStatuses(entries, received);
+          for (const entry of entries) {
+            if (!received.has(entry.sessionId)) terminalLimitStore.noteAgentStatus(entry);
+          }
+        }
       })
       .catch((error) => console.error("Agent status subscription failed", error));
     const updateWindowFocus = () =>
@@ -1586,6 +1593,9 @@ function App() {
   }>>({});
   const [limitClock, setLimitClock] = useState(Date.now);
   const autoContinue = useSyncExternalStore(autoContinueSetting.subscribe, autoContinueSetting.getSnapshot, autoContinueSetting.getSnapshot);
+  useEffect(() => {
+    connectTerminalAutoContinue((enabled) => ipc.preferences.setConversationDefaults({ autoContinueAtUsageLimit: enabled }));
+  }, []);
   const reattachedHandoff = useRef<{ conversationId: string; text: string } | null>(null);
   const [reattachedPrompt, setReattachedPrompt] = useState<{ conversationId: string; text: string } | null>(null);
   const setReattachedHandoff = (handoff: typeof reattachedHandoff.current) => {
@@ -3959,6 +3969,7 @@ function App() {
     void ipc.events.listen<TerminalEvent>("terminal_event", (payload) => {
       if (disposed) return;
       terminalActivityStore.noteEvent(payload);
+      if (payload.kind !== "data") terminalLimitStore.endSession(payload.sessionId);
       setTerminalSessions((current) => {
         if (!current.some((session) => session.id === payload.sessionId)) {
           void refreshTerminalSessions().catch((error) =>
@@ -3993,6 +4004,7 @@ function App() {
     let unlisten: UnlistenFn | undefined;
     void ipc.events.listen<AgentSessionEventPayload>("agent-session-event", (payload) => {
       if (disposed) return;
+      if (payload.event.type === "sessionExited") terminalLimitStore.endSession(payload.sessionId);
       const acceptedCompletion = terminalActivityStore.noteAgentEvent(payload.sessionId, payload.event);
       if (
         acceptedCompletion &&

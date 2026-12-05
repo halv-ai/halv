@@ -727,6 +727,14 @@ pub struct Storage {
     session_token: session_token::SessionTokenVault,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TerminalClaudePin {
+    pub account_id: String,
+    pub permission_mode: String,
+    pub subscription_only: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct AgentSessionRecord<'a> {
     pub id: &'a str,
     pub agent_kind: &'a str,
@@ -1696,6 +1704,18 @@ impl Storage {
         account_id: Option<&str>,
         chat_launch: Option<(&str, &str)>,
     ) -> StorageResult<()> {
+        self.upsert_agent_session_launch(session, account_id, chat_launch, None, None)
+            .map(|_| ())
+    }
+
+    pub(crate) fn upsert_agent_session_launch(
+        &self,
+        session: &AgentSessionRecord<'_>,
+        account_id: Option<&str>,
+        chat_launch: Option<(&str, &str)>,
+        pin: Option<&TerminalClaudePin>,
+        previous_session_id: Option<&str>,
+    ) -> StorageResult<usize> {
         let (chat_model, chat_options) = chat_launch.unzip();
         let mut connection = self.connection.lock().expect("storage lock poisoned");
         let transaction = connection.transaction()?;
@@ -1757,8 +1777,25 @@ impl Storage {
         if matches!(session.status, "exited" | "failed") {
             close_session_routes(&transaction, session.id)?;
         }
+        if let Some(pin) = pin {
+            transaction.execute(
+                "INSERT INTO terminal_claude_account_pins
+                 (session_id, account_id, permission_mode, subscription_only)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    session.id,
+                    pin.account_id,
+                    pin.permission_mode,
+                    pin.subscription_only
+                ],
+            )?;
+        }
+        let next_turn_index = match previous_session_id.filter(|previous| *previous != session.id) {
+            Some(previous) => Self::move_agent_session_turns(&transaction, previous, session.id)?,
+            None => 0,
+        };
         transaction.commit()?;
-        Ok(())
+        Ok(next_turn_index)
     }
 
     /// Select first, then check the launch. A newer row with no native ID
@@ -1811,44 +1848,27 @@ impl Storage {
             .map_err(StorageError::from)
     }
 
-    pub(crate) fn save_terminal_claude_pin(
+    pub(crate) fn terminal_claude_pin(
         &self,
         session_id: &str,
-        account_id: &str,
-        permission_mode: &str,
-    ) -> StorageResult<()> {
-        self.connection
-            .lock()
-            .expect("storage lock poisoned")
-            .execute(
-                "INSERT INTO terminal_claude_account_pins (session_id, account_id, permission_mode)
-             VALUES (?1, ?2, ?3)",
-                params![session_id, account_id, permission_mode],
-            )?;
-        Ok(())
-    }
-
-    pub(crate) fn terminal_has_saved_turns(&self, session_id: &str) -> StorageResult<bool> {
+    ) -> StorageResult<Option<TerminalClaudePin>> {
         self.connection
             .lock()
             .expect("storage lock poisoned")
             .query_row(
-                "SELECT EXISTS (SELECT 1 FROM agent_session_turns WHERE session_id = ?1)",
+                "SELECT account_id, permission_mode, subscription_only
+             FROM terminal_claude_account_pins WHERE session_id = ?1",
                 [session_id],
-                |row| row.get(0),
+                |row| {
+                    Ok(TerminalClaudePin {
+                        account_id: row.get(0)?,
+                        permission_mode: row.get(1)?,
+                        subscription_only: row.get(2)?,
+                    })
+                },
             )
+            .optional()
             .map_err(StorageError::from)
-    }
-
-    pub(crate) fn terminal_claude_pin(
-        &self,
-        session_id: &str,
-    ) -> StorageResult<Option<(String, String)>> {
-        self.connection.lock().expect("storage lock poisoned").query_row(
-            "SELECT account_id, permission_mode FROM terminal_claude_account_pins WHERE session_id = ?1",
-            [session_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).optional().map_err(StorageError::from)
     }
 
     pub(crate) fn get_agent_session(&self, id: &str) -> StorageResult<Option<AgentSessionRow>> {
@@ -4188,6 +4208,17 @@ impl Storage {
     ) -> StorageResult<usize> {
         let mut connection = self.connection.lock().expect("storage lock poisoned");
         let transaction = connection.transaction()?;
+        let next_index =
+            Self::move_agent_session_turns(&transaction, from_session_id, to_session_id)?;
+        transaction.commit()?;
+        Ok(next_index)
+    }
+
+    fn move_agent_session_turns(
+        transaction: &rusqlite::Transaction<'_>,
+        from_session_id: &str,
+        to_session_id: &str,
+    ) -> StorageResult<usize> {
         transaction.execute(
             "UPDATE agent_session_turns SET session_id = ?2 WHERE session_id = ?1",
             params![from_session_id, to_session_id],
@@ -4198,13 +4229,11 @@ impl Storage {
             [to_session_id],
             |row| row.get::<_, i64>(0),
         )?;
-        let next_index = usize::try_from(next_index).map_err(|_| {
+        usize::try_from(next_index).map_err(|_| {
             StorageError::Validation(format!(
                 "session `{to_session_id}` has an invalid next turn index"
             ))
-        })?;
-        transaction.commit()?;
-        Ok(next_index)
+        })
     }
 
     /// Per-session savings aggregates exclude GUI turns covered by message
@@ -6307,7 +6336,8 @@ pub(crate) fn run_migrations(connection: &Connection) -> StorageResult<()> {
             "CREATE TABLE IF NOT EXISTS terminal_claude_account_pins (
                 session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id) ON DELETE CASCADE,
                 account_id TEXT NOT NULL,
-                permission_mode TEXT NOT NULL
+                permission_mode TEXT NOT NULL,
+                subscription_only INTEGER NOT NULL CHECK (subscription_only IN (0, 1))
             )",
         )?;
         apply_conversation_agent_backend_migration(connection)?;

@@ -1,0 +1,495 @@
+// Claude terminal continuations resume the same CLI session in the same pane.
+import { stoppedAccountEmail, SYSTEM_ACCOUNT_ID, type TurnStop, type UsageLimitWindow } from "./agentHandoff.ts";
+import { usageLimitMemory, type AutoContinuePrefs, type UsageLimitMemory } from "./agentAutoContinue.ts";
+import { walletStore, type WalletRestartCheck, type WalletState } from "./accountWallet.ts";
+import type { AgentStatusEntry } from "./agentPaneStatus.ts";
+import type { AgentSession } from "./agentSessions.ts";
+
+export const TERMINAL_USAGE_LIMIT_EVENT = "terminal-usage-limit";
+
+/** The payload of `terminal-usage-limit`. */
+export type TerminalUsageLimit = {
+  sessionId: string;
+  cliSessionId: string;
+  // The wallet account of the pane launch. Null is System default.
+  accountId: string | null;
+  window: UsageLimitWindow;
+  // Unix milliseconds.
+  resetsAt: number;
+  // Unix milliseconds of the refusal record, when it had a timestamp.
+  refusedAt: number | null;
+  // The chain of records reaches the user prompt of the refused turn.
+  promptKnown: boolean;
+  // A tool call or a tool result is between that prompt and the refusal.
+  toolActivity: boolean;
+  // Null when the CLI did not write the field.
+  failedResponseHadNoToolCall: boolean | null;
+  refusalUuid: string;
+  restartAttempted?: boolean;
+};
+
+const WINDOWS: readonly UsageLimitWindow[] = ["weekly", "session", "unknown"];
+
+/** Reads the event payload. A malformed value gives null. */
+export function parseTerminalUsageLimit(value: unknown): TerminalUsageLimit | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const text = (key: string) =>
+    typeof record[key] === "string" && record[key] !== "" ? (record[key] as string) : null;
+  const sessionId = text("sessionId");
+  const cliSessionId = text("cliSessionId");
+  const refusalUuid = text("refusalUuid");
+  const resetsAt = record.resetsAt;
+  if (
+    !sessionId ||
+    !cliSessionId ||
+    !refusalUuid ||
+    typeof resetsAt !== "number" ||
+    !Number.isFinite(resetsAt) ||
+    typeof record.promptKnown !== "boolean" ||
+    typeof record.toolActivity !== "boolean"
+  ) {
+    return null;
+  }
+  const accountId = text("accountId");
+  return {
+    sessionId,
+    cliSessionId,
+    accountId: accountId === SYSTEM_ACCOUNT_ID ? null : accountId,
+    window: WINDOWS.includes(record.window as UsageLimitWindow)
+      ? (record.window as UsageLimitWindow)
+      : "unknown",
+    resetsAt,
+    refusedAt:
+      typeof record.refusedAt === "number" && Number.isFinite(record.refusedAt)
+        ? record.refusedAt
+        : null,
+    promptKnown: record.promptKnown,
+    toolActivity: record.toolActivity,
+    failedResponseHadNoToolCall:
+      typeof record.failedResponseHadNoToolCall === "boolean"
+        ? record.failedResponseHadNoToolCall
+        : null,
+    refusalUuid,
+    ...(typeof record.restartAttempted === "boolean" ? { restartAttempted: record.restartAttempted } : {}),
+  };
+}
+
+/** The limit as a typed stop, so the handoff helpers of #144 apply. */
+export function terminalLimitStop(
+  limit: TerminalUsageLimit,
+  progress: TurnStop["progress"] = limit.toolActivity ? "toolActivity" : "none",
+): TurnStop & { agentKind: "claude" } {
+  return {
+    reason: "usageLimit",
+    window: limit.window,
+    resetsAt: limit.resetsAt,
+    progress,
+    agentKind: "claude",
+    laneKind: "claudeSubscription",
+    accountId: limit.accountId,
+    agentSessionId: limit.sessionId,
+  };
+}
+
+export type TerminalLimitTarget = { accountId: string; email: string };
+
+/** Wallet metadata finds candidates. Only the restart check confirms them. */
+export function terminalLimitTargets({
+  limit, wallet, memory, attempted = new Set(), now = Date.now(),
+}: {
+  limit: TerminalUsageLimit;
+  wallet: WalletState | null;
+  memory: UsageLimitMemory;
+  attempted?: ReadonlySet<string>;
+  now?: number;
+}): TerminalLimitTarget[] {
+  if (!wallet || now >= limit.resetsAt) return [];
+  const sourceEmail = limitedAccountEmail(limit, wallet)?.trim().toLowerCase();
+  return wallet.claude.accounts.filter((account) =>
+    account.id !== (limit.accountId ?? SYSTEM_ACCOUNT_ID) &&
+    account.id !== SYSTEM_ACCOUNT_ID &&
+    (!sourceEmail || account.email.trim().toLowerCase() !== sourceEmail) &&
+    !account.folderMissing && !account.needsSignIn && !attempted.has(account.id) &&
+    !memory.isLimited("claude", account.id, account.email, now),
+  ).map(({ id, email }) => ({ accountId: id, email }));
+}
+
+export async function confirmTerminalLimitTarget(check: () => Promise<WalletRestartCheck>) {
+  try {
+    const result = await check();
+    return result?.blocker === null && result.fresh === false && result.terminalLimitEligible === true;
+  } catch {
+    return false;
+  }
+}
+
+/** How long a StopFailure may be away from the refusal and still agree. */
+export const SECOND_SOURCE_WINDOW_MS = 10_000;
+
+/** The StopFailure hook of the pane reports the same usage limit. */
+export function stopFailureAgrees(
+  limit: Pick<TerminalUsageLimit, "refusedAt">,
+  entry: Pick<AgentStatusEntry, "stopFailure"> | undefined,
+  windowMs = SECOND_SOURCE_WINDOW_MS,
+) {
+  const failure = entry?.stopFailure;
+  if (!failure || failure.error !== "rate_limit" || limit.refusedAt === null) return false;
+  return Math.abs(failure.at - limit.refusedAt) <= windowMs;
+}
+
+/**
+ * The refusal record alone allows an automatic continuation: Halv knows the
+ * refused prompt, and the turn ran no tool.
+ */
+export function recordAllowsAutomatic(limit: TerminalUsageLimit) {
+  return (
+    limit.promptKnown &&
+    !limit.toolActivity &&
+    limit.failedResponseHadNoToolCall !== false
+  );
+}
+
+export type TerminalLimitMode = "automatic" | "manual";
+
+/**
+ * Halv continues by itself only when the record allows it, a second source
+ * agrees, and the user turned the setting on. Else the pane shows a card.
+ */
+export function terminalLimitMode({
+  limit,
+  prefs,
+  secondSource,
+}: {
+  limit: TerminalUsageLimit;
+  prefs: AutoContinuePrefs;
+  secondSource: boolean;
+}): TerminalLimitMode {
+  return prefs.enabled && secondSource && recordAllowsAutomatic(limit) ? "automatic" : "manual";
+}
+
+/**
+ * The pane rests at its limit. Claude Code shows a menu after a limit; the
+ * presence file reports it as a dialog wait. A pane that works, or that
+ * asks for an approval or an answer, does not rest.
+ */
+export function paneRestsAtLimit(entry: Pick<AgentStatusEntry, "status" | "reason"> | undefined) {
+  if (!entry) return true;
+  if (entry.status === "working" || entry.status === "needsApproval") return false;
+  if (entry.status === "needsInput") return entry.reason === "dialog";
+  return true;
+}
+
+/** The email of the account at its limit, if Halv knows it. */
+export function limitedAccountEmail(limit: TerminalUsageLimit, wallet: WalletState | null) {
+  return stoppedAccountEmail(terminalLimitStop(limit), wallet);
+}
+
+export type TerminalLimitPhase =
+  // Halv waits for a second source before an automatic continuation.
+  | "checking"
+  // The card waits for the user.
+  | "card"
+  // A continuation runs.
+  | "continuing"
+  // The last continuation failed. The card shows the error.
+  | "failed";
+
+export type TerminalLimitEntry = {
+  limit: TerminalUsageLimit;
+  automaticAllowed: boolean;
+  paneId: string | null;
+  targets: readonly TerminalLimitTarget[];
+  phase: TerminalLimitPhase;
+  error: string | null;
+};
+
+export type TerminalLimitContinuer = {
+  paneId: (sessionId: string) => string | undefined;
+  continue: (sessionId: string, target: TerminalLimitTarget) => Promise<void>;
+};
+
+export type TerminalLimitSnapshot = {
+  entries: Readonly<Record<string, TerminalLimitEntry>>;
+};
+
+type LedgerRow = {
+  paneId: string;
+  sessionId: string;
+  resetsAt: number;
+  attempted: string[];
+  hidden: boolean;
+};
+
+type LedgerStorage = Pick<Storage, "getItem" | "setItem">;
+const LEDGER_KEY = "halv.terminal-limit.v1";
+const refusalKey = (paneId: string, limit: TerminalUsageLimit) =>
+  JSON.stringify([paneId, limit.cliSessionId, limit.refusalUuid]);
+
+/** Persist only refusal and account IDs. Claim the destination before the stop. */
+export function createTerminalLimitLedger(storage: () => LedgerStorage, now = Date.now) {
+  function read(): Map<string, LedgerRow> {
+    const raw = storage().getItem(LEDGER_KEY);
+    return new Map((raw ? JSON.parse(raw) as [string, LedgerRow][] : [])
+      .filter(([, row]) => row.resetsAt > now()));
+  }
+  function update(paneId: string, limit: TerminalUsageLimit, change: (row: LedgerRow) => boolean) {
+    try {
+      if (limit.resetsAt <= now()) return false;
+      const rows = read();
+      const key = refusalKey(paneId, limit);
+      const row = rows.get(key) ?? { paneId, sessionId: limit.sessionId, resetsAt: limit.resetsAt, attempted: [], hidden: false };
+      if (!change(row)) return false;
+      rows.set(key, row);
+      storage().setItem(LEDGER_KEY, JSON.stringify([...rows]));
+      return true;
+    } catch {
+      // Without a durable claim, a reload could repeat this attempt.
+      return false;
+    }
+  }
+  return {
+    status(paneId: string, limit: TerminalUsageLimit) {
+      try {
+        const row = read().get(refusalKey(paneId, limit));
+        return { hidden: row?.hidden === true, attempted: new Set(row?.attempted), available: true };
+      } catch {
+        return { hidden: false, attempted: new Set<string>(), available: false };
+      }
+    },
+    claim(paneId: string, limit: TerminalUsageLimit, accountId: string, automatic = false) {
+      return update(paneId, limit, (row) => {
+        if (row.hidden || row.attempted.includes(accountId) ||
+            (automatic && (limit.restartAttempted === true || row.attempted.length > 0))) return false;
+        row.sessionId = limit.sessionId;
+        row.attempted.push(accountId);
+        return true;
+      });
+    },
+    hide(paneId: string, limit: TerminalUsageLimit) {
+      return update(paneId, limit, (row) => (row.hidden = true));
+    },
+    needsRecovery(paneId: string, sessionId: string) {
+      try {
+        return [...read().values()].some((row) =>
+          row.paneId === paneId && row.sessionId === sessionId && row.attempted.length > 0);
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+type TerminalLimitSession = Pick<AgentSession,
+  "id" | "agentKind" | "mode" | "laneKind" | "status" | "cliSessionId" | "terminalLimitRefusal">;
+
+export function createTerminalLimitStore({
+  isHidden,
+  recordQuota,
+  isTargetLimited,
+  now = Date.now,
+}: {
+  isHidden?: (paneId: string, limit: TerminalUsageLimit) => boolean;
+  recordQuota?: (limit: TerminalUsageLimit) => void;
+  isTargetLimited?: (target: TerminalLimitTarget) => boolean;
+  now?: () => number;
+} = {}) {
+  let snapshot: TerminalLimitSnapshot = { entries: {} };
+  const listeners = new Set<() => void>();
+  const seen = new Set<string>();
+  const liveRevisions = new Map<string, number>();
+  const turnSequences = new Map<string, number>();
+  const newerTurnAt = new Map<string, number>();
+  const endedSessions = new Set<string>();
+  let revision = 0;
+  let lastList = 0;
+  const notes = new Map<string, string>();
+  const continuers = new Set<TerminalLimitContinuer>();
+  let listening: Promise<void> | undefined;
+
+  const commit = (entries: Record<string, TerminalLimitEntry>) => {
+    snapshot = { entries };
+    for (const listener of listeners) listener();
+  };
+
+  const withoutLimitedTargets = (targets: readonly TerminalLimitTarget[]) =>
+    targets.filter((target) => !isTargetLimited?.(target));
+  const recordQuotas = (limits: readonly TerminalUsageLimit[]) => {
+    if (!recordQuota) return;
+    for (const limit of limits) {
+      if (limit.resetsAt > now()) recordQuota(limit);
+    }
+    let next: Record<string, TerminalLimitEntry> | undefined;
+    for (const [id, entry] of Object.entries(snapshot.entries)) {
+      const targets = withoutLimitedTargets(entry.targets);
+      if (targets.length !== entry.targets.length) {
+        (next ??= { ...snapshot.entries })[id] = { ...entry, targets };
+      }
+    }
+    if (next) commit(next);
+  };
+
+  const keyFor = (limit: TerminalUsageLimit) => JSON.stringify([limit.sessionId, limit.cliSessionId, limit.refusalUuid]);
+  const suppressAutomatic = (limit: TerminalUsageLimit) => {
+    const current = snapshot.entries[limit.sessionId];
+    if (limit.restartAttempted === true && current && keyFor(current.limit) === keyFor(limit) &&
+        current.limit.restartAttempted !== true) {
+      commit({ ...snapshot.entries, [limit.sessionId]: {
+        ...current, limit, automaticAllowed: false, targets: [], phase: "card",
+      } });
+    }
+  };
+
+  const store = {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => snapshot,
+    /** Adds a new limit. Returns false for a refusal that the store had. */
+    note(limit: TerminalUsageLimit, recovered = false) {
+      const key = keyFor(limit);
+      if (!recovered && !seen.has(key)) recordQuotas([limit]);
+      if (seen.has(key)) {
+        suppressAutomatic(limit);
+        return false;
+      }
+      const current = snapshot.entries[limit.sessionId];
+      if (!recovered) liveRevisions.set(limit.sessionId, ++revision);
+      seen.add(key);
+      const turnAt = newerTurnAt.get(limit.sessionId);
+      if (endedSessions.has(limit.sessionId) || limit.resetsAt <= now() ||
+          (turnAt !== undefined && (limit.refusedAt === null || limit.refusedAt < turnAt)) ||
+          (current?.limit.refusedAt != null && limit.refusedAt != null && current.limit.refusedAt > limit.refusedAt)) {
+        return false;
+      }
+      for (const continuer of continuers) {
+        const paneId = continuer.paneId(limit.sessionId);
+        if (paneId && isHidden?.(paneId, limit)) return false;
+      }
+      commit({ ...snapshot.entries, [limit.sessionId]: {
+        limit, automaticAllowed: !recovered && limit.restartAttempted !== true,
+        paneId: null, targets: [], phase: "checking", error: null,
+      } });
+      return true;
+    },
+    beginSessionList() {
+      const ticket = ++revision;
+      return (rows: readonly TerminalLimitSession[]) => {
+        const limits = new Map<string, TerminalUsageLimit>();
+        for (const row of rows) {
+          if (row.agentKind !== "claude" || row.mode !== "terminal_embedded" ||
+              row.laneKind !== "claudeSubscription" || row.status !== "running") continue;
+          const limit = parseTerminalUsageLimit(row.terminalLimitRefusal);
+          if (limit?.sessionId === row.id && limit.cliSessionId === row.cliSessionId && limit.resetsAt > now()) {
+            limits.set(row.id, limit);
+          }
+        }
+        // Record all quotas before any pane can evaluate the recovered cards.
+        recordQuotas([...limits.values()].filter((limit) => !seen.has(keyFor(limit))));
+        if (ticket <= lastList) return;
+        lastList = ticket;
+        for (const [id, entry] of Object.entries(snapshot.entries)) {
+          if (!limits.has(id) && (liveRevisions.get(id) ?? 0) < ticket) store.dismiss(entry.limit);
+        }
+        for (const [id, limit] of limits) {
+          if ((liveRevisions.get(id) ?? 0) < ticket) {
+            store.note(limit, true);
+          } else {
+            suppressAutomatic(limit);
+            const current = snapshot.entries[id]?.limit;
+            // A later copy of a superseded snapshot row must not revive it.
+            if (current && keyFor(current) !== keyFor(limit) &&
+                (limit.refusedAt === null || current.refusedAt === null || limit.refusedAt <= current.refusedAt)) {
+              seen.add(keyFor(limit));
+            }
+          }
+        }
+      };
+    },
+    invalidate(sessionId: string) {
+      liveRevisions.set(sessionId, ++revision);
+      const entry = snapshot.entries[sessionId];
+      if (entry) store.dismiss(entry.limit);
+    },
+    endSession(sessionId: string) {
+      endedSessions.add(sessionId);
+      turnSequences.delete(sessionId);
+      newerTurnAt.delete(sessionId);
+      store.invalidate(sessionId);
+    },
+    noteAgentStatus({ sessionId, status, turnSeq, updatedAt }: Pick<AgentStatusEntry, "sessionId" | "status" | "turnSeq" | "updatedAt">) {
+      if (status === "exited") return store.endSession(sessionId);
+      if (endedSessions.has(sessionId)) return;
+      const previous = turnSequences.get(sessionId);
+      if (previous !== undefined && turnSeq <= previous) return;
+      turnSequences.set(sessionId, turnSeq);
+      if (previous === undefined || status !== "working") return;
+      newerTurnAt.set(sessionId, updatedAt);
+      const limit = snapshot.entries[sessionId]?.limit;
+      if (!limit || limit.refusedAt === null || limit.refusedAt < updatedAt) store.invalidate(sessionId);
+    },
+    update(limit: TerminalUsageLimit, patch: Partial<Omit<TerminalLimitEntry, "limit">>) {
+      const entry = snapshot.entries[limit.sessionId];
+      if (entry?.limit !== limit) return;
+      commit({ ...snapshot.entries, [limit.sessionId]: {
+        ...entry, ...patch, ...(patch.targets ? { targets: withoutLimitedTargets(patch.targets) } : {}),
+      } });
+    },
+    dismiss(limit: TerminalUsageLimit) {
+      if (snapshot.entries[limit.sessionId]?.limit !== limit) return;
+      const next = { ...snapshot.entries };
+      delete next[limit.sessionId];
+      commit(next);
+    },
+    setNote(sessionId: string, text: string) {
+      notes.set(sessionId, text);
+    },
+    noteFor(sessionId: string) {
+      return notes.get(sessionId) ?? null;
+    },
+    /** A terminal panel runs the continuations of the panes it shows. */
+    registerContinuer(continuer: TerminalLimitContinuer) {
+      continuers.add(continuer);
+      return () => {
+        continuers.delete(continuer);
+      };
+    },
+    /** The card asks the panel of the pane to continue on a target. */
+    requestContinue(sessionId: string, target: TerminalLimitTarget) {
+      for (const continuer of continuers) {
+        if (continuer.paneId(sessionId)) {
+          void continuer.continue(sessionId, target);
+          return true;
+        }
+      }
+      return false;
+    },
+    /** Starts to listen once. A bad payload is ignored. */
+    ensureStarted(
+      listen: (handler: (payload: unknown) => void) => Promise<() => void>,
+    ) {
+      listening ??= listen((payload) => {
+        const limit = parseTerminalUsageLimit(payload);
+        if (limit) store.note(limit);
+      }).then(() => undefined, () => { listening = undefined; });
+      return listening;
+    },
+  };
+  return store;
+}
+
+export type TerminalLimitStore = ReturnType<typeof createTerminalLimitStore>;
+
+export const terminalLimitLedger = createTerminalLimitLedger(() => window.localStorage);
+export const terminalLimitStore = createTerminalLimitStore({
+  isHidden: (paneId, limit) => terminalLimitLedger.status(paneId, limit).hidden,
+  recordQuota: (limit) => {
+    const existing = usageLimitMemory.active().find((entry) => entry.agent === "claude" && entry.id === limit.accountId);
+    const stop = terminalLimitStop(limit);
+    usageLimitMemory.record({ ...stop, resetsAt: Math.max(limit.resetsAt, existing?.resetsAt ?? 0) }, walletStore.getSnapshot().state);
+  },
+  isTargetLimited: (target) => usageLimitMemory.isLimited("claude", target.accountId, target.email),
+});

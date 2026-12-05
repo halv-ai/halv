@@ -907,6 +907,15 @@ export class FixtureTransport implements Transport {
       this.agentSessions = clone(MARKETING_PRO_SPLIT_AGENT_SESSIONS);
       this.terminalSessions = clone(MARKETING_PRO_SPLIT_TERMINAL_SESSIONS);
     }
+    if (typeof window !== "undefined") {
+      const refusals = (window as Window & {
+        __harnessTerminalLimitRefusals?: Record<string, NonNullable<AgentSession["terminalLimitRefusal"]>>;
+      }).__harnessTerminalLimitRefusals;
+      for (const session of this.agentSessions) {
+        const refusal = refusals?.[session.id];
+        if (refusal && session.status === "running") session.terminalLimitRefusal = refusal;
+      }
+    }
     if (state.fixture.agentStatus) {
       this.terminalSessions.push(...clone(AGENT_STATUS_EXTRA_TERMINALS));
       this.agentStatuses = clone(AGENT_STATUS_ENTRIES);
@@ -1661,6 +1670,10 @@ export class FixtureTransport implements Transport {
         this.setAnalyticsConsent(args.consent, args.consentVersion);
         return clone(this.preferences);
       case "preferences_set_conversation_defaults":
+        if (typeof args.autoContinueAtUsageLimit === "boolean") {
+          this.preferences.autoContinueAtUsageLimit = args.autoContinueAtUsageLimit;
+          return clone(this.preferences);
+        }
         this.preferences = {
           ...this.preferences,
           defaultModel: stringArg(args, "defaultModel"),
@@ -2947,10 +2960,34 @@ export class FixtureTransport implements Transport {
       case "wallet_stale_sessions":
         return this.liveStaleSessions();
       case "wallet_restart_check": {
-        // A visual test can set a blocker before the page loads.
-        const blocker =
-          (globalThis as { __harnessRestartBlocker?: string }).__harnessRestartBlocker ?? null;
-        return { blocker, fresh: false };
+        const harness = globalThis as {
+          __harnessRestartBlocker?: string;
+          __harnessRestartChecks?: Array<{ sessionId: string; accountId: string | null; terminalLimit?: boolean }>;
+          __harnessTerminalLimitChecks?: Record<string, "reject" | "malformed" | "fresh" | "blocked">;
+        };
+        const sessionId = stringArg(args, "sessionId");
+        const accountId = typeof args.accountId === "string" ? args.accountId : null;
+        (harness.__harnessRestartChecks ??= []).push({ sessionId, accountId,
+          ...(args.terminalLimit === true ? { terminalLimit: true } : {}),
+        });
+        if (args.terminalLimit === true) {
+          switch (harness.__harnessTerminalLimitChecks?.[accountId ?? ""]) {
+            case "reject": throw new Error("Could not verify this Claude subscription");
+            case "malformed": return { blocker: null };
+            case "fresh": return { blocker: null, fresh: true };
+            case "blocked": return { blocker: "transcriptMissing", fresh: false };
+          }
+          if (!this.agentSessions.some((row) => row.id === sessionId && row.agentKind === "claude" && row.laneKind === "claudeSubscription" && row.cliSessionId) ||
+              !this.wallet.claude.accounts.some((account) => account.id === accountId && !account.folderMissing && !account.needsSignIn)) {
+            return { blocker: "signedOut", fresh: false };
+          }
+        }
+        const blocker = harness.__harnessRestartBlocker ?? null;
+        return {
+          blocker,
+          fresh: false,
+          ...(args.terminalLimit === true && blocker === null ? { terminalLimitEligible: true } : {}),
+        };
       }
       case "wallet_keep_sessions": {
         const kept = new Set(args.sessionIds as string[]);
@@ -2999,6 +3036,33 @@ export class FixtureTransport implements Transport {
         if (new URLSearchParams(window.location.search).has("failAgentLaunch")) {
           throw new Error("Account initialization connection failed");
         }
+        if (command === "agent_terminal_create") {
+          const launchLog = window as typeof window & {
+            __harnessTerminalLaunches?: Array<Record<string, unknown>>;
+          };
+          (launchLog.__harnessTerminalLaunches ??= []).push(clone(args));
+          // Mirrors the launch checks of a usage limit continuation in Rust.
+          const continuation = args.limitContinuation;
+          const lane = args.lane as { kind?: string; proxied?: boolean };
+          if (continuation === "resume" || continuation === "resumeAndContinue") {
+            if (
+              typeof args.limitRefusalUuid !== "string" ||
+              args.agentKind !== "claude" ||
+              lane.kind !== "claudeSubscription" ||
+              typeof args.resumeCliSessionId !== "string" ||
+              typeof args.accountId !== "string" ||
+              (typeof args.initialPrompt === "string" && args.initialPrompt.trim() !== "")
+            ) {
+              throw new Error(
+                "A usage limit continuation resumes a Claude subscription session on a named account.",
+              );
+            }
+            const faults = window as Window & { __harnessLimitRestartFault?: "stop" | "launch" };
+            if (faults.__harnessLimitRestartFault === "stop") throw new Error("Fixture refused the stop");
+            this.routeCommand("agent_session_kill", { sessionId: stringArg(args, "previousSessionId") });
+            if (faults.__harnessLimitRestartFault === "launch") throw new Error("Fixture refused the launch");
+          }
+        }
         const finishAgentCreate = () => {
         const lane = args.lane as { kind?: AgentSessionCreateLaneKind };
         const agentKind = stringArg(args, "agentKind") as AgentSession["agentKind"];
@@ -3013,7 +3077,9 @@ export class FixtureTransport implements Transport {
         const previousPin = embeddedClaude && previousId && !limitContinuation
           ? this.claudePanePins.get(previousId) ?? storage?.getItem(`${pinKey}${previousId}`)
           : undefined;
-        const accountId = embeddedClaude ? previousPin ?? explicitId ?? this.wallet.claude.activeId : null;
+        const accountId = embeddedClaude
+          ? previousPin ?? explicitId ?? this.wallet.claude.activeId
+          : nullableStringArg(args, "accountId");
         const requestedId = previousPin ?? explicitId;
         let pinnedAccountId: string | undefined;
         if (requestedId === "system") {

@@ -58,6 +58,8 @@ import { useT, type Translate } from "../i18n/runtime";
 import { useExclusiveDetailsMenu } from "./detailsMenu";
 import { AgentStateGlyph } from "./AgentStateGlyph";
 import { AccountRestartChip } from "./AccountRestartChip";
+import { TerminalLimitCard } from "./TerminalLimitCard";
+import { terminalLimitStore } from "../terminalLimitContinue";
 import { terminalStopping } from "../terminalStopping";
 
 type TerminalPaneProps = {
@@ -875,6 +877,16 @@ export function TerminalPane({
             terminal.resize(cols, rows);
           }
         }
+        // A pane that continued after a usage limit starts with a dim line
+        // that names the switch (#126).
+        const limitNote = terminalLimitStore.noteFor(session.id);
+        if (limitNote) {
+          replayingRef.current = true;
+          await new Promise<void>((resolve) => {
+            terminal.write(`\x1b[2m${limitNote}\x1b[0m\r\n`, resolve);
+          });
+          replayingRef.current = false;
+        }
         const prelude = attached.prelude;
         if (prelude) {
           // The last agent screen can hold terminal queries. Xterm answers
@@ -1105,6 +1117,9 @@ export function TerminalPane({
             </button>
           </span>
         </div>
+        {session.agentKind === "claude" ? (
+          <TerminalLimitCard sessionId={session.id} live={!processEnded} />
+        ) : null}
       </div>
       <div
         className={`terminal-stage${processEnded ? " terminal-stage-exited" : ""}`}

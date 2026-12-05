@@ -19,7 +19,9 @@ mod restart_check;
 
 pub(crate) use claude::read_keychain;
 pub(crate) use codex::eligible_subscription_plan;
-pub(crate) use pinned_claude_resume::pinned_claude_resume_account;
+pub(crate) use pinned_claude_resume::{
+    pinned_claude_resume_account, with_current_pinned_claude_account,
+};
 
 use crate::agent_sessions::{AgentKind, AgentSessionManager, SessionLaneKind, SessionMode};
 use serde::{Deserialize, Serialize};
@@ -615,6 +617,23 @@ impl Wallet {
             return Err(sign_in_required(provider));
         }
         Ok(self.launch_home_for_record(provider, record))
+    }
+
+    /// The folder of a restart target. `None` when the wallet has no such
+    /// account. Unlike `selected_home`, an account that needs a new sign-in
+    /// gives `NeedsSignIn`, so the restart check can name the reason.
+    fn restart_target_home(
+        &self,
+        provider: WalletProvider,
+        account_id: &str,
+    ) -> Option<ActiveHome> {
+        if account_id == SYSTEM_ACCOUNT_ID {
+            return Some(ActiveHome::System);
+        }
+        let record = self
+            .find(provider, account_id)
+            .filter(|_| valid_account_id(account_id))?;
+        Some(self.launch_home_for_record(provider, record))
     }
 
     /// Accept historical paths only for native accounts and System default.
@@ -1276,6 +1295,26 @@ pub(crate) fn pinned_codex_launch_home(session_id: &str) -> Option<PathBuf> {
     }
 }
 
+/// Returns the projects directory of the Claude account recorded at launch.
+/// Never consult the current wallet selection for a running pane.
+pub(crate) fn recorded_claude_projects(session_id: &str) -> Option<PathBuf> {
+    let home = recorded_claude_home(session_id)?;
+    claude_projects_for_home(native_recorded_home(WalletProvider::Claude, home)?)
+}
+
+fn recorded_claude_home(session_id: &str) -> Option<launches::LaunchHome> {
+    LAUNCHES.lock().ok()?.as_ref()?.home(session_id).cloned()
+}
+
+fn claude_projects_for_home(home: launches::LaunchHome) -> Option<PathBuf> {
+    match home {
+        launches::LaunchHome::Folder(home) => Some(home.join("projects")),
+        launches::LaunchHome::System => {
+            claude::default_config_dir().map(|home| home.join("projects"))
+        }
+    }
+}
+
 /// Só as lanes de assinatura de Claude e Codex aceitam uma conta explícita.
 pub(crate) fn check_launch_account(
     agent_kind: AgentKind,
@@ -1661,6 +1700,78 @@ pub(crate) fn shell_environment() -> AccountEnvironment {
     environment
 }
 
+/// Identity and resolved config checked before the async subscription preflight.
+#[derive(PartialEq)]
+pub(crate) struct ClaudeLimitDestination {
+    id: String,
+    record: Option<AccountRecord>,
+    location: (PathBuf, String),
+}
+
+impl ClaudeLimitDestination {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+fn resolve_claude_limit_destination(
+    wallet: &Wallet,
+    id: &str,
+) -> Result<(ClaudeLimitDestination, SessionAccount), String> {
+    let account = resolve_launch(Some(wallet), WalletProvider::Claude, Some(id))?;
+    let location = account
+        .claude_credential_location()
+        .ok_or("The destination subscription folder is missing.")?;
+    let record = wallet.find(WalletProvider::Claude, id).cloned();
+    Ok((
+        ClaudeLimitDestination {
+            id: id.to_string(),
+            record,
+            location,
+        },
+        account,
+    ))
+}
+
+pub(crate) fn claude_limit_destination(id: &str) -> Result<ClaudeLimitDestination, String> {
+    with_wallet(|wallet| resolve_claude_limit_destination(wallet, id).map(|(identity, _)| identity))
+}
+
+pub(crate) fn with_current_claude_limit_destination<T>(
+    expected: &ClaudeLimitDestination,
+    source_session_id: &str,
+    commit: impl FnOnce(&SessionAccount, Option<&Path>) -> Result<T, String>,
+) -> Result<T, String> {
+    // Read the launch record before locking the wallet. Check its folder with
+    // the same wallet that validates the destination. Do not take either lock
+    // again during the commit.
+    let home = recorded_claude_home(source_session_id);
+    with_wallet(|wallet| {
+        commit_current_claude_limit_destination(wallet, expected, |account| {
+            let projects = home
+                .and_then(|home| {
+                    validate_recorded_home(home, |folder| {
+                        wallet.allows_recorded_home(WalletProvider::Claude, folder)
+                    })
+                })
+                .and_then(claude_projects_for_home);
+            commit(account, projects.as_deref())
+        })
+    })
+}
+
+fn commit_current_claude_limit_destination<T>(
+    wallet: &Wallet,
+    expected: &ClaudeLimitDestination,
+    commit: impl FnOnce(&SessionAccount) -> Result<T, String>,
+) -> Result<T, String> {
+    let (current, account) = resolve_claude_limit_destination(wallet, expected.id())?;
+    if current != *expected {
+        return Err("The destination account changed. The current pane stays open.".into());
+    }
+    commit(&account)
+}
+
 /// Resolve a conta da sessão. O outro provedor continua na conta ativa,
 /// inclusive quando a conta primária foi escolhida explicitamente.
 pub(crate) fn session_account(
@@ -1717,13 +1828,18 @@ pub fn wallet_stale_sessions(
     Ok(stale_sessions(manager.inner()))
 }
 
-/// Checks if a stale pane can restart on the active account: the account
-/// folder exists, it holds a login, and it has the transcript of the CLI
-/// session. The UI runs the check before it stops the pane.
+/// Checks if a pane can restart on an account: the account folder exists,
+/// it holds a login, and it has the transcript of the CLI session. The UI
+/// runs the check before it stops the pane. Without `account_id` the target
+/// is the active account (a restart after an account switch). With it, the
+/// target is that account for this pane only, and the active account does
+/// not change (a continuation after a usage limit).
 #[tauri::command]
-pub fn wallet_restart_check(
+pub async fn wallet_restart_check(
     manager: State<'_, AgentSessionManager>,
     session_id: String,
+    account_id: Option<String>,
+    terminal_limit: Option<bool>,
 ) -> Result<restart_check::WalletRestartCheck, String> {
     let session = manager
         .list()
@@ -1737,9 +1853,22 @@ pub fn wallet_restart_check(
         return Ok(restart_check::WalletRestartCheck {
             blocker: Some(restart_check::RestartBlocker::TranscriptMissing),
             fresh: false,
+            terminal_limit_eligible: false,
         });
     };
-    let active = active_home(provider);
+    let target = match account_id.as_deref() {
+        None => active_home(provider),
+        Some(account_id) => with_wallet(|wallet| {
+            wallet
+                .restart_target_home(provider, account_id)
+                .ok_or_else(|| {
+                    format!(
+                        "Halv could not find this {} account. Choose another account in Settings > Connections.",
+                        provider.display_name()
+                    )
+                })
+        })?,
+    };
     let system = with_wallet(|wallet| Ok(wallet.system_folders()))?;
     let previous = LAUNCHES
         .lock()
@@ -1748,13 +1877,31 @@ pub fn wallet_restart_check(
         .and_then(|registry| registry.home(&session.id).cloned());
     let previous = previous.and_then(|home| native_recorded_home(provider, home));
     let cwd = PathBuf::from(&session.cwd);
-    Ok(restart_check::check(
-        &active,
-        &system,
-        provider,
-        previous.as_ref(),
-        |home| restart_check::transcript_exists(provider, home, &cwd, cli_session_id),
-    ))
+    let mut check = restart_check::check(&target, &system, provider, previous.as_ref(), |home| {
+        restart_check::transcript_exists(provider, home, &cwd, cli_session_id)
+    });
+    if terminal_limit == Some(true)
+        && account_id.is_some()
+        && provider == WalletProvider::Claude
+        && session.mode == crate::agent_sessions::SessionMode::TerminalEmbedded
+        && session.status == "running"
+        && account_id != session.account_id
+        && check.blocker.is_none()
+        && !check.fresh
+    {
+        let account = session_account(
+            AgentKind::Claude,
+            session.lane_kind,
+            account_id.as_deref(),
+            None,
+        )?
+        .ok_or_else(|| {
+            "Halv could not resolve the destination subscription account.".to_string()
+        })?;
+        crate::agent_sessions::verify_claude_terminal_destination(&account).await?;
+        check.terminal_limit_eligible = true;
+    }
+    Ok(check)
 }
 
 /// Keeps panes on their account. They ask again after the next switch to
@@ -1890,14 +2037,18 @@ fn native_recorded_home(
     provider: WalletProvider,
     home: launches::LaunchHome,
 ) -> Option<launches::LaunchHome> {
+    validate_recorded_home(home, |folder| {
+        with_wallet(|wallet| Ok(wallet.allows_recorded_home(provider, folder))).unwrap_or(false)
+    })
+}
+
+fn validate_recorded_home(
+    home: launches::LaunchHome,
+    allows_folder: impl FnOnce(&Path) -> bool,
+) -> Option<launches::LaunchHome> {
     match &home {
         launches::LaunchHome::System => Some(home),
-        launches::LaunchHome::Folder(folder)
-            if with_wallet(|wallet| Ok(wallet.allows_recorded_home(provider, folder)))
-                .unwrap_or(false) =>
-        {
-            Some(home)
-        }
+        launches::LaunchHome::Folder(folder) if allows_folder(folder) => Some(home),
         _ => None,
     }
 }
@@ -2275,6 +2426,37 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_wallet_identity_cannot_commit_a_terminal_limit_restart() {
+        let scratch = Scratch::new("claude-restart-identity");
+        let mut wallet = scratch.open();
+        let pending = wallet.begin_add(WalletProvider::Claude).unwrap();
+        sign_in_claude(&pending.home, "fixture@example.test", "org-fixture");
+        assert!(wallet
+            .finish_add(WalletProvider::Claude, &pending.id, None)
+            .unwrap());
+        let id = pending.id;
+        let (expected, _) = resolve_claude_limit_destination(&wallet, &id).unwrap();
+        commit_current_claude_limit_destination(&wallet, &expected, |account| {
+            assert_eq!(account.id.as_deref(), Some(id.as_str()));
+            Ok(())
+        })
+        .unwrap();
+        let record = wallet
+            .provider_mut(WalletProvider::Claude)
+            .accounts
+            .iter_mut()
+            .find(|row| row.id == id)
+            .unwrap();
+        record.organization_id = Some("org-changed-during-preflight".into());
+        assert!(
+            commit_current_claude_limit_destination::<()>(&wallet, &expected, |_| panic!(
+                "must not stop"
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
     fn claude_accounts_get_their_own_config_folder() {
         let scratch = Scratch::new("claude");
         let mut wallet = scratch.open();
@@ -2512,6 +2694,58 @@ mod tests {
             session_account(AgentKind::Claude, SessionLaneKind::ClaudeApiKey, None, None)
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn a_restart_target_is_one_account_and_the_active_one_stays() {
+        let scratch = Scratch::new("restart-target");
+        let mut wallet = scratch.open();
+        let first = add_codex(&mut wallet, "one@example.com", "acct-1").unwrap();
+        let second = add_codex(&mut wallet, "two@example.com", "acct-2").unwrap();
+        let provider = WalletProvider::Codex;
+        assert_eq!(
+            wallet.restart_target_home(provider, &first),
+            Some(ActiveHome::Managed(wallet.home(provider, &first)))
+        );
+        assert_eq!(
+            wallet.restart_target_home(provider, SYSTEM_ACCOUNT_ID),
+            Some(ActiveHome::System)
+        );
+        for unknown in ["0123456789ab", "../escape", ""] {
+            assert_eq!(wallet.restart_target_home(provider, unknown), None);
+        }
+        assert_eq!(wallet.active_id(provider), Some(second.clone()));
+        // The check of a target account reads that account, not the active one.
+        let target = wallet.restart_target_home(provider, &first).unwrap();
+        let first_home = wallet.home(provider, &first);
+        let check =
+            restart_check::check(&target, &wallet.system_folders(), provider, None, |home| {
+                home == first_home
+            });
+        assert_eq!(check.blocker, None);
+        let check = restart_check::check(
+            &wallet.active_home(provider),
+            &wallet.system_folders(),
+            provider,
+            None,
+            |home| home == first_home,
+        );
+        assert_eq!(
+            check.blocker,
+            Some(restart_check::RestartBlocker::TranscriptMissing)
+        );
+        // An account that waits for a new sign-in is signed out.
+        let mut record =
+            AccountRecord::new("waiting".into(), AccountIdentity::default(), String::new());
+        record.needs_sign_in = true;
+        wallet.provider_mut(provider).accounts.push(record);
+        let waiting = wallet.restart_target_home(provider, "waiting").unwrap();
+        assert_eq!(waiting, ActiveHome::NeedsSignIn);
+        assert_eq!(
+            restart_check::check(&waiting, &wallet.system_folders(), provider, None, |_| true)
+                .blocker,
+            Some(restart_check::RestartBlocker::SignedOut)
         );
     }
 }

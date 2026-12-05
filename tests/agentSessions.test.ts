@@ -16,9 +16,14 @@ import {
   agentSessionProModeCaption,
   buildAgentSessionLane,
   claimAgentSessionProModeHint,
+  CONTINUATION_CANCELLED_ERROR,
+  CONTINUATION_RUNNING_ERROR,
+  CONTINUATION_UNCONFIRMED_ERROR,
+  CONTINUATION_UNKNOWN_ERROR,
   defaultLaneKindForAgent,
   defaultLaneSelectionForAgent,
   emptyAgentSessionsState,
+  pinnedClaudeResumeError,
   probeForAgent,
   readAgentSessionProMode,
   reduceAgentSessionEvent,
@@ -41,6 +46,39 @@ test("resume errors translate a missing transcript without exposing the backend 
   assert.equal(resumeErrorMessage(cause, t), message);
   assert.equal(resumeErrorMessage(new Error(cause), t), message);
   assert.equal(resumeErrorMessage(new Error("offline"), t), "offline");
+});
+
+test("blocked Claude pins translate to recovery guidance instead of exposing backend codes", () => {
+  const t = (message: string) => `Traduzido: ${message}`;
+  for (const [code, guidance] of [
+    ["pinned_claude_account_unavailable", "Restore the same account in Connections"],
+    ["pinned_claude_account_needs_login", "Sign in again to the same Claude account in Connections"],
+    ["pinned_claude_account_identity_changed", "Reconnect the original account in Connections"],
+    ["pinned_claude_account_unsafe", "The saved terminal remains unchanged"],
+  ]) {
+    assert.equal(pinnedClaudeResumeError(code), code);
+    const message = resumeErrorMessage(new Error(code), t);
+    assert.ok(message.startsWith("Traduzido: "), code);
+    assert.ok(message.includes(guidance), code);
+    assert.ok(!message.includes(code), code);
+  }
+  assert.equal(pinnedClaudeResumeError(new Error(CONTINUATION_UNCONFIRMED_ERROR)), null);
+});
+
+test("limit continuation launch errors match the native texts and translate", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const native = (await readFile(new URL("../src-tauri/src/terminal.rs", import.meta.url), "utf8"))
+    .replace(/&str =\s+"/g, '&str = "');
+  const t = (message: string) => `Traduzido: ${message}`;
+  for (const [name, text] of [
+    ["UNCONFIRMED_OPEN_ERROR", CONTINUATION_UNCONFIRMED_ERROR],
+    ["CANCELLED_OPEN_ERROR", CONTINUATION_CANCELLED_ERROR],
+    ["RUNNING_CONTINUATION_ERROR", CONTINUATION_RUNNING_ERROR],
+    ["UNKNOWN_OPENS_ERROR", CONTINUATION_UNKNOWN_ERROR],
+  ]) {
+    assert.ok(native.includes(`const ${name}: &str = ${JSON.stringify(text)};`), name);
+    assert.equal(resumeErrorMessage(new Error(text), t), `Traduzido: ${text}`);
+  }
 });
 
 const session: AgentSession = {

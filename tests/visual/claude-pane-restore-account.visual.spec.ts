@@ -3,7 +3,16 @@ import type { WalletState } from "../../src/accountWallet.ts";
 import type { AgentSession } from "../../src/agentSessions.ts";
 import type { HarnessTerminalRestartWindow } from "../../src/harness/mock-ipc.ts";
 import { nativeWalletState } from "../../src/harness/wallet-fixtures.ts";
+import { FIXED_VISUAL_NOW } from "../../src/harness/states.ts";
+import type { TerminalUsageLimit } from "../../src/terminalLimitContinue.ts";
 import { activeTab, openWorkspaceTabs, openWorkspaceTabsWithShells, strip, stripTab, tabBody, treeRow } from "./workspaceTabsProbe";
+
+test.beforeEach(async ({ context, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+});
 
 type Ipc = typeof import("../../src/ipc.ts").ipc;
 type CreateArgs = Parameters<Ipc["agent"]["terminalCreate"]>[0];
@@ -68,11 +77,22 @@ function launches(page: Page) {
 }
 
 async function savedPane(page: Page, session: Created) {
-  return page.waitForFunction(({ id, cliSessionId, conversationId }) => {
+  const saved = await page.waitForFunction(({ id, cliSessionId, conversationId }) => {
     const raw = localStorage.getItem(`ux-audit.terminal-restore:halv.terminal-layout.v1:conversation:${conversationId}`);
-    return !!raw && JSON.parse(raw).panes.some((pane: { sessionId: string; cliSessionId: string }) =>
-      pane.sessionId === id && pane.cliSessionId === cliSessionId);
+    if (!raw) return null;
+    const panes = JSON.parse(raw).panes as { paneId: string; sessionId: string; cliSessionId: string }[];
+    return panes.find((pane) => pane.sessionId === id && pane.cliSessionId === cliSessionId)?.paneId ?? null;
   }, session);
+  return saved.jsonValue();
+}
+
+function expectResumeOnly(args: CreateArgs, previousSessionId: string, cliSessionId: string | null | undefined) {
+  expect(args).toMatchObject({ previousSessionId, resumeCliSessionId: cliSessionId });
+  expect(args.accountId).toBeUndefined();
+  expect(args.initialPrompt).toBeUndefined();
+  expect(args.limitContinuation).toBeUndefined();
+  expect(args.limitRefusalUuid).toBeUndefined();
+  expect(args.automatic).toBeUndefined();
 }
 
 async function openAfterReload(page: Page, tabKey: string) {
@@ -142,11 +162,10 @@ test("the Claude launcher reattaches live and retries a cold pin without falling
   const attempts = await launches(page);
   expect(attempts.length).toBeGreaterThan(failed.length);
   for (const { args } of attempts) {
-    expect(args).toMatchObject({ previousSessionId: source.id, resumeCliSessionId: source.cliSessionId });
-    expect(args.accountId).toBeUndefined();
+    expectResumeOnly(args, source.id, source.cliSessionId);
   }
   const replacement = attempts.at(-1)?.session;
-  expect(replacement).toMatchObject({ pinnedAccountId: PIN, cliSessionId: source.cliSessionId });
+  expect(replacement).toMatchObject({ accountId: PIN, pinnedAccountId: PIN, cliSessionId: source.cliSessionId });
   await expect(body.locator(`.terminal-pane[data-terminal-session-id="${replacement!.id}"]`)).toBeVisible();
   await savedPane(page, replacement!);
   const activeAfterRetry = await page.evaluate(async (ipcPath) => {
@@ -165,15 +184,66 @@ test("the Claude launcher reattaches live and retries a cold pin without falling
   await expect.poll(async () => (await launches(page))[0]?.session?.pinnedAccountId).toBe(PIN);
   const coldAttempts = await launches(page);
   expect(coldAttempts).toHaveLength(1);
-  expect(coldAttempts[0]?.args).toMatchObject({
-    previousSessionId: replacement!.id, resumeCliSessionId: source.cliSessionId,
-  });
-  expect(coldAttempts[0]?.args.accountId).toBeUndefined();
-  await expect(body.locator(`.terminal-pane[data-terminal-session-id="${coldAttempts[0]!.session!.id}"]`)).toBeVisible();
+  const [cold] = coldAttempts;
+  expectResumeOnly(cold!.args, replacement!.id, source.cliSessionId);
+  expect(cold!.session?.accountId).toBe(PIN);
+  await expect(body.locator(`.terminal-pane[data-terminal-session-id="${cold!.session!.id}"]`)).toBeVisible();
   await expect(card).toHaveCount(0);
 
   expect(alertText).toMatch(/sign in/i);
   expect(alertText).not.toContain("pinned_claude_account_needs_login");
+});
+
+test("a same-pane limit continuation changes the native pin used by a later cold Resume", async ({ page }) => {
+  await observeLaunches(page, true);
+  await openWorkspaceTabsWithShells(page);
+  await treeRow(page, "project:2").click();
+  await page.locator('[data-workspace-launcher] [data-launcher-item="agent:claude"]').click();
+  await expect.poll(async () => (await launches(page))[0]?.session?.pinnedAccountId).toBe(PIN);
+  const source = (await launches(page))[0]!.session!;
+  const conversationId = source.conversationId!;
+  const body = tabBody(page, conversationId);
+  const sourcePane = body.locator(`.terminal-pane[data-terminal-session-id="${source.id}"]`);
+  await expect(sourcePane).toBeVisible();
+  const paneId = await savedPane(page, source);
+  const now = Date.parse(FIXED_VISUAL_NOW);
+  const limit: TerminalUsageLimit = {
+    sessionId: source.id, cliSessionId: source.cliSessionId!, accountId: PIN,
+    window: "weekly", resetsAt: now + 60_000, refusedAt: now,
+    promptKnown: true, toolActivity: false, failedResponseHadNoToolCall: true,
+    refusalUuid: "pinned-pane-refusal",
+  };
+  await page.evaluate(async (limit) => {
+    const path = "/src/harness/mock-ipc.ts";
+    const { emitHarnessEvent } = await import(path);
+    await emitHarnessEvent("terminal-usage-limit", limit);
+  }, limit);
+  const destination = "native-claude-research";
+  await sourcePane.getByRole("button", { name: "Continue on research@lab.example" }).click();
+  await expect(sourcePane).toHaveCount(0);
+  const [, continuation] = await launches(page);
+  expect(continuation?.args).toMatchObject({
+    previousSessionId: source.id, resumeCliSessionId: source.cliSessionId,
+    accountId: destination, limitContinuation: "resume", limitRefusalUuid: "pinned-pane-refusal",
+  });
+  expect(continuation?.args.initialPrompt).toBeUndefined();
+  const replacement = continuation!.session!;
+  expect(replacement).toMatchObject({ accountId: destination, pinnedAccountId: destination, cliSessionId: source.cliSessionId });
+  expect(await savedPane(page, replacement)).toBe(paneId);
+  const active = await page.evaluate(async ({ conversationId, restartKey, ipcPath }) => {
+    const { ipc } = await import(ipcPath) as { ipc: Ipc };
+    const conversation = (await ipc.storage.listConversations()).find((item) => item.id === conversationId)!;
+    sessionStorage.setItem(restartKey, JSON.stringify({ conversation } satisfies Restart));
+    return (await ipc.wallet.list()).claude.activeId;
+  }, { conversationId, restartKey: RESTART_KEY, ipcPath: IPC_PATH });
+  expect(active).toBe(ACTIVE);
+
+  await openAfterReload(page, `conversation:${conversationId}`);
+  await expect.poll(async () => (await launches(page))[0]?.session?.pinnedAccountId).toBe(destination);
+  const [cold] = await launches(page);
+  expectResumeOnly(cold!.args, replacement.id, source.cliSessionId);
+  expect(cold?.session?.accountId).toBe(destination);
+  expect(await savedPane(page, cold!.session!)).toBe(paneId);
 });
 
 test("a v1 Claude layout with no native pin still resumes using the active account", async ({ page }) => {
