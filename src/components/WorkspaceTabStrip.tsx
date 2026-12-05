@@ -300,14 +300,20 @@ export function WorkspaceTabStrip({
     const moreWidth = (mode: "full" | "compact") =>
       (more?.querySelector(`[data-more-measure="${mode}"]`)?.getBoundingClientRect().width ?? 0) +
       gap - listGap;
+    const fullMoreWidth = moreWidth("full");
     const compactMoreWidth = moreWidth("compact");
-    // Give the first row room for an active tab, the plus button, and the
-    // compact overflow button before the optional controls can join it.
-    const floor = (entries.length ? TAB_MIN_WIDTH_PX : 0) + others +
-      (entries.length > 1 ? compactMoreWidth + listGap : 0);
-    const floorValue = `${floor}px`;
-    if (strip.style.getPropertyValue("--tab-row-floor") !== floorValue) {
-      strip.style.setProperty("--tab-row-floor", floorValue);
+    const canOverflow = entries.length > 1;
+    const rowBase = (entries.length ? TAB_MIN_WIDTH_PX : 0) + others + (canOverflow ? gap : 0);
+    // Reserve the widest label for Run. On a narrower row, CSS caps the
+    // live button at the space left over, even before the tab fit commits.
+    const rowWidths = {
+      "--tab-row-base": rowBase,
+      "--tab-more-compact": compactMoreWidth + listGap - gap,
+      "--tab-row-floor": rowBase + (canOverflow ? Math.max(fullMoreWidth, compactMoreWidth) + listGap - gap : 0),
+    };
+    for (const [name, width] of Object.entries(rowWidths)) {
+      const value = `${width}px`;
+      if (strip.style.getPropertyValue(name) !== value) strip.style.setProperty(name, value);
     }
     const next = fitWorkspaceTabs({
       tabs: entries,
@@ -537,8 +543,8 @@ export function WorkspaceTabStrip({
       flex: `1 1 ${basis}px`,
       // A squeezed tab in a very narrow window goes under its floor.
       ...(basis < TAB_MIN_WIDTH_PX ? { minWidth: basis } : {}),
-      ...(max === undefined ? {} : { maxWidth: max }),
-    };
+      ...(max === undefined ? {} : { "--tab-fit-max": `${max}px` }),
+    } as CSSProperties;
   };
   const hiddenTabs = [
     ...tabs.filter((tab) => hiddenKeys.has(tab.key)),

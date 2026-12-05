@@ -5101,7 +5101,7 @@ summary::marker {
   display: flex;
   box-sizing: border-box;
   min-width: 132px;
-  max-width: 240px;
+  max-width: var(--tab-fit-max, 240px);
   height: 2rem;
   flex: 0 1 auto;
   align-items: center;
@@ -5134,6 +5134,17 @@ summary::marker {
   color: rgb(var(--content-primary));
   font-weight: 500;
   box-shadow: 0 1px 2px rgb(var(--shadow-color) / 0.08);
+}
+
+/* A resize can leave earlier tabs in the list until the fit commits.
+   Keep the selected tab inside the clip without changing tab order. */
+@media (width >= 768px) {
+  .workspace-tab[data-active="true"]:not([data-overflow]) {
+    position: sticky;
+    z-index: 1;
+    inset-inline: 0;
+    max-width: min(100%, var(--tab-fit-max, 240px));
+  }
 }
 
 .workspace-tab[data-closing] { opacity: 0.55; }
@@ -5234,6 +5245,16 @@ summary::marker {
 /* "› N more": the tabs that do not fit. The button keeps its box while no
    tab overflows, so the strip can measure it, but it does not show. */
 .workspace-tab-more { flex: none; }
+
+@media (width >= 768px) {
+  .workspace-tab-more {
+    max-width: max(var(--tab-more-compact, 0px), calc(100% - var(--tab-row-base, 0px)));
+  }
+
+  button.workspace-tab-more-button { max-width: 100%; }
+  .workspace-tab-more-button > [aria-hidden]:first-child { flex: none; }
+  .workspace-tab-more-label { overflow: hidden; text-overflow: ellipsis; }
+}
 
 .workspace-tab-more[data-empty] {
   position: absolute;
