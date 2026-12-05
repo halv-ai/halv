@@ -305,6 +305,7 @@ main project_scan_nested_repos
 main project_search_files
 main project_set_approval_policy
 main project_set_trust
+main project_ship_status
 main receipt_write_png
 main remote_device_revoke
 main remote_devices_list

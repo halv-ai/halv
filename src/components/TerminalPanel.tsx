@@ -231,6 +231,7 @@ type TerminalPanelProps = {
    *  bars are the only header, as in Orca. The visible body shows its
    *  savings meter in this element of the app header. */
   headerSlot?: HTMLElement | null;
+  showPaneSavings?: boolean;
 };
 
 type SurfaceStatus = AgentSessionStatus | TerminalSession["status"];
@@ -539,6 +540,7 @@ export function TerminalPanel({
   onActiveTitleChange,
   signInSessionId = null,
   headerSlot = null,
+  showPaneSavings = false,
 }: TerminalPanelProps) {
   const t = useT();
   const agentSessionsState = useSyncExternalStore(
@@ -3581,6 +3583,7 @@ export function TerminalPanel({
         {activeTab ? (
           <TerminalLayoutRenderer
             activeLeafId={layout.activeLeafId}
+            showPaneSavings={showPaneSavings}
             agentEntry={agentEntry}
             agentEntries={agentSessionsState.entries}
             activityStatusBySession={activityStatusBySession}
@@ -3797,6 +3800,7 @@ type TerminalLayoutRendererProps = {
       ) => void)
     | null;
   activeLeafId: string | null;
+  showPaneSavings: boolean;
   agentEntry: AgentSessionEntry | null;
   agentEntries: AgentSessionEntry[];
   activityStatusBySession: Readonly<Record<string, TerminalActivityStatus>>;
@@ -3960,6 +3964,15 @@ function TerminalLayoutRenderer(props: TerminalLayoutRendererProps) {
         }
         retryingSupervisor={props.retryingSupervisorSessionIds.has(session.id)}
         title={terminalTitle(session, props.sessionTitles, entry)}
+        savingsHeadline={props.showPaneSavings && props.activeLeafId === paneId && entry ? (
+          // Use this pane's session, not the conversation's saved totals.
+          <SessionSavingsMeter
+            measuredHeadlineOnly
+            totals={entry.totals}
+            turns={entry.turns}
+            unmeasured={sessionSavingsUnmeasured(entry.session.laneKind, entry.session.savingsSources)}
+          />
+        ) : null}
         visible={props.visible}
         key={`${paneId}:${session.id}:${entry?.session.generation ?? restoredPane?.generation ?? 0}:${props.terminalAttachGenerations[session.id] ?? 0}`}
       />
