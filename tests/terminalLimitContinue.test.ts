@@ -421,6 +421,43 @@ test("watcher proof loss hides an idle notice and only newer proof restores it",
   assert.equal(store.getSnapshot().entries[sessionId]?.limit.refusalUuid, refusal.refusalUuid);
 });
 
+for (const source of ["event", "list"] as const) {
+  test(`a newer approval does not block withdrawal of the mounted Codex notice by ${source}`, async () => {
+    const store = createTerminalLimitStore({ now: () => NOW });
+    const dispatch = await codexProofEvents(store);
+    const deliver = (proof: TerminalUsageLimit) => {
+      if (source === "event") dispatch(proof);
+      else store.beginSessionList()([codexSession(proof)]);
+    };
+    const refusal = codexLimit({ proofRevision: 1 });
+    const { sessionId } = refusal;
+    dispatch(refusal);
+    const card = store.getSnapshot().entries[sessionId];
+    assert.deepEqual(card?.limit, refusal);
+    store.noteAgentStatus({ sessionId, status: "needsApproval", turnSeq: 10, updatedAt: NOW + 1 });
+    assert.equal(store.getSnapshot().entries[sessionId], card);
+
+    const loss = { ...refusal, proofRevision: 2, proofLost: true } as const;
+    for (const wrongLoss of [
+      { ...loss, proofRevision: 1 },
+      { ...loss, accountId: "other-account" },
+      { ...loss, refusalUuid: "other-turn" },
+    ]) {
+      deliver(wrongLoss);
+      assert.equal(store.getSnapshot().entries[sessionId], card);
+    }
+    deliver(loss);
+    assert.equal(store.getSnapshot().entries[sessionId], undefined, "the mounted notice lost its proof");
+    deliver({ ...refusal, proofRevision: 3 });
+    assert.equal(store.getSnapshot().entries[sessionId], undefined, "superseded proof cannot restore it");
+
+    const newer = { ...refusal, proofRevision: 4, refusalUuid: "next", refusedAt: NOW + 2, turnSeq: 10 };
+    deliver(newer);
+    deliver({ ...loss, proofRevision: 5 });
+    assert.deepEqual(store.getSnapshot().entries[sessionId]?.limit, newer);
+  });
+}
+
 test("a list withdrawal fences a delayed watcher result even before a notice mounts", async () => {
   const store = createTerminalLimitStore({ now: () => NOW });
   const dispatch = await codexProofEvents(store);

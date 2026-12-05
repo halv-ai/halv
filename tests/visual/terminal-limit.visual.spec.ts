@@ -270,6 +270,31 @@ test("the idle Codex notice follows watcher proof without a session refresh", as
   expect(await limitIpcCalls(page)).toEqual([]);
 });
 
+test("a Codex notice loses its proof while the next turn waits for approval", async ({ page }) => {
+  await seed(page, wallet(), true);
+  await openVisualState(page, "agent-status-dark", "flags=codexTerminalLimit");
+  const refusal = { ...codexRefusal(), proofRevision: 1 };
+  const { sessionId } = refusal;
+  const notice = card(page, sessionId);
+  await watchLimitIpc(page);
+  await emit(page, "terminal-usage-limit", refusal);
+  await expect(notice).toBeVisible();
+
+  await emit(page, "agent-status", {
+    sessionId, status: "needsApproval", reason: "permission", source: "presence",
+    updatedAt: NOW + 1, unread: true, waitSeq: 10, turnSeq: 10,
+  });
+  await waitForVisualFrame(page);
+  await expect(notice).toBeVisible();
+  await emit(page, "terminal-usage-limit", { ...refusal, proofRevision: 2, proofLost: true });
+  await expect(notice).toHaveCount(0);
+  await emit(page, "terminal-usage-limit", { ...refusal, proofRevision: 3 });
+  await waitForVisualFrame(page);
+  await expect(notice).toHaveCount(0);
+  await expect(pane(page, sessionId)).toBeVisible();
+  expect(await limitIpcCalls(page)).toEqual([]);
+});
+
 for (const labs of [false, true]) {
   test(`a Codex refusal is not a first-task success (Labs ${labs ? "on" : "off"})`, async ({ page }) => {
     await seed(page, wallet(), true);

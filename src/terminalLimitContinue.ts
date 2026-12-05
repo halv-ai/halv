@@ -410,14 +410,16 @@ export function createTerminalLimitStore({
     const latest = codexRefusals.get(sessionId);
     if (latest && (!sameCodexBinding(latest.limit, limit) || isOlderRefusal(limit, latest.limit) ||
         proofRevision <= (latest.limit.proofRevision ?? 0))) return false;
-    if (turnSeq !== undefined && (turnSequences.get(sessionId) ?? turnSeq) > turnSeq) return false;
-
     const current = snapshot.entries[sessionId];
     if (current && !sameCodexBinding(current.limit, limit)) return false;
-    const same = latest && sameCodexRefusal(latest.limit, limit);
     const mounted = current && sameCodexRefusal(current.limit, limit);
+    const superseded = turnSeq !== undefined && (turnSequences.get(sessionId) ?? turnSeq) > turnSeq;
+    // A later status turn blocks old proof, not withdrawal of the same mounted notice.
+    if (superseded && !(limit.proofLost && mounted)) return false;
+
+    const same = latest && sameCodexRefusal(latest.limit, limit);
     const key = keyFor(limit);
-    const canShow = !seen.has(key) || !!mounted || !!(same && latest.awaitingProof);
+    const canShow = !superseded && (!seen.has(key) || !!mounted || !!(same && latest.awaitingProof));
     // Fence unversioned absence from lists already in flight. The ticket
     // never orders explicit proof updates, even if they arrive from a list.
     liveRevisions.set(sessionId, ++revision);
