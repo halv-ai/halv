@@ -9,8 +9,8 @@ import {
 } from "./workspaceTabsProbe";
 
 // Stage S7 of ADR 0010 (parity polish of the strip, copied from Orca): drag
-// reorder with an insertion bar, overflow chevrons with a fade mask, the
-// tab context menu, reopen of a closed tab, the Ctrl+Tab switcher, the
+// reorder with an insertion bar, the "› N more" overflow menu (issue #128),
+// the tab context menu, reopen of a closed tab, the Ctrl+Tab switcher, the
 // workspace chords, the hover card and the compact Pro header.
 
 /** Opens `count` shell tabs with Cmd+T. */
@@ -99,6 +99,12 @@ test.describe("drag reorder", () => {
       const target = await centerOf(page, "Terminal 1");
       await page.mouse.move(target.box.x + 10, target.y + 6, { steps: 6 });
       await expect(stripTab(page, "Terminal 1")).toHaveAttribute("data-drop-indicator", "left");
+      // Pointer capture can leave :hover on the source or the target.
+      // Pin the status slot for this screenshot of the insertion bar.
+      await page.addStyleTag({ content: `
+        .workspace-tab .workspace-tab-close { visibility: hidden !important; }
+        .workspace-tab .workspace-tab-status { visibility: visible !important; }
+      ` });
       const header = (await page.locator("[data-app-header]").boundingBox())!;
       await expect(page).toHaveScreenshot(`workspace-strip-drag-${theme}.png`, {
         clip: { x: header.x, y: header.y, width: 900, height: header.height + 12 },
@@ -109,50 +115,79 @@ test.describe("drag reorder", () => {
 });
 
 test.describe("overflow", () => {
-  // Tabs shrink to 72 px before they overflow (Orca), so a 1000 px window
-  // with eight tabs overflows.
+  // Issue #128, direction A: each desktop tab keeps at least 132 px. The tabs that do not fit go into the "› N more" menu,
+  // and the active tab always shows.
   test.use({ viewport: { width: 1000, height: 760 } });
 
-  test("chevrons and the fade show when the tabs overflow; the active tab stays in view", async ({ page }) => {
+  test("tabs that do not fit go into the more menu; the active tab always shows", async ({ page }) => {
     await openWorkspaceTabsWithShells(page);
-    await expect(strip(page).locator(".workspace-tab-chevron")).toHaveCount(0);
+    const more = strip(page).locator("[data-workspace-tab-more]");
+    await expect(more).toBeHidden();
     await openShells(page, 7);
-    const scroll = strip(page).getByRole("tablist");
-    const left = strip(page).getByRole("button", { name: "Scroll tabs left" });
-    const right = strip(page).getByRole("button", { name: "Scroll tabs right" });
-    await expect(left).toBeVisible();
-    await expect(right).toBeVisible();
-    // The new tab is active and in view: the strip shows its end.
+    await expect(more).toBeVisible();
+    // The new tab is active and shows.
     await expect(activeTab(page).locator(".workspace-tab-title")).toHaveText("Terminal 7");
-    await expect(left).toBeEnabled();
-    await expect(right).toBeDisabled();
-    await expect(scroll).toHaveClass(/workspace-tab-scroll--fade-start/);
-    await expect(scroll).not.toHaveClass(/workspace-tab-scroll--fade-end/);
-    const inView = async () => {
-      const tab = (await activeTab(page).boundingBox())!;
-      const box = (await scroll.boundingBox())!;
-      return tab.x >= box.x - 1 && tab.x + tab.width <= box.x + box.width + 1;
-    };
-    expect(await inView()).toBe(true);
+    await expect(activeTab(page)).toBeVisible();
+    await expect(activeTab(page)).not.toHaveAttribute("data-overflow", /.*/);
 
-    await left.click();
-    await expect(right).toBeEnabled();
-    await expect(scroll).toHaveClass(/workspace-tab-scroll--fade-end/);
-    // Cmd+1 shows the first tab, and the strip scrolls to it.
+    const hidden = strip(page).locator(".workspace-tab[data-overflow]");
+    const hiddenCount = await hidden.count();
+    expect(hiddenCount).toBeGreaterThan(0);
+    await expect(more).toHaveAccessibleName(`${hiddenCount} more tabs`);
+    await expect(more).toContainText(`${hiddenCount} more`);
+    // No shown tab is under its floor, and the more button is a 24 px target.
+    const widths = await strip(page).getByRole("tab").evaluateAll((nodes) =>
+      nodes.map((node) => node.getBoundingClientRect().width),
+    );
+    for (const width of widths) expect(width).toBeGreaterThanOrEqual(132);
+    const moreBox = (await more.boundingBox())!;
+    expect(moreBox.height).toBeGreaterThanOrEqual(24);
+
+    // The menu lists the hidden tabs. A pick shows its tab.
+    await more.click();
+    const menu = page.getByRole("menu", { name: `${hiddenCount} more tabs` });
+    await expect(menu.getByRole("menuitem")).toHaveCount(hiddenCount);
+    const picked = (await menu.locator(".workspace-tab-more-title").first().innerText()).trim();
+    await menu.getByRole("menuitem").first().click();
+    await expect(menu).toHaveCount(0);
+    await expect(activeTab(page).locator(".workspace-tab-title")).toHaveText(picked);
+    await expect(activeTab(page)).not.toHaveAttribute("data-overflow", /.*/);
+
+    // Cmd+1 shows the first tab; Cmd+9 shows the last one, which comes
+    // back from the menu.
     await page.keyboard.press("Meta+1");
     await expect(activeTab(page)).toHaveText("Audit agent refactor");
-    await expect.poll(inView).toBe(true);
-    await expect(left).toBeDisabled();
     await page.keyboard.press("Meta+9");
     await expect(activeTab(page).locator(".workspace-tab-title")).toHaveText("Terminal 7");
-    await expect.poll(inView).toBe(true);
+    await expect(activeTab(page)).not.toHaveAttribute("data-overflow", /.*/);
+  });
+
+  test("the arrow keys move between the shown tabs only", async ({ page }) => {
+    await openWorkspaceTabsWithShells(page);
+    await openShells(page, 7);
+    // Mounting xterm can focus it before the app handles the last tab
+    // activation in requestAnimationFrame. Let that frame run first.
+    await expect(activeBodyPanes(page).first().locator(".xterm-helper-textarea")).toBeFocused();
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    await activeTab(page).focus();
+    const shownKeys = await strip(page)
+      .locator(".workspace-tab:not([data-overflow])")
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-workspace-tab-key")));
+    for (let step = 0; step < shownKeys.length; step += 1) {
+      await page.keyboard.press("ArrowRight");
+      const key = await page.evaluate(() =>
+        document.activeElement?.getAttribute("data-workspace-tab-key"),
+      );
+      expect(shownKeys).toContain(key);
+    }
   });
 
   for (const theme of ["dark", "light"] as const) {
     test(`the overflowing strip in the ${theme} theme`, async ({ page }) => {
       await openWorkspaceTabsWithShells(page, theme);
       await openShells(page, 7);
-      await strip(page).getByRole("button", { name: "Scroll tabs left" }).click();
       await page.mouse.move(640, 600);
       await page.waitForTimeout(200);
       await expect(strip(page)).toHaveScreenshot(`workspace-strip-overflow-${theme}.png`);

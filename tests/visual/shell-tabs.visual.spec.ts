@@ -305,6 +305,8 @@ test("with nothing to close, Cmd+W hides the window", async ({ page }) => {
 
   // With shell tabs, an empty strip hides the window too.
   await openShellTabs(page);
+  // The close button shows on hover or focus (issue #128).
+  await activeTab(page).hover();
   await activeTab(page).locator(".workspace-tab-close").click();
   // In Pro mode the empty strip shows the launcher (ADR 0020).
   await expect(page.locator("[data-workspace-launcher]")).toBeVisible();

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openVisualState } from "./capture";
 import { activeTab, strip } from "./workspaceTabsProbe";
 
@@ -164,6 +164,36 @@ async function menuIds(page: Page) {
     );
 }
 
+async function expectBefore(left: Locator, right: Locator) {
+  await expect(left).toBeVisible();
+  await expect(right).toBeVisible();
+  const leftBox = (await left.boundingBox())!;
+  const rightBox = (await right.boundingBox())!;
+  expect(leftBox.x + leftBox.width).toBeLessThanOrEqual(rightBox.x);
+}
+
+test("the conversation ellipsis opens its existing menu without selecting the row", async ({ page }) => {
+  await openTree(page);
+  const key = "conversation:audit-docs-sweep";
+  const row = item(page, key).locator(":scope > .project-tree-row");
+  const ellipsis = row.getByTitle("Conversation actions");
+  await expect(ellipsis).toBeHidden();
+  await rowMenu(page, key);
+  const expected = await menuIds(page);
+  await page.keyboard.press("Escape");
+  await expect(treeMenu(page)).toHaveCount(0);
+
+  await row.hover();
+  await expectBefore(row.locator(".project-tree-age"), ellipsis);
+  await ellipsis.click();
+  await expect(treeMenu(page)).toBeVisible();
+  expect(await menuIds(page)).toEqual(expected);
+  await expect(activeTab(page)).toContainText("Audit agent refactor");
+  await page.mouse.move(0, 0);
+  await expect(ellipsis).toBeVisible();
+  await expect(ellipsis).toHaveCSS("opacity", "1");
+});
+
 for (const theme of ["dark", "light"] as const) {
   test(`an agent row has Orca's row menu in the ${theme} theme`, async ({ page }) => {
     await openTree(page, { theme });
@@ -246,11 +276,19 @@ test("the keyboard opens a row menu and Escape gives the focus back", async ({ p
   await page.keyboard.press("Escape");
   await expect(treeMenu(page)).toHaveCount(0);
   await expect(login).toBeFocused();
+  // The pointer did not hover the worktree. Keyboard focus reveals its actions.
+  const ellipsis = login.locator(":scope > .project-tree-row").getByTitle("Actions for halv/login-flow");
+  await expect(ellipsis).toBeVisible();
+  await expect(ellipsis).toHaveCSS("opacity", "1");
 });
 
 test("the workspace menu opens the folder, the editor and a terminal there", async ({ page }) => {
   await openTree(page);
-  await rowMenu(page, "workspace:audit-wt-login");
+  const worktree = item(page, "workspace:audit-wt-login").locator(":scope > .project-tree-row");
+  await worktree.hover();
+  await worktree.getByTitle("Actions for halv/login-flow").click();
+  await expect(treeMenu(page)).toBeVisible();
+  await expect(item(page, "workspace:primary-1")).toHaveAttribute("aria-current", "page");
   expect(await menuIds(page)).toEqual([
     "New agent here",
     "New terminal here",
@@ -500,6 +538,24 @@ async function newGroupFromProject(page: Page, projectKey: string, name: string)
   return page.locator('[role="treeitem"][data-tree-key^="group:"]', { hasText: name });
 }
 
+test("collapsed project and group actions leave the status glyph uncovered", async ({ page }) => {
+  await openTree(page);
+  const group = await newGroupFromProject(page, "project:1", "Clients");
+  const project = item(page, "project:1");
+  const projectRow = project.locator(":scope > .project-tree-row");
+  await projectRow.locator(".project-tree-project-chevron").click();
+  await expect(project).toHaveAttribute("aria-expanded", "false");
+  await expectBefore(
+    projectRow.locator("[data-agent-glyph]"),
+    projectRow.getByTitle("New worktree in Halv Desktop"),
+  );
+
+  const groupRow = group.locator(":scope > .project-tree-row");
+  await groupRow.click();
+  await expect(group).toHaveAttribute("aria-expanded", "false");
+  await expectBefore(groupRow.locator("[data-agent-glyph]"), groupRow.getByTitle("Group actions"));
+});
+
 async function dragRow(page: Page, fromKey: string, toKey: string, edge: "top" | "bottom" | "middle") {
   const from = await item(page, fromKey).locator(":scope > .project-tree-row").boundingBox();
   const to = await item(page, toKey).locator(":scope > .project-tree-row").boundingBox();
@@ -655,8 +711,10 @@ for (const theme of ["dark", "light"] as const) {
     // A click opens the conversation as a tab. Its row leaves the History.
     await parked.locator(":scope > .project-tree-row").click();
     await expect(strip(page).getByRole("tab", { name: /Parked login spike/ })).toBeVisible();
-    // Two tabs now fold into the agents pill of the workspace.
-    await expect(primary.locator('[data-tree-key="agents:primary-1"]')).toBeVisible();
+    // The conversation is a row of the workspace again (no "N agents" pill
+    // since issue #128).
+    await expect(primary.locator('[data-tree-key="conversation:audit-parked"]')).toBeVisible();
+    await expect(primary.locator('[data-tree-key="agents:primary-1"]')).toHaveCount(0);
     // It was the only closed conversation, so the History goes.
     await expect(item(page, "history:primary-1")).toHaveCount(0);
   });
@@ -664,9 +722,14 @@ for (const theme of ["dark", "light"] as const) {
 
 test("the clock button of a workspace row opens its History", async ({ page }) => {
   await openTree(page);
-  const row = item(page, "workspace:primary-1").locator(":scope > .project-tree-row");
-  await row.hover();
-  await item(page, "workspace:primary-1").getByTitle(/^Show history \(\d+\)$/).click();
+  const primary = item(page, "workspace:primary-1");
+  const row = primary.locator(":scope > .project-tree-row");
+  await row.locator(".project-tree-disclosure").click();
+  await expect(primary).toHaveAttribute("aria-expanded", "false");
+  const clock = row.getByTitle(/^Show history \(\d+\)$/);
+  await expectBefore(row.locator("[data-agent-glyph]"), clock);
+  await expectBefore(clock, row.getByTitle(/^Actions for /));
+  await clock.click();
   await expect(item(page, "history:primary-1")).toBeVisible();
   // The choice survives a reload.
   await page.reload();

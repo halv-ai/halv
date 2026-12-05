@@ -79,6 +79,8 @@ export type SidebarTerminalSession = {
 };
 
 /** The Projects tree input. Null while the projectTree flag is off. */
+const NO_SHORTCUT_HINTS: ThreadSidebarShortcutHints = {};
+
 export type ThreadSidebarProjectTree = {
   workspaces: WorkspaceOverview[];
   currentWorkspaceId: string | null;
@@ -95,10 +97,19 @@ export type ThreadSidebarProjectTree = {
   > | null;
 };
 
+/** The chord hints that the sidebar shows next to its controls. A null
+ *  hint is a disabled chord: the control shows no hint. */
+export type ThreadSidebarShortcutHints = {
+  newChat?: string | null;
+  search?: string | null;
+};
+
 type ThreadSidebarProps = {
   projectTree?: ThreadSidebarProjectTree | null;
-  /** The attention queue dock. It sits at the bottom of the expanded sidebar. */
+  /** The attention queue ("Needs you"). It is the first section of the
+   *  expanded sidebar (issue #128, direction A). */
   queueDock?: ReactNode;
+  shortcutHints?: ThreadSidebarShortcutHints;
   conversations: ConversationSummary[];
   projects: Project[];
   currentConversationId: string | null;
@@ -140,6 +151,7 @@ type ThreadSidebarProps = {
 export function ThreadSidebar({
   projectTree = null,
   queueDock = null,
+  shortcutHints = NO_SHORTCUT_HINTS,
   conversations,
   projects,
   currentConversationId,
@@ -396,7 +408,7 @@ export function ThreadSidebar({
         <div className="flex flex-none flex-col items-center gap-2 px-2 py-3">
           <button
             aria-label={t("New conversation")}
-            className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-lg font-semibold text-accent-contrast transition-colors hover:bg-accent-strong"
+            className="sidebar-control flex h-9 w-9 items-center justify-center text-lg"
             onClick={onNewConversation}
             title={t("New conversation")}
             type="button"
@@ -482,33 +494,45 @@ export function ThreadSidebar({
   return (
     <aside
       aria-label={t("Conversation navigation")}
-      className="absolute inset-y-0 left-0 z-panel flex h-full w-[min(20rem,calc(100vw-3.5rem))] shrink-0 flex-col overflow-hidden border-r border-surface-border/25 bg-surface-panel shadow-2xl shadow-black/25 md:relative md:w-80 md:shadow-none"
+      className="absolute inset-y-0 left-0 z-panel flex h-full w-[min(20rem,calc(100vw-3.5rem))] shrink-0 flex-col overflow-hidden border-r border-surface-border/25 bg-surface-panel shadow-2xl shadow-black/25 md:relative md:w-[calc(260rem/14)] md:shadow-none"
     >
-      <div className="relative flex-none px-4 pb-3 pt-4">
-        <div className="flex gap-2">
+      {/* Issue #128, direction A: a neutral "New chat" with its chord, then
+          the search field. Neither has a fill or a glow. */}
+      <div className="relative flex-none px-2 pb-1 pt-2">
+        <div className="flex items-center gap-2">
           <button
-            className="min-w-0 flex-1 rounded-lg bg-accent px-3 py-2.5 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-strong"
+            className="sidebar-control sidebar-new-chat"
             onClick={onNewConversation}
+            title={
+              shortcutHints.newChat
+                ? `${t("New chat")} · ${shortcutHints.newChat}`
+                : undefined
+            }
             type="button"
           >
-            <span className="mr-1" aria-hidden>+</span> {t("New chat")}
+            <PlusIcon />
+            <span className="min-w-0 flex-1 truncate text-left">{t("New chat")}</span>
+            {shortcutHints.newChat ? (
+              <kbd aria-hidden className="sidebar-kbd">{shortcutHints.newChat}</kbd>
+            ) : null}
           </button>
           <button
             aria-label={t("Collapse sidebar")}
-            className="flex w-10 shrink-0 items-center justify-center rounded-lg border border-surface-border/25 text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary"
+            className="sidebar-control sidebar-icon-button"
             onClick={onToggleCollapsed}
             title={t("Collapse sidebar")}
             type="button"
           >
-            <span aria-hidden>{"\u2039"}</span>
+            <SidebarIcon />
           </button>
         </div>
 
-        {showDot && <div className="mt-3"><DotShortcut onOpen={onOpenDot} active={dotOpen} /></div>}
-        <div className="mt-3">
+        {showDot && <div className="mt-2"><DotShortcut onOpen={onOpenDot} active={dotOpen} /></div>}
+        <label className="sidebar-search mt-2">
+          <SearchIcon />
           <input
             aria-label={t("Search conversations")}
-            className="w-full rounded-lg border border-line-strong bg-transparent px-3 py-2 text-sm text-content-primary transition-colors placeholder:text-content-muted"
+            className="text-body text-content-primary placeholder:text-content-muted"
             onChange={(event) => setSearchQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
@@ -521,11 +545,15 @@ export function ThreadSidebar({
             type="search"
             value={searchQuery}
           />
-        </div>
+          {shortcutHints.search && !searchQuery ? (
+            <kbd aria-hidden className="sidebar-kbd">{shortcutHints.search}</kbd>
+          ) : null}
+        </label>
 
-        {/* A viewer with no project sees the empty state of the tree
-            instead, with the same two actions. */}
-        {noProjects ? null : (
+        {/* The project card shows only without the Projects tree: the tree
+            is the project selector (issue #128, S5). A viewer with no
+            project sees the empty state of the tree instead. */}
+        {noProjects || projectTree ? null : (
           <div className="mt-3">
             <button
               aria-controls="halv-project-switcher"
@@ -581,13 +609,17 @@ export function ThreadSidebar({
       >
         <nav
           aria-label={t("Conversations")}
-          className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:border-0 [&::-webkit-scrollbar-thumb]:bg-accent/50"
+          className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:border-0 [&::-webkit-scrollbar-thumb]:bg-accent/50"
           style={{
             scrollbarColor: "rgb(var(--accent) / 0.55) transparent",
             scrollbarWidth: "thin",
           }}
         >
-        <h2 className="px-1 pt-1 text-meta uppercase tracking-[0.16em] text-content-muted">
+        {queueDock}
+        {/* One grouping level (issue #128, S6): the flat list groups by
+            date only, so its "Conversations" heading is for screen
+            readers. */}
+        <h2 className={projectTree ? "sidebar-section-title" : "sr-only"}>
           {projectTree ? t("Projects") : t("Conversations")}
         </h2>
         {activeSearch ? (
@@ -634,8 +666,8 @@ export function ThreadSidebar({
           </p>
         ) : (
           conversationBuckets(activeConversations).map((bucket) => (
-            <section className="pt-4" key={bucket.label}>
-              <div className="px-1 pb-2 text-meta uppercase tracking-[0.16em] text-content-muted">
+            <section key={bucket.label}>
+              <div className="sidebar-section-title">
                 {conversationBucketLabel(bucket.label, t)}
               </div>
               <div className="space-y-0.5">
@@ -822,10 +854,12 @@ export function ThreadSidebar({
           ))
         )}
         {!activeSearch && standaloneTerminals.length > 0 ? (
-          <section className="pt-4">
-            <div className="flex items-center justify-between px-1 pb-2 text-meta uppercase tracking-[0.16em] text-content-muted">
+          <section>
+            <div className="sidebar-section-title">
               <span>{t("Terminals")}</span>
-              <span>{t("{count} running", { count: runningTerminalCount })}</span>
+              <span className="sidebar-section-end">
+                {t("{count} running", { count: runningTerminalCount })}
+              </span>
             </div>
             {standaloneTerminals.length === 0 ? (
               <div className="px-1 py-2 text-xs text-content-muted">
@@ -892,7 +926,7 @@ export function ThreadSidebar({
                               {terminal.title}
                             </span>
                           </button>
-                          <details className="absolute right-1 top-1/2 z-local-actions -translate-y-1/2 open:z-panel">
+                          <details className="sidebar-row-actions absolute right-1 top-1/2 z-local-actions -translate-y-1/2 open:z-panel">
                             <summary
                               aria-label={t("Actions for {title}", {
                                 title: terminal.title,
@@ -947,10 +981,10 @@ export function ThreadSidebar({
           </section>
         ) : null}
         {!activeSearch && archivedConversations.length > 0 ? (
-          <section className="pt-4">
+          <section>
             <button
               aria-expanded={archivedOpen}
-              className="flex w-full items-center justify-between rounded-md px-1 pb-2 text-meta uppercase tracking-[0.16em] text-content-muted transition-colors hover:text-content-primary"
+              className="sidebar-section-title w-full rounded-md transition-colors hover:text-content-primary"
               onClick={() => setArchivedOpen((current) => !current)}
               type="button"
             >
@@ -959,7 +993,7 @@ export function ThreadSidebar({
                   count: archivedConversations.length,
                 })}
               </span>
-              <span aria-hidden>{archivedOpen ? "−" : "+"}</span>
+              <span aria-hidden className="sidebar-section-end">{archivedOpen ? "−" : "+"}</span>
             </button>
             {archivedOpen ? (
               <div className="space-y-0.5">
@@ -1016,7 +1050,6 @@ export function ThreadSidebar({
         ) : null}
         </nav>
       </div>
-      {queueDock}
     </aside>
   );
 }
@@ -1168,9 +1201,10 @@ function ConversationActions({
 
   return (
     <div
-      className={`absolute right-1 top-1/2 -translate-y-1/2 ${
+      className={`sidebar-row-actions absolute right-1 top-1/2 -translate-y-1/2 ${
         open ? "z-panel" : "z-local-actions"
       }`}
+      data-open={open ? "true" : undefined}
       ref={rootRef}
     >
       <button
@@ -1704,4 +1738,31 @@ function useTimedConfirmation<T>() {
   }, [pendingId]);
 
   return [pendingId, setPendingId] as const;
+}
+
+// The icons of the sidebar head (lucide Plus, PanelLeft, Search).
+function PlusIcon() {
+  return (
+    <svg aria-hidden className="flex-none" fill="none" height={14} stroke="currentColor" strokeLinecap="round" strokeWidth="2" viewBox="0 0 24 24" width={14}>
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+function SidebarIcon() {
+  return (
+    <svg aria-hidden fill="none" height={16} stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24" width={16}>
+      <rect height="18" rx="2" width="18" x="3" y="3" />
+      <path d="M9 3v18" />
+    </svg>
+  );
+}
+
+function SearchIcon() {
+  return (
+    <svg aria-hidden className="flex-none text-content-muted" fill="none" height={14} stroke="currentColor" strokeLinecap="round" strokeWidth="2" viewBox="0 0 24 24" width={14}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </svg>
+  );
 }

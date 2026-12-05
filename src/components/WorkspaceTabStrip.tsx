@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -17,19 +18,17 @@ import {
   dropBeforeKey,
   dropIndicatorEdge,
   dropTargetAt,
+  fitWorkspaceTabs,
   hoverCardDelay,
   isDragDistance,
-  NO_TAB_STRIP_OVERFLOW,
-  revealScrollLeft,
-  sameTabStripOverflow,
+  naturalTabWidth,
+  NO_TAB_FIT,
+  sameTabFit,
   TAB_DROP_VERTICAL_SLACK_PX,
-  TAB_STRIP_DRAG_SCROLL_INTERVAL_MS,
-  tabStripFadeClasses,
-  tabStripOverflow,
-  tabStripScrollStep,
+  TAB_MIN_WIDTH_PX,
   type DropSide,
+  type TabFit,
   type TabSpan,
-  type TabStripOverflow,
 } from "../workspaceTabStrip.ts";
 import { AgentGlyph } from "./AgentGlyph";
 import { AgentStateGlyph } from "./AgentStateGlyph";
@@ -42,17 +41,21 @@ import {
 
 // The tab strip of one workspace (ADR 0010). It sits in the app header row.
 // Each tab is one open conversation. The draft tab is the new task that
-// the user composes. Orca's anatomy: status glyph, identity icon, title,
-// close button, and a fixed width, so a live title never resizes the strip.
-// A shell tab (stage S5b) is a tab too. A double click renames it.
+// the user composes. A tab shows its title, then one slot at its end for
+// the status glyph; the close button takes that slot on hover and on
+// focus (issue #128, direction A). A shell tab (stage S5b) is a tab too,
+// with its terminal icon. A double click renames a tab.
 //
 // Stage S7 copies Orca's gestures. A press activates its tab on release. A
-// press that moves 12 px is a drag: the tabs stay in place, a blue bar
-// shows where the tab goes, and the drop moves it. When the tabs do not
-// fit, chevrons scroll the strip and the hidden edge fades out. A right
-// click opens the tab menu. A double click, the menu or Cmd+R renames.
-// A pointer that rests on a tab for 500 ms opens its hover card; the next
-// tab then shows its card at once.
+// press that moves 12 px is a drag: the tabs stay in place, a bar shows
+// where the tab goes, and the drop moves it. A right click opens the tab
+// menu. A double click, the menu or Cmd+R renames. A pointer that rests on
+// a tab for 500 ms opens its hover card; the next tab then shows its card
+// at once.
+//
+// A tab is at least 132 px wide, so its title stays readable. When the
+// tabs do not fit, the last ones go into the "› N more" menu. The active
+// tab always stays in the strip.
 
 export type WorkspaceStripTab = {
   key: string;
@@ -119,6 +122,12 @@ type WorkspaceTabStripProps = {
 /** One press on a tab: a click, or a drag after 12 px. */
 type TabPress = { dragging: boolean; cleanup: () => void };
 
+type OverflowFocus = {
+  source: Element;
+  /** A menu item whose tab is coming back into the strip. */
+  returningKey?: string;
+};
+
 type TabDrag = {
   key: string;
   title: string;
@@ -157,12 +166,16 @@ export function WorkspaceTabStrip({
   trailing = null,
 }: WorkspaceTabStripProps) {
   const t = useT();
+  const tabRowRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const overflowFocusRef = useRef<OverflowFocus | null>(null);
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const draftKey = "draft";
   const draftLabel = draftTitle ?? t("New task");
   const selectedKey = draft && !activeKey ? draftKey : activeKey;
-  const [overflow, setOverflow] = useState<TabStripOverflow>(NO_TAB_STRIP_OVERFLOW);
+  const [fit, setFit] = useState<TabFit>(NO_TAB_FIT);
+  const hiddenKeys = new Set(fit.hidden);
   const [drag, setDrag] = useState<TabDrag | null>(null);
   const pressRef = useRef<TabPress | null>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
@@ -210,16 +223,13 @@ export function WorkspaceTabStrip({
     closeHover();
   }
 
-  // A drag, the tab menu, a rename, a scroll and a window blur hide the card.
+  // A drag, the tab menu, a rename and a window blur hide the card.
   useEffect(() => {
     if (drag || menu || renamingKey) closeHover();
   }, [closeHover, drag, menu, renamingKey]);
   useEffect(() => {
-    const strip = scrollRef.current;
-    strip?.addEventListener("scroll", closeHover, { passive: true });
     window.addEventListener("blur", closeHover);
     return () => {
-      strip?.removeEventListener("scroll", closeHover);
       window.removeEventListener("blur", closeHover);
       if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
     };
@@ -246,67 +256,155 @@ export function WorkspaceTabStrip({
     else onTabMenu?.(key, action);
   }
 
-  const updateOverflow = useCallback(() => {
-    const strip = scrollRef.current;
-    if (!strip) return;
-    const next = tabStripOverflow(strip);
-    setOverflow((current) => (sameTabStripOverflow(current, next) ? current : next));
-  }, []);
-
-  // The selected tab scrolls into view when it changes, when a tab opens,
-  // and when the strip gets narrower. A drag holds the strip still.
-  useLayoutEffect(() => {
-    const strip = scrollRef.current;
-    if (!strip) return undefined;
-    const reveal = () => {
-      updateOverflow();
-      if (!selectedKey || pressRef.current?.dragging) return;
-      const tab = strip.querySelector<HTMLElement>(
-        `[data-workspace-tab-key="${CSS.escape(selectedKey)}"]`,
-      );
-      if (!tab) return;
-      const stripBox = strip.getBoundingClientRect();
-      const tabBox = tab.getBoundingClientRect();
-      const left = tabBox.left - stripBox.left - strip.clientLeft + strip.scrollLeft;
-      const next = revealScrollLeft(strip, { left, right: left + tabBox.width });
-      if (next !== null) strip.scrollLeft = next;
-      updateOverflow();
+  // The fit reads the strip after each render: the full width of each tab,
+  // and the room that the strip has for the tabs and the "more" button. A
+  // drag holds the strip still. A resize and a font load measure again.
+  const measureFit = useCallback(() => {
+    const strip = tabRowRef.current;
+    const list = scrollRef.current;
+    if (!strip || !list || pressRef.current?.dragging) return;
+    const entries = [...list.querySelectorAll<HTMLElement>("[data-workspace-tab-key]")].map(
+      (node) => {
+        const width = node.getBoundingClientRect().width;
+        const title = node.querySelector<HTMLElement>(".workspace-tab-title");
+        // A tab in the menu has no size from the strip: its box is its
+        // full width.
+        // The widths are fractional: clientWidth and scrollWidth round,
+        // and a title short by a fraction of a pixel still ends with an
+        // ellipsis. A range measures the laid-out text, clip or not.
+        const natural =
+          node.dataset.overflow !== undefined || !title
+            ? width
+            : naturalTabWidth({
+                tabWidth: width,
+                titleClientWidth: title.getBoundingClientRect().width,
+                titleScrollWidth: textWidth(title),
+              });
+        return {
+          key: node.dataset.workspaceTabKey ?? "",
+          natural,
+        };
+      },
+    );
+    const styles = window.getComputedStyle(strip);
+    const gap = Number.parseFloat(styles.columnGap) || 0;
+    let others = 0;
+    for (const child of strip.children) {
+      if (child === list || child === moreRef.current) continue;
+      const position = window.getComputedStyle(child).position;
+      if (position !== "static" && position !== "relative") continue;
+      others += child.getBoundingClientRect().width + gap;
+    }
+    const listGap = Number.parseFloat(window.getComputedStyle(list).columnGap) || 0;
+    const more = moreRef.current;
+    const moreWidth = (mode: "full" | "compact") =>
+      (more?.querySelector(`[data-more-measure="${mode}"]`)?.getBoundingClientRect().width ?? 0) +
+      gap - listGap;
+    const fullMoreWidth = moreWidth("full");
+    const compactMoreWidth = moreWidth("compact");
+    const canOverflow = entries.length > 1;
+    const rowBase = (entries.length ? TAB_MIN_WIDTH_PX : 0) + others + (canOverflow ? gap : 0);
+    // Reserve the widest label for Run. On a narrower row, CSS caps the
+    // live button at the space left over, even before the tab fit commits.
+    const rowWidths = {
+      "--tab-row-base": rowBase,
+      "--tab-more-compact": compactMoreWidth + listGap - gap,
+      "--tab-row-floor": rowBase + (canOverflow ? Math.max(fullMoreWidth, compactMoreWidth) + listGap - gap : 0),
     };
-    reveal();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(reveal);
-    observer.observe(strip);
-    return () => observer.disconnect();
-  }, [selectedKey, tabs.length, updateOverflow]);
+    for (const [name, width] of Object.entries(rowWidths)) {
+      const value = `${width}px`;
+      if (strip.style.getPropertyValue(name) !== value) strip.style.setProperty(name, value);
+    }
+    const next = fitWorkspaceTabs({
+      tabs: entries,
+      activeKey: selectedKey,
+      // Keep the fractional width. Rounding up can clip the last tab.
+      available: strip.getBoundingClientRect().width - others,
+      gap: listGap,
+      moreWidth: moreWidth("full"),
+      compactMoreWidth,
+    });
+
+    // Capture focus before the commit hides the tab or removes the menu item.
+    const source = document.activeElement;
+    const tabKey = source?.closest<HTMLElement>("[data-workspace-tab-key]")?.dataset.workspaceTabKey;
+    const entryKey = source?.closest<HTMLElement>("[data-more-tab-key]")?.dataset.moreTabKey;
+    overflowFocusRef.current = null;
+    if (source && more?.contains(source)) {
+      if (entryKey && !next.hidden.includes(entryKey)) {
+        overflowFocusRef.current = { source, returningKey: entryKey };
+      } else if (source.matches("[data-workspace-tab-more]") && next.hidden.length === 0) {
+        overflowFocusRef.current = { source };
+      }
+    } else if (source && list.contains(source) && tabKey && next.hidden.includes(tabKey)) {
+      overflowFocusRef.current = { source };
+    }
+    setFit((current) => (sameTabFit(current, next) ? current : next));
+  }, [selectedKey]);
+
+  useLayoutEffect(() => {
+    const handoff = overflowFocusRef.current;
+    overflowFocusRef.current = null;
+    if (!handoff) return;
+    const { source, returningKey } = handoff;
+    const lost = returningKey
+      ? !source.isConnected
+      : source.matches("[data-workspace-tab-more]")
+        ? source.matches(":disabled")
+        : source.closest("[data-overflow]") !== null;
+    // Do not steal focus if the source is still visible or focus moved elsewhere.
+    if (!lost || (document.activeElement !== source && document.activeElement !== document.body)) return;
+
+    const visibleTab = (key: string) => scrollRef.current?.querySelector<HTMLElement>(
+      `[data-workspace-tab-key="${CSS.escape(key)}"]:not([data-overflow])`,
+    );
+    const focus = (node: HTMLElement | null | undefined, preventScroll = true) => {
+      node?.focus({ preventScroll });
+      return node != null && document.activeElement === node;
+    };
+    const more = moreRef.current;
+    if (returningKey && (
+      focus(visibleTab(returningKey)) || focus(more?.querySelector('[role="menuitem"]'), false)
+    )) return;
+    if (focus(more?.querySelector("[data-workspace-tab-more]:not(:disabled)"))) return;
+    if (selectedKey !== null) focus(visibleTab(selectedKey));
+  }, [fit, selectedKey]);
+
+  useLayoutEffect(() => {
+    measureFit();
+  });
 
   useEffect(() => {
-    const strip = scrollRef.current;
+    const strip = tabRowRef.current;
     if (!strip) return undefined;
-    strip.addEventListener("scroll", updateOverflow, { passive: true });
-    return () => strip.removeEventListener("scroll", updateOverflow);
-  }, [updateOverflow]);
+    let cancelled = false;
+    void document.fonts?.ready.then(() => {
+      if (!cancelled) measureFit();
+    });
+    if (typeof ResizeObserver === "undefined") {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const observer = new ResizeObserver(() => measureFit());
+    observer.observe(strip);
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [measureFit]);
 
   // A press that is still down when the strip unmounts drops its listeners.
   useEffect(() => () => pressRef.current?.cleanup(), []);
-
-  function scrollStrip(direction: "start" | "end", behavior: ScrollBehavior = "smooth") {
-    const strip = scrollRef.current;
-    if (!strip) return;
-    const reduced =
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const step = tabStripScrollStep(strip.clientWidth);
-    strip.scrollBy({
-      left: direction === "start" ? -step : step,
-      behavior: reduced ? "auto" : behavior,
-    });
-  }
 
   function tabSpans(): TabSpan[] {
     const strip = scrollRef.current;
     if (!strip) return [];
     return [...strip.querySelectorAll<HTMLElement>("[data-workspace-tab-key]")]
-      .filter((node) => node.dataset.workspaceTabKey !== draftKey)
+      .filter(
+        (node) =>
+          node.dataset.workspaceTabKey !== draftKey && node.dataset.overflow === undefined,
+      )
       .map((node) => {
         const box = node.getBoundingClientRect();
         return { key: node.dataset.workspaceTabKey ?? "", left: box.left, right: box.right };
@@ -368,8 +466,10 @@ export function WorkspaceTabStrip({
         stripBox !== undefined &&
         moveEvent.clientY >= stripBox.top - TAB_DROP_VERTICAL_SLACK_PX &&
         moveEvent.clientY <= stripBox.bottom + TAB_DROP_VERTICAL_SLACK_PX;
-      target = inside ? dropTargetAt(tabSpans(), tab.key, moveEvent.clientX) : null;
-      const indicator = dropIndicatorEdge(tabKeysRef.current, target);
+      const spans = inside ? tabSpans() : [];
+      target = dropTargetAt(spans, tab.key, moveEvent.clientX);
+      // A hidden neighbor can be the move destination, but cannot draw a bar.
+      const indicator = dropIndicatorEdge(spans.map((span) => span.key), target);
       setDrag((current) =>
         current &&
         (current.indicator?.key !== indicator?.key || current.indicator?.side !== indicator?.side)
@@ -403,7 +503,9 @@ export function WorkspaceTabStrip({
     window.addEventListener("keydown", escape, true);
   }
 
-  const orderedKeys = [...tabKeys, ...(draft ? [draftKey] : [])];
+  const orderedKeys = [...tabKeys, ...(draft ? [draftKey] : [])].filter(
+    (key) => !hiddenKeys.has(key),
+  );
 
   function moveFocus(fromKey: string, offset: -1 | 1) {
     const index = orderedKeys.indexOf(fromKey);
@@ -428,46 +530,57 @@ export function WorkspaceTabStrip({
     }
   }
 
-  return (
-    <div
-      className="workspace-tab-strip"
-      data-tab-dragging={drag ? "true" : undefined}
-      data-workspace-tab-strip
-    >
-      {overflow.hasOverflow ? (
-        <ScrollChevron
-          direction="start"
-          dragging={drag !== null}
-          enabled={overflow.canScrollStart}
-          label={t("Scroll tabs left")}
-          onScroll={scrollStrip}
-          scrollable={() => tabStripOverflow(scrollRef.current ?? NO_SCROLL_BOX).canScrollStart}
-        />
-      ) : null}
+  const closeHint = menuShortcuts.close;
+  const closeTitle = (title: string) => {
+    const label = t("Close tab {title}", { title });
+    return closeHint ? `${label} · ${closeHint}` : label;
+  };
+  const tabStyle = (key: string) => {
+    const basis = fit.basis?.[key];
+    if (basis === undefined) return undefined;
+    const max = fit.max?.[key];
+    return {
+      flex: `1 1 ${basis}px`,
+      // A squeezed tab in a very narrow window goes under its floor.
+      ...(basis < TAB_MIN_WIDTH_PX ? { minWidth: basis } : {}),
+      ...(max === undefined ? {} : { "--tab-fit-max": `${max}px` }),
+    } as CSSProperties;
+  };
+  const hiddenTabs = [
+    ...tabs.filter((tab) => hiddenKeys.has(tab.key)),
+    ...(draft && hiddenKeys.has(draftKey)
+      ? [{ key: draftKey, title: draftLabel, identity: null, glyph: null, closing: false }]
+      : []),
+  ];
+
+  const tabRow = (
+    <div className="workspace-tab-strip-main" ref={tabRowRef}>
       <div
         aria-label={t("Tabs in {workspace}", { workspace: workspaceLabel })}
-        className={["workspace-tab-scroll", tabStripFadeClasses(overflow)].filter(Boolean).join(" ")}
-        onWheel={(event) => {
-          // A vertical wheel scrolls the strip sideways.
-          const strip = scrollRef.current;
-          if (!strip || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
-          strip.scrollLeft += event.deltaY;
-        }}
+        className="workspace-tab-scroll"
         ref={scrollRef}
         role="tablist"
       >
         {tabs.map((tab) => {
           const selected = tab.key === selectedKey;
-          const icon = <AgentGlyph kind={tab.identity} size={12} />;
+          const ghostIcon = <AgentGlyph kind={tab.identity} size={12} />;
+          // Direction A: an agent or chat tab shows no agent icon. Its
+          // status glyph stays. A shell tab keeps its terminal icon.
+          const icon = tab.identity === null ? ghostIcon : null;
           const renaming = renamingKey === tab.key;
           return (
             <TabItem
               closeLabel={t("Close tab {title}", { title: tab.title })}
+              closeTitle={closeTitle(tab.title)}
               closing={tab.closing}
               dragged={drag?.key === tab.key}
               dropSide={drag?.indicator?.key === tab.key ? drag.indicator.side : null}
               glyph={tab.glyph}
               icon={icon}
+              kind={tab.identity ?? "terminal"}
+              overflow={hiddenKeys.has(tab.key)}
+              shell={tab.identity === null}
+              style={tabStyle(tab.key)}
               unread={tab.unread ?? false}
               key={tab.key}
               live={tab.live}
@@ -492,7 +605,7 @@ export function WorkspaceTabStrip({
                   {
                     key: tab.key,
                     title: tab.title,
-                    icon,
+                    icon: ghostIcon,
                     draggable: !tab.closing && !renaming,
                   },
                   () => {
@@ -523,6 +636,7 @@ export function WorkspaceTabStrip({
         {draft ? (
           <TabItem
             closeLabel={t("Close tab {title}", { title: draftLabel })}
+            closeTitle={closeTitle(draftLabel)}
             closing={false}
             draft
             glyph={null}
@@ -539,22 +653,23 @@ export function WorkspaceTabStrip({
                 () => undefined,
               )
             }
+            overflow={hiddenKeys.has(draftKey)}
             selected={selectedKey === draftKey}
+            style={tabStyle(draftKey)}
             tabKey={draftKey}
             title={draftLabel}
           />
         ) : null}
       </div>
-      {overflow.hasOverflow ? (
-        <ScrollChevron
-          direction="end"
-          dragging={drag !== null}
-          enabled={overflow.canScrollEnd}
-          label={t("Scroll tabs right")}
-          onScroll={scrollStrip}
-          scrollable={() => tabStripOverflow(scrollRef.current ?? NO_SCROLL_BOX).canScrollEnd}
-        />
-      ) : null}
+      <MoreTabsMenu
+        agentLabel={agentLabel}
+        containerRef={moreRef}
+        maxHiddenCount={tabs.length + Number(draft) - Number(selectedKey !== null)}
+        onActivate={(key) => {
+          if (key !== draftKey) onActivate(key);
+        }}
+        tabs={hiddenTabs}
+      />
       {hover
         ? (() => {
             const tab = tabs.find((item) => item.key === hover.key);
@@ -626,6 +741,18 @@ export function WorkspaceTabStrip({
         onNewTerminal={onPlusNewTerminal}
         onReopen={onPlusReopen}
       />
+    </div>
+  );
+
+  return (
+    <div
+      className="workspace-tab-strip"
+      data-tab-dragging={drag ? "true" : undefined}
+      data-tab-overflow={fit.hidden.length > 0 ? "true" : undefined}
+      data-tab-squeezed={fit.compactMore ? "true" : undefined}
+      data-workspace-tab-strip
+    >
+      {tabRow}
       {trailing ? <div className="workspace-tab-strip-end">{trailing}</div> : null}
     </div>
   );
@@ -650,8 +777,6 @@ function DraftIcon() {
   );
 }
 
-const NO_SCROLL_BOX = { scrollWidth: 0, clientWidth: 0, scrollLeft: 0 };
-
 const NO_MENU_SHORTCUTS: WorkspaceTabMenuShortcuts = {
   splitRight: null,
   splitDown: null,
@@ -659,70 +784,164 @@ const NO_MENU_SHORTCUTS: WorkspaceTabMenuShortcuts = {
   rename: null,
 };
 
-// Orca's overflow chevron. A click scrolls three quarters of the strip.
-// While a tab drags, the pointer over a chevron scrolls the strip in steps.
-function ScrollChevron({
-  direction,
-  enabled,
-  dragging,
-  label,
-  onScroll,
-  scrollable,
+type HiddenTab = Pick<WorkspaceStripTab, "key" | "title" | "identity" | "glyph" | "closing">;
+
+// The "› N more" button and its menu (issue #128, direction A). It lists
+// the tabs that do not fit in the strip. Its box stays in the strip while
+// the menu is empty, so the strip can measure it, but nothing shows.
+function MoreTabsMenu({
+  tabs,
+  agentLabel,
+  containerRef,
+  maxHiddenCount,
+  onActivate,
 }: {
-  direction: "start" | "end";
-  enabled: boolean;
-  dragging: boolean;
-  label: string;
-  onScroll: (direction: "start" | "end", behavior?: ScrollBehavior) => void;
-  scrollable: () => boolean;
+  tabs: readonly HiddenTab[];
+  agentLabel: (agentKind: string) => string;
+  containerRef: { current: HTMLDivElement | null };
+  maxHiddenCount: number;
+  onActivate: (key: string) => void;
 }) {
-  const intervalRef = useRef<number | null>(null);
-  const stop = useCallback(() => {
-    if (intervalRef.current !== null) {
-      window.clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
-  }, []);
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const empty = tabs.length === 0;
+
   useEffect(() => {
-    if (!dragging) stop();
-  }, [dragging, stop]);
-  useEffect(() => stop, [stop]);
+    if (empty) setOpen(false);
+  }, [empty]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    const closeOnPointer = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const closeOnBlur = () => setOpen(false);
+    document.addEventListener("pointerdown", closeOnPointer);
+    window.addEventListener("blur", closeOnBlur);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnPointer);
+      window.removeEventListener("blur", closeOnBlur);
+    };
+  }, [containerRef, open]);
+
+  function onMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing) return;
+    const entries = [
+      ...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []),
+    ];
+    const index = entries.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      buttonRef.current?.focus();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const offset = event.key === "ArrowDown" ? 1 : -1;
+      entries[(index + offset + entries.length) % entries.length]?.focus();
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      entries[event.key === "Home" ? 0 : entries.length - 1]?.focus();
+    } else if (event.key === "Tab") {
+      setOpen(false);
+    }
+  }
+
+  const label = t("{count} more tabs", { count: tabs.length });
+  const counts = Array.from({ length: maxHiddenCount }, (_, index) => index + 1);
   return (
-    <button
-      aria-disabled={!enabled}
-      aria-label={label}
-      className="workspace-tab-chevron"
-      data-direction={direction}
-      disabled={!dragging && !enabled}
-      onClick={() => onScroll(direction)}
-      onPointerEnter={() => {
-        stop();
-        if (!dragging || !scrollable()) return;
-        const tick = () => {
-          if (!scrollable()) {
-            stop();
-            return;
-          }
-          onScroll(direction, "auto");
-        };
-        tick();
-        intervalRef.current = window.setInterval(tick, TAB_STRIP_DRAG_SCROLL_INTERVAL_MS);
-      }}
-      onPointerLeave={stop}
-      tabIndex={-1}
-      title={label}
-      type="button"
+    <div
+      className="workspace-tab-more"
+      data-empty={empty ? "true" : undefined}
+      ref={containerRef}
     >
-      <svg aria-hidden fill="none" height="14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24" width="14">
-        <path d={direction === "start" ? "m15 18-6-6 6-6" : "m9 18 6-6-6-6"} />
-      </svg>
-    </button>
+      <button
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label={label}
+        className="workspace-tab-more-button"
+        data-workspace-tab-more
+        disabled={empty}
+        onClick={() => setOpen((current) => !current)}
+        ref={buttonRef}
+        tabIndex={empty ? -1 : undefined}
+        title={label}
+        type="button"
+      >
+        <span aria-hidden>{"\u203A"}</span>
+        <span className="workspace-tab-more-label">{t("{count} more", { count: tabs.length })}</span>
+        <span aria-hidden className="workspace-tab-more-count">{tabs.length}</span>
+      </button>
+      {/* Measure both labels with the button's chrome. Overlay the possible
+          counts so a change in the number hidden cannot change the budget. */}
+      <div aria-hidden className="pointer-events-none invisible absolute top-0 left-0 size-0 overflow-hidden">
+        {(["full", "compact"] as const).map((mode) => (
+          <span className="workspace-tab-more-button w-max" data-more-measure={mode} key={mode}>
+            <span>{"\u203A"}</span>
+            <span className="inline-grid">
+              {counts.map((count) => (
+                <span className="col-start-1 row-start-1" key={count}>
+                  {mode === "full" ? t("{count} more", { count }) : count}
+                </span>
+              ))}
+            </span>
+          </span>
+        ))}
+      </div>
+      {open && !empty ? (
+        <div
+          aria-label={label}
+          className="workspace-tab-menu workspace-tab-more-menu"
+          onKeyDown={onMenuKeyDown}
+          ref={menuRef}
+          role="menu"
+        >
+          {tabs.map((tab) => (
+            <button
+              className="workspace-tab-menu-item"
+              data-more-tab-key={tab.key}
+              key={tab.key}
+              onClick={() => {
+                setOpen(false);
+                onActivate(tab.key);
+              }}
+              role="menuitem"
+              title={tab.title}
+              type="button"
+            >
+              {tab.identity === null ? <AgentGlyph kind={null} size={12} /> : null}
+              <span className="workspace-tab-menu-label workspace-tab-more-title">{tab.title}</span>
+              {tab.closing ? (
+                <span aria-hidden className="workspace-tab-spinner conversation-spinner" />
+              ) : tab.glyph ? (
+                <AgentStateGlyph glyph={tab.glyph} size="sm" />
+              ) : null}
+              {tab.identity !== null && tab.identity !== "chat" ? (
+                <span className="sr-only">{agentLabel(tab.identity)}</span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
+}
+
+/** The laid-out width of the text of an element, which a clip does not
+ *  cut. */
+function textWidth(element: HTMLElement) {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  return range.getBoundingClientRect().width;
 }
 
 function TabItem({
   tabKey,
   title,
+  kind = null,
   icon,
   glyph,
   unread = false,
@@ -730,7 +949,11 @@ function TabItem({
   closing,
   live,
   draft = false,
+  shell = false,
+  overflow = false,
+  style,
   closeLabel,
+  closeTitle,
   onActivate,
   onClose,
   onKeyDown,
@@ -745,6 +968,9 @@ function TabItem({
 }: {
   tabKey: string;
   title: string;
+  /** The agent kind of the tab ("claude", "codex", "chat"), or "terminal"
+   *  for a shell. Direction A shows no agent glyph in a tab (issue #128). */
+  kind?: string | null;
   icon: ReactNode;
   glyph: AgentPaneGlyph | null;
   unread?: boolean;
@@ -752,7 +978,14 @@ function TabItem({
   closing: boolean;
   live: boolean;
   draft?: boolean;
+  /** A shell tab keeps its terminal icon. */
+  shell?: boolean;
+  /** The tab is in the "› N more" menu. It keeps its box for the
+   *  measure, but it does not show. */
+  overflow?: boolean;
+  style?: CSSProperties;
   closeLabel: string;
+  closeTitle: string;
   onActivate: () => void;
   onClose: () => void;
   onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
@@ -775,11 +1008,15 @@ function TabItem({
   return (
     <div
       aria-busy={closing || undefined}
+      aria-hidden={overflow || undefined}
       aria-selected={selected}
       className="workspace-tab"
       data-active={selected}
       data-closing={closing || undefined}
       data-draft={draft || undefined}
+      data-overflow={overflow || undefined}
+      data-shell={shell || undefined}
+      data-tab-kind={kind ?? undefined}
       data-dragged={dragged || undefined}
       data-drop-indicator={dropSide ?? undefined}
       data-live={live || undefined}
@@ -810,15 +1047,11 @@ function TabItem({
         onPointerDown(event);
       }}
       role="tab"
-      tabIndex={selected ? 0 : -1}
+      style={style}
+      tabIndex={selected && !overflow ? 0 : -1}
       title={title}
     >
       {dropSide ? <span aria-hidden className="workspace-tab-drop" data-side={dropSide} /> : null}
-      {closing ? (
-        <span aria-hidden className="workspace-tab-spinner conversation-spinner" />
-      ) : glyph ? (
-        <AgentStateGlyph glyph={glyph} size="sm" />
-      ) : null}
       {icon}
       {onRename?.active ? (
         <TabRenameInput
@@ -830,6 +1063,14 @@ function TabItem({
       ) : (
         <span className="workspace-tab-title">{title}</span>
       )}
+      {/* One slot at the end: the status glyph, or the close button on
+          hover and on focus. */}
+      <span className="workspace-tab-end">
+        {closing ? (
+          <span aria-hidden className="workspace-tab-spinner conversation-spinner" />
+        ) : glyph ? (
+          <AgentStateGlyph className="workspace-tab-status" glyph={glyph} size="sm" />
+        ) : null}
       <button
         aria-label={closeLabel}
         className="workspace-tab-close"
@@ -844,12 +1085,14 @@ function TabItem({
           if (event.button === 0) event.stopPropagation();
         }}
         tabIndex={-1}
+        title={closeTitle}
         type="button"
       >
         <svg aria-hidden fill="none" height="10" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" viewBox="0 0 12 12" width="10">
           <path d="m3 3 6 6M9 3 3 9" />
         </svg>
       </button>
+      </span>
     </div>
   );
 }

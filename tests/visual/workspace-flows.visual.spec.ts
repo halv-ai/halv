@@ -164,7 +164,7 @@ for (const theme of ["dark", "light"] as const) {
     await openFromSearch(page, "release verification", "Release checklist", { clear: false });
     await expect(strip(page).getByRole("tablist")).toHaveAttribute("aria-label", /Tabs in main/);
     await expect(activeTab(page)).toHaveText("Release checklist");
-    await expect(activeTab(page).locator('[data-agent-kind="chat"]')).toBeVisible();
+    await expect(activeTab(page)).toHaveAttribute("data-tab-kind", "chat");
     // The search hit stays in the sidebar; the message shows in the body.
     await expect(page.getByRole("searchbox", { name: "Search conversations" })).toHaveValue("release verification");
     await expect(
@@ -201,7 +201,7 @@ test("a chat conversation's first message keeps its tab and never shows a loadin
   await expect(composer).toBeFocused();
   await composer.pressSequentially("Explain the login redirect", { delay: 5 });
   await expect(activeTab(page)).toHaveText("Explain the login redirect");
-  await expect(activeTab(page).locator('[data-agent-kind="chat"]')).toBeVisible();
+  await expect(activeTab(page)).toHaveAttribute("data-tab-kind", "chat");
   await startLayoutProbe(page);
   await page.getByRole("button", { name: "Send" }).first().click();
   await expect(page.getByText("Explain the login redirect").last()).toBeVisible();

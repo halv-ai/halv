@@ -263,18 +263,30 @@ const QUEUE_POPOVER_GAP_PX = 6;
 /**
  * The place of the popover: above its anchor, with its left edge at the
  * anchor and inside the window. `maxHeight` keeps it under the top edge.
+ * With `below`, it opens under the anchor (the "Needs you" section at the
+ * top of the sidebar) and `maxHeight` keeps it above the bottom edge.
  */
 export function queuePopoverPosition(
-  anchor: { left: number; top: number },
+  anchor: { left: number; top: number; bottom?: number },
   viewport: { width: number; height: number },
   popoverWidth = QUEUE_POPOVER_WIDTH_PX,
-) {
+  placement: "above" | "below" = "above",
+): { left: number; bottom?: number; top?: number; maxHeight: number } {
   const maxLeft = Math.max(
     QUEUE_POPOVER_MARGIN_PX,
     viewport.width - popoverWidth - QUEUE_POPOVER_MARGIN_PX,
   );
+  const left = Math.min(Math.max(anchor.left, QUEUE_POPOVER_MARGIN_PX), maxLeft);
+  if (placement === "below") {
+    const top = (anchor.bottom ?? anchor.top) + QUEUE_POPOVER_GAP_PX;
+    return {
+      left,
+      top,
+      maxHeight: Math.max(120, viewport.height - top - QUEUE_POPOVER_MARGIN_PX),
+    };
+  }
   return {
-    left: Math.min(Math.max(anchor.left, QUEUE_POPOVER_MARGIN_PX), maxLeft),
+    left,
     bottom: viewport.height - anchor.top + QUEUE_POPOVER_GAP_PX,
     maxHeight: Math.max(
       120,
