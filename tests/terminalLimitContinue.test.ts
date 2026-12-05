@@ -444,6 +444,121 @@ test("a loss event before the first list blocks an older refusal", async () => {
   assert.equal(store.getSnapshot().entries[refusal.sessionId]?.limit.refusalUuid, refusal.refusalUuid);
 });
 
+test("a newer native withdrawal wins even from the older list request", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const first = store.beginSessionList();
+  const second = store.beginSessionList();
+  const refusal = codexLimit({ proofRevision: 1 });
+  second([codexSession(refusal)]);
+  assert.equal(store.getSnapshot().entries[refusal.sessionId]?.limit.refusalUuid, refusal.refusalUuid);
+
+  first([codexSession({ ...refusal, proofRevision: 2, proofLost: true })]);
+  assert.equal(store.getSnapshot().entries[refusal.sessionId], undefined);
+});
+
+test("a list can restore newer native proof after a withdrawal event during the request", async () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const dispatch = await codexProofEvents(store);
+  const refusal = codexLimit({ proofRevision: 1 });
+  dispatch(refusal);
+  const pendingList = store.beginSessionList();
+  dispatch({ ...refusal, proofRevision: 2, proofLost: true });
+  assert.equal(store.getSnapshot().entries[refusal.sessionId], undefined);
+
+  const recovered = { ...refusal, proofRevision: 3, resetsAt: NOW + 60_000 };
+  pendingList([codexSession(recovered)]);
+  assert.deepEqual(store.getSnapshot().entries[refusal.sessionId]?.limit, recovered);
+});
+
+test("new proof updates the mounted Codex card in place and identical deliveries do not change it", async () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const dispatch = await codexProofEvents(store);
+  const refusal = codexLimit({ proofRevision: 1, resetsAt: NOW + 60_000 });
+  dispatch(refusal);
+  const { sessionId } = refusal;
+  store.update(store.getSnapshot().entries[sessionId].limit, { paneId: "leaf-a", phase: "card" });
+  const card = store.getSnapshot().entries[sessionId];
+  dispatch({ ...refusal });
+  assert.equal(store.getSnapshot().entries[sessionId], card);
+  assert.equal(card.limit.resetsAt, NOW + 60_000);
+
+  const revised = { ...refusal, proofRevision: 2, resetsAt: null, toolActivity: true };
+  dispatch(revised);
+  const updated = store.getSnapshot().entries[sessionId];
+  assert.deepEqual(updated, { ...card, limit: revised });
+  assert.deepEqual(Object.keys(store.getSnapshot().entries), [sessionId]);
+  store.beginSessionList()([codexSession(revised)]);
+  assert.equal(store.getSnapshot().entries[sessionId], updated);
+});
+
+test("dismissal applies to the same Codex refusal after its proof changes", async () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const dispatch = await codexProofEvents(store);
+  const refusal = codexLimit({ proofRevision: 1 });
+  dispatch(refusal);
+  const { sessionId } = refusal;
+  const original = store.getSnapshot().entries[sessionId].limit;
+  store.beginSessionList()([codexSession({ ...refusal, proofRevision: 2, resetsAt: NOW + 60_000 })]);
+  assert.equal(store.getSnapshot().entries[sessionId]?.limit.resetsAt, NOW + 60_000);
+
+  store.dismiss(original);
+  assert.equal(store.getSnapshot().entries[sessionId], undefined);
+  dispatch({ ...refusal, proofRevision: 3, proofLost: true });
+  store.beginSessionList()([codexSession({ ...refusal, proofRevision: 4 })]);
+  assert.equal(store.getSnapshot().entries[sessionId], undefined);
+
+  const newer = { ...refusal, proofRevision: 5, refusalUuid: "next", refusedAt: NOW + 1, turnSeq: 10 };
+  dispatch(newer);
+  store.dismiss(original);
+  assert.deepEqual(store.getSnapshot().entries[sessionId]?.limit, newer);
+});
+
+test("unversioned list absence only hides a Codex proof if the request is fresh", () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const pendingAbsence = store.beginSessionList();
+  const refusal = codexLimit({ proofRevision: 1 });
+  store.beginSessionList()([codexSession(refusal)]);
+  pendingAbsence([codexSession()]);
+  assert.deepEqual(store.getSnapshot().entries[refusal.sessionId]?.limit, refusal);
+
+  const pendingProof = store.beginSessionList();
+  store.beginSessionList()([codexSession()]);
+  assert.equal(store.getSnapshot().entries[refusal.sessionId], undefined);
+  pendingProof([codexSession(refusal)]);
+  assert.equal(store.getSnapshot().entries[refusal.sessionId], undefined);
+  store.beginSessionList()([codexSession({ ...refusal, proofRevision: 2 })]);
+  assert.equal(store.getSnapshot().entries[refusal.sessionId]?.limit.refusalUuid, refusal.refusalUuid);
+});
+
+test("an explicit Codex proof from another rollout or account cannot replace the current notice", async () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const dispatch = await codexProofEvents(store);
+  const refusal = codexLimit({ proofRevision: 1 });
+  dispatch(refusal);
+  const card = store.getSnapshot().entries[refusal.sessionId];
+  for (const other of [{ cliSessionId: "other-rollout" }, { accountId: "b" }]) {
+    const foreign = { ...refusal, ...other, proofRevision: 100, refusalUuid: "other-turn", turnSeq: 10 };
+    dispatch({ ...foreign, proofLost: true });
+    dispatch(foreign);
+    assert.equal(store.getSnapshot().entries[refusal.sessionId], card);
+  }
+  dispatch({ ...refusal, proofRevision: 2, proofLost: true });
+  assert.equal(store.getSnapshot().entries[refusal.sessionId], undefined);
+});
+
+test("an ended Codex pane rejects newer versions from either delivery path", async () => {
+  const store = createTerminalLimitStore({ now: () => NOW });
+  const dispatch = await codexProofEvents(store);
+  const refusal = codexLimit({ proofRevision: 1 });
+  dispatch(refusal);
+  const pendingList = store.beginSessionList();
+  store.endSession(refusal.sessionId);
+  dispatch({ ...refusal, proofRevision: 2, proofLost: true });
+  pendingList([codexSession({ ...refusal, proofRevision: 3 })]);
+  dispatch({ ...refusal, proofRevision: 4 });
+  assert.equal(store.getSnapshot().entries[refusal.sessionId], undefined);
+});
+
 test("live proof recovery does not reopen dismissed or superseded Codex notices", async () => {
   for (const dismiss of [true, false]) {
     const store = createTerminalLimitStore({ now: () => NOW });
