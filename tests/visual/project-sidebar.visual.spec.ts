@@ -40,21 +40,27 @@ for (const theme of ["dark", "light"] as const) {
     await expect(project).toHaveAttribute("aria-expanded", "true");
     await expect(item(page, "project:2")).toBeVisible();
 
+    // Issue #128, direction A: the primary workspace is the normal case and
+    // has no mark. Only a worktree that is not primary has a tag.
     const primary = item(page, "workspace:primary-1");
     await expect(primary).toHaveAttribute("aria-level", "2");
-    await expect(primary).toHaveAccessibleName("Done main primary");
-    await expect(primary.locator(".project-tree-primary-badge")).toHaveAttribute(
-      "title",
-      "Primary workspace (project root)",
-    );
+    await expect(primary).toHaveAccessibleName("main");
+    await expect(primary.locator(":scope > .project-tree-row .project-tree-worktree-tag")).toHaveCount(0);
     const login = item(page, "workspace:audit-wt-login");
     const docs = item(page, "workspace:audit-wt-docs");
     await expect(login).toBeVisible();
     await expect(docs).toBeVisible();
+    await expect(login.locator(":scope > .project-tree-row .project-tree-worktree-tag")).toHaveText("worktree");
 
-    // Each workspace lane shows its strongest row; a question outranks work.
+    // An open workspace shows the status on each row. A collapsed one shows
+    // its strongest row in its one status slot; a question outranks work.
+    await expect(login.locator(":scope > .project-tree-row [data-agent-glyph]")).toHaveCount(0);
+    await login.locator(":scope > .project-tree-row .project-tree-disclosure").click();
+    await docs.locator(":scope > .project-tree-row .project-tree-disclosure").click();
     await expect(login.locator(':scope > .project-tree-row [data-agent-glyph="attention"]')).toBeVisible();
     await expect(docs.locator(':scope > .project-tree-row [data-agent-glyph="working"]')).toBeVisible();
+    await login.locator(":scope > .project-tree-row .project-tree-disclosure").click();
+    await docs.locator(":scope > .project-tree-row .project-tree-disclosure").click();
 
     const question = item(page, "conversation:audit-proxy");
     await expect(question).toHaveAttribute("aria-level", "3");
@@ -82,7 +88,8 @@ for (const theme of ["dark", "light"] as const) {
     const chats = page.getByRole("tree", { name: "Chats", exact: true });
     await expect(chats.getByRole("treeitem", { name: /zsh/ })).toBeVisible();
     await expect(chats.getByRole("treeitem", { name: /Streaming markdown polish/ })).toBeVisible();
-    await expect(chats.locator('[data-agent-kind="chat"]').first()).toBeVisible();
+    // A chat row has no kind icon (issue #128, direction A).
+    await expect(chats.locator('[data-agent-kind="chat"]')).toHaveCount(0);
 
     await expect(sidebar(page)).toHaveScreenshot(`project-tree-${theme}.png`);
   });

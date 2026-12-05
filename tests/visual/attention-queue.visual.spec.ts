@@ -86,13 +86,14 @@ for (const theme of ["dark", "light"] as const) {
     page,
   }) => {
     await openQueue(page, theme);
-    await expect(dock(page).locator("[data-attention-title]")).toHaveText("5 in queue");
+    await expect(dock(page).locator("[data-attention-title]")).toHaveText("Needs you · 5");
 
-    // Three rows and a "+2 more" button. The head row has the accent bar.
+    // Three rows and a "+2 more" button. Issue #128, direction A: no accent
+    // bar; the oldest row comes first.
     expect(await keysIn(dock(page))).toEqual(OLDEST_FIRST.slice(0, 3));
     await expect(dock(page).locator("[data-attention-more]")).toHaveText("+2 more");
-    await expect(dock(page).locator("[data-attention-accent]")).toHaveCount(1);
-    await expect(dockRow(page, OLDEST_FIRST[0]).locator("[data-attention-accent]")).toBeVisible();
+    await expect(dock(page).locator("[data-attention-accent]")).toHaveCount(0);
+    await expect(dockRow(page, OLDEST_FIRST[0])).toHaveAttribute("data-attention-head", "");
 
     // Colour is the urgency: failed red, finished green, a question orange.
     await expect(dockRow(page, `pane:${IDS.failed}`).locator('[data-agent-glyph="failed"]')).toBeVisible();
@@ -112,11 +113,11 @@ test("a waiting pane in view is not in the queue", async ({ page }) => {
   // The first pane of the open conversation asks for approval and has the
   // focus, so four items show: three rows and "+1 more".
   await expect(dock(page)).toBeVisible();
-  await expect(dock(page).locator("[data-attention-title]")).toHaveText("4 in queue");
+  await expect(dock(page).locator("[data-attention-title]")).toHaveText("Needs you · 4");
   await expect(dock(page).locator("[data-attention-more]")).toHaveText("+1 more");
   // The user looks at another pane. The approval returns at its place.
   await lookAtWorkingPane(page);
-  await expect(dock(page).locator("[data-attention-title]")).toHaveText("5 in queue");
+  await expect(dock(page).locator("[data-attention-title]")).toHaveText("Needs you · 5");
   await expect(dock(page).locator("[data-attention-more]")).toHaveText("+2 more");
 });
 
@@ -125,6 +126,11 @@ test("the +N more button opens a popover with every row", async ({ page }) => {
   const more = dock(page).locator("[data-attention-more]");
   await more.click();
   await expect(popover(page)).toBeVisible();
+  // The section sits at the top of the sidebar, so the popover opens below
+  // its button.
+  const moreBox = (await more.boundingBox())!;
+  const popoverBox = (await popover(page).boundingBox())!;
+  expect(popoverBox.y).toBeGreaterThanOrEqual(moreBox.y + moreBox.height);
   await expect(popover(page)).toContainText("5 in queue");
   await expect(popover(page)).toContainText("Oldest first");
   expect(await keysIn(popover(page))).toEqual(OLDEST_FIRST);
@@ -141,6 +147,28 @@ test("the +N more button opens a popover with every row", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(popover(page)).toHaveCount(0);
   await expect(more).toBeFocused();
+});
+
+test("sidebar scrolling dismisses the popover without blocking its own list scroll", async ({ page }) => {
+  await openQueue(page);
+  // Force both lists to overflow even when the fixture fits the viewport.
+  await page.addStyleTag({ content: `
+    nav:has(> [data-attention-queue="dock"])::after { content: ""; display: block; height: 100vh; }
+    [data-attention-list="popover"] { max-height: 80px; }
+  ` });
+  const more = dock(page).locator("[data-attention-more]");
+  await more.click();
+  const list = popover(page).locator('[data-attention-list="popover"]');
+  await list.hover();
+  await page.mouse.wheel(0, 40);
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await expect(popover(page)).toBeVisible();
+
+  const sidebar = page.getByRole("navigation", { name: "Conversations" });
+  await sidebar.evaluate((element) => { element.scrollTop = 64; });
+  await expect(popover(page)).toHaveCount(0);
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(await sidebar.evaluate((element) => element.scrollTop)).toBe(64);
 });
 
 test("a click outside closes the popover", async ({ page }) => {
@@ -206,7 +234,7 @@ test("Mark as read clears a finished row and keeps the waits", async ({ page }) 
   await row.hover();
   await row.locator("[data-attention-mark-read]").click();
   await expect(row).toHaveCount(0);
-  await expect(dock(page).locator("[data-attention-title]")).toHaveText("4 in queue");
+  await expect(dock(page).locator("[data-attention-title]")).toHaveText("Needs you · 4");
   // No jump: the first conversation stays open and the wait rows have no mark button.
   await expect(page.locator(".terminal-pane-active .terminal-pane-header")).toBeVisible();
   await expect(dockRow(page, `pane:${IDS.question}`).locator("[data-attention-mark-read]")).toHaveCount(0);
@@ -236,9 +264,28 @@ test("one waiting item shows one row", async ({ page }) => {
     if (name === "question") continue;
     await emit(page, "agent-status", agentStatus(sessionId, { status: "working" }));
   }
-  await expect(dock(page).locator("[data-attention-title]")).toHaveText("1 in queue");
+  await expect(dock(page).locator("[data-attention-title]")).toHaveText("Needs you · 1");
   expect(await keysIn(dock(page))).toEqual([`pane:${IDS.question}`]);
   await expect(dock(page).locator("[data-attention-more]")).toHaveCount(0);
+});
+
+test("Needs you is a normal section above the Projects tree, with its chord", async ({ page }) => {
+  // Issue #128, direction A: the queue no longer covers the tree.
+  await openQueue(page);
+  const list = page.getByRole("navigation", { name: "Conversations" });
+  await expect(dock(page)).toHaveAccessibleName("Needs you · 5");
+  await expect(dock(page).locator("kbd")).toHaveText(/U$/);
+  // The section is the first child of the scrolling list, above the
+  // heading of the rows.
+  await expect(list.locator(":scope > [data-attention-queue]:first-child")).toHaveCount(1);
+  const section = (await dock(page).boundingBox())!;
+  const heading = (await list.locator(":scope > h2").boundingBox())!;
+  // The flat list hides its heading with sr-only, whose margin is -1 px.
+  expect(section.y + section.height).toBeLessThanOrEqual(heading.y + 1);
+  // The question of a waiting agent shows under its title.
+  await expect(dockRow(page, `pane:${IDS.question}`)).toContainText(
+    "Which session store should the middleware use?",
+  );
 });
 
 test("a short window shows one row and the more button", async ({ page }) => {

@@ -360,6 +360,20 @@ test("the popover opens above its anchor and stays in the window", () => {
   assert.equal(queuePopoverPosition({ left: 16, top: 600 }, viewport).maxHeight, 600 - 6 - 8);
 });
 
+test("the popover of the Needs you section opens below its anchor", () => {
+  const viewport = { width: 1280, height: 800 };
+  const below = queuePopoverPosition({ left: 16, top: 150, bottom: 176 }, viewport, 360, "below");
+  assert.equal(below.left, 16);
+  assert.equal(below.top, 176 + 6);
+  assert.equal(below.bottom, undefined);
+  assert.equal(below.maxHeight, 800 - 182 - 8);
+  // Near the bottom edge the popover keeps a usable height.
+  assert.equal(
+    queuePopoverPosition({ left: 16, top: 740, bottom: 760 }, viewport, 360, "below").maxHeight,
+    120,
+  );
+});
+
 test("the next chord has no conflict and is not an AltGr or system chord", () => {
   const definition = shortcutDefinitions.find((entry) => entry.id === "task.next_in_queue");
   assert.ok(definition);

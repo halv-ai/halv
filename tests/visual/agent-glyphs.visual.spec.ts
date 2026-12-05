@@ -4,8 +4,9 @@ import { TABS_QUERY, stripTab } from "./workspaceTabsProbe";
 
 // Orca's agent state vocabulary (ADR 0010, stage S6): a spinner for work,
 // a question bubble, a check for a finished turn that stays after a view,
-// an amber dashed ring for a pane that reports nothing, a red dot for a
-// failure, and state chips for the folded agents of a workspace.
+// an amber dashed ring for a pane that reports nothing, and a red dot for a
+// failure. Issue #128 (direction A) drops the "N agents" pill: each row has
+// one status slot on its right.
 
 async function openGlyphs(page: Page, theme: "dark" | "light" = "dark") {
   await openVisualState(page, `agent-glyphs-${theme}`, TABS_QUERY);
@@ -25,34 +26,29 @@ function rowGlyph(page: Page, key: string) {
 }
 
 for (const theme of ["dark", "light"] as const) {
-  test(`folded agents show Orca's state chips, and rows keep their state, in the ${theme} theme`, async ({ page }) => {
+  test(`rows show the agent on the left and one status slot on the right, in the ${theme} theme`, async ({ page }) => {
     await openGlyphs(page, theme);
-    const pill = item(page, "agents:primary-1");
-    await expect(pill).toHaveAttribute("aria-expanded", "false");
-    const chips = pill.locator(".project-tree-chip");
-    await expect(chips).toHaveCount(3);
-    expect(
-      await chips.evaluateAll((elements) =>
-        elements.map((element) => element.getAttribute("data-chip-glyph")),
-      ),
-    ).toEqual(["failed", "done", "unverifiable"]);
-    // Two finished Claude agents: one icon and +1.
-    await expect(pill.locator('.project-tree-chip[data-chip-glyph="done"] .project-tree-chip-icon')).toHaveCount(1);
-    await expect(pill.locator('.project-tree-chip[data-chip-glyph="done"] .project-tree-chip-extra')).toHaveText("+1");
-    await expect(pill.locator(".project-tree-chips > .project-tree-chip-extra")).toHaveCount(0);
-    await expect(pill.locator(":scope > .project-tree-row")).toHaveAttribute(
-      "title",
-      "4 agents, Failed 1, Done 2, Not reporting status 1",
-    );
-    await expect(sidebar(page)).toHaveScreenshot(`agent-glyphs-chips-${theme}.png`);
-
-    await pill.locator(":scope > .project-tree-row").click();
-    await expect(pill).toHaveAttribute("aria-expanded", "true");
+    // Issue #128, direction A: no "N agents" pill. The rows show at once,
+    // each with its agent glyph first and its state glyph after the title.
+    await expect(item(page, "agents:primary-1")).toHaveCount(0);
     await expect(rowGlyph(page, "conversation:glyph-review")).toHaveAttribute("data-agent-glyph", "done");
     await expect(rowGlyph(page, "conversation:audit-agent-refactor")).toHaveAttribute("data-agent-glyph", "done");
     await expect(rowGlyph(page, "conversation:glyph-deps")).toHaveAttribute("data-agent-glyph", "unverifiable");
     await expect(rowGlyph(page, "conversation:glyph-deps")).toHaveAttribute("aria-label", "Not reporting status");
     await expect(rowGlyph(page, "conversation:glyph-config")).toHaveAttribute("data-agent-glyph", "failed");
+    const order = await item(page, "conversation:glyph-review")
+      .locator(":scope > .project-tree-row")
+      .evaluate((row) => {
+        const left = (selector: string) =>
+          row.querySelector(selector)?.getBoundingClientRect().left ?? Number.NaN;
+        return {
+          agent: left(".project-tree-agent"),
+          title: left(".truncate"),
+          status: left("[data-agent-glyph]"),
+        };
+      });
+    expect(order.agent).toBeLessThan(order.title);
+    expect(order.title).toBeLessThan(order.status);
     // The visible tab read its finished turn: the check stays and the row
     // is not bold. The other finished turn is unread and bold.
     await expect(item(page, "conversation:audit-agent-refactor").locator(".font-semibold")).toHaveCount(0);
@@ -61,8 +57,13 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
-test("workspace lanes summarize their agents: a spinner, a question, a red dot", async ({ page }) => {
+test("collapsed workspaces summarize their agents: a spinner, a question, a red dot", async ({ page }) => {
   await openGlyphs(page);
+  for (const key of ["workspace:audit-wt-docs", "workspace:audit-wt-login", "workspace:primary-1"]) {
+    // An open workspace shows the state on each row, not on itself.
+    await expect(rowGlyph(page, key)).toHaveCount(0);
+    await item(page, key).locator(":scope > .project-tree-row .project-tree-disclosure").click();
+  }
   const docs = rowGlyph(page, "workspace:audit-wt-docs");
   await expect(docs).toHaveAttribute("data-agent-glyph", "working");
   await expect(docs.locator(".agent-working-spinner")).toHaveCount(1);
@@ -99,6 +100,9 @@ test("the working ring turns without reduced motion and stands still with it", a
       if (style.textContent?.includes("animation: none !important")) style.remove();
     }
   });
+  await item(page, "workspace:audit-wt-docs")
+    .locator(":scope > .project-tree-row .project-tree-disclosure")
+    .click();
   const spinner = rowGlyph(page, "workspace:audit-wt-docs").locator(".agent-working-spinner");
   await expect(spinner).toHaveCSS("animation-name", "agent-spinner-rotate");
   await expect(spinner).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
