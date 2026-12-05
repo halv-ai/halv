@@ -47,6 +47,7 @@ for (const reopen of [false, true]) {
       },
       conversationTargetForNewInput: () => currentConversationIdRef.current,
       reattachedHandoffs: { current: new Map() },
+      unconfirmedFirstSubscriptionRoutes: { current: new Set<string>() },
       liveHandoffStops: { current: new Map() },
       replaying: { current: new Set<string>() },
       conversationTurnKey: (id: string) => id,
@@ -141,7 +142,9 @@ for (const stopBeforeSend of [true, false]) {
       chatVisitRef: { current: { key: "chat:a", visit: 0 } },
       workspaceBusyRetryRef: { current: null }, setChatBanner: noOp,
       conversationTargetForNewInput: () => a.id, currentConversationIdRef: { current: a.id },
-      reattachedHandoffs: { current: new Map() }, replaying: { current: new Set() },
+      reattachedHandoffs: { current: new Map() },
+      unconfirmedFirstSubscriptionRoutes: { current: new Set<string>() },
+      replaying: { current: new Set() },
       conversationTurnKey: (id: string) => id, conversationTurnState: () => turn,
       conversationSendRoute: () => "send",
       conversationTurnStore: {
