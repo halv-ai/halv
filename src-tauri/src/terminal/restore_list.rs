@@ -93,19 +93,38 @@ struct Observation<'a> {
 }
 
 impl TerminalManager {
+    fn capture_restore_rows(&self) -> Vec<(TerminalSession, bool)> {
+        self.sessions
+            .lock()
+            .expect("terminal sessions lock poisoned")
+            .values()
+            .map(|terminal| (terminal.snapshot(), terminal.requires_claude_pin))
+            .collect()
+    }
+
+    #[cfg(not(unix))]
+    pub(super) fn list_published_in_process(&self, storage: &Storage) -> Vec<TerminalSession> {
+        let mut rows: Vec<_> = self
+            .capture_restore_rows()
+            .into_iter()
+            .filter(|(row, requires_pin)| {
+                !requires_pin
+                    || storage
+                        .terminal_claude_pin(&row.id)
+                        .is_ok_and(|pin| pin.is_some())
+            })
+            .map(|(row, _)| row)
+            .collect();
+        rows.sort_by(|left, right| right.started_at.cmp(&left.started_at));
+        rows
+    }
+
     pub(super) fn restore_list(
         &self,
         storage: &Storage,
         restore: &TerminalRestoreRequest,
     ) -> TerminalResult<TerminalRestoreSnapshot> {
-        self.restore_list_with(storage, restore, || {
-            self.sessions
-                .lock()
-                .expect("terminal sessions lock poisoned")
-                .values()
-                .map(|terminal| (terminal.snapshot(), terminal.requires_claude_pin))
-                .collect()
-        })
+        self.restore_list_with(storage, restore, || self.capture_restore_rows())
     }
 
     pub(super) fn restore_list_with(

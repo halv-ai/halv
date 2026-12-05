@@ -4180,7 +4180,7 @@ pub(crate) fn terminal_list(
     #[cfg(unix)]
     let rows = manager.list_published(&storage);
     #[cfg(not(unix))]
-    let rows = manager.list();
+    let rows = manager.list_published_in_process(&storage);
     Ok(TerminalList::Rows(rows))
 }
 
