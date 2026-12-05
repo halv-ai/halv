@@ -154,6 +154,7 @@ test("a cold Claude pane resumes on its pin after reconnecting that account in C
   const automatic = await launches(page);
   expect(automatic).toHaveLength(1);
   expect(automatic[0]?.error).toBe(NEEDS_LOGIN);
+  expect(automatic[0]?.args.backgroundRestore).toBe(true);
 
   // Manual Resume also fails closed until B signs in. A remains usable.
   await resume.click();
@@ -161,6 +162,7 @@ test("a cold Claude pane resumes on its pin after reconnecting that account in C
   await expect(resume).toBeEnabled();
   const failed = await launches(page);
   expect(failed).toHaveLength(2);
+  expect(failed[1]?.args.backgroundRestore).toBeUndefined();
 
   await page.getByLabel("Workspace and application menu", { exact: true }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();

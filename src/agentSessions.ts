@@ -339,6 +339,7 @@ export function pinnedClaudeResumeError(cause: unknown): string | null {
     case "pinned_claude_account_needs_login":
     case "pinned_claude_account_identity_changed":
     case "pinned_claude_account_unsafe":
+    case CONTINUATION_UNCONFIRMED_ERROR:
       return message;
     default:
       return null;
@@ -397,6 +398,7 @@ export type AgentSessionCreateInput = {
   resumeCliSessionId?: string;
   // What a terminal resume does when the CLI session has no transcript.
   resumeMissing?: AgentResumeMissing;
+  backgroundRestore?: boolean;
   previousSessionId?: string;
   mode?: AgentSessionMode;
   cols?: number;
@@ -1280,6 +1282,7 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       effort,
       resumeCliSessionId,
       resumeMissing,
+      backgroundRestore,
       cols,
       rows,
       titleState,
@@ -1302,6 +1305,7 @@ export async function createAgentSession(input: AgentSessionCreateInput) {
       effort,
       resumeCliSessionId,
       resumeMissing,
+      ...(backgroundRestore === true ? { backgroundRestore: true } : {}),
       cols,
       rows,
       titleState,

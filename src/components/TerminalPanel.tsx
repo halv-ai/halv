@@ -303,6 +303,7 @@ type TrackedResumeAttempt = TerminalResumeAttempt & {
 
 /** Launch options of a resume that a usage limit continuation runs. */
 type PaneLaunchOptions = {
+  backgroundRestore?: boolean;
   // A wallet account for this pane only.
   accountId?: string;
   limitContinuation?: AgentLimitContinuation;
@@ -2007,6 +2008,7 @@ export function TerminalPanel({
           mode: "terminal_embedded",
           resumeCliSessionId,
           resumeMissing,
+          ...(pane.agentKind === "claude" && options.backgroundRestore ? { backgroundRestore: true } : {}),
           // The resumed pane inherits the saved session's meter history.
           previousSessionId: pane.sessionId,
           cols: pane.cols,
@@ -2105,7 +2107,7 @@ export function TerminalPanel({
         try {
           replacements.push({
             pane,
-            session: await createResumedSession(pane, false, "startFresh"),
+            session: await createResumedSession(pane, false, "startFresh", { backgroundRestore: true }),
           });
         } catch (cause) {
           // Delayed, capped claim release: the next effect pass retries a

@@ -57,7 +57,7 @@ const TERMINALS_STOPPING_ERROR: &str = "terminals are stopping";
 /// again until the supervisor that received the open settles it. The panel
 /// translates this exact text (`src/agentSessions.ts`).
 #[cfg(unix)]
-const UNCONFIRMED_OPEN_ERROR: &str = "Halv is waiting for the terminal supervisor to confirm whether the continued Claude session started. Its history is saved. Select Resume to check again; Halv starts it only once.";
+pub(crate) const UNCONFIRMED_OPEN_ERROR: &str = "Halv is waiting for the terminal supervisor to confirm whether the continued Claude session started. Its history is saved. Select Resume to check again; Halv starts it only once.";
 /// The supervisor confirmed that a continuation with a lost reply did not
 /// start, and that it will not start later.
 #[cfg(unix)]
@@ -1405,6 +1405,28 @@ impl TerminalManager {
             .lock()
             .expect("terminal persistence lock poisoned") = persistence;
         self.start_scrollback_flusher();
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn check_open_recovery_policy(
+        &self,
+        cli_id: &str,
+        storage: &Storage,
+    ) -> TerminalResult<()> {
+        let opens = self.unconfirmed_opens.opens_of(cli_id);
+        if opens
+            .iter()
+            .any(|open| !self.has_confirmed_open_binding(&open.id, storage))
+            && !storage
+                .terminal_claude_open_intent(cli_id)
+                .is_ok_and(|intent| intent.is_some())
+        {
+            // An older journal can prove that a process might have started,
+            // but not which destination or billing policy it used. Neither
+            // its exit nor cancellation allows a fallback to the old account.
+            return Err(UNCONFIRMED_OPEN_ERROR.to_string());
+        }
         Ok(())
     }
 
@@ -8688,6 +8710,28 @@ mod tests {
                     drop(storage);
                     let storage = Storage::open(&db).unwrap();
                     let restarted = manager_on(&proxy);
+                    assert_eq!(
+                        restarted.check_open_recovery_policy(CLI_SESSION, &storage),
+                        if committed {
+                            Ok(())
+                        } else {
+                            Err(UNCONFIRMED_OPEN_ERROR.into())
+                        }
+                    );
+                    if !committed {
+                        let pin = TerminalClaudePin {
+                            account_id: "test-b".into(),
+                            permission_mode: "read_only".into(),
+                            subscription_only: true,
+                        };
+                        assert!(storage
+                            .record_terminal_claude_open_intent(CLI_SESSION, "old-layout", &pin)
+                            .unwrap());
+                        assert_eq!(
+                            restarted.check_open_recovery_policy(CLI_SESSION, &storage),
+                            Ok(())
+                        );
+                    }
                     restarted
                         .adopt_supervised_sessions_with_sink(
                             APP_VERSION,

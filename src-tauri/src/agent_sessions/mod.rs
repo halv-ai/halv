@@ -7555,6 +7555,23 @@ fn previous_terminal_claude_pin(
                 .ok_or_else(unsafe_resume)?,
         )
         .map_err(|_| unsafe_resume())?;
+    if req.agent_kind == AgentKind::Claude && req.resume_cli_session_id.is_none() {
+        // Older layouts may not include the native id. Do not let a launch
+        // with the same previous pane id bypass a recorded intent.
+        let cli_id = storage
+            .get_agent_session(&binding)
+            .map_err(|_| unsafe_resume())?
+            .and_then(|row| row.cli_session_id);
+        if let Some(cli_id) = cli_id {
+            if storage
+                .terminal_claude_open_intent(&cli_id)
+                .map_err(|_| unsafe_resume())?
+                .is_some()
+            {
+                return Err(unsafe_resume());
+            }
+        }
+    }
     let recovering = pending.is_some();
     let pin = if let Some((source, pin)) = pending {
         if source != binding {
@@ -7617,6 +7634,14 @@ impl SessionLauncher<'_> {
             }
         }
         let previous_pin = previous_terminal_claude_pin(self.storage, &mut req)?;
+        #[cfg(unix)]
+        if req.agent_kind == AgentKind::Claude {
+            if let (Some(terminals), Some(cli_id)) =
+                (self.terminals, req.resume_cli_session_id.as_deref())
+            {
+                terminals.check_open_recovery_policy(cli_id, self.storage)?;
+            }
+        }
         let subscription_only = req.limit_continuation.is_some()
             || previous_pin
                 .as_ref()
@@ -8189,6 +8214,7 @@ pub async fn agent_terminal_create(
     initial_prompt: Option<String>,
     resume_cli_session_id: Option<String>,
     resume_missing: Option<ResumeMissing>,
+    background_restore: Option<bool>,
     previous_session_id: Option<String>,
     cols: Option<u16>,
     rows: Option<u16>,
@@ -8220,6 +8246,16 @@ pub async fn agent_terminal_create(
         preferences: preferences.inner(),
         sidecar: sidecar.inner(),
     };
+    if agent_kind == AgentKind::Claude && background_restore == Some(true) {
+        if let Some(cli_id) = resume_cli_session_id.as_deref() {
+            let pending = storage
+                .terminal_claude_open_intent(cli_id)
+                .map_err(|_| PINNED_CLAUDE_UNSAFE)?;
+            if pending.is_some() {
+                return Err(terminal::UNCONFIRMED_OPEN_ERROR.into());
+            }
+        }
+    }
     let source = if let Some(continuation) = limit_continuation {
         let old_id = previous_session_id
             .as_deref()
