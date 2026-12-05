@@ -1502,6 +1502,116 @@ for (const newerFirst of [true, false]) {
   });
 }
 
+for (const newerFirst of [false, true]) {
+  test(`first subscription route: current proof releases ${newerFirst ? "Retry before the old reply" : "Send after the old reply"}`, async ({ page }) => {
+    await page.clock.setFixedTime(RESETS_AT - 60_000);
+    const wallet = { ...WALLET, claude: { ...WALLET.claude, accounts: [WALLET.claude.accounts[0]] } };
+    await openHarness(page, "dark", ENABLED, wallet);
+    await openClaudeChat(page);
+    const fixture = await page.evaluateHandle(async ({ wallet, stop, prompt }) => {
+      const ipcPath = "/src/ipc.ts";
+      const limitsPath = "/src/agentAutoContinue.ts";
+      const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+      const { usageLimitMemory } = await import(limitsPath) as typeof import("../../src/agentAutoContinue");
+      usageLimitMemory.record(stop, wallet);
+      const state = { firstId: null as string | null, submit: () => {}, committed: false, finish: () => {},
+        started: [] as number[], release: [] as Array<() => void> };
+      const send = ipc.chat.send;
+      ipc.chat.send = async (request) => {
+        if (request.text !== prompt) return send(request);
+        await new Promise<void>((resolve) => { state.submit = resolve; state.firstId = request.conversationId; });
+        try {
+          return await send(request);
+        } finally {
+          await new Promise<void>((resolve) => { state.finish = resolve; state.committed = true; });
+        }
+      };
+      const list = ipc.storage.listConversations;
+      let next = 0;
+      ipc.storage.listConversations = async () => {
+        if (!state.committed) return list();
+        const index = next++;
+        const rows = await list();
+        if (index > 2) return rows;
+        await new Promise<void>((resolve) => { state.release[index] = resolve; state.started.push(index); });
+        return rows.map((row) => row.id === "audit-proxy" ? { ...row, title: `Fixture route read ${index}` } : row);
+      };
+      return state;
+    }, { wallet, stop: limit("claude", CLAUDE_WORK, "current-route-proof").turnStop, prompt: PROMPT });
+    await scriptTurns(page, newerFirst ? null : { error: FIRST_ROUTE_ERROR, deltas: [] });
+    await sendPrompt(page);
+    await expect.poll(() => fixture.evaluate((state) => state.firstId)).toEqual(expect.any(String));
+    const composer = page.getByRole("textbox", { name: "Message" });
+    const queued = page.getByRole("button", { name: "Remove queued message" });
+    if (newerFirst) {
+      await composer.fill(FOLLOW_UP);
+      await composer.press("Alt+Enter");
+      await expect(queued).toHaveCount(1);
+    }
+    await fixture.evaluate((state) => state.submit());
+    await expect.poll(() => fixture.evaluate((state) => state.committed)).toBe(true);
+    const [{ conversationId }] = await sends(page);
+    expect(await savedConversation(page, conversationId)).toMatchObject(RESTRICTED_ROUTE);
+    const before = await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId });
+
+    // Exact durable fields are not enough while the IPC is still open.
+    await refreshConversationsAfterActivity(page, conversationId);
+    await expect.poll(() => fixture.evaluate((state) => state.started)).toEqual([0]);
+    await fixture.evaluate((state) => state.release[0]());
+    await expect(stripTab(page, "Fixture route read 0")).toBeVisible();
+    expect(await routeHold(page, conversationId)).toBe(true);
+
+    await fixture.evaluate((state) => state.finish());
+    await expect.poll(() => fixture.evaluate((state) => state.started)).toEqual([0, 1]);
+    await refreshConversationsAfterActivity(page, conversationId);
+    await expect.poll(() => fixture.evaluate((state) => state.started)).toEqual([0, 1, 2]);
+    expect(await routeHold(page, conversationId)).toBe(true);
+    if (newerFirst) {
+      await fixture.evaluate((state) => state.release[2]());
+      await expect(stripTab(page, "Fixture route read 2")).toBeVisible();
+    }
+    await fixture.evaluate((state) => state.release[1]());
+    if (newerFirst) await waitForReply(page);
+    else await expect(page.getByText(FIRST_ROUTE_ERROR, { exact: false }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop response", exact: true })).toHaveCount(0);
+    await page.clock.setFixedTime(RESETS_AT - 59_000);
+    if (!newerFirst) {
+      // The stale exact reply has returned, but the winning read is pending.
+      expect(await routeHold(page, conversationId)).toBe(true);
+      const turns = await watchGuardedTurns(page, conversationId);
+      await expectHeldRetry(page);
+      await expectHeldSend(page);
+      expect(await turns.evaluate((state) => state.calls)).toEqual([]);
+      await turns.evaluate((state) => state.restore());
+      await fixture.evaluate((state) => state.release[2]());
+      await expect(stripTab(page, "Fixture route read 2")).toBeVisible();
+      await expect(composer).toHaveValue(FOLLOW_UP);
+    }
+    expect(await sends(page)).toHaveLength(1);
+    expect(await regenerates(page)).toEqual([]);
+    expect(await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId })).toEqual(before);
+    expect(await routeHold(page, conversationId)).toBe(false);
+    await expect(page.getByRole("button", { name: CODEX_COMPOSER })).toBeVisible();
+
+    const route = { conversationId, agentBackend: "codex_session", model: FIRST_ROUTE_MODEL,
+      accountId: CODEX, subscriptionOnly: true };
+    if (newerFirst) {
+      await expect(queued).toHaveCount(1);
+      await expect(page.getByText(FOLLOW_UP, { exact: true })).toBeVisible();
+      await queued.click();
+      await page.getByRole("button", { name: /^(Retry|Regenerate)$/ }).last().click();
+      await expect.poll(() => regenerates(page)).toMatchObject([{ ...route, text: PROMPT }]);
+      expect(await sends(page)).toHaveLength(1);
+    } else {
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      await expect.poll(() => sends(page)).toMatchObject([{ text: PROMPT }, { ...route, text: FOLLOW_UP }]);
+      expect(await regenerates(page)).toEqual([]);
+    }
+    await waitForReply(page);
+    expect(await storedUserTexts(page, conversationId)).toEqual(newerFirst ? [PROMPT] : [PROMPT, FOLLOW_UP]);
+  });
+}
+
 for (const routeSource of ["explicit selection", "current list proof"] as const) {
   test(`first subscription route: a late draft acknowledgment cannot replace ${routeSource}`, async ({ page }) => {
     const { fixture, composer, conversationId } = await startPendingRestrictedAttempt(page);

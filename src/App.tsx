@@ -133,7 +133,7 @@ import { WelcomeScreen } from "./components/WelcomeScreen";
 import { HalvCloudCard } from "./components/HalvCloudCard";
 import { TrialGoalCard } from "./components/TrialGoalCard";
 import { createNotificationThrottle } from "./chatNotificationThrottle";
-import { matchesChatSubscriptionRoute, readChatRouteHold, writeChatRouteHold } from "./chatSubscriptionRoute";
+import { matchesChatSubscriptionRoute, readChatRouteHold, writeChatRouteHold, type ChatSubscriptionRouteExpectation } from "./chatSubscriptionRoute";
 import { notify, notifyTerminalPane } from "./notifications";
 import { confirmDialog, promptDialog } from "./dialogs";
 import { offerCruxIndexApproval } from "./cruxIndexApproval";
@@ -1586,6 +1586,11 @@ function App() {
     new Map<string, ConversationRequestSettings>(),
   );
   const firstSubscriptionAttempts = useRef(new Map<string, Promise<void>>());
+  const settledSubscriptionRoutes = useRef(new Map<string, {
+    expected: ChatSubscriptionRouteExpectation;
+    settings: ConversationRequestSettings;
+    afterRead: number;
+  }>());
   const explicitRouteWrites = useRef(new Map<string, Promise<void>>());
   const conversationReadClock = useRef(0);
   const chatRoutePublications = useRef(new Map<string, number>());
@@ -3922,6 +3927,7 @@ function App() {
         }
       });
       explicitRouteWrites.current.set(conversationId, write);
+      settledSubscriptionRoutes.current.delete(conversationId);
     }
     void persistConversationDefaults({ model, effort }).catch((error) =>
       setChatError(errorMessage(error)),
@@ -5473,14 +5479,22 @@ function App() {
     }
   }
 
-  async function loadConversations(onCurrent?: (rows: ConversationSummary[]) => void) {
+  async function loadConversations() {
     const ticket = ++conversationReadClock.current;
     const rows = await ipc.storage.listConversations();
-    // Even a still-pending newer read supersedes this snapshot. Do not hand
-    // it to a route reconciler that could publish it after another await.
+    // Even a still-pending newer read supersedes this snapshot.
     if (ticket !== conversationReadClock.current) return conversationsRef.current;
     replaceConversations(rows);
-    onCurrent?.(rows);
+    // The decision belongs to the conversation, not to the refresh that
+    // the attempt started. Only a current read issued after IPC settled
+    // can publish the exact route and remove its hold, without dispatch.
+    for (const row of rows) {
+      const settled = settledSubscriptionRoutes.current.get(row.id);
+      if (!settled || ticket <= settled.afterRead || !matchesChatSubscriptionRoute(row, settled.expected)) continue;
+      publishSavedChatRoute(row, { ...settled.settings, agentSessionModel: row.agentSessionModel });
+      settledSubscriptionRoutes.current.delete(row.id);
+      writeChatRouteHold(browserStorage(), row.id, false);
+    }
     return rows;
   }
 
@@ -8163,21 +8177,17 @@ function App() {
           }
         : requestSettings,
     );
-    // The candidate stays local to this send. An IPC error can happen on
-    // either side of the native route write, so only a fresh summary can
-    // promote it to a reusable composer route.
-    const reconcileFirstSubscriptionRoute = (conversationId: string, rows: ConversationSummary[]) => {
+    // The IPC result can be on either side of the native route write. It
+    // only makes this conversation eligible for proof from a later read.
+    const recordSubscriptionSettlement = (conversationId: string) => {
       if (conversationId !== firstSubscriptionId || explicitRouteWrites.current.has(conversationId) ||
           deletedConversationIdsRef.current.has(conversationId)) return;
-      const saved = rows.find((row) => row.id === conversationId);
-      if (!saved || !matchesChatSubscriptionRoute(saved, {
-        conversationId, agentBackend: requestAgentBackend, accountId: requestAccountId, model: requestModel,
-      })) return;
-      publishSavedChatRoute(saved, {
-        model: requestModelSelection, effort: requestEffort,
-        agentBackend: saved.agentBackend, agentSessionModel: saved.agentSessionModel,
+      settledSubscriptionRoutes.current.set(conversationId, {
+        expected: { conversationId, agentBackend: requestAgentBackend, accountId: requestAccountId, model: requestModel },
+        settings: { model: requestModelSelection, effort: requestEffort,
+          agentBackend: requestAgentBackend, agentSessionModel: requestModel },
+        afterRead: conversationReadClock.current,
       });
-      writeChatRouteHold(browserStorage(), conversationId, false);
     };
     setConversationRunning(startingConversationId, true);
     if (opensTerminalForSend) {
@@ -8285,8 +8295,8 @@ function App() {
         ...(handoff?.automatic ? { automaticContinuation: true } : {}),
         ...(subscriptionOnly ? { subscriptionOnly: true } : {}),
       });
-      const response = inputRoute.kind === "shell"
-        ? await ipc.chat.runShell({
+      const transport = inputRoute.kind === "shell"
+        ? ipc.chat.runShell({
             conversationId: startingConversationId,
             command: inputRoute.command,
             model: requestModel,
@@ -8299,7 +8309,17 @@ function App() {
                 : startingConversationId === null ? draftApprovalPolicy : null,
             fastMode: requestFastMode,
           })
-          : await (handoffStop ? handoffStop.dispatch(sendChat) : sendChat());
+        : handoffStop ? handoffStop.dispatch(sendChat) : sendChat();
+      const response = await (firstSubscriptionId ? transport.then(
+        (result) => {
+          recordSubscriptionSettlement(result.conversationId);
+          return result;
+        },
+        (error) => {
+          recordSubscriptionSettlement(firstSubscriptionId);
+          throw error;
+        },
+      ) : transport);
       responseConversationId = response.conversationId;
       if (options.guidedTask) {
         guidedChatConversationIdRef.current = response.conversationId;
@@ -8330,8 +8350,7 @@ function App() {
       }
       appendSkippedMentionNotices(response.conversationId, response.skippedMentions);
       if (firstSubscriptionId) {
-        await loadConversations((rows) => reconcileFirstSubscriptionRoute(response.conversationId, rows))
-          .catch(() => undefined);
+        await loadConversations().catch(() => undefined);
       }
       if (turnIsVisible(response.conversationId)) {
         switchComposerDraft(response.conversationId, true);
@@ -8392,8 +8411,7 @@ function App() {
         }
       }
       if (firstSubscriptionId) {
-        const rows = await loadConversations((current) => reconcileFirstSubscriptionRoute(firstSubscriptionId, current))
-          .catch(() => null);
+        const rows = await loadConversations().catch(() => null);
         if (!requestConversationId && pendingNewTurn && rows?.some((row) => row.id === firstSubscriptionId)) {
           resolvePendingNewTurnConversation(pendingNewTurn, firstSubscriptionId);
           requestConversationId = firstSubscriptionId;
@@ -8509,16 +8527,17 @@ function App() {
         firstSubscriptionAttempts.current.delete(firstSubscriptionId);
         finishFirstSubscriptionAttempt();
       }
-      const routeUnconfirmed = firstSubscriptionId !== null && chatRouteIsHeld(firstSubscriptionId);
-      if (!routeUnconfirmed && !handoff && drainConversationId && newStop && newStop !== stopBeforeSend && turnFailed &&
+      // Confirmation makes the route eligible for later user actions. The
+      // first restricted attempt never starts a continuation or queue drain.
+      if (!firstSubscriptionId && !handoff && drainConversationId && newStop && newStop !== stopBeforeSend && turnFailed &&
           !wasCancelRequested && !wasCancelAndRevert && inputRoute.kind === "chat" && !opensTerminalForSend &&
           featureFlagStore.getSnapshot().agentChat && autoContinueSetting.getSnapshot().enabled) {
         void continueAutomatically(drainConversationId, newStop);
       }
-      if (!routeUnconfirmed && cancelAndRevertDrain) {
+      if (!firstSubscriptionId && cancelAndRevertDrain) {
         dispatchNextQueuedMessage(drainConversationId);
       } else if (
-        !routeUnconfirmed && !stoppedBeforeSend && !wasCancelAndRevert &&
+        !firstSubscriptionId && !stoppedBeforeSend && !wasCancelAndRevert &&
         (!turnFailed || wasCancelRequested || handoffStop?.stopped)
       ) {
         dispatchNextQueuedMessage(drainConversationId);
@@ -9002,6 +9021,7 @@ function App() {
       Boolean(conversationTurnState(conversationId)?.pendingNewTurn),
     );
     deletedConversationIdsRef.current.add(conversationId);
+    settledSubscriptionRoutes.current.delete(conversationId);
     const tabsOn = featureFlagStore.getSnapshot().workspaceTabs;
     // ADR 0010: a delete stops the processes of the conversation first.
     // The foreign key cascade then removes its tab. The next tab shows.
