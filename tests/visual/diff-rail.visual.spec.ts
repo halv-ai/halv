@@ -557,6 +557,11 @@ test("ship regression: a registered worktree uses its exact root and workspace I
   const ship = rail.getByRole("form", { name: "Ship" });
   await expect(ship.getByText("Staged changes", { exact: true })).toBeVisible();
   await selectShipRepository(rail, "ship-worktree");
+  // Keep the target while Commit refreshes the snapshot. The pane still
+  // belongs to the primary repository when the rail follows it.
+  const pin = rail.getByRole("button", { name: "Pin this diff" });
+  await pin.click();
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
 
   const args = { id: SHIP_PROJECT_ID, workspaceId: WORKTREE_ID };
   const worktreeRead = async () => (await shipTargetCalls(page)).reads.find((read) => read.workspaceId === WORKTREE_ID);
@@ -565,8 +570,6 @@ test("ship regression: a registered worktree uses its exact root and workspace I
   await ship.getByRole("button", { name: "Commit", exact: true }).click();
   await expect(rail.getByRole("status").filter({ hasText: "Fixture commit complete" })).toBeVisible();
   await expect(rail.getByRole("button", { name: "Refresh diff" })).toBeEnabled();
-  // A snapshot refresh may return the unpinned rail to the pane's root.
-  await selectShipRepository(rail, "ship-worktree");
   await ship.getByRole("button", { name: "Push", exact: true }).click();
   await expect(rail.getByRole("status").filter({ hasText: "Fixture push complete" })).toBeVisible();
   const calls = await shipTargetCalls(page);
