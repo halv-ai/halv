@@ -164,8 +164,10 @@ async function sendPrompt(page: Page, text = PROMPT) {
   await page.getByRole("button", { name: "Send message", exact: true }).click();
 }
 
-async function waitForReply(page: Page) {
-  await expect(page.getByRole("heading", { name: "Browser audit response", exact: true })).toBeVisible();
+async function waitForReply(page: Page, count = 1) {
+  const replies = page.getByRole("heading", { name: "Browser audit response", exact: true });
+  await expect(replies).toHaveCount(count);
+  await expect(replies.last()).toBeVisible();
   const regenerate = page.getByRole("button", { name: "Regenerate", exact: true }).last();
   await expect(regenerate).toBeEnabled();
 }
@@ -1227,6 +1229,281 @@ test("unconfirmed first subscription route holds Send until an explicit model ch
     { conversationId, agentBackend: "codex_session", subscriptionOnly: false, text: FOLLOW_UP },
   ]);
   expect(await storedUserTexts(page, conversationId)).toEqual([FOLLOW_UP]);
+});
+
+const ROUTE_HOLD = "The subscription route was not confirmed. Choose a model before sending again.";
+const FIRST_ROUTE_ERROR = "Fixture: first subscription turn ended with an error";
+const FIRST_ROUTE_MODEL = "gpt-5.6-sol";
+const OTHER_ROUTE_MODEL = "gpt-5.5";
+
+function savedConversation(page: Page, conversationId: string) {
+  return invoke<ConversationSummary[]>(page, "storage_list_conversations")
+    .then((rows) => rows.find((row) => row.id === conversationId));
+}
+
+async function firstSubscriptionTurn(page: Page, outcome: "success" | "error", savedModel: string | null) {
+  await page.clock.setFixedTime(RESETS_AT - 60_000);
+  const wallet = { ...WALLET, claude: { ...WALLET.claude, accounts: [WALLET.claude.accounts[0]] } };
+  await openHarness(page, "dark", ENABLED, wallet);
+  await openClaudeChat(page);
+  await page.evaluate(async ({ stop, wallet, savedModel, prompt }) => {
+    const ipcPath = "/src/ipc.ts";
+    const limitsPath = "/src/agentAutoContinue.ts";
+    const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+    const { usageLimitMemory } = await import(limitsPath) as typeof import("../../src/agentAutoContinue");
+    usageLimitMemory.record(stop, wallet);
+    const send = ipc.chat.send;
+    const writeRoute = ipc.storage.setConversationAgentBackend;
+    ipc.chat.send = async (request) => {
+      try {
+        return await send(request);
+      } finally {
+        // Change only the test database's model, before the renderer reconciles
+        // the result. Keep the conversation, backend, and account identical.
+        if (request.conversationId && request.subscriptionOnly && request.agentBackend && request.text === prompt) {
+          await writeRoute({
+            conversationId: request.conversationId,
+            agentBackend: request.agentBackend,
+            agentSessionModel: savedModel,
+          });
+        }
+      }
+    };
+  }, { stop: limit("claude", CLAUDE_WORK, "exact-first-route").turnStop, wallet, savedModel, prompt: PROMPT });
+  await scriptTurns(page, outcome === "error" ? { error: FIRST_ROUTE_ERROR, deltas: [] } : null);
+  await sendPrompt(page);
+  if (outcome === "error") {
+    await expect(page.getByText(FIRST_ROUTE_ERROR, { exact: false }).first()).toBeVisible();
+  } else {
+    await waitForReply(page);
+  }
+  await expect(page.getByRole("button", { name: "Stop response", exact: true })).toHaveCount(0);
+  const log = await sends(page);
+  expect(log).toMatchObject([{
+    agentBackend: "codex_session", model: FIRST_ROUTE_MODEL, accountId: CODEX, subscriptionOnly: true, text: PROMPT,
+  }]);
+  const { conversationId } = log[0];
+  expect(await savedConversation(page, conversationId)).toMatchObject({
+    id: conversationId, agentBackend: "codex_session", subscriptionAccountId: CODEX, agentSessionModel: savedModel,
+  });
+  // Advance past the composer's submit guard after the fixture turn ends.
+  await page.clock.setFixedTime(RESETS_AT - 59_000);
+  return conversationId;
+}
+
+async function watchGuardedTurns(page: Page, conversationId: string) {
+  return page.evaluateHandle(async (id) => {
+    const ipcPath = "/src/ipc.ts";
+    const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+    const calls: string[] = [];
+    const send = ipc.chat.send;
+    const retry = ipc.chat.regenerate;
+    ipc.chat.send = async (request) => {
+      if (request.conversationId !== id) return send(request);
+      calls.push("Send");
+      throw new Error("Fixture: unexpected Send while held");
+    };
+    ipc.chat.regenerate = async (request) => {
+      if (request.conversationId !== id) return retry(request);
+      calls.push("Retry");
+      throw new Error("Fixture: unexpected Retry while held");
+    };
+    return { calls, restore: () => { ipc.chat.send = send; ipc.chat.regenerate = retry; } };
+  }, conversationId);
+}
+
+async function expectHeldSend(page: Page) {
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.fill(FOLLOW_UP);
+  const button = page.getByRole("button", { name: "Send message", exact: true });
+  await expect(button).toBeVisible();
+  if (await button.isEnabled()) {
+    await button.click();
+    await expect(page.getByText(ROUTE_HOLD, { exact: true }).first()).toBeVisible();
+  } else {
+    await composer.press("Enter");
+  }
+  await expect(composer).toHaveValue(FOLLOW_UP);
+  await expect(page.locator("article[data-message-id]").getByText(FOLLOW_UP, { exact: true })).toHaveCount(0);
+}
+
+async function expectHeldRetry(page: Page) {
+  const retry = page.getByRole("button", { name: /^(Retry|Regenerate)$/ }).last();
+  await expect(retry).toBeVisible();
+  if (await retry.isEnabled()) {
+    await retry.click();
+    await expect(page.getByText(ROUTE_HOLD, { exact: true }).first()).toBeVisible();
+  }
+}
+
+for (const outcome of ["success", "error"] as const) {
+  test(`first subscription route: a different saved model holds Send and Retry after ${outcome}`, async ({ page }) => {
+    const conversationId = await firstSubscriptionTurn(page, outcome, OTHER_ROUTE_MODEL);
+    const before = await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId });
+    const turns = await watchGuardedTurns(page, conversationId);
+    await expectHeldRetry(page);
+    await expectHeldSend(page);
+    expect(await turns.evaluate((state) => state.calls)).toEqual([]);
+    expect(await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId })).toEqual(before);
+  });
+
+  test(`first subscription route: an exact saved model allows a follow-up after ${outcome}`, async ({ page }) => {
+    const conversationId = await firstSubscriptionTurn(page, outcome, FIRST_ROUTE_MODEL);
+    await sendPrompt(page, FOLLOW_UP);
+    await expect.poll(() => sends(page)).toMatchObject([
+      { conversationId, text: PROMPT },
+      { conversationId, agentBackend: "codex_session", model: FIRST_ROUTE_MODEL, accountId: CODEX,
+        subscriptionOnly: true, freshSession: false, text: FOLLOW_UP },
+    ]);
+    await waitForReply(page, outcome === "success" ? 2 : 1);
+    expect(await storedUserTexts(page, conversationId)).toEqual([PROMPT, FOLLOW_UP]);
+  });
+}
+
+test("first subscription route: an incomplete saved route keeps its hold after reload", async ({ page }) => {
+  const conversationId = await firstSubscriptionTurn(page, "success", null);
+  const before = await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId });
+  // Restore only the mock database rows. The renderer must recover the hold
+  // from its own storage, not from injected test state or a live claim.
+  await reopenSavedChat(page, conversationId, PROMPT);
+  expect(await savedConversation(page, conversationId)).toMatchObject({ agentSessionModel: null });
+  expect(await pendingHandoff(page, conversationId)).toBeNull();
+  await stripTab(page, /Proxy restart investigation/).click();
+  await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", "conversation:audit-proxy");
+  await page.locator(`[data-workspace-tab-key="conversation:${conversationId}"]`).click();
+  await expect(page.getByText(PROMPT, { exact: true }).first()).toBeVisible();
+  const turns = await watchGuardedTurns(page, conversationId);
+  // Retry first: an earlier blocked Send must not be what installs the hold.
+  await expectHeldRetry(page);
+  await expectHeldSend(page);
+  expect(await turns.evaluate((state) => state.calls)).toEqual([]);
+  expect(await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId })).toEqual(before);
+});
+
+test("first subscription route: explicit saves are serialized and only the latest accepted choice releases Send", async ({ page }) => {
+  const conversationId = await firstSubscriptionTurn(page, "success", null);
+  const turns = await watchGuardedTurns(page, conversationId);
+  const saves = await page.evaluateHandle(async (id) => {
+    const ipcPath = "/src/ipc.ts";
+    const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+    const save = ipc.storage.setConversationAgentBackend;
+    const calls: Array<Parameters<typeof save>[0]> = [];
+    const settle: Array<(error?: string) => void> = [];
+    ipc.storage.setConversationAgentBackend = async (request) => {
+      if (request.conversationId !== id) return save(request);
+      calls.push(request);
+      await new Promise<void>((resolve, reject) => {
+        settle.push((error) => error ? reject(new Error(error)) : resolve());
+      });
+      return save(request);
+    };
+    return { calls, settle };
+  }, conversationId);
+  const a = { conversationId, agentBackend: "claude_session", agentSessionModel: "sonnet" };
+  const b = { conversationId, agentBackend: "codex_session", agentSessionModel: OTHER_ROUTE_MODEL };
+  const c = { conversationId, agentBackend: "claude_session", agentSessionModel: "opus" };
+  await chooseComposerModel(page, /^Sonnet 5 · via Claude Code$/);
+  await expect.poll(() => saves.evaluate((state) => state.calls)).toEqual([a]);
+  await chooseComposerModel(page, /^gpt-5\.5 · via Codex CLI$/);
+  await expectHeldSend(page);
+  expect(await saves.evaluate((state) => state.calls)).toEqual([a]);
+  expect(await savedConversation(page, conversationId)).toMatchObject({ agentSessionModel: null });
+
+  await saves.evaluate((state) => state.settle[0]());
+  await expect.poll(() => saves.evaluate((state) => state.calls)).toEqual([a, b]);
+  expect(await savedConversation(page, conversationId)).toMatchObject({
+    id: conversationId, agentBackend: a.agentBackend, agentSessionModel: a.agentSessionModel,
+  });
+  await expect(page.getByRole("button", { name: /^Response options:.*gpt-5\.5/ })).toBeVisible();
+  await expectHeldSend(page);
+
+  const saveError = "Fixture: latest model choice was not saved";
+  await saves.evaluate((state, error) => state.settle[1](error), saveError);
+  await expect(page.getByText(saveError, { exact: true }).first()).toBeVisible();
+  await expectHeldSend(page);
+  expect(await turns.evaluate((state) => state.calls)).toEqual([]);
+  expect(await storedUserTexts(page, conversationId)).toEqual([PROMPT]);
+
+  await chooseComposerModel(page, /^Opus/);
+  await expect.poll(() => saves.evaluate((state) => state.calls)).toEqual([a, b, c]);
+  await saves.evaluate((state) => state.settle[2]());
+  await expect.poll(() => savedConversation(page, conversationId))
+    .toMatchObject({ agentBackend: c.agentBackend, agentSessionModel: c.agentSessionModel });
+  await turns.evaluate((state) => state.restore());
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue(FOLLOW_UP);
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect.poll(() => sends(page)).toMatchObject([
+    { conversationId, text: PROMPT },
+    { conversationId, agentBackend: c.agentBackend, model: c.agentSessionModel, accountId: null,
+      subscriptionOnly: false, text: FOLLOW_UP },
+  ]);
+  await waitForReply(page, 2);
+  expect(await storedUserTexts(page, conversationId)).toEqual([PROMPT, FOLLOW_UP]);
+});
+
+test("first subscription route: another turn drains eligible input without consuming held input", async ({ page }) => {
+  await page.clock.setFixedTime(RESETS_AT - 60_000);
+  const wallet = { ...WALLET, claude: { ...WALLET.claude, accounts: [WALLET.claude.accounts[0]] } };
+  await openHarness(page, "dark", ENABLED, wallet);
+  await openClaudeChat(page);
+  const otherPrompt = "Run the eligible fixture";
+  const otherQueued = "An eligible queued follow-up";
+  const heldDraft = "Keep this draft separate from the queue";
+  const turns = await page.evaluateHandle(async ({ stop, wallet, prompt, otherPrompt }) => {
+    const ipcPath = "/src/ipc.ts";
+    const limitsPath = "/src/agentAutoContinue.ts";
+    const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+    const { usageLimitMemory } = await import(limitsPath) as typeof import("../../src/agentAutoContinue");
+    usageLimitMemory.record(stop, wallet);
+    const send = ipc.chat.send;
+    const state = { calls: [] as Array<Parameters<typeof send>[0]>, finishHeld: () => {}, finishOther: () => {} };
+    ipc.chat.send = async (request) => {
+      state.calls.push(request);
+      if (request.text === prompt) {
+        await new Promise<void>((_resolve, reject) => {
+          state.finishHeld = () => reject(new Error("Fixture: no route saved"));
+        });
+      }
+      if (request.text === otherPrompt) {
+        await new Promise<void>((resolve) => { state.finishOther = resolve; });
+      }
+      return send(request);
+    };
+    return state;
+  }, { stop: limit("claude", CLAUDE_WORK, "held-queue").turnStop, wallet, prompt: PROMPT, otherPrompt });
+  await sendPrompt(page);
+  await expect.poll(() => turns.evaluate((state) => state.calls)).toMatchObject([
+    { text: PROMPT, subscriptionOnly: true },
+  ]);
+  const conversationId = (await turns.evaluate((state) => state.calls[0].conversationId))!;
+  const heldTab = page.locator(`[data-workspace-tab-key="conversation:${conversationId}"]`);
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.fill(FOLLOW_UP);
+  await composer.press("Alt+Enter");
+  await expect(page.getByText(FOLLOW_UP, { exact: true })).toBeVisible();
+  await composer.fill(heldDraft);
+  await turns.evaluate((state) => state.finishHeld());
+  await expect(page.getByText("Fixture: no route saved", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop response", exact: true })).toHaveCount(0);
+  const before = await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId });
+
+  await newAgentHere(page);
+  await chooseComposerModel(page, /^gpt-5\.6-sol · via Codex CLI$/);
+  await sendPrompt(page, otherPrompt);
+  await expect.poll(() => turns.evaluate((state) => state.calls.map((call) => call.text))).toEqual([PROMPT, otherPrompt]);
+  await composer.fill(otherQueued);
+  await composer.press("Alt+Enter");
+  await expect(page.getByText(otherQueued, { exact: true })).toBeVisible();
+  await turns.evaluate((state) => state.finishOther());
+  await waitForReply(page, 2);
+  await expect(page.getByRole("button", { name: "Remove queued message" })).toHaveCount(0);
+
+  await heldTab.click();
+  await expect(composer).toHaveValue(heldDraft);
+  await expect(page.getByRole("button", { name: "Remove queued message" })).toHaveCount(1);
+  await expect(page.getByText(FOLLOW_UP, { exact: true })).toBeVisible();
+  expect(await turns.evaluate((state) => state.calls.map((call) => call.text))).toEqual([PROMPT, otherPrompt, otherQueued]);
+  expect(await invoke<StoredMessage[]>(page, "storage_get_messages", { conversationId })).toEqual(before);
 });
 
 // Claude stops on its weekly limit and the handoff reaches Codex, either in
