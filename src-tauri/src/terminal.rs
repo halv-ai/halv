@@ -8884,6 +8884,9 @@ mod tests {
                 )
                 .unwrap();
             let storage = Storage::open(&db).unwrap();
+            storage
+                .ensure_conversation(meta.conversation_id.clone(), "Fixture", "sonnet", None)
+                .unwrap();
             storage.upsert_agent_session(&row(source)).unwrap();
             assert!(storage
                 .record_terminal_claude_open_intent(CLI_SESSION, source, &pin)
