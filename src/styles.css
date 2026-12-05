@@ -1904,7 +1904,7 @@ summary::marker {
   min-height: 0;
   flex: 1 1 0;
   overflow: hidden;
-  padding: clamp(0.65rem, 1.4vw, 1rem);
+  padding: 0;
   border-top: 0;
 }
 
@@ -3744,10 +3744,6 @@ summary::marker {
 }
 
 @media (max-width: 760px) {
-  .terminal-panel-agent {
-    padding: 0.5rem;
-  }
-
   .terminal-header {
     align-items: flex-start;
   }
@@ -5404,11 +5400,184 @@ summary::marker {
    panes. The pane title bars are the one header, as in Orca. */
 .terminal-panel-fill { padding: 0; }
 
+/* The agent pane beside the diff rail gets the same treatment (D6, #128):
+   edge to edge, no floating card. */
 .terminal-panel-fill > .terminal-frame,
-.terminal-panel-fill > .terminal-frame[data-terminal-focused="true"] {
+.terminal-panel-fill > .terminal-frame[data-terminal-focused="true"],
+.terminal-panel-agent > .terminal-frame,
+.terminal-panel-agent > .terminal-frame[data-terminal-focused="true"] {
   border: 0;
   border-radius: 0;
   box-shadow: none;
+}
+
+/* A flat, one-row agent pane header: identity on the left, the measured
+   savings and the pane state on the right. When the pane is narrow, the
+   path and the note go first, then the title and the savings text
+   truncate. The amount stays visible. */
+.terminal-panel-agent .terminal-header {
+  min-height: 36px;
+  box-sizing: border-box;
+  gap: 12px;
+  padding: 0 8px 0 12px;
+  background: rgb(var(--surface-panel));
+  container-type: inline-size;
+}
+
+.terminal-panel-agent .terminal-identity {
+  min-width: 18px;
+  flex: 0 10 auto;
+  gap: 8px;
+}
+
+.terminal-panel-agent .terminal-agent-mark {
+  width: 18px;
+  height: 18px;
+  border-color: rgb(var(--line-strong));
+  border-radius: var(--radius-4);
+  background: transparent;
+  color: rgb(var(--content-secondary));
+  font-family: inherit;
+  font-size: var(--type-meta);
+  letter-spacing: 0;
+}
+
+.terminal-panel-agent .terminal-identity-copy {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.terminal-panel-agent .terminal-identity-copy strong {
+  min-width: 0;
+  flex: 0 1 auto;
+  font-size: var(--type-label);
+}
+
+/* The path gives its room before the title does. */
+.terminal-panel-agent .terminal-identity-copy code {
+  min-width: 0;
+  flex: 0 20 auto;
+  color: rgb(var(--content-secondary));
+}
+
+.terminal-panel-agent .terminal-header-actions {
+  min-width: 0;
+  flex: 0 1 auto;
+  gap: 8px;
+  /* Clip, do not overlap, when the pane is too narrow. The padding keeps
+     the focus outlines of the buttons inside the clip. */
+  margin: -4px;
+  padding: 4px;
+  overflow: hidden;
+}
+
+.terminal-panel-agent .terminal-header .agent-session-savings-meter-compact,
+.terminal-panel-agent .terminal-header .agent-session-savings-content {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.terminal-panel-agent .terminal-header .agent-session-savings-meter-compact {
+  margin: 0;
+}
+
+.terminal-panel-agent .terminal-header .agent-session-savings-result {
+  min-width: 0;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.terminal-panel-agent .terminal-header .agent-session-savings-result strong {
+  min-width: 3.5em;
+  flex: none;
+  overflow: hidden;
+  color: rgb(var(--content-primary));
+  font-size: var(--type-label);
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.terminal-panel-agent .terminal-header .agent-session-savings-compact-note {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: rgb(var(--content-secondary));
+  line-height: inherit;
+  text-overflow: ellipsis;
+}
+
+.terminal-panel-agent .terminal-header .agent-session-savings-details {
+  flex: none;
+}
+
+.terminal-panel-agent .terminal-header .agent-session-savings-details > summary {
+  white-space: nowrap;
+}
+
+.terminal-panel-agent .terminal-header .agent-session-savings-chip {
+  flex: none;
+  padding: 0 6px;
+  border-color: rgb(var(--line-strong));
+  background: transparent;
+  color: rgb(var(--content-secondary));
+  font-family: inherit;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.terminal-panel-agent .terminal-header:has(.agent-session-savings-details[open]) {
+  padding-block: 8px;
+}
+
+.terminal-panel-agent
+  .terminal-header:has(.agent-session-savings-details[open])
+  .agent-session-savings-result {
+  flex-wrap: wrap;
+}
+
+@container (max-width: 640px) {
+  .terminal-panel-agent .terminal-header .agent-session-savings-compact-note {
+    display: none;
+  }
+}
+
+@container (max-width: 520px) {
+  .terminal-panel-agent .terminal-identity-copy code {
+    display: none;
+  }
+}
+
+/* The pane title bar below repeats the title, so a narrow header keeps
+   only the agent mark on the left. */
+@container (max-width: 440px) {
+  .terminal-panel-agent .terminal-identity-copy {
+    display: none;
+  }
+
+  .terminal-panel-agent .terminal-header .agent-session-savings-result strong {
+    flex: 0 1 auto;
+  }
+}
+
+/* At the 900 px window minimum, the pane beside the open rail is about
+   140 px wide. The header keeps the mark, the amount, the state glyph and
+   the new shell button. */
+@container (max-width: 300px) {
+  .terminal-panel-agent .terminal-header .agent-session-savings-chip,
+  .terminal-panel-agent .terminal-header .agent-session-savings-details {
+    display: none;
+  }
+
+  .terminal-panel-agent .terminal-header .agent-session-savings-result strong {
+    min-width: 0;
+  }
+
+  .terminal-panel-agent .terminal-status-label {
+    font-size: 0;
+  }
 }
 
 /* The savings meter of the visible agent tab, in the app header. The slot
