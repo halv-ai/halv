@@ -420,6 +420,34 @@ test("with the setting off, the card offers each target and a click resumes on t
   await expect(page.getByText("Continued on auditor.personal@example.com · Claude weekly limit on dev@acme.example")).toHaveCount(0);
 });
 
+test("partial Claude output requires explicit resume and sends no continuation prompt", async ({ page }) => {
+  await seed(page, wallet(), true);
+  await openVisualState(page, "agent-status-dark");
+  await stopFailure(page, IDS.approval);
+  await limit(page, IDS.approval, "native-claude-work", { partialOutput: true });
+
+  const source = pane(page, IDS.approval);
+  const resume = card(page, IDS.approval).getByRole("button", {
+    name: "Continue on auditor.personal@example.com",
+    exact: true,
+  });
+  await expect(resume).toBeVisible();
+  await expect(source).toBeVisible();
+  expect(await launches(page)).toEqual([]);
+
+  await resume.click();
+  await expect(source).toHaveCount(0);
+  const [launch] = await launches(page);
+  expect(launch).toMatchObject({
+    accountId: "native-claude-personal",
+    resumeCliSessionId: "claude-plan-api-service",
+    limitContinuation: "resume",
+    previousSessionId: IDS.approval,
+  });
+  expect(launch?.initialPrompt).toBeUndefined();
+  expect(launch?.automatic).toBeUndefined();
+});
+
 test("with the setting on and two sources, Halv resumes the same session on the next account", async ({ page }) => {
   await seed(page, wallet(), true);
   await openVisualState(page, "agent-status-dark");
@@ -574,6 +602,8 @@ test("automatic continuation does not retry an attempted destination after reloa
   await limit(page, IDS.approval, "native-claude-work");
   const limitCard = card(page, IDS.approval);
   await expect(limitCard).toContainText("Fixture refused the stop");
+  await expect(pane(page, IDS.approval)).toBeVisible();
+  await expect(pane(page, IDS.approval).locator(".terminal-exit-card")).toHaveCount(0);
   await page.reload();
   await expect(pane(page, IDS.approval)).toBeVisible();
   await stopFailure(page, IDS.approval);
