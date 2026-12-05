@@ -1,5 +1,6 @@
 use super::*;
 use crate::storage::{AgentSessionRecord, TerminalClaudePin};
+use crate::terminal::restore_list::TerminalRestoreSnapshot;
 
 const SCOPE: &str = "halv.terminal-layout.v1:panel:global";
 const CLI: &str = "fixture-cli";
