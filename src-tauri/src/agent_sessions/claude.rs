@@ -4538,10 +4538,18 @@ mod tests {
             "seven_day_sonnet": null,
         });
         assert!(terminal_subscription_has_headroom(&included));
+        assert!(!terminal_subscription_has_headroom(
+            &json!({"error": "unavailable"})
+        ));
+        assert!(
+            super::super::check_limit_continuation_route(AgentKind::Codex, AgentKind::Claude)
+                .is_err()
+        );
         for (pointer, bad) in [
             ("/extra_usage/is_enabled", json!(true)),
             ("/extra_usage", Value::Null),
             ("/five_hour", Value::Null),
+            ("/five_hour/utilization", json!(-1)),
             ("/seven_day/utilization", json!(100)),
             ("/seven_day_sonnet", json!({ "utilization": 100 })),
         ] {

@@ -1,6 +1,6 @@
 use super::{
-    codex_limit, codex_limit_resume_binding, launch_spec, AgentKind, PonytailMode, ResumeMissing,
-    SessionLane,
+    codex_limit, codex_limit_resume_binding, codex_terminal_notice_binding, launch_spec, AgentKind,
+    LaunchSurfaceMode, PonytailMode, ResumeMissing, SessionLane,
 };
 use crate::wallet::{self, SYSTEM_ACCOUNT_ID};
 use serde_json::json;
@@ -81,7 +81,7 @@ fn check_resume_binding(root: &Path) {
         .unwrap();
         wallet::init(root);
     };
-    let prepare = |id: Option<&str>| {
+    let prepare = |id: Option<&str>, resume: Option<&str>| {
         let lane = SessionLane::CodexChatGpt { proxied: false };
         let account = wallet::session_account(AgentKind::Codex, lane.kind(), id, None)
             .unwrap()
@@ -91,7 +91,7 @@ fn check_resume_binding(root: &Path) {
             &lane,
             &cwd,
             &Default::default(),
-            Some(THREAD),
+            resume,
             None,
             Some("default"),
             None,
@@ -113,7 +113,11 @@ fn check_resume_binding(root: &Path) {
             Some(&account.environment),
         )
         .unwrap();
-        assert!(spec.args.ends_with(&["resume".into(), THREAD.into()]));
+        if let Some(thread) = resume {
+            assert!(spec.args.ends_with(&["resume".into(), thread.into()]));
+        } else {
+            assert!(!spec.args.iter().any(|arg| arg == THREAD));
+        }
         (account, spec)
     };
     let refusal = |spec: &super::LaunchSpec| {
@@ -124,12 +128,25 @@ fn check_resume_binding(root: &Path) {
     };
 
     activate(Some(PRIVATE));
-    let private = prepare(None);
+    let private = prepare(None, Some(THREAD));
+    let fresh = prepare(None, None);
+    let lane = SessionLane::CodexChatGpt { proxied: false }.kind();
+    let embedded = LaunchSurfaceMode::Embedded {
+        cols: 100,
+        rows: 24,
+    };
+    assert!(
+        codex_terminal_notice_binding(AgentKind::Codex, lane, embedded, None, &fresh.1).is_none()
+    );
+    assert_eq!(
+        codex_terminal_notice_binding(AgentKind::Codex, lane, embedded, Some(THREAD), &private.1),
+        codex_limit_resume_binding(THREAD, &private.1)
+    );
     assert_eq!(private.0.id.as_deref(), Some(PRIVATE));
     assert!(!private.0.pinned);
     // The wallet changes after this spec is prepared. The pane still uses A.
     activate(Some(SHARED));
-    let shared = prepare(None);
+    let shared = prepare(None, Some(THREAD));
     assert_eq!(shared.0.id.as_deref(), Some(SHARED));
     assert_eq!(
         codex_limit_resume_binding(THREAD, &shared.1).unwrap().1,
@@ -142,12 +159,12 @@ fn check_resume_binding(root: &Path) {
             .unwrap(),
         system.join("sessions").canonicalize().unwrap()
     );
-    let pinned = prepare(Some(PRIVATE));
+    let pinned = prepare(Some(PRIVATE), Some(THREAD));
     assert!(pinned.0.pinned);
-    let system_pinned = prepare(Some(SYSTEM_ACCOUNT_ID));
+    let system_pinned = prepare(Some(SYSTEM_ACCOUNT_ID), Some(THREAD));
     assert!(system_pinned.0.pinned);
     activate(None);
-    let inherited = prepare(None);
+    let inherited = prepare(None, Some(THREAD));
     assert!(!inherited.1.env.iter().any(|(name, _)| name == "CODEX_HOME"));
     let actual = [
         refusal(&private.1),

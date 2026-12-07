@@ -920,14 +920,21 @@ pub(crate) async fn verify_claude_terminal_destination(
     claude::check_terminal_subscription_account(account).await
 }
 
-/// The pairs of source pane and destination CLI that a usage limit
-/// continuation may run. Only Claude to Claude: a Codex pane shows a notice
-/// only, and Codex is never a destination.
-fn limit_continuation_route_allowed(source: AgentKind, destination: AgentKind) -> bool {
-    matches!(
-        (source, destination),
-        (AgentKind::Claude, AgentKind::Claude)
-    )
+/// Reject routes without native proof before preparing or stopping a pane.
+fn check_limit_continuation_route(
+    source: AgentKind,
+    destination: AgentKind,
+) -> AgentSessionResult<()> {
+    match (source, destination) {
+        (AgentKind::Claude, AgentKind::Claude) => Ok(()),
+        (AgentKind::Claude, AgentKind::Codex) => Err(
+            "Codex cannot guarantee subscription-only usage for this turn. The current pane stays open.".into(),
+        ),
+        (AgentKind::Codex, AgentKind::Claude) => Err(
+            "Codex did not confirm the subscription account used for the refused turn. The current pane stays open.".into(),
+        ),
+        _ => Err("This terminal continuation route is unavailable. The current pane stays open.".into()),
+    }
 }
 
 fn check_limit_continuation(
@@ -7504,6 +7511,23 @@ struct PreparedLaunch {
     post_register_failure_mode: PostRegisterFailureMode,
 }
 
+// A fresh TUI rollout does not identify the account that sent its first turn.
+// Only an explicit resume supplies a launch-owned thread ID for a notice.
+fn codex_terminal_notice_binding(
+    agent_kind: AgentKind,
+    lane: SessionLaneKind,
+    surface: LaunchSurfaceMode,
+    resume_id: Option<&str>,
+    spec: &LaunchSpec,
+) -> Option<(String, PathBuf)> {
+    match (agent_kind, lane, surface) {
+        (AgentKind::Codex, SessionLaneKind::CodexChatGpt, LaunchSurfaceMode::Embedded { .. }) => {
+            codex_limit_resume_binding(resume_id?, spec)
+        }
+        _ => None,
+    }
+}
+
 fn codex_limit_resume_binding(resume_id: &str, spec: &LaunchSpec) -> Option<(String, PathBuf)> {
     // Trust only the home that the launch passes to the CLI. A running
     // supervisor can inherit a different home from the desktop process.
@@ -7772,18 +7796,13 @@ impl SessionLauncher<'_> {
             .launch_account
             .as_ref()
             .and_then(crate::wallet::SessionAccount::codex_home);
-        // Only an explicit resume can bind a rollout to this launch.
-        let codex_limit_resume = match (prepared.agent_kind, prepared.lane.kind(), surface_mode) {
-            (
-                AgentKind::Codex,
-                SessionLaneKind::CodexChatGpt,
-                LaunchSurfaceMode::Embedded { .. },
-            ) => prepared
-                .resume_cli_session_id
-                .as_deref()
-                .and_then(|id| codex_limit_resume_binding(id, &prepared.launch_spec)),
-            _ => None,
-        };
+        let codex_limit_resume = codex_terminal_notice_binding(
+            prepared.agent_kind,
+            prepared.lane.kind(),
+            surface_mode,
+            prepared.resume_cli_session_id.as_deref(),
+            &prepared.launch_spec,
+        );
         let spawned_surface = match surface_mode {
             LaunchSurfaceMode::Embedded { cols, rows } => {
                 let terminals = self
@@ -8013,8 +8032,8 @@ pub async fn agent_terminal_create(
             .as_deref()
             .ok_or("The source terminal is missing.")?;
         let old = manager.get(old_id)?.snapshot();
-        if !limit_continuation_route_allowed(old.agent_kind, agent_kind)
-            || old.mode != SessionMode::TerminalEmbedded
+        check_limit_continuation_route(old.agent_kind, agent_kind)?;
+        if old.mode != SessionMode::TerminalEmbedded
             || old.lane_kind != SessionLaneKind::ClaudeSubscription
             || old.status != "running"
             || old.cwd != cwd
@@ -11245,10 +11264,7 @@ mod tests {
 
     #[test]
     fn a_limit_continuation_runs_only_from_a_claude_pane_to_claude() {
-        assert!(limit_continuation_route_allowed(
-            AgentKind::Claude,
-            AgentKind::Claude
-        ));
+        assert!(check_limit_continuation_route(AgentKind::Claude, AgentKind::Claude).is_ok());
         for (source, destination) in [
             (AgentKind::Codex, AgentKind::Claude),
             (AgentKind::Codex, AgentKind::Codex),
@@ -11258,7 +11274,7 @@ mod tests {
             (AgentKind::Gemini, AgentKind::Claude),
         ] {
             assert!(
-                !limit_continuation_route_allowed(source, destination),
+                check_limit_continuation_route(source, destination).is_err(),
                 "{source:?} -> {destination:?}"
             );
         }

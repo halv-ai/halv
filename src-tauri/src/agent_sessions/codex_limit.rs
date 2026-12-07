@@ -159,6 +159,13 @@ fn exhausted_reset(payload: &Value) -> Option<(u64, LimitWindow)> {
         .max_by_key(|(millis, _)| *millis)
 }
 
+// Legacy records can omit the thread. An explicit ID must match the rollout.
+fn event_matches_thread(payload: &Value, thread_id: Option<&str>) -> bool {
+    payload
+        .get("thread_id")
+        .is_none_or(|value| value.as_str().is_some_and(|id| Some(id) == thread_id))
+}
+
 impl CodexRefusalScan {
     pub(super) fn thread_id(&self) -> Option<&str> {
         self.thread_id.as_deref()
@@ -205,6 +212,9 @@ impl CodexRefusalScan {
     }
 
     fn feed_event(&mut self, kind: &str, payload: &Value, at: Option<u64>) {
+        if !event_matches_thread(payload, self.thread_id()) {
+            return;
+        }
         let id = text(payload, "turn_id").filter(|id| !id.is_empty());
         if is_turn_start(kind) {
             self.pending = None;
@@ -551,8 +561,10 @@ fn scan_rollout_tail(
             return Ok((None, last_turn));
         }
         if let Ok(value) = serde_json::from_str::<Value>(&line) {
+            let payload = &value["payload"];
             if text(&value, "type") == Some("event_msg")
-                && text(&value["payload"], "type").is_some_and(is_turn_start)
+                && text(payload, "type").is_some_and(is_turn_start)
+                && event_matches_thread(payload, scan.thread_id())
             {
                 if let Some(at) = record_at(&value) {
                     last_turn = (at, position);
@@ -573,6 +585,132 @@ fn scan_rollout_tail(
 pub(crate) mod tests {
     use super::*;
     use serde_json::json;
+
+    fn scan_rollout(rollout: &Value) -> Option<CodexRefusal> {
+        let mut scan = CodexRefusalScan::default();
+        for record in rollout["records"].as_array().unwrap() {
+            scan.feed(record, record_at(record));
+        }
+        assert_eq!(scan.thread_id(), rollout["thread"].as_str());
+        scan.take()
+    }
+
+    #[test]
+    fn official_app_server_rollout_distinguishes_first_turn_refusal_from_generic_429() {
+        let fixtures: Value =
+            serde_json::from_str(include_str!("fixtures/codex-0.174-first-turn.json")).unwrap();
+        let first = &fixtures[0];
+        let other_session = &fixtures[1];
+        assert_ne!(first["thread"], other_session["thread"]);
+        assert_ne!(first["turn"], other_session["turn"]);
+        let refused = scan_rollout(first).expect("typed refusal in the first native rollout");
+        assert_eq!(Some(refused.turn_id.as_str()), first["turn"].as_str());
+        assert!(refused.prompt_known);
+        assert!(!refused.tool_activity);
+        assert!(!refused.partial_output);
+        assert!(scan_rollout(other_session).is_none());
+    }
+
+    #[test]
+    fn native_rollout_replays_cannot_supply_a_refusal_for_the_other_turn() {
+        let fixtures: Value =
+            serde_json::from_str(include_str!("fixtures/codex-0.174-first-turn.json")).unwrap();
+        let typed = &fixtures[0];
+        let mut other = fixtures[1].clone();
+        let refusal = typed["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["payload"]["type"] == "task_complete")
+            .unwrap();
+        let other_records = other["records"].as_array_mut().unwrap();
+        let end = other_records
+            .iter()
+            .position(|row| row["payload"]["type"] == "task_complete")
+            .unwrap();
+        other_records.insert(end, refusal.clone());
+        assert!(scan_rollout(&other).is_none());
+
+        // Even a matching turn ID cannot establish ownership of a foreign record.
+        let mut foreign = refusal.clone();
+        foreign["payload"]["turn_id"] = other["turn"].clone();
+        foreign["payload"]["thread_id"] = typed["thread"].clone();
+        other["records"]
+            .as_array_mut()
+            .unwrap()
+            .insert(end, foreign);
+        assert!(scan_rollout(&other).is_none());
+
+        let mut duplicate = typed.clone();
+        duplicate["records"]
+            .as_array_mut()
+            .unwrap()
+            .push(refusal.clone());
+        assert_eq!(scan_rollout(typed), scan_rollout(&duplicate));
+    }
+
+    #[test]
+    fn native_rollout_with_partial_output_or_a_tool_is_marked_unsafe() {
+        let fixtures: Value =
+            serde_json::from_str(include_str!("fixtures/codex-0.174-first-turn.json")).unwrap();
+        for (payload, expected) in [
+            (
+                json!({"type": "message", "role": "assistant"}),
+                (true, false),
+            ),
+            (json!({"type": "function_call"}), (false, true)),
+        ] {
+            let mut rollout = fixtures[0].clone();
+            let records = rollout["records"].as_array_mut().unwrap();
+            let end = records
+                .iter()
+                .position(|row| row["payload"]["type"] == "task_complete")
+                .unwrap();
+            let stamp = records[end]["timestamp"].clone();
+            records.insert(
+                end,
+                json!({
+                    "timestamp": stamp, "type": "response_item", "payload": payload
+                }),
+            );
+            let refusal = scan_rollout(&rollout).unwrap();
+            assert_eq!((refusal.partial_output, refusal.tool_activity), expected);
+        }
+    }
+
+    #[test]
+    fn a_foreign_turn_start_cannot_advance_the_bound_rollout_marker() {
+        let root = std::env::temp_dir().join(format!(
+            "codex-foreign-turn-{:032x}",
+            rand::random::<u128>()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let path = root.join("rollout.jsonl");
+        let cwd = root.join("work");
+        let head = json!({"type": "session_meta", "payload": {"id": "bound", "cwd": cwd}});
+        let original = format!(
+            "{head}\n{}\n{}\n{}\n",
+            started(T0, "first"),
+            user(T0 + 1),
+            refused(T0 + 2, "first")
+        );
+        let mut later = started(T0 + 3, "later");
+        later["payload"]["thread_id"] = json!("other");
+        fs::write(&path, format!("{original}{later}\n")).unwrap();
+        let rollout = BoundRollout::bind(&root, root.clone(), path.clone(), "bound", &cwd).unwrap();
+        let expected = rollout.current_refusal().unwrap();
+        fs::write(&path, &original).unwrap();
+        assert_eq!(rollout.current_refusal(), Some(expected));
+
+        later["payload"]["thread_id"] = json!("bound");
+        fs::write(&path, format!("{original}{later}\n")).unwrap();
+        assert!(rollout.current_refusal().is_none());
+        fs::write(&path, original).unwrap();
+        assert!(rollout.current_refusal().is_none());
+        drop(rollout);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn explicit_resume_lookup_rejects_a_duplicate_id_or_an_exhausted_budget() {

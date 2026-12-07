@@ -3086,6 +3086,13 @@ export class FixtureTransport implements Transport {
           const continuation = args.limitContinuation;
           const lane = args.lane as { kind?: string; proxied?: boolean };
           if (continuation === "resume" || continuation === "resumeAndContinue") {
+            const source = this.agentSessions.find((row) => row.id === args.previousSessionId);
+            if (source?.agentKind === "claude" && args.agentKind === "codex") {
+              throw new Error("Codex cannot guarantee subscription-only usage for this turn. The current pane stays open.");
+            }
+            if (source?.agentKind === "codex" && args.agentKind === "claude") {
+              throw new Error("Codex did not confirm the subscription account used for the refused turn. The current pane stays open.");
+            }
             if (
               typeof args.limitRefusalUuid !== "string" ||
               args.agentKind !== "claude" ||
@@ -3102,7 +3109,6 @@ export class FixtureTransport implements Transport {
               __harnessLimitRestartFault?: "stop" | "launch";
               __harnessLatePartialLimit?: NonNullable<AgentSession["terminalLimitRefusal"]>;
             };
-            const source = this.agentSessions.find((row) => row.id === args.previousSessionId);
             const latePartial = faults.__harnessLatePartialLimit;
             if (continuation === "resumeAndContinue" && source && latePartial?.refusalUuid === args.limitRefusalUuid) {
               source.terminalLimitRefusal = {
