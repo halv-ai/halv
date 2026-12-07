@@ -2574,6 +2574,103 @@ fn home_directory() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    fn codex_usage() -> Value {
+        json!({"result": {
+            "accountId": "wallet-b",
+            "ordinaryUsageAllowed": true,
+            "rateLimits": {
+                "credits": {"hasCredits": false, "unlimited": false, "balance": "0"}
+            }
+        }})
+    }
+
+    #[test]
+    fn claude_to_codex_existing_credit_gate_rejects_extra_or_unknown_credits() {
+        let usage = codex_usage();
+        assert!(codex_credits_unavailable(&usage));
+        for (field, value) in [
+            ("/result/rateLimits/credits/hasCredits", json!(true)),
+            ("/result/rateLimits/credits/unlimited", json!(true)),
+            ("/result/rateLimits/credits/balance", json!("1")),
+            ("/result/rateLimits/credits", Value::Null),
+        ] {
+            let mut response = usage.clone();
+            *response.pointer_mut(field).unwrap() = value;
+            assert!(!codex_credits_unavailable(&response), "{field}");
+        }
+        assert!(!codex_credits_unavailable(
+            &json!({"error": {"code": -32600}})
+        ));
+    }
+
+    #[test]
+    fn claude_to_codex_existing_gui_checks_do_not_establish_account_or_included_quota() {
+        for account in ["destination@example.invalid", "wrong@example.invalid"] {
+            assert!(confirms_subscription(&json!({"result": {
+                "requiresOpenaiAuth": true,
+                "account": {"type": "chatgpt", "planType": "plus", "email": account}
+            }})));
+        }
+        assert!(!confirms_subscription(&json!({"result": {
+            "requiresOpenaiAuth": true, "account": {"type": "apiKey"}
+        }})));
+        for (account, allowed) in [
+            ("wrong-wallet", json!(true)),
+            ("wallet-b", json!(false)),
+            ("wallet-b", Value::Null),
+        ] {
+            let mut usage = codex_usage();
+            usage["result"]["accountId"] = json!(account);
+            usage["result"]["ordinaryUsageAllowed"] = allowed;
+            assert!(codex_credits_unavailable(&usage));
+        }
+        assert!(
+            super::super::check_limit_continuation_route(AgentKind::Claude, AgentKind::Codex)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn eligible_snapshot_cannot_constrain_the_encoded_turn_at_dispatch() {
+        let account = json!({"result": {
+            "requiresOpenaiAuth": true,
+            "account": {"type": "chatgpt", "planType": "plus", "email": "qa@example.invalid"}
+        }});
+        let approved_snapshot = codex_usage();
+        assert!(confirms_subscription(&account));
+        assert!(codex_credits_unavailable(&approved_snapshot));
+        assert_eq!(approved_snapshot["result"]["accountId"], "wallet-b");
+        assert_eq!(approved_snapshot["result"]["ordinaryUsageAllowed"], true);
+
+        let prompt = "synthetic request";
+        let thread = "fixture-thread";
+        let prepared_request = user_message_line(prompt, thread, 3).unwrap();
+        let request: Value = serde_json::from_str(&prepared_request).unwrap();
+        assert_eq!(
+            request,
+            json!({"method": "turn/start", "id": 3, "params": {
+                "threadId": thread, "input": [{"type": "text", "text": prompt}]
+            }})
+        );
+
+        // Fixture: another client exhausts the included allowance and paid credits
+        // become available after the last successful read. The request is already
+        // prepared and carries no constraint the server could apply to these bytes.
+        let mut at_dispatch = approved_snapshot;
+        at_dispatch["result"]["ordinaryUsageAllowed"] = json!(false);
+        at_dispatch["result"]["rateLimits"]["credits"]["hasCredits"] = json!(true);
+        at_dispatch["result"]["rateLimits"]["credits"]["balance"] = json!("1");
+        assert!(!codex_credits_unavailable(&at_dispatch));
+        assert_eq!(
+            prepared_request,
+            user_message_line(prompt, thread, 3).unwrap()
+        );
+        assert!(
+            super::super::check_limit_continuation_route(AgentKind::Claude, AgentKind::Codex)
+                .is_err()
+        );
+    }
+
     #[test]
     fn toml_string_table_gives_a_codex_mcp_environment() {
         let environment = std::collections::BTreeMap::from([

@@ -104,6 +104,48 @@ test("fixture handoff Stop requires the exact claim and never falls through to o
   await stoppedOrdinary;
 });
 
+test("fixture blocks cross-provider terminal continuation before stopping or launching", async (t) => {
+  const mock = createUxAuditHarnessMock(readHarnessSelection("?state=workspace-tabs-dark"));
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    location: { search: "" }, __harnessLimitRestartFault: "launch",
+  } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "window", original);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+
+  const launch = {
+    claude: { agentKind: "claude", lane: { kind: "claudeSubscription" }, accountId: "claude-fixture" },
+    codex: { agentKind: "codex", lane: { kind: "codexChatGpt", proxied: false }, accountId: "codex-fixture" },
+  };
+  for (const [from, to, reason] of [
+    ["claude", "codex", /subscription-only usage/],
+    ["codex", "claude", /subscription account used for the refused turn/],
+  ] as const) {
+    const pane = await mock.invoke<{ id: string; cliSessionId: string; status: string }>(
+      "agent_terminal_create", { ...launch[from], cwd: "/fixture/repo", conversationId: "audit-api" },
+    );
+    assert.equal(pane.status, "running");
+    const sessions = await mock.invoke("agent_session_list");
+    const terminals = await mock.invoke("terminal_list");
+    const continuePane = () => mock.invoke("agent_terminal_create", {
+      ...launch[to],
+      cwd: "/fixture/repo",
+      conversationId: "audit-api",
+      previousSessionId: pane.id,
+      resumeCliSessionId: pane.cliSessionId,
+      limitContinuation: "resumeAndContinue",
+      limitRefusalUuid: "late-refusal",
+      automatic: true,
+    });
+    await assert.rejects(continuePane(), reason);
+    await assert.rejects(continuePane(), reason);
+    assert.deepEqual(await mock.invoke("agent_session_list"), sessions);
+    assert.deepEqual(await mock.invoke("terminal_list"), terminals);
+  }
+});
+
 test("fixture signs in to a retained external account without changing its id or list position", async () => {
   const mock = createUxAuditHarnessMock(readHarnessSelection("?state=wallet-legacy"));
   const before = await mock.invoke<WalletState>("wallet_list");

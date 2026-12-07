@@ -205,6 +205,13 @@ impl CodexRefusalScan {
     }
 
     fn feed_event(&mut self, kind: &str, payload: &Value, at: Option<u64>) {
+        // Some native records omit the thread. When present, it must
+        // agree with the rollout, even if the turn ID matches.
+        if payload.get("thread_id").is_some()
+            && !text(payload, "thread_id").is_some_and(|thread| self.thread_id() == Some(thread))
+        {
+            return;
+        }
         let id = text(payload, "turn_id").filter(|id| !id.is_empty());
         if is_turn_start(kind) {
             self.pending = None;
@@ -573,6 +580,98 @@ fn scan_rollout_tail(
 pub(crate) mod tests {
     use super::*;
     use serde_json::json;
+
+    fn scan_rollout(rollout: &Value) -> Option<CodexRefusal> {
+        let mut scan = CodexRefusalScan::default();
+        for record in rollout["records"].as_array().unwrap() {
+            scan.feed(record, record_at(record));
+        }
+        assert_eq!(scan.thread_id(), rollout["thread"].as_str());
+        scan.take()
+    }
+
+    #[test]
+    fn official_app_server_rollout_distinguishes_first_turn_refusal_from_generic_429() {
+        let fixtures: Value =
+            serde_json::from_str(include_str!("fixtures/codex-0.174-first-turn.json")).unwrap();
+        let first = &fixtures[0];
+        let other_session = &fixtures[1];
+        assert_ne!(first["thread"], other_session["thread"]);
+        assert_ne!(first["turn"], other_session["turn"]);
+        let refused = scan_rollout(first).expect("typed refusal in the first native rollout");
+        assert_eq!(Some(refused.turn_id.as_str()), first["turn"].as_str());
+        assert!(refused.prompt_known);
+        assert!(!refused.tool_activity);
+        assert!(!refused.partial_output);
+        assert!(scan_rollout(other_session).is_none());
+    }
+
+    #[test]
+    fn native_rollout_replays_cannot_supply_a_refusal_for_the_other_turn() {
+        let fixtures: Value =
+            serde_json::from_str(include_str!("fixtures/codex-0.174-first-turn.json")).unwrap();
+        let typed = &fixtures[0];
+        let mut other = fixtures[1].clone();
+        let refusal = typed["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["payload"]["type"] == "task_complete")
+            .unwrap();
+        let other_records = other["records"].as_array_mut().unwrap();
+        let end = other_records
+            .iter()
+            .position(|row| row["payload"]["type"] == "task_complete")
+            .unwrap();
+        other_records.insert(end, refusal.clone());
+        assert!(scan_rollout(&other).is_none());
+
+        // Even a matching turn ID cannot establish ownership of a foreign record.
+        let mut foreign = refusal.clone();
+        foreign["payload"]["turn_id"] = other["turn"].clone();
+        foreign["payload"]["thread_id"] = typed["thread"].clone();
+        other["records"]
+            .as_array_mut()
+            .unwrap()
+            .insert(end, foreign);
+        assert!(scan_rollout(&other).is_none());
+
+        let mut duplicate = typed.clone();
+        duplicate["records"]
+            .as_array_mut()
+            .unwrap()
+            .push(refusal.clone());
+        assert_eq!(scan_rollout(typed), scan_rollout(&duplicate));
+    }
+
+    #[test]
+    fn native_rollout_with_partial_output_or_a_tool_is_marked_unsafe() {
+        let fixtures: Value =
+            serde_json::from_str(include_str!("fixtures/codex-0.174-first-turn.json")).unwrap();
+        for (payload, expected) in [
+            (
+                json!({"type": "message", "role": "assistant"}),
+                (true, false),
+            ),
+            (json!({"type": "function_call"}), (false, true)),
+        ] {
+            let mut rollout = fixtures[0].clone();
+            let records = rollout["records"].as_array_mut().unwrap();
+            let end = records
+                .iter()
+                .position(|row| row["payload"]["type"] == "task_complete")
+                .unwrap();
+            let stamp = records[end]["timestamp"].clone();
+            records.insert(
+                end,
+                json!({
+                    "timestamp": stamp, "type": "response_item", "payload": payload
+                }),
+            );
+            let refusal = scan_rollout(&rollout).unwrap();
+            assert_eq!((refusal.partial_output, refusal.tool_activity), expected);
+        }
+    }
 
     #[test]
     fn explicit_resume_lookup_rejects_a_duplicate_id_or_an_exhausted_budget() {
