@@ -789,300 +789,302 @@ export function DiffRail({
         onPointerDown={startRailResize}
         role="separator"
       />
-      <header className="diff-rail-header">
-        <div className="diff-rail-title-row">
-          <div className="diff-rail-title">
-            <strong>Diff</strong>
-            <span title={activeRoot ?? undefined}>
-              {activeProject?.name ?? activeRoot?.split("/").pop() ?? "Terminal panes"}
-            </span>
+      <div className="diff-rail-content" data-no-panes={!activeGroup || undefined}>
+        <header className="diff-rail-header">
+          <div className="diff-rail-title-row">
+            <div className="diff-rail-title">
+              <strong>Diff</strong>
+              <span title={activeRoot ?? undefined}>
+                {activeProject?.name ?? activeRoot?.split("/").pop() ?? "Terminal panes"}
+              </span>
+            </div>
+            <div className="diff-rail-header-actions">
+              <button
+                aria-label={t(allFilesCollapsed ? "Expand all" : "Collapse all")}
+                className="diff-rail-icon-button"
+                data-tip={t(allFilesCollapsed ? "Expand all" : "Collapse all")}
+                onClick={() =>
+                  diffRailStore.setAllFilesCollapsed(
+                    !allFilesCollapsed,
+                    visibleRepositoryGroups,
+                  )
+                }
+                type="button"
+              >
+                <RailIcon name={allFilesCollapsed ? "expand" : "collapse"} />
+              </button>
+              <button
+                aria-label="Pin this diff"
+                aria-pressed={state.selection.pinned}
+                className="diff-rail-icon-button"
+                data-tip={state.selection.pinned ? "Follow the active pane" : "Pin this diff"}
+                disabled={!activeRoot}
+                onClick={() => diffRailStore.togglePin()}
+                type="button"
+              >
+                <RailIcon name="pin" />
+              </button>
+              <button
+                aria-label="Refresh diff"
+                className="diff-rail-icon-button"
+                data-tip="Refresh diff"
+                disabled={!activeGroup || activeSnapshot?.fetchState === "loading"}
+                onClick={() => manualRefresh(activeGroup)}
+                type="button"
+              >
+                <RailIcon name="refresh" />
+              </button>
+              <button
+                aria-label="Close diff rail"
+                className="diff-rail-icon-button"
+                data-tip={closeShortcut ? `Close diff rail  ${closeShortcut}` : "Close diff rail"}
+                data-tip-end
+                onClick={() => diffRailStore.setOpen(false)}
+                type="button"
+              >
+                <RailIcon name="close" />
+              </button>
+            </div>
           </div>
-          <div className="diff-rail-header-actions">
-            <button
-              aria-label={t(allFilesCollapsed ? "Expand all" : "Collapse all")}
-              className="diff-rail-icon-button"
-              data-tip={t(allFilesCollapsed ? "Expand all" : "Collapse all")}
-              onClick={() =>
-                diffRailStore.setAllFilesCollapsed(
-                  !allFilesCollapsed,
-                  visibleRepositoryGroups,
-                )
-              }
-              type="button"
-            >
-              <RailIcon name={allFilesCollapsed ? "expand" : "collapse"} />
-            </button>
-            <button
-              aria-label="Pin this diff"
-              aria-pressed={state.selection.pinned}
-              className="diff-rail-icon-button"
-              data-tip={state.selection.pinned ? "Follow the active pane" : "Pin this diff"}
-              disabled={!activeRoot}
-              onClick={() => diffRailStore.togglePin()}
-              type="button"
-            >
-              <RailIcon name="pin" />
-            </button>
-            <button
-              aria-label="Refresh diff"
-              className="diff-rail-icon-button"
-              data-tip="Refresh diff"
-              disabled={!activeGroup || activeSnapshot?.fetchState === "loading"}
-              onClick={() => manualRefresh(activeGroup)}
-              type="button"
-            >
-              <RailIcon name="refresh" />
-            </button>
-            <button
-              aria-label="Close diff rail"
-              className="diff-rail-icon-button"
-              data-tip={closeShortcut ? `Close diff rail  ${closeShortcut}` : "Close diff rail"}
-              data-tip-end
-              onClick={() => diffRailStore.setOpen(false)}
-              type="button"
-            >
-              <RailIcon name="close" />
-            </button>
-          </div>
-        </div>
-        <div className="diff-rail-toolbar">
-          {repositoryGroups.length > 1 ? (
+          <div className="diff-rail-toolbar">
+            {repositoryGroups.length > 1 ? (
+              <div
+                aria-label="Repository"
+                className="diff-rail-segmented diff-rail-repositories"
+                role="group"
+              >
+                <button
+                  aria-pressed={selectedRepository === null}
+                  onClick={() => selectRepository(null)}
+                  type="button"
+                >
+                  {t("All")}
+                </button>
+                {repositoryGroups.map((group) => (
+                  <RepositorySegment
+                    allRoots={repositoryGroups.map((candidate) => candidate.gitRoot)}
+                    group={group}
+                    key={group.key}
+                    onSelect={() => selectRepository(group.gitRoot)}
+                    selected={selectedRepository === group.gitRoot}
+                  />
+                ))}
+              </div>
+            ) : null}
             <div
-              aria-label="Repository"
-              className="diff-rail-segmented diff-rail-repositories"
+              aria-label="Diff view"
+              className="diff-rail-segmented diff-rail-view-toggle"
               role="group"
             >
               <button
-                aria-pressed={selectedRepository === null}
-                onClick={() => selectRepository(null)}
+                aria-pressed={state.ui.viewMode === "unified"}
+                onClick={() => diffRailStore.setViewMode("unified")}
                 type="button"
               >
-                {t("All")}
+                Unified
               </button>
-              {repositoryGroups.map((group) => (
-                <RepositorySegment
-                  allRoots={repositoryGroups.map((candidate) => candidate.gitRoot)}
-                  group={group}
-                  key={group.key}
-                  onSelect={() => selectRepository(group.gitRoot)}
-                  selected={selectedRepository === group.gitRoot}
-                />
-              ))}
+              <button
+                aria-pressed={state.ui.viewMode === "split"}
+                onClick={() => diffRailStore.setViewMode("split")}
+                type="button"
+              >
+                Split
+              </button>
+            </div>
+          </div>
+          <div className="diff-rail-toolbar">
+            <span className="diff-rail-select">
+              <select
+                aria-label="Diff scope"
+                disabled={activeSnapshot?.fetchState === "loading"}
+                onChange={(event) => changeScope(event.target.value as ReviewScope)}
+                value={scope}
+              >
+                {REVIEW_SCOPES.map((option) => (
+                  <option
+                    disabled={option.value === "last_turn" && !conversationId}
+                    key={option.value}
+                    value={option.value}
+                  >
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <RailIcon name="chevron" />
+            </span>
+            <input
+              aria-label="Filter changed files"
+              className="diff-rail-field diff-rail-filter"
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder="Filter files by path"
+              value={filter}
+            />
+          </div>
+          {referenceRequired(scope) ? (
+            <div className="diff-rail-reference-row">
+              <input
+                aria-label={`${scope} reference`}
+                className="diff-rail-field"
+                onChange={(event) => setReferenceDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") loadReference();
+                }}
+                placeholder={scope === "branch" ? "main or origin/main" : "HEAD~1 or SHA"}
+                value={referenceDraft}
+              />
+              <button
+                className="diff-rail-button"
+                disabled={!referenceDraft.trim()}
+                onClick={loadReference}
+                type="button"
+              >
+                Load
+              </button>
             </div>
           ) : null}
-          <div
-            aria-label="Diff view"
-            className="diff-rail-segmented diff-rail-view-toggle"
-            role="group"
-          >
-            <button
-              aria-pressed={state.ui.viewMode === "unified"}
-              onClick={() => diffRailStore.setViewMode("unified")}
-              type="button"
-            >
-              Unified
-            </button>
-            <button
-              aria-pressed={state.ui.viewMode === "split"}
-              onClick={() => diffRailStore.setViewMode("split")}
-              type="button"
-            >
-              Split
-            </button>
+        </header>
+
+        {activeSnapshot?.snapshot?.truncated ? (
+          <div className="diff-rail-warning">
+            {t(
+              "The diff is too large to show completely. Review is partial, and actions are disabled.",
+            )}
           </div>
+        ) : null}
+
+        {activeGroup && brokenRefreshKeys.includes(activeGroup.key) ? (
+          <div className="diff-rail-warning">
+            {t(
+              "Automatic refresh stopped after repeated refresh loops. Press Refresh to resume.",
+            )}
+          </div>
+        ) : null}
+
+        <div className="diff-rail-scroll">
+          {!activeGroup ? (
+            <RailEmpty title="No terminal panes" text="Open a terminal pane to review its changes." />
+          ) : referenceRequired(scope) && !loadedReference ? (
+            <RailEmpty title={`Load a ${scope} reference`} text="Enter a ref above to read its diff." />
+          ) : repositoryGroups.length === 0 ? (
+            <RailEmpty
+              title={
+                activeSnapshot?.fetchState === "loading"
+                  ? "Loading changes"
+                  : activeSnapshot?.fetchState === "error" &&
+                      activeSnapshot.error?.toLowerCase().includes("git")
+                    ? "Not a git repository"
+                    : "No changes"
+              }
+              text={
+                activeSnapshot?.error ??
+                (activeSnapshot?.fetchState === "loading"
+                  ? `Reading ${activePane?.cwd ?? "the worktree"}…`
+                  : "No edited repositories were found for these panes.")
+              }
+            />
+          ) : (
+            visibleRepositoryGroups.map((group) => (
+              <DiffRepositorySection
+                actions={reviewActions}
+                collapsed={
+                  selectedRepository === null &&
+                  isDiffRailRootCollapsed(state, group.gitRoot)
+                }
+                collapsedFileIds={state.ui.collapsedFileIds[group.gitRoot] ?? []}
+                comments={comments}
+                expandedFiles={expandedFiles}
+                filter={filter}
+                group={group}
+                key={group.key}
+                mutating={mutating}
+                onAction={applyAction}
+                onComment={updateComment}
+                onExpandContext={expandContext}
+                onToggleFile={toggleFile}
+                onToggleLine={toggleLine}
+                selectedLineKey={selectedLineId}
+                showHeader={selectedRepository === null}
+                viewMode={state.ui.viewMode}
+              />
+            ))
+          )}
         </div>
-        <div className="diff-rail-toolbar">
-          <span className="diff-rail-select">
-            <select
-              aria-label="Diff scope"
-              disabled={activeSnapshot?.fetchState === "loading"}
-              onChange={(event) => changeScope(event.target.value as ReviewScope)}
-              value={scope}
-            >
-              {REVIEW_SCOPES.map((option) => (
-                <option
-                  disabled={option.value === "last_turn" && !conversationId}
-                  key={option.value}
-                  value={option.value}
-                >
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <RailIcon name="chevron" />
-          </span>
-          <input
-            aria-label="Filter changed files"
-            className="diff-rail-field diff-rail-filter"
-            onChange={(event) => setFilter(event.target.value)}
-            placeholder="Filter files by path"
-            value={filter}
-          />
-        </div>
-        {referenceRequired(scope) ? (
-          <div className="diff-rail-reference-row">
+
+        <footer className="diff-rail-footer">
+          <div className="diff-rail-review-row">
             <input
-              aria-label={`${scope} reference`}
+              aria-label="AI review focus"
               className="diff-rail-field"
-              onChange={(event) => setReferenceDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") loadReference();
-              }}
-              placeholder={scope === "branch" ? "main or origin/main" : "HEAD~1 or SHA"}
-              value={referenceDraft}
+              disabled={!canSendToAgent || sending !== null}
+              maxLength={1_000}
+              onChange={(event) => setReviewFocus(event.target.value)}
+              placeholder={canSendToAgent ? "Review focus (optional)" : "Select an agent pane to send feedback"}
+              value={reviewFocus}
             />
             <button
               className="diff-rail-button"
-              disabled={!referenceDraft.trim()}
-              onClick={loadReference}
+              disabled={!canSendToAgent || !activeSnapshot?.snapshot || sending !== null}
+              onClick={() => void sendReview()}
               type="button"
             >
-              Load
+              {sending === "review" ? "Sending…" : "Review with AI"}
+            </button>
+            <button
+              className={`diff-rail-button${activeCommentCount > 0 ? " diff-rail-button-primary" : ""}`}
+              disabled={!canSendToAgent || activeCommentCount === 0 || sending !== null}
+              onClick={() => void sendComments()}
+              type="button"
+            >
+              {sending === "comments" ? "Sending…" : `Send comments (${activeCommentCount})`}
             </button>
           </div>
-        ) : null}
-      </header>
-
-      {activeSnapshot?.snapshot?.truncated ? (
-        <div className="diff-rail-warning">
-          {t(
-            "The diff is too large to show completely. Review is partial, and actions are disabled.",
-          )}
-        </div>
-      ) : null}
-
-      {activeGroup && brokenRefreshKeys.includes(activeGroup.key) ? (
-        <div className="diff-rail-warning">
-          {t(
-            "Automatic refresh stopped after repeated refresh loops. Press Refresh to resume.",
-          )}
-        </div>
-      ) : null}
-
-      <div className="diff-rail-scroll">
-        {!activeGroup ? (
-          <RailEmpty title="No terminal panes" text="Open a terminal pane to review its changes." />
-        ) : referenceRequired(scope) && !loadedReference ? (
-          <RailEmpty title={`Load a ${scope} reference`} text="Enter a ref above to read its diff." />
-        ) : repositoryGroups.length === 0 ? (
-          <RailEmpty
-            title={
-              activeSnapshot?.fetchState === "loading"
-                ? "Loading changes"
-                : activeSnapshot?.fetchState === "error" &&
-                    activeSnapshot.error?.toLowerCase().includes("git")
-                  ? "Not a git repository"
-                  : "No changes"
-            }
-            text={
-              activeSnapshot?.error ??
-              (activeSnapshot?.fetchState === "loading"
-                ? `Reading ${activePane?.cwd ?? "the worktree"}…`
-                : "No edited repositories were found for these panes.")
-            }
-          />
-        ) : (
-          visibleRepositoryGroups.map((group) => (
-            <DiffRepositorySection
-              actions={reviewActions}
-              collapsed={
-                selectedRepository === null &&
-                isDiffRailRootCollapsed(state, group.gitRoot)
-              }
-              collapsedFileIds={state.ui.collapsedFileIds[group.gitRoot] ?? []}
-              comments={comments}
-              expandedFiles={expandedFiles}
-              filter={filter}
-              group={group}
-              key={group.key}
-              mutating={mutating}
-              onAction={applyAction}
-              onComment={updateComment}
-              onExpandContext={expandContext}
-              onToggleFile={toggleFile}
-              onToggleLine={toggleLine}
-              selectedLineKey={selectedLineId}
-              showHeader={selectedRepository === null}
-              viewMode={state.ui.viewMode}
-            />
-          ))
-        )}
+          {visibleFooterMessage ? (
+            <p className="diff-rail-footer-message" role="status">
+              {visibleFooterMessage}
+            </p>
+          ) : null}
+          {showShipRow ? (
+            <div className="diff-rail-ship">
+              <form
+                aria-label="Ship"
+                className="diff-rail-publish-row"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void commitStaged();
+                }}
+              >
+                {ship?.staged ? (
+                  <span className="diff-rail-ship-label">{t("Staged changes")}</span>
+                ) : null}
+                <input
+                  aria-label="Commit message"
+                  className="diff-rail-field"
+                  disabled={!activeSnapshot?.snapshot || gitBusy !== null || !canCommit}
+                  maxLength={500}
+                  onChange={(event) => setCommitMessage(event.target.value)}
+                  placeholder="Commit message"
+                  value={commitMessage}
+                />
+                <button
+                  className={`diff-rail-button${ship?.staged ? " diff-rail-button-primary" : ""}`}
+                  disabled={!commitMessage.trim() || gitBusy !== null || !canCommit}
+                  type="submit"
+                >
+                  {gitBusy === "commit" ? "Committing…" : "Commit"}
+                </button>
+                <button
+                  className="diff-rail-button"
+                  disabled={!activeSnapshot?.snapshot || gitBusy !== null}
+                  onClick={() => void pushBranch()}
+                  type="button"
+                >
+                  {gitBusy === "push" ? "Pushing…" : "Push"}
+                </button>
+              </form>
+            </div>
+          ) : null}
+        </footer>
       </div>
-
-      <footer className="diff-rail-footer">
-        <div className="diff-rail-review-row">
-          <input
-            aria-label="AI review focus"
-            className="diff-rail-field"
-            disabled={!canSendToAgent || sending !== null}
-            maxLength={1_000}
-            onChange={(event) => setReviewFocus(event.target.value)}
-            placeholder={canSendToAgent ? "Review focus (optional)" : "Select an agent pane to send feedback"}
-            value={reviewFocus}
-          />
-          <button
-            className="diff-rail-button"
-            disabled={!canSendToAgent || !activeSnapshot?.snapshot || sending !== null}
-            onClick={() => void sendReview()}
-            type="button"
-          >
-            {sending === "review" ? "Sending…" : "Review with AI"}
-          </button>
-          <button
-            className={`diff-rail-button${activeCommentCount > 0 ? " diff-rail-button-primary" : ""}`}
-            disabled={!canSendToAgent || activeCommentCount === 0 || sending !== null}
-            onClick={() => void sendComments()}
-            type="button"
-          >
-            {sending === "comments" ? "Sending…" : `Send comments (${activeCommentCount})`}
-          </button>
-        </div>
-        {visibleFooterMessage ? (
-          <p className="diff-rail-footer-message" role="status">
-            {visibleFooterMessage}
-          </p>
-        ) : null}
-        {showShipRow ? (
-          <div className="diff-rail-ship">
-            <form
-              aria-label="Ship"
-              className="diff-rail-publish-row"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void commitStaged();
-              }}
-            >
-              {ship?.staged ? (
-                <span className="diff-rail-ship-label">{t("Staged changes")}</span>
-              ) : null}
-              <input
-                aria-label="Commit message"
-                className="diff-rail-field"
-                disabled={!activeSnapshot?.snapshot || gitBusy !== null || !canCommit}
-                maxLength={500}
-                onChange={(event) => setCommitMessage(event.target.value)}
-                placeholder="Commit message"
-                value={commitMessage}
-              />
-              <button
-                className={`diff-rail-button${ship?.staged ? " diff-rail-button-primary" : ""}`}
-                disabled={!commitMessage.trim() || gitBusy !== null || !canCommit}
-                type="submit"
-              >
-                {gitBusy === "commit" ? "Committing…" : "Commit"}
-              </button>
-              <button
-                className="diff-rail-button"
-                disabled={!activeSnapshot?.snapshot || gitBusy !== null}
-                onClick={() => void pushBranch()}
-                type="button"
-              >
-                {gitBusy === "push" ? "Pushing…" : "Push"}
-              </button>
-            </form>
-          </div>
-        ) : null}
-      </footer>
     </aside>
   );
 }

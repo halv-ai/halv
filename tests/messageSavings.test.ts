@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { replySavings } from "../src/messageSavings.ts";
+import { measuredTurnDollars, replySavings } from "../src/messageSavings.ts";
 import type { TokenUsage, UiMessage } from "../src/types.ts";
 
 const usage: TokenUsage = {
@@ -117,3 +117,32 @@ test("uses RTK and Crux labels when compression is absent", () => {
     { kind: "tokens", label: "crux (est.)", tokens: 30 },
   );
 });
+
+
+test("only a measured dollar amount enters the dense chat receipt and total", () => {
+  const measured = assistant({ tokensSaved: 1_500, savingsUsd: 0.08, savingsSource: "measured", usdMethod: "effective_rate" });
+  assert.equal(measuredTurnDollars(measured), 0.08);
+  assert.equal(measuredTurnDollars({ ...measured, usdMethod: "mixed", cruxTokensSaved: 420 }), null);
+  assert.equal(measuredTurnDollars({ ...measured, savingsSource: "usage" }), null);
+  assert.equal(measuredTurnDollars({ ...measured, streaming: true }), null);
+});
+
+for (const usdMethod of ["mixed", "input_once"]) {
+  test(`${usdMethod} preserves the stored amount only without Crux`, () => {
+    const row = assistant({
+      tokensSaved: 2_870,
+      savingsUsd: 0.08327,
+      savingsSource: null,
+      pricingSource: "model_table",
+      cruxTokensSaved: 0,
+      cruxIncludedInTotal: true,
+      usdMethod,
+    });
+    assert.equal(measuredTurnDollars(row), 0.08327);
+    assert.equal(measuredTurnDollars({ ...row, savingsSource: "measured" }), 0.08327);
+    assert.equal(measuredTurnDollars({ ...row, savingsSource: "usage" }), null);
+    assert.equal(measuredTurnDollars({ ...row, cruxTokensSaved: null }), null);
+    assert.equal(measuredTurnDollars({ ...row, cruxTokensSaved: 420 }), null);
+    assert.equal(measuredTurnDollars({ ...row, cruxTokensSaved: 420, savingsSource: "measured" }), null);
+  });
+}

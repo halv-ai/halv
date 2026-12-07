@@ -55,6 +55,7 @@ function renderTurnDiff(
   summaries: Partial<TurnDiffSummary>[],
   locale: Locale = "en",
   messages: MessageListProps["messages"] = defaultMessages,
+  overrides: Partial<MessageListProps> = {},
 ) {
   const noop = () => undefined;
   const props: MessageListProps = {
@@ -99,6 +100,7 @@ function renderTurnDiff(
       showSuggestions: false,
       showRestart: false,
     },
+    ...overrides,
   };
 
   // Static markup does not need the transcript's client-only layout effects.
@@ -257,4 +259,86 @@ test("a retry shows its own diff with the user message after the stream", () => 
       position("QA finished retry successfully."),
   );
   assert.ok(html.includes("+RETRY_DONE"));
+});
+
+const reply: MessageListProps["messages"][number] = {
+  ...defaultMessages[0],
+  id: "reply-1",
+  role: "assistant",
+  model: "gpt-5.6-terra",
+  content: "Updated the files.",
+};
+
+function renderChatTurns(
+  messages: MessageListProps["messages"],
+  overrides: Partial<MessageListProps> = {},
+) {
+  return renderTurnDiff([], "en", messages, { showTurnGutter: true, ...overrides });
+}
+
+test("only opt-in transcripts show a turn gutter with per-message metadata", () => {
+  const messages = [...defaultMessages, reply];
+  const html = renderChatTurns(messages, { effortByMessageId: new Map([[reply.id, "medium"]]) });
+  assert.match(html, /class="chat-turn-gutter"[^>]*>.*?>You</);
+  assert.match(html, /<time dateTime="2026-09-01T12:00:00.000Z"/);
+  assert.match(html, /data-agent-kind="codex"/);
+  assert.match(html, /<code[^>]*>gpt-5.6-terra<\/code>/);
+  assert.ok(html.includes("medium · "));
+  assert.doesNotMatch(renderTurnDiff([], "en", messages), /chat-turn-gutter/);
+});
+
+test("the gutter shows the existing receipt text for a measured reply", () => {
+  const html = renderChatTurns([{
+    ...reply,
+    tokensSaved: 1250,
+    savingsUsd: 0.02,
+    savingsSource: "measured",
+    pricingSource: "model_table",
+    usdMethod: "effective_rate",
+  }]);
+  assert.ok(html.includes("↓ $0.02 saved · 1.3K tokens kept out"));
+  assert.match(html, /class="chat-turn-receipt"[^>]*>.*?>measured</);
+});
+
+test("the gutter preserves measured Headroom receipts without an agent usage row", () => {
+  const html = renderChatTurns([{
+    ...reply,
+    inputTokens: 800,
+    tokensSaved: 200,
+    savingsUsd: 0.02,
+    pricingSource: "model_table",
+    usdMethod: "effective_rate",
+  }]);
+  assert.ok(html.includes("↓ $0.02 saved · 200 tokens kept out"));
+  assert.match(html, /class="chat-turn-receipt"[^>]*>.*?>measured</);
+});
+
+test("the gutter does not turn usage, estimates, or streaming data into a receipt", () => {
+  for (const message of [
+    { ...reply, savingsSource: "usage" as const, inputTokens: 120, outputTokens: 30 },
+    {
+      ...reply,
+      tokensSaved: 50,
+      cruxTokensSaved: 50,
+      cruxIncludedInTotal: true,
+      savingsUsd: 0.01,
+      pricingSource: "model_table" as const,
+      usdMethod: "input_once",
+    },
+    { ...reply, savingsSource: "measured" as const, tokensSaved: 30, streaming: true },
+  ]) {
+    const html = renderChatTurns([message], { sessionBacked: true });
+    assert.doesNotMatch(html, /chat-turn-receipt|↓/);
+  }
+});
+
+test("closed turn menus add one keyboard stop per turn without hiding message links", () => {
+  const html = renderChatTurns([
+    ...defaultMessages,
+    { ...reply, content: "See [docs](https://example.com)." },
+  ]);
+  assert.equal(html.match(/<button[^>]*aria-haspopup="menu"[^>]*>/g)?.length, 2);
+  assert.equal(html.match(/<button\b/g)?.length, 2);
+  assert.doesNotMatch(html, /tabindex="-1"/i);
+  assert.match(html, /<a href="https:\/\/example.com"[^>]*>docs<\/a>/);
 });

@@ -128,9 +128,9 @@ test("a command prefill on the launcher opens the composer with the command", as
 
 test("with Pro mode off an empty workspace keeps the composer", async ({ page }) => {
   await openWorkspaceTabs(page);
-  await page.getByRole("switch", { name: "New conversations open in Pro mode" }).click();
+  await page.getByRole("switch", { name: "Agent terminals" }).click();
   await expect(
-    page.getByRole("switch", { name: "New conversations open in Pro mode" }),
+    page.getByRole("switch", { name: "Agent terminals" }),
   ).toHaveAttribute("aria-checked", "false");
   await treeRow(page, "project:2").click();
   await expect(launcher(page)).toHaveCount(0);
