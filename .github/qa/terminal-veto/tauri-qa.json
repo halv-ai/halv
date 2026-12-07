@@ -1,0 +1,12 @@
+{
+  "productName": "Halv Terminal QA",
+  "identifier": "ai.halv.q370",
+  "build": {
+    "beforeBuildCommand": "node scripts/build-supervisor.mjs && node scripts/fetch-rtk.mjs && node scripts/fetch-crux.mjs && pnpm build"
+  },
+  "plugins": {"deep-link": null},
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "resources": {"resources/headroom-runtime/": null}
+  }
+}
