@@ -128,8 +128,9 @@ export function startTerminalLimitRunner(owned: ReadonlyMap<string, string>, {
     const state = await wallet();
     if (!isCurrent(limit)) return;
     const saved = ledger.status(paneId, limit);
-    const candidates = saved.available && saved.attempted.size === 0 && limit.restartAttempted !== true
-      ? terminalLimitTargets({ limit, wallet: state, memory, attempted: saved.attempted, now: now() })
+    const manualRecovery = limit.manualResumeAvailable && !saved.manualResumeClaimed;
+    const candidates = saved.available && (manualRecovery || (saved.attempted.size === 0 && !limit.restartAttempted))
+      ? terminalLimitTargets({ limit, wallet: state, memory, now: now() })
       : [];
     const checks = await Promise.all(candidates.map((target) => check(sessionId, target.accountId)));
     if (!isCurrent(limit)) return;

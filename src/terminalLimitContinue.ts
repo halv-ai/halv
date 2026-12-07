@@ -7,6 +7,8 @@ import { walletStore, type WalletRestartCheck, type WalletState } from "./accoun
 import type { AgentStatusEntry } from "./agentPaneStatus.ts";
 import type { AgentSession } from "./agentSessions.ts";
 
+export const LIMIT_PARTIAL_OUTPUT = "Claude produced a partial answer before reaching this limit.";
+
 export const TERMINAL_USAGE_LIMIT_EVENT = "terminal-usage-limit";
 
 /** The CLI of a pane at its usage limit. */
@@ -33,7 +35,7 @@ export type TerminalUsageLimit = {
   failedResponseHadNoToolCall: boolean | null;
   // Claude: the refusal record. Codex: the refused turn id.
   refusalUuid: string;
-  // Codex only: the refused turn has assistant output.
+  // The refused turn has assistant output. Absent in older Claude events.
   partialOutput?: boolean;
   // Codex only: the pane status turn of the refusal. A later turn answers it.
   turnSeq?: number;
@@ -41,6 +43,7 @@ export type TerminalUsageLimit = {
   proofRevision?: number;
   proofLost?: true;
   restartAttempted?: boolean;
+  manualResumeAvailable?: true;
 };
 
 const WINDOWS: readonly UsageLimitWindow[] = ["weekly", "session", "unknown"];
@@ -98,7 +101,7 @@ export function parseTerminalUsageLimit(value: unknown): TerminalUsageLimit | nu
         ? record.failedResponseHadNoToolCall
         : null,
     refusalUuid,
-    ...(agentKind === "codex" && typeof record.partialOutput === "boolean"
+    ...(typeof record.partialOutput === "boolean"
       ? { partialOutput: record.partialOutput }
       : {}),
     ...(agentKind === "codex" && typeof turnSeq === "number" && Number.isSafeInteger(turnSeq) && turnSeq >= 0
@@ -109,6 +112,8 @@ export function parseTerminalUsageLimit(value: unknown): TerminalUsageLimit | nu
       : {}),
     ...(agentKind === "codex" && record.proofLost === true ? { proofLost: true as const } : {}),
     ...(typeof record.restartAttempted === "boolean" ? { restartAttempted: record.restartAttempted } : {}),
+    ...(agentKind === "claude" && record.restartAttempted === true && record.partialOutput === true &&
+      record.manualResumeAvailable === true ? { manualResumeAvailable: true as const } : {}),
   };
 }
 
@@ -178,7 +183,7 @@ export function stopFailureAgrees(
 
 /**
  * The refusal record alone allows an automatic continuation: Halv knows the
- * refused prompt, and the turn ran no tool.
+ * refused prompt, and the turn ran no tool or produced partial output.
  */
 export function recordAllowsAutomatic(limit: TerminalUsageLimit) {
   return (
@@ -188,6 +193,7 @@ export function recordAllowsAutomatic(limit: TerminalUsageLimit) {
     limit.resetsAt !== null &&
     limit.promptKnown &&
     !limit.toolActivity &&
+    !limit.partialOutput &&
     limit.failedResponseHadNoToolCall !== false
   );
 }
@@ -260,6 +266,7 @@ type LedgerRow = {
   sessionId: string;
   resetsAt: number;
   attempted: string[];
+  manualResumeClaimed?: boolean;
   hidden: boolean;
 };
 
@@ -300,19 +307,21 @@ export function createTerminalLimitLedger(storage: () => LedgerStorage, now = Da
     status(paneId: string, limit: TerminalUsageLimit) {
       try {
         const row = read().get(refusalKey(paneId, limit));
-        return { hidden: row?.hidden === true, attempted: new Set(row?.attempted), available: true };
+        return { hidden: row?.hidden === true, attempted: new Set(row?.attempted), available: true, manualResumeClaimed: row?.manualResumeClaimed === true };
       } catch {
-        return { hidden: false, attempted: new Set<string>(), available: false };
+        return { hidden: false, attempted: new Set<string>(), available: false, manualResumeClaimed: false };
       }
     },
     claim(paneId: string, limit: TerminalUsageLimit, accountId: string, automatic = false) {
       // Only a Claude refusal can claim a destination.
       if (limit.agentKind !== "claude") return false;
       return update(paneId, limit, (row) => {
-        if (row.hidden || row.attempted.includes(accountId) ||
+        if (row.hidden || row.manualResumeClaimed ||
             (automatic && (limit.restartAttempted === true || row.attempted.length > 0))) return false;
+        if (limit.manualResumeAvailable) row.manualResumeClaimed = true;
+        else if (limit.restartAttempted || row.attempted.includes(accountId)) return false;
         row.sessionId = limit.sessionId;
-        row.attempted.push(accountId);
+        if (!row.attempted.includes(accountId)) row.attempted.push(accountId);
         return true;
       });
     },
@@ -442,9 +451,11 @@ export function createTerminalLimitStore({
     const current = snapshot.entries[limit.sessionId];
     if (limit.agentKind === "claude" && limit.restartAttempted === true && current &&
         keyFor(current.limit) === keyFor(limit) &&
-        current.limit.restartAttempted !== true) {
+        (current.limit.restartAttempted !== true ||
+          (!current.limit.manualResumeAvailable && limit.manualResumeAvailable))) {
       commit({ ...snapshot.entries, [limit.sessionId]: {
-        ...current, limit, automaticAllowed: false, targets: [], phase: "card",
+        ...current, limit, automaticAllowed: false, targets: [],
+        phase: limit.manualResumeAvailable ? "checking" : "card", error: null,
       } });
     }
   };

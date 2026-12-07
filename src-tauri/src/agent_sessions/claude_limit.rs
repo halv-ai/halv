@@ -114,11 +114,14 @@ pub(crate) struct RefusalChain {
     pub prompt_known: bool,
     /// A tool call or a tool result is between that prompt and the refusal.
     pub tool_activity: bool,
+    /// An assistant record preceded the refusal in this turn.
+    pub partial_output: bool,
 }
 
 enum RecordKind {
     Prompt,
     Tool,
+    Assistant,
     Other,
 }
 
@@ -175,6 +178,7 @@ fn classify(value: &Value) -> RecordKind {
         Some("user") if has_part(value, "tool_result") => RecordKind::Tool,
         Some("user") if prompt_text(value).is_some() => RecordKind::Prompt,
         Some("assistant") if has_part(value, "tool_use") => RecordKind::Tool,
+        Some("assistant") => RecordKind::Assistant,
         _ => RecordKind::Other,
     }
 }
@@ -199,6 +203,7 @@ pub(crate) fn refusal_chain(rows: &[Value], refusal: &LimitRefusal) -> RefusalCh
                 return chain;
             }
             RecordKind::Tool => chain.tool_activity = true,
+            RecordKind::Assistant => chain.partial_output = true,
             RecordKind::Other => {}
         }
         parent = record
@@ -292,6 +297,7 @@ pub(super) fn current_refusal(
     let mut parent = refusal.parent_uuid.as_deref();
     let mut prompt_known = false;
     let mut tool_activity = refusal.failed_response_had_no_tool_call == Some(false);
+    let mut partial_output = false;
     for _ in 0..MAX_CHAIN_STEPS {
         let Some(row) = parent.and_then(|id| by_uuid.remove(id)) else {
             break;
@@ -300,6 +306,7 @@ pub(super) fn current_refusal(
             match classify(row) {
                 RecordKind::Prompt => prompt_known = true,
                 RecordKind::Tool => tool_activity = true,
+                RecordKind::Assistant => partial_output = true,
                 RecordKind::Other => {}
             }
         }
@@ -310,6 +317,7 @@ pub(super) fn current_refusal(
         RefusalChain {
             prompt_known,
             tool_activity,
+            partial_output,
         },
     ))
 }
@@ -474,7 +482,8 @@ pub(crate) mod tests {
             refusal_chain(&rows, &parsed),
             RefusalChain {
                 prompt_known: true,
-                tool_activity: false
+                tool_activity: false,
+                partial_output: false,
             }
         );
     }
@@ -492,7 +501,8 @@ pub(crate) mod tests {
             refusal_chain(&rows, &parsed),
             RefusalChain {
                 prompt_known: true,
-                tool_activity: true
+                tool_activity: true,
+                partial_output: false,
             }
         );
     }
@@ -513,6 +523,42 @@ pub(crate) mod tests {
         ];
         let parsed = parse_refusal(&looped[2]).unwrap();
         assert!(!refusal_chain(&looped, &parsed).prompt_known);
+    }
+
+    #[test]
+    fn partial_output_belongs_to_the_refused_turn_only() {
+        let rows = |parent: &str| {
+            [
+                prompt("prior", None, "Earlier request"),
+                assistant_text("answer", "prior", "Earlier reply"),
+                prompt("ask", Some("answer"), "New request"),
+                assistant_text("partial", "ask", "I started answering"),
+                refusal("refused", parent, "five_hour", Some(true)),
+            ]
+            .map(|mut row| {
+                row["sessionId"] = json!("cli-a");
+                row
+            })
+        };
+        for (parent, partial_output) in [("partial", true), ("ask", false)] {
+            let mut rows = rows(parent).to_vec();
+            if !partial_output {
+                rows.remove(3);
+            }
+            let refusal = parse_refusal(rows.last().unwrap()).unwrap();
+            let (_, current) = current_refusal(
+                &rows,
+                "cli-a",
+                "refused",
+                1_796_385_600_000,
+                1_796_385_606_000,
+            )
+            .unwrap();
+            assert_eq!(current, refusal_chain(&rows, &refusal));
+            assert!(current.prompt_known);
+            assert!(!current.tool_activity);
+            assert_eq!(current.partial_output, partial_output);
+        }
     }
 
     #[test]

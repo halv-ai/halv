@@ -1106,13 +1106,16 @@ fn limit_turn_status(app: &AppHandle, id: &str) -> Option<crate::agent_status::A
         .find(|entry| entry.session_id == id)
 }
 
-fn check_current_limit_refusal(
+const LIMIT_PARTIAL_OUTPUT: &str = "Claude produced a partial answer before reaching this limit.";
+
+fn with_current_limit_refusal(
     status: impl FnOnce() -> Option<crate::agent_status::AgentStatusEntry>,
     session: &AgentSession,
     refusal_uuid: &str,
     automatic: bool,
     expected_turn: Option<u64>,
     projects: Option<&Path>,
+    commit: impl FnOnce() -> AgentSessionResult<()>,
 ) -> AgentSessionResult<()> {
     let stale = || "Halv could not confirm that Claude is still at this limit.".to_string();
     let (refusal, chain) = read_current_limit_refusal(session, refusal_uuid, projects)?;
@@ -1139,7 +1142,10 @@ fn check_current_limit_refusal(
     {
         return Err(stale());
     }
-    Ok(())
+    if automatic && chain.partial_output {
+        return Err(LIMIT_PARTIAL_OUTPUT.into());
+    }
+    commit()
 }
 
 fn limit_hook_agrees(
@@ -8010,21 +8016,24 @@ pub async fn agent_terminal_create(
                         && limit.event.refusal_uuid == refusal
                         && Some(limit.event.cli_session_id.as_str())
                             == old.cli_session_id.as_deref()
-                        && !limit.event.restart_attempted
+                        && (!limit.event.restart_attempted
+                            || (!automatic_expected && limit.event.manual_resume_available))
                 })
                 .ok_or("The current refusal is unavailable or was already attempted.")?;
             let input = limit
                 .input
                 .ok_or("Could not confirm the terminal input state.")?;
-            check_current_limit_refusal(
+            with_current_limit_refusal(
                 || limit_turn_status(&app, &old.id),
                 &old,
                 refusal,
                 automatic_expected,
                 limit.turn,
                 crate::wallet::recorded_claude_projects(old_id).as_deref(),
+                || Ok(()),
             )?;
             limit.event.restart_attempted = true;
+            limit.event.manual_resume_available = false;
             (input, limit.turn)
         };
         let destination = crate::wallet::claude_limit_destination(
@@ -8134,11 +8143,10 @@ pub async fn agent_terminal_create(
                         if limits.get(destination.id()).is_some_and(|until| *until > now) {
                             return Err("The destination account is at its limit. The current pane stays open.".into());
                         }
-                        check_current_limit_refusal(
+                        with_current_limit_refusal(
                             || limit_turn_status(&app, &current.id), &current, &refusal, automatic, turn, projects,
-                        )?;
-                        sessions.kill(&app, &terminals, &old_id)?;
-                        Ok(())
+                            || sessions.kill(&app, &terminals, &old_id).map(|_| ()),
+                        )
                     })
                 })?;
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -8152,6 +8160,18 @@ pub async fn agent_terminal_create(
             })();
             if result.is_err() {
                 session.closing.store(false, Ordering::SeqCst);
+            }
+            if matches!(&result, Err(error) if error == LIMIT_PARTIAL_OUTPUT) {
+                if let Ok(mut state) = session.terminal_limit.lock() {
+                    if let Some(limit) = state.as_mut().filter(|limit| {
+                        limit.event.refusal_uuid == refusal
+                            && Some(limit.event.cli_session_id.as_str()) == current.cli_session_id.as_deref()
+                            && limit.event.restart_attempted
+                    }) {
+                        limit.event.partial_output = Some(true);
+                        limit.event.manual_resume_available = true;
+                    }
+                }
             }
             result
         })
@@ -8946,6 +8966,7 @@ mod tests {
         .unwrap();
         let preferences = PreferencesManager::open(root).unwrap();
         let destination = wallet::claude_limit_destination(B).unwrap();
+        let stops = std::cell::Cell::new(0);
         let commit = |turn| {
             wallet::with_current_claude_limit_destination(
                 &destination,
@@ -8953,20 +8974,48 @@ mod tests {
                 |account, projects| {
                     assert_eq!(account.claude_credential_location().unwrap().0, home(B));
                     preferences.with_limit_commit_permission(automatic, || {
-                        check_current_limit_refusal(
+                        with_current_limit_refusal(
                             || Some(status.clone()),
                             &session,
                             "refused",
                             automatic,
                             Some(turn),
                             projects,
+                            || {
+                                stops.set(stops.get() + 1);
+                                Ok(())
+                            },
                         )
                     })
                 },
             )
         };
         commit(1).unwrap();
+        assert_eq!(stops.replace(0), 1);
         assert!(commit(2).is_err(), "a changed turn must not commit");
+        assert_eq!(stops.get(), 0);
+
+        // The transcript changes after the first check but keeps the refusal ID.
+        let partial = in_session(claude_limit::tests::assistant_text(
+            "partial",
+            "ask",
+            "Part of an answer",
+        ));
+        refusal["parentUuid"] = json!("partial");
+        std::fs::write(&path, format!("{prompt}\n{partial}\n{refusal}\n")).unwrap();
+        let (_, chain) = read_current_limit_refusal(&session, "refused", Some(&projects)).unwrap();
+        assert!(chain.partial_output);
+        if automatic {
+            assert_eq!(commit(1).unwrap_err(), LIMIT_PARTIAL_OUTPUT);
+            assert_eq!(
+                stops.get(),
+                0,
+                "a partial answer must keep the source running"
+            );
+        } else {
+            commit(1).unwrap();
+            assert_eq!(stops.replace(0), 1, "an explicit resume can still commit");
+        }
         let next = in_session(claude_limit::tests::prompt(
             "next",
             Some("refused"),
@@ -8974,6 +9023,7 @@ mod tests {
         ));
         std::fs::write(path, format!("{prompt}\n{refusal}\n{next}\n")).unwrap();
         assert!(commit(1).is_err(), "a stale refusal must not commit");
+        assert_eq!(stops.get(), 0);
         let active = wallet::launch_environment_for(WalletProvider::Claude, None).unwrap();
         assert_eq!(active.id.as_deref(), Some(A));
     }
@@ -11181,6 +11231,7 @@ mod tests {
             proof_revision: Some(1),
             proof_lost: false,
             restart_attempted: false,
+            manual_resume_available: false,
         };
         assert!(codex_limit_still_current(&row, &event, Some(&bound)));
         assert!(!codex_limit_still_current(&row, &event, None));

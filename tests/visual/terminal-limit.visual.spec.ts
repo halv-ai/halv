@@ -420,6 +420,78 @@ test("with the setting off, the card offers each target and a click resumes on t
   await expect(page.getByText("Continued on auditor.personal@example.com · Claude weekly limit on dev@acme.example")).toHaveCount(0);
 });
 
+test("partial Claude output requires explicit resume and sends no continuation prompt", async ({ page }) => {
+  await seed(page, wallet(), true);
+  await openVisualState(page, "agent-status-dark");
+  await stopFailure(page, IDS.approval);
+  await limit(page, IDS.approval, "native-claude-work", { partialOutput: true });
+
+  const source = pane(page, IDS.approval);
+  const resume = card(page, IDS.approval).getByRole("button", {
+    name: "Continue on auditor.personal@example.com",
+    exact: true,
+  });
+  await expect(resume).toBeVisible();
+  await expect(source).toBeVisible();
+  expect(await launches(page)).toEqual([]);
+
+  await resume.click();
+  await expect(source).toHaveCount(0);
+  const [launch] = await launches(page);
+  expect(launch).toMatchObject({
+    accountId: "native-claude-personal",
+    resumeCliSessionId: "claude-plan-api-service",
+    limitContinuation: "resume",
+    previousSessionId: IDS.approval,
+  });
+  expect(launch?.initialPrompt).toBeUndefined();
+  expect(launch?.automatic).toBeUndefined();
+});
+
+test("late partial Claude output offers one explicit resume across reload", async ({ page }) => {
+  await seed(page, wallet(), true);
+  await openVisualState(page, "agent-status-dark");
+  const observed = refusal(IDS.approval, "native-claude-work", { partialOutput: false });
+  await page.evaluate((stop) => Object.assign(window, { __harnessLatePartialLimit: stop }), observed);
+  await stopFailure(page, IDS.approval);
+  await emit(page, "terminal-usage-limit", observed);
+
+  const source = pane(page, IDS.approval);
+  const resume = card(page, IDS.approval).getByRole("button", {
+    name: "Continue on auditor.personal@example.com",
+    exact: true,
+  });
+  await expect(resume).toBeVisible();
+  await expect(source).toBeVisible();
+  const native = await codexSession(page, IDS.approval);
+  expect(native?.status).toBe("running");
+  expect(native?.terminalLimitRefusal).toMatchObject({ manualResumeAvailable: true });
+  expect((await launches(page)).map((request) => request.limitContinuation)).toEqual(["resumeAndContinue"]);
+
+  await page.addInitScript((stop) => {
+    if (stop) (window as HarnessWindow).__harnessTerminalLimitRefusals = { [stop.sessionId]: stop };
+  }, native?.terminalLimitRefusal);
+  await page.reload();
+  await expect(resume).toBeVisible();
+  await stopFailure(page, IDS.approval);
+  await emit(page, "terminal-usage-limit", observed);
+  await expect(resume).toBeVisible();
+  expect(await launches(page)).toEqual([]);
+
+  await resume.click();
+  await expect(source).toHaveCount(0);
+  const requests = await launches(page);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({
+    accountId: "native-claude-personal",
+    resumeCliSessionId: observed.cliSessionId,
+    limitContinuation: "resume",
+    previousSessionId: observed.sessionId,
+  });
+  expect(requests[0]?.initialPrompt).toBeUndefined();
+  expect(requests[0]?.automatic).toBeUndefined();
+});
+
 test("with the setting on and two sources, Halv resumes the same session on the next account", async ({ page }) => {
   await seed(page, wallet(), true);
   await openVisualState(page, "agent-status-dark");
@@ -574,6 +646,8 @@ test("automatic continuation does not retry an attempted destination after reloa
   await limit(page, IDS.approval, "native-claude-work");
   const limitCard = card(page, IDS.approval);
   await expect(limitCard).toContainText("Fixture refused the stop");
+  await expect(pane(page, IDS.approval)).toBeVisible();
+  await expect(pane(page, IDS.approval).locator(".terminal-exit-card")).toHaveCount(0);
   await page.reload();
   await expect(pane(page, IDS.approval)).toBeVisible();
   await stopFailure(page, IDS.approval);

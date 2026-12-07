@@ -123,7 +123,9 @@ import { useAccountRestartRunner } from "../useAccountRestartRunner";
 import { walletStore } from "../accountWallet";
 import { terminalAutoContinueEnabled, usageLimitMemory } from "../agentAutoContinue";
 import {
+  LIMIT_PARTIAL_OUTPUT,
   limitedAccountEmail,
+  parseTerminalUsageLimit,
   paneRestsAtLimit,
   stopFailureAgrees,
   terminalLimitLedger,
@@ -2516,7 +2518,8 @@ export function TerminalPanel({
     const eligible = () => {
       const ledger = terminalLimitLedger.status(paneId, limit);
       return ledger.available && !ledger.hidden && terminalLimitTargets({
-        limit, wallet: walletStore.getSnapshot().state, memory: usageLimitMemory, attempted: ledger.attempted,
+        limit, wallet: walletStore.getSnapshot().state, memory: usageLimitMemory,
+        attempted: limit.manualResumeAvailable ? undefined : ledger.attempted,
       }).some((item) => item.accountId === target.accountId);
     };
     const previous = limitedAccountEmail(limit, walletStore.getSnapshot().state) ?? t("System default");
@@ -2552,10 +2555,16 @@ export function TerminalPanel({
       // followed by a launch failure needs the manual recovery controls.
       if (failure) {
         const listed = await ipc.terminal.list();
+        const latePartial = automatic && (failure instanceof Error ? failure.message : failure) === LIMIT_PARTIAL_OUTPUT;
         if (!listed.some((row) => row.id === sessionId && row.status === "running")) {
           base.keepForRetry(paneId, pane.saved);
+        } else if (latePartial) {
+          const rows = await ipc.agent.sessionList().catch(() => []);
+          const recovery = parseTerminalUsageLimit(rows.find((row) => row.id === sessionId)?.terminalLimitRefusal);
+          if (recovery?.manualResumeAvailable && recovery.refusalUuid === limit.refusalUuid &&
+              recovery.cliSessionId === limit.cliSessionId) terminalLimitStore.note(recovery, true);
         }
-        throw new Error(resumeErrorMessage(failure, t));
+        throw new Error(latePartial ? t("Halv could not confirm that Claude is still at this limit.") : resumeErrorMessage(failure, t));
       }
       return "gone";
     } finally {
