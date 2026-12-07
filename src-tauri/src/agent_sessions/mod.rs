@@ -2493,6 +2493,39 @@ struct ObservedTerminalLimit {
     rollout: Option<Arc<codex_limit::BoundRollout>>,
 }
 
+impl ObservedTerminalLimit {
+    fn preflight_claude_restart(
+        &mut self,
+        status: impl FnOnce() -> Option<crate::agent_status::AgentStatusEntry>,
+        session: &AgentSession,
+        automatic: bool,
+        projects: Option<&Path>,
+    ) -> AgentSessionResult<()> {
+        let result = with_current_limit_refusal(
+            status,
+            session,
+            &self.event.refusal_uuid,
+            automatic,
+            self.turn,
+            projects,
+            || Ok(()),
+        );
+        if matches!(&result, Err(error) if error == LIMIT_PARTIAL_OUTPUT) {
+            self.offer_manual_resume_after_partial_output();
+        }
+        result?;
+        self.event.restart_attempted = true;
+        self.event.manual_resume_available = false;
+        Ok(())
+    }
+
+    fn offer_manual_resume_after_partial_output(&mut self) {
+        self.event.restart_attempted = true;
+        self.event.partial_output = Some(true);
+        self.event.manual_resume_available = true;
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum ClaudeRestartResume {
     #[default]
@@ -8023,17 +8056,12 @@ pub async fn agent_terminal_create(
             let input = limit
                 .input
                 .ok_or("Could not confirm the terminal input state.")?;
-            with_current_limit_refusal(
+            limit.preflight_claude_restart(
                 || limit_turn_status(&app, &old.id),
                 &old,
-                refusal,
                 automatic_expected,
-                limit.turn,
                 crate::wallet::recorded_claude_projects(old_id).as_deref(),
-                || Ok(()),
             )?;
-            limit.event.restart_attempted = true;
-            limit.event.manual_resume_available = false;
             (input, limit.turn)
         };
         let destination = crate::wallet::claude_limit_destination(
@@ -8168,8 +8196,7 @@ pub async fn agent_terminal_create(
                             && Some(limit.event.cli_session_id.as_str()) == current.cli_session_id.as_deref()
                             && limit.event.restart_attempted
                     }) {
-                        limit.event.partial_output = Some(true);
-                        limit.event.manual_resume_available = true;
+                        limit.offer_manual_resume_after_partial_output();
                     }
                 }
             }
@@ -8965,6 +8992,33 @@ mod tests {
         )
         .unwrap();
         let preferences = PreferencesManager::open(root).unwrap();
+        let (clean_refusal, clean_chain) =
+            read_current_limit_refusal(&session, "refused", Some(&projects)).unwrap();
+        assert!(!clean_chain.partial_output);
+        let mut observed = ObservedTerminalLimit {
+            event: transcript_watcher::TerminalUsageLimit {
+                agent_kind: AgentKind::Claude,
+                session_id: session.id.clone(),
+                cli_session_id: cli_id.into(),
+                account_id: session.account_id.clone(),
+                window: clean_refusal.window,
+                resets_at: Some(clean_refusal.resets_at),
+                refused_at: clean_refusal.at,
+                prompt_known: clean_chain.prompt_known,
+                tool_activity: clean_chain.tool_activity,
+                failed_response_had_no_tool_call: clean_refusal.failed_response_had_no_tool_call,
+                partial_output: Some(clean_chain.partial_output),
+                refusal_uuid: clean_refusal.uuid,
+                turn_seq: None,
+                proof_revision: None,
+                proof_lost: false,
+                restart_attempted: false,
+                manual_resume_available: false,
+            },
+            input: None,
+            turn: Some(1),
+            rollout: None,
+        };
         let destination = wallet::claude_limit_destination(B).unwrap();
         let stops = std::cell::Cell::new(0);
         let commit = |turn| {
@@ -8990,6 +9044,18 @@ mod tests {
                 },
             )
         };
+        let preflight = |limit: &mut ObservedTerminalLimit, automatic| {
+            limit.preflight_claude_restart(
+                || Some(status.clone()),
+                &session,
+                automatic,
+                Some(&projects),
+            )
+        };
+        let clean_event = observed.event.clone();
+        preflight(&mut observed, automatic).unwrap();
+        assert!(observed.event.restart_attempted);
+        assert!(!observed.event.manual_resume_available);
         commit(1).unwrap();
         assert_eq!(stops.replace(0), 1);
         assert!(commit(2).is_err(), "a changed turn must not commit");
@@ -9006,6 +9072,23 @@ mod tests {
         let (_, chain) = read_current_limit_refusal(&session, "refused", Some(&projects)).unwrap();
         assert!(chain.partial_output);
         if automatic {
+            // The renderer has claimed the clean event, but the first native
+            // read already sees the partial answer for that same refusal.
+            observed.event = clean_event.clone();
+            assert_eq!(
+                preflight(&mut observed, true).unwrap_err(),
+                LIMIT_PARTIAL_OUTPUT
+            );
+            assert!(observed.event.restart_attempted);
+            assert!(observed.event.manual_resume_available);
+            assert_eq!(observed.event.partial_output, Some(true));
+            assert_eq!(observed.event.cli_session_id, cli_id);
+            assert_eq!(observed.event.refusal_uuid, "refused");
+            assert_eq!(stops.get(), 0);
+            preflight(&mut observed, false).unwrap();
+            assert!(!observed.event.manual_resume_available);
+
+            // The final native read still vetoes a stop if the first was clean.
             assert_eq!(commit(1).unwrap_err(), LIMIT_PARTIAL_OUTPUT);
             assert_eq!(
                 stops.get(),
@@ -9022,6 +9105,10 @@ mod tests {
             "Another request",
         ));
         std::fs::write(path, format!("{prompt}\n{refusal}\n{next}\n")).unwrap();
+        observed.event = clean_event;
+        assert!(preflight(&mut observed, automatic).is_err());
+        assert!(!observed.event.restart_attempted);
+        assert!(!observed.event.manual_resume_available);
         assert!(commit(1).is_err(), "a stale refusal must not commit");
         assert_eq!(stops.get(), 0);
         let active = wallet::launch_environment_for(WalletProvider::Claude, None).unwrap();
