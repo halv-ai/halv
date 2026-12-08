@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { AGENT_STATUS_SESSION_IDS as IDS } from "../../src/harness/agent-status.ts";
+import { FIXED_VISUAL_NOW } from "../../src/harness/states.ts";
 import { openVisualState } from "./capture";
 import {
   claudeLaneSignedIn,
@@ -557,6 +558,42 @@ test("the rotation waits for the Claude turns to end", async ({ page }) => {
   );
   await expect(pill).toHaveAttribute("title", "Claude · auditor.personal@example.com");
 });
+
+for (const command of ["agent_session_list", "agent_status_snapshot"] as const) {
+  test(`rotation waits for the initial ${command} read`, async ({ page }) => {
+    await page.route(/\/src\/harness\/mock-ipc\.ts(?:\?|$)/, async (route) => {
+      const response = await route.fetch();
+      const body = await response.text();
+      const handler = `${command}: routeFixtureCommand("${command}")`;
+      expect(body).toContain(handler);
+      await route.fulfill({
+        response,
+        body: body.replace(handler, `${command}: async (transport, args) => {
+          if (!document.documentElement.dataset.rotationReadHeld) {
+            document.documentElement.dataset.rotationReadHeld = "true";
+            await new Promise(resolve => window.addEventListener("release-rotation-read", resolve, { once: true }));
+          }
+          return transport.routeCommand("${command}", args);
+        }`),
+      });
+    });
+    await turnOnRotation(page);
+    // The visual-ready marker waits for status hydration too.
+    await page.clock.setFixedTime(new Date(FIXED_VISUAL_NOW));
+    await page.goto("/ux-audit.html?state=account-rotation-busy-dark", {
+      waitUntil: "domcontentloaded",
+    });
+    const root = page.locator("html");
+    await expect(root).toHaveAttribute("data-rotation-read-held", "true");
+    await waitForClaudeUsage(page);
+    const pill = page.locator('[data-status-provider="claude"]');
+    await expect(pill).toContainText("92% used");
+    await expect(rotationCard(page)).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new Event("release-rotation-read")));
+    await expect(root).toHaveAttribute("data-visual-ready", "account-rotation-busy-dark");
+    await expect(pill).toHaveAttribute("title", "Claude · dev@acme.example");
+  });
+}
 
 test("at the latest percent, the rotation does not wait for busy panes", async ({ page }) => {
   await turnOnRotation(page, { startPercent: 90, latestPercent: 92 });

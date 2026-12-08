@@ -1176,6 +1176,7 @@ function App() {
       disposed = true;
       unlisten?.();
       terminalActivityStore.setAgentStatusBridge(null);
+      terminalActivityStore.invalidateAgentStatusSnapshot();
       window.removeEventListener("focus", updateWindowFocus);
       window.removeEventListener("blur", updateWindowFocus);
       document.removeEventListener("visibilitychange", updateWindowFocus);
