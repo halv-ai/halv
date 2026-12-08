@@ -1720,7 +1720,7 @@ function applyEventToEntry(
       if (!next.turnActive) {
         next = beginTurn(next);
       }
-      const last = next.transcript.at(-1);
+      const last = next.transcript[next.transcript.length - 1];
       if (last?.kind === "assistantText" && last.turn === next.turnSequence) {
         next.transcript[next.transcript.length - 1] = {
           ...last,

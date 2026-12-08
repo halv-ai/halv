@@ -153,7 +153,7 @@ function QueuePopover({
   id: string;
   now: number;
   onClose: () => void;
-  popoverRef: RefObject<HTMLDivElement>;
+  popoverRef: RefObject<HTMLDivElement | null>;
   rows: readonly AttentionQueueRow[];
 }) {
   const t = useT();
@@ -221,7 +221,7 @@ function QueuePopover({
 // The popover opens above its trigger. Outside clicks and Escape close it.
 // A resize keeps it over the trigger.
 function useQueuePopover(
-  trigger: RefObject<HTMLElement>,
+  trigger: RefObject<HTMLElement | null>,
   placement: "above" | "below" = "above",
 ) {
   const id = useId();

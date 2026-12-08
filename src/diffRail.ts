@@ -215,7 +215,7 @@ export function chipLabelForRoot(
   const normalizedRoot = normalizeRootForLabel(root);
   if (!normalizedRoot) return paneTitle;
   const parts = rootLabelParts(normalizedRoot);
-  const basename = parts.at(-1);
+  const basename = parts[parts.length - 1];
   if (!basename) return paneTitle;
 
   const matchingRoots = new Set(
@@ -223,12 +223,13 @@ export function chipLabelForRoot(
       .map(normalizeRootForLabel)
       .filter((candidate): candidate is string => {
         if (!candidate) return false;
-        return rootLabelParts(candidate).at(-1) === basename;
+        const candidateParts = rootLabelParts(candidate);
+        return candidateParts[candidateParts.length - 1] === basename;
       }),
   );
   if (matchingRoots.size < 2) return basename;
 
-  const parent = parts.at(-2);
+  const parent = parts[parts.length - 2];
   return parent ? `${basename} (${parent})` : basename;
 }
 

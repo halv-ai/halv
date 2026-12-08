@@ -503,7 +503,7 @@ function ProviderPopover({
   onManageAccounts: (provider: WalletProvider) => void;
   onOpenUsageDetails: () => void;
   onSelectAccount: (provider: WalletProvider, accountId: string | null) => void;
-  popoverRef: RefObject<HTMLDivElement>;
+  popoverRef: RefObject<HTMLDivElement | null>;
   switchBusy: boolean;
   switchingKey: string | null;
   walletLoaded: boolean;
