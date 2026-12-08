@@ -288,7 +288,7 @@ const CARD_SPACE_PROPERTY = "--app-update-card-space";
  * such as the Connect gate, room to scroll its controls clear of the card.
  */
 function useCardPlacement(
-  sectionRef: RefObject<HTMLElement>,
+  sectionRef: RefObject<HTMLElement | null>,
   shown: boolean,
 ) {
   const [placement, setPlacement] = useState<CardPlacement>({
@@ -365,7 +365,7 @@ function useCardPlacement(
  * to where it came from. The card never takes focus on its own.
  */
 function useCardFocus(
-  sectionRef: RefObject<HTMLElement>,
+  sectionRef: RefObject<HTMLElement | null>,
   card: AppUpdateCardModel | null,
   hidden: boolean,
 ) {

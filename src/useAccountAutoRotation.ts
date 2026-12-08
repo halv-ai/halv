@@ -65,9 +65,11 @@ function subscribeClaudePanes(listener: () => void) {
 }
 
 function claudePanesBusyNow() {
-  return claudePanesBusy(agentSessionStore.getSnapshot().entries, (sessionId) =>
-    terminalActivityStore.paneIsBusy(sessionId),
-  );
+  const sessions = agentSessionStore.getSnapshot();
+  const activity = terminalActivityStore.getSnapshot();
+  // Before both reads finish, an empty store does not prove that panes are idle.
+  if (!sessions.sessionsLoaded || !activity.agentStatusesLoaded) return true;
+  return claudePanesBusy(sessions.entries, terminalActivityStore.paneIsBusy);
 }
 
 export function useAccountAutoRotation({

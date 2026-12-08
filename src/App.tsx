@@ -1176,6 +1176,7 @@ function App() {
       disposed = true;
       unlisten?.();
       terminalActivityStore.setAgentStatusBridge(null);
+      terminalActivityStore.invalidateAgentStatusSnapshot();
       window.removeEventListener("focus", updateWindowFocus);
       window.removeEventListener("blur", updateWindowFocus);
       document.removeEventListener("visibilitychange", updateWindowFocus);
@@ -3460,7 +3461,8 @@ function App() {
     if (!options.automatic && !options.returning && outcome.sent && !outcome.failed &&
       stop.agentKind === "claude" && target.kind === "codex" && stop.resetsAt !== undefined) {
       const account = stoppedAccountEmail(stop, walletStore.getSnapshot().state) ?? t("System default");
-      const anchor = transcript.filter((message) => message.role === "user").at(-1)?.id;
+      const userMessages = transcript.filter((message) => message.role === "user");
+      const anchor = userMessages[userMessages.length - 1]?.id;
       if (anchor) setContinued((current) => ({ ...current, [conversationId]: { origin: stop, account, target, originModel: claudeModel ?? "", anchor, automatic: false } }));
     }
     return outcome;
@@ -3528,7 +3530,8 @@ function App() {
         });
         if (outcome?.sent && (!outcome.failed || (outcome.stop && outcome.stop.progress !== "none"))) {
           const account = stoppedAccountEmail(firstStop, wallet) ?? t("System default");
-          const anchor = transcript.filter((message) => message.role === "user").at(-1)?.id;
+          const userMessages = transcript.filter((message) => message.role === "user");
+          const anchor = userMessages[userMessages.length - 1]?.id;
           if (anchor) setContinued((current) => ({ ...current, [conversationId]: { origin: firstStop, account, target, originModel, anchor, automatic: true } }));
         }
         const nextStop = nextAutomaticStop(stop, outcome);
@@ -5814,7 +5817,7 @@ function App() {
       if (!navigationIsCurrent(navigationGeneration)) return null;
       if (options.handoffRefresh && (!await options.handoffRefresh.confirm() ||
           !navigationIsCurrent(navigationGeneration) || !options.handoffRefresh.applyRoute())) return null;
-      const reply = rows.at(-1);
+      const reply = rows[rows.length - 1];
       const reported = options.replyEffort;
       // Old replies do not store effort. Label only this confirmed reply.
       if (reported && reply?.role === "assistant" && !reply.error &&
@@ -12802,7 +12805,7 @@ function App() {
                   data-workspace-tab-body={tabs ? conversationTabKey(conversation.id) : undefined}
                   key={conversation.id}
                   // A hidden tab body takes no focus and no keys (T14).
-                  {...(tabs && !active ? { inert: "" } : {})}
+                  inert={tabs && !active}
                 >
                   {entry?.session.mode === "terminal_ghostty" ? (
                     <AgentSessionView
@@ -12935,7 +12938,7 @@ function App() {
                   data-workspace-tab-body={row.key}
                   key={row.key}
                   // A hidden tab body takes no focus and no keys (T14).
-                  {...(!active ? { inert: "" } : {})}
+                  inert={!active}
                 >
                   <div className="conversation-terminal-handoff-surface">
                     <div className="terminal-diff-surface terminal-diff-surface-agent">

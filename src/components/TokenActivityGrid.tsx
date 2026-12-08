@@ -52,8 +52,8 @@ export function TokenActivityGrid({
   const datedCells = grid.weeks
     .flat()
     .filter((cell) => cell.date !== null);
-  const firstDate = datedCells.at(0)?.date ?? "no recorded date";
-  const lastDate = datedCells.at(-1)?.date ?? "no recorded date";
+  const firstDate = datedCells[0]?.date ?? "no recorded date";
+  const lastDate = datedCells[datedCells.length - 1]?.date ?? "no recorded date";
 
   useLayoutEffect(() => {
     const cellsGrid = cellsGridRef.current;

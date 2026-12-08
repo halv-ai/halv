@@ -309,8 +309,8 @@ export function PreparedFirstTask({
   onRetryEngine: () => void;
 }) {
   const t = useT();
-  const projectName =
-    projectPath.split(/[\\/]/).filter(Boolean).at(-1) || projectPath;
+  const pathParts = projectPath.split(/[\\/]/).filter(Boolean);
+  const projectName = pathParts[pathParts.length - 1] || projectPath;
   return (
     <section className="mx-auto flex w-full max-w-[620px] flex-col gap-5">
       <StepIndicator step={2} />

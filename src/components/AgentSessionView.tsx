@@ -46,7 +46,7 @@ export function AgentSessionView({
   const ghosttySession = entry.session.mode === "terminal_ghostty";
   const composerDisabled =
     sending || entry.session.status === "starting" || terminal;
-  const lastTranscriptItem = entry.transcript.at(-1);
+  const lastTranscriptItem = entry.transcript[entry.transcript.length - 1];
 
   useEffect(() => {
     const transcript = transcriptRef.current;

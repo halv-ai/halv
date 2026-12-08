@@ -734,7 +734,7 @@ export function createFixtureState(
             priceVersion: "2026-10-15",
           },
           savingsToday: {
-            tokensSaved: MARKETING_RECENT_SAVINGS.at(-1) ?? 0,
+            tokensSaved: MARKETING_RECENT_SAVINGS[MARKETING_RECENT_SAVINGS.length - 1] ?? 0,
             savingsUsd: 1.36,
             recentSavings: [...MARKETING_RECENT_SAVINGS],
             dollarsUsd: MARKETING_TODAY_DOLLARS,
@@ -842,7 +842,7 @@ export function createFixtureState(
             priceVersion: "2026-10-15",
           },
           savingsToday: {
-            tokensSaved: MARKETING_RECENT_SAVINGS.at(-1) ?? 0,
+            tokensSaved: MARKETING_RECENT_SAVINGS[MARKETING_RECENT_SAVINGS.length - 1] ?? 0,
             savingsUsd: 1.36,
             recentSavings: [...MARKETING_RECENT_SAVINGS],
             dollarsUsd: MARKETING_TODAY_DOLLARS,

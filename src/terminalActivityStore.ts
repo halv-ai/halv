@@ -25,6 +25,7 @@ export type TerminalActivitySnapshot = {
   panes: Readonly<Record<string, HeuristicPane>>;
   /** The status that Rust reports for each agent pane. */
   agentStatuses: Readonly<Record<string, AgentStatusEntry>>;
+  agentStatusesLoaded: boolean;
   /** The pane that the user looks at in a focused window. */
   focusedSessionId: string | null;
 };
@@ -45,6 +46,7 @@ const EMPTY_SNAPSHOT: TerminalActivitySnapshot = {
   statuses: {},
   panes: {},
   agentStatuses: {},
+  agentStatusesLoaded: false,
   focusedSessionId: null,
 };
 
@@ -265,7 +267,12 @@ export function createTerminalActivityStore(now: () => number = Date.now) {
           ...Object.keys(agentStatuses),
         ]),
       ];
-      commit({ ...snapshot, agentStatuses }, ids);
+      commit({ ...snapshot, agentStatuses, agentStatusesLoaded: true }, ids);
+    },
+    invalidateAgentStatusSnapshot() {
+      if (snapshot.agentStatusesLoaded) {
+        commit({ ...snapshot, agentStatusesLoaded: false }, []);
+      }
     },
     setAgentStatusBridge(next: AgentStatusBridge | null) {
       bridge = next;

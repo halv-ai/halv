@@ -43,7 +43,8 @@ export function requestTerminalShell(conversationId: string | null) {
     holder.openShell();
     return true;
   }
-  const handler = handlers.get(requestKey(conversationId))?.at(-1);
+  const requestHandlers = handlers.get(requestKey(conversationId));
+  const handler = requestHandlers?.[requestHandlers.length - 1];
   if (!handler) return false;
   handler();
   return true;
