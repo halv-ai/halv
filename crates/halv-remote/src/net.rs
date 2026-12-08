@@ -1,7 +1,7 @@
 //! The WebSocket connection layer that the host engine and the client engine share.
 //!
 //! - `connect` opens a WebSocket to the relay with extra headers.
-//!   `wss://` uses rustls with the ring provider and the webpki roots.
+//!   `wss://` uses rustls with the aws-lc-rs provider and the webpki roots.
 //! - A failed upgrade gives a [`ConnectError`] with the HTTP error of section 6.6.
 //! - [`Backoff`] gives the reconnect delays with full jitter (sections 9 and 10).
 //! - `spawn_writer` writes the outgoing frames and sends a ping at a fixed interval (section 6.8).
@@ -66,7 +66,7 @@ pub enum ConnectError {
     InvalidUrl,
 }
 
-/// Returns the rustls configuration: the ring provider and the webpki roots.
+/// Returns the rustls configuration: the aws-lc-rs provider and the webpki roots.
 ///
 /// The configuration does not use the process-wide default provider,
 /// so another rustls user in the same process cannot change it.
@@ -78,10 +78,10 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
                 roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
             };
             let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
+                rustls::crypto::aws_lc_rs::default_provider(),
             ))
             .with_safe_default_protocol_versions()
-            .expect("the ring provider supports the default TLS versions")
+            .expect("the aws-lc-rs provider supports the default TLS versions")
             .with_root_certificates(roots)
             .with_no_client_auth();
             Arc::new(config)
@@ -419,6 +419,35 @@ mod tests {
             random_between(Duration::from_secs(3), Duration::from_secs(3)),
             Duration::from_secs(3)
         );
+    }
+
+    #[test]
+    fn the_tls_config_uses_the_aws_lc_rs_defaults_without_a_client_certificate() {
+        let config = tls_config();
+        let provider = config.crypto_provider();
+        let expected = rustls::crypto::aws_lc_rs::default_provider();
+        let suites = |p: &rustls::crypto::CryptoProvider| {
+            p.cipher_suites
+                .iter()
+                .map(|suite| suite.suite())
+                .collect::<Vec<_>>()
+        };
+        let groups = |p: &rustls::crypto::CryptoProvider| {
+            p.kx_groups
+                .iter()
+                .map(|group| group.name())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(suites(provider), suites(&expected));
+        assert_eq!(groups(provider), groups(&expected));
+        assert_eq!(
+            groups(provider).first(),
+            Some(&rustls::NamedGroup::X25519MLKEM768)
+        );
+        assert!(config.enable_sni);
+        assert!(!config.client_auth_cert_resolver.has_certs());
+        // One configuration for the process, independent of the process-wide default provider.
+        assert!(Arc::ptr_eq(&config, &tls_config()));
     }
 
     #[test]

@@ -12,7 +12,8 @@ name = "halv_remote"
 path = "src/lib.rs"
 
 # The default feature set is pure Rust, so the crate builds for iOS and Android.
-# The network features use rustls with ring. They never pull aws-lc-rs or native-tls.
+# The network features use rustls with the aws-lc-rs provider. They never pull ring or native-tls.
+# rustls 0.23.48 deprecates its ring provider because ring has no post-quantum key exchange.
 [features]
 default = []
 # The host engine of the desktop gateway.
@@ -38,7 +39,7 @@ futures-util = { version = "0.3.32", default-features = false, features = ["sink
 getrandom = "0.4.3"
 hkdf = "0.13.0"
 httparse = { version = "1.10.1", optional = true }
-rustls = { version = "0.23.41", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls = { version = "0.23.41", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_bytes = "0.11.19"
 serde_json = "1.0.149"

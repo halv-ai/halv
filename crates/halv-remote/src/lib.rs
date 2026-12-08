@@ -13,9 +13,9 @@
 //! - `client`: the client engine of the phone (module `client`).
 //! - `testing`: an in-process relay and in-memory host parts for tests (module `testing`).
 //!
-//! The `host` and `client` features add tokio, tokio-tungstenite 0.27, and rustls with ring
-//! and the webpki roots (module `net`). They never pull aws-lc-rs or native-tls.
-//! ring needs a C compiler for each mobile target, for example the Android NDK clang.
+//! The `host` and `client` features add tokio, tokio-tungstenite 0.27, and rustls with
+//! aws-lc-rs and the webpki roots (module `net`). They never pull ring or native-tls.
+//! aws-lc-rs needs a C compiler for each mobile target, for example the Android NDK clang.
 //!
 //! # Modules
 //!
