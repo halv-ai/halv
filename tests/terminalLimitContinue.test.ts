@@ -270,7 +270,7 @@ test("an unavailable ledger does not authorize a stop", () => {
 });
 
 test("a duplicate refusal does not replace a newer card", () => {
-  const store = createTerminalLimitStore();
+  const store = createTerminalLimitStore({ now: () => NOW });
   assert.equal(store.note(limit()), true);
   const next = limit({ refusalUuid: "refusal-2" });
   assert.equal(store.note(next), true);
