@@ -49,11 +49,11 @@ test("a Codex pane reports snapshots that time out twice", async ({ page }) => {
   await expect(page.getByRole("alert").filter({ hasText: "Timed out while connecting to the terminal." }).first()).toBeVisible();
 });
 
-for (const pending of ["attach", "replay", "attach timeout"] as const) {
+for (const pending of ["attach", "replay", "attach timeout", "replay timeout"] as const) {
   test(`a new Codex tab shows its exit while ${pending} is pending`, async ({ page }) => {
     await page.goto("/ux-audit.html?state=workspace-tabs-dark&flags=projectTree,workspaceTabs,shellTabs&sidebar=projects&ghostty=off");
     await expect(page.locator("html")).toHaveAttribute("data-visual-ready", "workspace-tabs-dark", { timeout: 20_000 });
-    if (pending === "attach timeout") await page.clock.install();
+    if (pending.endsWith("timeout")) await page.clock.install();
     await page.evaluate(async (pending) => {
       // @ts-expect-error The dev server serves the source module.
       const { ipc } = await import("/src/ipc.ts");
@@ -74,13 +74,13 @@ for (const pending of ["attach", "replay", "attach timeout"] as const) {
       ipc.terminal.attach = async (args: { sessionId: string }) => {
         if (args.sessionId !== sessionId) return attach(args);
         trace.attachCalls += 1;
-        if (pending !== "replay") {
+        if (pending.startsWith("attach")) {
           trace.pending = true;
           await hold;
         }
         return { ...await attach(args), scrollback: screen };
       };
-      if (pending === "replay") {
+      if (pending.startsWith("replay")) {
         // Use the same optimized xterm module as TerminalPane.
         const source = await (await fetch("/src/components/TerminalPane.tsx")).text();
         const specifier = source.match(/from "([^"]*xterm[^"]*\.js[^"]*)"/)?.[1];
@@ -127,6 +127,13 @@ for (const pending of ["attach", "replay", "attach timeout"] as const) {
       await expect(page.getByText("Timed out while connecting to the terminal.", { exact: true })).toHaveCount(0);
       return;
     }
+    if (pending === "replay timeout") {
+      await page.clock.fastForward(10_500);
+      await expect(failure).toBeVisible();
+      await expect(page.getByText("Timed out while connecting to the terminal.", { exact: true })).toHaveCount(0);
+      await expect(pane).toHaveAttribute("data-terminal-scene-complete", "false");
+      return;
+    }
 
     await page.evaluate(() => Reflect.get(window, "__codexOpeningTrace").release());
     await expect(pane).toHaveAttribute("data-terminal-scene-complete", "true");
@@ -134,3 +141,55 @@ for (const pending of ["attach", "replay", "attach timeout"] as const) {
     await expect(pane.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
   });
 }
+
+async function startReplayProbe(page: Page) {
+  await page.goto("/ux-audit.html?state=workspace-tabs-dark&ghostty=off");
+  await expect(page.locator("html")).toHaveAttribute("data-visual-ready", "workspace-tabs-dark", { timeout: 20_000 });
+  await page.clock.install();
+  await page.evaluate(async () => {
+    // @ts-expect-error The dev server serves the test fixture.
+    const { installTerminalReplayProbe } = await import("/tests/visual/terminalReplayProbe.tsx");
+    const probe = installTerminalReplayProbe();
+    Reflect.set(window, "__terminalReplayProbe", probe);
+    probe.render();
+  });
+  const state = () => page.evaluate(() => Reflect.get(window, "__terminalReplayProbe").state());
+  await expect.poll(async () => (await state()).pending).toBe(1);
+  const pane = page.locator("#terminal-replay-probe .terminal-pane");
+  await expect(pane.getByText("Opening terminal…", { exact: true })).toBeVisible();
+  return { pane, state };
+}
+
+test("a missing xterm replay callback times out and releases the shell", async ({ page }) => {
+  const { pane, state } = await startReplayProbe(page);
+  await page.clock.fastForward(10_500);
+  await expect.poll(async () => (await state()).errors).toEqual(["Timed out while connecting to the terminal."]);
+  await expect(pane.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
+  await pane.locator(".xterm-helper-textarea").focus();
+  await page.keyboard.type("pwd");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await state()).input.join("")).toBe("pwd\r");
+  await page.evaluate(() => Reflect.get(window, "__terminalReplayProbe").release(0));
+  expect((await state()).attached).toEqual([]);
+});
+
+test("a callback from a replaced xterm cannot drain or complete the new replay", async ({ page }) => {
+  const { pane, state } = await startReplayProbe(page);
+  // A new shortcut map recreates xterm within the same React pane.
+  await page.evaluate(() => Reflect.get(window, "__terminalReplayProbe").render());
+  await expect.poll(async () => (await state()).pending).toBe(2);
+  await page.evaluate(async () => {
+    const probe = Reflect.get(window, "__terminalReplayProbe");
+    await probe.emitLive();
+    probe.release(0);
+  });
+  expect(await state()).toMatchObject({ attached: [], errors: [], liveWrites: [] });
+  await expect(pane).toHaveAttribute("data-terminal-scene-complete", "false");
+  await expect(pane.getByText("Opening terminal…", { exact: true })).toBeVisible();
+
+  await page.evaluate(() => Reflect.get(window, "__terminalReplayProbe").release(1));
+  await expect(pane).toHaveAttribute("data-terminal-scene-complete", "true");
+  expect(await state()).toMatchObject({
+    attached: ["replay-probe-session"], errors: [], liveWrites: [1],
+  });
+});
