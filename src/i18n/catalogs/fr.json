@@ -1899,6 +1899,7 @@
   "This worktree has uncommitted or untracked changes. Commit or stash them first.": "Ce worktree a des modifications non validées ou non suivies. Validez-les ou mettez-les en stash d’abord.",
   "This worktree is pinned. Unpin it first.": "Ce worktree est épinglé. Désépinglez-le d’abord.",
   "Time zone": "Time zone",
+  "Timed out while connecting to the terminal.": "Le délai de connexion au terminal a expiré.",
   "To route a task, your agent writes a task brief. A brief can contain code, file paths, and secrets from the task.": "Pour router une tâche, votre agent rédige un résumé de tâche. Un résumé peut contenir du code, des chemins de fichiers et des secrets de la tâche.",
   "Today": "Aujourd’hui",
   "Toggle bottom panel": "Toggle bottom panel",

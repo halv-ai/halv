@@ -1899,6 +1899,7 @@
   "This worktree has uncommitted or untracked changes. Commit or stash them first.": "Deze worktree heeft niet-gecommitte of niet-gevolgde wijzigingen. Commit of stash ze eerst.",
   "This worktree is pinned. Unpin it first.": "Deze worktree is vastgemaakt. Maak hem eerst los.",
   "Time zone": "Time zone",
+  "Timed out while connecting to the terminal.": "De verbinding met de terminal heeft te lang geduurd.",
   "To route a task, your agent writes a task brief. A brief can contain code, file paths, and secrets from the task.": "Om een taak te routeren schrijft je agent een taakbeschrijving. Een beschrijving kan code, bestandspaden en geheimen uit de taak bevatten.",
   "Today": "Vandaag",
   "Toggle bottom panel": "Toggle bottom panel",

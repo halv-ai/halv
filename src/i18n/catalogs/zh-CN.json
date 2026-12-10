@@ -1899,6 +1899,7 @@
   "This worktree has uncommitted or untracked changes. Commit or stash them first.": "此工作树有未提交或未跟踪的更改。请先提交或暂存它们。",
   "This worktree is pinned. Unpin it first.": "此工作树已固定。请先取消固定。",
   "Time zone": "Time zone",
+  "Timed out while connecting to the terminal.": "连接终端超时。",
   "To route a task, your agent writes a task brief. A brief can contain code, file paths, and secrets from the task.": "为了路由任务，你的智能体会写一份任务摘要。摘要可能包含任务中的代码、文件路径和机密信息。",
   "Today": "今天",
   "Toggle bottom panel": "Toggle bottom panel",

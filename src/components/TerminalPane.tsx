@@ -164,6 +164,24 @@ type TerminalWithRenderDimensions = Terminal & {
 };
 
 const MAX_TERMINAL_FIT_FOLLOW_UPS = 3;
+const TERMINAL_ATTACH_TIMEOUT_MS = 10_000;
+
+class TerminalAttachTimeout extends Error {}
+
+async function awaitTerminalAttach<T>(request: Promise<T>): Promise<T> {
+  let timer: number | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(
+      () => reject(new TerminalAttachTimeout()),
+      TERMINAL_ATTACH_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([request, timeout]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 // The hint under the path in the link tooltip. It tells the click gestures.
 function terminalLinkHint(
@@ -857,10 +875,20 @@ export function TerminalPane({
       setAttaching(false);
     } else {
       const attach = async () => {
-        await listenerReadyRef.current;
-        const attached = await ipc.terminal.attach({
-          sessionId: session.id,
-        });
+        await awaitTerminalAttach(listenerReadyRef.current);
+        if (terminalRef.current !== terminal) return;
+        const readSnapshot = () =>
+          awaitTerminalAttach(ipc.terminal.attach({ sessionId: session.id }));
+        let attached: TerminalAttach;
+        try {
+          attached = await readSnapshot();
+        } catch (cause) {
+          if (!(cause instanceof TerminalAttachTimeout)) throw cause;
+          if (terminalRef.current !== terminal) return;
+          // Attach only reads the existing PTY. A second request can recover
+          // a lost IPC response without starting another agent process.
+          attached = await readSnapshot();
+        }
         if (terminalRef.current !== terminal) return;
         sequenceRef.current = attached.sequence;
         terminal.reset();
@@ -937,7 +965,10 @@ export function TerminalPane({
         }
       };
       void attach().catch((cause) => {
-        const message = errorMessage(cause);
+        if (terminalRef.current !== terminal) return;
+        const message = cause instanceof TerminalAttachTimeout
+          ? t("Timed out while connecting to the terminal.")
+          : errorMessage(cause);
         attachingRef.current = false;
         const pendingEvents = eventsAfterTerminalSnapshot(
           sequenceRef.current,
