@@ -48,3 +48,89 @@ test("a Codex pane reports snapshots that time out twice", async ({ page }) => {
   await expect(pane.getByText("Opening terminal…")).toHaveCount(0);
   await expect(page.getByRole("alert").filter({ hasText: "Timed out while connecting to the terminal." }).first()).toBeVisible();
 });
+
+for (const pending of ["attach", "replay", "attach timeout"] as const) {
+  test(`a new Codex tab shows its exit while ${pending} is pending`, async ({ page }) => {
+    await page.goto("/ux-audit.html?state=workspace-tabs-dark&flags=projectTree,workspaceTabs,shellTabs&sidebar=projects&ghostty=off");
+    await expect(page.locator("html")).toHaveAttribute("data-visual-ready", "workspace-tabs-dark", { timeout: 20_000 });
+    if (pending === "attach timeout") await page.clock.install();
+    await page.evaluate(async (pending) => {
+      // @ts-expect-error The dev server serves the source module.
+      const { ipc } = await import("/src/ipc.ts");
+      const screen = "\r\naccount/read failed\r\n";
+      let sessionId: string | undefined;
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => { release = resolve; });
+      const trace = { pending: false, attachCalls: 0, release, get sessionId() { return sessionId; } };
+      Reflect.set(window, "__codexOpeningTrace", trace);
+
+      const create = ipc.agent.terminalCreate;
+      ipc.agent.terminalCreate = async (...args: Parameters<typeof create>) => {
+        const result = await create(...args);
+        sessionId = result.id;
+        return result;
+      };
+      const attach = ipc.terminal.attach;
+      ipc.terminal.attach = async (args: { sessionId: string }) => {
+        if (args.sessionId !== sessionId) return attach(args);
+        trace.attachCalls += 1;
+        if (pending !== "replay") {
+          trace.pending = true;
+          await hold;
+        }
+        return { ...await attach(args), scrollback: screen };
+      };
+      if (pending === "replay") {
+        // Use the same optimized xterm module as TerminalPane.
+        const source = await (await fetch("/src/components/TerminalPane.tsx")).text();
+        const specifier = source.match(/from "([^"]*xterm[^"]*\.js[^"]*)"/)?.[1];
+        if (!specifier) throw new Error("The pane's xterm module was not found");
+        const { Terminal } = await import(specifier);
+        const write = Terminal.prototype.write;
+        Terminal.prototype.write = function (data: string | Uint8Array, callback?: () => void) {
+          if (data !== screen || !callback) return write.call(this, data, callback);
+          write.call(this, data, () => {
+            trace.pending = true;
+            void hold.then(callback);
+          });
+        };
+      }
+    }, pending);
+
+    const strip = page.locator("[data-workspace-tab-strip]");
+    await strip.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.getByRole("menu", { name: "New tab" }).locator(".workspace-tab-menu-label")
+      .getByText("Codex", { exact: true }).click();
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, "__codexOpeningTrace").pending)).toBe(true);
+    const sessionId: string = await page.evaluate(() => Reflect.get(window, "__codexOpeningTrace").sessionId);
+    const pane = page.locator(`.terminal-pane[data-terminal-session-id="${sessionId}"]`);
+    await expect(pane.getByText("Opening terminal…", { exact: true })).toBeVisible();
+
+    await page.evaluate(async (sessionId) => {
+      // @ts-expect-error The dev server serves the source module.
+      const { exitHarnessTerminal } = await import("/src/harness/mock-ipc.ts");
+      await exitHarnessTerminal(sessionId, { exitCode: 1 });
+    }, sessionId);
+    const failure = pane.locator(".terminal-exit-card").getByText("Process exited (1)", { exact: true });
+    await expect(failure).toBeVisible();
+    await expect(pane).toHaveAttribute("data-terminal-scene-complete", "false");
+    await expect(pane.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
+
+    if (pending === "attach timeout") {
+      const attachCalls = () => page.evaluate(() => Reflect.get(window, "__codexOpeningTrace").attachCalls);
+      await expect.poll(attachCalls).toBeGreaterThanOrEqual(2);
+      const callsBeforeTimeout = await attachCalls();
+      await page.clock.fastForward(10_500);
+      await expect.poll(attachCalls).toBeGreaterThan(callsBeforeTimeout);
+      await page.clock.fastForward(10_500);
+      await expect(failure).toBeVisible();
+      await expect(page.getByText("Timed out while connecting to the terminal.", { exact: true })).toHaveCount(0);
+      return;
+    }
+
+    await page.evaluate(() => Reflect.get(window, "__codexOpeningTrace").release());
+    await expect(pane).toHaveAttribute("data-terminal-scene-complete", "true");
+    await expect(failure).toBeVisible();
+    await expect(pane.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
+  });
+}

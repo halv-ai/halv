@@ -976,6 +976,13 @@ export function TerminalPane({
         );
         for (const event of pendingEvents) handleEvent(event);
         setAttaching(false);
+        // Keep the process result if the session ended during attach.
+        if (
+          processEndedRef.current ||
+          pendingEvents.some((event) => event.kind !== "data")
+        ) {
+          return;
+        }
         callbacksRef.current.onAttachError(session.id, message);
         callbacksRef.current.onError(message);
       });
@@ -1092,7 +1099,7 @@ export function TerminalPane({
                 })}
               </span>
             ) : null}
-            {splitting || attaching ? (
+            {splitting || (attaching && !processEnded) ? (
               <span className="terminal-pane-opening" role="status">
                 {t("Opening terminal…")}
               </span>
