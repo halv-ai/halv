@@ -21,6 +21,9 @@ env:
   LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
+    - When Codex or another CLI exits while a terminal pane is still attaching, the pane no longer stays on "Opening terminal…". Halv clears the loading state and keeps the exit error visible.
+
+    ## 1.0.8
     - Claude Code can resume in the same terminal pane on another connected Claude account after reaching a usage limit. Below the final threshold, account rotation waits for the active turn to finish. Halv keeps partial output available when it cannot safely resume.
     - When Codex reaches its usage limit in the terminal, Halv shows a notice. Automatic continuation between the Claude Code and Codex terminal CLIs remains unavailable.
     - The conversation and composer have a denser console layout, with updates to the sidebar, workspace tabs, and diff review.
