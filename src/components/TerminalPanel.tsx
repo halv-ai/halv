@@ -1199,6 +1199,9 @@ export function TerminalPanel({
     restoreReadyKey,
     restoredPanes,
     resumeFallbackPanes,
+    // A resume ends after its last binding update. Run again when it
+    // ends so the write skipped during the resume is not lost.
+    resumingSessionIds,
     savesPanes,
     sessions,
     storageKey,

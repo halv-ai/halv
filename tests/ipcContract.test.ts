@@ -123,8 +123,12 @@ test("fixture blocks cross-provider terminal continuation before stopping or lau
     ["claude", "codex", /subscription-only usage/],
     ["codex", "claude", /subscription account used for the refused turn/],
   ] as const) {
+    // An explicit Claude account is pinned to the pane and must exist in the
+    // wallet. This fixture has no accounts, so the source pane uses the
+    // active account. The continuation still names the destination account.
+    const source = from === "claude" ? { ...launch.claude, accountId: undefined } : launch[from];
     const pane = await mock.invoke<{ id: string; cliSessionId: string; status: string }>(
-      "agent_terminal_create", { ...launch[from], cwd: "/fixture/repo", conversationId: "audit-api" },
+      "agent_terminal_create", { ...source, cwd: "/fixture/repo", conversationId: "audit-api" },
     );
     assert.equal(pane.status, "running");
     const sessions = await mock.invoke("agent_session_list");
