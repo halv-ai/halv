@@ -92,6 +92,7 @@ pub(super) fn identity_from_auth(contents: &str) -> Option<AccountIdentity> {
     let plan = text(auth_claims.and_then(|claims| claims.get("chatgpt_plan_type")));
     Some(AccountIdentity {
         email,
+        claude_account_uuid: None,
         organization_id: account_id,
         organization_name: workspace,
         plan,

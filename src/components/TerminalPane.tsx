@@ -70,6 +70,7 @@ type TerminalPaneProps = {
   displayStatus: AgentSessionStatus | TerminalSession["status"];
   restoredScrollback?: string;
   resumeFailure: { exitCode: number | null } | null;
+  pinnedResumeError?: string;
   resuming: boolean;
   retryingSupervisor: boolean;
   session: TerminalSession;
@@ -296,6 +297,7 @@ export function TerminalPane({
   displayStatus,
   restoredScrollback,
   resumeFailure,
+  pinnedResumeError,
   resuming,
   retryingSupervisor,
   session,
@@ -1218,7 +1220,9 @@ export function TerminalPane({
                         })}
                 </strong>
               </div>
-              {resumeFailure ? (
+              {pinnedResumeError ? (
+                <p className="terminal-exit-message">{pinnedResumeError}</p>
+              ) : resumeFailure ? (
                 <p className="terminal-exit-message">
                   {t("The resumed process exited with code {exitCode}.", {
                     exitCode: resumeFailure.exitCode ?? "?",

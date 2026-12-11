@@ -252,7 +252,7 @@ export function panelOwnsContinuationSource(
 }
 
 export type PaneSessionAgent = {
-  session: Pick<AgentSessionEntry["session"], "id" | "cliSessionId">;
+  session: Pick<AgentSessionEntry["session"], "id" | "cliSessionId" | "pinnedAccountId">;
 };
 
 export function reconcileListedTerminalPanes(
@@ -275,8 +275,10 @@ export function reconcileListedTerminalPanes(
     let createdPane = false;
     if (paneId) claimedPaneIds.add(paneId);
     if (!paneId) {
+      // Pinned replacements are reconciled by their durable launch link,
+      // never by the provider's CLI id alone (which can be shared).
       const cliSessionId = agentEntries.find(
-        (entry) => entry.session.id === row.id,
+        (entry) => entry.session.id === row.id && !entry.session.pinnedAccountId,
       )?.session.cliSessionId;
       const savedPane = cliSessionId
         ? Object.entries(restoredPanes).find(

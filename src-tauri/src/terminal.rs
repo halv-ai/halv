@@ -30,13 +30,18 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[cfg(unix)]
+use tauri::Manager;
 use tauri::{AppHandle, Emitter};
 
 mod input;
+mod restore_list;
+pub(crate) use restore_list::TerminalRestoreSource;
+use restore_list::{restore_scope_matches, TerminalList, TerminalRestoreRequest};
 #[cfg(unix)]
 mod unconfirmed_opens;
 #[cfg(unix)]
-use unconfirmed_opens::{FileJournalStore, UnconfirmedOpen, UnconfirmedOpenJournal};
+use unconfirmed_opens::{FileJournalStore, OpenState, UnconfirmedOpen, UnconfirmedOpenJournal};
 
 use input::{InputGate, InputOrder, InputQueue, InputRequest, InputSink};
 pub(crate) use input::{TerminalInputReservation, TerminalInputStamp};
@@ -54,8 +59,7 @@ const TERMINALS_STOPPING_ERROR: &str = "terminals are stopping";
 /// transcript keeps the history. The same Claude conversation does not start
 /// again until the supervisor that received the open settles it. The panel
 /// translates this exact text (`src/agentSessions.ts`).
-#[cfg(unix)]
-const UNCONFIRMED_OPEN_ERROR: &str = "Halv is waiting for the terminal supervisor to confirm whether the continued Claude session started. Its history is saved. Select Resume to check again; Halv starts it only once.";
+pub(crate) const UNCONFIRMED_OPEN_ERROR: &str = "Halv is waiting for the terminal supervisor to confirm whether the continued Claude session started. Its history is saved. Select Resume to check again; Halv starts it only once.";
 /// The supervisor confirmed that a continuation with a lost reply did not
 /// start, and that it will not start later.
 #[cfg(unix)]
@@ -671,6 +675,9 @@ impl Drop for CloseGuard<'_> {
 
 struct ManagedTerminal {
     record: Mutex<TerminalSession>,
+    // This Open must have a committed SQLite pin before scoped publication.
+    // In-process terminals have no supervisor journal to carry this fact.
+    requires_claude_pin: bool,
     output: Mutex<ScrollbackRing>,
     // Keep the gate when the input queue or output connection changes.
     input_gate: InputGate,
@@ -933,6 +940,8 @@ pub(crate) struct TerminalSpawnRequest {
     /// journal of unconfirmed continuations is unreadable, only a resume
     /// waits: a new conversation cannot have a lost continuation.
     pub agent_resumes_cli_session: bool,
+    /// A pinned resume must not fall back to a second Open or local spawn.
+    pub journal_agent_open: bool,
 }
 
 impl TerminalManager {
@@ -1095,7 +1104,7 @@ impl TerminalManager {
     /// Drops a settled open. A failed save keeps the entry in memory and on
     /// disk, and the next launch of the conversation settles it again.
     #[cfg(unix)]
-    fn settle_unconfirmed_open(&self, id: &str) {
+    pub(crate) fn settle_unconfirmed_open(&self, id: &str) {
         self.unconfirmed_opens
             .settle(id)
             .unwrap_or_else(|error| eprintln!("{error}"));
@@ -1405,12 +1414,74 @@ impl TerminalManager {
     }
 
     #[cfg(unix)]
+    pub(crate) fn check_open_recovery_policy(
+        &self,
+        cli_id: &str,
+        storage: &Storage,
+    ) -> TerminalResult<()> {
+        let opens = self.unconfirmed_opens.opens_of(cli_id);
+        if opens
+            .iter()
+            .any(|open| !Self::has_confirmed_claude_pin(&open.id, storage))
+            && !storage
+                .terminal_claude_open_intent(cli_id)
+                .is_ok_and(|intent| intent.is_some())
+        {
+            // An older journal can prove that a process might have started,
+            // but not which destination or billing policy it used. Neither
+            // its exit nor cancellation allows a fallback to the old account.
+            return Err(UNCONFIRMED_OPEN_ERROR.to_string());
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn has_confirmed_claude_pin(id: &str, storage: &Storage) -> bool {
+        storage
+            .terminal_claude_pin(id)
+            .is_ok_and(|pin| pin.is_some())
+    }
+
+    #[cfg(unix)]
+    fn can_publish(&self, terminal: &TerminalSession, storage: &Storage) -> bool {
+        match self.unconfirmed_opens.open_state(&terminal.id) {
+            OpenState::Clear => true,
+            OpenState::Pending => Self::has_confirmed_claude_pin(&terminal.id, storage),
+            // Only the native Claude launcher journals an Open. Supervisor
+            // metadata is set by Halv, not by the child. Other terminals
+            // cannot be the hidden replacement.
+            OpenState::Unknown if terminal.agent_kind.as_deref() != Some("claude") => true,
+            // The journal lost its IDs. Require the exact committed row,
+            // not a match by Claude ID. #157 saves that row and its pin in
+            // one transaction. A legacy launch may have a row without a pin.
+            OpenState::Unknown => storage.get_agent_session(&terminal.id).is_ok_and(|row| {
+                row.is_some_and(|row| {
+                    row.agent_kind == "claude"
+                        && row.mode == "terminal_embedded"
+                        && row.cwd == terminal.cwd
+                        && row.project_id == terminal.project_id
+                        && row.conversation_id == terminal.conversation_id
+                })
+            }),
+        }
+    }
+
+    #[cfg(unix)]
+    fn list_published(&self, storage: &Storage) -> Vec<TerminalSession> {
+        self.list()
+            .into_iter()
+            .filter(|row| self.can_publish(row, storage))
+            .collect()
+    }
+
+    #[cfg(unix)]
     pub fn adopt_supervised_sessions(&self, app: &AppHandle) {
         let app_version = app.package_info().version.to_string();
         if let Err(error) = self.adopt_supervised_sessions_with_sink(
             &app_version,
             terminal_event_sink(app),
             supervisor_connection_event_sink(app),
+            |row| self.can_publish(row, &app.state::<Storage>()),
         ) {
             eprintln!("failed to adopt supervised terminals: {error}");
         }
@@ -1566,6 +1637,7 @@ impl TerminalManager {
         app_version: &str,
         sink: TerminalEventSink,
         supervisor_sink: SupervisorConnectionEventSink,
+        can_publish: impl Fn(&TerminalSession) -> bool,
     ) -> TerminalResult<()> {
         let app_data_dir = self.supervisor_app_data_dir()?;
         let socket = crate::supervisor_link::socket_path(&app_data_dir);
@@ -1596,6 +1668,11 @@ impl TerminalManager {
                 }
             };
             apply_supervisor_summary(&mut record, &summary);
+            // An accepted Open proves a process exists, not that it owns
+            // the pane. Do not attach it or emit its events without proof.
+            if !can_publish(&record) {
+                continue;
+            }
             match summary.status {
                 SessionStatus::Running => {
                     let attach_socket = socket.clone();
@@ -1679,6 +1756,7 @@ impl TerminalManager {
     {
         let managed = Arc::new(ManagedTerminal {
             record: Mutex::new(record),
+            requires_claude_pin: false,
             output: Mutex::new(ScrollbackRing::new(MAX_SCROLLBACK_BYTES)),
             closing: AtomicBool::new(false),
             #[cfg(unix)]
@@ -1746,6 +1824,32 @@ impl TerminalManager {
             .collect::<Vec<_>>();
         rows.sort_by(|left, right| right.started_at.cmp(&left.started_at));
         rows
+    }
+
+    // The caller holds the pane account gate. A new binding cannot appear
+    // between this snapshot and deletion. Hold the layout lock for the same reason.
+    pub(crate) fn with_claude_pane_references<T>(
+        &self,
+        operation: impl FnOnce(&[String], &[String]) -> TerminalResult<T>,
+    ) -> TerminalResult<T> {
+        let live = self.list();
+        #[cfg(unix)]
+        let unconfirmed = self
+            .unconfirmed_opens
+            .unsettled_cli_ids()
+            .ok_or(crate::wallet::CLAUDE_ACCOUNT_PANES_UNKNOWN)?;
+        #[cfg(not(unix))]
+        let unconfirmed = [];
+        let persistence = self
+            .persistence
+            .lock()
+            .expect("terminal persistence lock poisoned");
+        let mut ids = persistence.saved_session_ids().map_err(|error| {
+            eprintln!("wallet: could not verify saved terminal state: {error}");
+            crate::wallet::CLAUDE_ACCOUNT_PANES_UNKNOWN.to_string()
+        })?;
+        ids.extend(live.into_iter().map(|session| session.id));
+        operation(&ids, &unconfirmed)
     }
 
     pub(crate) fn session(&self, id: &str) -> TerminalResult<TerminalSession> {
@@ -2478,6 +2582,7 @@ pub fn terminal_open(
             shell_tab_id,
             agent_cli_session_id: None,
             agent_resumes_cli_session: false,
+            journal_agent_open: false,
         },
     )
 }
@@ -2553,6 +2658,7 @@ pub fn terminal_duplicate(
             shell_tab_id: source.shell_tab_id,
             agent_cli_session_id: None,
             agent_resumes_cli_session: false,
+            journal_agent_open: false,
         },
     )
 }
@@ -2614,6 +2720,7 @@ fn plain_shell_request(source: ShellSource, cols: u16, rows: u16) -> TerminalSpa
         shell_tab_id: source.shell_tab_id,
         agent_cli_session_id: None,
         agent_resumes_cli_session: false,
+        journal_agent_open: false,
     }
 }
 
@@ -2722,6 +2829,7 @@ fn spawn_terminal_with(
     let agent_cli_session_id = request.agent_cli_session_id;
     #[cfg(unix)]
     let agent_resumes_cli_session = request.agent_resumes_cli_session;
+    let journal_open = command.clean_environment || request.journal_agent_open;
     #[cfg(not(unix))]
     let _ = (
         request.agent_cli_session_id,
@@ -2772,7 +2880,7 @@ fn spawn_terminal_with(
                 agent_resumes_cli_session,
             )?;
         }
-        let supervised = if let Some(message) = (!command.clean_environment)
+        let supervised = if let Some(message) = (!journal_open)
             .then(|| manager.fallback_message())
             .flatten()
         {
@@ -2788,6 +2896,7 @@ fn spawn_terminal_with(
                 supervisor_sink,
                 prelude.clone(),
                 agent_cli_session_id.clone(),
+                journal_open,
             )
         };
         match supervised {
@@ -2799,7 +2908,7 @@ fn spawn_terminal_with(
             // so no in-process terminal starts.
             // Do not retry an isolated open: a lost response does not mean
             // that the supervisor did not start the continuation prompt.
-            Err(error) if command.clean_environment || error == TERMINALS_STOPPING_ERROR => {
+            Err(error) if journal_open || error == TERMINALS_STOPPING_ERROR => {
                 return Err(error);
             }
             Err(error) => {
@@ -2814,7 +2923,7 @@ fn spawn_terminal_with(
         }
     }
 
-    spawn_in_process_terminal(manager, session, cwd, command, sink, prelude)
+    spawn_in_process_terminal(manager, session, cwd, command, sink, prelude, journal_open)
 }
 
 fn spawn_in_process_terminal(
@@ -2824,6 +2933,7 @@ fn spawn_in_process_terminal(
     command: ResolvedCommand,
     sink: TerminalEventSink,
     prelude: Option<TerminalPrelude>,
+    requires_claude_pin: bool,
 ) -> TerminalResult<TerminalSession> {
     let pty_system = native_pty_system();
     let pair = pty_system
@@ -2849,6 +2959,7 @@ fn spawn_in_process_terminal(
     session.pid = pid;
     let managed = Arc::new(ManagedTerminal {
         record: Mutex::new(session.clone()),
+        requires_claude_pin,
         output: Mutex::new(ScrollbackRing::new(MAX_SCROLLBACK_BYTES)),
         closing: AtomicBool::new(false),
         #[cfg(unix)]
@@ -2911,6 +3022,7 @@ fn spawn_supervised_terminal(
     supervisor_sink: SupervisorConnectionEventSink,
     prelude: Option<TerminalPrelude>,
     agent_cli_session_id: Option<String>,
+    journal_open: bool,
 ) -> TerminalResult<TerminalSession> {
     let meta = serde_json::to_value(&session)
         .map_err(|error| format!("failed to encode terminal metadata: {error}"))?;
@@ -2938,13 +3050,16 @@ fn spawn_supervised_terminal(
         rows: session.rows,
         meta,
     };
-    let summary = if command.clean_environment {
+    let summary = if journal_open {
         let id = session.id.clone();
         let cli_session_id = agent_cli_session_id.ok_or_else(|| {
             "Halv could not identify the Claude conversation to continue.".to_string()
         })?;
         let pending = std::cell::RefCell::new(None::<UnconfirmedOpen>);
         let opened = manager.with_supervisor(&app_version, |client| {
+            if client.negotiated_protocol() < 2 {
+                return Err("The terminal supervisor cannot confirm this launch. Restart Halv and try again.".into());
+            }
             // Saved before the request goes out, so a crash or a quit
             // before the reply still holds this conversation.
             let open = UnconfirmedOpen {
@@ -2976,10 +3091,10 @@ fn spawn_supervised_terminal(
             thread::sleep,
         );
         match outcome {
-            IsolatedOpen::Started(summary) => {
-                manager.settle_unconfirmed_open(&id);
-                summary
-            }
+            // The launcher settles this entry after it has saved the
+            // confirmed agent binding. A crash before that save must not
+            // leave an untracked child that another restore could duplicate.
+            IsolatedOpen::Started(summary) => summary,
             IsolatedOpen::Refused(error) => {
                 manager.settle_unconfirmed_open(&id);
                 return Err(error);
@@ -3001,6 +3116,7 @@ fn spawn_supervised_terminal(
     apply_supervisor_summary(&mut session, &summary);
     let managed = Arc::new(ManagedTerminal {
         record: Mutex::new(session.clone()),
+        requires_claude_pin: journal_open,
         output: Mutex::new(ScrollbackRing::new(MAX_SCROLLBACK_BYTES)),
         closing: AtomicBool::new(false),
         #[cfg(unix)]
@@ -3885,20 +4001,59 @@ fn unattachable_supervisor_session(error: &str) -> bool {
     supervisor_not_found(error) || error == "terminal session is not running"
 }
 
+fn restore_panel_bindings(
+    scope: &str,
+    panel: &mut TerminalPanelState,
+    storage: &Storage,
+) -> TerminalResult<()> {
+    let mut claimed = panel
+        .panes
+        .iter()
+        .map(|pane| pane.session_id.clone())
+        .collect::<std::collections::HashSet<_>>();
+    for pane in &mut panel.panes {
+        if pane.agent_kind.as_deref() != Some("claude") {
+            continue;
+        }
+        let source = TerminalRestoreSource::from(&*pane);
+        if !restore_scope_matches(scope, &source) {
+            continue;
+        }
+        let successor = storage
+            .with_terminal_restore_read(|db| db.claude_chain(&source))
+            .map_err(|error| format!("failed to read saved Claude pane binding: {error}"))?
+            .into_iter()
+            .find(|link| link.valid && link.leaf && link.id != source.session_id)
+            .and_then(|link| Some((link.id, link.cli_id?)));
+        if let Some((successor, cli_id)) = successor {
+            if !claimed.insert(successor.clone()) {
+                continue;
+            }
+            pane.session_id = successor;
+            pane.cli_session_id = Some(cli_id);
+            // Scrollback belongs to a launch, not to its durable pane ID.
+            pane.scrollback.clear();
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) fn terminal_restore_read(
     manager: tauri::State<'_, TerminalManager>,
+    storage: tauri::State<'_, Storage>,
     scope: String,
 ) -> TerminalResult<Option<TerminalPanelState>> {
     if scope.trim().is_empty() {
         return Err("terminal restore scope cannot be empty".to_string());
     }
-    let panel = manager
+    let mut panel = manager
         .persistence
         .lock()
         .expect("terminal persistence lock poisoned")
         .panel(&scope);
-    if let Some(panel) = &panel {
+    if let Some(panel) = &mut panel {
+        restore_panel_bindings(&scope, panel, &storage)?;
         log_restore_shape("read", &scope, &panel.layout, panel.panes.len());
     }
     Ok(panel)
@@ -4003,15 +4158,30 @@ pub(crate) fn terminal_restore_shell(
             shell_tab_id,
             agent_cli_session_id: None,
             agent_resumes_cli_session: false,
+            journal_agent_open: false,
         },
     )
 }
 
 #[tauri::command]
-pub fn terminal_list(
+pub(crate) fn terminal_list(
     manager: tauri::State<'_, TerminalManager>,
-) -> TerminalResult<Vec<TerminalSession>> {
-    Ok(manager.list())
+    storage: tauri::State<'_, Storage>,
+    restore: Option<TerminalRestoreRequest>,
+) -> TerminalResult<TerminalList> {
+    if let Some(restore) = restore {
+        if restore.scope.trim().is_empty() {
+            return Err("terminal restore scope cannot be empty".to_string());
+        }
+        return manager
+            .restore_list(&storage, &restore)
+            .map(TerminalList::Restore);
+    }
+    #[cfg(unix)]
+    let rows = manager.list_published(&storage);
+    #[cfg(not(unix))]
+    let rows = manager.list_published_in_process(&storage);
+    Ok(TerminalList::Rows(rows))
 }
 
 #[tauri::command]
@@ -5369,6 +5539,8 @@ mod tests {
         }
     }
 
+    mod restore_list_tests;
+
     #[cfg(unix)]
     fn insert_test_terminal(
         manager: &TerminalManager,
@@ -5379,6 +5551,7 @@ mod tests {
         output.append(scrollback.as_bytes());
         let session = Arc::new(ManagedTerminal {
             record: Mutex::new(record.clone()),
+            requires_claude_pin: false,
             output: Mutex::new(output),
             closing: AtomicBool::new(false),
             #[cfg(unix)]
@@ -5963,6 +6136,7 @@ mod tests {
             record.status = status.to_string();
             let session = Arc::new(ManagedTerminal {
                 record: Mutex::new(record),
+                requires_claude_pin: false,
                 output: Mutex::new(ScrollbackRing::new(MAX_SCROLLBACK_BYTES)),
                 closing: AtomicBool::new(false),
                 #[cfg(unix)]
@@ -7420,6 +7594,7 @@ mod tests {
             Arc::new(|_| {}),
             None,
             None,
+            false,
         )
         .expect("supervised terminal should open");
         let status = first.supervisor_status();
@@ -7455,6 +7630,7 @@ mod tests {
                 "integration-test",
                 Arc::new(|_| {}),
                 Arc::new(|_| {}),
+                |_| true,
             )
             .expect("running terminal should be adopted");
         wait_until("adopted output", Duration::from_secs(5), || {
@@ -7648,6 +7824,7 @@ mod tests {
             shell_command(&["-c", "printf HALV_AGENT_DONE; exit 0"]),
             Arc::new(|_| {}),
             None,
+            false,
         )
         .expect("the agent stand-in should start");
         wait_until("agent exit", Duration::from_secs(5), || {
@@ -7677,6 +7854,7 @@ mod tests {
                     shell_command(&[]),
                     Arc::new(|_| {}),
                     Some(continuation.prelude),
+                    false,
                 )
             })
             .expect("the continuation shell should start");
@@ -8494,6 +8672,15 @@ mod tests {
             id: &str,
             cli_session_id: &str,
         ) -> TerminalResult<TerminalSession> {
+            launch_unsettled(manager, id, cli_session_id)
+                .inspect(|_| manager.settle_unconfirmed_open(id))
+        }
+
+        fn launch_unsettled(
+            manager: &TerminalManager,
+            id: &str,
+            cli_session_id: &str,
+        ) -> TerminalResult<TerminalSession> {
             spawn_supervised_terminal(
                 manager,
                 continuation_record(id),
@@ -8504,6 +8691,7 @@ mod tests {
                 Arc::new(|_| {}),
                 None,
                 Some(cli_session_id.to_string()),
+                true,
             )
         }
 
@@ -8576,6 +8764,326 @@ mod tests {
             );
             assert_eq!(listed(&supervisor)[0].status, SessionStatus::Running);
             stop(&supervisor, id);
+        }
+
+        #[test]
+        fn adoption_requires_the_committed_pane_binding_after_open() {
+            use crate::storage::{AgentSessionRecord, TerminalClaudePin};
+
+            for committed in [false, true] {
+                for exited in [false, true] {
+                    let supervisor = Arc::new(InProcessSupervisor::new());
+                    let proxy = Proxy::start(&supervisor);
+                    let first = manager_on(&proxy);
+                    let db = proxy.dir.join("sessions.db");
+                    let storage = Storage::open(&db).unwrap();
+                    let id = "replacement";
+                    let child = launch_unsettled(&first, id, CLI_SESSION).unwrap();
+                    if exited {
+                        let closed = supervisor.connect(APP_VERSION).unwrap().close(id).unwrap();
+                        assert_eq!(closed.status, SessionStatus::Exited);
+                    }
+                    if committed {
+                        let row = AgentSessionRecord {
+                            id,
+                            agent_kind: "claude",
+                            lane: "claude_subscription",
+                            mode: "terminal_embedded",
+                            ponytail_mode: None,
+                            project_id: None,
+                            conversation_id: None,
+                            cwd: "/tmp",
+                            cli_session_id: Some(CLI_SESSION),
+                            custom_title: None,
+                            default_title: "Claude 1",
+                            generated_title: None,
+                            ai_vault_title: None,
+                            ai_vault_session_id: None,
+                            generation: 0,
+                            status: "running",
+                            created_at: "2026-12-05T00:00:00Z",
+                            last_active_at: "2026-12-05T00:00:00Z",
+                            exit_code: None,
+                        };
+                        let pin = TerminalClaudePin {
+                            account_id: "test-b".into(),
+                            permission_mode: "read_only".into(),
+                            subscription_only: true,
+                        };
+                        storage
+                            .upsert_agent_session_launch(
+                                &row,
+                                Some("test-b"),
+                                None,
+                                Some(&pin),
+                                Some("old-layout"),
+                            )
+                            .unwrap();
+                    }
+                    drop(storage);
+                    let storage = Storage::open(&db).unwrap();
+                    let restarted = manager_on(&proxy);
+                    assert_eq!(
+                        restarted.check_open_recovery_policy(CLI_SESSION, &storage),
+                        if committed {
+                            Ok(())
+                        } else {
+                            Err(UNCONFIRMED_OPEN_ERROR.into())
+                        }
+                    );
+                    if !committed {
+                        let pin = TerminalClaudePin {
+                            account_id: "test-b".into(),
+                            permission_mode: "read_only".into(),
+                            subscription_only: true,
+                        };
+                        assert!(storage
+                            .record_terminal_claude_open_intent(CLI_SESSION, "old-layout", &pin)
+                            .unwrap());
+                        assert_eq!(
+                            restarted.check_open_recovery_policy(CLI_SESSION, &storage),
+                            Ok(())
+                        );
+                    }
+                    restarted
+                        .adopt_supervised_sessions_with_sink(
+                            APP_VERSION,
+                            Arc::new(|_| {}),
+                            Arc::new(|_| {}),
+                            |row| restarted.can_publish(row, &storage),
+                        )
+                        .unwrap();
+                    assert_eq!(restarted.list().len(), usize::from(committed && !exited));
+                    assert_eq!(
+                        storage
+                            .latest_terminal_claude_binding("old-layout")
+                            .unwrap(),
+                        if committed { id } else { "old-layout" }
+                    );
+                    if committed && !exited {
+                        assert_eq!(restarted.session(id).unwrap().pid, child.pid);
+                        assert_eq!(listed(&supervisor).len(), 1);
+                        assert_eq!(
+                            restarted.settle_unconfirmed_opens(
+                                APP_VERSION,
+                                Some(CLI_SESSION),
+                                true
+                            ),
+                            Err(RUNNING_CONTINUATION_ERROR.into())
+                        );
+                    } else {
+                        assert_eq!(
+                            restarted.settle_unconfirmed_opens(
+                                APP_VERSION,
+                                Some(CLI_SESSION),
+                                true
+                            ),
+                            Ok(())
+                        );
+                        assert!(listed(&supervisor).is_empty());
+                    }
+                    stop(&supervisor, id);
+                }
+            }
+        }
+
+        #[test]
+        fn unreadable_journal_hides_only_unproven_terminals_across_restarts() {
+            use crate::storage::{AgentSessionRecord, TerminalClaudePin};
+
+            let supervisor = Arc::new(InProcessSupervisor::new());
+            let proxy = Proxy::start(&supervisor);
+            let first = manager_on(&proxy);
+            let db = proxy.dir.join("sessions.db");
+            let source = "old-layout";
+            let replacement = "uncommitted-replacement";
+            let neighbor = "unrelated-shell";
+            let meta = continuation_record(replacement);
+            let scope = &format!(
+                "halv.terminal-layout.v1:conversation:{}",
+                meta.conversation_id.as_deref().unwrap()
+            );
+            let pin = TerminalClaudePin {
+                account_id: "test-b".into(),
+                permission_mode: "read_only".into(),
+                subscription_only: true,
+            };
+            let row = |id| AgentSessionRecord {
+                id,
+                agent_kind: "claude",
+                lane: "claude_subscription",
+                mode: "terminal_embedded",
+                ponytail_mode: None,
+                project_id: meta.project_id,
+                conversation_id: meta.conversation_id.as_deref(),
+                cwd: &meta.cwd,
+                cli_session_id: Some(CLI_SESSION),
+                custom_title: None,
+                default_title: "Claude 1",
+                generated_title: None,
+                ai_vault_title: None,
+                ai_vault_session_id: None,
+                generation: 0,
+                status: if id == source { "exited" } else { "running" },
+                created_at: "2026-12-05T00:00:00Z",
+                last_active_at: "2026-12-05T00:00:00Z",
+                exit_code: None,
+            };
+            let layout =
+                serde_json::json!({"tabs": [{"id": "pane-tab", "paneId": "logical-pane"}]});
+            let mut persisted = TerminalPersistence::open(&proxy.dir).unwrap();
+            persisted
+                .save_panel(
+                    scope.into(),
+                    layout.clone(),
+                    vec![serde_json::from_value(serde_json::json!({
+                        "paneId": "logical-pane", "sessionId": source,
+                        "projectId": meta.project_id, "conversationId": meta.conversation_id,
+                        "projectName": "fixture", "cwd": meta.cwd, "executionProfile": "full_access",
+                        "agentKind": "claude", "laneKind": "claude_subscription",
+                        "cliSessionId": CLI_SESSION, "cols": 80, "rows": 24,
+                    }))
+                    .unwrap()],
+                    &HashMap::new(),
+                )
+                .unwrap();
+            let storage = Storage::open(&db).unwrap();
+            storage
+                .ensure_conversation(meta.conversation_id.clone(), "Fixture", "sonnet", None)
+                .unwrap();
+            storage.upsert_agent_session(&row(source)).unwrap();
+            assert!(storage
+                .record_terminal_claude_open_intent(CLI_SESSION, source, &pin)
+                .unwrap());
+            let child = launch_unsettled(&first, replacement, CLI_SESSION).unwrap();
+            let shell = spawn_supervised_terminal(
+                &first,
+                test_terminal_record(neighbor, None, "running", None),
+                Path::new("/tmp"),
+                ResolvedCommand {
+                    program: PathBuf::from("/bin/cat"),
+                    args: Vec::new(),
+                    env: Vec::new(),
+                    env_remove: Vec::new(),
+                    clean_environment: false,
+                },
+                APP_VERSION.to_string(),
+                Arc::new(|_| {}),
+                Arc::new(|_| {}),
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+            let journal_path = proxy.dir.join(unconfirmed_opens::UNCONFIRMED_OPENS_FILE);
+            let unreadable = b"{\"opens\":[";
+            std::fs::write(&journal_path, unreadable).unwrap();
+            drop(storage);
+            drop(first);
+
+            for committed in [false, true] {
+                let storage = Storage::open(&db).unwrap();
+                if committed {
+                    // Do not save the renderer's new layout. Also exercise
+                    // reconstruction from the quarantine file alone.
+                    std::fs::remove_file(&journal_path).unwrap();
+                    storage
+                        .upsert_agent_session_launch(
+                            &row(replacement),
+                            Some("test-b"),
+                            None,
+                            Some(&pin),
+                            Some(source),
+                        )
+                        .unwrap();
+                }
+                let restarted = manager_on(&proxy);
+                restarted
+                    .adopt_supervised_sessions_with_sink(
+                        APP_VERSION,
+                        Arc::new(|_| {}),
+                        Arc::new(|_| {}),
+                        |row| restarted.can_publish(row, &storage),
+                    )
+                    .unwrap();
+
+                assert_eq!(restarted.session(neighbor).unwrap().pid, shell.pid);
+                assert_eq!(
+                    restarted.session(replacement).ok().map(|row| row.pid),
+                    committed.then_some(child.pid)
+                );
+                assert_eq!(
+                    restarted.list_published(&storage).len(),
+                    if committed { 2 } else { 1 }
+                );
+                assert_eq!(
+                    storage.latest_terminal_claude_binding(source).unwrap(),
+                    if committed { replacement } else { source }
+                );
+                assert_eq!(
+                    storage.terminal_claude_open_intent(CLI_SESSION).unwrap(),
+                    (!committed).then_some((
+                        source.into(),
+                        TerminalClaudePin {
+                            account_id: pin.account_id.clone(),
+                            permission_mode: pin.permission_mode.clone(),
+                            subscription_only: pin.subscription_only,
+                        }
+                    ))
+                );
+                let mut panel = TerminalPersistence::open(&proxy.dir)
+                    .unwrap()
+                    .panel(scope)
+                    .unwrap();
+                assert_eq!(panel.panes[0].session_id, source);
+                let mut wrong_owner = panel.clone();
+                restore_panel_bindings(
+                    "halv.terminal-layout.v1:conversation:other",
+                    &mut wrong_owner,
+                    &storage,
+                )
+                .unwrap();
+                assert_eq!(wrong_owner, panel);
+                let mut wrong_cwd = panel.clone();
+                wrong_cwd.panes[0].cwd.push_str("/other");
+                restore_panel_bindings(scope, &mut wrong_cwd, &storage).unwrap();
+                assert_eq!(wrong_cwd.panes[0].session_id, source);
+
+                restore_panel_bindings(scope, &mut panel, &storage).unwrap();
+                assert_eq!(panel.layout, layout);
+                assert_eq!(panel.panes.len(), 1);
+                assert_eq!(
+                    panel.panes[0].session_id,
+                    if committed { replacement } else { source }
+                );
+                assert_eq!(panel.panes[0].cli_session_id.as_deref(), Some(CLI_SESSION));
+                assert_eq!(panel.panes[0].pane_id, "logical-pane");
+                assert_eq!(persisted.panel(scope).unwrap().panes[0].session_id, source);
+                assert_eq!(
+                    restarted.settle_unconfirmed_opens(APP_VERSION, Some(CLI_SESSION), true),
+                    Err(UNKNOWN_OPENS_ERROR.into())
+                );
+                assert_eq!(
+                    restarted.with_claude_pane_references(|_, _| Ok(())),
+                    Err(crate::wallet::CLAUDE_ACCOUNT_PANES_UNKNOWN.into())
+                );
+                assert_eq!(listed(&supervisor).len(), 2);
+                assert_eq!(proxy.cancels(), 0);
+                let quarantined = unreadable_journals(&proxy.dir);
+                assert_eq!(quarantined.len(), 1);
+                assert_eq!(quarantined[0].1, unreadable);
+            }
+            wait_until("fake CLI output", TEST_TIMEOUT, || {
+                scrollback(&supervisor, replacement).contains(CONTINUE_PROMPT)
+            });
+            assert_eq!(
+                scrollback(&supervisor, replacement)
+                    .matches(CONTINUE_PROMPT)
+                    .count(),
+                1
+            );
+            stop(&supervisor, replacement);
+            stop(&supervisor, neighbor);
         }
 
         #[test]

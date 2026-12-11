@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import { commandNames, type PendingHandoff } from "../src/ipc.ts";
 import { createUxAuditHarnessMock, fixtureCommandHandlers } from "../src/harness/mock-ipc.ts";
@@ -123,8 +123,12 @@ test("fixture blocks cross-provider terminal continuation before stopping or lau
     ["claude", "codex", /subscription-only usage/],
     ["codex", "claude", /subscription account used for the refused turn/],
   ] as const) {
+    // An explicit Claude account is pinned to the pane and must exist in the
+    // wallet. This fixture has no accounts, so the source pane uses the
+    // active account. The continuation still names the destination account.
+    const source = from === "claude" ? { ...launch.claude, accountId: undefined } : launch[from];
     const pane = await mock.invoke<{ id: string; cliSessionId: string; status: string }>(
-      "agent_terminal_create", { ...launch[from], cwd: "/fixture/repo", conversationId: "audit-api" },
+      "agent_terminal_create", { ...source, cwd: "/fixture/repo", conversationId: "audit-api" },
     );
     assert.equal(pane.status, "running");
     const sessions = await mock.invoke("agent_session_list");
@@ -171,6 +175,68 @@ test("fixture signs in to a retained external account without changing its id or
   assert.equal(account?.email, placeholder.email);
   assert.ok(!account?.needsSignIn);
   assert.equal(account?.managed, true);
+});
+
+test("fixture resumes an explicit Claude pane by its previous terminal ID, not the active account", async (t: TestContext) => {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { location: { search: "" } } });
+  t.after(() => {
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+  const mock = createUxAuditHarnessMock(readHarnessSelection("?scenario=normal"));
+  async function addClaudeAccount() {
+    const { pendingId } = await mock.invoke<{ pendingId: string }>("wallet_add_launch", { provider: "claude" });
+    await mock.invoke("wallet_add_finish", { provider: "claude", pendingId });
+    return pendingId;
+  }
+  const pinnedId = await addClaudeAccount();
+  const activeId = await addClaudeAccount();
+  const create = (args: Record<string, unknown> = {}) => mock.invoke<{
+    id: string; cliSessionId: string; accountId?: string; pinnedAccountId?: string;
+  }>("agent_terminal_create", {
+    agentKind: "claude", lane: { kind: "claudeSubscription" }, cwd: "/tmp/project", ...args,
+  });
+  const original = await create({ accountId: pinnedId });
+  assert.equal(original.pinnedAccountId, pinnedId);
+  const resumed = await create({ previousSessionId: original.id, resumeCliSessionId: original.cliSessionId });
+  assert.equal(resumed.pinnedAccountId, pinnedId);
+  assert.equal(resumed.cliSessionId, original.cliSessionId);
+
+  const system = await create({ accountId: "system" });
+  assert.equal(system.pinnedAccountId, "system");
+  const continued = await create({
+    previousSessionId: original.id,
+    resumeCliSessionId: original.cliSessionId,
+    accountId: activeId,
+    limitContinuation: "resume",
+    limitRefusalUuid: "fixture-refusal-uuid",
+  });
+  assert.equal(continued.pinnedAccountId, activeId);
+
+  const implicit = await create();
+  assert.equal(implicit.accountId, activeId);
+  assert.equal(implicit.pinnedAccountId, undefined);
+  const checkRestart = (sessionId: string, accountId?: string) =>
+    mock.invoke<{ blocker: string | null }>("wallet_restart_check", { sessionId, accountId });
+  await assert.rejects(checkRestart(original.id), { message: "claude_pane_has_pinned_account" });
+  assert.equal((await checkRestart(implicit.id)).blocker, null);
+  assert.equal((await checkRestart(original.id, activeId)).blocker, null);
+  const older = await create({ previousSessionId: "legacy-id", resumeCliSessionId: "legacy-cli-id" });
+  assert.equal(older.accountId, activeId);
+  assert.equal(older.pinnedAccountId, undefined);
+
+  const removePinned = () => mock.invoke("wallet_remove", { provider: "claude", accountId: pinnedId });
+  await assert.rejects(removePinned(), { message: "claude_account_has_saved_panes" });
+  await mock.invoke("terminal_close", { sessionId: original.id });
+  await mock.invoke("terminal_forget", { sessionId: original.id });
+  await mock.invoke("terminal_close", { sessionId: resumed.id });
+  await mock.invoke("terminal_forget", { sessionId: resumed.id });
+  await removePinned();
+  await assert.rejects(create({ previousSessionId: resumed.id, resumeCliSessionId: resumed.cliSessionId }),
+    { message: "pinned_claude_account_unavailable" });
+  const wallet = await mock.invoke<WalletState>("wallet_list");
+  assert.equal(wallet.claude.activeId, activeId);
 });
 
 test("fixture Add account signs the CLI lane in, as Rust does", async () => {

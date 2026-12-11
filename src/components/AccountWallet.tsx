@@ -108,7 +108,14 @@ export function AccountWalletList({
     try {
       await walletStore.remove(provider, account.id);
     } catch (cause) {
-      setError(errorText(cause));
+      const code = errorText(cause);
+      if (code === "claude_account_has_saved_panes") {
+        setError(t("This account is in use by a Claude pane. Close the pane before removing the account."));
+      } else if (code === "claude_account_panes_unknown") {
+        setError(t("Halv could not check saved Claude panes. The account was not removed."));
+      } else {
+        setError(code);
+      }
     } finally {
       setPendingKey(null);
     }

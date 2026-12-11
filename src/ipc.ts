@@ -915,7 +915,10 @@ export interface IpcContract {
   terminal_close: { args: TerminalAttachArgs; result: void };
   terminal_duplicate: { args: AgentTerminalDuplicateArgs; result: TerminalSession };
   terminal_forget: { args: TerminalAttachArgs; result: void };
-  terminal_list: { args: undefined; result: TerminalSession[] };
+  terminal_list: {
+    args: { restore: TerminalRestoreListRequest } | undefined;
+    result: TerminalSession[] | TerminalRestoreList;
+  };
   terminal_open: { args: TerminalOpenArgs; result: TerminalSession };
   terminal_rename: { args: TerminalRenameArgs; result: TerminalSession };
   terminal_set_shell_tab: { args: TerminalSetShellTabArgs; result: TerminalSession };
@@ -989,7 +992,27 @@ type CommandSuffix<K extends string> = K extends `${string}_${infer Suffix}`
 type CamelCase<S extends string> = S extends `${infer Head}_${infer Tail}`
   ? `${Head}${Capitalize<CamelCase<Tail>>}`
   : S;
-type CommandMethod<K extends CommandName> = IpcContract[K]["args"] extends undefined
+export type TerminalRestoreListRequest = {
+  scope: string;
+  sources: Array<{
+    sessionId: string;
+    cwd: string;
+    projectId: number | null;
+    conversationId: string | null;
+    cliSessionId: string | null;
+  }>;
+};
+
+export type TerminalRestoreList = {
+  rows: TerminalSession[];
+  bindings: Array<{ sourceSessionId: string; sessionId: string; cliSessionId: string }>;
+  heldSourceIds: string[];
+  pendingSourceIds: string[];
+};
+
+type CommandMethod<K extends CommandName> = K extends "terminal_list"
+  ? () => Promise<TerminalSession[]>
+  : IpcContract[K]["args"] extends undefined
   ? () => Promise<IpcContract[K]["result"]>
   : (args: IpcContract[K]["args"]) => Promise<IpcContract[K]["result"]>;
 type CommandGroup<P extends CommandPrefix<CommandName>> = {
@@ -1001,6 +1024,9 @@ type CommandGroup<P extends CommandPrefix<CommandName>> = {
 export type Ipc = {
   [P in CommandPrefix<CommandName>]: CommandGroup<P>;
 } & {
+  terminal: {
+    listForRestore(restore: TerminalRestoreListRequest): Promise<TerminalRestoreList>;
+  };
   events: {
     listen<T>(event: string, handler: (payload: T) => void): Promise<() => void>;
   };
@@ -1354,6 +1380,8 @@ export function createIpc(transport: Transport): Ipc {
       : (args: IpcContract[typeof name]["args"]) =>
           transport.invoke(name, args);
   }
+  groups.terminal.listForRestore = (restore: TerminalRestoreListRequest) =>
+    transport.invoke("terminal_list", { restore }) as Promise<TerminalRestoreList>;
   return Object.assign(groups, {
     events: {
       listen: <T>(event: string, handler: (payload: T) => void) =>

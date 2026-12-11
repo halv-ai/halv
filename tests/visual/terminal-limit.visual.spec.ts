@@ -581,7 +581,25 @@ for (const auto of [false, true]) {
     await expect(source.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
     await expect(source.getByRole("button", { name: "Start fresh", exact: true })).toBeVisible();
     await expect(card(page, IDS.approval).getByRole("button", { name: /^Continue on/ })).toHaveCount(0);
-    expect(await page.evaluate(() => (window as Window & { __harnessTerminalCreateRequests?: string[] }).__harnessTerminalCreateRequests)).toEqual(["claude-plan-api-service"]);
+    const [continuation] = await launches(page);
+    expect(continuation).toMatchObject({
+      previousSessionId: IDS.approval,
+      limitContinuation: auto ? "resumeAndContinue" : "resume",
+    });
+    expect(await launches(page)).toHaveLength(1);
+
+    await source.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(source).toHaveCount(0);
+    const recovery = await launches(page);
+    expect(recovery).toHaveLength(2);
+    const retry = recovery[1];
+    expect(retry).toMatchObject({ previousSessionId: IDS.approval, resumeCliSessionId: "claude-plan-api-service" });
+    expect(retry.accountId).toBeUndefined();
+    expect(retry.initialPrompt).toBeUndefined();
+    expect(retry.limitContinuation).toBeUndefined();
+    expect(retry.limitRefusalUuid).toBeUndefined();
+    expect(retry.automatic).toBeUndefined();
+    expect(await activeClaudeAccount(page)).toBe("native-claude-work");
   });
 }
 

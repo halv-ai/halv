@@ -11,15 +11,21 @@
 //! Legacy links stay in the registry until the user signs in again or removes them.
 
 mod claude;
+mod claude_reconnect;
 mod codex;
 mod files;
 mod launches;
+mod pinned_claude_resume;
 mod restart_check;
 
 pub(crate) use claude::read_keychain;
 pub(crate) use codex::eligible_subscription_plan;
+pub(crate) use pinned_claude_resume::{
+    pinned_claude_resume_account, with_current_pinned_claude_account,
+};
 
 use crate::agent_sessions::{AgentKind, AgentSessionManager, SessionLaneKind, SessionMode};
+use crate::storage::Storage;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -45,6 +51,35 @@ pub(crate) const WALLET_CHANGED_EVENT: &str = "wallet-changed";
 pub(crate) const SYSTEM_ACCOUNT_ID: &str = "system";
 
 static WALLET: Mutex<Option<Wallet>> = Mutex::new(None);
+// Order Open and its SQLite binding (or recovery intent) against Wallet
+// removal. Take this lock before the Wallet lock and never across an await.
+static CLAUDE_PANE_ACCOUNTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+const CLAUDE_ACCOUNT_HAS_SAVED_PANES: &str = "claude_account_has_saved_panes";
+pub(crate) const CLAUDE_ACCOUNT_PANES_UNKNOWN: &str = "claude_account_panes_unknown";
+
+pub(crate) fn lock_claude_pane_accounts() -> std::sync::MutexGuard<'static, Vec<String>> {
+    CLAUDE_PANE_ACCOUNTS
+        .lock()
+        .expect("Claude pane account lock poisoned")
+}
+
+// Limit continuation checks the destination before stopping the source.
+// Keep removal out of that stop-to-Open window without a lock across await.
+pub(crate) struct ClaudePaneDestinationHold(String);
+
+pub(crate) fn hold_claude_pane_destination(id: &str) -> ClaudePaneDestinationHold {
+    lock_claude_pane_accounts().push(id.to_owned());
+    ClaudePaneDestinationHold(id.to_owned())
+}
+
+impl Drop for ClaudePaneDestinationHold {
+    fn drop(&mut self) {
+        let mut accounts = lock_claude_pane_accounts();
+        if let Some(index) = accounts.iter().position(|id| id == &self.0) {
+            accounts.swap_remove(index);
+        }
+    }
+}
 /// Parsed Claude state files, keyed by path. See `cached_identity`.
 static CLAUDE_IDENTITIES: Mutex<Option<HashMap<PathBuf, CachedIdentity>>> = Mutex::new(None);
 /// The account folder of each agent pane. See `launches.rs`.
@@ -99,6 +134,7 @@ impl WalletProvider {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct AccountIdentity {
     pub email: String,
+    pub claude_account_uuid: Option<String>,
     /// Claude organization UUID, or ChatGPT account (workspace) ID.
     pub organization_id: Option<String>,
     pub organization_name: Option<String>,
@@ -194,6 +230,8 @@ impl ProviderRegistry {
 struct AccountRecord {
     id: String,
     email: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claude_account_uuid: Option<String>,
     #[serde(default)]
     organization_id: Option<String>,
     #[serde(default)]
@@ -222,6 +260,7 @@ impl AccountRecord {
         Self {
             id,
             email: identity.email,
+            claude_account_uuid: identity.claude_account_uuid,
             organization_id: identity.organization_id,
             organization_name: identity.organization_name,
             plan: identity.plan,
@@ -682,9 +721,12 @@ impl Wallet {
                 .accounts
                 .iter()
                 .map(|account| {
-                    let needs_sign_in = account.requires_sign_in();
+                    let requires_sign_in = account.requires_sign_in();
                     let home = self.account_home(provider, account);
-                    let missing = !needs_sign_in && !home.is_dir();
+                    let missing = !requires_sign_in && !home.is_dir();
+                    let needs_sign_in = requires_sign_in
+                        || (provider == WalletProvider::Claude
+                            && self.claude_reconnect_needed(account));
                     // Read the current login only from a native account folder.
                     let live = (!needs_sign_in && !missing)
                         .then(|| live_identity(provider, &home))
@@ -787,6 +829,14 @@ impl Wallet {
         if self.folder_owner(provider, id).is_some() {
             return Ok(true);
         }
+        if provider == WalletProvider::Claude {
+            if let Some(account) = target_account_id
+                .and_then(|target| self.find(provider, target))
+                .filter(|account| account.managed())
+            {
+                return self.finish_claude_reconnect(id, account);
+            }
+        }
         let home = self.home(provider, id);
         let Some(mut identity) = read_identity(provider, &home) else {
             return Ok(false);
@@ -875,6 +925,25 @@ impl Wallet {
             claude::delete_keychain_items(&self.home(provider, id));
         }
         files::remove_tree(&self.account_dir(provider, id))
+    }
+
+    fn remove_claude_pane_checked(
+        &mut self,
+        id: &str,
+        storage: &Storage,
+        pane_ids: &[String],
+        unconfirmed_cli_ids: &[String],
+    ) -> Result<(), String> {
+        if storage
+            .claude_account_has_pane_dependency(id, pane_ids, unconfirmed_cli_ids)
+            .map_err(|error| {
+                eprintln!("wallet: could not verify Claude pane dependencies: {error}");
+                CLAUDE_ACCOUNT_PANES_UNKNOWN.to_string()
+            })?
+        {
+            return Err(CLAUDE_ACCOUNT_HAS_SAVED_PANES.into());
+        }
+        self.remove(WalletProvider::Claude, id)
     }
 
     /// Removes an account, its folder, and the keychain items it owns. An
@@ -1354,14 +1423,15 @@ fn current_launch_homes() -> impl Fn(WalletProvider) -> Option<launches::LaunchH
 }
 
 /// The live agent panes in Halv's terminals that run another account than
-/// the active account. Chat sessions and external terminals cannot restart
-/// in place, so they never count.
+/// the active account. Explicitly pinned panes, chat sessions, and external
+/// terminals never participate in a restart on the global account.
 fn stale_sessions(manager: &AgentSessionManager) -> Vec<WalletStaleSession> {
     let live = manager
         .list()
         .into_iter()
         .filter(|session| {
             session.mode == SessionMode::TerminalEmbedded
+                && session.pinned_account_id.is_none()
                 && matches!(
                     session.status.as_str(),
                     "starting" | "running" | "waiting_input"
@@ -1696,6 +1766,39 @@ pub(crate) fn shell_environment() -> AccountEnvironment {
     environment
 }
 
+pub(crate) fn ensure_claude_pane_launch_account(expected: &SessionAccount) -> Result<(), String> {
+    with_wallet(|wallet| wallet.ensure_claude_pane_launch_account(expected))
+}
+
+impl Wallet {
+    fn ensure_claude_pane_launch_account(
+        &mut self,
+        expected: &SessionAccount,
+    ) -> Result<(), String> {
+        let unavailable = || "pinned_claude_account_unavailable".to_string();
+        if expected.provider != WalletProvider::Claude || !expected.pinned {
+            return Err(unavailable());
+        }
+        let id = expected.id.as_deref().ok_or_else(unavailable)?;
+        if id == SYSTEM_ACCOUNT_ID {
+            return Ok(());
+        }
+        let ActiveHome::Managed(home) = self
+            .selected_home(WalletProvider::Claude, id)
+            .map_err(|_| unavailable())?
+        else {
+            return Err(unavailable());
+        };
+        if !expected
+            .claude_credential_location()
+            .is_some_and(|(path, _)| path == home)
+        {
+            return Err(unavailable());
+        }
+        self.retain_claude_account_uuid(id, &home)
+    }
+}
+
 /// Identity and resolved config checked before the async subscription preflight.
 #[derive(PartialEq)]
 pub(crate) struct ClaudeLimitDestination {
@@ -1842,6 +1945,12 @@ pub async fn wallet_restart_check(
         .into_iter()
         .find(|session| session.id == session_id)
         .ok_or_else(|| "The agent session is gone.".to_string())?;
+    // A pin belongs to this launch ID and is never changed in place.
+    // A replacement has a new ID. Do not authorize a stop on this ID by
+    // checking the global account, even if the renderer still has an offer.
+    if account_id.is_none() && session.pinned_account_id.is_some() {
+        return Err("claude_pane_has_pinned_account".into());
+    }
     let Some(provider) = subscription_provider(session.agent_kind, session.lane_kind) else {
         return Err("This session does not use an account from the wallet.".to_string());
     };
@@ -1985,13 +2094,33 @@ pub fn wallet_add_cancel(provider: WalletProvider, pending_id: String) -> Result
 #[tauri::command]
 pub async fn wallet_remove(
     app: AppHandle,
+    storage: State<'_, Storage>,
+    terminals: State<'_, crate::terminal::TerminalManager>,
     provider: WalletProvider,
     account_id: String,
 ) -> Result<WalletState, String> {
-    let state = with_wallet(|wallet| {
-        wallet.remove(provider, &account_id)?;
-        Ok(wallet.state())
-    })?;
+    let state = if provider == WalletProvider::Claude {
+        let accounts = lock_claude_pane_accounts();
+        if accounts.contains(&account_id) {
+            return Err(CLAUDE_ACCOUNT_HAS_SAVED_PANES.into());
+        }
+        with_wallet(|wallet| {
+            terminals.with_claude_pane_references(|pane_ids, unconfirmed_cli_ids| {
+                wallet.remove_claude_pane_checked(
+                    &account_id,
+                    &storage,
+                    pane_ids,
+                    unconfirmed_cli_ids,
+                )
+            })?;
+            Ok(wallet.state())
+        })?
+    } else {
+        with_wallet(|wallet| {
+            wallet.remove(provider, &account_id)?;
+            Ok(wallet.state())
+        })?
+    };
     emit_changed(&app, &state);
     Ok(state)
 }
@@ -2076,8 +2205,10 @@ impl Wallet {
 mod tests {
     use super::*;
     use serde_json::json;
+    mod claude_pane_removal_tests;
     mod legacy_wallet_tests;
     mod linked_reconnect_tests;
+    mod pinned_claude_resume_tests;
 
     struct Scratch(PathBuf);
 

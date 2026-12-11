@@ -709,6 +709,98 @@ impl From<rusqlite::Error> for StorageError {
 
 pub(crate) type StorageResult<T> = Result<T, StorageError>;
 
+pub(crate) struct TerminalRestoreRead<'a>(&'a Connection);
+
+pub(crate) struct TerminalRestoreLink {
+    pub(crate) id: String,
+    pub(crate) cli_id: Option<String>,
+    pub(crate) valid: bool,
+    pub(crate) leaf: bool,
+    pub(crate) has_intent: bool,
+}
+
+impl TerminalRestoreRead<'_> {
+    /// Walk all explicit links for suppression, but only a fully validated
+    /// path to the leaf can authorize a binding. UNION bounds a broken cycle.
+    pub(crate) fn claude_chain(
+        &self,
+        source: &crate::terminal::TerminalRestoreSource,
+    ) -> StorageResult<Vec<TerminalRestoreLink>> {
+        let mut statement = self.0.prepare_cached(
+            "WITH RECURSIVE bindings(id, cli_id, valid) AS (
+                SELECT ?1, launch.cli_session_id, COALESCE(
+                    launch.cwd = ?2 AND launch.project_id IS ?3 AND launch.conversation_id IS ?4
+                    AND launch.agent_kind = 'claude' AND launch.mode = 'terminal_embedded'
+                    AND launch.lane = 'claude_subscription' AND launch.cli_session_id <> ''
+                    AND (?5 IS NULL OR launch.cli_session_id = ?5), 0)
+                FROM (SELECT 1) LEFT JOIN agent_sessions launch ON launch.id = ?1
+                UNION
+                SELECT pin.session_id, source.cli_id, source.valid AND COALESCE(
+                    launch.cwd = ?2 AND launch.project_id IS ?3 AND launch.conversation_id IS ?4
+                    AND launch.agent_kind = 'claude' AND launch.mode = 'terminal_embedded'
+                    AND launch.lane = 'claude_subscription' AND launch.cli_session_id = source.cli_id
+                    AND launch.account_id = pin.account_id, 0)
+                FROM bindings source
+                JOIN terminal_claude_account_pins pin ON pin.replaces_session_id = source.id
+                LEFT JOIN agent_sessions launch ON launch.id = pin.session_id
+             )
+             SELECT b.id, b.cli_id, b.valid,
+                    NOT EXISTS (SELECT 1 FROM terminal_claude_account_pins pin WHERE pin.replaces_session_id = b.id),
+                    EXISTS (SELECT 1 FROM terminal_claude_open_intents intent
+                            WHERE intent.cli_session_id = b.cli_id AND intent.source_session_id = b.id)
+             FROM bindings b",
+        )?;
+        let links = statement
+            .query_map(
+                params![
+                    source.session_id,
+                    source.cwd,
+                    source.project_id,
+                    source.conversation_id,
+                    source.cli_session_id
+                ],
+                |row| {
+                    Ok(TerminalRestoreLink {
+                        id: row.get(0)?,
+                        cli_id: row.get(1)?,
+                        valid: row.get(2)?,
+                        leaf: row.get(3)?,
+                        has_intent: row.get(4)?,
+                    })
+                },
+            )?
+            .collect::<Result<_, _>>()?;
+        Ok(links)
+    }
+
+    pub(crate) fn has_claude_pin(&self, id: &str) -> StorageResult<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM terminal_claude_account_pins WHERE session_id = ?1)",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn has_exact_embedded_claude(
+        &self,
+        terminal: &crate::terminal::TerminalSession,
+    ) -> StorageResult<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM agent_sessions WHERE id = ?1 AND cwd = ?2
+                            AND project_id IS ?3 AND conversation_id IS ?4
+                            AND agent_kind = 'claude' AND mode = 'terminal_embedded')",
+            params![
+                terminal.id,
+                terminal.cwd,
+                terminal.project_id,
+                terminal.conversation_id
+            ],
+            |row| row.get(0),
+        )?)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct AgentMemorySessionCandidate {
     pub id: String,
@@ -727,6 +819,14 @@ pub struct Storage {
     session_token: session_token::SessionTokenVault,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TerminalClaudePin {
+    pub account_id: String,
+    pub permission_mode: String,
+    pub subscription_only: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct AgentSessionRecord<'a> {
     pub id: &'a str,
     pub agent_kind: &'a str,
@@ -1696,6 +1796,18 @@ impl Storage {
         account_id: Option<&str>,
         chat_launch: Option<(&str, &str)>,
     ) -> StorageResult<()> {
+        self.upsert_agent_session_launch(session, account_id, chat_launch, None, None)
+            .map(|_| ())
+    }
+
+    pub(crate) fn upsert_agent_session_launch(
+        &self,
+        session: &AgentSessionRecord<'_>,
+        account_id: Option<&str>,
+        chat_launch: Option<(&str, &str)>,
+        pin: Option<&TerminalClaudePin>,
+        previous_session_id: Option<&str>,
+    ) -> StorageResult<usize> {
         let (chat_model, chat_options) = chat_launch.unzip();
         let mut connection = self.connection.lock().expect("storage lock poisoned");
         let transaction = connection.transaction()?;
@@ -1757,8 +1869,32 @@ impl Storage {
         if matches!(session.status, "exited" | "failed") {
             close_session_routes(&transaction, session.id)?;
         }
+        if let Some(pin) = pin {
+            transaction.execute(
+                "INSERT INTO terminal_claude_account_pins
+                 (session_id, account_id, permission_mode, subscription_only, replaces_session_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    session.id,
+                    pin.account_id,
+                    pin.permission_mode,
+                    pin.subscription_only,
+                    previous_session_id
+                ],
+            )?;
+            // Confirm the binding and retire the recovery intent together.
+            transaction.execute(
+                "DELETE FROM terminal_claude_open_intents
+                 WHERE cli_session_id = ?1 AND source_session_id = ?2",
+                params![session.cli_session_id, previous_session_id],
+            )?;
+        }
+        let next_turn_index = match previous_session_id.filter(|previous| *previous != session.id) {
+            Some(previous) => Self::move_agent_session_turns(&transaction, previous, session.id)?,
+            None => 0,
+        };
         transaction.commit()?;
-        Ok(())
+        Ok(next_turn_index)
     }
 
     /// Select first, then check the launch. A newer row with no native ID
@@ -1804,6 +1940,168 @@ impl Storage {
                         ponytail_mode: row.get(5)?,
                         model: row.get(6)?,
                         launch_options: row.get(7)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(StorageError::from)
+    }
+
+    /// Check native pane dependencies without treating historical rows as open panes.
+    pub(crate) fn claude_account_has_pane_dependency(
+        &self,
+        account_id: &str,
+        pane_ids: &[String],
+        unconfirmed_cli_ids: &[String],
+    ) -> StorageResult<bool> {
+        let pane_ids = serde_json::json!(pane_ids).to_string();
+        let unconfirmed_cli_ids = serde_json::json!(unconfirmed_cli_ids).to_string();
+        self.connection
+            .lock()
+            .expect("storage lock poisoned")
+            .query_row(
+                "WITH RECURSIVE reachable(id) AS (
+                     SELECT value FROM json_each(?2)
+                     UNION
+                     SELECT pin.session_id FROM terminal_claude_account_pins pin
+                     JOIN reachable ON pin.replaces_session_id = reachable.id
+                 ), current_panes(id) AS (
+                     SELECT id FROM reachable WHERE NOT EXISTS (
+                         SELECT 1 FROM terminal_claude_account_pins next
+                         WHERE next.replaces_session_id = reachable.id
+                     )
+                 )
+                 SELECT EXISTS (
+                     SELECT 1 FROM terminal_claude_account_pins pin
+                     JOIN current_panes pane ON pane.id = pin.session_id
+                     WHERE pin.account_id = ?1
+                     UNION ALL
+                     SELECT 1 FROM terminal_claude_open_intents intent
+                     JOIN agent_sessions source ON source.id = intent.source_session_id
+                     WHERE intent.account_id = ?1
+                       AND source.cli_session_id = intent.cli_session_id
+                       AND source.agent_kind = 'claude'
+                       AND source.mode = 'terminal_embedded'
+                       AND source.lane = 'claude_subscription'
+                       AND (source.id IN (SELECT id FROM current_panes)
+                            OR (intent.cli_session_id IN (SELECT value FROM json_each(?3))
+                                AND NOT EXISTS (
+                                   SELECT 1 FROM terminal_claude_account_pins next
+                                   WHERE next.replaces_session_id = source.id
+                                )))
+                 )",
+                params![account_id, pane_ids, unconfirmed_cli_ids],
+                |row| row.get(0),
+            )
+            .map_err(StorageError::from)
+    }
+
+    // A confirmed replacement can reach SQLite before the renderer saves
+    // its new layout. Follow only native links, not matching CLI ids or accounts.
+    pub(crate) fn latest_terminal_claude_binding(&self, previous: &str) -> StorageResult<String> {
+        self.connection
+            .lock()
+            .expect("storage lock poisoned")
+            .query_row(
+                "WITH RECURSIVE successors(id) AS (
+                 SELECT ?1
+                 UNION
+                 SELECT p.session_id FROM terminal_claude_account_pins p
+                 JOIN successors s ON p.replaces_session_id = s.id
+             )
+             SELECT s.id FROM successors s
+             WHERE NOT EXISTS (SELECT 1 FROM terminal_claude_account_pins p
+                               WHERE p.replaces_session_id = s.id)",
+                [previous],
+                |row| row.get(0),
+            )
+            .map_err(StorageError::from)
+    }
+
+    // Give all scoped-list checks the same SQLite read snapshot. The observer
+    // must not acquire a terminal, journal, or Wallet lock.
+    pub(crate) fn with_terminal_restore_read<T>(
+        &self,
+        read: impl FnOnce(TerminalRestoreRead<'_>) -> StorageResult<T>,
+    ) -> StorageResult<T> {
+        let mut connection = self.connection.lock().expect("storage lock poisoned");
+        let transaction = connection.transaction()?;
+        read(TerminalRestoreRead(&transaction))
+    }
+
+    /// Record an authorized destination before Open. It is not a pane binding.
+    /// A retry may only use the same scope, destination and subscription gate.
+    pub(crate) fn record_terminal_claude_open_intent(
+        &self,
+        cli_session_id: &str,
+        source_session_id: &str,
+        pin: &TerminalClaudePin,
+    ) -> StorageResult<bool> {
+        let changed = self
+            .connection
+            .lock()
+            .expect("storage lock poisoned")
+            .execute(
+                "INSERT INTO terminal_claude_open_intents
+                 (cli_session_id, source_session_id, account_id, permission_mode, subscription_only)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(cli_session_id) DO UPDATE SET permission_mode = excluded.permission_mode
+             WHERE source_session_id = excluded.source_session_id
+               AND account_id = excluded.account_id
+               AND subscription_only = excluded.subscription_only",
+                params![
+                    cli_session_id,
+                    source_session_id,
+                    pin.account_id,
+                    pin.permission_mode,
+                    pin.subscription_only
+                ],
+            )?;
+        Ok(changed == 1)
+    }
+
+    pub(crate) fn terminal_claude_open_intent(
+        &self,
+        cli_session_id: &str,
+    ) -> StorageResult<Option<(String, TerminalClaudePin)>> {
+        self.connection
+            .lock()
+            .expect("storage lock poisoned")
+            .query_row(
+                "SELECT source_session_id, account_id, permission_mode, subscription_only
+             FROM terminal_claude_open_intents WHERE cli_session_id = ?1",
+                [cli_session_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        TerminalClaudePin {
+                            account_id: row.get(1)?,
+                            permission_mode: row.get(2)?,
+                            subscription_only: row.get(3)?,
+                        },
+                    ))
+                },
+            )
+            .optional()
+            .map_err(StorageError::from)
+    }
+
+    pub(crate) fn terminal_claude_pin(
+        &self,
+        session_id: &str,
+    ) -> StorageResult<Option<TerminalClaudePin>> {
+        self.connection
+            .lock()
+            .expect("storage lock poisoned")
+            .query_row(
+                "SELECT account_id, permission_mode, subscription_only
+             FROM terminal_claude_account_pins WHERE session_id = ?1",
+                [session_id],
+                |row| {
+                    Ok(TerminalClaudePin {
+                        account_id: row.get(0)?,
+                        permission_mode: row.get(1)?,
+                        subscription_only: row.get(2)?,
                     })
                 },
             )
@@ -4148,6 +4446,17 @@ impl Storage {
     ) -> StorageResult<usize> {
         let mut connection = self.connection.lock().expect("storage lock poisoned");
         let transaction = connection.transaction()?;
+        let next_index =
+            Self::move_agent_session_turns(&transaction, from_session_id, to_session_id)?;
+        transaction.commit()?;
+        Ok(next_index)
+    }
+
+    fn move_agent_session_turns(
+        transaction: &rusqlite::Transaction<'_>,
+        from_session_id: &str,
+        to_session_id: &str,
+    ) -> StorageResult<usize> {
         transaction.execute(
             "UPDATE agent_session_turns SET session_id = ?2 WHERE session_id = ?1",
             params![from_session_id, to_session_id],
@@ -4158,13 +4467,11 @@ impl Storage {
             [to_session_id],
             |row| row.get::<_, i64>(0),
         )?;
-        let next_index = usize::try_from(next_index).map_err(|_| {
+        usize::try_from(next_index).map_err(|_| {
             StorageError::Validation(format!(
                 "session `{to_session_id}` has an invalid next turn index"
             ))
-        })?;
-        transaction.commit()?;
-        Ok(next_index)
+        })
     }
 
     /// Per-session savings aggregates exclude GUI turns covered by message
@@ -6263,6 +6570,22 @@ pub(crate) fn run_migrations(connection: &Connection) -> StorageResult<()> {
         apply_credential_profiles_migration(connection)?;
         apply_usage_windows_migration(connection)?;
         apply_agent_sessions_migration(connection)?;
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS terminal_claude_account_pins (
+                session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id) ON DELETE CASCADE,
+                account_id TEXT NOT NULL,
+                permission_mode TEXT NOT NULL,
+                subscription_only INTEGER NOT NULL CHECK (subscription_only IN (0, 1)),
+                replaces_session_id TEXT UNIQUE CHECK (replaces_session_id <> session_id)
+            );
+            CREATE TABLE IF NOT EXISTS terminal_claude_open_intents (
+                cli_session_id TEXT PRIMARY KEY,
+                source_session_id TEXT NOT NULL,
+                account_id TEXT NOT NULL,
+                permission_mode TEXT NOT NULL,
+                subscription_only INTEGER NOT NULL CHECK (subscription_only IN (0, 1))
+            )",
+        )?;
         apply_conversation_agent_backend_migration(connection)?;
         apply_agent_message_usage_migration(connection)?;
         apply_agent_session_custom_title_migration(connection)?;

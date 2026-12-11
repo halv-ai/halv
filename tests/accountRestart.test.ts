@@ -256,6 +256,41 @@ test("a restart stops the old process, then resumes the CLI session in the pane"
   assert.deepEqual(calls, ["check", "stop", "wait", "resume:fail", "forget"]);
 });
 
+for (const unavailable of [false, true]) {
+  test(`the queued global restart never stops a pinned pane (${unavailable ? "unavailable" : "healthy"})`, async () => {
+    const fixture = steps();
+    const find = fixture.steps.find;
+    fixture.steps.find = () => ({ ...find()!, pinnedAccountId: "pinned-b" });
+    fixture.steps.resume = async () => {
+      fixture.calls.push("resume:pinned-b");
+      return unavailable ? "pinned_claude_account_unavailable" : undefined;
+    };
+    assert.equal(await restartPaneOnActiveAccount("old", fixture.steps), "gone");
+    assert.deepEqual(fixture.calls, []);
+  });
+}
+
+test("the global restart rechecks the pane after awaiting preflight", async () => {
+  const fixture = steps();
+  let pinned = false;
+  const find = fixture.steps.find;
+  const check = fixture.steps.check;
+  fixture.steps.find = () => ({ ...find()!, ...(pinned ? { pinnedAccountId: "pinned-b" } : {}) });
+  fixture.steps.check = async () => {
+    const result = await check();
+    pinned = true;
+    return result;
+  };
+  assert.equal(await restartPaneOnActiveAccount("old", fixture.steps), "gone");
+  assert.deepEqual(fixture.calls, ["check"]);
+});
+
+test("the native preflight can clear a queued restart with a stale unpinned snapshot", async () => {
+  const fixture = steps({ check: async () => { throw "claude_pane_has_pinned_account"; } });
+  assert.equal(await restartPaneOnActiveAccount("old", fixture.steps), "gone");
+  assert.deepEqual(fixture.calls, []);
+});
+
 for (const [blocker, message] of [
   ["accountFolderMissing", /folder missing/],
   ["signedOut", /signed out/],
