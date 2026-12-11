@@ -3128,6 +3128,13 @@ export class FixtureTransport implements Transport {
           const continuation = args.limitContinuation;
           const lane = args.lane as { kind?: string; proxied?: boolean };
           if (continuation === "resume" || continuation === "resumeAndContinue") {
+            const source = this.agentSessions.find((row) => row.id === args.previousSessionId);
+            if (source?.agentKind === "claude" && args.agentKind === "codex") {
+              throw new Error("Codex cannot guarantee subscription-only usage for this turn. The current pane stays open.");
+            }
+            if (source?.agentKind === "codex" && args.agentKind === "claude") {
+              throw new Error("Codex did not confirm the subscription account used for the refused turn. The current pane stays open.");
+            }
             if (
               typeof args.limitRefusalUuid !== "string" ||
               args.agentKind !== "claude" ||
@@ -3140,7 +3147,17 @@ export class FixtureTransport implements Transport {
                 "A usage limit continuation resumes a Claude subscription session on a named account.",
               );
             }
-            const faults = window as Window & { __harnessLimitRestartFault?: "stop" | "launch" };
+            const faults = window as Window & {
+              __harnessLimitRestartFault?: "stop" | "launch";
+              __harnessLatePartialLimit?: NonNullable<AgentSession["terminalLimitRefusal"]>;
+            };
+            const latePartial = faults.__harnessLatePartialLimit;
+            if (continuation === "resumeAndContinue" && source && latePartial?.refusalUuid === args.limitRefusalUuid) {
+              source.terminalLimitRefusal = {
+                ...latePartial, partialOutput: true, restartAttempted: true, manualResumeAvailable: true,
+              };
+              throw new Error("Claude produced a partial answer before reaching this limit.");
+            }
             if (faults.__harnessLimitRestartFault === "stop") throw new Error("Fixture refused the stop");
             this.routeCommand("agent_session_kill", { sessionId: stringArg(args, "previousSessionId") });
             if (faults.__harnessLimitRestartFault === "launch") throw new Error("Fixture refused the launch");

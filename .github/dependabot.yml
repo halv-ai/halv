@@ -15,6 +15,14 @@ updates:
       npm:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      # Tailwind 4 needs Chrome 111 and Safari 16.4: each opacity modifier on
+      # a theme color (bg-surface-panel/60) compiles only to color-mix(). Halv
+      # supports macOS 11 (WKWebView uses the system WebKit) and builds for
+      # chrome105/safari13. In Chromium 105-110 these colors disappear (#170).
+      # Remove this when the minimum WebView is Chrome 111 and Safari 16.4.
+      - dependency-name: tailwindcss
+        versions: [">=4"]
 
   - package-ecosystem: cargo
     directory: /src-tauri

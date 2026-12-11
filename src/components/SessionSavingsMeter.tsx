@@ -78,7 +78,7 @@ export function SessionSavingsMeter({
 }: SessionSavingsMeterProps) {
   const t = useT();
   const narrow = useNarrowWindow(shortBelowPx);
-  const lastTurn = turns.at(-1) ?? null;
+  const lastTurn = turns[turns.length - 1] ?? null;
   const savedTokens = Math.max(totals.savingsTokens, conversationTotals?.savingsTokens ?? 0);
   const savedDollars = Math.max(
     totals.dollarsUsd ?? 0,

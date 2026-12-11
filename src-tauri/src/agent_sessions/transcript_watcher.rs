@@ -185,6 +185,9 @@ pub(crate) struct TerminalUsageLimit {
     pub proof_lost: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub restart_attempted: bool,
+    /// A late partial answer vetoed the automatic stop. Allow one explicit resume.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub manual_resume_available: bool,
 }
 
 #[derive(Debug, Default)]
@@ -1042,6 +1045,7 @@ fn codex_usage_limit_payload(
         proof_revision: None,
         proof_lost: false,
         restart_attempted: false,
+        manual_resume_available: false,
     }
 }
 
@@ -1062,12 +1066,13 @@ fn usage_limit_payload(
         prompt_known: chain.prompt_known,
         tool_activity: chain.tool_activity,
         failed_response_had_no_tool_call: hit.refusal.failed_response_had_no_tool_call,
-        partial_output: None,
+        partial_output: Some(chain.partial_output),
         refusal_uuid: hit.refusal.uuid.clone(),
         turn_seq: None,
         proof_revision: None,
         proof_lost: false,
         restart_attempted: false,
+        manual_resume_available: false,
     })
 }
 
@@ -2660,12 +2665,13 @@ mod tests {
                 prompt_known: true,
                 tool_activity: false,
                 failed_response_had_no_tool_call: Some(true),
-                partial_output: None,
+                partial_output: Some(false),
                 refusal_uuid: "r".to_string(),
                 turn_seq: None,
                 proof_revision: None,
                 proof_lost: false,
                 restart_attempted: false,
+                manual_resume_available: false,
             }
         );
         let json = serde_json::to_value(&payload).unwrap();
@@ -2673,8 +2679,8 @@ mod tests {
         assert_eq!(json["window"], "weekly");
         assert_eq!(json["resetsAt"], 1_796_817_600_000u64);
         assert_eq!(json["refusalUuid"], "r");
-        // The Codex fields stay out of a Claude payload.
-        assert!(json.get("partialOutput").is_none());
+        assert_eq!(json["partialOutput"], false);
+        // The Codex sequence stays out of a Claude payload.
         assert!(json.get("turnSeq").is_none());
 
         // The same refusal is not reported again, by the fast poll or by a

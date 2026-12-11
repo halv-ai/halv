@@ -397,7 +397,9 @@ function ProviderPill({
   const t = useT();
   const name = providerName(group);
   const windowText = (window: StatusUsageWindow) =>
-    t("{percent}% used {reset}", {
+    window.usedPercent >= 90 && window.usedPercent < 100
+      ? `${nearLimitLabel(window.usedPercent, t)} · ${window.resetLabel}`
+      : t("{percent}% used {reset}", {
       percent: formatNumber(window.usedPercent),
       reset: window.resetLabel,
     });
@@ -501,7 +503,7 @@ function ProviderPopover({
   onManageAccounts: (provider: WalletProvider) => void;
   onOpenUsageDetails: () => void;
   onSelectAccount: (provider: WalletProvider, accountId: string | null) => void;
-  popoverRef: RefObject<HTMLDivElement>;
+  popoverRef: RefObject<HTMLDivElement | null>;
   switchBusy: boolean;
   switchingKey: string | null;
   walletLoaded: boolean;
@@ -634,6 +636,12 @@ function ProviderPopover({
   );
 }
 
+function nearLimitLabel(percent: number, t: ReturnType<typeof useT>) {
+  return percent >= 90 && percent < 100
+    ? t("⚠ {percent}% used · Near limit", { percent: formatNumber(percent) })
+    : null;
+}
+
 function UsageRow({ window }: { window: ProviderPlanWindowGroup["windows"][number] }) {
   const t = useT();
   const usedPercent =
@@ -652,7 +660,7 @@ function UsageRow({ window }: { window: ProviderPlanWindowGroup["windows"][numbe
         ) : (
           <>
             <span className={`tabular-nums ${usageTextClass(tone)}`}>
-              {t("{percent}% used", { percent: formatNumber(usedPercent) })}
+              {nearLimitLabel(usedPercent, t) ?? t("{percent}% used", { percent: formatNumber(usedPercent) })}
             </span>
             <span className="ml-auto tabular-nums text-content-muted">
               {t("resets {reset}", {

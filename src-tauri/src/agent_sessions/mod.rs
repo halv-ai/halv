@@ -920,14 +920,21 @@ pub(crate) async fn verify_claude_terminal_destination(
     claude::check_terminal_subscription_account(account).await
 }
 
-/// The pairs of source pane and destination CLI that a usage limit
-/// continuation may run. Only Claude to Claude: a Codex pane shows a notice
-/// only, and Codex is never a destination.
-fn limit_continuation_route_allowed(source: AgentKind, destination: AgentKind) -> bool {
-    matches!(
-        (source, destination),
-        (AgentKind::Claude, AgentKind::Claude)
-    )
+/// Reject routes without native proof before preparing or stopping a pane.
+fn check_limit_continuation_route(
+    source: AgentKind,
+    destination: AgentKind,
+) -> AgentSessionResult<()> {
+    match (source, destination) {
+        (AgentKind::Claude, AgentKind::Claude) => Ok(()),
+        (AgentKind::Claude, AgentKind::Codex) => Err(
+            "Codex cannot guarantee subscription-only usage for this turn. The current pane stays open.".into(),
+        ),
+        (AgentKind::Codex, AgentKind::Claude) => Err(
+            "Codex did not confirm the subscription account used for the refused turn. The current pane stays open.".into(),
+        ),
+        _ => Err("This terminal continuation route is unavailable. The current pane stays open.".into()),
+    }
 }
 
 fn check_limit_continuation(
@@ -1106,13 +1113,16 @@ fn limit_turn_status(app: &AppHandle, id: &str) -> Option<crate::agent_status::A
         .find(|entry| entry.session_id == id)
 }
 
-fn check_current_limit_refusal(
+const LIMIT_PARTIAL_OUTPUT: &str = "Claude produced a partial answer before reaching this limit.";
+
+fn with_current_limit_refusal(
     status: impl FnOnce() -> Option<crate::agent_status::AgentStatusEntry>,
     session: &AgentSession,
     refusal_uuid: &str,
     automatic: bool,
     expected_turn: Option<u64>,
     projects: Option<&Path>,
+    commit: impl FnOnce() -> AgentSessionResult<()>,
 ) -> AgentSessionResult<()> {
     let stale = || "Halv could not confirm that Claude is still at this limit.".to_string();
     let (refusal, chain) = read_current_limit_refusal(session, refusal_uuid, projects)?;
@@ -1139,7 +1149,10 @@ fn check_current_limit_refusal(
     {
         return Err(stale());
     }
-    Ok(())
+    if automatic && chain.partial_output {
+        return Err(LIMIT_PARTIAL_OUTPUT.into());
+    }
+    commit()
 }
 
 fn limit_hook_agrees(
@@ -2487,6 +2500,39 @@ struct ObservedTerminalLimit {
     turn: Option<u64>,
     /// Codex only: the rollout that holds the refusal.
     rollout: Option<Arc<codex_limit::BoundRollout>>,
+}
+
+impl ObservedTerminalLimit {
+    fn preflight_claude_restart(
+        &mut self,
+        status: impl FnOnce() -> Option<crate::agent_status::AgentStatusEntry>,
+        session: &AgentSession,
+        automatic: bool,
+        projects: Option<&Path>,
+    ) -> AgentSessionResult<()> {
+        let result = with_current_limit_refusal(
+            status,
+            session,
+            &self.event.refusal_uuid,
+            automatic,
+            self.turn,
+            projects,
+            || Ok(()),
+        );
+        if matches!(&result, Err(error) if error == LIMIT_PARTIAL_OUTPUT) {
+            self.offer_manual_resume_after_partial_output();
+        }
+        result?;
+        self.event.restart_attempted = true;
+        self.event.manual_resume_available = false;
+        Ok(())
+    }
+
+    fn offer_manual_resume_after_partial_output(&mut self) {
+        self.event.restart_attempted = true;
+        self.event.partial_output = Some(true);
+        self.event.manual_resume_available = true;
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -7523,6 +7569,23 @@ struct PreparedLaunch {
     post_register_failure_mode: PostRegisterFailureMode,
 }
 
+// A fresh TUI rollout does not identify the account that sent its first turn.
+// Only an explicit resume supplies a launch-owned thread ID for a notice.
+fn codex_terminal_notice_binding(
+    agent_kind: AgentKind,
+    lane: SessionLaneKind,
+    surface: LaunchSurfaceMode,
+    resume_id: Option<&str>,
+    spec: &LaunchSpec,
+) -> Option<(String, PathBuf)> {
+    match (agent_kind, lane, surface) {
+        (AgentKind::Codex, SessionLaneKind::CodexChatGpt, LaunchSurfaceMode::Embedded { .. }) => {
+            codex_limit_resume_binding(resume_id?, spec)
+        }
+        _ => None,
+    }
+}
+
 fn codex_limit_resume_binding(resume_id: &str, spec: &LaunchSpec) -> Option<(String, PathBuf)> {
     // Trust only the home that the launch passes to the CLI. A running
     // supervisor can inherit a different home from the desktop process.
@@ -8028,18 +8091,13 @@ impl SessionLauncher<'_> {
             .launch_account
             .as_ref()
             .and_then(crate::wallet::SessionAccount::codex_home);
-        // Only an explicit resume can bind a rollout to this launch.
-        let codex_limit_resume = match (prepared.agent_kind, prepared.lane.kind(), surface_mode) {
-            (
-                AgentKind::Codex,
-                SessionLaneKind::CodexChatGpt,
-                LaunchSurfaceMode::Embedded { .. },
-            ) => prepared
-                .resume_cli_session_id
-                .as_deref()
-                .and_then(|id| codex_limit_resume_binding(id, &prepared.launch_spec)),
-            _ => None,
-        };
+        let codex_limit_resume = codex_terminal_notice_binding(
+            prepared.agent_kind,
+            prepared.lane.kind(),
+            surface_mode,
+            prepared.resume_cli_session_id.as_deref(),
+            &prepared.launch_spec,
+        );
         let spawned_surface = match surface_mode {
             LaunchSurfaceMode::Embedded { cols, rows } => {
                 let terminals = self
@@ -8384,8 +8442,8 @@ pub async fn agent_terminal_create(
             .as_deref()
             .ok_or("The source terminal is missing.")?;
         let old = manager.get(old_id)?.snapshot();
-        if !limit_continuation_route_allowed(old.agent_kind, agent_kind)
-            || old.mode != SessionMode::TerminalEmbedded
+        check_limit_continuation_route(old.agent_kind, agent_kind)?;
+        if old.mode != SessionMode::TerminalEmbedded
             || old.lane_kind != SessionLaneKind::ClaudeSubscription
             || old.status != "running"
             || old.cwd != cwd
@@ -8420,21 +8478,19 @@ pub async fn agent_terminal_create(
                         && limit.event.refusal_uuid == refusal
                         && Some(limit.event.cli_session_id.as_str())
                             == old.cli_session_id.as_deref()
-                        && !limit.event.restart_attempted
+                        && (!limit.event.restart_attempted
+                            || (!automatic_expected && limit.event.manual_resume_available))
                 })
                 .ok_or("The current refusal is unavailable or was already attempted.")?;
             let input = limit
                 .input
                 .ok_or("Could not confirm the terminal input state.")?;
-            check_current_limit_refusal(
+            limit.preflight_claude_restart(
                 || limit_turn_status(&app, &old.id),
                 &old,
-                refusal,
                 automatic_expected,
-                limit.turn,
                 crate::wallet::recorded_claude_projects(old_id).as_deref(),
             )?;
-            limit.event.restart_attempted = true;
             (input, limit.turn)
         };
         let destination = crate::wallet::claude_limit_destination(
@@ -8551,11 +8607,10 @@ pub async fn agent_terminal_create(
                         if limits.get(destination.id()).is_some_and(|until| *until > now) {
                             return Err("The destination account is at its limit. The current pane stays open.".into());
                         }
-                        check_current_limit_refusal(
+                        with_current_limit_refusal(
                             || limit_turn_status(&app, &current.id), &current, &refusal, automatic, turn, projects,
-                        )?;
-                        sessions.kill(&app, &terminals, &old_id)?;
-                        Ok(())
+                            || sessions.kill(&app, &terminals, &old_id).map(|_| ()),
+                        )
                     })
                 })?;
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -8569,6 +8624,17 @@ pub async fn agent_terminal_create(
             })();
             if result.is_err() {
                 session.closing.store(false, Ordering::SeqCst);
+            }
+            if matches!(&result, Err(error) if error == LIMIT_PARTIAL_OUTPUT) {
+                if let Ok(mut state) = session.terminal_limit.lock() {
+                    if let Some(limit) = state.as_mut().filter(|limit| {
+                        limit.event.refusal_uuid == refusal
+                            && Some(limit.event.cli_session_id.as_str()) == current.cli_session_id.as_deref()
+                            && limit.event.restart_attempted
+                    }) {
+                        limit.offer_manual_resume_after_partial_output();
+                    }
+                }
             }
             result.map(|()| hold)
         })
@@ -9364,7 +9430,35 @@ mod tests {
         )
         .unwrap();
         let preferences = PreferencesManager::open(root).unwrap();
+        let (clean_refusal, clean_chain) =
+            read_current_limit_refusal(&session, "refused", Some(&projects)).unwrap();
+        assert!(!clean_chain.partial_output);
+        let mut observed = ObservedTerminalLimit {
+            event: transcript_watcher::TerminalUsageLimit {
+                agent_kind: AgentKind::Claude,
+                session_id: session.id.clone(),
+                cli_session_id: cli_id.into(),
+                account_id: session.account_id.clone(),
+                window: clean_refusal.window,
+                resets_at: Some(clean_refusal.resets_at),
+                refused_at: clean_refusal.at,
+                prompt_known: clean_chain.prompt_known,
+                tool_activity: clean_chain.tool_activity,
+                failed_response_had_no_tool_call: clean_refusal.failed_response_had_no_tool_call,
+                partial_output: Some(clean_chain.partial_output),
+                refusal_uuid: clean_refusal.uuid,
+                turn_seq: None,
+                proof_revision: None,
+                proof_lost: false,
+                restart_attempted: false,
+                manual_resume_available: false,
+            },
+            input: None,
+            turn: Some(1),
+            rollout: None,
+        };
         let destination = wallet::claude_limit_destination(B).unwrap();
+        let stops = std::cell::Cell::new(0);
         let commit = |turn| {
             wallet::with_current_claude_limit_destination(
                 &destination,
@@ -9372,27 +9466,89 @@ mod tests {
                 |account, projects| {
                     assert_eq!(account.claude_credential_location().unwrap().0, home(B));
                     preferences.with_limit_commit_permission(automatic, || {
-                        check_current_limit_refusal(
+                        with_current_limit_refusal(
                             || Some(status.clone()),
                             &session,
                             "refused",
                             automatic,
                             Some(turn),
                             projects,
+                            || {
+                                stops.set(stops.get() + 1);
+                                Ok(())
+                            },
                         )
                     })
                 },
             )
         };
+        let preflight = |limit: &mut ObservedTerminalLimit, automatic| {
+            limit.preflight_claude_restart(
+                || Some(status.clone()),
+                &session,
+                automatic,
+                Some(&projects),
+            )
+        };
+        let clean_event = observed.event.clone();
+        preflight(&mut observed, automatic).unwrap();
+        assert!(observed.event.restart_attempted);
+        assert!(!observed.event.manual_resume_available);
         commit(1).unwrap();
+        assert_eq!(stops.replace(0), 1);
         assert!(commit(2).is_err(), "a changed turn must not commit");
+        assert_eq!(stops.get(), 0);
+
+        // The transcript changes after the first check but keeps the refusal ID.
+        let partial = in_session(claude_limit::tests::assistant_text(
+            "partial",
+            "ask",
+            "Part of an answer",
+        ));
+        refusal["parentUuid"] = json!("partial");
+        std::fs::write(&path, format!("{prompt}\n{partial}\n{refusal}\n")).unwrap();
+        let (_, chain) = read_current_limit_refusal(&session, "refused", Some(&projects)).unwrap();
+        assert!(chain.partial_output);
+        if automatic {
+            // The renderer has claimed the clean event, but the first native
+            // read already sees the partial answer for that same refusal.
+            observed.event = clean_event.clone();
+            assert_eq!(
+                preflight(&mut observed, true).unwrap_err(),
+                LIMIT_PARTIAL_OUTPUT
+            );
+            assert!(observed.event.restart_attempted);
+            assert!(observed.event.manual_resume_available);
+            assert_eq!(observed.event.partial_output, Some(true));
+            assert_eq!(observed.event.cli_session_id, cli_id);
+            assert_eq!(observed.event.refusal_uuid, "refused");
+            assert_eq!(stops.get(), 0);
+            preflight(&mut observed, false).unwrap();
+            assert!(!observed.event.manual_resume_available);
+
+            // The final native read still vetoes a stop if the first was clean.
+            assert_eq!(commit(1).unwrap_err(), LIMIT_PARTIAL_OUTPUT);
+            assert_eq!(
+                stops.get(),
+                0,
+                "a partial answer must keep the source running"
+            );
+        } else {
+            commit(1).unwrap();
+            assert_eq!(stops.replace(0), 1, "an explicit resume can still commit");
+        }
         let next = in_session(claude_limit::tests::prompt(
             "next",
             Some("refused"),
             "Another request",
         ));
         std::fs::write(path, format!("{prompt}\n{refusal}\n{next}\n")).unwrap();
+        observed.event = clean_event;
+        assert!(preflight(&mut observed, automatic).is_err());
+        assert!(!observed.event.restart_attempted);
+        assert!(!observed.event.manual_resume_available);
         assert!(commit(1).is_err(), "a stale refusal must not commit");
+        assert_eq!(stops.get(), 0);
         let active = wallet::launch_environment_for(WalletProvider::Claude, None).unwrap();
         assert_eq!(active.id.as_deref(), Some(A));
     }
@@ -11528,10 +11684,7 @@ mod tests {
 
     #[test]
     fn a_limit_continuation_runs_only_from_a_claude_pane_to_claude() {
-        assert!(limit_continuation_route_allowed(
-            AgentKind::Claude,
-            AgentKind::Claude
-        ));
+        assert!(check_limit_continuation_route(AgentKind::Claude, AgentKind::Claude).is_ok());
         for (source, destination) in [
             (AgentKind::Codex, AgentKind::Claude),
             (AgentKind::Codex, AgentKind::Codex),
@@ -11541,7 +11694,7 @@ mod tests {
             (AgentKind::Gemini, AgentKind::Claude),
         ] {
             assert!(
-                !limit_continuation_route_allowed(source, destination),
+                check_limit_continuation_route(source, destination).is_err(),
                 "{source:?} -> {destination:?}"
             );
         }
@@ -11601,6 +11754,7 @@ mod tests {
             proof_revision: Some(1),
             proof_lost: false,
             restart_attempted: false,
+            manual_resume_available: false,
         };
         assert!(codex_limit_still_current(&row, &event, Some(&bound)));
         assert!(!codex_limit_still_current(&row, &event, None));

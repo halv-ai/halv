@@ -1,0 +1,200 @@
+[
+  {
+    "thread": "01a251c3-cace-7691-b131-81f8d3d5e7ce",
+    "turn": "01a251c3-ccc9-73d1-ac24-2d3eab24b5be",
+    "records": [
+      {
+        "timestamp": "2026-12-07T18:28:36.181Z",
+        "type": "session_meta",
+        "payload": {
+          "id": "01a251c3-cace-7691-b131-81f8d3d5e7ce"
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:36.182Z",
+        "type": "event_msg",
+        "payload": {
+          "type": "task_started",
+          "turn_id": "01a251c3-ccc9-73d1-ac24-2d3eab24b5be"
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:37.073Z",
+        "type": "response_item",
+        "payload": {
+          "type": "message",
+          "role": "developer"
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:37.074Z",
+        "type": "response_item",
+        "payload": {
+          "type": "message",
+          "role": "user"
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:37.076Z",
+        "type": "world_state",
+        "payload": {}
+      },
+      {
+        "timestamp": "2026-12-07T18:28:37.081Z",
+        "type": "turn_context",
+        "payload": {}
+      },
+      {
+        "timestamp": "2026-12-07T18:28:37.081Z",
+        "type": "event_msg",
+        "payload": {
+          "type": "thread_settings_applied",
+          "thread_id": "01a251c3-cace-7691-b131-81f8d3d5e7ce"
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:37.086Z",
+        "type": "response_item",
+        "payload": {
+          "type": "message",
+          "role": "user"
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:37.089Z",
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "turn_id": "01a251c3-ccc9-73d1-ac24-2d3eab24b5be",
+          "thread_id": "01a251c3-cace-7691-b131-81f8d3d5e7ce",
+          "item": {
+            "type": "UserMessage"
+          }
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:37.173Z",
+        "type": "event_msg",
+        "payload": {
+          "type": "token_count",
+          "rate_limits": {
+            "limit_id": "codex",
+            "limit_name": null,
+            "primary": null,
+            "secondary": null,
+            "credits": null,
+            "individual_limit": null,
+            "spend_control_reached": null,
+            "plan_type": null,
+            "rate_limit_reached_type": null
+          }
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:37.249Z",
+        "type": "event_msg",
+        "payload": {
+          "type": "task_complete",
+          "turn_id": "01a251c3-ccc9-73d1-ac24-2d3eab24b5be",
+          "last_agent_message": null,
+          "error": {
+            "codex_error_info": "usage_limit_exceeded",
+            "message": "synthetic fixture"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "thread": "01a251c3-d4cc-73b0-9120-346166e68e16",
+    "turn": "01a251c3-d4fd-7ea2-9018-b04673fed8a3",
+    "records": [
+      {
+        "timestamp": "2026-12-07T18:28:38.271Z",
+        "type": "session_meta",
+        "payload": {
+          "id": "01a251c3-d4cc-73b0-9120-346166e68e16"
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:38.271Z",
+        "type": "event_msg",
+        "payload": {
+          "type": "task_started",
+          "turn_id": "01a251c3-d4fd-7ea2-9018-b04673fed8a3"
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:38.280Z",
+        "type": "response_item",
+        "payload": {
+          "type": "message",
+          "role": "developer"
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:38.280Z",
+        "type": "response_item",
+        "payload": {
+          "type": "message",
+          "role": "user"
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:38.281Z",
+        "type": "world_state",
+        "payload": {}
+      },
+      {
+        "timestamp": "2026-12-07T18:28:38.282Z",
+        "type": "turn_context",
+        "payload": {}
+      },
+      {
+        "timestamp": "2026-12-07T18:28:38.283Z",
+        "type": "event_msg",
+        "payload": {
+          "type": "thread_settings_applied",
+          "thread_id": "01a251c3-d4cc-73b0-9120-346166e68e16"
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:38.288Z",
+        "type": "response_item",
+        "payload": {
+          "type": "message",
+          "role": "user"
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:38.291Z",
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "turn_id": "01a251c3-d4fd-7ea2-9018-b04673fed8a3",
+          "thread_id": "01a251c3-d4cc-73b0-9120-346166e68e16",
+          "item": {
+            "type": "UserMessage"
+          }
+        }
+      },
+      {
+        "timestamp": "2026-12-07T18:28:38.303Z",
+        "type": "event_msg",
+        "payload": {
+          "type": "task_complete",
+          "turn_id": "01a251c3-d4fd-7ea2-9018-b04673fed8a3",
+          "last_agent_message": null,
+          "error": {
+            "codex_error_info": {
+              "response_too_many_failed_attempts": {
+                "http_status_code": 429
+              }
+            },
+            "message": "synthetic fixture"
+          }
+        }
+      }
+    ]
+  }
+]

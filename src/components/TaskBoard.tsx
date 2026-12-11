@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type JSX } from "react";
 import { accountStatusStore } from "../gate";
 import { cloudAccess } from "../halvCloud.ts";
 import { formatMoney, useT, type Translate } from "../i18n/runtime";

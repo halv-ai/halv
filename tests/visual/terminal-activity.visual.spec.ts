@@ -24,7 +24,7 @@ async function output(page: Page, sessionId: string, sequence: number, replay = 
 }
 
 async function leaveConversation(page: Page) {
-  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.getByRole("button", { name: /^(New chat|New task)$/, exact: true }).click();
   await expect(page.locator(".terminal-pane:visible")).toHaveCount(0);
 }
 

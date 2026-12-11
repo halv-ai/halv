@@ -2615,8 +2615,47 @@ summary::marker {
 }
 
 .terminal-diff-surface[data-open="true"] {
-  height: 38vh;
-  min-height: 16rem;
+  /* Use the preferred height only when the chat and composer have room. */
+  flex: 0 1 max(38vh, 16rem);
+  container: terminal-dock / size;
+}
+
+.terminal-diff-surface[data-open="true"] .terminal-empty-state {
+  justify-content: safe center;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.terminal-diff-surface[data-open="true"] .terminal-empty-state > * {
+  flex-shrink: 0;
+}
+
+@container terminal-dock (height < calc(180px + 6rem)) {
+  .terminal-diff-surface > .terminal-panel:has(.terminal-empty-state) {
+    padding: 4px;
+  }
+
+  .terminal-frame:has(> .terminal-empty-state) > .terminal-header {
+    min-height: 0;
+    padding-block: 2px;
+  }
+
+  .terminal-diff-surface[data-open="true"] .terminal-empty-state {
+    justify-content: flex-start;
+    gap: 4px;
+    /* Leave room for the overlay scrollbar beside the launcher buttons. */
+    padding: 4px 14px 8px;
+  }
+
+  .terminal-empty-state > .terminal-empty-mark {
+    display: none;
+  }
+}
+
+.terminal-diff-surface[data-open="true"] .terminal-empty-actions,
+.terminal-diff-surface[data-open="true"] .terminal-empty-actions > button {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
 }
 
 .terminal-diff-surface-agent {
@@ -2986,6 +3025,54 @@ summary::marker {
   flex-direction: column;
   border-left: 1px solid rgb(var(--surface-border) / 0.24);
   background: rgb(var(--surface-panel));
+}
+
+.diff-rail-content {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+@container terminal-dock (height < calc(180px + 6rem)) {
+  /* Scroll the whole rail when the tools leave too little room for the diff. */
+  .diff-rail-content {
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .diff-rail-content > .diff-rail-scroll {
+    flex: none;
+  }
+
+  /* Put the empty state before the tools without changing the tab order. */
+  .diff-rail-content[data-no-panes] > .diff-rail-header {
+    display: contents;
+  }
+
+  .diff-rail-content[data-no-panes] .diff-rail-title-row {
+    height: 32px;
+    flex: none;
+    order: -2;
+    padding-inline: 14px;
+  }
+
+  .diff-rail-content[data-no-panes] > .diff-rail-scroll {
+    order: -1;
+  }
+
+  .diff-rail-content[data-no-panes] > .diff-rail-scroll > .diff-rail-empty {
+    min-height: 0;
+    gap: 0;
+    padding: 2px 8px 8px;
+  }
+
+  .diff-rail-content[data-no-panes] .diff-rail-toolbar,
+  .diff-rail-content[data-no-panes] .diff-rail-reference-row {
+    flex: none;
+    padding: 4px 14px;
+  }
 }
 
 .diff-rail-resize-handle {

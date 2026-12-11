@@ -30,10 +30,10 @@ components.
 To make this file again, run `pnpm licenses:collect`.
 
 - Rust crates: 601
-- npm packages: 121
+- npm packages: 118
 - Entries with a standard SPDX text: 38
 - Entries without license text (exceptions): 0
-- License texts: 376
+- License texts: 374
 
 ## Rust crates
 
@@ -2188,7 +2188,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/bytecodealliance/rustix
 - License texts: [t-fde2a68c47d2](#t-fde2a68c47d2) (`COPYRIGHT`), [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE-APACHE`), [t-c97b46182557](#t-c97b46182557) (`LICENSE-Apache-2.0_WITH_LLVM-exception`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### rustls 0.23.46
+### rustls 0.23.48
 
 - License: Apache-2.0 OR ISC OR MIT
 - Source: https://github.com/rustls/rustls
@@ -3025,7 +3025,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/hsivonen/utf8_iter
 - License texts: [t-76c0e37c107d](#t-76c0e37c107d) (`COPYRIGHT`), [t-43070e2d4e53](#t-43070e2d4e53) (`LICENSE-APACHE`), [t-7dc2f6402447](#t-7dc2f6402447) (`LICENSE-MIT`)
 
-### uuid 1.23.4
+### uuid 1.29.3
 
 - License: Apache-2.0 OR MIT
 - Source: https://github.com/uuid-rs/uuid
@@ -3740,13 +3740,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/DefinitelyTyped/DefinitelyTyped
 - License texts: [t-d9a1b1e30d63](#t-d9a1b1e30d63) (`LICENSE`)
 
-### @types/prop-types 15.7.15
-
-- License: MIT
-- Source: https://github.com/DefinitelyTyped/DefinitelyTyped
-- License texts: [t-d9a1b1e30d63](#t-d9a1b1e30d63) (`LICENSE`)
-
-### @types/react 18.3.31
+### @types/react 19.3.3
 
 - License: MIT
 - Source: https://github.com/DefinitelyTyped/DefinitelyTyped
@@ -3945,23 +3939,11 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/sindresorhus/is-plain-obj
 - License texts: [t-1529f88b3675](#t-1529f88b3675) (`license`)
 
-### js-tokens 4.0.0
-
-- License: MIT
-- Source: https://github.com/lydell/js-tokens
-- License texts: [t-7e02e9c37c88](#t-7e02e9c37c88) (`LICENSE`)
-
 ### longest-streak 3.1.0
 
 - License: MIT
 - Source: https://github.com/wooorm/longest-streak
 - License texts: [t-4be46afa7981](#t-4be46afa7981) (`license`)
-
-### loose-envify 1.4.0
-
-- License: MIT
-- Source: https://github.com/zertosh/loose-envify
-- License texts: [t-4b68ef983e0f](#t-4b68ef983e0f) (`LICENSE`)
 
 ### markdown-table 3.0.4
 
@@ -4245,17 +4227,17 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/wooorm/property-information
 - License texts: [t-c74f9c5a522f](#t-c74f9c5a522f) (`license`)
 
-### react 18.3.1
+### react 19.3.1
 
 - License: MIT
-- Source: https://github.com/facebook/react
-- License texts: [t-a80c79b8f80e](#t-a80c79b8f80e) (`LICENSE`)
+- Source: https://github.com/react/react
+- License texts: [t-cf9b17822d1f](#t-cf9b17822d1f) (`LICENSE`)
 
-### react-dom 18.3.1
+### react-dom 19.3.1
 
 - License: MIT
-- Source: https://github.com/facebook/react
-- License texts: [t-a80c79b8f80e](#t-a80c79b8f80e) (`LICENSE`)
+- Source: https://github.com/react/react
+- License texts: [t-cf9b17822d1f](#t-cf9b17822d1f) (`LICENSE`)
 
 ### react-markdown 10.1.0
 
@@ -4294,11 +4276,11 @@ To make this file again, run `pnpm licenses:collect`.
 - Note: Vite bundles the app JavaScript with Rollup, which can add Rollup helper code.
 - License texts: [t-a8d4c5f13258](#t-a8d4c5f13258) (`LICENSE.md`)
 
-### scheduler 0.23.2
+### scheduler 0.28.0
 
 - License: MIT
-- Source: https://github.com/facebook/react
-- License texts: [t-a80c79b8f80e](#t-a80c79b8f80e) (`LICENSE`)
+- Source: https://github.com/react/react
+- License texts: [t-cf9b17822d1f](#t-cf9b17822d1f) (`LICENSE`)
 
 ### space-separated-tokens 2.0.2
 
@@ -8525,32 +8507,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-### t-4b68ef983e0f
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015 Andres Suarez <zertosh@gmail.com>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 ```
 
 ### t-4b89d4518bd1
@@ -15036,32 +14992,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### t-7e02e9c37c88
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2014, 2015, 2016, 2017, 2018 Simon Lydell
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
-
 ### t-7f194ae45c25
 
 ```text
@@ -20806,32 +20736,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### t-a80c79b8f80e
-
-```text
-MIT License
-
-Copyright (c) Facebook, Inc. and its affiliates.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### t-a8d4c5f13258
 
 ```text
@@ -24848,6 +24752,32 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Copyright (c) 2017 Hendrik Sollich
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### t-cf9b17822d1f
+
+```text
+MIT License
+
+Copyright (c) Meta Platforms, Inc. and affiliates.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

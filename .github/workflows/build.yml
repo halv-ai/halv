@@ -21,6 +21,12 @@ env:
   LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
+    - Claude Code can resume in the same terminal pane on another connected Claude account after reaching a usage limit. Below the final threshold, account rotation waits for the active turn to finish. Halv keeps partial output available when it cannot safely resume.
+    - When Codex reaches its usage limit in the terminal, Halv shows a notice. Automatic continuation between the Claude Code and Codex terminal CLIs remains unavailable.
+    - The conversation and composer have a denser console layout, with updates to the sidebar, workspace tabs, and diff review.
+    - Updated Tauri and several app dependencies while retaining Tailwind 3 for supported WebViews.
+
+    ## 1.0.7
     - Halv manages Claude and Codex accounts itself. It no longer imports or syncs accounts from Orca, and it does not copy or delete Orca data. An account that used an Orca folder stays listed and needs a new sign-in in Halv. When the active account needs a new sign-in, Halv shows a notice with a sign-in button. Sign in with the same identity to reconnect the listed account. Halv rejects a different identity instead of replacing the account.
     - A Claude or Codex pane that started in an Orca folder can continue to use that folder while it stays open. If Halv cannot safely resume the conversation, Restart can refuse to proceed without closing the pane.
     - When you connect or reconnect an account, the composer reloads the model list without you having to leave the window. If the model you chose or restored for the conversation is still available, Halv keeps it.
@@ -165,7 +171,7 @@ jobs:
           run_install: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -241,7 +247,7 @@ jobs:
           rustup default stable
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -538,7 +544,7 @@ jobs:
 
       - name: Setup uv for frozen Headroom
         if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           enable-cache: true
@@ -557,7 +563,7 @@ jobs:
           run_install: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -1241,7 +1247,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 

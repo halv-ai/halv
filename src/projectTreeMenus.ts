@@ -47,7 +47,7 @@ export function tidyMenu(items: readonly TreeMenuItem[]): TreeMenuItem[] {
     }
     result.push(entry);
   }
-  while (result.at(-1)?.kind === "separator") result.pop();
+  while (result[result.length - 1]?.kind === "separator") result.pop();
   return result;
 }
 

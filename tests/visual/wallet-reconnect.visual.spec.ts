@@ -93,7 +93,7 @@ for (const theme of ["dark", "light"] as const) {
       expect(await hitsSelf(button)).toBe(true);
       await evidence(page, `active-legacy-coach-mark-${theme}`);
       // The baseline shows the notice alone, as after a dismiss.
-      await hint.getByRole("button", { name: "Dismiss Pro mode hint" }).click();
+      await hint.getByRole("button", { name: "Dismiss Agent terminals hint" }).click();
       await expect(hint).toHaveCount(0);
       expect(await hitsSelf(card.locator("p").last())).toBe(true);
       if (viewport.width === 1200) await expect(card).toHaveScreenshot(`wallet-reconnect-notice-${theme}.png`);

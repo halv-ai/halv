@@ -172,7 +172,7 @@ export function CommandPaletteDialog({
     }
     if (event.key === "End") {
       event.preventDefault();
-      setSelectedIndex(selectableIndexes.at(-1) ?? -1);
+      setSelectedIndex(selectableIndexes[selectableIndexes.length - 1] ?? -1);
       return;
     }
     if (event.key === "Enter") {

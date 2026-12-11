@@ -158,7 +158,7 @@ function handleTreeKeyDown(
     case "Home":
       return move(items[0]);
     case "End":
-      return move(items.at(-1));
+      return move(items[items.length - 1]);
     case "ArrowRight":
       if (expanded === "false") {
         event.preventDefault();
@@ -833,7 +833,7 @@ export function ProjectTree<T extends TreeTerminal>({
 
   // The latest menu and rename handlers, behind stable callbacks, so the
   // memoized rows do not render again on each status change.
-  const agentMenuRef = useRef<(row: TreeAgentRow<T>, event: MouseEvent<HTMLElement>) => void>();
+  const agentMenuRef = useRef<(row: TreeAgentRow<T>, event: MouseEvent<HTMLElement>) => void>(undefined);
   agentMenuRef.current = (row, event) => {
     if (!actions) return;
     const conversation = row.kind === "conversation" ? row.conversation : null;

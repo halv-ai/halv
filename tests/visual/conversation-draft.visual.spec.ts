@@ -11,7 +11,7 @@ test("an unsent new chat remains in the sidebar and restores its draft", async (
     .first()
     .waitFor({ timeout: 30_000 });
 
-  await page.getByTitle("New conversation").click();
+  await page.getByRole("complementary", { name: "Conversation navigation" }).getByRole("button", { name: /^(New chat|New task)$/ }).click();
   const composer = page.getByPlaceholder(/describe a task|message/i).first();
   await composer.fill("Draft navigation check");
 

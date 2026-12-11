@@ -165,6 +165,32 @@ type TerminalWithRenderDimensions = Terminal & {
 };
 
 const MAX_TERMINAL_FIT_FOLLOW_UPS = 3;
+const TERMINAL_ATTACH_TIMEOUT_MS = 10_000;
+
+class TerminalAttachTimeout extends Error {}
+
+async function awaitTerminalAttach<T>(request: Promise<T>, signal: AbortSignal): Promise<T> {
+  let timer: number | undefined;
+  let cancel: () => void = () => undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    cancel = () => reject(new Error("Terminal attach cancelled"));
+    if (signal.aborted) {
+      cancel();
+      return;
+    }
+    signal.addEventListener("abort", cancel, { once: true });
+    timer = window.setTimeout(
+      () => reject(new TerminalAttachTimeout()),
+      TERMINAL_ATTACH_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([request, deadline]);
+  } finally {
+    window.clearTimeout(timer);
+    signal.removeEventListener("abort", cancel);
+  }
+}
 
 // The hint under the path in the link tooltip. It tells the click gestures.
 function terminalLinkHint(
@@ -327,11 +353,6 @@ export function TerminalPane({
   const toolbarRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
-  const sequenceRef = useRef(0);
-  const replayingRef = useRef(false);
-  // True while the ended agent's last screen replays above a continuation
-  // shell. The agent titles in that screen do not name the shell.
-  const preludeReplayingRef = useRef(false);
   const attachingRef = useRef(restoredScrollback === undefined);
   const pendingEventsRef = useRef<TerminalEvent[]>([]);
   const handleEventRef = useRef<(event: TerminalEvent) => void>(() => undefined);
@@ -520,12 +541,18 @@ export function TerminalPane({
       },
     );
     terminalRef.current = terminal;
+    const attachLifetime = new AbortController();
+    const isCurrentAttach = () =>
+      !attachLifetime.signal.aborted && terminalRef.current === terminal;
+    let replaying = false;
+    // Titles in the ended agent's screen do not name its continuation shell.
+    let replayingPrelude = false;
     const keyDisposable = terminal.onKey(() =>
       callbacksRef.current.onInput(session.id),
     );
     setSceneComplete(false);
     setAttaching(true);
-    sequenceRef.current = 0;
+    let sequence = 0;
     attachingRef.current = restoredScrollback === undefined;
     pendingEventsRef.current = [];
     atBottomRef.current = true;
@@ -547,8 +574,8 @@ export function TerminalPane({
     };
 
     const handleEvent = (payload: TerminalEvent) => {
-      if (payload.sequence <= sequenceRef.current) return;
-      sequenceRef.current = payload.sequence;
+      if (payload.sequence <= sequence) return;
+      sequence = payload.sequence;
       if (payload.kind === "data" && payload.data) {
         writeOutput(payload.data, payload.replay === true);
         return;
@@ -584,7 +611,7 @@ export function TerminalPane({
       // While replaying stored scrollback, xterm answers the historical
       // terminal queries it contains. Sending those stale answers to the live
       // PTY makes the CLI echo them back as garbage, so drop them during replay.
-      if (replayingRef.current || replayGuard.replayDepth() > 0) return;
+      if (replaying || replayGuard.replayDepth() > 0) return;
       // Only an agent prompt is a submission. A plain shell command never
       // reaches the trial gate.
       if (session.agentKind && promptSubmissionTracker.noteInput(data)) {
@@ -623,7 +650,7 @@ export function TerminalPane({
     });
     const releaseNativeDrop = retainNativeTerminalDrop();
     const unregisterDraft = terminalDraftBridge.register(session.id, async (text) => {
-      if (restoredScrollback !== undefined || ptyGoneRef.current() || replayingRef.current || attachingRef.current) {
+      if (restoredScrollback !== undefined || ptyGoneRef.current() || replaying || attachingRef.current) {
         throw new TerminalDraftError("unavailable");
       }
       if (promptSubmissionTracker.hasDraft()) throw new TerminalDraftError("occupied");
@@ -656,7 +683,7 @@ export function TerminalPane({
       if (atBottomRef.current) setHasNewOutput(false);
     });
     const titleDisposable = terminal.onTitleChange((value) => {
-      if (preludeReplayingRef.current) return;
+      if (replayingPrelude) return;
       const clean = value.replace(/[\u0000-\u001f\u007f]/g, "").trim();
       if (clean) callbacksRef.current.onTitle(clean);
     });
@@ -852,19 +879,43 @@ export function TerminalPane({
           `\x1b[2m${preview.replace(/\n/g, "\r\n")}\x1b[0m\r\n`,
         );
       }
-      terminal.write(TERMINAL_DETACHED_MODE_RESET, () =>
-        setSceneComplete(true),
-      );
+      terminal.write(TERMINAL_DETACHED_MODE_RESET, () => {
+        if (isCurrentAttach()) setSceneComplete(true);
+      });
       attachingRef.current = false;
       setAttaching(false);
     } else {
+      const waitForAttach = <T,>(request: Promise<T>) =>
+        awaitTerminalAttach(request, attachLifetime.signal);
+      const replaySnapshot = async (chunk: string, prelude = false) => {
+        replaying = true;
+        replayingPrelude = prelude;
+        try {
+          await waitForAttach(new Promise<void>((resolve) => {
+            terminal.write(chunk, resolve);
+          }));
+        } finally {
+          replaying = false;
+          replayingPrelude = false;
+        }
+      };
       const attach = async () => {
-        await listenerReadyRef.current;
-        const attached = await ipc.terminal.attach({
-          sessionId: session.id,
-        });
-        if (terminalRef.current !== terminal) return;
-        sequenceRef.current = attached.sequence;
+        await waitForAttach(listenerReadyRef.current);
+        if (!isCurrentAttach()) return;
+        const readSnapshot = () =>
+          waitForAttach(ipc.terminal.attach({ sessionId: session.id }));
+        let attached: TerminalAttach;
+        try {
+          attached = await readSnapshot();
+        } catch (cause) {
+          if (!(cause instanceof TerminalAttachTimeout)) throw cause;
+          if (!isCurrentAttach()) return;
+          // Attach only reads the existing PTY. A second request can recover
+          // a lost IPC response without starting another agent process.
+          attached = await readSnapshot();
+        }
+        if (!isCurrentAttach()) return;
+        sequence = attached.sequence;
         terminal.reset();
         // The PTY has this grid now. A hidden pane has not fit yet. The
         // continuation prelude and the scrollback are drawn for this grid, so
@@ -884,31 +935,18 @@ export function TerminalPane({
         // that names the switch (#126).
         const limitNote = terminalLimitStore.noteFor(session.id);
         if (limitNote) {
-          replayingRef.current = true;
-          await new Promise<void>((resolve) => {
-            terminal.write(`\x1b[2m${limitNote}\x1b[0m\r\n`, resolve);
-          });
-          replayingRef.current = false;
+          await replaySnapshot(`\x1b[2m${limitNote}\x1b[0m\r\n`);
+          if (!isCurrentAttach()) return;
         }
-        const prelude = attached.prelude;
-        if (prelude) {
-          // The last agent screen can hold terminal queries. Xterm answers
-          // them during the replay, and those answers must not reach the shell.
-          replayingRef.current = true;
-          preludeReplayingRef.current = true;
-          await new Promise<void>((resolve) => {
-            terminal.write(terminalContinuationPrelude(prelude), resolve);
-          });
-          preludeReplayingRef.current = false;
-          replayingRef.current = false;
+        if (attached.prelude) {
+          // Do not let historical terminal queries reach the live shell.
+          await replaySnapshot(terminalContinuationPrelude(attached.prelude), true);
+          if (!isCurrentAttach()) return;
         }
         if (attached.scrollback) {
-          replayingRef.current = true;
-          await new Promise<void>((resolve) => {
-            terminal.write(attached.scrollback, resolve);
-          });
-          replayingRef.current = false;
+          await replaySnapshot(attached.scrollback);
         }
+        if (!isCurrentAttach()) return;
         if (attached.session.status !== "running") {
           activityTracker?.finish();
         }
@@ -924,6 +962,7 @@ export function TerminalPane({
             `\r\n\x1b[2m[process exited ${attached.session.exitCode ?? "?"}]\x1b[0m`,
           );
         }
+        if (!isCurrentAttach()) return;
         setSceneComplete(true);
         setAttaching(false);
         callbacksRef.current.onAttached(session.id);
@@ -939,20 +978,31 @@ export function TerminalPane({
         }
       };
       void attach().catch((cause) => {
-        const message = errorMessage(cause);
+        if (!isCurrentAttach()) return;
+        const message = cause instanceof TerminalAttachTimeout
+          ? t("Timed out while connecting to the terminal.")
+          : errorMessage(cause);
         attachingRef.current = false;
         const pendingEvents = eventsAfterTerminalSnapshot(
-          sequenceRef.current,
+          sequence,
           pendingEventsRef.current.splice(0),
         );
         for (const event of pendingEvents) handleEvent(event);
         setAttaching(false);
+        // Keep the process result if the session ended during attach.
+        if (
+          processEndedRef.current ||
+          pendingEvents.some((event) => event.kind !== "data")
+        ) {
+          return;
+        }
         callbacksRef.current.onAttachError(session.id, message);
         callbacksRef.current.onError(message);
       });
     }
 
     return () => {
+      attachLifetime.abort();
       fitDisposed = true;
       handleEventRef.current = () => undefined;
       applyVisibleRef.current = () => undefined;
@@ -1063,7 +1113,7 @@ export function TerminalPane({
                 })}
               </span>
             ) : null}
-            {splitting || attaching ? (
+            {splitting || (attaching && !processEnded) ? (
               <span className="terminal-pane-opening" role="status">
                 {t("Opening terminal…")}
               </span>

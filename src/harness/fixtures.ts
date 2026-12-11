@@ -734,7 +734,7 @@ export function createFixtureState(
             priceVersion: "2026-10-15",
           },
           savingsToday: {
-            tokensSaved: MARKETING_RECENT_SAVINGS.at(-1) ?? 0,
+            tokensSaved: MARKETING_RECENT_SAVINGS[MARKETING_RECENT_SAVINGS.length - 1] ?? 0,
             savingsUsd: 1.36,
             recentSavings: [...MARKETING_RECENT_SAVINGS],
             dollarsUsd: MARKETING_TODAY_DOLLARS,
@@ -842,7 +842,7 @@ export function createFixtureState(
             priceVersion: "2026-10-15",
           },
           savingsToday: {
-            tokensSaved: MARKETING_RECENT_SAVINGS.at(-1) ?? 0,
+            tokensSaved: MARKETING_RECENT_SAVINGS[MARKETING_RECENT_SAVINGS.length - 1] ?? 0,
             savingsUsd: 1.36,
             recentSavings: [...MARKETING_RECENT_SAVINGS],
             dollarsUsd: MARKETING_TODAY_DOLLARS,
@@ -1348,7 +1348,7 @@ function createMessages(marketing: boolean): Record<string, StoredMessage[]> {
         "assistant",
         "Use a root HTML entry in development:\n\n```html\n<script type=\"module\" src=\"/src/harness/entry.ts\"></script>\n```\n\n- Vite serves it directly.\n- The default production build still starts from `index.html`.",
         24,
-        { inputTokens: 1_920, outputTokens: 410, tokensSaved: 2_870, savingsUsd: 0.08 },
+        { model: "gpt-5.6-terra", inputTokens: 1_920, outputTokens: 410, tokensSaved: 2_870, savingsUsd: 0.08, savingsSource: "measured", usdMethod: "effective_rate" },
       ),
     ],
     "audit-proxy": [

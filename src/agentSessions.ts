@@ -311,6 +311,7 @@ export type AgentSessionsState = {
   probe: AgentSessionProbe | null;
   laneOptions: AgentSessionLaneOptions;
   pendingEventsBySessionId: Record<string, AgentSessionEvent[]>;
+  sessionsLoaded: boolean;
   loading: boolean;
   error: string | null;
   nextItemId: number;
@@ -632,6 +633,7 @@ export function emptyAgentSessionsState(): AgentSessionsState {
     probe: null,
     laneOptions: [],
     pendingEventsBySessionId: {},
+    sessionsLoaded: false,
     loading: true,
     error: null,
     nextItemId: 1,
@@ -1122,7 +1124,7 @@ export function replaceAgentSessions(
   )
     ? next.selectedSessionId
     : entries[0]?.session.id ?? null;
-  return { ...next, entries, selectedSessionId, loading: false };
+  return { ...next, entries, selectedSessionId, sessionsLoaded: true, loading: false };
 }
 
 // Live totals restart at zero with the app; the persisted aggregates put
@@ -1472,7 +1474,7 @@ export class AgentSessionStore {
     const generation = ++this.connectionGeneration;
     this.unlisten?.();
     this.unlisten = null;
-    this.commit({ ...this.state, loading: true, error: null });
+    this.commit({ ...this.state, sessionsLoaded: false, loading: true, error: null });
 
     try {
       const unlisten = await this.dependencies.subscribe((payload) => {
@@ -1745,7 +1747,7 @@ function applyEventToEntry(
       if (!next.turnActive) {
         next = beginTurn(next);
       }
-      const last = next.transcript.at(-1);
+      const last = next.transcript[next.transcript.length - 1];
       if (last?.kind === "assistantText" && last.turn === next.turnSequence) {
         next.transcript[next.transcript.length - 1] = {
           ...last,

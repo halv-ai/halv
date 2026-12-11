@@ -120,7 +120,7 @@ export function filterMonthLabels(
   const filtered: ActivityMonthLabel[] = [];
 
   for (const label of labels) {
-    const previous = filtered.at(-1);
+    const previous = filtered[filtered.length - 1];
     if (
       previous === undefined ||
       label.weekIndex - previous.weekIndex >= minimumColumnDistance
