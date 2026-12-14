@@ -46,6 +46,10 @@ for (const theme of ["dark", "light"] as const) {
     await expect(launcherItem(page, "text")).toContainText("Text conversation");
     // The project click moves the focus to the first choice.
     await expect(launcherItem(page, keys[0]!)).toBeFocused();
+    // The project's colored initial heads the launcher.
+    const avatar = launcher(page).locator(".workspace-launcher-avatar");
+    await expect(avatar).toHaveCSS("width", "40px");
+    await expect(avatar).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(launcher(page)).toHaveScreenshot(`workspace-launcher-${theme}.png`);
   });
 }

@@ -95,6 +95,19 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
+test("each project shows its colored initial beside its name", async ({ page }) => {
+  await openVisualState(page, "project-tree-light", TREE_QUERY);
+  const avatar = row(page, "project:1").locator(".project-tree-avatar");
+  await expect(avatar).toBeVisible();
+  await expect(avatar).toHaveText("H");
+  await expect(avatar).toHaveAttribute("aria-hidden", "true");
+  // The initial does not join the row's accessible name.
+  await expect(item(page, "project:1")).toHaveAccessibleName("Halv Desktop");
+  await expect(avatar).toHaveCSS("width", "18px");
+  await expect(avatar).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(row(page, "project:2").locator(".project-tree-avatar")).toBeVisible();
+});
+
 test("without the flag the sidebar keeps the classic list", async ({ page }) => {
   await openVisualState(page, "project-tree-dark");
   await expect(tree(page)).toHaveCount(0);
