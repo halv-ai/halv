@@ -10,6 +10,8 @@ import type {
   BranchStatus,
   BriefSharing,
   ProjectShipStatus,
+  PullRequestStatus,
+  ShipStepResult,
   ChatDeltaPayload,
   ChatSendResponse,
   ConversationCompaction,
@@ -720,6 +722,72 @@ export class FixtureTransport implements Transport {
 
   private shipStatusFor(root: string): ProjectShipStatus {
     return this.shipStatuses.get(root) ?? { staged: false };
+  }
+
+  // Ship (project_ship_step) and the pull request block. The fixture branch
+  // is main, the default branch, so Ship refuses unless a test sets
+  // `__harnessShipBranch`. `__harnessShipFault` fails a step, or makes the
+  // pull request step report a signed-out GitHub CLI ("github_cli").
+  private readonly pullRequests = new Map<string, PullRequestStatus>();
+  private readonly shipCommitSubjects = new Map<string, string>();
+
+  private shipRootFor(args: Record<string, unknown>): string {
+    const root = this.shipRoot(args);
+    if (root !== stringArg(args, "expectedRoot")) {
+      throw new Error("ship status root does not match the registered project or workspace");
+    }
+    return root;
+  }
+
+  private shipStep(args: Record<string, unknown>): ShipStepResult {
+    const root = this.shipRootFor(args);
+    const harness = (typeof window === "undefined" ? {} : window) as HarnessShipWindow;
+    const branch = harness.__harnessShipBranch ?? "main";
+    if (branch === "main") throw new Error("ship_requires_branch");
+    const step = stringArg(args, "step");
+    const fault = harness.__harnessShipFault ?? null;
+    if (fault === step) throw new Error(`Fixture ${step.replace("_", " ")} failed`);
+    const result: ShipStepResult = {
+      branch,
+      detail: "",
+      skipped: false,
+      reused: false,
+      needsGithubCli: false,
+      pullRequest: null,
+    };
+    if (step === "commit") {
+      const message = typeof args.message === "string" ? args.message.trim() : "";
+      if (!message || !this.shipStatusFor(root).staged) return { ...result, skipped: true };
+      this.shipStatuses.set(root, { staged: false });
+      this.shipCommitSubjects.set(root, message);
+      return { ...result, detail: `[${branch} abc1234] ${message}` };
+    }
+    if (step === "push") {
+      return { ...result, detail: `Branch '${branch}' set up to track 'origin/${branch}'.` };
+    }
+    if (step !== "pull_request") throw new Error(`unknown ship step: ${step}`);
+    if (fault === "github_cli") return { ...result, needsGithubCli: true };
+    const existing = this.pullRequests.get(root);
+    if (existing) {
+      return { ...result, reused: true, detail: existing.url, pullRequest: clonePullRequest(existing) };
+    }
+    // gh pr create --draft --fill: the title comes from the commit.
+    const created: PullRequestStatus = {
+      number: 42,
+      title: this.shipCommitSubjects.get(root) ?? "Fixture pull request",
+      url: "https://github.com/example/halv/pull/42",
+      state: "draft",
+      checks: { passed: 2, failed: 0, pending: 1 },
+      review: "review_required",
+      headRefName: branch,
+    };
+    this.pullRequests.set(root, created);
+    return { ...result, detail: created.url, pullRequest: clonePullRequest(created) };
+  }
+
+  private pullRequestStatus(args: Record<string, unknown>): PullRequestStatus | null {
+    const pullRequest = this.pullRequests.get(this.shipRootFor(args));
+    return pullRequest ? clonePullRequest(pullRequest) : null;
   }
   private readonly workspaceTabs = createFixtureWorkspaceTabs(() =>
     tabFacts({
@@ -2268,13 +2336,12 @@ export class FixtureTransport implements Transport {
         this.shipRoot(args);
         return "Branch 'main' set up to track 'origin/main'.";
       }
-      case "project_ship_status": {
-        const root = this.shipRoot(args);
-        if (root !== stringArg(args, "expectedRoot")) {
-          throw new Error("ship status root does not match the registered project or workspace");
-        }
-        return { ...this.shipStatusFor(root) };
-      }
+      case "project_ship_status":
+        return { ...this.shipStatusFor(this.shipRootFor(args)) };
+      case "project_ship_step":
+        return this.shipStep(args);
+      case "project_pull_request_status":
+        return this.pullRequestStatus(args);
       case "project_review_snapshot":
       case "project_review_snapshot_for_cwd":
       case "project_review_file_diff":
@@ -5340,6 +5407,8 @@ export const fixtureCommandHandlers: Record<
   project_open: routeFixtureCommand("project_open"),
   project_push: routeFixtureCommand("project_push"),
   project_ship_status: routeFixtureCommand("project_ship_status"),
+  project_ship_step: routeFixtureCommand("project_ship_step"),
+  project_pull_request_status: routeFixtureCommand("project_pull_request_status"),
   project_remove: routeFixtureCommand("project_remove"),
   project_review_apply_action: routeFixtureCommand("project_review_apply_action"),
   project_review_file_diff: routeFixtureCommand("project_review_file_diff"),
@@ -5515,6 +5584,15 @@ type HarnessPendingHandoffWindow = typeof window & {
   __harnessPendingHandoffs?: Record<string, HarnessPendingHandoff>;
   __harnessHandoffCancelMs?: number;
 };
+
+type HarnessShipWindow = {
+  __harnessShipBranch?: string;
+  __harnessShipFault?: "commit" | "push" | "pull_request" | "github_cli";
+};
+
+function clonePullRequest(pullRequest: PullRequestStatus): PullRequestStatus {
+  return { ...pullRequest, checks: { ...pullRequest.checks } };
+}
 
 type HarnessChatStreamWindow = typeof window & {
   __harnessHoldLiveHandoff?: boolean;

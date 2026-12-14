@@ -1470,6 +1470,42 @@ export type ProjectShipStatus = {
   staged: boolean;
 };
 
+/** One step of the diff rail Ship action (Rust `ShipStep`). */
+export type ShipStep = "commit" | "push" | "pull_request";
+
+/** The result of one Ship step (Rust `ShipStepResult`). */
+export type ShipStepResult = {
+  branch: string;
+  /** The git or gh output. Empty when the step was skipped. */
+  detail: string;
+  /** The commit step had no staged changes or no message. */
+  skipped: boolean;
+  /** The pull request step found an open pull request for the branch. */
+  reused: boolean;
+  /** Opening the pull request needs the GitHub CLI, installed and signed in. */
+  needsGithubCli: boolean;
+  pullRequest: PullRequestStatus | null;
+};
+
+export type PullRequestState = "draft" | "open" | "merged" | "closed";
+export type PullRequestReview =
+  | "approved"
+  | "changes_requested"
+  | "review_required"
+  | "none";
+
+/** The pull request of a branch, from `gh pr view` (Rust `PullRequestStatus`). */
+export type PullRequestStatus = {
+  number: number;
+  title: string;
+  /** An https address, or empty. */
+  url: string;
+  state: PullRequestState;
+  checks: { passed: number; failed: number; pending: number };
+  review: PullRequestReview;
+  headRefName: string;
+};
+
 export type BranchStatus = {
   isGitRepo: boolean;
   branch?: string | null;

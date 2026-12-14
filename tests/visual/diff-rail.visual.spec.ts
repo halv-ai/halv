@@ -444,6 +444,105 @@ test("Push stays available when the staged read fails", async ({ page }) => {
   await expect(ship.getByRole("button", { name: "Push", exact: true })).toBeEnabled();
 });
 
+type ShipHarnessWindow = typeof window & {
+  __harnessShipBranch?: string;
+  __harnessShipFault?: "commit" | "push" | "pull_request" | "github_cli";
+  shipSteps?: string[];
+  openedLinks?: string[];
+};
+
+// The harness branch is main, the default branch, unless a test names one.
+async function openShipFixture(
+  page: Page,
+  harness: Pick<ShipHarnessWindow, "__harnessShipBranch" | "__harnessShipFault">,
+) {
+  await page.addInitScript((flags) => Object.assign(window, flags), harness);
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const { rail } = await openDiffRail(page, "light");
+  await page.evaluate(async () => {
+    const target = window as ShipHarnessWindow;
+    target.shipSteps = [];
+    target.openedLinks = [];
+    // @ts-expect-error Served by the harness dev server.
+    const { ipc } = await import("/src/ipc.ts");
+    const shipStep = ipc.project.shipStep;
+    ipc.project.shipStep = (args: { step: string }) => {
+      target.shipSteps!.push(args.step);
+      return shipStep(args);
+    };
+    ipc.app.openExternalUrl = async ({ url }: { url: string }) => {
+      target.openedLinks!.push(url);
+    };
+  });
+  const ship = rail.getByRole("form", { name: "Ship" });
+  await rail.getByRole("combobox", { name: "Diff scope" }).selectOption("unstaged");
+  await rail.getByRole("button", { name: "stage" }).first().click();
+  await expect(ship.getByText("Staged changes", { exact: true })).toBeVisible();
+  await ship.getByRole("textbox", { name: "Commit message" }).fill("Verify release checksums");
+  return { rail, ship };
+}
+
+function shipSteps(page: Page) {
+  return page.evaluate(() => (window as ShipHarnessWindow).shipSteps ?? []);
+}
+
+test("Ship commits, pushes and shows the pull request with pending checks", async ({ page }) => {
+  const { rail, ship } = await openShipFixture(page, { __harnessShipBranch: "feature/release-checksums" });
+  await ship.getByRole("button", { name: "Ship", exact: true }).click();
+
+  await expect(rail.getByRole("status")).toHaveText("Committed and pushed. Opened pull request #42.");
+  expect(await shipSteps(page)).toEqual(["commit", "push", "pull_request"]);
+  await expect(ship.getByRole("textbox", { name: "Commit message" })).toHaveValue("");
+  await expect(ship.getByText("Staged changes", { exact: true })).toHaveCount(0);
+  const pullRequest = rail.getByRole("region", { name: "Pull request" });
+  await expect(pullRequest.getByRole("link", { name: "#42 Verify release checksums" })).toBeVisible();
+  await expect(pullRequest).toContainText("In draft");
+  await expect(pullRequest).toContainText("2 passed · 1 pending");
+  await expect(pullRequest).toContainText("Review required");
+  // Commit and Push stay available beside Ship.
+  await expect(ship.getByRole("button", { name: "Push", exact: true })).toBeEnabled();
+  await expect(ship.getByRole("button", { name: "Ship", exact: true })).toBeEnabled();
+  await expect(rail).toHaveScreenshot("diff-rail-ship-pull-request.png");
+
+  await pullRequest.getByRole("link", { name: "#42 Verify release checksums" }).click();
+  await expect.poll(() => page.evaluate(() => (window as ShipHarnessWindow).openedLinks))
+    .toEqual(["https://github.com/example/halv/pull/42"]);
+
+  // A second Ship reuses the open pull request.
+  await ship.getByRole("button", { name: "Ship", exact: true }).click();
+  await expect(rail.getByRole("status")).toHaveText("Pushed. Pull request #42 is up to date.");
+  await expect(rail.getByRole("region", { name: "Pull request" })).toHaveCount(1);
+});
+
+test("Ship keeps the commit when the push fails", async ({ page }) => {
+  const { rail, ship } = await openShipFixture(page, {
+    __harnessShipBranch: "feature/release-checksums",
+    __harnessShipFault: "push",
+  });
+  await ship.getByRole("button", { name: "Ship", exact: true }).click();
+
+  await expect(rail.getByRole("status")).toHaveText("Committed, but push failed: Fixture push failed");
+  expect(await shipSteps(page)).toEqual(["commit", "push"]);
+  // The commit succeeded, so its message is cleared and nothing stays staged.
+  await expect(ship.getByRole("textbox", { name: "Commit message" })).toHaveValue("");
+  await expect(ship.getByText("Staged changes", { exact: true })).toHaveCount(0);
+  await expect(rail.getByRole("region", { name: "Pull request" })).toHaveCount(0);
+  await expect(ship.getByRole("button", { name: "Ship", exact: true })).toBeEnabled();
+});
+
+test("Ship refuses the default branch without a commit or a push", async ({ page }) => {
+  const { rail, ship } = await openShipFixture(page, {});
+  await ship.getByRole("button", { name: "Ship", exact: true }).click();
+
+  await expect(rail.getByRole("status")).toHaveText(
+    "Ship needs a branch. Create or select a branch other than the default branch, then ship again.",
+  );
+  expect(await shipSteps(page)).toEqual(["commit"]);
+  await expect(ship.getByRole("textbox", { name: "Commit message" })).toHaveValue("Verify release checksums");
+  await expect(ship.getByText("Staged changes", { exact: true })).toBeVisible();
+  await expect(rail.getByRole("region", { name: "Pull request" })).toHaveCount(0);
+});
+
 const SHIP_PROJECT_ID = 3;
 const SHIP_PROJECT_ROOT = "/Users/auditor/Projects/halv/web";
 const WORKTREE_ID = "audit-ship-worktree";

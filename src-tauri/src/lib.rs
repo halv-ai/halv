@@ -360,6 +360,8 @@ pub fn run() {
             projects::project_commit,
             projects::project_push,
             projects::project_ship_status,
+            projects::project_ship_step,
+            projects::project_pull_request_status,
             projects::project_search_files,
             projects::project_review_snapshot,
             projects::project_git_root_for_path,

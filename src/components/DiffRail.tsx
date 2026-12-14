@@ -35,11 +35,24 @@ import {
   type DiffRailRefreshGuard,
 } from "../diffRail";
 import { confirmDialog } from "../dialogs";
+import { handleMarkdownLinkClick } from "../externalLinks";
 import { useT } from "../i18n/runtime";
+import {
+  pullRequestChecksLabel,
+  pullRequestReviewLabel,
+  pullRequestStateLabel,
+  shipFailureMessage,
+  shipProgressLabel,
+  shipSuccessMessage,
+  pullRequestPollDelay,
+  type ShipProgress,
+} from "../shipFlow";
 import type {
   Project,
   ProjectReviewSnapshot,
   ProjectShipStatus,
+  PullRequestStatus,
+  ShipStep,
   ReviewFile,
   ReviewHunk,
   ReviewLine,
@@ -192,7 +205,13 @@ export function DiffRail({
   const [reviewFocus, setReviewFocus] = useState("");
   const [sending, setSending] = useState<"comments" | "review" | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
-  const [gitBusy, setGitBusy] = useState<"commit" | "push" | null>(null);
+  const [gitBusy, setGitBusy] = useState<"commit" | "push" | "ship" | null>(null);
+  const [shipStep, setShipStep] = useState<ShipStep | null>(null);
+  const [pullRequest, setPullRequest] = useState<{
+    root: string;
+    status: PullRequestStatus | null;
+  } | null>(null);
+  const [pullRequestVersion, setPullRequestVersion] = useState(0);
   const [footerMessage, setFooterMessage] = useState<string | { root: string; text: string } | null>(null);
   const [shipStatus, setShipStatus] = useState<{
     request: object;
@@ -716,6 +735,91 @@ export function DiffRail({
       setGitBusy(null);
     }
   }
+
+  // Ship: commit (when staged and typed), push, then open or reuse the pull
+  // request. Each step reports progress, and a failure keeps the earlier
+  // steps' results in its message.
+  async function shipBranch() {
+    if (!activeRoot || shipProjectId === null || gitBusy !== null) return;
+    const root = activeRoot;
+    const request = { id: shipProjectId, workspaceId: shipWorkspaceId, expectedRoot: root };
+    const message = commitMessage.trim();
+    const progress: ShipProgress = { committed: false, pushed: false };
+    let step: ShipStep = "commit";
+    setGitBusy("ship");
+    setFooterMessage(null);
+    try {
+      setShipStep(step);
+      const commit = await ipc.project.shipStep({
+        ...request,
+        step,
+        message: canCommit && message ? message : null,
+      });
+      if (!commit.skipped) {
+        progress.committed = true;
+        setCommitMessage("");
+        refreshGroup(activeGroup);
+      }
+      step = "push";
+      setShipStep(step);
+      await ipc.project.shipStep({ ...request, step });
+      progress.pushed = true;
+      step = "pull_request";
+      setShipStep(step);
+      const opened = await ipc.project.shipStep({ ...request, step });
+      if (opened.pullRequest) setPullRequest({ root, status: opened.pullRequest });
+      setFooterMessage({ root, text: shipSuccessMessage(t, progress.committed, opened) });
+    } catch (error) {
+      setFooterMessage({
+        root,
+        text: shipFailureMessage(t, step, progress, errorMessage(error)),
+      });
+    } finally {
+      setShipStep(null);
+      setShipStatusVersion((version) => version + 1);
+      if (progress.pushed) setPullRequestVersion((version) => version + 1);
+      setGitBusy(null);
+    }
+  }
+
+  // The pull request of the active root's branch. Read it when the rail
+  // opens, the root changes, or Ship pushed, then again while it is open:
+  // every 30 s while its checks run and every 2 min for reviews. Stop on
+  // close, merge, root change, or unmount.
+  const railOpen = state.ui.open;
+  const pullRequestRequest = useMemo(
+    () => railOpen && shipProjectId !== null && activeRoot !== null
+      ? { id: shipProjectId, workspaceId: shipWorkspaceId, expectedRoot: activeRoot }
+      : null,
+    [railOpen, shipProjectId, shipWorkspaceId, activeRoot],
+  );
+  useEffect(() => {
+    if (!pullRequestRequest) return;
+    const root = pullRequestRequest.expectedRoot;
+    let cancelled = false;
+    let timer: number | undefined;
+    let latest: PullRequestStatus | null = null;
+    const read = async () => {
+      try {
+        latest = await ipc.project.pullRequestStatus(pullRequestRequest);
+        if (!cancelled) setPullRequest({ root, status: latest });
+      } catch {
+        // Keep the last status. A failed read is not an error in the rail.
+      }
+      const delay = pullRequestPollDelay(latest, true);
+      if (!cancelled && delay !== null) {
+        timer = window.setTimeout(() => void read(), delay);
+      }
+    };
+    void read();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [pullRequestRequest, pullRequestVersion]);
+  const visiblePullRequest =
+    pullRequest !== null && pullRequest.root === activeRoot ? pullRequest.status : null;
+
   const activeCommentCount = activeRoot
     ? Object.entries(comments).filter(
         ([key, value]) => key.startsWith(`${activeRoot}\0`) && value.trim(),
@@ -1080,7 +1184,51 @@ export function DiffRail({
                 >
                   {gitBusy === "push" ? "Pushing…" : "Push"}
                 </button>
+                <button
+                  className="diff-rail-button"
+                  disabled={!activeSnapshot?.snapshot || gitBusy !== null}
+                  onClick={() => void shipBranch()}
+                  title={t("Commit, push and open a pull request")}
+                  type="button"
+                >
+                  {shipStep ? shipProgressLabel(t, shipStep) : t("Ship")}
+                </button>
               </form>
+              {visiblePullRequest ? (
+                <section
+                  aria-label={t("Pull request")}
+                  className="diff-rail-pull-request"
+                  data-state={visiblePullRequest.state}
+                >
+                  {visiblePullRequest.url ? (
+                    <a
+                      className="diff-rail-pull-request-title"
+                      href={visiblePullRequest.url}
+                      onClick={(event) => handleMarkdownLinkClick(event, visiblePullRequest.url)}
+                    >
+                      #{visiblePullRequest.number} {visiblePullRequest.title}
+                    </a>
+                  ) : (
+                    <span className="diff-rail-pull-request-title">
+                      #{visiblePullRequest.number} {visiblePullRequest.title}
+                    </span>
+                  )}
+                  <span className="diff-rail-pull-request-meta">
+                    <span className="diff-rail-pull-request-state">
+                      {pullRequestStateLabel(t, visiblePullRequest.state)}
+                    </span>
+                    <span
+                      className="diff-rail-pull-request-checks"
+                      data-failed={visiblePullRequest.checks.failed > 0 || undefined}
+                    >
+                      {pullRequestChecksLabel(t, visiblePullRequest.checks)}
+                    </span>
+                    <span className="diff-rail-pull-request-review">
+                      {pullRequestReviewLabel(t, visiblePullRequest.review)}
+                    </span>
+                  </span>
+                </section>
+              ) : null}
             </div>
           ) : null}
         </footer>

@@ -8,6 +8,7 @@ import { commandNames, type PendingHandoff } from "../src/ipc.ts";
 import { createUxAuditHarnessMock, fixtureCommandHandlers } from "../src/harness/mock-ipc.ts";
 import { readHarnessSelection } from "../src/harness/states.ts";
 import type { WalletState } from "../src/accountWallet.ts";
+import type { Project, PullRequestStatus, ShipStep, ShipStepResult } from "../src/types.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sourceRoot = path.join(root, "src");
@@ -252,6 +253,52 @@ test("fixture Add account signs the CLI lane in, as Rust does", async () => {
   const { state } = await mock.invoke<{ state: WalletState }>("wallet_add_finish", { provider: "claude", pendingId });
   assert.equal(state.claude.activeId, pendingId);
   assert.equal(await claudeLogin(), true);
+});
+
+test("fixture Ship refuses the default branch, then opens one pull request and reuses it", async (t) => {
+  const harness: Record<string, unknown> = { location: { search: "" } };
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: harness });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "window", original);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+  const mock = createUxAuditHarnessMock(readHarnessSelection("?scenario=normal"));
+  const [project] = await mock.invoke<Project[]>("project_list");
+  assert.ok(project);
+  const target = { id: project.id, workspaceId: null, expectedRoot: project.rootPath };
+  const step = (name: ShipStep, message?: string) =>
+    mock.invoke<ShipStepResult>("project_ship_step", { ...target, step: name, message });
+  const status = () => mock.invoke<PullRequestStatus | null>("project_pull_request_status", target);
+
+  // The fixture branch is main, the default branch.
+  for (const name of ["commit", "push", "pull_request"] as const) {
+    await assert.rejects(step(name, "Release"), { message: "ship_requires_branch" });
+  }
+  assert.equal(await status(), null);
+  await assert.rejects(
+    mock.invoke("project_ship_step", { ...target, expectedRoot: `${project.rootPath}/nested`, step: "push" }),
+    /does not match the registered project/,
+  );
+
+  harness.__harnessShipBranch = "feature/ship";
+  assert.equal((await step("commit", "Release")).skipped, true, "nothing staged");
+  assert.equal((await step("push")).branch, "feature/ship");
+  const opened = await step("pull_request");
+  assert.equal(opened.reused, false);
+  assert.equal(opened.pullRequest?.number, 42);
+  assert.equal(opened.pullRequest?.state, "draft");
+  assert.deepEqual(opened.pullRequest?.checks, { passed: 2, failed: 0, pending: 1 });
+  const reused = await step("pull_request");
+  assert.equal(reused.reused, true);
+  assert.deepEqual(reused.pullRequest, opened.pullRequest);
+  assert.deepEqual(await status(), opened.pullRequest);
+
+  harness.__harnessShipFault = "github_cli";
+  const fresh = createUxAuditHarnessMock(readHarnessSelection("?scenario=normal"));
+  const signedOut = await fresh.invoke<ShipStepResult>("project_ship_step", { ...target, step: "pull_request" });
+  assert.equal(signedOut.needsGithubCli, true);
+  assert.equal(signedOut.pullRequest, null);
 });
 
 test("Rust registers every contract command", async () => {
