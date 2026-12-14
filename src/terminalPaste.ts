@@ -14,6 +14,47 @@ export function sanitizeTerminalPaste(text: string): string {
   return text.replace(PASTE_CONTROLS, "");
 }
 
+const BRACKETED_PASTE_START = "\u001b[200~";
+const BRACKETED_PASTE_END = "\u001b[201~";
+
+/**
+ * The bytes that put `text` in the composer of an agent CLI in a terminal.
+ *
+ * Claude Code and Codex always turn on bracketed paste, so their text goes
+ * between ESC[200~ and ESC[201~: its line breaks stay in the composer and do
+ * not submit it. The text loses its control characters first, so it cannot
+ * end the paste early. Other CLIs get the clean text alone.
+ */
+export function agentTerminalPaste(text: string, agentKind: string | null): string {
+  const clean = sanitizeTerminalPaste(text);
+  return agentKind === "claude" || agentKind === "codex"
+    ? `${BRACKETED_PASTE_START}${clean}${BRACKETED_PASTE_END}`
+    : clean;
+}
+
+export type AgentTerminalSubmitDeps = {
+  write: (args: { sessionId: string; data: string }) => Promise<unknown>;
+  wait?: (ms: number) => Promise<void>;
+};
+
+/**
+ * Type `text` into the agent CLI of a terminal session and submit it.
+ *
+ * A terminal session has no protocol input, only its PTY. The paste and the
+ * Enter key go in separate writes, so the submit never lands inside the paste.
+ */
+export async function submitToAgentTerminal(
+  sessionId: string,
+  agentKind: string | null,
+  text: string,
+  deps: AgentTerminalSubmitDeps,
+) {
+  const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  await deps.write({ sessionId, data: agentTerminalPaste(text, agentKind) });
+  await wait(160);
+  await deps.write({ sessionId, data: "\r" });
+}
+
 /**
  * Take each clipboard paste into one terminal from xterm.js, and paste its
  * text without control characters.

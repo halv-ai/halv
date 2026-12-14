@@ -1852,6 +1852,7 @@
   "The agent terminal did not become ready to receive the message.": "El terminal del agente no estuvo listo para recibir el mensaje.",
   "The agent terminal exited before the message could be delivered.": "The agent terminal exited before the message could be delivered.",
   "The agent terminal exited while opening.": "The agent terminal exited while opening.",
+  "The agent terminal has ended. Restart it to send review feedback.": "La terminal del agente terminó. Reiníciala para enviar comentarios de revisión.",
   "The agent terminal is not ready. Try again.": "El terminal del agente no está listo. Inténtalo de nuevo.",
   "The agent used tools before it stopped. Files can have changed. Review the changes before you continue. Halv does not send the request again on its own.": "El agente usó herramientas antes de detenerse. Los archivos pueden haber cambiado. Revisa los cambios antes de continuar. Halv no vuelve a enviar la solicitud por su cuenta.",
   "The agents you used": "Los agentes que usaste",

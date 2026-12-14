@@ -1852,6 +1852,7 @@
   "The agent terminal did not become ready to receive the message.": "エージェント端末でメッセージを受信する準備ができませんでした。",
   "The agent terminal exited before the message could be delivered.": "The agent terminal exited before the message could be delivered.",
   "The agent terminal exited while opening.": "The agent terminal exited while opening.",
+  "The agent terminal has ended. Restart it to send review feedback.": "エージェントのターミナルは終了しています。レビューのフィードバックを送るには再起動してください。",
   "The agent terminal is not ready. Try again.": "エージェントのターミナルはまだ準備できていません。再試行してください。",
   "The agent used tools before it stopped. Files can have changed. Review the changes before you continue. Halv does not send the request again on its own.": "エージェントは停止する前にツールを使用しました。ファイルが変更されている可能性があります。続ける前に変更を確認してください。Halv がリクエストを自動で再送することはありません。",
   "The agents you used": "使用したエージェント",

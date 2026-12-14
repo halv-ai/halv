@@ -43,6 +43,7 @@ import {
   formatReviewMessage, pendingInTargetOrder, reviewCommentKey as commentKey, reviewCommentStore, reviewFeedback, reviewLineNumber,
 } from "../reviewComments";
 import { useT } from "../i18n/runtime";
+import { submitToAgentTerminal } from "../terminalPaste";
 import {
   pullRequestChecksLabel,
   pullRequestReviewLabel,
@@ -575,10 +576,18 @@ export function DiffRail({
     );
   }
 
+  // The rail lists terminal panes. Their agent reads only its PTY: the
+  // protocol send of a GUI session fails there and renames the session.
+  function sendToPane(pane: DiffRailPaneDescriptor, text: string) {
+    return submitToAgentTerminal(pane.sessionId, pane.agentKind, text.trim(), {
+      write: (args) => ipc.terminal.write(args),
+    });
+  }
+
   async function sendReview() {
     const snapshot = activeSnapshot?.snapshot;
     const pane = ownerPane();
-    if (!snapshot || !pane?.agentKind) return;
+    if (!snapshot || !pane?.agentKind || pane.sessionEnded) return;
     const excerpt = snapshot.diff.slice(0, 60_000);
     const note =
       excerpt.length < snapshot.diff.length
@@ -587,8 +596,8 @@ export function DiffRail({
     setSending("review");
     setFooterMessage(null);
     try {
-      await agentSessionStore.send(
-        pane.sessionId,
+      await sendToPane(
+        pane,
         [
           `Review the ${scope.replace(/_/g, " ")} diff for snapshot ${snapshot.id.slice(0, 12)} in ${snapshot.cwd}.`,
           reviewFocus.trim()
@@ -635,7 +644,7 @@ export function DiffRail({
   async function sendComments() {
     const snapshot = activeSnapshot?.snapshot;
     const pane = ownerPane();
-    if (!snapshot || !pane?.agentKind || !activeRoot || activeCommentCount === 0 || sending) return;
+    if (!snapshot || !pane?.agentKind || pane.sessionEnded || !activeRoot || activeCommentCount === 0 || sending) return;
     const feedback = activeComments.flatMap(([key, text]) => {
       const { path, line } = reviewTargets.get(key)!;
       return reviewFeedback(path, line, text);
@@ -643,8 +652,8 @@ export function DiffRail({
     setSending("comments");
     setFooterMessage(null);
     try {
-      await agentSessionStore.send(
-        pane.sessionId,
+      await sendToPane(
+        pane,
         formatReviewMessage(t("snapshot {id}", { id: snapshot.id.slice(0, 12) }), feedback, t),
       );
       reviewCommentStore.clearSent(Object.fromEntries(activeComments));
@@ -824,7 +833,13 @@ export function DiffRail({
   }, [pullRequestRequest, pullRequestVersion]);
   const visiblePullRequest =
     pullRequest !== null && pullRequest.root === activeRoot ? pullRequest.status : null;
-  const canSendToAgent = Boolean(ownerPane()?.agentKind);
+  const sendTarget = ownerPane();
+  // An ended agent terminal has no PTY that could take the review.
+  const sendTargetEnded = Boolean(sendTarget?.agentKind && sendTarget.sessionEnded);
+  const canSendToAgent = Boolean(sendTarget?.agentKind) && !sendTargetEnded;
+  const sendDisabledReason = sendTargetEnded
+    ? t("The agent terminal has ended. Restart it to send review feedback.")
+    : undefined;
   const reviewActions = useMemo(() => actionsForScope(scope), [scope]);
   const repositoryGroups = chipGroups.filter(
     (group): group is DiffRailChipGroup & { gitRoot: string } =>
@@ -1121,13 +1136,14 @@ export function DiffRail({
               disabled={!canSendToAgent || sending !== null}
               maxLength={1_000}
               onChange={(event) => setReviewFocus(event.target.value)}
-              placeholder={canSendToAgent ? "Review focus (optional)" : "Select an agent pane to send feedback"}
+              placeholder={canSendToAgent ? "Review focus (optional)" : sendDisabledReason ?? "Select an agent pane to send feedback"}
               value={reviewFocus}
             />
             <button
               className="diff-rail-button"
               disabled={!canSendToAgent || !activeSnapshot?.snapshot || sending !== null}
               onClick={() => void sendReview()}
+              title={sendDisabledReason}
               type="button"
             >
               {sending === "review" ? "Sending…" : "Review with AI"}
@@ -1136,6 +1152,7 @@ export function DiffRail({
               className={`diff-rail-button${activeCommentCount > 0 ? " diff-rail-button-primary" : ""}`}
               disabled={!canSendToAgent || activeCommentCount === 0 || sending !== null}
               onClick={() => void sendComments()}
+              title={sendDisabledReason}
               type="button"
             >
               {sending === "comments" ? t("Sending…") : t("Send comments ({count})", { count: activeCommentCount })}

@@ -3685,7 +3685,12 @@ export class FixtureTransport implements Transport {
         // Tests inspect what reached the PTY.
         const global = window as typeof window & {
           __harnessTerminalWrites?: Array<{ sessionId: string; data: string }>;
+          __harnessTerminalWriteFault?: string;
         };
+        // A test can make the PTY refuse input, as a closed terminal does.
+        if (global.__harnessTerminalWriteFault) {
+          throw new Error(global.__harnessTerminalWriteFault);
+        }
         (global.__harnessTerminalWrites ??= []).push({
           sessionId: stringArg(args, "sessionId"),
           data: stringArg(args, "data"),

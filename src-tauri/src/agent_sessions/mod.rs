@@ -4992,14 +4992,16 @@ impl AgentSessionManager {
         Ok(record.clone())
     }
 
+    /// Names the session after its first prompt. Returns the title that it
+    /// set, so a send that fails can take it back.
     fn set_generated_title(
         &self,
         storage: &Storage,
         id: &str,
         prompt: &str,
-    ) -> AgentSessionResult<()> {
+    ) -> AgentSessionResult<Option<String>> {
         let Some(title) = generated_title_from_prompt(prompt) else {
-            return Ok(());
+            return Ok(None);
         };
         let managed = self.get(id)?;
         let mut record = managed
@@ -5007,9 +5009,49 @@ impl AgentSessionManager {
             .lock()
             .expect("agent session record lock poisoned");
         if record.generated_title.is_some() {
+            return Ok(None);
+        }
+        record.generated_title = Some(title.clone());
+        persist_snapshot(storage, &record)?;
+        Ok(Some(title))
+    }
+
+    /// Runs `send` for the prompt `text`. The prompt names the session only
+    /// when it reaches the agent: a failed send leaves the title as it was.
+    async fn send_naming_session(
+        &self,
+        storage: &Storage,
+        id: &str,
+        text: &str,
+        send: impl std::future::Future<Output = AgentSessionResult<()>>,
+    ) -> AgentSessionResult<()> {
+        let generated_title = self.set_generated_title(storage, id, text)?;
+        let result = send.await;
+        if let (Err(_), Some(title)) = (&result, generated_title) {
+            if let Err(error) = self.revert_generated_title(storage, id, &title) {
+                eprintln!("failed to revert the session title: {error}");
+            }
+        }
+        result
+    }
+
+    /// Takes back the title of a prompt that never reached the agent. A title
+    /// that changed in the meantime stays.
+    fn revert_generated_title(
+        &self,
+        storage: &Storage,
+        id: &str,
+        title: &str,
+    ) -> AgentSessionResult<()> {
+        let managed = self.get(id)?;
+        let mut record = managed
+            .record
+            .lock()
+            .expect("agent session record lock poisoned");
+        if record.generated_title.as_deref() != Some(title) {
             return Ok(());
         }
-        record.generated_title = Some(title);
+        record.generated_title = None;
         persist_snapshot(storage, &record)
     }
 
@@ -9241,9 +9283,15 @@ pub async fn agent_session_send(
     session_id: String,
     text: String,
 ) -> AgentSessionResult<()> {
-    manager.set_generated_title(&storage, &session_id, &text)?;
     let conversation_id = manager.snapshot(&session_id)?.conversation_id;
-    manager.send_user_message(&app, &session_id, &text).await?;
+    manager
+        .send_naming_session(
+            &storage,
+            &session_id,
+            &text,
+            manager.send_user_message(&app, &session_id, &text),
+        )
+        .await?;
 
     if let Some(conversation_id) = conversation_id {
         if let Err(error) = storage.touch_conversation(&conversation_id) {
@@ -12875,6 +12923,94 @@ mod tests {
             spec_env_value(&environment, "RTK_TELEMETRY_DISABLED").as_deref(),
             Some("1")
         );
+    }
+
+    #[test]
+    fn a_send_that_fails_on_a_terminal_session_keeps_its_title() {
+        use std::{
+            future::Future,
+            task::{Context, Poll, Waker},
+        };
+
+        let path = std::env::temp_dir().join(format!(
+            "halv-terminal-send-title-{}.sqlite3",
+            new_uuid_v4()
+        ));
+        let storage = Storage::open(&path).expect("title fixture storage should open");
+        let manager = AgentSessionManager::default();
+        let record = AgentSession {
+            id: "terminal-codex".to_string(),
+            agent_kind: AgentKind::Codex,
+            lane_kind: SessionLaneKind::CodexChatGpt,
+            mode: SessionMode::TerminalEmbedded,
+            ponytail_mode: None,
+            project_id: None,
+            conversation_id: None,
+            conversation_title: None,
+            default_title: "Codex 2".to_string(),
+            generated_title: None,
+            ai_vault_title: None,
+            custom_title: None,
+            generation: 0,
+            model: None,
+            cwd: "/tmp/project".to_string(),
+            pid: 123,
+            status: "running".to_string(),
+            cli_session_id: None,
+            account_id: None,
+            pinned_account_id: None,
+            created_at: "2026-12-14T12:00:00Z".to_string(),
+            last_active_at: "2026-12-14T12:01:00Z".to_string(),
+            exit_code: None,
+            terminal_limit_refusal: None,
+            savings_sources: SavingsSources {
+                rtk: SavingsSourceState::Missing,
+                crux: SavingsSourceState::Missing,
+                proxy: false,
+            },
+        };
+        let managed = build_rehydrated_managed_session(
+            record,
+            SessionLane::CodexChatGpt { proxied: false },
+            SessionSavingsPaths::from_paths("terminal-codex", None, None),
+            Arc::new(AtomicUsize::new(0)),
+            None,
+        );
+        manager
+            .sessions
+            .lock()
+            .expect("agent sessions lock poisoned")
+            .insert("terminal-codex".to_string(), managed.clone());
+        let prompt = "Address this code review feedback for snapshot abc:\n\n- a.rs:1 (new): why";
+
+        // A terminal session reads only its PTY, so the protocol send fails.
+        let poll = std::pin::pin!(manager.send_naming_session(
+            &storage,
+            "terminal-codex",
+            prompt,
+            managed.send_user_message(None, prompt),
+        ))
+        .poll(&mut Context::from_waker(Waker::noop()));
+        assert!(matches!(poll, Poll::Ready(Err(_))), "send: {poll:?}");
+        assert_eq!(managed.snapshot().generated_title, None);
+        let row = storage
+            .get_agent_session("terminal-codex")
+            .expect("the session row should read")
+            .expect("the session row should exist");
+        assert_eq!(row.generated_title, None);
+
+        // A prompt that reaches the agent still names the session.
+        let poll = std::pin::pin!(manager.send_naming_session(
+            &storage,
+            "terminal-codex",
+            "Fix the parser",
+            async { Ok(()) },
+        ))
+        .poll(&mut Context::from_waker(Waker::noop()));
+        assert!(matches!(poll, Poll::Ready(Ok(()))), "send: {poll:?}");
+        assert!(managed.snapshot().generated_title.is_some());
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

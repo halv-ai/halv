@@ -672,3 +672,16 @@ test.describe("compact Pro header", () => {
     });
   }
 });
+
+test("a tab is named by its title alone, not by its close button", async ({ page }) => {
+  await openWorkspaceTabsWithShells(page);
+  await openShells(page, 1);
+  const tab = activeTab(page);
+  await expect(tab.locator(".workspace-tab-title")).toHaveText("Terminal 1");
+  // The hover shows the close button, which then counts for a name taken
+  // from the tab's content ("Terminal 1 Close tab Terminal 1").
+  await tab.hover();
+  await expect(tab.locator(".workspace-tab-close")).toBeVisible();
+  await expect(tab).toHaveAccessibleName("Terminal 1");
+  await expect(tab.locator(".workspace-tab-close")).toHaveAttribute("aria-label", "Close tab Terminal 1");
+});

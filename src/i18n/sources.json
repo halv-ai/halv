@@ -1850,6 +1850,7 @@
   "The agent terminal did not become ready to receive the message.",
   "The agent terminal exited before the message could be delivered.",
   "The agent terminal exited while opening.",
+  "The agent terminal has ended. Restart it to send review feedback.",
   "The agent terminal is not ready. Try again.",
   "The agent used tools before it stopped. Files can have changed. Review the changes before you continue. Halv does not send the request again on its own.",
   "The agents you used",

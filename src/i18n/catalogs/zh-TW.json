@@ -1852,6 +1852,7 @@
   "The agent terminal did not become ready to receive the message.": "代理程式終端尚未準備好接收訊息。",
   "The agent terminal exited before the message could be delivered.": "The agent terminal exited before the message could be delivered.",
   "The agent terminal exited while opening.": "The agent terminal exited while opening.",
+  "The agent terminal has ended. Restart it to send review feedback.": "代理終端已結束。請重新啟動後再傳送審查回饋。",
   "The agent terminal is not ready. Try again.": "代理終端機尚未就緒，請重試。",
   "The agent used tools before it stopped. Files can have changed. Review the changes before you continue. Halv does not send the request again on its own.": "代理在停止前使用了工具。檔案可能已變更。繼續之前請檢查這些變更。Halv 不會自行再次傳送要求。",
   "The agents you used": "你使用的代理",

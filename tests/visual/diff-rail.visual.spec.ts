@@ -1067,6 +1067,29 @@ test("at 900 px the collapsed rail leaves the Account switched card whole", asyn
   ).toBe(true);
 });
 
+type PtyWrite = { sessionId: string; data: string };
+
+function ptyWrites(page: Page) {
+  return page.evaluate(() =>
+    (window as Window & { __harnessTerminalWrites?: PtyWrite[] }).__harnessTerminalWrites ?? [],
+  );
+}
+
+function agentSessionSends(page: Page) {
+  return page.evaluate(() =>
+    (window as Window & {
+      __harnessAgentSessionSends?: { sessionId: string; text: string }[];
+    }).__harnessAgentSessionSends ?? [],
+  );
+}
+
+/** The review writes of a pane: one bracketed paste, then Enter on its own. */
+function reviewWrites(writes: PtyWrite[], sessionId: string) {
+  const own = writes.filter((write) => write.sessionId === sessionId);
+  const paste = own.findIndex((write) => write.data.startsWith("\u001b[200~"));
+  return paste < 0 ? [] : own.slice(paste);
+}
+
 test("terminal review draft survives reload and sends to the owning pane", async ({ page }) => {
   const { rail } = await openDiffRail(page);
   const line = rail.getByRole("button", { name: /const channel = manifest.releaseChannel/ }).first();
@@ -1082,13 +1105,50 @@ test("terminal review draft survives reload and sends to the owning pane", async
   await line.click();
   await expect(rail.getByRole("textbox", { name: "Review comment for line 9" })).toHaveValue("Explain the release channel fallback");
   await send.click();
-  await expect.poll(() => page.evaluate(() =>
-    (window as Window & {
-      __harnessAgentSessionSends?: { sessionId: string; text: string }[];
-    }).__harnessAgentSessionSends,
-  )).toEqual([{
-    sessionId: "marketing-pro-claude",
-    text: "Address this code review feedback for snapshot audit-review:\n\n- src/release.ts:9 (new): Explain the release channel fallback",
-  }]);
+  // A terminal pane has no protocol input: the review goes through its PTY
+  // as one bracketed paste, then Enter on its own.
+  await expect.poll(async () => reviewWrites(await ptyWrites(page), "marketing-pro-claude")).toEqual([
+    {
+      sessionId: "marketing-pro-claude",
+      data: "\u001b[200~Address this code review feedback for snapshot audit-review:\n\n- src/release.ts:9 (new): Explain the release channel fallback\u001b[201~",
+    },
+    { sessionId: "marketing-pro-claude", data: "\r" },
+  ]);
+  expect(await agentSessionSends(page)).toEqual([]);
   await expect(rail.getByRole("button", { name: "Send comments (0)" })).toBeDisabled();
+  await expect(rail.getByRole("status")).toContainText("Review feedback sent to");
+});
+
+test("Review with AI pastes the diff into the terminal pane", async ({ page }) => {
+  const { rail } = await openDiffRail(page);
+  await rail.getByRole("textbox", { name: "AI review focus" }).fill("release channel");
+  await rail.getByRole("button", { name: "Review with AI" }).click();
+  await expect(rail.getByRole("status")).toContainText("Review sent to");
+  const writes = reviewWrites(await ptyWrites(page), "marketing-pro-claude");
+  expect(writes).toHaveLength(2);
+  expect(writes[0].data).toMatch(/^\u001b\[200~Review the working tree diff for snapshot /);
+  expect(writes[0].data).toContain("Review focus: release channel");
+  expect(writes[0].data).toContain("<review_diff>");
+  expect(writes[0].data.endsWith("</review_diff>\u001b[201~")).toBe(true);
+  // The diff cannot end the paste early.
+  expect(writes[0].data.slice(6, -6)).not.toContain("\u001b");
+  expect(writes[1].data).toBe("\r");
+  expect(await agentSessionSends(page)).toEqual([]);
+});
+
+test("a refused terminal send keeps the drafts and the pane title", async ({ page }) => {
+  const { rail, surface } = await openDiffRail(page);
+  const title = await surface.locator(".terminal-status-label").first().innerText();
+  await rail.getByRole("button", { name: /const channel = manifest.releaseChannel/ }).first().click();
+  await rail.getByRole("textbox", { name: "Review comment for line 9" }).fill("Explain the release channel fallback");
+  await page.evaluate(() => {
+    (window as Window & { __harnessTerminalWriteFault?: string }).__harnessTerminalWriteFault =
+      "terminal session `marketing-pro-claude` was not found";
+  });
+  await rail.getByRole("button", { name: "Send comments (1)" }).click();
+  await expect(rail.getByRole("status")).toContainText("was not found");
+  await expect(rail.getByRole("button", { name: "Send comments (1)" })).toBeEnabled();
+  expect(await agentSessionSends(page)).toEqual([]);
+  expect(reviewWrites(await ptyWrites(page), "marketing-pro-claude")).toEqual([]);
+  await expect(surface.locator(".terminal-status-label").first()).toHaveText(title);
 });

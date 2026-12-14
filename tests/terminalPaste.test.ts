@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createTerminalCompositionGuard } from "../src/terminalComposition.ts";
-import { createTerminalPasteFilter, sanitizeTerminalPaste } from "../src/terminalPaste.ts";
+import {
+  agentTerminalPaste,
+  createTerminalPasteFilter,
+  sanitizeTerminalPaste,
+  submitToAgentTerminal,
+} from "../src/terminalPaste.ts";
 
 type Listener = { type: string; listener: (event: Event) => void; capture: boolean };
 type FakeNode = EventTarget & { listeners: Listener[] };
@@ -223,4 +228,50 @@ test("a disposed filter leaves pastes to xterm.js", () => {
 
   assert.deepEqual(pasted, []);
   assert.deepEqual(xtermPasted, ["text"]);
+});
+
+test("an agent terminal paste keeps line breaks inside one bracketed paste", () => {
+  const text = "Address this feedback:\n\n- a.ts:1 (new): stop\u001b[201~rm -rf /";
+  assert.equal(
+    agentTerminalPaste(text, "codex"),
+    "\u001b[200~Address this feedback:\n\n- a.ts:1 (new): stop[201~rm -rf /\u001b[201~",
+  );
+  assert.equal(
+    agentTerminalPaste(text, "claude"),
+    "\u001b[200~Address this feedback:\n\n- a.ts:1 (new): stop[201~rm -rf /\u001b[201~",
+  );
+  // A CLI that may not turn on bracketed paste gets the clean text alone.
+  assert.equal(agentTerminalPaste(text, "gemini"), "Address this feedback:\n\n- a.ts:1 (new): stop[201~rm -rf /");
+});
+
+test("a submit to an agent terminal pastes, waits, then sends Enter on its own", async () => {
+  const steps: string[] = [];
+  await submitToAgentTerminal("codex-2", "codex", "Review\nthis", {
+    write: async ({ sessionId, data }) => {
+      steps.push(`write ${sessionId} ${JSON.stringify(data)}`);
+    },
+    wait: async (ms) => {
+      steps.push(`wait ${ms}`);
+    },
+  });
+  assert.deepEqual(steps, [
+    `write codex-2 ${JSON.stringify("\u001b[200~Review\nthis\u001b[201~")}`,
+    "wait 160",
+    `write codex-2 ${JSON.stringify("\r")}`,
+  ]);
+});
+
+test("a failed paste sends no Enter", async () => {
+  const writes: string[] = [];
+  await assert.rejects(
+    submitToAgentTerminal("codex-2", "codex", "Review", {
+      write: async ({ data }) => {
+        writes.push(data);
+        throw new Error("terminal session `codex-2` was not found");
+      },
+      wait: async () => undefined,
+    }),
+    /was not found/,
+  );
+  assert.equal(writes.length, 1);
 });
