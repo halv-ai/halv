@@ -2137,6 +2137,7 @@
   "You cannot use your own invite code.": "自分の招待コードは使用できません。",
   "You connected an AI account": "AIアカウントを接続した",
   "You have version {version}.": "現在のバージョンは {version} です。",
+  "You have {count} draft comments, the most Halv keeps. Send or delete some to add another.": "コメントの下書きが {count} 件あり、Halv が保存できる上限です。追加するには、いくつか送信または削除してください。",
   "You need a ChatGPT or Claude plan, or an API key. Halv does not sell model access.": "ChatGPT または Claude のプラン、あるいは API キーが必要です。Halv はモデルへのアクセスを販売しません。",
   "You need no Halv account to start.": "始めるのにHalvアカウントは不要です。",
   "You opened checkout": "チェックアウトを開いた",

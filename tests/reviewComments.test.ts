@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  createReviewCommentStore, formatReviewMessage, pendingInTargetOrder, reviewCommentKey, reviewFeedback,
-  turnReviewScope,
+  createReviewCommentStore, formatReviewMessage, MAX_REVIEW_COMMENTS, pendingInTargetOrder, reviewCommentKey,
+  reviewFeedback, reviewMessageCount, turnReviewScope,
 } from "../src/reviewComments.ts";
 
 test("review drafts add, edit, delete, persist and clear only the versions sent", () => {
@@ -37,11 +37,34 @@ test("review drafts are bounded and malformed storage is tolerated", () => {
   const storage = { getItem: () => raw, setItem: (_key: string, text: string) => { raw = text; } };
   const store = createReviewCommentStore(storage);
   assert.deepEqual(store.getSnapshot(), {});
-  for (let n = 0; n < 210; n++) store.set(reviewCommentKey("/project", String(n)), "x".repeat(2_100));
+  for (let n = 0; n < 200; n++) store.set(reviewCommentKey("/project", String(n)), "x".repeat(2_100));
   const restored = createReviewCommentStore(storage).getSnapshot();
   assert.equal(Object.keys(restored).length, 200);
-  assert.equal(restored[reviewCommentKey("/project", "0")], undefined);
-  assert.equal(restored[reviewCommentKey("/project", "209")].length, 2_000);
+  assert.equal(restored[reviewCommentKey("/project", "199")].length, 2_000);
+  // Storage edited by hand to hold more than the maximum keeps the newest.
+  raw = JSON.stringify(Object.fromEntries(
+    Array.from({ length: 210 }, (_, n) => [reviewCommentKey("/project", String(n)), "x"]),
+  ));
+  const trimmed = createReviewCommentStore(storage).getSnapshot();
+  assert.equal(Object.keys(trimmed).length, 200);
+  assert.equal(trimmed[reviewCommentKey("/project", "0")], undefined);
+  assert.equal(trimmed[reviewCommentKey("/project", "209")], "x");
+});
+
+test("a full store refuses a new draft instead of dropping the oldest", () => {
+  const store = createReviewCommentStore(null);
+  for (let n = 0; n < MAX_REVIEW_COMMENTS; n++) {
+    assert.equal(store.set(reviewCommentKey("/project", String(n)), `Draft ${n}`), true);
+  }
+  assert.equal(store.isFull(), true);
+  assert.equal(store.set(reviewCommentKey("/project", "new"), "One more"), false);
+  assert.equal(store.getSnapshot()[reviewCommentKey("/project", "new")], undefined);
+  assert.equal(store.getSnapshot()[reviewCommentKey("/project", "0")], "Draft 0");
+  // Editing or deleting an existing draft still works, and frees a place.
+  assert.equal(store.set(reviewCommentKey("/project", "0"), "Draft 0, edited"), true);
+  assert.equal(store.set(reviewCommentKey("/project", "1"), ""), true);
+  assert.equal(store.isFull(), false);
+  assert.equal(store.set(reviewCommentKey("/project", "new"), "One more"), true);
 });
 
 test("review feedback formats old and new file locations in one message", () => {
@@ -91,7 +114,7 @@ test("a scope snapshot stays the same object while only other scopes change", ()
   assert.equal(store.hasScope(turnReviewScope("conversation", "none")), false);
 });
 
-test("a store with a write delay writes once typing pauses, and on flush", async () => {
+test("a store with a write delay writes typing at most once per delay, and on flush", async () => {
   const writes: string[] = [];
   const storage = { getItem: () => null, setItem: (_key: string, text: string) => { writes.push(text); } };
   const key = reviewCommentKey("/project", "a.ts:1");
@@ -106,4 +129,53 @@ test("a store with a write delay writes once typing pauses, and on flush", async
   assert.deepEqual(JSON.parse(writes.at(-1)!), { [key]: "Log it" });
   store.flush();
   assert.equal(writes.length, 2);
+});
+
+test("sent drafts leave storage at once, so a quit right after sending cannot send them again", () => {
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, text: string) => { data.set(key, text); },
+  };
+  const sent = reviewCommentKey(turnReviewScope("conversation", "turn"), "a.ts:1");
+  const kept = reviewCommentKey(turnReviewScope("conversation", "turn"), "a.ts:2");
+  const store = createReviewCommentStore(storage, { writeDelayMs: 60_000 });
+  store.set(sent, "Fix this");
+  store.flush();
+  store.set(kept, "Typed after the send started");
+  // Sending clears the sent draft. No flush and no timer: the app quits now.
+  store.clearSent({ [sent]: "Fix this" });
+  const reopened = createReviewCommentStore(storage);
+  assert.equal(reopened.getSnapshot()[sent], undefined);
+  assert.equal(reopened.getSnapshot()[kept], "Typed after the send started");
+  assert.deepEqual(pendingInTargetOrder(reopened.getSnapshot(), new Map([[sent, null]])), []);
+  // Pruned and deleted drafts also leave storage at once.
+  store.prune((key) => key === kept);
+  assert.deepEqual(createReviewCommentStore(storage).getSnapshot(), {});
+  store.set(sent, "Again");
+  store.set(sent, "");
+  assert.deepEqual(createReviewCommentStore(storage).getSnapshot(), {});
+});
+
+test("a released scope drops its cached snapshot", () => {
+  const first = turnReviewScope("conversation", "first");
+  const second = turnReviewScope("conversation", "second");
+  const store = createReviewCommentStore(null);
+  store.set(reviewCommentKey(first, "a"), "One");
+  store.getScopeSnapshot(first);
+  store.getScopeSnapshot(second);
+  assert.equal(store.cachedScopeCount(), 2);
+  store.releaseScope(second);
+  assert.equal(store.cachedScopeCount(), 1);
+  store.releaseScope(first);
+  assert.equal(store.cachedScopeCount(), 0);
+  assert.deepEqual(store.getScopeSnapshot(first), { [reviewCommentKey(first, "a")]: "One" });
+});
+
+test("a review counts as delivered when its message reached the transcript", () => {
+  const review = "Address this code review feedback for turn t1:\n\n- a.ts:1 (new): Fix";
+  const before = [{ role: "user", content: review }, { role: "assistant", content: review }];
+  assert.equal(reviewMessageCount(before, review), 1);
+  assert.equal(reviewMessageCount([...before, { role: "user", content: `${review}\n` }], review), 2);
+  assert.equal(reviewMessageCount([...before, { role: "user", content: "Something else" }], review), 1);
 });

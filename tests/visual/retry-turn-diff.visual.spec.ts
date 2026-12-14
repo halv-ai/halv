@@ -329,3 +329,137 @@ test("GUI turn review sends feedback in line order, not the order it was written
       "- ux-audit.html:3 (new): Third line, edited",
   ]);
 });
+
+test("GUI turn review that reached the agent before its turn failed is not shown as failed", async ({ page }) => {
+  const title = "Audit agent refactor";
+  const card = turnDiffCards(page, "ux-audit.html");
+  await page.addInitScript((diff) => {
+    Object.assign(window, {
+      __harnessTurnDiffs: {
+        "audit-agent-refactor": [{
+          turnId: "audit-turn-delivered",
+          anchorMessageId: "agent-user-1",
+          cwd: "/Users/auditor/Projects/halv",
+          createdAt: new Date().toISOString(),
+          revertible: true,
+          diff,
+        }],
+      },
+      // The agent gets the review, then its turn fails.
+      __harnessChatStreamFailures: [{ deltas: ["Looking"], error: "The agent stopped." }],
+    });
+  }, [
+    "diff --git a/ux-audit.html b/ux-audit.html",
+    "--- /dev/null",
+    "+++ b/ux-audit.html",
+    "@@ -0,0 +1,1 @@",
+    "+<!doctype html>",
+  ].join("\n"));
+  await page.goto(HARNESS_URL);
+  await sidebarConversation(page, title).click();
+  await card.getByRole("button", { name: "Comment on lines" }).click();
+  await card.getByRole("button", { name: /<!doctype html>/ }).click();
+  await card.getByRole("textbox", { name: "Review comment for line 1" }).fill("Keep the doctype");
+  await card.getByRole("button", { name: "Send review (1)" }).click();
+  await expect(card.getByRole("button", { name: "Send review (0)" })).toBeDisabled();
+  await expect(card.getByText("Could not send review feedback.")).toHaveCount(0);
+  // Reopening right after the send does not bring the sent draft back.
+  await page.reload();
+  await sidebarConversation(page, title).click();
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("button", { name: /Send review/ })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Comment on lines" })).toBeVisible();
+  const sends = await page.evaluate(() =>
+    (window as Window & { __harnessChatSends?: { text: string }[] }).__harnessChatSends?.length ?? 0);
+  expect(sends).toBe(0);
+});
+
+test("GUI turn review warns when no new draft fits instead of dropping the oldest", async ({ page }) => {
+  const title = "Audit agent refactor";
+  const card = turnDiffCards(page, "ux-audit.html");
+  await page.addInitScript((diff) => {
+    Object.assign(window, {
+      __harnessTurnDiffs: {
+        "audit-agent-refactor": [{
+          turnId: "audit-turn-full",
+          anchorMessageId: "agent-user-1",
+          cwd: "/Users/auditor/Projects/halv",
+          createdAt: new Date().toISOString(),
+          revertible: true,
+          diff,
+        }],
+      },
+    });
+    if (!localStorage.getItem("halv.review-comments.v1")) {
+      localStorage.setItem("halv.review-comments.v1", JSON.stringify(Object.fromEntries(
+        Array.from({ length: 200 }, (_, n) => [`/elsewhere\0line-${n}`, `Draft ${n}`]),
+      )));
+    }
+  }, [
+    "diff --git a/ux-audit.html b/ux-audit.html",
+    "--- /dev/null",
+    "+++ b/ux-audit.html",
+    "@@ -0,0 +1,1 @@",
+    "+<!doctype html>",
+  ].join("\n"));
+  await page.goto(HARNESS_URL);
+  await sidebarConversation(page, title).click();
+  await card.getByRole("button", { name: "Comment on lines" }).click();
+  await card.getByRole("button", { name: /<!doctype html>/ }).click();
+  const comment = card.getByRole("textbox", { name: "Review comment for line 1" });
+  await expect(card.getByRole("status")).toHaveText(
+    "You have 200 draft comments, the most Halv keeps. Send or delete some to add another.",
+  );
+  await comment.fill("One more");
+  await expect(comment).toHaveValue("");
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("halv.review-comments.v1") ?? "{}"));
+  expect(Object.keys(stored)).toHaveLength(200);
+  expect(stored["/elsewhere\0line-0"]).toBe("Draft 0");
+});
+
+test("GUI turn opened for comments with no drafts goes back to plain text when closed", async ({ page }) => {
+  const title = "Audit agent refactor";
+  const card = turnDiffCards(page, "ux-audit.html");
+  await page.addInitScript((diff) => {
+    Object.assign(window, {
+      __harnessTurnDiffs: {
+        "audit-agent-refactor": [{
+          turnId: "audit-turn-close",
+          anchorMessageId: "agent-user-1",
+          cwd: "/Users/auditor/Projects/halv",
+          createdAt: new Date().toISOString(),
+          revertible: true,
+          diff,
+        }],
+      },
+    });
+  }, [
+    "diff --git a/ux-audit.html b/ux-audit.html",
+    "--- /dev/null",
+    "+++ b/ux-audit.html",
+    "@@ -0,0 +1,1 @@",
+    "+<!doctype html>",
+  ].join("\n"));
+  await page.goto(HARNESS_URL);
+  await sidebarConversation(page, title).click();
+  const turn = page.locator('details[data-turn-diff-id="audit-turn-close"]');
+  const line = turn.getByRole("button", { name: /<!doctype html>/ });
+  const toggle = turn.locator(":scope > summary > span").first();
+  await turn.getByRole("button", { name: "Comment on lines" }).click();
+  await expect(line).toHaveCount(1);
+  await toggle.click();
+  await expect(turn).not.toHaveAttribute("open", "");
+  await toggle.click();
+  await expect(turn.locator("pre")).toHaveCount(1);
+  await expect(line).toHaveCount(0);
+  await expect(turn.getByRole("button", { name: "Comment on lines" })).toBeVisible();
+
+  // A turn with a draft keeps its lines when closed.
+  await turn.getByRole("button", { name: "Comment on lines" }).click();
+  await line.click();
+  await turn.getByRole("textbox", { name: "Review comment for line 1" }).fill("Keep it");
+  await toggle.click();
+  await toggle.click();
+  await expect(line).toHaveCount(1);
+  await expect(turn.getByRole("button", { name: "Send review (1)" })).toBeEnabled();
+});

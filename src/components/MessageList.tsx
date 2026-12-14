@@ -1636,6 +1636,10 @@ function TurnDiffGroup({
     if (hasDrafts) setReviewing(true);
   }, [hasDrafts]);
 
+  // The store caches one snapshot per turn. Drop it when the turn or its
+  // thread leaves the screen, so the cache does not grow for the session.
+  useEffect(() => () => reviewCommentStore.releaseScope(scope), [scope]);
+
   useEffect(() => {
     if (disabled || !fileDiffs || fileDiffs.some((card) => card.truncated)) return;
     reviewCommentStore.prune((key) => key.startsWith(`${scope}\0`) && !targets.has(key));
@@ -1669,6 +1673,15 @@ function TurnDiffGroup({
     <details
       className="group/turn-diff overflow-hidden rounded-md border border-accent/25 bg-surface-panel/70 text-sm shadow-sm shadow-[rgb(var(--shadow-color)/0.08)]"
       data-turn-diff-id={turnDiff.turnId}
+      onToggle={(event) => {
+        // Closing a turn opened for comments with no drafts puts its files
+        // back to plain text, so open line rows do not slow the composer.
+        if (event.target !== event.currentTarget || event.currentTarget.open) return;
+        if (!hasDrafts && !sending) {
+          setReviewing(false);
+          setSelectedLine(null);
+        }
+      }}
       open={turnDiff.hasOutsideWorkspaceWrites || turnDiff.revertible}
     >
       <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 border-b border-surface-border/20 px-3 py-2 text-content-secondary transition-colors duration-150 hover:bg-surface-raised/45">

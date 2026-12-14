@@ -2137,6 +2137,7 @@
   "You cannot use your own invite code.": "Je kunt je eigen uitnodigingscode niet gebruiken.",
   "You connected an AI account": "Je hebt een AI-account gekoppeld",
   "You have version {version}.": "Je hebt versie {version}.",
+  "You have {count} draft comments, the most Halv keeps. Send or delete some to add another.": "Je hebt {count} conceptopmerkingen, het maximum dat Halv bewaart. Verstuur of verwijder er een paar om er een toe te voegen.",
   "You need a ChatGPT or Claude plan, or an API key. Halv does not sell model access.": "Je hebt een ChatGPT- of Claude-abonnement nodig, of een API-sleutel. Halv verkoopt geen modeltoegang.",
   "You need no Halv account to start.": "Je hebt geen Halv-account nodig om te beginnen.",
   "You opened checkout": "Je hebt de checkout geopend",

@@ -2137,6 +2137,7 @@
   "You cannot use your own invite code.": "不能使用自己的邀请码。",
   "You connected an AI account": "你连接了 AI 账户",
   "You have version {version}.": "你使用的是 {version} 版本。",
+  "You have {count} draft comments, the most Halv keeps. Send or delete some to add another.": "你有 {count} 条评论草稿，已达 Halv 保存的上限。发送或删除一些后才能再添加。",
   "You need a ChatGPT or Claude plan, or an API key. Halv does not sell model access.": "你需要 ChatGPT 或 Claude 的套餐，或者一个 API 密钥。Halv 不出售模型访问权限。",
   "You need no Halv account to start.": "开始使用无需 Halv 账户。",
   "You opened checkout": "你打开了结账页面",

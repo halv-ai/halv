@@ -2135,6 +2135,7 @@
   "You cannot use your own invite code.",
   "You connected an AI account",
   "You have version {version}.",
+  "You have {count} draft comments, the most Halv keeps. Send or delete some to add another.",
   "You need a ChatGPT or Claude plan, or an API key. Halv does not sell model access.",
   "You need no Halv account to start.",
   "You opened checkout",
