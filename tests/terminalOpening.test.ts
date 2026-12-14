@@ -4,9 +4,13 @@ import test from "node:test";
 // @ts-expect-error Node's test runner needs the source extension.
 import {
   IDLE_TERMINAL_OPENING,
+  moveTerminalOpeningState,
   openPlainTerminalSession,
   reduceTerminalOpening,
+  settleTerminalOpening,
+  TERMINAL_OPENING_DEADLINE_MS,
   terminalOpeningNotice,
+  terminalOpeningSessionIsCurrent,
 } from "../src/terminalOpening.ts";
 import type { TerminalSession } from "../src/types.ts";
 
@@ -88,4 +92,145 @@ test("keeps a terminal opening error visible and ignores stale completion", () =
     reduceTerminalOpening(failed, { type: "attach" }),
     failed,
   );
+});
+
+const EXITED = "The agent terminal exited while opening.";
+const START = Date.parse("2026-12-13T10:00:00.000Z");
+
+test("a start keeps its time so an older session cannot settle it", () => {
+  const opening = reduceTerminalOpening(IDLE_TERMINAL_OPENING, {
+    type: "start",
+    at: START,
+  });
+  assert.deepEqual(opening, { phase: "opening", since: START });
+  assert.equal(
+    terminalOpeningSessionIsCurrent(opening, "2026-12-13T09:50:00.000Z"),
+    false,
+  );
+  assert.equal(
+    terminalOpeningSessionIsCurrent(opening, "2026-12-13T10:00:00.500Z"),
+    true,
+  );
+  // A start without a time keeps the old shape.
+  assert.deepEqual(
+    reduceTerminalOpening(IDLE_TERMINAL_OPENING, { type: "start" }),
+    { phase: "opening" },
+  );
+});
+
+test("moving a draft opening keeps a target that already attached (#758)", () => {
+  // The pane of the new conversation attached before chat.send answered.
+  const moved = moveTerminalOpeningState(
+    {
+      draft: { phase: "opening", since: START },
+      "conversation-1": { phase: "attached" },
+    },
+    "draft",
+    "conversation-1",
+  );
+  assert.deepEqual(moved, { "conversation-1": { phase: "attached" } });
+});
+
+test("moving a draft opening keeps a target that already failed", () => {
+  const moved = moveTerminalOpeningState(
+    {
+      draft: { phase: "opening" },
+      "conversation-1": { phase: "error", message: EXITED },
+    },
+    "draft",
+    "conversation-1",
+  );
+  assert.deepEqual(moved, {
+    "conversation-1": { phase: "error", message: EXITED },
+  });
+});
+
+test("moving a draft opening carries it to an idle target", () => {
+  const current = { draft: { phase: "opening" as const, since: START } };
+  assert.deepEqual(moveTerminalOpeningState(current, "draft", "conversation-1"), {
+    "conversation-1": { phase: "opening", since: START },
+  });
+  // A move to itself or of nothing changes nothing.
+  assert.equal(moveTerminalOpeningState(current, "draft", "draft"), current);
+  assert.equal(moveTerminalOpeningState(current, "missing", "draft"), current);
+});
+
+test("an agent that exits with 1 before its pane attaches fails the opening", () => {
+  const opening = { phase: "opening" as const, since: START };
+  const event = settleTerminalOpening(
+    opening,
+    { status: "exited", exitCode: 1, createdAt: "2026-12-13T10:00:00.200Z" },
+    START + 300,
+    EXITED,
+  );
+  assert.deepEqual(event, { type: "fail", message: EXITED });
+  const failed = reduceTerminalOpening(opening, event!);
+  assert.equal(
+    terminalOpeningNotice(failed),
+    `Terminal failed to open — ${EXITED}`,
+  );
+});
+
+test("a failed agent session fails the opening too", () => {
+  assert.deepEqual(
+    settleTerminalOpening(
+      { phase: "opening", since: START },
+      { status: "failed", createdAt: "2026-12-13T10:00:01.000Z" },
+      START + 1_000,
+      EXITED,
+    ),
+    { type: "fail", message: EXITED },
+  );
+});
+
+test("an ended session of an earlier opening does not settle a new one", () => {
+  assert.equal(
+    settleTerminalOpening(
+      { phase: "opening", since: START },
+      { status: "exited", exitCode: 1, createdAt: "2026-12-13T09:00:00.000Z" },
+      START + 500,
+      EXITED,
+    ),
+    null,
+  );
+});
+
+test("a live session leaves the opening to its watcher until the deadline", () => {
+  const opening = { phase: "opening" as const, since: START };
+  const live = { status: "running", createdAt: "2026-12-13T10:00:00.100Z" };
+  assert.equal(settleTerminalOpening(opening, live, START + 5_000, EXITED), null);
+  assert.deepEqual(
+    settleTerminalOpening(
+      opening,
+      live,
+      START + TERMINAL_OPENING_DEADLINE_MS,
+      EXITED,
+    ),
+    { type: "attach" },
+  );
+});
+
+test("an opening without a session waits for the request that creates it", () => {
+  assert.equal(
+    settleTerminalOpening(
+      { phase: "opening", since: START },
+      null,
+      START + TERMINAL_OPENING_DEADLINE_MS * 2,
+      EXITED,
+    ),
+    null,
+  );
+});
+
+test("settled openings stay as they are", () => {
+  for (const state of [
+    IDLE_TERMINAL_OPENING,
+    { phase: "attached" as const },
+    { phase: "error" as const, message: "x" },
+  ]) {
+    assert.equal(
+      settleTerminalOpening(state, { status: "exited" }, START, EXITED),
+      null,
+    );
+  }
 });

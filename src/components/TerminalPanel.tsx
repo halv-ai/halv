@@ -177,6 +177,7 @@ import { SessionSavingsMeter } from "./SessionSavingsMeter";
 import { useRoutingSavingsReport } from "../useRoutingSavings";
 import { laneIsPlan, routingSavingsFromTotals } from "../savingsMethod";
 import { TerminalPane, type TerminalPaneSplitChoice } from "./TerminalPane";
+import { createTerminalExitMemory, terminalExitFromSnapshot } from "../terminalExits";
 
 type TerminalPanelProps = {
   agentEntry?: AgentSessionEntry | null;
@@ -623,6 +624,8 @@ export function TerminalPanel({
   // auto-resume until it unmounts, or until the close fails.
   const closingGuardRef = useRef(false);
   const [sessions, setSessions] = useState<TerminalSession[]>([]);
+  // Exits of rows that the panel did not list yet (#758).
+  const [exitMemory] = useState(() => createTerminalExitMemory());
   const [paneSessionIds, setPaneSessionIds] = useState<Record<string, string>>(
     {},
   );
@@ -1939,20 +1942,20 @@ export function TerminalPanel({
         next.delete(payload.sessionId);
         return next;
       });
+      const exit = {
+        status:
+          resumeFailed || payload.kind === "error"
+            ? ("failed" as const)
+            : ("exited" as const),
+        exitCode: payload.exitCode,
+        signal: payload.signal,
+        exitedAt: new Date().toISOString(),
+      };
+      // The row can arrive after its exit. The memory gives it the exit.
+      exitMemory.record(payload.sessionId, exit);
       setSessions((current) =>
         current.map((session) =>
-          session.id === payload.sessionId
-            ? {
-                ...session,
-                status:
-                  resumeFailed || payload.kind === "error"
-                    ? "failed"
-                    : "exited",
-                exitCode: payload.exitCode,
-                signal: payload.signal,
-                exitedAt: new Date().toISOString(),
-              }
-            : session,
+          session.id === payload.sessionId ? { ...session, ...exit } : session,
         ),
       );
       if (payload.message) setError(payload.message);
@@ -1997,6 +2000,24 @@ export function TerminalPanel({
       unlisten?.();
     };
   }, [refreshSessions]);
+
+  // A list or a split can add a row after its exit event. The row takes the
+  // remembered exit, so its pane shows the ended process and its actions.
+  useEffect(() => {
+    const next = exitMemory.apply(sessions);
+    if (next !== sessions) setSessions(next);
+  }, [exitMemory, sessions]);
+
+  // An attach snapshot can be the only report of an exit: the process ended
+  // before the pane listened, or the supervisor sent no exit event.
+  function handlePaneAttached(sessionId: string, snapshot: TerminalSession) {
+    const exit = terminalExitFromSnapshot(snapshot);
+    if (exit) {
+      exitMemory.record(sessionId, exit);
+      setSessions((current) => exitMemory.apply(current));
+    }
+    onSessionAttached(sessionId);
+  }
 
   // A clean agent exit continues the pane in a plain shell. The panel that
   // shows the ended session rebinds its pane. The refresh passes no
@@ -3836,7 +3857,7 @@ export function TerminalPanel({
             shellExitRules={shellExitRules}
             onPromptSubmitGate={onPromptSubmitGate}
             onPromptSubmitSignalHandled={onPromptSubmitSignalHandled}
-            onSessionAttached={onSessionAttached}
+            onSessionAttached={handlePaneAttached}
             onSessionAttachError={onSessionAttachError}
             onCycleTab={cycleTab}
             onRatio={updateRatio}
@@ -4054,7 +4075,7 @@ type TerminalLayoutRendererProps = {
   shellExitRules: boolean;
   onPromptSubmitGate?: () => boolean;
   onPromptSubmitSignalHandled: (sessionId: string, signal: number) => void;
-  onSessionAttached: (sessionId: string) => void;
+  onSessionAttached: (sessionId: string, snapshot: TerminalSession) => void;
   onSessionAttachError: (sessionId: string, message: string) => void;
   onCycleTab: (offset: -1 | 1) => void;
   onRatio: (path: TerminalSplitPath, ratio: number) => void;

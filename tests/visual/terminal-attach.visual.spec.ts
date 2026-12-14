@@ -193,3 +193,68 @@ test("a callback from a replaced xterm cannot drain or complete the new replay",
     attached: ["replay-probe-session"], errors: [], liveWrites: [1],
   });
 });
+
+// #758: Codex exits with 1 at each point of the opening. The tab must show
+// the exit and its actions, never "Opening terminal…" or "Starting Codex…".
+async function openCodexTabThatExits(page: Page, when: "before attach" | "after replay") {
+  await page.goto("/ux-audit.html?state=workspace-tabs-dark&flags=projectTree,workspaceTabs,shellTabs&sidebar=projects&ghostty=off");
+  await expect(page.locator("html")).toHaveAttribute("data-visual-ready", "workspace-tabs-dark", { timeout: 20_000 });
+  await page.evaluate(async (when) => {
+    // @ts-expect-error The dev server serves the source module.
+    const { ipc } = await import("/src/ipc.ts");
+    // @ts-expect-error The dev server serves the source module.
+    const { exitHarnessTerminal } = await import("/src/harness/mock-ipc.ts");
+    const trace: { sessionId?: string } = {};
+    Reflect.set(window, "__codexExitTrace", trace);
+    const create = ipc.agent.terminalCreate;
+    ipc.agent.terminalCreate = async (...args: Parameters<typeof create>) => {
+      const result = await create(...args);
+      trace.sessionId = result.id;
+      // The process ends before any pane or list knows its row.
+      if (when === "before attach") {
+        await exitHarnessTerminal(result.id, { exitCode: 1, lastScreen: "\r\nError: not logged in\r\n" });
+      }
+      return result;
+    };
+    if (when === "before attach") {
+      // The panel list was read before the exit. It still names the row as
+      // running, and the exit event came before the panel knew that row.
+      const list = ipc.terminal.list;
+      ipc.terminal.list = async (...args: Parameters<typeof list>) =>
+        (await list(...args)).map((row: { id: string }) =>
+          row.id === trace.sessionId
+            ? { ...row, status: "running", exitCode: undefined, exitedAt: undefined }
+            : row);
+    }
+  }, when);
+  const strip = page.locator("[data-workspace-tab-strip]");
+  await strip.getByRole("button", { name: "New tab", exact: true }).click();
+  await page.getByRole("menu", { name: "New tab" }).locator(".workspace-tab-menu-label")
+    .getByText("Codex", { exact: true }).click();
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, "__codexExitTrace").sessionId)).toBeTruthy();
+  const sessionId: string = await page.evaluate(() => Reflect.get(window, "__codexExitTrace").sessionId);
+  return { sessionId, body: page.locator('[data-workspace-tab-body][data-active="true"]') };
+}
+
+test("a Codex tab whose agent exits with 1 before the attach shows the exit", async ({ page }) => {
+  const { sessionId, body } = await openCodexTabThatExits(page, "before attach");
+  const pane = body.locator(`.terminal-pane[data-terminal-session-id="${sessionId}"]`);
+  await expect(pane.locator(".terminal-exit-card").getByText("Process exited (1)", { exact: true })).toBeVisible();
+  await expect(pane).toHaveAttribute("data-terminal-scene-complete", "true");
+  await expect(body.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
+  await expect(body.getByText("Starting Codex…", { exact: true })).toHaveCount(0);
+});
+
+test("a Codex tab whose agent exits with 1 after the replay shows the exit", async ({ page }) => {
+  const { sessionId, body } = await openCodexTabThatExits(page, "after replay");
+  const pane = body.locator(`.terminal-pane[data-terminal-session-id="${sessionId}"]`);
+  await expect(pane).toHaveAttribute("data-terminal-scene-complete", "true");
+  await page.evaluate(async (sessionId) => {
+    // @ts-expect-error The dev server serves the source module.
+    const { exitHarnessTerminal } = await import("/src/harness/mock-ipc.ts");
+    await exitHarnessTerminal(sessionId, { exitCode: 1 });
+  }, sessionId);
+  await expect(pane.locator(".terminal-exit-card").getByText("Process exited (1)", { exact: true })).toBeVisible();
+  await expect(body.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
+  await expect(body.getByText("Starting Codex…", { exact: true })).toHaveCount(0);
+});

@@ -303,8 +303,12 @@ import {
 } from "./shortcuts";
 import {
   IDLE_TERMINAL_OPENING,
+  moveTerminalOpeningState,
   reduceTerminalOpening,
+  settleTerminalOpening,
   terminalOpeningNotice,
+  terminalOpeningSessionIsCurrent,
+  TERMINAL_OPENING_DEADLINE_MS,
   type TerminalOpeningEvent,
   type TerminalOpeningState,
 } from "./terminalOpening";
@@ -1353,6 +1357,10 @@ function App() {
   >({});
   const [terminalOpeningByConversation, setTerminalOpeningByConversation] =
     useState<Record<string, TerminalOpeningState>>({});
+  // Sessions whose opening a watcher already follows.
+  const terminalOpeningWatchesRef = useRef(new Set<string>());
+  const terminalOpeningRef = useRef(terminalOpeningByConversation);
+  terminalOpeningRef.current = terminalOpeningByConversation;
   const [approvalDecisionsPending, setApprovalDecisionsPending] = useState<
     Set<string>
   >(() => new Set());
@@ -4038,6 +4046,54 @@ function App() {
     void agentSessionStore.connect();
     return () => agentSessionStore.disconnect();
   }, []);
+  // An opening ends with the session it started. Some paths start the
+  // opening without a watcher, and a session can exit before its pane
+  // attaches. Either one left "Opening terminal…" up for good (#758).
+  const [terminalOpeningClock, setTerminalOpeningClock] = useState(0);
+  useEffect(() => {
+    const now = Date.now();
+    const exitedMessage = t("The agent terminal exited while opening.");
+    let nextDeadline = Number.POSITIVE_INFINITY;
+    for (const [conversationId, state] of Object.entries(
+      terminalOpeningByConversation,
+    )) {
+      if (state.phase !== "opening") continue;
+      const entry = agentSessionForConversationMode(
+        agentSessionsState.entries,
+        conversationId,
+        "agent",
+      );
+      const session =
+        entry && entry.session.mode !== "gui" ? entry.session : null;
+      const event = settleTerminalOpening(state, session, now, exitedMessage);
+      if (event) {
+        updateTerminalOpening(conversationId, event);
+        continue;
+      }
+      if (
+        session?.mode === "terminal_embedded" &&
+        terminalOpeningSessionIsCurrent(state, session.createdAt)
+      ) {
+        void watchTerminalOpening(
+          session.id,
+          conversationId,
+          captureChatError(conversationId),
+        );
+      }
+      if (state.since !== undefined) {
+        const deadline = state.since + TERMINAL_OPENING_DEADLINE_MS;
+        if (deadline > now) nextDeadline = Math.min(nextDeadline, deadline);
+      }
+    }
+    if (!Number.isFinite(nextDeadline)) return;
+    const timer = window.setTimeout(
+      () => setTerminalOpeningClock((tick) => tick + 1),
+      nextDeadline - now + 50,
+    );
+    return () => window.clearTimeout(timer);
+    // The opening helpers read the latest state through their setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentSessionsState.entries, terminalOpeningByConversation, terminalOpeningClock]);
   const openDiffRail = useCallback((focus = false) => {
     setTerminalOpen(true);
     diffRailStore.setOpen(true);
@@ -7439,12 +7495,14 @@ function App() {
     conversationId: string,
     reportChatError: (message: string) => void,
   ) {
+    // One watcher per session. The opening effect also starts one for the
+    // paths that only learn the session from the store.
+    if (terminalOpeningWatchesRef.current.has(sessionId)) return;
+    terminalOpeningWatchesRef.current.add(sessionId);
     try {
       const deadline = Date.now() + 15_000;
       for (;;) {
-        const attached = await ipc.terminal.attach({
-          sessionId,
-        });
+        const attached = await terminalAttachWithin(sessionId, deadline);
         if (attached.session.status !== "running") {
           throw new Error(t("The agent terminal exited while opening."));
         }
@@ -7459,10 +7517,29 @@ function App() {
       }
       updateTerminalOpening(conversationId, { type: "attach" });
     } catch (error) {
+      // The session already settled the opening, for example with its exit.
+      // A later timeout of this watcher is no news.
+      if (terminalOpeningRef.current[conversationId]?.phase !== "opening") return;
       const message = errorMessage(error);
       updateTerminalOpening(conversationId, { type: "fail", message });
       reportChatError(message);
     }
+  }
+
+  // An attach that never answers must not hold the opening. Each read gets
+  // the rest of the opening deadline, and at least a few seconds.
+  function terminalAttachWithin(sessionId: string, deadline: number) {
+    const waitMs = Math.max(5_000, deadline - Date.now());
+    let timer: number | undefined;
+    return Promise.race([
+      ipc.terminal.attach({ sessionId }),
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(
+          () => reject(new Error(t("Timed out while connecting to the terminal."))),
+          waitMs,
+        );
+      }),
+    ]).finally(() => window.clearTimeout(timer));
   }
 
   // The CLI must have its TUI up before input lands in its composer; text
@@ -7475,10 +7552,9 @@ function App() {
   ) {
     try {
       const deadline = Date.now() + 15_000;
+      terminalOpeningWatchesRef.current.add(sessionId);
       for (;;) {
-        const attached = await ipc.terminal.attach({
-          sessionId,
-        });
+        const attached = await terminalAttachWithin(sessionId, deadline);
         if (attached.session.status !== "running") {
           throw new Error(
             t("The agent terminal exited before the message could be delivered."),
@@ -7516,24 +7592,24 @@ function App() {
     conversationId: string,
     event: TerminalOpeningEvent,
   ) {
+    // The start time lets the opening ignore a session of an earlier one.
+    const timedEvent: TerminalOpeningEvent =
+      event.type === "start" && event.at === undefined
+        ? { type: "start", at: Date.now() }
+        : event;
     setTerminalOpeningByConversation((current) => {
       const nextState = reduceTerminalOpening(
         current[conversationId] ?? IDLE_TERMINAL_OPENING,
-        event,
+        timedEvent,
       );
       return { ...current, [conversationId]: nextState };
     });
   }
 
   function moveTerminalOpening(fromId: string, toId: string) {
-    if (fromId === toId) return;
-    setTerminalOpeningByConversation((current) => {
-      const pending = current[fromId];
-      if (!pending || pending.phase === "idle") return current;
-      const next = { ...current, [toId]: pending };
-      delete next[fromId];
-      return next;
-    });
+    setTerminalOpeningByConversation((current) =>
+      moveTerminalOpeningState(current, fromId, toId),
+    );
   }
 
   function appendSkippedMentionNotices(
