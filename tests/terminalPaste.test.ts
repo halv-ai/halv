@@ -275,3 +275,37 @@ test("a failed paste sends no Enter", async () => {
   );
   assert.equal(writes.length, 1);
 });
+
+test("an agent waiting on the user gets no write at all", async () => {
+  const writes: string[] = [];
+  await assert.rejects(
+    submitToAgentTerminal("claude-1", "claude", "Review", {
+      write: async ({ data }) => {
+        writes.push(data);
+      },
+      wait: async () => undefined,
+      blocked: () => "The agent is waiting for your answer.",
+    }),
+    /waiting for your answer/,
+  );
+  // Enter on an approval prompt would approve the tool.
+  assert.deepEqual(writes, []);
+});
+
+test("an agent that starts waiting during the paste gets no Enter", async () => {
+  const writes: string[] = [];
+  let waiting = false;
+  await assert.rejects(
+    submitToAgentTerminal("claude-1", "claude", "Review", {
+      write: async ({ data }) => {
+        writes.push(data);
+      },
+      wait: async () => {
+        waiting = true;
+      },
+      blocked: () => (waiting ? "The agent is waiting for your answer." : null),
+    }),
+    /waiting for your answer/,
+  );
+  assert.deepEqual(writes, ["\u001b[200~Review\u001b[201~"]);
+});

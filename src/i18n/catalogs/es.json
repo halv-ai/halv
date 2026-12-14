@@ -1847,6 +1847,7 @@
   "The Headroom proxy failed to start or stopped": "El proxy Headroom no se inició o se detuvo",
   "The agent and how you signed in (app, API key, or CLI)": "El agente y cómo iniciaste sesión (app, clave API o CLI)",
   "The agent could not restore the previous context after restart. Your chat history is still here.": "El agente no pudo recuperar el contexto anterior tras el reinicio. Tu historial de chat sigue aquí.",
+  "The agent is waiting for your answer in its terminal. Answer it there before you send review feedback.": "El agente espera tu respuesta en su terminal. Responde allí antes de enviar comentarios de revisión.",
   "The agent process stopped. Check the terminal output, then retry in the same folder and lane.": "El proceso del agente se detuvo. Revisa la salida del terminal e inténtalo de nuevo en la misma carpeta y conexión.",
   "The agent ran on {models}, not on the routed model.": "El agente usó {models}, no el modelo enrutado.",
   "The agent terminal did not become ready to receive the message.": "El terminal del agente no estuvo listo para recibir el mensaje.",

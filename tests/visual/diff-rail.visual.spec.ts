@@ -1152,3 +1152,45 @@ test("a refused terminal send keeps the drafts and the pane title", async ({ pag
   expect(reviewWrites(await ptyWrites(page), "marketing-pro-claude")).toEqual([]);
   await expect(surface.locator(".terminal-status-label").first()).toHaveText(title);
 });
+
+test("the rail sends nothing while the agent waits on an approval", async ({ page }) => {
+  const { rail } = await openDiffRail(page);
+  await rail.getByRole("button", { name: /const channel = manifest.releaseChannel/ }).first().click();
+  await rail.getByRole("textbox", { name: "Review comment for line 9" }).fill("Explain the release channel fallback");
+  const setStatus = (status: "needsApproval" | "working") =>
+    page.evaluate((next) => {
+      (window as Window & { __harnessSetAgentStatus?: (entry: unknown) => void })
+        .__harnessSetAgentStatus?.({
+          sessionId: "marketing-pro-claude",
+          status: next,
+          reason: next === "needsApproval" ? "permission" : undefined,
+          updatedAt: Date.now(),
+          unread: false,
+          waitSeq: next === "needsApproval" ? 1 : 0,
+          turnSeq: 1,
+          source: "presence",
+          prompt: next === "needsApproval"
+            ? { kind: "approval", toolName: "Bash", command: "touch probe.txt" }
+            : undefined,
+        });
+    }, status);
+  await setStatus("needsApproval");
+
+  // Enter would answer the prompt: the rail refuses and says why.
+  const reason =
+    "The agent is waiting for your answer in its terminal. Answer it there before you send review feedback.";
+  const send = rail.getByRole("button", { name: "Send comments (1)" });
+  const review = rail.getByRole("button", { name: "Review with AI" });
+  await expect(send).toBeDisabled();
+  await expect(send).toHaveAttribute("title", reason);
+  await expect(review).toBeDisabled();
+  await expect(review).toHaveAttribute("title", reason);
+  expect(reviewWrites(await ptyWrites(page), "marketing-pro-claude")).toEqual([]);
+
+  // A working agent takes the review as its next message, and the draft stayed.
+  await setStatus("working");
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect.poll(async () => reviewWrites(await ptyWrites(page), "marketing-pro-claude")).toHaveLength(2);
+  await expect(rail.getByRole("status")).toContainText("Review feedback sent to");
+});

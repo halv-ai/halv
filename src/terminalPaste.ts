@@ -35,6 +35,11 @@ export function agentTerminalPaste(text: string, agentKind: string | null): stri
 export type AgentTerminalSubmitDeps = {
   write: (args: { sessionId: string; data: string }) => Promise<unknown>;
   wait?: (ms: number) => Promise<void>;
+  /**
+   * Why the agent cannot take input now, or null. A CLI waiting on an
+   * approval or a question reads the PTY as its answer: Enter would approve.
+   */
+  blocked?: () => string | null;
 };
 
 /**
@@ -42,6 +47,8 @@ export type AgentTerminalSubmitDeps = {
  *
  * A terminal session has no protocol input, only its PTY. The paste and the
  * Enter key go in separate writes, so the submit never lands inside the paste.
+ * Each write first asks `blocked`, so nothing reaches an agent that waits on
+ * the user, even when it started waiting during the paste.
  */
 export async function submitToAgentTerminal(
   sessionId: string,
@@ -50,8 +57,14 @@ export async function submitToAgentTerminal(
   deps: AgentTerminalSubmitDeps,
 ) {
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const refuseIfBlocked = () => {
+    const reason = deps.blocked?.() ?? null;
+    if (reason) throw new Error(reason);
+  };
+  refuseIfBlocked();
   await deps.write({ sessionId, data: agentTerminalPaste(text, agentKind) });
   await wait(160);
+  refuseIfBlocked();
   await deps.write({ sessionId, data: "\r" });
 }
 

@@ -44,6 +44,8 @@ import {
 } from "../reviewComments";
 import { useT } from "../i18n/runtime";
 import { submitToAgentTerminal } from "../terminalPaste";
+import { agentPaneNeedsUser } from "../agentPaneStatus";
+import { agentPaneViewFor, terminalActivityStore } from "../terminalActivityStore";
 import {
   pullRequestChecksLabel,
   pullRequestReviewLabel,
@@ -188,6 +190,13 @@ export function DiffRail({
   const agentState = useSyncExternalStore(
     agentSessionStore.subscribe,
     agentSessionStore.getSnapshot,
+  );
+  const terminalActivity = useSyncExternalStore(
+    terminalActivityStore.subscribe,
+    terminalActivityStore.getSnapshot,
+  );
+  const paneWaitingReason = t(
+    "The agent is waiting for your answer in its terminal. Answer it there before you send review feedback.",
   );
   const [scope, setScope] = useState<ReviewScope>("working_tree");
   // The repository segment. Null shows every repository with its header.
@@ -581,6 +590,12 @@ export function DiffRail({
   function sendToPane(pane: DiffRailPaneDescriptor, text: string) {
     return submitToAgentTerminal(pane.sessionId, pane.agentKind, text.trim(), {
       write: (args) => ipc.terminal.write(args),
+      // Read the newest status before each write: the agent may have asked
+      // for approval since the last render.
+      blocked: () =>
+        agentPaneNeedsUser(agentPaneViewFor(terminalActivityStore.getSnapshot(), pane.sessionId))
+          ? paneWaitingReason
+          : null,
     });
   }
 
@@ -836,10 +851,18 @@ export function DiffRail({
   const sendTarget = ownerPane();
   // An ended agent terminal has no PTY that could take the review.
   const sendTargetEnded = Boolean(sendTarget?.agentKind && sendTarget.sessionEnded);
-  const canSendToAgent = Boolean(sendTarget?.agentKind) && !sendTargetEnded;
+  // An agent waiting on an approval or a question takes the PTY as its
+  // answer: the paste would be dropped and Enter would approve.
+  const sendTargetWaiting = Boolean(
+    sendTarget?.agentKind && !sendTargetEnded &&
+      agentPaneNeedsUser(agentPaneViewFor(terminalActivity, sendTarget.sessionId)),
+  );
+  const canSendToAgent = Boolean(sendTarget?.agentKind) && !sendTargetEnded && !sendTargetWaiting;
   const sendDisabledReason = sendTargetEnded
     ? t("The agent terminal has ended. Restart it to send review feedback.")
-    : undefined;
+    : sendTargetWaiting
+      ? paneWaitingReason
+      : undefined;
   const reviewActions = useMemo(() => actionsForScope(scope), [scope]);
   const repositoryGroups = chipGroups.filter(
     (group): group is DiffRailChipGroup & { gitRoot: string } =>

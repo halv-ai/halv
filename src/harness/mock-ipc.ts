@@ -1016,6 +1016,16 @@ export class FixtureTransport implements Transport {
         const refusal = refusals?.[session.id];
         if (refusal && session.status === "running") session.terminalLimitRefusal = refusal;
       }
+      // A spec can move a pane to another agent state, as Rust would.
+      (window as Window & {
+        __harnessSetAgentStatus?: (entry: AgentStatusEntry) => void;
+      }).__harnessSetAgentStatus = (entry) => {
+        this.agentStatuses = [
+          ...this.agentStatuses.filter((candidate) => candidate.sessionId !== entry.sessionId),
+          clone(entry),
+        ];
+        void this.emit("agent-status", clone(entry));
+      };
     }
     if (state.fixture.agentStatus) {
       this.terminalSessions.push(...clone(AGENT_STATUS_EXTRA_TERMINALS));
