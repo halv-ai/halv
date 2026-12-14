@@ -77,6 +77,7 @@ function renderTurnDiff(
     })),
     actionsDisabled: false,
     onRevertTurnDiff: noop,
+    onSendTurnReview: async () => true,
     onEditMessage: noop,
     onForkMessage: noop,
     onConnectChatGpt: noop,
@@ -134,7 +135,7 @@ test("an external turn shows the note instead of Revert and keeps its diff", () 
     assert.ok(html.includes(outsideWriteNote), `Missing note with revertible=${revertible}`);
     assert.doesNotMatch(html, /Revert this turn/);
     assert.match(html, /<details class="group\/turn-diff[^>]* open=""/);
-    assert.ok(html.includes(`${externalDiff}</pre>`));
+    assert.match(html.replace(/<[^>]+>/g, ""), /old note.*new note/s);
   }
 });
 
@@ -146,8 +147,8 @@ test("a mixed turn shows one note and the full diff from both summaries", () => 
     const html = renderTurnDiff(summaries);
     assert.equal(html.split(outsideWriteNote).length - 1, 1);
     assert.doesNotMatch(html, /Revert this turn/);
-    assert.ok(html.includes(`${internalDiff}</pre>`));
-    assert.ok(html.includes(`${externalDiff}</pre>`));
+    assert.match(html.replace(/<[^>]+>/g, ""), /old code.*new code/s);
+    assert.match(html.replace(/<[^>]+>/g, ""), /old note.*new note/s);
   }
 });
 
@@ -163,7 +164,7 @@ test("an internal turn still shows Revert and its diff", () => {
   for (const flags of [{}, { hasOutsideWorkspaceWrites: false }]) {
     const html = renderTurnDiff([flags]);
     assert.match(html, /<button[^>]*>Revert this turn<\/button>/);
-    assert.ok(html.includes(`${internalDiff}</pre>`));
+    assert.match(html.replace(/<[^>]+>/g, ""), /old code.*new code/s);
     assert.ok(!html.includes(outsideWriteNote));
   }
 });
@@ -258,7 +259,7 @@ test("a retry shows its own diff with the user message after the stream", () => 
     position('data-turn-diff-id="retry-reply"') <
       position("QA finished retry successfully."),
   );
-  assert.ok(html.includes("+RETRY_DONE"));
+  assert.ok(html.includes("RETRY_DONE"));
 });
 
 const reply: MessageListProps["messages"][number] = {
@@ -341,4 +342,14 @@ test("closed turn menus add one keyboard stop per turn without hiding message li
   assert.equal(html.match(/<button\b/g)?.length, 2);
   assert.doesNotMatch(html, /tabindex="-1"/i);
   assert.match(html, /<a href="https:\/\/example.com"[^>]*>docs<\/a>/);
+});
+
+test("a turn without review drafts keeps each file as one pre until review starts", () => {
+  // A long conversation can hold tens of thousands of diff lines; one
+  // element per line made typing in the composer slow.
+  const html = renderTurnDiff([{}]);
+  assert.ok(html.includes(`${internalDiff}</pre>`));
+  assert.doesNotMatch(html, /class="diff-line /);
+  assert.match(html, /<button[^>]*>Comment on lines<\/button>/);
+  assert.doesNotMatch(html, /Send review/);
 });

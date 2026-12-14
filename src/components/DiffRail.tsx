@@ -36,6 +36,12 @@ import {
 } from "../diffRail";
 import { confirmDialog } from "../dialogs";
 import { handleMarkdownLinkClick } from "../externalLinks";
+import {
+  DiffReviewLine, LineContent, lineMarker, ReviewCommentEditor, ReviewCommentIndicator,
+} from "./DiffReviewLine";
+import {
+  formatReviewMessage, pendingInTargetOrder, reviewCommentKey as commentKey, reviewCommentStore, reviewFeedback, reviewLineNumber,
+} from "../reviewComments";
 import { useT } from "../i18n/runtime";
 import {
   pullRequestChecksLabel,
@@ -138,14 +144,6 @@ function fileStatusLabel(status: ReviewFile["status"]) {
   return "Modified";
 }
 
-function lineNumber(line: ReviewLine) {
-  return line.kind === "delete" ? line.oldLine : line.newLine ?? line.oldLine;
-}
-
-function commentKey(gitRoot: string, lineId: string) {
-  return `${gitRoot}\0${lineId}`;
-}
-
 function parseSnapshot(snapshot: ProjectReviewSnapshot) {
   const parsed = parseUnifiedDiffWithLimit(snapshot.diff);
   return {
@@ -201,7 +199,11 @@ export function DiffRail({
     Record<string, ExpandedFile>
   >({});
   const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
-  const [comments, setComments] = useState<Record<string, string>>({});
+  const comments = useSyncExternalStore(
+    reviewCommentStore.subscribe,
+    reviewCommentStore.getSnapshot,
+    reviewCommentStore.getServerSnapshot,
+  );
   const [reviewFocus, setReviewFocus] = useState("");
   const [sending, setSending] = useState<"comments" | "review" | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
@@ -480,6 +482,14 @@ export function DiffRail({
           action,
         });
       const parsed = parseSnapshot(next);
+      if (action === "revert" && !parsed.snapshot.truncated) {
+        const remainingLines = new Set(parsed.files.find(({ path }) => path === file.path)
+          ?.hunks.flatMap((hunk) => hunk.lines.map((line) => line.id)));
+        const revertedKeys = new Set(file.hunks[hunkIndex].lines
+          .filter((line) => (line.kind === "add" || line.kind === "delete") && !remainingLines.has(line.id))
+          .map((line) => commentKey(gitRoot, line.id)));
+        reviewCommentStore.prune((key) => revertedKeys.has(key));
+      }
       diffRailStore.installSnapshot(
         gitRoot,
         parsed.snapshot,
@@ -543,10 +553,7 @@ export function DiffRail({
 
   const updateComment = useCallback(
     (gitRoot: string, line: ReviewLine, comment: string) => {
-      setComments((current) => ({
-        ...current,
-        [commentKey(gitRoot, sourceReviewLineId(line.id))]: comment,
-      }));
+      reviewCommentStore.set(commentKey(gitRoot, sourceReviewLineId(line.id)), comment);
     },
     [],
   );
@@ -603,50 +610,48 @@ export function DiffRail({
     }
   }
 
+  const reviewTargets = useMemo(() => {
+    const targets = new Map<string, { path: string; line: ReviewLine }>();
+    if (!activeRoot || !activeSnapshot) return targets;
+    for (const file of activeSnapshot.files) {
+      const expanded = expandedFiles[`${activeRoot}\0${file.path}`]?.file;
+      for (const version of expanded ? [file, expanded] : [file]) {
+        for (const hunk of version.hunks) {
+          for (const line of hunk.lines) {
+            if (line.kind === "meta") continue;
+            targets.set(commentKey(activeRoot, line.id), { path: file.path, line });
+          }
+        }
+      }
+    }
+    return targets;
+  }, [activeRoot, activeSnapshot, expandedFiles]);
+  const activeComments = useMemo(
+    () => pendingInTargetOrder(comments, reviewTargets),
+    [comments, reviewTargets],
+  );
+  const activeCommentCount = activeComments.length;
+
   async function sendComments() {
     const snapshot = activeSnapshot?.snapshot;
     const pane = ownerPane();
-    if (!snapshot || !pane?.agentKind || !activeRoot) return;
-    const linesById = new Map(
-      activeSnapshot.files.flatMap((file) =>
-        file.hunks.flatMap((hunk) =>
-          hunk.lines.map((line) => [line.id, { file, line }] as const),
-        ),
-      ),
-    );
-    const feedback = Object.entries(comments)
-      .filter(([key, value]) => key.startsWith(`${activeRoot}\0`) && value.trim())
-      .map(([key, value]) => {
-        const lineId = key.slice(activeRoot.length + 1);
-        const target = linesById.get(lineId);
-        if (!target) return null;
-        const side = target.line.kind === "delete" ? "old" : "new";
-        return `- ${target.file.path}:${lineNumber(target.line) ?? "?"} (${side}): ${value.trim()}`;
-      })
-      .filter((line): line is string => Boolean(line));
-    if (feedback.length === 0) return;
+    if (!snapshot || !pane?.agentKind || !activeRoot || activeCommentCount === 0 || sending) return;
+    const feedback = activeComments.flatMap(([key, text]) => {
+      const { path, line } = reviewTargets.get(key)!;
+      return reviewFeedback(path, line, text);
+    });
     setSending("comments");
     setFooterMessage(null);
     try {
       await agentSessionStore.send(
         pane.sessionId,
-        [
-          `Address this code review feedback for snapshot ${snapshot.id.slice(0, 12)}:`,
-          "",
-          ...feedback,
-        ].join("\n"),
+        formatReviewMessage(t("snapshot {id}", { id: snapshot.id.slice(0, 12) }), feedback, t),
       );
-      setComments((current) =>
-        Object.fromEntries(
-          Object.entries(current).filter(
-            ([key]) => !key.startsWith(`${activeRoot}\0`),
-          ),
-        ),
-      );
-      setSelectedLineId(null);
-      setFooterMessage(`Comments sent to ${pane.title}.`);
+      reviewCommentStore.clearSent(Object.fromEntries(activeComments));
+      setSelectedLineId((current) => current?.startsWith(commentKey(activeRoot, "")) ? null : current);
+      setFooterMessage({ root: activeRoot, text: t("Review feedback sent to {pane}.", { pane: pane.title }) });
     } catch (error) {
-      setFooterMessage(errorMessage(error));
+      setFooterMessage({ root: activeRoot, text: errorMessage(error) });
     } finally {
       setSending(null);
     }
@@ -819,12 +824,6 @@ export function DiffRail({
   }, [pullRequestRequest, pullRequestVersion]);
   const visiblePullRequest =
     pullRequest !== null && pullRequest.root === activeRoot ? pullRequest.status : null;
-
-  const activeCommentCount = activeRoot
-    ? Object.entries(comments).filter(
-        ([key, value]) => key.startsWith(`${activeRoot}\0`) && value.trim(),
-      ).length
-    : 0;
   const canSendToAgent = Boolean(ownerPane()?.agentKind);
   const reviewActions = useMemo(() => actionsForScope(scope), [scope]);
   const repositoryGroups = chipGroups.filter(
@@ -1139,7 +1138,7 @@ export function DiffRail({
               onClick={() => void sendComments()}
               type="button"
             >
-              {sending === "comments" ? "Sending…" : `Send comments (${activeCommentCount})`}
+              {sending === "comments" ? t("Sending…") : t("Send comments ({count})", { count: activeCommentCount })}
             </button>
           </div>
           {visibleFooterMessage ? (
@@ -1537,7 +1536,7 @@ const UnifiedHunk = memo(function UnifiedHunk({
   return (
     <div className="diff-unified-lines">
       {hunk.lines.map((line) => (
-        <DiffLine
+        <DiffReviewLine
           comment={comments[commentKey(gitRoot, line.id)] ?? ""}
           key={line.id}
           line={line}
@@ -1576,23 +1575,25 @@ function SplitHunk({
           <DiffSplitCell
             gitRoot={gitRoot}
             line={row.left}
+            comment={row.left ? comments[commentKey(gitRoot, sourceReviewLineId(row.left.id))] ?? "" : ""}
+            selected={row.left?.id === selectedLineId}
             onToggleLine={onToggleLine}
           />
           <DiffSplitCell
             gitRoot={gitRoot}
             line={row.right}
+            comment={row.right ? comments[commentKey(gitRoot, sourceReviewLineId(row.right.id))] ?? "" : ""}
+            selected={row.right?.id === selectedLineId}
             onToggleLine={onToggleLine}
           />
           {[row.left, row.right].map((line) =>
             line && selectedLineId === line.id ? (
-              <textarea
-                aria-label={`Review comment for line ${lineNumber(line) ?? ""}`}
-                autoFocus
-                className="diff-line-comment diff-split-comment"
+              <ReviewCommentEditor
+                comment={comments[commentKey(gitRoot, sourceReviewLineId(line.id))] ?? ""}
                 key={line.id}
-                onChange={(event) => onComment(gitRoot, line, event.target.value)}
-                placeholder="Leave feedback for this line…"
-                value={comments[commentKey(gitRoot, sourceReviewLineId(line.id))] ?? ""}
+                line={line}
+                onComment={(comment) => onComment(gitRoot, line, comment)}
+                split
               />
             ) : null,
           )}
@@ -1605,81 +1606,31 @@ function SplitHunk({
 const DiffSplitCell = memo(function DiffSplitCell({
   gitRoot,
   line,
+  comment,
+  selected,
   onToggleLine,
 }: {
   gitRoot: string;
   line: ReviewLine | null;
+  comment: string;
+  selected: boolean;
   onToggleLine: (gitRoot: string, line: ReviewLine) => void;
 }) {
   if (!line) return <div className="diff-split-cell diff-line-empty" />;
   return (
     <button
+      aria-expanded={line.kind === "meta" ? undefined : selected}
       className={`diff-split-cell diff-line-${line.kind} focus-inset`}
-      onClick={
-        line.kind === "meta" ? undefined : () => onToggleLine(gitRoot, line)
-      }
+      disabled={line.kind === "meta"}
+      onClick={() => onToggleLine(gitRoot, line)}
       type="button"
     >
-      <span>{lineNumber(line) ?? ""}</span>
+      <span>{reviewLineNumber(line) ?? ""}</span>
       <span>{lineMarker(line)}</span>
-      <code><LineContent line={line} /></code>
+      <code><LineContent line={line} /><ReviewCommentIndicator comment={comment} /></code>
     </button>
   );
 });
-
-function DiffLine({
-  line,
-  selected,
-  comment,
-  onToggle,
-  onComment,
-}: {
-  line: ReviewLine;
-  selected: boolean;
-  comment: string;
-  onToggle: () => void;
-  onComment: (comment: string) => void;
-}) {
-  return (
-    <div className={`diff-line diff-line-${line.kind}`}>
-      <button
-        className="focus-inset"
-        onClick={line.kind === "meta" ? undefined : onToggle}
-        type="button"
-      >
-        <span>{line.oldLine ?? ""}</span>
-        <span>{line.newLine ?? ""}</span>
-        <span>{lineMarker(line)}</span>
-        <code><LineContent line={line} /></code>
-      </button>
-      {selected ? (
-        <textarea
-          aria-label={`Review comment for line ${lineNumber(line) ?? ""}`}
-          autoFocus
-          className="diff-line-comment"
-          onChange={(event) => onComment(event.target.value)}
-          placeholder="Leave feedback for this line…"
-          value={comment}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-function lineMarker(line: ReviewLine) {
-  return line.kind === "add" ? "+" : line.kind === "delete" ? "−" : "";
-}
-
-function LineContent({ line }: { line: ReviewLine }) {
-  if (!line.segments) return line.text;
-  return line.segments.map((segment, index) =>
-    segment.changed ? (
-      <mark key={`${index}:${segment.text}`}>{segment.text}</mark>
-    ) : (
-      <span key={`${index}:${segment.text}`}>{segment.text}</span>
-    ),
-  );
-}
 
 function RailEmpty({ title, text }: { title: string; text: string }) {
   return (

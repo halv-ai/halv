@@ -33,6 +33,8 @@ function queueFixture(items: QueuedMessage[]) {
   const queuedRef = { current: items };
   const sendMessageRef = { current: (..._args: unknown[]): Promise<void> => { throw new Error("No send handler"); } };
   const started: unknown[][] = [];
+  const queuedReviewResults = { current: new Map<string, (sent: boolean) => void>() };
+  const delivery = { result: undefined as Promise<boolean> | undefined };
   const notices: string[] = [];
   const held = new Set<string | null>();
   const running = new Set<string>();
@@ -52,6 +54,7 @@ function queueFixture(items: QueuedMessage[]) {
   const scope = {
     NEW_THREAD, queuedRef, sendMessageRef, held, replaying, reattachedHandoffs,
     queuedAdmissionsRef: { current: new Map() },
+    queuedReviewResults,
     setQueuedMessages: noOp,
     conversationTurnKey: (id: string | null) => id ?? NEW_THREAD,
     conversationTurnStore: { getSnapshot: () => ({ runningConversationIds: running }) },
@@ -78,12 +81,15 @@ function queueFixture(items: QueuedMessage[]) {
     walletStore: { getSnapshot: () => ({ state: null }) }, usageLimitMemory: { isLimited: () => true },
     automaticTargets: () => [],
     t: (text: string) => text,
-    submit: (...args: unknown[]) => { started.push(args); },
+    submit: (...args: unknown[]) => {
+      started.push(args);
+      return delivery.result;
+    },
   };
   const handlers = compileFunction(`${stripTypeScriptTypes([
     "replaceQueuedMessages", "handleRemoveQueued", "queuedMessageTarget", "chatSendIsHandoffBlocked", "chatSendIsPending",
     "findQueuedMessage", "dispatchQueuedMessage", "dispatchQueuedNewThreadMessage", "dispatchNextQueuedMessage",
-  ].map(source).concat(`${send.slice(0, execution)}    submit(startingConversationId, trimmedText, options);\n  }`).join("\n"))}
+  ].map(source).concat(`${send.slice(0, execution)}    return submit(startingConversationId, trimmedText, options);\n  }`).join("\n"))}
     sendMessageRef.current = sendMessage;
     return { dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued };
   `, Object.keys(scope))(...Object.values(scope)) as {
@@ -91,7 +97,7 @@ function queueFixture(items: QueuedMessage[]) {
     dispatchQueuedNewThreadMessage: () => boolean;
     handleRemoveQueued: (id: string) => void;
   };
-  return { ...handlers, queuedRef, started, notices, held, running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags };
+  return { ...handlers, queuedRef, queuedReviewResults, delivery, started, notices, held, running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags };
 }
 
 for (const refusal of ["route hold", "flush failure", "running turn", "replay", "live handoff", "reattached handoff", "stop and revert"] as const) {
@@ -194,4 +200,28 @@ test("no eligible subscription still removes the rejected queued input and repor
   assert.deepEqual(queue.queuedRef.current, []);
   assert.deepEqual(queue.started, []);
   assert.deepEqual(queue.notices, ["No connected subscription is available. Check the usage limits in AI connections."]);
+});
+
+test("a queued review settles only after delivery, including when delivery fails", async () => {
+  for (const delivered of [true, false]) {
+    const item = queueItem("a");
+    const queue = queueFixture([item]);
+    const settlement: boolean[] = [];
+    const gate = Promise.withResolvers<boolean>();
+    queue.delivery.result = gate.promise;
+    queue.queuedReviewResults.current.set(item.id, (sent) => settlement.push(sent));
+    queue.running.add("a");
+    assert.equal(queue.dispatchNextQueuedMessage("a"), false);
+    assert.deepEqual(settlement, []);
+
+    queue.running.delete("a");
+    assert.equal(queue.dispatchNextQueuedMessage("a"), true);
+    await setImmediate();
+    assert.equal(queue.started.length, 1);
+    assert.deepEqual(queue.queuedRef.current, []);
+    assert.deepEqual(settlement, []);
+    gate.resolve(delivered);
+    await setImmediate();
+    assert.deepEqual(settlement, [delivered]);
+  }
 });

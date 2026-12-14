@@ -6,8 +6,15 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { parseUnifiedDiffWithLimit } from "../diff";
+import {
+  formatReviewMessage, pendingInTargetOrder, reviewCommentKey, reviewCommentStore, reviewFeedback,
+  turnReviewScope,
+} from "../reviewComments";
+import { KeyedDiffReviewLine } from "./DiffReviewLine";
 import { copyText } from "../clipboard";
 import { useT, type Translate } from "../i18n/runtime";
 import type {
@@ -63,6 +70,7 @@ type MessageListProps = {
   turnDiffs: TurnDiffSummary[];
   actionsDisabled: boolean;
   onRevertTurnDiff: (turnId: string) => void;
+  onSendTurnReview: (conversationId: string, text: string) => Promise<boolean>;
   onEditMessage: (message: UiMessage) => void;
   onForkMessage: (message: UiMessage) => void;
   onConnectChatGpt: () => void;
@@ -114,6 +122,7 @@ export function MessageList({
   turnDiffs,
   actionsDisabled,
   onRevertTurnDiff,
+  onSendTurnReview,
   onEditMessage,
   onForkMessage,
   onConnectChatGpt,
@@ -138,6 +147,7 @@ export function MessageList({
 }: MessageListProps) {
   const t = useT();
   const handleRevertTurnDiff = useStableCallback(onRevertTurnDiff);
+  const handleSendTurnReview = useStableCallback(onSendTurnReview);
   const handleEditMessage = useStableCallback(onEditMessage);
   const handleForkMessage = useStableCallback(onForkMessage);
   const handleOpenSettings = useStableCallback(onOpenSettings);
@@ -386,6 +396,7 @@ export function MessageList({
                 onRegenerateMessage={handleRegenerateMessage}
                 onRestartProxy={handleRestartProxy}
                 onRevertTurnDiff={handleRevertTurnDiff}
+                onSendTurnReview={handleSendTurnReview}
                 onSendSubagentMessage={handleSendSubagentMessage}
                 pendingApproval={pendingApproval}
                 restartPending={restartPending}
@@ -461,6 +472,7 @@ type MessageRowProps = {
   onRegenerateMessage: MessageListProps["onRegenerateMessage"];
   onRestartProxy: MessageListProps["onRestartProxy"];
   onRevertTurnDiff: MessageListProps["onRevertTurnDiff"];
+  onSendTurnReview: MessageListProps["onSendTurnReview"];
   onSendSubagentMessage: MessageListProps["onSendSubagentMessage"];
   pendingApproval: ToolCallUi | null;
   restartPending: boolean;
@@ -494,6 +506,7 @@ const MessageRow = memo(function MessageRow({
   onRegenerateMessage,
   onRestartProxy,
   onRevertTurnDiff,
+  onSendTurnReview,
   onSendSubagentMessage,
   pendingApproval,
   restartPending,
@@ -598,9 +611,11 @@ const MessageRow = memo(function MessageRow({
 
           {diffsForTurn.map((turnDiff) => (
             <TurnDiffGroup
+              conversationId={message.conversationId}
               disabled={actionsDisabled}
               key={turnDiff.turnId}
               onRevert={() => onRevertTurnDiff(turnDiff.turnId)}
+              onSend={onSendTurnReview}
               turnDiff={turnDiff}
             />
           ))}
@@ -1558,18 +1573,98 @@ function groupTurnDiffs(turnDiffs: TurnDiffSummary[]) {
 }
 
 function TurnDiffGroup({
+  conversationId,
   disabled,
   onRevert,
+  onSend,
   turnDiff,
 }: {
+  conversationId: string;
   disabled: boolean;
   onRevert: () => void;
+  onSend: MessageListProps["onSendTurnReview"];
   turnDiff: GroupedTurnDiff;
 }) {
   const t = useT();
-  const fileDiffs = turnDiff.diffs.flatMap((diff, index) =>
-    splitDiffPayload(diff, index, t),
+  const scope = turnReviewScope(conversationId, turnDiff.turnId);
+  const getScopeComments = useCallback(
+    () => reviewCommentStore.getScopeSnapshot(scope),
+    [scope],
   );
+  // Only this turn's drafts: typing in another turn's comment does not
+  // render this turn again.
+  const comments = useSyncExternalStore(
+    reviewCommentStore.subscribe,
+    getScopeComments,
+    reviewCommentStore.getServerSnapshot,
+  );
+  const hasDrafts = Object.keys(comments).length > 0;
+  // A long conversation holds tens of thousands of diff lines. Each file
+  // stays one <pre>, as before review comments, until the turn is opened
+  // for review or has drafts; only then is it parsed into lines.
+  const [reviewing, setReviewing] = useState(hasDrafts);
+  const lineMode = reviewing || hasDrafts;
+  const [selectedLine, setSelectedLine] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const fileCards = useMemo(
+    () => turnDiff.diffs.flatMap((diff, index) => splitDiffPayload(diff, index, t)),
+    [turnDiff.diffs, t],
+  );
+  const reviewable = useMemo(
+    () => fileCards.some((card) => /^@@ /m.test(card.diff)),
+    [fileCards],
+  );
+  const fileDiffs = useMemo(
+    () => lineMode
+      ? fileCards.map((card) => ({ ...card, ...parseUnifiedDiffWithLimit(card.diff) }))
+      : null,
+    [fileCards, lineMode],
+  );
+  const targets = useMemo(() => new Map((fileDiffs ?? []).flatMap((card) =>
+    card.files.flatMap((file) => file.hunks.flatMap((hunk) => hunk.lines
+      .filter((line) => line.kind !== "meta")
+      .map((line) => [reviewCommentKey(scope, JSON.stringify([card.id, line.id])), { path: file.path, line }] as const))),
+  )), [fileDiffs, scope]);
+  const pending = useMemo(() => pendingInTargetOrder(comments, targets), [comments, targets]);
+  const toggleLine = useCallback(
+    (key: string) => setSelectedLine((current) => current === key ? null : key),
+    [],
+  );
+
+  useEffect(() => {
+    if (hasDrafts) setReviewing(true);
+  }, [hasDrafts]);
+
+  useEffect(() => {
+    if (disabled || !fileDiffs || fileDiffs.some((card) => card.truncated)) return;
+    reviewCommentStore.prune((key) => key.startsWith(`${scope}\0`) && !targets.has(key));
+  }, [disabled, fileDiffs, scope, targets]);
+
+  async function sendReview() {
+    if (sending || pending.length === 0) return;
+    const feedback = pending.flatMap(([key, text]) => {
+      const { path, line } = targets.get(key)!;
+      return reviewFeedback(path, line, text);
+    });
+    setSending(true);
+    setFailed(false);
+    try {
+      const subject = t("turn {id}", { id: turnDiff.turnId });
+      const sent = await onSend(conversationId, formatReviewMessage(subject, feedback, t));
+      if (sent) {
+        reviewCommentStore.clearSent(Object.fromEntries(pending));
+        setSelectedLine(null);
+      } else {
+        setFailed(true);
+      }
+    } catch {
+      setFailed(true);
+    } finally {
+      setSending(false);
+    }
+  }
+
   return (
     <details
       className="group/turn-diff overflow-hidden rounded-md border border-accent/25 bg-surface-panel/70 text-sm shadow-sm shadow-[rgb(var(--shadow-color)/0.08)]"
@@ -1606,25 +1701,83 @@ function TurnDiffGroup({
         )}
       </summary>
       <div className="space-y-2 p-2">
-        {fileDiffs.map((fileDiff) => (
-          <TurnFileDiffCard fileDiff={fileDiff} key={fileDiff.id} />
+        {fileDiffs ? fileDiffs.map((fileDiff) => (
+          <FileDiffDetails key={fileDiff.id} label={fileDiff.label}>
+            {fileDiff.files.some((file) => file.hunks.length > 0) ? (
+              <div className="max-h-80 overflow-auto bg-code-bg font-mono text-xs">
+                {fileDiff.files.flatMap((file) => file.hunks.map((hunk) => (
+                  <div className="diff-unified-lines" key={hunk.id}>
+                    <div className="diff-hunk-header"><code>{hunk.header}</code></div>
+                    {hunk.lines.map((line) => {
+                      const key = reviewCommentKey(scope, JSON.stringify([fileDiff.id, line.id]));
+                      return (
+                        <KeyedDiffReviewLine
+                          comment={comments[key] ?? ""}
+                          commentKey={key}
+                          key={key}
+                          line={line}
+                          onComment={setReviewComment}
+                          onToggle={toggleLine}
+                          selected={selectedLine === key}
+                        />
+                      );
+                    })}
+                  </div>
+                )))}
+                {fileDiff.truncated ? (
+                  <p className="p-2 text-content-secondary">{t("This diff is truncated.")}</p>
+                ) : null}
+              </div>
+            ) : (
+              <pre className="max-h-80 overflow-auto bg-code-bg p-3 font-mono text-xs leading-5 text-content-primary">
+                {fileDiff.diff}
+              </pre>
+            )}
+          </FileDiffDetails>
+        )) : fileCards.map((fileDiff) => (
+          <FileDiffDetails key={fileDiff.id} label={fileDiff.label}>
+            <pre className="max-h-80 overflow-auto bg-code-bg p-3 font-mono text-xs leading-5 text-content-primary">
+              {fileDiff.diff}
+            </pre>
+          </FileDiffDetails>
         ))}
+        {lineMode && targets.size > 0 ? (
+          <button
+            className="diff-rail-button diff-rail-button-primary"
+            disabled={sending || pending.length === 0}
+            onClick={() => void sendReview()}
+            type="button"
+          >
+            {sending ? t("Sending…") : t("Send review ({count})", { count: pending.length })}
+          </button>
+        ) : !lineMode && reviewable ? (
+          <button
+            className="diff-rail-button"
+            onClick={() => setReviewing(true)}
+            type="button"
+          >
+            {t("Comment on lines")}
+          </button>
+        ) : null}
+        {failed ? <p className="text-danger" role="alert">{t("Could not send review feedback.")}</p> : null}
       </div>
     </details>
   );
 }
 
-function TurnFileDiffCard({ fileDiff }: { fileDiff: FileDiffCard }) {
+function FileDiffDetails({ children, label }: { children: ReactNode; label: string }) {
   return (
     <details className="group/file-diff overflow-hidden rounded-md border border-surface-border/25 bg-surface-raised/45" open>
       <summary className="cursor-pointer list-none border-b border-surface-border/20 px-3 py-2 font-mono text-meta text-content-secondary transition-colors duration-150 hover:bg-surface-raised">
-        {fileDiff.label}
+        {label}
       </summary>
-      <pre className="max-h-80 overflow-auto bg-code-bg p-3 font-mono text-xs leading-5 text-content-primary">
-        {fileDiff.diff}
-      </pre>
+      {children}
     </details>
   );
+}
+
+function setReviewComment(key: string, text: string) {
+  reviewCommentStore.set(key, text);
 }
 
 function splitDiffPayload(

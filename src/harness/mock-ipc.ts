@@ -2213,10 +2213,13 @@ export class FixtureTransport implements Transport {
         return clone(CHAT_MODELS);
       case "chat_agent_capabilities":
         return clone(AGENT_CAPABILITIES);
-      case "chat_list_turn_diffs":
-        return clone(
-          this.state.turnDiffs[stringArg(args, "conversationId")] ?? [],
-        );
+      case "chat_list_turn_diffs": {
+        const conversationId = stringArg(args, "conversationId");
+        const harness = window as Window & {
+          __harnessTurnDiffs?: HarnessFixtureState["turnDiffs"];
+        };
+        return clone(harness.__harnessTurnDiffs?.[conversationId] ?? this.state.turnDiffs[conversationId] ?? []);
+      }
       case "chat_list_subagents":
         return this.state.fixture.marketingSubagents &&
           stringArg(args, "conversationId") ===
@@ -3339,7 +3342,16 @@ export class FixtureTransport implements Transport {
         }
         return finishAgentCreate();
       }
-      case "agent_session_send":
+      case "agent_session_send": {
+        const harness = window as Window & {
+          __harnessAgentSessionSends?: { sessionId: string; text: string }[];
+        };
+        (harness.__harnessAgentSessionSends ??= []).push({
+          sessionId: stringArg(args, "sessionId"),
+          text: stringArg(args, "text"),
+        });
+        return null;
+      }
       case "agent_session_respond_permission":
         return null;
       case "agent_session_kill": {
