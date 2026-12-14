@@ -5320,6 +5320,13 @@ function App() {
     conversationDefaultsRef.current.approvalPolicy,
     composerProject?.trustLevel ?? null,
   );
+  // A guided task pins its conversation to read-only access. The composer
+  // shows that access locked, and /mode cannot change it either.
+  const accessModeLocked =
+    currentConversation?.approvalPolicyOverride === "read_only";
+  const accessModeLockedReason = t(
+    "This conversation stays read-only. Start a new conversation to choose another access mode.",
+  );
   const agentModeAvailable = agentCapabilities?.sandboxAvailable ?? false;
   const agentModeStatus =
     agentCapabilities?.message ?? t("Checking sandbox availability");
@@ -10319,9 +10326,12 @@ function App() {
         setConversations((current) => upsertConversation(current, summary));
         await loadConversations();
       } else {
+        // A new conversation takes the draft's policy when it is created.
         setDraftApprovalPolicy(policy);
       }
-      await persistConversationDefaults({ approvalPolicy: policy });
+      // The access mode belongs to this conversation alone. Saving it as the
+      // global default would also move every conversation that has no
+      // policy of its own (#832).
       return true;
     } catch (error) {
       setChatError(errorMessage(error));
@@ -10334,6 +10344,10 @@ function App() {
   ): Promise<boolean> {
     if (mode === "chat") {
       return handleAgentModeChange(false);
+    }
+    if (accessModeLocked) {
+      setChatError(accessModeLockedReason);
+      return false;
     }
     if (!composerProject) {
       setChatError(
@@ -13485,6 +13499,7 @@ function App() {
           agentModeAvailable={agentModeAvailable}
           agentModeStatus={agentModeStatus}
           approvalPolicy={effectiveApprovalPolicy}
+          accessLockedReason={accessModeLocked ? accessModeLockedReason : null}
           workflowMode={activeWorkflowMode}
           cancelAndRevertPending={cancelAndRevertPending}
           commands={activeCommandRegistry}
