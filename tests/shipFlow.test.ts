@@ -5,6 +5,9 @@ import {
   PULL_REQUEST_POLL_INTERVAL_MS,
   SHIP_REQUIRES_BRANCH,
   SHIP_REQUIRES_REMOTE,
+  SHIP_NOTHING_TO_SHIP,
+  SHIP_REQUIRES_MESSAGE,
+  SHIP_UNKNOWN_DEFAULT_BRANCH,
   pullRequestChecksLabel,
   pullRequestReviewLabel,
   pullRequestStateLabel,
@@ -95,7 +98,26 @@ test("a Ship failure names the failed step and keeps the earlier steps", () => {
       shipFailureMessage(t, step, none, SHIP_REQUIRES_REMOTE),
       /^Ship needs a remote named origin\./,
     );
+    assert.match(
+      shipFailureMessage(t, step, none, SHIP_UNKNOWN_DEFAULT_BRANCH),
+      /^Ship could not find the default branch of origin\. Run git remote set-head origin --auto/,
+    );
   }
+});
+
+test("a Ship refuses staged changes without a message and a branch with nothing to ship", () => {
+  const none = { committed: false, pushed: false };
+  assert.equal(
+    shipFailureMessage(t, "commit", none, SHIP_REQUIRES_MESSAGE),
+    "Ship needs a commit message for the staged changes. Type one, then ship again.",
+  );
+  const nothing = shipFailureMessage(t, "commit", none, SHIP_NOTHING_TO_SHIP);
+  assert.match(nothing, /^Nothing to ship\. This branch has no commits ahead of the default branch\./);
+  assert.doesNotMatch(nothing, /could not find any commits/);
+  assert.equal(
+    shipFailureMessage(t, "pull_request", { committed: false, pushed: true }, SHIP_NOTHING_TO_SHIP),
+    `Pushed. ${nothing}`,
+  );
 });
 
 test("a Ship success reports the commit, the push and the pull request", () => {

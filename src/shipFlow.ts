@@ -11,6 +11,15 @@ export const SHIP_REQUIRES_BRANCH = "ship_requires_branch";
 /** The Rust error of a Ship step in a repository without an `origin` remote. */
 export const SHIP_REQUIRES_REMOTE = "ship_requires_remote";
 
+/** The Rust error of a Ship step when origin does not tell its default branch. */
+export const SHIP_UNKNOWN_DEFAULT_BRANCH = "ship_unknown_default_branch";
+
+/** The Rust error of the commit step with staged changes and no message. */
+export const SHIP_REQUIRES_MESSAGE = "ship_requires_message";
+
+/** The Rust error of a Ship step on a branch with no commit to open a pull request for. */
+export const SHIP_NOTHING_TO_SHIP = "ship_nothing_to_ship";
+
 /** How often the diff rail reads a pull request while its checks run. */
 export const PULL_REQUEST_POLL_INTERVAL_MS = 30_000;
 
@@ -58,6 +67,21 @@ export function shipFailureMessage(
     return t(
       "Ship needs a remote named origin. Add one with git remote add origin <url>, then ship again.",
     );
+  }
+  if (error.trim() === SHIP_UNKNOWN_DEFAULT_BRANCH) {
+    return t(
+      "Ship could not find the default branch of origin. Run git remote set-head origin --auto, then ship again.",
+    );
+  }
+  if (error.trim() === SHIP_REQUIRES_MESSAGE) {
+    return t("Ship needs a commit message for the staged changes. Type one, then ship again.");
+  }
+  if (error.trim() === SHIP_NOTHING_TO_SHIP) {
+    const nothing = t(
+      "Nothing to ship. This branch has no commits ahead of the default branch. Stage a change and type a commit message, then ship again.",
+    );
+    // gh refused after the push: keep what already happened.
+    return step === "pull_request" && progress.pushed ? `${t("Pushed.")} ${nothing}` : nothing;
   }
   if (step === "commit") return t("Commit failed: {error}", { error });
   if (step === "push") {

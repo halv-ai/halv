@@ -757,7 +757,13 @@ export class FixtureTransport implements Transport {
     };
     if (step === "commit") {
       const message = typeof args.message === "string" ? args.message.trim() : "";
-      if (!message || !this.shipStatusFor(root).staged) return { ...result, skipped: true };
+      if (this.shipStatusFor(root).staged) {
+        // Like Rust: staged changes need a message, never a silent skip.
+        if (!message) throw new Error("ship_requires_message");
+      } else {
+        // The fixture branch already has commits ahead of main.
+        return { ...result, skipped: true };
+      }
       this.shipStatuses.set(root, { staged: false });
       this.shipCommitSubjects.set(root, message);
       return { ...result, detail: `[${branch} abc1234] ${message}` };

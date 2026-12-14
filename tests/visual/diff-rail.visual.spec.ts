@@ -530,6 +530,19 @@ test("Ship keeps the commit when the push fails", async ({ page }) => {
   await expect(ship.getByRole("button", { name: "Ship", exact: true })).toBeEnabled();
 });
 
+test("Ship refuses staged changes without a commit message", async ({ page }) => {
+  const { rail, ship } = await openShipFixture(page, { __harnessShipBranch: "feature/release-checksums" });
+  await ship.getByRole("textbox", { name: "Commit message" }).fill("");
+  await ship.getByRole("button", { name: "Ship", exact: true }).click();
+
+  await expect(rail.getByRole("status")).toHaveText(
+    "Ship needs a commit message for the staged changes. Type one, then ship again.",
+  );
+  expect(await shipSteps(page)).toEqual(["commit"]);
+  await expect(ship.getByText("Staged changes", { exact: true })).toBeVisible();
+  await expect(rail.getByRole("region", { name: "Pull request" })).toHaveCount(0);
+});
+
 test("Ship refuses the default branch without a commit or a push", async ({ page }) => {
   const { rail, ship } = await openShipFixture(page, {});
   await ship.getByRole("button", { name: "Ship", exact: true }).click();

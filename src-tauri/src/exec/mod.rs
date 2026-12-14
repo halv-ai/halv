@@ -36,7 +36,7 @@ pub const MODEL_OUTPUT_LIMIT_BYTES: usize = 10_000;
 const SANDBOX_EXEC_PATH: &str = "/usr/bin/sandbox-exec";
 const BASH_PATH: &str = "/bin/bash";
 const GIT_PATH: &str = "git";
-pub(crate) const GH_PATH: &str = "gh";
+const GH_PATH: &str = "gh";
 const HALV_RTK_BINARY_ENV: &str = "HALV_RTK_BINARY";
 const HEADROOM_WORKSPACE_DIR_ENV: &str = "HEADROOM_WORKSPACE_DIR";
 pub(crate) const RTK_DB_PATH_ENV: &str = "RTK_DB_PATH";
@@ -3924,8 +3924,71 @@ pub fn git_status(cwd: &Path) -> BranchStatus {
     }
 }
 
+/// The GitHub CLI program. An app opened from the Dock or Finder gets the
+/// short macOS PATH (`/usr/bin:/bin:/usr/sbin:/sbin`), which does not hold
+/// Homebrew or user installs. So, like the agent CLIs, look in PATH first
+/// and then in the usual install folders. Fall back to the bare name, so a
+/// missing gh still fails to start and Ship reports it.
+pub(crate) fn github_cli_program() -> OsString {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    github_cli_candidates(std::env::var_os("PATH"), home.as_deref())
+        .into_iter()
+        .find(|candidate| is_executable_file(candidate))
+        .map(PathBuf::into_os_string)
+        .unwrap_or_else(|| GH_PATH.into())
+}
+
+fn github_cli_candidates(path: Option<OsString>, home: Option<&Path>) -> Vec<PathBuf> {
+    let names: &[&str] = if cfg!(windows) {
+        &["gh.exe", "gh.cmd", "gh"]
+    } else {
+        &["gh"]
+    };
+    let mut directories: Vec<PathBuf> = path
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    if cfg!(not(windows)) {
+        directories.push(PathBuf::from("/opt/homebrew/bin"));
+        directories.push(PathBuf::from("/usr/local/bin"));
+        if let Some(home) = home {
+            directories.push(home.join(".local/bin"));
+        }
+    }
+    let mut candidates = Vec::new();
+    for directory in directories {
+        if directory.as_os_str().is_empty() || !directory.is_absolute() {
+            continue;
+        }
+        for name in names {
+            let candidate = directory.join(name);
+            if !candidates.contains(&candidate) {
+                candidates.push(candidate);
+            }
+        }
+    }
+    candidates
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(metadata) = path.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 pub fn create_draft_pr(cwd: &Path) -> Result<String, String> {
-    let mut command = Command::new(GH_PATH);
+    let mut command = Command::new(github_cli_program());
     command.current_dir(cwd);
     harden_git_environment(&mut command)?;
     crate::process::hide_console(&mut command);
@@ -5009,6 +5072,41 @@ mod tests {
     use crate::storage::new_uuid_v4;
     use serde_json::json;
     use std::sync::Arc;
+
+    #[cfg(unix)]
+    #[test]
+    fn github_cli_candidates_cover_the_short_macos_path() {
+        // The PATH of an app opened from the Dock or Finder.
+        let candidates = github_cli_candidates(
+            Some(OsString::from("/usr/bin:/bin:/usr/sbin:/sbin")),
+            Some(Path::new("/Users/someone")),
+        );
+        let position = |path: &str| {
+            candidates
+                .iter()
+                .position(|candidate| candidate == Path::new(path))
+                .unwrap_or_else(|| panic!("{path} should be a candidate"))
+        };
+        assert!(position("/usr/bin/gh") < position("/opt/homebrew/bin/gh"));
+        assert!(position("/opt/homebrew/bin/gh") < position("/usr/local/bin/gh"));
+        assert!(position("/usr/local/bin/gh") < position("/Users/someone/.local/bin/gh"));
+
+        // A user PATH comes first, relative entries are skipped, and a folder
+        // in both lists appears once.
+        let candidates = github_cli_candidates(
+            Some(OsString::from("/custom/bin:relative/bin:/opt/homebrew/bin")),
+            None,
+        );
+        assert_eq!(candidates[0], Path::new("/custom/bin/gh"));
+        assert!(!candidates.iter().any(|candidate| candidate.is_relative()));
+        assert_eq!(
+            candidates
+                .iter()
+                .filter(|candidate| *candidate == Path::new("/opt/homebrew/bin/gh"))
+                .count(),
+            1
+        );
+    }
 
     #[test]
     fn crux_ledger_sums_saved_tokens_and_skips_torn_lines() {
