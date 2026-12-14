@@ -124,6 +124,10 @@ import { ExtensionsPanel } from "./components/ExtensionsPanel";
 import { LocalEnvironmentsPanel } from "./components/LocalEnvironmentsPanel";
 import { KeyboardShortcutsPanel } from "./components/KeyboardShortcutsPanel";
 import { MessageList } from "./components/MessageList";
+import { composerPrimaryAction } from "./composerPresentation";
+import {
+  isConversationReviewComment, reviewCommentKey, reviewCommentStore, turnReviewScope,
+} from "./reviewComments";
 import { ReasoningSummary } from "./components/ReasoningSummary";
 import { SubagentOverviewStrip } from "./components/SubagentOverviewStrip";
 import {
@@ -552,6 +556,7 @@ type SendMessageOptions = {
   origin?: "user" | "goal";
   queueIfPending?: boolean;
   clearComposerDraft?: boolean;
+  waitForDelivery?: boolean;
   mentions?: string[];
   attachments?: ImageAttachment[];
   pinnedProjectId?: number | null;
@@ -1587,8 +1592,8 @@ function App() {
       targetConversationId?: string | null,
       options?: SendMessageOptions,
       queuedAdmission?: QueuedAdmission,
-    ) => Promise<void>
-  >(() => Promise.resolve());
+    ) => Promise<boolean | undefined>
+  >(() => Promise.resolve(undefined));
   const startNewConversationForProjectRef = useRef<
     (projectId: number | null) => void
   >(() => undefined);
@@ -1738,6 +1743,8 @@ function App() {
     workspaceId: string;
   } | null>(null);
   const queuedRef = useRef<QueuedMessage[]>([]);
+  const queuedReviewResults = useRef(new Map<string, (sent: boolean) => void>());
+  const pendingTurnReviews = useRef(new Map<string, Promise<boolean>>());
   const queuedAdmissionsRef = useRef(new Map<QueuedMessage, string | null>());
   const deletedConversationIdsRef = useRef(new Set<string>());
   const lastTodayDateRef = useRef(localDateKey());
@@ -5912,6 +5919,14 @@ function App() {
         watchReattachedHandoff(conversationId);
       }
       markMessagesConversation(conversationId);
+      if (!runningTurnKeyForView(conversationId)) {
+        const turnScopes = new Set(persistedTurnDiffs.map(({ turnId }) =>
+          turnReviewScope(conversationId, turnId)));
+        reviewCommentStore.prune((key) =>
+          isConversationReviewComment(key, conversationId) &&
+          !turnScopes.has(key.split("\0", 1)[0]),
+        );
+      }
       conversationTurnStore.loadPersistedTurnDiffs(
         conversationId,
         persistedTurnDiffs,
@@ -7389,11 +7404,12 @@ function App() {
     effort?: string;
     projectId: number | null;
     permissionMode: ApprovalPolicy;
-  }): Promise<boolean> {
+    waitForDelivery?: boolean;
+  }): Promise<"sent" | "failed" | "unavailable"> {
     const { chatErrorVisit } = input;
     const reportChatError = (message: string) => publishChatError(chatErrorVisit, message);
     const agentKind = agentKindForBackend(input.agentBackend);
-    if (!agentKind) return false;
+    if (!agentKind) return "unavailable";
     const snapshot = agentSessionStore.getSnapshot();
     const liveEntry = input.conversationId
       ? snapshot.entries.find(
@@ -7407,7 +7423,7 @@ function App() {
       : null;
     const project =
       projects.find((item) => item.id === input.projectId) ?? null;
-    if (!liveEntry && !project) return false;
+    if (!liveEntry && !project) return "unavailable";
     let lane: AgentSessionCreateLane | null = null;
     if (!liveEntry) {
       try {
@@ -7417,7 +7433,7 @@ function App() {
           () => agentSessionStore.refreshLaneOptions(),
         );
       } catch {
-        return false;
+        return "unavailable";
       }
     }
     let conversationId = input.conversationId;
@@ -7493,19 +7509,22 @@ function App() {
       }
       signalTerminalPromptSubmitted(sessionId);
       handleTerminalActivityChange(sessionId, "running");
-      clearComposerDraftLocally(conversationId);
-      try {
-        const summary = await ipc.storage.consumeConversationDraft({ conversationId });
-        upsertConversationSummary(summary);
-      } catch (error) {
-        reportChatError(errorMessage(error));
+      if (!input.waitForDelivery) {
+        clearComposerDraftLocally(conversationId);
+        try {
+          const summary = await ipc.storage.consumeConversationDraft({ conversationId });
+          upsertConversationSummary(summary);
+        } catch (error) {
+          reportChatError(errorMessage(error));
+        }
       }
       if (promptAtSpawn) {
         void watchTerminalOpening(sessionId, conversationId, reportChatError);
       } else {
-        void deliverTextToTerminal(sessionId, conversationId, input.text, reportChatError);
+        const delivery = deliverTextToTerminal(sessionId, conversationId, input.text, reportChatError);
+        if (input.waitForDelivery && !await delivery) return "failed";
       }
-      return true;
+      return "sent";
     } catch (error) {
       const message = errorMessage(error);
       if (conversationId) {
@@ -7518,7 +7537,7 @@ function App() {
         }
       }
       reportChatError(message);
-      return true;
+      return "failed";
     }
   }
 
@@ -7620,6 +7639,7 @@ function App() {
       await new Promise((resolve) => setTimeout(resolve, 160));
       await ipc.terminal.write({ sessionId, data: "\r" });
       updateTerminalOpening(conversationId, { type: "attach" });
+      return true;
     } catch (error) {
       // The opening already failed, for example with the session's exit,
       // and the surface shows that error. A second one adds nothing. An
@@ -7740,6 +7760,11 @@ function App() {
   }
 
   function replaceQueuedMessages(next: QueuedMessage[]) {
+    for (const [id, settle] of queuedReviewResults.current) {
+      if (next.some((item) => item.id === id)) continue;
+      queuedReviewResults.current.delete(id);
+      settle(false);
+    }
     queuedRef.current = next;
     setQueuedMessages(next);
   }
@@ -7753,10 +7778,11 @@ function App() {
     pinnedProjectId?: number | null,
     pinnedWorkspaceId?: string | null,
   ) {
+    const id = queuedMessageId();
     replaceQueuedMessages([
       ...queuedRef.current,
       {
-        id: queuedMessageId(),
+        id,
         text,
         conversationId,
         origin,
@@ -7766,6 +7792,7 @@ function App() {
         pinnedWorkspaceId,
       },
     ]);
+    return id;
   }
 
   function projectIdForQueuedTarget(conversationId: string | null) {
@@ -7779,16 +7806,17 @@ function App() {
     return selectedProjectId;
   }
 
-  function handleQueueMessage(
+  async function handleQueueMessage(
     text: string,
     mentions: string[] = [],
     attachments: ImageAttachment[] = [],
+    conversationTarget = conversationTargetForNewInput(),
+    waitForDelivery = false,
   ) {
     const trimmed = text.trim();
     if (!trimmed && attachments.length === 0) {
       return;
     }
-    const conversationTarget = conversationTargetForNewInput();
     const inputProjectId = projectIdForQueuedTarget(conversationTarget);
     const inputRoute = resolveInputRoute(trimmed, inputProjectId);
     if (inputRoute.kind === "blocked_shell") {
@@ -7811,14 +7839,13 @@ function App() {
       ) === "queue";
     const targetTurnState = conversationTurnState(conversationTarget);
     if (!targetIsRunning && !targetTurnState?.cancelAndRevertPending) {
-      void sendMessage(trimmed, conversationTarget, { mentions, attachments });
-      return;
+      return sendMessage(trimmed, conversationTarget, { mentions, attachments, waitForDelivery });
     }
     const queuedConversationId =
       conversationTarget === null && targetIsRunning
         ? NEW_THREAD
         : conversationTarget;
-    enqueueMessage(
+    const id = enqueueMessage(
       trimmed,
       queuedConversationId,
       "user",
@@ -7829,14 +7856,17 @@ function App() {
         ? selectedWorkspaceIdRef.current
         : null,
     );
+    if (waitForDelivery) {
+      return new Promise<boolean>((resolve) => queuedReviewResults.current.set(id, resolve));
+    }
   }
 
   async function handleSteerMessage(
     text: string,
     mentions: string[] = [],
+    conversationId = conversationTargetForNewInput(),
   ) {
-    const reportChatError = captureChatError();
-    const conversationId = conversationTargetForNewInput();
+    const reportChatError = captureChatError(conversationId);
     if (!conversationId) {
       throw new Error(t("The conversation is not ready for steering yet."));
     }
@@ -7952,22 +7982,27 @@ function App() {
     const targetConversationId = queuedMessageTarget(queuedMessage, fallbackConversationId);
     queuedAdmissionsRef.current.set(queuedMessage, targetConversationId);
     let consumed = false;
+    const settleReview = queuedReviewResults.current.get(queuedMessage.id);
+    let sent = false;
     try {
-      await sendMessageRef.current(queuedMessage.text, targetConversationId, {
+      sent = (await sendMessageRef.current(queuedMessage.text, targetConversationId, {
         origin: queuedMessage.origin ?? "user",
         mentions: queuedMessage.mentions,
         attachments: queuedMessage.attachments,
         pinnedProjectId: queuedMessage.pinnedProjectId,
         pinnedWorkspaceId: queuedMessage.pinnedWorkspaceId,
+        ...(settleReview ? { waitForDelivery: true } : {}),
       }, {
         isCurrent: () => queuedRef.current.includes(queuedMessage),
         consume: () => {
           consumed = true;
+          queuedReviewResults.current.delete(queuedMessage.id);
           queuedAdmissionsRef.current.delete(queuedMessage);
           replaceQueuedMessages(queuedRef.current.filter((item) => item !== queuedMessage));
         },
-      });
+      })) === true;
     } finally {
+      if (consumed) settleReview?.(sent);
       queuedAdmissionsRef.current.delete(queuedMessage);
     }
     if (consumed) return;
@@ -8231,8 +8266,9 @@ function App() {
       requestSessionMode === "terminal_embedded" &&
       options.origin !== "goal" &&
       requestWorkflowMode !== "plan" &&
-      attachments.length === 0 &&
-      (await sendIntoConversationTerminal({
+      attachments.length === 0
+    ) {
+      const terminalDelivery = await sendIntoConversationTerminal({
         conversationId: startingConversationId,
         chatErrorVisit,
         text: trimmedText,
@@ -8240,6 +8276,7 @@ function App() {
         model: requestModel,
         effort: requestAgentSessionEffort,
         projectId: requestProjectId,
+        waitForDelivery: options.waitForDelivery,
         permissionMode: options.guidedTask ? "read_only" : effectivePolicy(
           (startingConversation
             ? startingConversation.approvalPolicyOverride
@@ -8249,9 +8286,8 @@ function App() {
           conversationDefaultsRef.current.approvalPolicy,
           composerProject?.trustLevel ?? null,
         ),
-      }))
-    ) {
-      return;
+      });
+      if (terminalDelivery !== "unavailable") return terminalDelivery === "sent";
     }
     const optimisticConversationId = startingConversationId ?? "pending";
     const pendingNewTurn: PendingNewTurn | null =
@@ -8688,10 +8724,38 @@ function App() {
         dispatchNextQueuedMessage(drainConversationId);
       }
     }
+    return responseConversationId !== null;
   }
 
   sendMessageRef.current = sendMessage;
   startNewConversationForProjectRef.current = startNewConversationForProject;
+
+  function handleSendTurnReview(conversationId: string, text: string) {
+    const key = JSON.stringify([conversationId, text]);
+    const pending = pendingTurnReviews.current.get(key);
+    if (pending) return pending;
+    if (conversationId !== currentConversationId) return Promise.resolve(false);
+    const action = composerPrimaryAction({
+      attachmentCount: 0,
+      cancelAndRevertPending,
+      hasText: true,
+      inputRoute: "chat",
+      proxyDown: status.sidecar?.state === "error",
+      queueAvailable: composerQueueAvailable,
+      sendPending: composerSendPending,
+      slashCommand: false,
+      steerAvailable: composerSteerAvailable,
+    });
+    if (action.disabledReason || action.kind === "stop") return Promise.resolve(false);
+
+    const delivery = action.kind === "steer"
+      ? handleSteerMessage(text, [], conversationId).then(() => true)
+      : handleQueueMessage(text, [], [], conversationId, true);
+    const send = delivery.then((sent) => sent === true)
+      .finally(() => pendingTurnReviews.current.delete(key));
+    pendingTurnReviews.current.set(key, send);
+    return send;
+  }
 
   function handleSend(
     mentions: string[] = [],
@@ -9198,6 +9262,7 @@ function App() {
         draftSaveTimersRef.current.delete(conversationId);
       }
       await ipc.storage.deleteConversation({ conversationId });
+      reviewCommentStore.prune((key) => isConversationReviewComment(key, conversationId));
       // Deletion is not route proof. A pending first Send may still use the ID.
       conversationTurnStore.forgetNativeContextReset(conversationId);
       if (tabsOn) {
@@ -11219,6 +11284,8 @@ function App() {
     }
     try {
       await ipc.chat.revertTurn({ conversationId: currentConversationId, turnId });
+      const scope = turnReviewScope(currentConversationId, turnId);
+      reviewCommentStore.prune((key) => key.startsWith(reviewCommentKey(scope, "")));
       setTurnDiffsByConversation((current) => {
         const existing = current[currentConversationId] ?? [];
         return {
@@ -11271,6 +11338,14 @@ function App() {
   // real state (Stop, or stopping) instead of a Send that would be refused.
   const reattachedHere = currentConversationId === null
     ? undefined : reattachedHandoffState.get(currentConversationId);
+  const composerSendPending = selectedSendPending || cancelAndRevertPending || Boolean(reattachedHere);
+  const composerQueueAvailable = !reattachedHere && !liveHandoffs.has(currentConversationId ?? "");
+  const composerSteerAvailable =
+    composerQueueAvailable &&
+    currentConversationId !== null &&
+    currentAgentSessionEntry?.session.mode === "gui" &&
+    currentAgentSessionEntry.session.status === "running" &&
+    currentAgentSessionEntry.session.agentKind !== "kimi";
   const turnStartedAt = selectedTurnState?.startedAt ?? null;
   const streaming =
     selectedSendPending || messages.some((message) => message.streaming);
@@ -13205,6 +13280,7 @@ function App() {
                         : undefined
                     }
                     onRestartProxy={() => void handleRestartSidecar()}
+                    onSendTurnReview={handleSendTurnReview}
                     onRevertTurnDiff={(turnId) =>
                       void handleRevertTurnDiff(turnId)
                     }
@@ -13455,15 +13531,9 @@ function App() {
               resolvedModel={resolvedAgentModel}
           selectedEffort={selectedEffort}
           selectedModel={selectedModel}
-          sendPending={selectedSendPending || cancelAndRevertPending || Boolean(reattachedHere)}
-          queueAvailable={!reattachedHere && !liveHandoffs.has(currentConversationId ?? "")}
-          steerAvailable={
-            !reattachedHere &&
-            currentConversationId !== null && !liveHandoffs.has(currentConversationId) &&
-            currentAgentSessionEntry?.session.mode === "gui" &&
-            currentAgentSessionEntry.session.status === "running" &&
-            currentAgentSessionEntry.session.agentKind !== "kimi"
-          }
+          sendPending={composerSendPending}
+          queueAvailable={composerQueueAvailable}
+          steerAvailable={composerSteerAvailable}
           stopAndRevertAvailable={
             selectedIsForegroundTurn && stopAndRevertAvailable
           }

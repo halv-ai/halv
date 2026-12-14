@@ -212,3 +212,69 @@ test("Retry after a failed patch keeps both diffs and reverts newest first", asy
   expect(stored).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath("3-all-reverted.png") });
 });
+
+test("GUI turn review drafts survive navigation and reload and send as one message", async ({ page }) => {
+  const title = "Audit agent refactor";
+  const card = turnDiffCards(page, "ux-audit.html");
+  const firstLine = () => card.getByRole("button", { name: /<!doctype html>/ });
+  const secondLine = () => card.getByRole("button", { name: /<div id="root">/ });
+  const open = async () => {
+    await sidebarConversation(page, title).click();
+    await expect(card).toBeVisible();
+  };
+  await page.addInitScript((diff) => {
+    Object.assign(window, {
+      __harnessTurnDiffs: {
+        "audit-agent-refactor": [{
+          turnId: "audit-turn-entry",
+          anchorMessageId: "agent-user-1",
+          cwd: "/Users/auditor/Projects/halv",
+          createdAt: new Date().toISOString(),
+          revertible: true,
+          diff,
+        }],
+      },
+    });
+  }, [
+    "diff --git a/ux-audit.html b/ux-audit.html",
+    "--- /dev/null",
+    "+++ b/ux-audit.html",
+    "@@ -0,0 +1,2 @@",
+    "+<!doctype html>",
+    '+<div id="root"></div>',
+  ].join("\n"));
+  await page.goto(HARNESS_URL);
+  await open();
+  await firstLine().focus();
+  await firstLine().press("Enter");
+  await card.getByRole("textbox", { name: "Review comment for line 1" }).fill("Check the doctype");
+  await secondLine().click();
+  await card.getByRole("textbox", { name: "Review comment for line 2" }).fill("Check the mount point");
+  await expect(card.getByRole("button", { name: "Send review (2)" })).toBeEnabled();
+
+  await sidebarConversation(page, OTHER_CONVERSATION).click();
+  await expect(card).toHaveCount(0);
+  await open();
+  await expect(card.getByRole("button", { name: "Send review (2)" })).toBeEnabled();
+  await page.reload();
+  await open();
+  await expect(card.getByRole("button", { name: "Send review (2)" })).toBeEnabled();
+
+  await firstLine().click();
+  const firstComment = card.getByRole("textbox", { name: "Review comment for line 1" });
+  await expect(firstComment).toHaveValue("Check the doctype");
+  await firstComment.fill("Keep the HTML5 doctype");
+  await secondLine().click();
+  await expect(card.getByRole("textbox", { name: "Review comment for line 2" })).toHaveValue("Check the mount point");
+  await card.getByRole("button", { name: "Delete comment" }).click();
+  await card.getByRole("button", { name: "Send review (1)" }).click();
+  await expect.poll(() => page.evaluate(() =>
+    (window as Window & {
+      __harnessChatSends?: { conversationId: string; text: string }[];
+    }).__harnessChatSends?.map(({ conversationId, text }) => ({ conversationId, text })),
+  )).toEqual([{
+    conversationId: "audit-agent-refactor",
+    text: "Address this code review feedback for turn audit-turn-entry:\n\n- ux-audit.html:1 (new): Keep the HTML5 doctype",
+  }]);
+  await expect(card.getByRole("button", { name: "Send review (0)" })).toBeDisabled();
+});

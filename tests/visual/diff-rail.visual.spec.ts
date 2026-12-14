@@ -1066,3 +1066,29 @@ test("at 900 px the collapsed rail leaves the Account switched card whole", asyn
     }),
   ).toBe(true);
 });
+
+test("terminal review draft survives reload and sends to the owning pane", async ({ page }) => {
+  const { rail } = await openDiffRail(page);
+  const line = rail.getByRole("button", { name: /const channel = manifest.releaseChannel/ }).first();
+  await line.click();
+  await rail.getByRole("textbox", { name: "Review comment for line 9" }).fill("Explain the release channel fallback");
+  await expect(rail.getByRole("button", { name: "Send comments (1)" })).toBeEnabled();
+  await page.reload();
+  await page.getByRole("button", { name: "Close agent sessions" }).click();
+  await page.getByRole("button", { name: /Agent conversation Release readiness audit/ }).first().click();
+  await expect(rail).toBeVisible();
+  const send = rail.getByRole("button", { name: "Send comments (1)" });
+  await expect(send).toBeEnabled();
+  await line.click();
+  await expect(rail.getByRole("textbox", { name: "Review comment for line 9" })).toHaveValue("Explain the release channel fallback");
+  await send.click();
+  await expect.poll(() => page.evaluate(() =>
+    (window as Window & {
+      __harnessAgentSessionSends?: { sessionId: string; text: string }[];
+    }).__harnessAgentSessionSends,
+  )).toEqual([{
+    sessionId: "marketing-pro-claude",
+    text: "Address this code review feedback for snapshot audit-review:\n\n- src/release.ts:9 (new): Explain the release channel fallback",
+  }]);
+  await expect(rail.getByRole("button", { name: "Send comments (0)" })).toBeDisabled();
+});
