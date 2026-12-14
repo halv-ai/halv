@@ -2269,6 +2269,10 @@ function App() {
       scheduleConversationDraftSave(conversationId, resolved);
     } else if (resolved.trim()) {
       createConversationDraft(resolved);
+    } else {
+      // The text kept after a failed save was cleared: nothing is left to
+      // save, so the composer goes back to the launcher (#855).
+      setDraftSaveFailed(false);
     }
     setDraftState(resolved);
   }
@@ -10021,6 +10025,9 @@ function App() {
     resetChatVisit(chatVisitRef.current.key);
     textDraftRef.current = options.text === true;
     setTextDraft(textDraftRef.current);
+    // A failed save belongs to the composer it left: New task opens the
+    // launcher again (#855).
+    setDraftSaveFailed(false);
     projectChoiceRef.current = newTaskChoosesProject({
       projectId,
       newTask: options.newTask === true,

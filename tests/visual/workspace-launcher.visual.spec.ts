@@ -225,18 +225,45 @@ test("an agent draft from the New task launcher keeps the agent mode (#759, #855
 test("a failed save of a New task draft keeps the composer, the error and the agent mode (#759, #855)", async ({ page }) => {
   await openNewTaskInTabbedStrip(page);
   await recordDraftModes(page, true);
+  // The prefill's row is the creation that fails.
   const composer = await prefillModelCommand(page);
-  await composer.fill("first");
-  // The row failed to save: the composer stays with its text and the
-  // error, instead of going back to the launcher.
+  // The row failed to save: the composer stays with the text that failed
+  // and the error, instead of going back to the launcher.
   await expect(page.getByText("draft save failed")).toBeVisible();
   await expect(launcher(page)).toHaveCount(0);
   await expect(composer).toBeVisible();
-  await expect(composer).toHaveText("first");
+  await expect(composer).toHaveText("/model");
   // The next edit saves the draft again, still as an agent draft.
-  await composer.fill("second");
-  await expect(activeTab(page)).toHaveText("second");
+  await composer.fill("first");
+  await expect(activeTab(page)).toHaveText("first");
   expect(await draftModes(page)).toEqual(["agent", "agent"]);
+});
+
+for (const via of ["button", "shortcut"] as const) {
+  test(`New task by ${via} after a failed draft save opens the launcher (#855)`, async ({ page }) => {
+    await openNewTaskInTabbedStrip(page);
+    await recordDraftModes(page, true);
+    await prefillModelCommand(page);
+    await expect(page.getByText("draft save failed")).toBeVisible();
+    if (via === "button") {
+      await page.getByRole("button", { name: /^New task/ }).first().click();
+    } else {
+      await page.keyboard.press("Meta+n");
+    }
+    await expect(launcher(page)).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+  });
+}
+
+test("clearing the text kept after a failed draft save goes back to the launcher (#855)", async ({ page }) => {
+  await openNewTaskInTabbedStrip(page);
+  await recordDraftModes(page, true);
+  const composer = await prefillModelCommand(page);
+  await expect(page.getByText("draft save failed")).toBeVisible();
+  await expect(composer).toHaveText("/model");
+  await composer.fill("");
+  await expect(launcher(page)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
 });
 
 test("New task without a project asks for the project, never the chat (#855)", async ({ page }) => {
