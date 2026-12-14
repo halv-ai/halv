@@ -46,7 +46,7 @@ test("a Codex pane reports snapshots that time out twice", async ({ page }) => {
   await page.clock.fastForward(10_500);
 
   await expect(pane.getByText("Opening terminal…")).toHaveCount(0);
-  await expect(page.getByRole("alert").filter({ hasText: "Timed out while connecting to the terminal." }).first()).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "The terminal service did not answer in time." }).first()).toBeVisible();
 });
 
 for (const pending of ["attach", "replay", "attach timeout", "replay timeout"] as const) {
@@ -124,13 +124,13 @@ for (const pending of ["attach", "replay", "attach timeout", "replay timeout"] a
       await expect.poll(attachCalls).toBeGreaterThan(callsBeforeTimeout);
       await page.clock.fastForward(10_500);
       await expect(failure).toBeVisible();
-      await expect(page.getByText("Timed out while connecting to the terminal.", { exact: true })).toHaveCount(0);
+      await expect(page.getByText("The terminal service did not answer in time.", { exact: true })).toHaveCount(0);
       return;
     }
     if (pending === "replay timeout") {
       await page.clock.fastForward(10_500);
       await expect(failure).toBeVisible();
-      await expect(page.getByText("Timed out while connecting to the terminal.", { exact: true })).toHaveCount(0);
+      await expect(page.getByText("The terminal view did not finish drawing the terminal output in time.", { exact: true })).toHaveCount(0);
       await expect(pane).toHaveAttribute("data-terminal-scene-complete", "false");
       return;
     }
@@ -163,7 +163,7 @@ async function startReplayProbe(page: Page) {
 test("a missing xterm replay callback times out and releases the shell", async ({ page }) => {
   const { pane, state } = await startReplayProbe(page);
   await page.clock.fastForward(10_500);
-  await expect.poll(async () => (await state()).errors).toEqual(["Timed out while connecting to the terminal."]);
+  await expect.poll(async () => (await state()).errors).toEqual(["The terminal view did not finish drawing the terminal output in time."]);
   await expect(pane.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
   await pane.locator(".xterm-helper-textarea").focus();
   await page.keyboard.type("pwd");
