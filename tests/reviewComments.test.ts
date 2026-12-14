@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createReviewCommentStore, formatReviewMessage, MAX_REVIEW_COMMENTS, pendingInTargetOrder, reviewCommentKey,
-  reviewFeedback, reviewMessageCount, turnReviewScope,
+  deliverTurnReview, reviewFeedback, turnReviewScope,
 } from "../src/reviewComments.ts";
 
 test("review drafts add, edit, delete, persist and clear only the versions sent", () => {
@@ -172,10 +172,54 @@ test("a released scope drops its cached snapshot", () => {
   assert.deepEqual(store.getScopeSnapshot(first), { [reviewCommentKey(first, "a")]: "One" });
 });
 
-test("a review counts as delivered when its message reached the transcript", () => {
-  const review = "Address this code review feedback for turn t1:\n\n- a.ts:1 (new): Fix";
-  const before = [{ role: "user", content: review }, { role: "assistant", content: review }];
-  assert.equal(reviewMessageCount(before, review), 1);
-  assert.equal(reviewMessageCount([...before, { role: "user", content: `${review}\n` }], review), 2);
-  assert.equal(reviewMessageCount([...before, { role: "user", content: "Something else" }], review), 1);
+function storedCounter(initial: number) {
+  const state = { stored: initial, counts: 0 };
+  return { state, countStored: async () => { state.counts += 1; return state.stored; } };
+}
+
+test("a direct or queued review that reaches the agent counts once, before the send", async () => {
+  const { state, countStored } = storedCounter(1);
+  const sent = await deliverTurnReview({
+    countStored,
+    deliver: async () => { state.stored += 1; return true; },
+  });
+  assert.equal(sent, true);
+  assert.equal(state.counts, 1);
+});
+
+test("a direct or queued review stored before its turn failed counts as delivered", async () => {
+  const { state, countStored } = storedCounter(1);
+  const sent = await deliverTurnReview({
+    countStored,
+    // chat_send stores the message, then the provider call fails.
+    deliver: async () => { state.stored += 1; return false; },
+  });
+  assert.equal(sent, true);
+  assert.equal(state.counts, 2);
+});
+
+test("a direct or queued review that never got stored is not delivered", async () => {
+  const refused = storedCounter(1);
+  assert.equal(await deliverTurnReview({ countStored: refused.countStored, deliver: async () => false }), false);
+  // Removed from the queue before it went out: settled false, nothing stored.
+  const thrown = storedCounter(0);
+  assert.equal(await deliverTurnReview({
+    countStored: thrown.countStored,
+    deliver: async () => { throw new Error("queue cleared"); },
+  }), false);
+  assert.equal(thrown.state.counts, 2);
+});
+
+test("a review whose count fails falls back to the send result", async () => {
+  const failing = async () => { throw new Error("storage busy"); };
+  assert.equal(await deliverTurnReview({ countStored: failing, deliver: async () => true }), true);
+  assert.equal(await deliverTurnReview({ countStored: failing, deliver: async () => false }), false);
+  let calls = 0;
+  const failsAfter = async () => { calls += 1; if (calls > 1) throw new Error("gone"); return 0; };
+  assert.equal(await deliverTurnReview({ countStored: failsAfter, deliver: async () => false }), false);
+});
+
+test("a steered review is delivered when the steer succeeds, with no count", async () => {
+  assert.equal(await deliverTurnReview({ deliver: async () => true }), true);
+  assert.equal(await deliverTurnReview({ deliver: async () => { throw new Error("turn ended"); } }), false);
 });

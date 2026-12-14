@@ -463,3 +463,88 @@ test("GUI turn opened for comments with no drafts goes back to plain text when c
   await expect(line).toHaveCount(1);
   await expect(turn.getByRole("button", { name: "Send review (1)" })).toBeEnabled();
 });
+
+test("GUI turn review of a long file keeps only nearby lines in the page and still reviews every line", async ({ page }) => {
+  test.slow();
+  const title = "Audit agent refactor";
+  const lineCount = 2_000;
+  const card = turnDiffCards(page, "src/long.ts");
+  await page.addInitScript((diff) => {
+    Object.assign(window, {
+      __harnessTurnDiffs: {
+        "audit-agent-refactor": [{
+          turnId: "audit-turn-long",
+          anchorMessageId: "agent-user-1",
+          cwd: "/Users/auditor/Projects/halv",
+          createdAt: new Date().toISOString(),
+          revertible: true,
+          diff,
+        }],
+      },
+    });
+  }, [
+    "diff --git a/src/long.ts b/src/long.ts",
+    "--- /dev/null",
+    "+++ b/src/long.ts",
+    `@@ -0,0 +1,${lineCount} @@`,
+    ...Array.from({ length: lineCount }, (_, n) => `+export const LONG_LINE_${n + 1} = ${n + 1};`),
+  ].join("\n"));
+  await page.goto(HARNESS_URL);
+  await sidebarConversation(page, title).click();
+  await card.getByRole("button", { name: "Comment on lines" }).click();
+  const box = card.locator("[data-review-lines]");
+  const rows = box.locator(".diff-line");
+  const line = (n: number) => card.getByRole("button", { name: new RegExp(`LONG_LINE_${n} = ${n};`) });
+
+  // Only the lines in and near the 320 px box are in the page.
+  await expect(line(1)).toBeVisible();
+  expect(await rows.count()).toBeLessThan(80);
+  await expect(line(lineCount)).toHaveCount(0);
+  // The spacers keep the full scroll height: 2,000 lines of 24 px and the hunk header.
+  expect(await box.evaluate((el) => el.scrollHeight)).toBeGreaterThanOrEqual(lineCount * 24);
+
+  // Scrolling to the end brings the last lines in and takes the first ones out.
+  await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(line(lineCount)).toBeVisible();
+  await expect(line(1)).toHaveCount(0);
+  expect(await rows.count()).toBeLessThan(80);
+  await line(lineCount).click();
+  const lastComment = card.getByRole("textbox", { name: `Review comment for line ${lineCount}` });
+  await expect(lastComment).toBeFocused();
+  await lastComment.fill("Last line");
+
+  // Back at the top, the first line takes a comment too.
+  await box.evaluate((el) => { el.scrollTop = 0; });
+  await expect(lastComment).toHaveCount(0);
+  await line(1).click();
+  await card.getByRole("textbox", { name: "Review comment for line 1" }).fill("First line");
+
+  // A selected line scrolling back into view shows its editor without taking the focus.
+  const firstComment = card.getByRole("textbox", { name: "Review comment for line 1" });
+  await expect(firstComment).toBeFocused();
+  await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(line(lineCount)).toBeVisible();
+  await expect(card.getByRole("textbox", { name: `Review comment for line ${lineCount}` })).toHaveCount(0);
+  await line(lineCount).click();
+  await expect(lastComment).toHaveValue("Last line");
+  // Wait for each scroll to render, or both land in one scroll event and the
+  // editor never leaves the page.
+  await box.evaluate((el) => { el.scrollTop = 0; });
+  await expect(line(1)).toBeVisible();
+  await expect(lastComment).toHaveCount(0);
+  await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(lastComment).toBeVisible();
+  await expect(lastComment).not.toBeFocused();
+
+  // Drafts on lines outside the window are still sent, in line order.
+  await card.getByRole("button", { name: "Send review (2)" }).click();
+  await expect.poll(() => page.evaluate(() =>
+    (window as Window & {
+      __harnessChatSends?: { text: string }[];
+    }).__harnessChatSends?.map(({ text }) => text),
+  )).toEqual([
+    "Address this code review feedback for turn audit-turn-long:\n\n" +
+      "- src/long.ts:1 (new): First line\n" +
+      `- src/long.ts:${lineCount} (new): Last line`,
+  ]);
+});

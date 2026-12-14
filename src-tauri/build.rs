@@ -253,6 +253,7 @@ const APP_COMMANDS: &[&str] = &[
     "storage_list_usage_windows",
     "storage_list_profile_cooldowns",
     "storage_get_messages",
+    "storage_count_user_messages",
     "storage_get_latest_conversation_compaction",
     "storage_get_conversation_task_plan",
     "storage_list_task_routes",

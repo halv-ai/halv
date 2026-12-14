@@ -904,6 +904,7 @@ export interface IpcContract {
   storage_get_conversation_task_plan: { args: ConversationIdArgs; result: TaskPlan | null };
   storage_get_latest_conversation_compaction: { args: ConversationIdArgs; result: ConversationCompaction | null };
   storage_get_messages: { args: ConversationIdArgs; result: StoredMessage[] };
+  storage_count_user_messages: { args: { conversationId: string; text: string }; result: number };
   storage_rebuild_agent_memories: { args: undefined; result: number };
   storage_list_agent_memories: { args: undefined; result: AgentMemory[] };
   storage_list_conversations: { args: undefined; result: ConversationSummary[] };
@@ -1260,6 +1261,7 @@ export const commandNames = [
   "storage_get_conversation_task_plan",
   "storage_get_latest_conversation_compaction",
   "storage_get_messages",
+  "storage_count_user_messages",
   "storage_list_agent_memories",
   "storage_rebuild_agent_memories",
   "storage_list_conversations",

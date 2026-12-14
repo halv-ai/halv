@@ -197,15 +197,26 @@ if (typeof window !== "undefined") {
 }
 
 /**
- * How many user messages in a transcript are this review. A send can fail
- * after the agent already received the message (the turn errors or is
- * stopped); comparing the count before and after tells a delivered review
- * from one that never went out.
+ * Send a review and tell whether the agent got it.
+ *
+ * A direct or queued send stores the user message before the provider call,
+ * so a turn that then fails or is stopped still delivered the review. For
+ * those sends `countStored` returns how many user messages of the thread hold
+ * this exact review (a count query, not the transcript); a higher count after
+ * a failed send means it went out, so the drafts clear and a retry does not
+ * send it twice. A steer stores the message only once the agent took it, so
+ * its own result is the answer and it passes no count.
  */
-export function reviewMessageCount(
-  transcript: readonly { role: string; content: string }[],
-  text: string,
-) {
-  const review = text.trim();
-  return transcript.filter((message) => message.role === "user" && message.content.trim() === review).length;
+export async function deliverTurnReview({
+  deliver,
+  countStored,
+}: {
+  deliver: () => Promise<boolean | void | undefined>;
+  countStored?: () => Promise<number>;
+}): Promise<boolean> {
+  const before = countStored ? await countStored().catch(() => null) : null;
+  const sent = await deliver().then((result) => result === true, () => false);
+  if (sent || before === null || !countStored) return sent;
+  const after = await countStored().catch(() => null);
+  return after !== null && after > before;
 }

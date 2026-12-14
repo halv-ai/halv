@@ -4750,6 +4750,25 @@ impl Storage {
         Ok(messages)
     }
 
+    /// How many user messages of a conversation hold exactly `text`, after
+    /// the same trim that `chat_send` and `chat_steer` apply before they store
+    /// a message. A review send compares this count before and after, without
+    /// loading the transcript.
+    pub fn count_user_messages_with_text(
+        &self,
+        conversation_id: &str,
+        text: &str,
+    ) -> StorageResult<u64> {
+        let connection = self.connection.lock().expect("storage lock poisoned");
+        let count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM messages
+             WHERE conversation_id = ?1 AND role = 'user' AND content = ?2",
+            params![conversation_id, text.trim()],
+            |row| row.get(0),
+        )?;
+        Ok(count.max(0) as u64)
+    }
+
     pub fn search_messages(&self, query: &str) -> StorageResult<Vec<MessageSearchResult>> {
         let query = query.trim();
         if query.is_empty() {
@@ -6039,6 +6058,17 @@ pub async fn storage_get_messages(
 ) -> Result<Vec<StoredMessage>, String> {
     storage
         .get_messages(&conversation_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn storage_count_user_messages(
+    storage: tauri::State<'_, Storage>,
+    conversation_id: String,
+    text: String,
+) -> Result<u64, String> {
+    storage
+        .count_user_messages_with_text(&conversation_id, &text)
         .map_err(|error| error.to_string())
 }
 
@@ -11313,6 +11343,53 @@ mod tests {
             )
             .expect("turn savings should query");
         assert_eq!(saved, (45, "measured".to_string()));
+    }
+
+    #[test]
+    fn counts_user_messages_holding_one_exact_text() {
+        let path = test_db_path("count-user-messages");
+        let storage = Storage::open(&path).expect("storage should open");
+        let conversation_id = storage
+            .ensure_conversation(None, "Review count", "gpt-5.5", None)
+            .expect("conversation should create");
+        let other_id = storage
+            .ensure_conversation(None, "Other thread", "gpt-5.5", None)
+            .expect("conversation should create");
+        let review = "Address this code review feedback for turn t1:\n\n- a.ts:1 (new): Fix";
+        let insert = |conversation_id: &str, role: &str, content: &str| {
+            storage
+                .insert_message(NewMessage {
+                    conversation_id,
+                    role,
+                    content,
+                    model: None,
+                    input_tokens: None,
+                    output_tokens: None,
+                    error: false,
+                    mentions: None,
+                })
+                .expect("message should insert");
+        };
+        let count = |conversation_id: &str, text: &str| {
+            storage
+                .count_user_messages_with_text(conversation_id, text)
+                .expect("count should run")
+        };
+
+        assert_eq!(count(&conversation_id, review), 0);
+        insert(&conversation_id, "user", review);
+        insert(&conversation_id, "assistant", review);
+        insert(&conversation_id, "user", "Something else");
+        insert(&other_id, "user", review);
+        assert_eq!(count(&conversation_id, review), 1);
+        // The query text gets the same trim as a stored message.
+        assert_eq!(count(&conversation_id, &format!("  {review}\n")), 1);
+        insert(&conversation_id, "user", review);
+        assert_eq!(count(&conversation_id, review), 2);
+        assert_eq!(
+            count(&conversation_id, "Address this code review feedback"),
+            0
+        );
     }
 
     #[test]

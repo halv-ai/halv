@@ -14,7 +14,8 @@ import {
   formatReviewMessage, pendingInTargetOrder, reviewCommentKey, reviewCommentStore, reviewFeedback,
   turnReviewScope,
 } from "../reviewComments";
-import { KeyedDiffReviewLine } from "./DiffReviewLine";
+import { reviewRows } from "../reviewRows";
+import { ReviewDiffLines } from "./ReviewDiffLines";
 import { copyText } from "../clipboard";
 import { useT, type Translate } from "../i18n/runtime";
 import type {
@@ -1626,6 +1627,10 @@ function TurnDiffGroup({
       .filter((line) => line.kind !== "meta")
       .map((line) => [reviewCommentKey(scope, JSON.stringify([card.id, line.id])), { path: file.path, line }] as const))),
   )), [fileDiffs, scope]);
+  const reviewRowsByCard = useMemo(() => new Map((fileDiffs ?? []).map((card) => [
+    card.id,
+    reviewRows(scope, card.id, card.files.flatMap((file) => file.hunks)),
+  ] as const)), [fileDiffs, scope]);
   const pending = useMemo(() => pendingInTargetOrder(comments, targets), [comments, targets]);
   const toggleLine = useCallback(
     (key: string) => setSelectedLine((current) => current === key ? null : key),
@@ -1717,30 +1722,16 @@ function TurnDiffGroup({
         {fileDiffs ? fileDiffs.map((fileDiff) => (
           <FileDiffDetails key={fileDiff.id} label={fileDiff.label}>
             {fileDiff.files.some((file) => file.hunks.length > 0) ? (
-              <div className="max-h-80 overflow-auto bg-code-bg font-mono text-xs">
-                {fileDiff.files.flatMap((file) => file.hunks.map((hunk) => (
-                  <div className="diff-unified-lines" key={hunk.id}>
-                    <div className="diff-hunk-header"><code>{hunk.header}</code></div>
-                    {hunk.lines.map((line) => {
-                      const key = reviewCommentKey(scope, JSON.stringify([fileDiff.id, line.id]));
-                      return (
-                        <KeyedDiffReviewLine
-                          comment={comments[key] ?? ""}
-                          commentKey={key}
-                          key={key}
-                          line={line}
-                          onComment={setReviewComment}
-                          onToggle={toggleLine}
-                          selected={selectedLine === key}
-                        />
-                      );
-                    })}
-                  </div>
-                )))}
-                {fileDiff.truncated ? (
+              <ReviewDiffLines
+                comments={comments}
+                footer={fileDiff.truncated ? (
                   <p className="p-2 text-content-secondary">{t("This diff is truncated.")}</p>
                 ) : null}
-              </div>
+                onComment={setReviewComment}
+                onToggle={toggleLine}
+                rows={reviewRowsByCard.get(fileDiff.id) ?? []}
+                selectedLine={selectedLine}
+              />
             ) : (
               <pre className="max-h-80 overflow-auto bg-code-bg p-3 font-mono text-xs leading-5 text-content-primary">
                 {fileDiff.diff}

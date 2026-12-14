@@ -6,12 +6,14 @@ import {
 import type { ReviewLine } from "../types";
 
 export function ReviewCommentEditor({
-  line, comment, onComment, split,
+  line, comment, onComment, split, autoFocus = true,
 }: {
   line: ReviewLine;
   comment: string;
   onComment: (text: string) => void;
   split?: boolean;
+  /** Focus the editor when it mounts. Off when a selected line only scrolls back into view. */
+  autoFocus?: boolean;
 }) {
   const t = useT();
   // A full store refuses a new draft. Say so instead of losing the text.
@@ -24,7 +26,7 @@ export function ReviewCommentEditor({
     <div className={split ? "diff-split-comment" : undefined}>
       <textarea
         aria-label={t("Review comment for line {line}", { line: reviewLineNumber(line) ?? "" })}
-        autoFocus
+        autoFocus={autoFocus}
         className="diff-line-comment"
         maxLength={MAX_REVIEW_COMMENT_LENGTH}
         onChange={(event) => onComment(event.target.value)}
@@ -46,13 +48,14 @@ export function ReviewCommentEditor({
 }
 
 export function DiffReviewLine({
-  line, selected, comment, onToggle, onComment,
+  line, selected, comment, onToggle, onComment, autoFocusEditor = true,
 }: {
   line: ReviewLine;
   selected: boolean;
   comment: string;
   onToggle: () => void;
   onComment: (text: string) => void;
+  autoFocusEditor?: boolean;
 }) {
   return (
     <div className={`diff-line diff-line-${line.kind}`}>
@@ -68,7 +71,7 @@ export function DiffReviewLine({
         <span>{lineMarker(line)}</span>
         <code><LineContent line={line} /><ReviewCommentIndicator comment={comment} /></code>
       </button>
-      {selected ? <ReviewCommentEditor line={line} comment={comment} onComment={onComment} /> : null}
+      {selected ? <ReviewCommentEditor autoFocus={autoFocusEditor} line={line} comment={comment} onComment={onComment} /> : null}
     </div>
   );
 }
@@ -78,8 +81,9 @@ export function DiffReviewLine({
  * functions to every line and only the line that changed renders again.
  */
 export const KeyedDiffReviewLine = memo(function KeyedDiffReviewLine({
-  commentKey, line, selected, comment, onToggle, onComment,
+  commentKey, line, selected, comment, onToggle, onComment, autoFocusEditor,
 }: {
+  autoFocusEditor?: boolean;
   commentKey: string;
   line: ReviewLine;
   selected: boolean;
@@ -89,6 +93,7 @@ export const KeyedDiffReviewLine = memo(function KeyedDiffReviewLine({
 }) {
   return (
     <DiffReviewLine
+      autoFocusEditor={autoFocusEditor}
       comment={comment}
       line={line}
       onComment={(text) => onComment(commentKey, text)}
