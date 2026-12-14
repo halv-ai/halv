@@ -343,3 +343,13 @@ test("closed turn menus add one keyboard stop per turn without hiding message li
   assert.doesNotMatch(html, /tabindex="-1"/i);
   assert.match(html, /<a href="https:\/\/example.com"[^>]*>docs<\/a>/);
 });
+
+test("a turn without review drafts keeps each file as one pre until review starts", () => {
+  // A long conversation can hold tens of thousands of diff lines; one
+  // element per line made typing in the composer slow.
+  const html = renderTurnDiff([{}]);
+  assert.ok(html.includes(`${internalDiff}</pre>`));
+  assert.doesNotMatch(html, /class="diff-line /);
+  assert.match(html, /<button[^>]*>Comment on lines<\/button>/);
+  assert.doesNotMatch(html, /Send review/);
+});

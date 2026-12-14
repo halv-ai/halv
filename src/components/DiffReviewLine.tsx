@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { useT } from "../i18n/runtime";
 import { MAX_REVIEW_COMMENT_LENGTH, reviewLineNumber } from "../reviewComments";
 import type { ReviewLine } from "../types";
@@ -58,6 +59,31 @@ export function DiffReviewLine({
     </div>
   );
 }
+
+/**
+ * A diff line whose callbacks take its key, so a list can pass the same two
+ * functions to every line and only the line that changed renders again.
+ */
+export const KeyedDiffReviewLine = memo(function KeyedDiffReviewLine({
+  commentKey, line, selected, comment, onToggle, onComment,
+}: {
+  commentKey: string;
+  line: ReviewLine;
+  selected: boolean;
+  comment: string;
+  onToggle: (key: string) => void;
+  onComment: (key: string, text: string) => void;
+}) {
+  return (
+    <DiffReviewLine
+      comment={comment}
+      line={line}
+      onComment={(text) => onComment(commentKey, text)}
+      onToggle={() => onToggle(commentKey)}
+      selected={selected}
+    />
+  );
+});
 
 export function ReviewCommentIndicator({ comment }: { comment: string }) {
   const t = useT();

@@ -372,6 +372,7 @@
   "Command · macOS": "Command · macOS",
   "Commands": "Commands",
   "Comment": "Comment",
+  "Comment on lines": "行にコメント",
   "Commit failed: {error}": "コミットに失敗しました: {error}",
   "Commit, push and open a pull request": "コミット、プッシュしてプルリクエストを開く",
   "Committed and pushed, but opening the pull request failed: {error}": "コミットとプッシュは完了しましたが、プルリクエストを開けませんでした: {error}",

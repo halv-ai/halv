@@ -40,7 +40,7 @@ import {
   DiffReviewLine, LineContent, lineMarker, ReviewCommentEditor, ReviewCommentIndicator,
 } from "./DiffReviewLine";
 import {
-  formatReviewMessage, reviewCommentKey as commentKey, reviewCommentStore, reviewFeedback, reviewLineNumber,
+  formatReviewMessage, pendingInTargetOrder, reviewCommentKey as commentKey, reviewCommentStore, reviewFeedback, reviewLineNumber,
 } from "../reviewComments";
 import { useT } from "../i18n/runtime";
 import {
@@ -626,8 +626,9 @@ export function DiffRail({
     }
     return targets;
   }, [activeRoot, activeSnapshot, expandedFiles]);
-  const activeComments = Object.entries(comments).filter(
-    ([key, value]) => reviewTargets.has(key) && value.trim(),
+  const activeComments = useMemo(
+    () => pendingInTargetOrder(comments, reviewTargets),
+    [comments, reviewTargets],
   );
   const activeCommentCount = activeComments.length;
 

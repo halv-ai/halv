@@ -372,6 +372,7 @@
   "Command · macOS": "Command · macOS",
   "Commands": "Commands",
   "Comment": "Comment",
+  "Comment on lines": "줄에 댓글 달기",
   "Commit failed: {error}": "커밋 실패: {error}",
   "Commit, push and open a pull request": "커밋, 푸시 후 풀 리퀘스트 열기",
   "Committed and pushed, but opening the pull request failed: {error}": "커밋과 푸시는 완료했지만 풀 리퀘스트를 열지 못했습니다: {error}",

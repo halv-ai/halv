@@ -372,6 +372,7 @@
   "Command · macOS": "Command · macOS",
   "Commands": "Commands",
   "Comment": "Comment",
+  "Comment on lines": "Commenta le righe",
   "Commit failed: {error}": "Commit non riuscito: {error}",
   "Commit, push and open a pull request": "Commit, push e apertura di una pull request",
   "Committed and pushed, but opening the pull request failed: {error}": "Commit e push eseguiti, ma l’apertura della pull request non è riuscita: {error}",

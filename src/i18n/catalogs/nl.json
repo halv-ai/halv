@@ -372,6 +372,7 @@
   "Command · macOS": "Command · macOS",
   "Commands": "Commands",
   "Comment": "Comment",
+  "Comment on lines": "Regels becommentariëren",
   "Commit failed: {error}": "Commit mislukt: {error}",
   "Commit, push and open a pull request": "Committen, pushen en een pull request openen",
   "Committed and pushed, but opening the pull request failed: {error}": "Gecommit en gepusht, maar het openen van de pull request is mislukt: {error}",

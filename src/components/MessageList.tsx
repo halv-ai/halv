@@ -11,9 +11,10 @@ import {
 } from "react";
 import { parseUnifiedDiffWithLimit } from "../diff";
 import {
-  formatReviewMessage, reviewCommentKey, reviewCommentStore, reviewFeedback, turnReviewScope,
+  formatReviewMessage, pendingInTargetOrder, reviewCommentKey, reviewCommentStore, reviewFeedback,
+  turnReviewScope,
 } from "../reviewComments";
-import { DiffReviewLine } from "./DiffReviewLine";
+import { KeyedDiffReviewLine } from "./DiffReviewLine";
 import { copyText } from "../clipboard";
 import { useT, type Translate } from "../i18n/runtime";
 import type {
@@ -1586,29 +1587,57 @@ function TurnDiffGroup({
 }) {
   const t = useT();
   const scope = turnReviewScope(conversationId, turnDiff.turnId);
+  const getScopeComments = useCallback(
+    () => reviewCommentStore.getScopeSnapshot(scope),
+    [scope],
+  );
+  // Only this turn's drafts: typing in another turn's comment does not
+  // render this turn again.
   const comments = useSyncExternalStore(
     reviewCommentStore.subscribe,
-    reviewCommentStore.getSnapshot,
+    getScopeComments,
     reviewCommentStore.getServerSnapshot,
   );
+  const hasDrafts = Object.keys(comments).length > 0;
+  // A long conversation holds tens of thousands of diff lines. Each file
+  // stays one <pre>, as before review comments, until the turn is opened
+  // for review or has drafts; only then is it parsed into lines.
+  const [reviewing, setReviewing] = useState(hasDrafts);
+  const lineMode = reviewing || hasDrafts;
   const [selectedLine, setSelectedLine] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const fileDiffs = useMemo(() => turnDiff.diffs.flatMap((diff, index) =>
-    splitDiffPayload(diff, index, t).map((card) => {
-      const parsed = parseUnifiedDiffWithLimit(card.diff);
-      return { ...card, ...parsed };
-    }),
-  ), [turnDiff.diffs, t]);
-  const targets = useMemo(() => new Map(fileDiffs.flatMap((card) =>
+  const fileCards = useMemo(
+    () => turnDiff.diffs.flatMap((diff, index) => splitDiffPayload(diff, index, t)),
+    [turnDiff.diffs, t],
+  );
+  const reviewable = useMemo(
+    () => fileCards.some((card) => /^@@ /m.test(card.diff)),
+    [fileCards],
+  );
+  const fileDiffs = useMemo(
+    () => lineMode
+      ? fileCards.map((card) => ({ ...card, ...parseUnifiedDiffWithLimit(card.diff) }))
+      : null,
+    [fileCards, lineMode],
+  );
+  const targets = useMemo(() => new Map((fileDiffs ?? []).flatMap((card) =>
     card.files.flatMap((file) => file.hunks.flatMap((hunk) => hunk.lines
       .filter((line) => line.kind !== "meta")
       .map((line) => [reviewCommentKey(scope, JSON.stringify([card.id, line.id])), { path: file.path, line }] as const))),
   )), [fileDiffs, scope]);
-  const pending = Object.entries(comments).filter(([key, text]) => targets.has(key) && text.trim());
+  const pending = useMemo(() => pendingInTargetOrder(comments, targets), [comments, targets]);
+  const toggleLine = useCallback(
+    (key: string) => setSelectedLine((current) => current === key ? null : key),
+    [],
+  );
 
   useEffect(() => {
-    if (disabled || fileDiffs.some((card) => card.truncated)) return;
+    if (hasDrafts) setReviewing(true);
+  }, [hasDrafts]);
+
+  useEffect(() => {
+    if (disabled || !fileDiffs || fileDiffs.some((card) => card.truncated)) return;
     reviewCommentStore.prune((key) => key.startsWith(`${scope}\0`) && !targets.has(key));
   }, [disabled, fileDiffs, scope, targets]);
 
@@ -1672,11 +1701,8 @@ function TurnDiffGroup({
         )}
       </summary>
       <div className="space-y-2 p-2">
-        {fileDiffs.map((fileDiff) => (
-          <details className="group/file-diff overflow-hidden rounded-md border border-surface-border/25 bg-surface-raised/45" key={fileDiff.id} open>
-            <summary className="cursor-pointer list-none border-b border-surface-border/20 px-3 py-2 font-mono text-meta text-content-secondary transition-colors duration-150 hover:bg-surface-raised">
-              {fileDiff.label}
-            </summary>
+        {fileDiffs ? fileDiffs.map((fileDiff) => (
+          <FileDiffDetails key={fileDiff.id} label={fileDiff.label}>
             {fileDiff.files.some((file) => file.hunks.length > 0) ? (
               <div className="max-h-80 overflow-auto bg-code-bg font-mono text-xs">
                 {fileDiff.files.flatMap((file) => file.hunks.map((hunk) => (
@@ -1685,12 +1711,13 @@ function TurnDiffGroup({
                     {hunk.lines.map((line) => {
                       const key = reviewCommentKey(scope, JSON.stringify([fileDiff.id, line.id]));
                       return (
-                        <DiffReviewLine
+                        <KeyedDiffReviewLine
                           comment={comments[key] ?? ""}
+                          commentKey={key}
                           key={key}
                           line={line}
-                          onComment={(text) => reviewCommentStore.set(key, text)}
-                          onToggle={() => setSelectedLine((current) => current === key ? null : key)}
+                          onComment={setReviewComment}
+                          onToggle={toggleLine}
                           selected={selectedLine === key}
                         />
                       );
@@ -1706,9 +1733,15 @@ function TurnDiffGroup({
                 {fileDiff.diff}
               </pre>
             )}
-          </details>
+          </FileDiffDetails>
+        )) : fileCards.map((fileDiff) => (
+          <FileDiffDetails key={fileDiff.id} label={fileDiff.label}>
+            <pre className="max-h-80 overflow-auto bg-code-bg p-3 font-mono text-xs leading-5 text-content-primary">
+              {fileDiff.diff}
+            </pre>
+          </FileDiffDetails>
         ))}
-        {targets.size > 0 ? (
+        {lineMode && targets.size > 0 ? (
           <button
             className="diff-rail-button diff-rail-button-primary"
             disabled={sending || pending.length === 0}
@@ -1717,11 +1750,34 @@ function TurnDiffGroup({
           >
             {sending ? t("Sending…") : t("Send review ({count})", { count: pending.length })}
           </button>
+        ) : !lineMode && reviewable ? (
+          <button
+            className="diff-rail-button"
+            onClick={() => setReviewing(true)}
+            type="button"
+          >
+            {t("Comment on lines")}
+          </button>
         ) : null}
         {failed ? <p className="text-danger" role="alert">{t("Could not send review feedback.")}</p> : null}
       </div>
     </details>
   );
+}
+
+function FileDiffDetails({ children, label }: { children: ReactNode; label: string }) {
+  return (
+    <details className="group/file-diff overflow-hidden rounded-md border border-surface-border/25 bg-surface-raised/45" open>
+      <summary className="cursor-pointer list-none border-b border-surface-border/20 px-3 py-2 font-mono text-meta text-content-secondary transition-colors duration-150 hover:bg-surface-raised">
+        {label}
+      </summary>
+      {children}
+    </details>
+  );
+}
+
+function setReviewComment(key: string, text: string) {
+  reviewCommentStore.set(key, text);
 }
 
 function splitDiffPayload(
