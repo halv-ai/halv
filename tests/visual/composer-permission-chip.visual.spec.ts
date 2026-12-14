@@ -4,6 +4,9 @@ import { expect, test, type Page } from "@playwright/test";
 // through the same path as /mode.
 const HARNESS_URL = "/ux-audit.html?scenario=normal";
 
+// The harness can take a minute to start on a loaded machine.
+test.describe.configure({ timeout: 120_000 });
+
 type InvokeWindow = Window & {
   __TAURI_INTERNALS__: {
     invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -128,6 +131,19 @@ test("a read-only guided conversation shows its access locked", async ({ page })
   ).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(chip).toHaveAccessibleName("Agent access: Read-only");
+
+  // /mode chat is refused too: turning Agent off would leave the conversation
+  // stuck in Chat, since the lock keeps Agent from coming back.
+  await composer.fill("/mode chat");
+  await composer.press("Enter");
+  await expect(modes.getByRole("radio", { name: "Agent" })).toBeChecked();
+  await expect(modes.getByRole("radio", { name: "Chat" })).not.toBeChecked();
+  await expect(chip).toHaveAccessibleName("Agent access: Read-only");
+  await expect(
+    page.getByText(
+      "This conversation stays read-only. Start a new conversation to choose another access mode.",
+    ).first(),
+  ).toBeVisible();
 });
 
 test("without the sandbox, Agent access is disabled with the reason", async ({ page }) => {

@@ -10107,6 +10107,10 @@ function App() {
 
   async function handleAgentModeChange(enabled: boolean): Promise<boolean> {
     setChatError(null);
+    if (accessModeLocked) {
+      setChatError(accessModeLockedReason);
+      return false;
+    }
     if (!enabled) {
       if (currentConversationIdRef.current) {
         try {
@@ -10342,12 +10346,14 @@ function App() {
   async function handleChatModeChange(
     mode: Exclude<ChatMode, "legacy_restricted">,
   ): Promise<boolean> {
-    if (mode === "chat") {
-      return handleAgentModeChange(false);
-    }
+    // Checked before the Chat path: turning Agent off would leave a locked
+    // read-only conversation stuck in Chat (#832).
     if (accessModeLocked) {
       setChatError(accessModeLockedReason);
       return false;
+    }
+    if (mode === "chat") {
+      return handleAgentModeChange(false);
     }
     if (!composerProject) {
       setChatError(
