@@ -258,3 +258,85 @@ test("a Codex tab whose agent exits with 1 after the replay shows the exit", asy
   await expect(body.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
   await expect(body.getByText("Starting Codex…", { exact: true })).toHaveCount(0);
 });
+
+// #776: a conversation whose terminal already exited goes on in the GUI.
+// Pro mode then switches it back to a terminal. The ended terminal must not
+// hide the live GUI session, or the switch never starts a new terminal.
+async function switchGuiConversationWithEndedTerminal(page: Page, newTerminalExits: boolean) {
+  await page.goto("/ux-audit.html?state=workspace-tabs-dark&flags=projectTree,workspaceTabs,shellTabs&sidebar=projects&ghostty=off");
+  await expect(page.locator("html")).toHaveAttribute("data-visual-ready", "workspace-tabs-dark", { timeout: 20_000 });
+  await page.evaluate(async (newTerminalExits) => {
+    // @ts-expect-error The dev server serves the source module.
+    const { ipc } = await import("/src/ipc.ts");
+    // @ts-expect-error The dev server serves the source module.
+    const { exitHarnessTerminal } = await import("/src/harness/mock-ipc.ts");
+    const trace = { created: [] as string[], killed: [] as string[], extra: [] as Record<string, unknown>[] };
+    Reflect.set(window, "__guiSwitch", trace);
+    const create = ipc.agent.terminalCreate;
+    ipc.agent.terminalCreate = async (...args: Parameters<typeof create>) => {
+      const result = await create(...args);
+      trace.created.push(result.id);
+      if (trace.created.length === 1 || newTerminalExits) {
+        await exitHarnessTerminal(result.id, { exitCode: 1, lastScreen: "\r\naccount/read failed\r\n" });
+      }
+      return result;
+    };
+    const list = ipc.agent.sessionList;
+    ipc.agent.sessionList = async (...args: Parameters<typeof list>) => [...trace.extra, ...await list(...args)];
+    const kill = ipc.agent.sessionKill;
+    ipc.agent.sessionKill = async (args: { sessionId: string }) => {
+      trace.killed.push(args.sessionId);
+      const extra = trace.extra.find((row) => row.id === args.sessionId);
+      if (extra) {
+        extra.status = "exited";
+        return { ...extra };
+      }
+      return kill(args);
+    };
+  }, newTerminalExits);
+  const strip = page.locator("[data-workspace-tab-strip]");
+  await strip.getByRole("button", { name: "New tab", exact: true }).click();
+  await page.getByRole("menu", { name: "New tab" }).locator(".workspace-tab-menu-label")
+    .getByText("Codex", { exact: true }).click();
+  const body = page.locator('[data-workspace-tab-body][data-active="true"]');
+  await expect(body.locator(".terminal-exit-card").getByText("Process exited (1)", { exact: true })).toBeVisible();
+  // The conversation goes on in the GUI after the terminal exited.
+  await page.evaluate(async () => {
+    // @ts-expect-error The dev server serves the source module.
+    const { agentSessionStore } = await import("/src/agentSessions.ts");
+    const trace = Reflect.get(window, "__guiSwitch");
+    const ended = agentSessionStore.getSnapshot().entries
+      .find((entry: { session: { id: string } }) => entry.session.id === trace.created[0]).session;
+    const later = new Date(Date.parse(ended.createdAt) + 60_000).toISOString();
+    trace.extra.push({
+      ...ended,
+      id: "gui-after-ended-terminal",
+      mode: "gui",
+      status: "waiting_input",
+      cliSessionId: "gui-thread",
+      laneKind: "codexChatGpt",
+      exitCode: undefined,
+      createdAt: later,
+      lastActiveAt: later,
+    });
+    await agentSessionStore.refreshSessions();
+  });
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, "__guiSwitch").killed)).toEqual(["gui-after-ended-terminal"]);
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, "__guiSwitch").created.length)).toBe(2);
+  const sessionId: string = await page.evaluate(() => Reflect.get(window, "__guiSwitch").created[1]);
+  return { body, pane: body.locator(`.terminal-pane[data-terminal-session-id="${sessionId}"]`) };
+}
+
+test("the GUI → terminal switch opens a new terminal after an earlier one exited", async ({ page }) => {
+  const { body, pane } = await switchGuiConversationWithEndedTerminal(page, false);
+  await expect(pane).toHaveAttribute("data-terminal-scene-complete", "true");
+  await expect(pane.locator(".terminal-exit-card")).toHaveCount(0);
+  await expect(body.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
+});
+
+test("the GUI → terminal switch shows the exit of its new terminal after an earlier one exited", async ({ page }) => {
+  const { body, pane } = await switchGuiConversationWithEndedTerminal(page, true);
+  await expect(pane.locator(".terminal-exit-card").getByText("Process exited (1)", { exact: true })).toBeVisible();
+  await expect(body.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
+  await expect(body.getByText("Starting Codex…", { exact: true })).toHaveCount(0);
+});

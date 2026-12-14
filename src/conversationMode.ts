@@ -151,11 +151,41 @@ export function agentSessionForConversationMode(
     mode === "agent"
       ? entry.session.mode !== "gui"
       : entry.session.mode === "gui";
+  const liveMatch = candidates.find(
+    (entry) => modeMatches(entry) && active(entry),
+  );
+  if (liveMatch) return liveMatch;
+  if (mode === "agent") {
+    // A live GUI session outranks a terminal that already ended: it is the
+    // session that the GUI → terminal switch replaces (#776). Among ended
+    // terminals the newest one is the current run, whatever the order of
+    // the list (#181 review).
+    return (
+      candidates.find(active) ??
+      newestByCreatedAt(candidates.filter(modeMatches)) ??
+      candidates[0] ??
+      null
+    );
+  }
   return (
-    candidates.find((entry) => modeMatches(entry) && active(entry)) ??
     candidates.find(modeMatches) ??
     candidates.find(active) ??
     candidates[0] ??
     null
   );
+}
+
+function newestByCreatedAt(entries: readonly AgentSessionEntry[]) {
+  let newest: AgentSessionEntry | null = null;
+  let newestTime = Number.NEGATIVE_INFINITY;
+  for (const entry of entries) {
+    const created = Date.parse(entry.session.createdAt);
+    const time = Number.isFinite(created) ? created : Number.NEGATIVE_INFINITY;
+    // Ties and unreadable times keep the list order.
+    if (newest === null || time > newestTime) {
+      newest = entry;
+      newestTime = time;
+    }
+  }
+  return newest;
 }

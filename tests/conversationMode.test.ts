@@ -82,6 +82,95 @@ test("selection restores the session that matches the conversation mode", () => 
   );
 });
 
+function ended(
+  item: AgentSessionEntry,
+  createdAt: string,
+  lastActiveAt = createdAt,
+): AgentSessionEntry {
+  return {
+    ...item,
+    session: { ...item.session, status: "exited", createdAt, lastActiveAt },
+  };
+}
+
+function live(
+  item: AgentSessionEntry,
+  status: "running" | "waiting_input",
+  createdAt: string,
+): AgentSessionEntry {
+  return {
+    ...item,
+    session: { ...item.session, status, createdAt, lastActiveAt: createdAt },
+  };
+}
+
+test("a live GUI session outranks an ended terminal in an agent conversation (#776)", () => {
+  // The conversation ran a terminal that exited, then went on in the GUI.
+  // The GUI → terminal switch reads this entry: it must see the GUI session.
+  const oldTerminal = ended(
+    entry("old-terminal", "terminal_embedded"),
+    "2026-12-13T10:00:00Z",
+  );
+  const gui = live(entry("gui-session", "gui"), "waiting_input", "2026-12-13T11:00:00Z");
+
+  for (const order of [
+    [oldTerminal, gui],
+    [gui, oldTerminal],
+  ]) {
+    assert.equal(
+      agentSessionForConversationMode(order, "conversation-1", "agent")?.session.id,
+      "gui-session",
+    );
+  }
+  // A live terminal still wins over the GUI session.
+  const liveTerminal = live(
+    entry("live-terminal", "terminal_embedded"),
+    "running",
+    "2026-12-13T12:00:00Z",
+  );
+  assert.equal(
+    agentSessionForConversationMode(
+      [gui, oldTerminal, liveTerminal],
+      "conversation-1",
+      "agent",
+    )?.session.id,
+    "live-terminal",
+  );
+  // Chat mode keeps its own ranking.
+  assert.equal(
+    agentSessionForConversationMode(
+      [oldTerminal, liveTerminal, gui],
+      "conversation-1",
+      "chat",
+    )?.session.id,
+    "gui-session",
+  );
+});
+
+test("the newest ended terminal is the agent session, whatever the list order", () => {
+  // The list is ordered by activity. An older terminal that was active
+  // later must not hide the run that just exited (#181 review, finding 1).
+  const older = ended(
+    entry("older-terminal", "terminal_embedded"),
+    "2026-12-13T10:00:00Z",
+    "2026-12-13T12:30:00Z",
+  );
+  const newer = ended(
+    entry("newer-terminal", "terminal_embedded"),
+    "2026-12-13T12:00:00Z",
+    "2026-12-13T12:00:01Z",
+  );
+  const endedGui = ended(entry("ended-gui", "gui"), "2026-12-13T13:00:00Z");
+  assert.equal(
+    agentSessionForConversationMode(
+      [endedGui, older, newer],
+      "conversation-1",
+      "agent",
+    )?.session.id,
+    "newer-terminal",
+  );
+});
+
 test("agent rows use their layered terminal title without changing chat rows", () => {
   assert.equal(
     conversationDisplayTitle(
