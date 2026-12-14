@@ -8,8 +8,8 @@ import {
   treeRow,
 } from "./workspaceTabsProbe";
 
-// The launcher of an empty workspace in Pro mode (ADR 0020): one click on
-// a project opens its primary workspace, and an empty strip asks for an
+// The launcher of an empty workspace (ADR 0020, #759): one click on a
+// project opens its primary workspace, and an empty strip asks for an
 // agent, a terminal or a text conversation. Each choice opens one tab.
 
 function launcher(page: Page) {
@@ -126,19 +126,57 @@ test("a command prefill on the launcher opens the composer with the command", as
   await expect(activeTab(page)).toHaveText("/model");
 });
 
-test("with Pro mode off an empty workspace keeps the composer", async ({ page }) => {
+test("with Pro mode off an empty workspace shows the launcher too (#759)", async ({ page }) => {
   await openWorkspaceTabs(page);
   await page.getByRole("switch", { name: "Agent terminals" }).click();
   await expect(
     page.getByRole("switch", { name: "Agent terminals" }),
   ).toHaveAttribute("aria-checked", "false");
   await treeRow(page, "project:2").click();
-  await expect(launcher(page)).toHaveCount(0);
-  await expect(strip(page).locator('.workspace-tab[data-draft="true"]')).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  await expect(launcher(page)).toBeVisible();
+  await expect(strip(page).locator('.workspace-tab[data-draft="true"]')).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+  // Only Text conversation opens the chat composer.
+  await launcherItem(page, "text").click();
   await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+});
+
+test("New task on an empty strip shows the launcher, not an empty chat (#759)", async ({ page }) => {
+  await openWorkspaceTabsWithShells(page);
+  await treeRow(page, "project:2").click();
+  await expect(launcher(page)).toBeVisible();
+  await page.getByRole("button", { name: /^New task/ }).first().click();
+  await expect(launcher(page)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+});
+
+test("closing the last tab goes back to the launcher (#759)", async ({ page }) => {
+  await openWorkspaceTabsWithShells(page);
+  await treeRow(page, "project:2").click();
+  await launcherItem(page, "terminal").click();
+  await expect(launcher(page)).toHaveCount(0);
+  expect(await tabKeys(page)).toEqual([expect.stringMatching(/^shell:/)]);
+  await activeTab(page).hover();
+  await activeTab(page).locator(".workspace-tab-close").click();
+  await expect(strip(page).locator(".workspace-tab")).toHaveCount(0);
+  await expect(launcher(page)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+});
+
+test("New project at the top of the sidebar opens the launcher of the new project (#759)", async ({ page }) => {
+  await openWorkspaceTabsWithShells(page);
+  const sidebar = page.getByRole("complementary", { name: "Conversation navigation" });
+  const newProject = sidebar.getByRole("button", { name: "New project", exact: true });
+  await expect(newProject).toBeVisible();
+  // It sits in the head of the sidebar, above the search field.
+  const buttonBox = await newProject.boundingBox();
+  const searchBox = await sidebar.getByRole("searchbox").or(sidebar.locator(".sidebar-search")).first().boundingBox();
+  expect(buttonBox && searchBox && buttonBox.y < searchBox.y).toBe(true);
+  await newProject.click();
+  await expect(launcher(page)).toBeVisible();
+  await expect(launcher(page)).toContainText("canned-project");
+  await expect(strip(page).locator(".workspace-tab")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
 });
 
 test("the chevron collapses a project without opening it", async ({ page }) => {

@@ -33,10 +33,14 @@ async function start(page: Page, scenario = "normal") {
   await expect(pro).toHaveAttribute("aria-checked", "false");
 }
 
+const launcher = (page: Page) => page.locator("[data-workspace-launcher]");
+
+// An empty workspace shows the launcher (#759). Its Text conversation
+// choice opens the chat composer.
 async function openEmptyComposer(page: Page, projectId = 2) {
   await treeRow(page, `project:${projectId}`).click();
-  await page.getByRole("button", { name: /^(New chat|New task)$/, exact: true }).click();
-  await expect(activeTab(page)).toHaveText("New task");
+  await launcher(page).locator('[data-launcher-item="text"]').click();
+  await expect(activeTab(page)).toHaveText("Text conversation");
 }
 
 async function sendFailure(page: Page, hold: boolean) {
@@ -84,7 +88,7 @@ async function probe(page: Page) {
   });
 }
 
-test("closing the failed tab leaves New task clean; Retry still targets A", async ({ page }) => {
+test("closing the failed tab leaves the launcher clean; Retry still targets A", async ({ page }) => {
   await start(page);
   await openEmptyComposer(page);
   await sendFailure(page, false);
@@ -92,10 +96,11 @@ test("closing the failed tab leaves New task clean; Retry still targets A", asyn
   await expect(failedReply(page)).toContainText("This response ended with an error.");
   await expect.poll(async () => (await probe(page)).sent).toBeTruthy();
   const title = await activeTab(page).innerText();
-  expect(title).not.toBe("New task");
+  expect(title).not.toBe("Text conversation");
   await activeTab(page).hover();
   await page.getByRole("button", { name: `Close tab ${title}`, exact: true }).click();
-  await expect(activeTab(page)).toHaveText("New task");
+  // The last tab closed: the workspace is back on its launcher (#759).
+  await expect(launcher(page)).toBeVisible();
   await expect(page.locator("article[data-message-id]")).toHaveCount(0);
   await expect(banner(page)).toHaveCount(0);
 
@@ -157,7 +162,9 @@ test("removing an unsent draft discards its save error", async ({ page }) => {
   await composer.fill("Edited draft");
   await expect(banner(page)).toBeVisible();
   await composer.fill("");
-  await expect(activeTab(page)).toHaveText("New task");
+  // Clearing the text keeps the composer, not the launcher.
+  await expect(activeTab(page)).toHaveText("Text conversation");
+  await expect(composer).toBeVisible();
   await expect(banner(page)).toHaveCount(0);
 });
 

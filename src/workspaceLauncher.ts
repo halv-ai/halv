@@ -6,9 +6,9 @@ import {
   type PlusMenuAgent,
 } from "./workspaceTabs.ts";
 
-// The launcher of an empty workspace (ADR 0020). In Pro mode, a workspace
-// strip without a tab shows three kinds of choices instead of the "New
-// task" composer: an agent, an empty terminal, or a text conversation.
+// The launcher of an empty workspace (ADR 0020). A workspace strip without
+// a tab shows three kinds of choices instead of the "New task" composer: an
+// agent, an empty terminal, or a text conversation.
 // Each choice opens one tab in that workspace. This module decides when
 // the launcher shows and which items it lists. The component draws them.
 
@@ -48,17 +48,21 @@ export function launcherItemKey(item: LauncherItem) {
 }
 
 /**
- * The launcher shows in Pro mode on a workspace strip with no tab, when the
- * user does not compose a new conversation. With Pro mode off, the
- * composer stays (ADR 0020).
+ * A workspace strip with no tab always shows the launcher (#759): on app
+ * start, on a new project, after the last tab closes, and for "New task".
+ * The chat composer shows there only for a "Text conversation" draft. An
+ * existing conversation opens as its own tab, so the strip is not empty.
  */
 export function workspaceLauncherShown(input: {
-  proMode: boolean;
   /** The tab keys of the visible strip. Null without a strip. */
   stripKeys: readonly string[] | null;
+  /** A new conversation composes in the strip. */
   composing: boolean;
+  /** The draft that composes came from "Text conversation". */
+  textDraft: boolean;
 }) {
-  return input.proMode && input.stripKeys !== null && input.stripKeys.length === 0 && !input.composing;
+  if (input.stripKeys === null || input.stripKeys.length > 0) return false;
+  return !(input.composing && input.textDraft);
 }
 
 /**

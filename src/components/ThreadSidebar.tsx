@@ -144,6 +144,8 @@ type ThreadSidebarProps = {
   onSelectProject: (projectId: number | null) => void;
   onRemoveProject: (projectId: number) => void;
   onAddFolder: () => void;
+  /** Pick a folder and open the launcher of the new project (#759). */
+  onNewProject: () => void;
   onCloneGithub: () => void;
   onProjectSwitcherOpenChange: (open: boolean) => void;
   onToggleCollapsed: () => void;
@@ -181,6 +183,7 @@ export function ThreadSidebar({
   onSelectProject,
   onRemoveProject,
   onAddFolder,
+  onNewProject,
   onCloneGithub,
   onProjectSwitcherOpenChange,
   onToggleCollapsed,
@@ -421,6 +424,15 @@ export function ThreadSidebar({
             +
           </button>
           <button
+            aria-label={t("New project")}
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary"
+            onClick={onNewProject}
+            title={t("New project")}
+            type="button"
+          >
+            <FolderPlusIcon size={16} />
+          </button>
+          <button
             aria-label={t("Expand sidebar")}
             className="flex h-9 w-9 items-center justify-center rounded-lg text-content-muted transition-colors hover:bg-surface-raised hover:text-content-primary"
             onClick={onToggleCollapsed}
@@ -527,6 +539,15 @@ export function ThreadSidebar({
             <SidebarIcon />
           </button>
         </div>
+        <button
+          className="sidebar-control sidebar-new-chat sidebar-new-project mt-1 w-full"
+          onClick={onNewProject}
+          title={t("New project")}
+          type="button"
+        >
+          <FolderPlusIcon size={14} />
+          <span className="min-w-0 flex-1 truncate text-left">{t("New project")}</span>
+        </button>
 
         {showDot && <div className="mt-2"><DotShortcut onOpen={onOpenDot} active={dotOpen} /></div>}
         <label className="sidebar-search mt-2">
@@ -1746,6 +1767,16 @@ function PlusIcon() {
   return (
     <svg aria-hidden className="flex-none" fill="none" height={14} stroke="currentColor" strokeLinecap="round" strokeWidth="2" viewBox="0 0 24 24" width={14}>
       <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+// lucide FolderPlus.
+function FolderPlusIcon({ size }: { size: number }) {
+  return (
+    <svg aria-hidden className="flex-none" fill="none" height={size} stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24" width={size}>
+      <path d="M12 10v6M9 13h6" />
+      <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
     </svg>
   );
 }
