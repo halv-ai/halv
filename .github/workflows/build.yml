@@ -21,6 +21,11 @@ env:
   LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
+    - Ship in the diff rail commits your staged changes with the editable message, pushes the branch, and opens a draft pull request with your own GitHub CLI, or reuses the pull request the branch already has. The rail shows the pull request's state, checks, and review, and keeps them up to date. Ship refuses the default branch, a detached HEAD, or a repository without a remote, and says clearly when gh is missing or signed out.
+    - Comment on lines of a turn's diff in a conversation, edit or delete the drafts, and send them to the agent as one review with the file and line of each comment. It sends, queues, or steers like a typed message. Pending drafts, in the conversation and in the terminal diff rail, survive switching tabs and restarting Halv.
+    - Sent review comments are cleared at once, so they no longer come back or get sent twice after a quick restart. A review the agent received no longer shows as failed when its turn then fails, and at 200 drafts Halv tells you to send or delete some instead of dropping the oldest.
+
+    ## 1.1.0
     - A workspace without tabs now opens on the terminal launcher, with Pro mode on or off: at start, when you open a project, for New task, and after you close the last tab. The chat composer opens there only when you choose Text conversation.
     - New project at the top of the sidebar picks a folder, adds the project, and opens its launcher.
     - The Codex tab no longer stays on "Opening terminal…" when Codex exits near the start of the session. The pane shows the exit code, the output, and the option to open a shell.
