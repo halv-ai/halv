@@ -2,7 +2,7 @@ import type { ReviewLine } from "./types";
 
 export const REVIEW_COMMENTS_KEY = "halv.review-comments.v1";
 export const MAX_REVIEW_COMMENT_LENGTH = 2_000;
-const MAX_COMMENTS = 200;
+export const MAX_REVIEW_COMMENTS = 200;
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 type Comments = Record<string, string>;
@@ -62,7 +62,7 @@ function sameComments(left: Comments, right: Comments) {
 }
 
 function bounded(entries: [string, string][]): Comments {
-  return Object.fromEntries(entries.slice(-MAX_COMMENTS));
+  return Object.fromEntries(entries.slice(-MAX_REVIEW_COMMENTS));
 }
 
 function restore(storage: Storage | null): Comments {
@@ -102,12 +102,15 @@ export function createReviewCommentStore(
     }
   }
 
-  function commit(next: Comments) {
+  function commit(next: Comments, { typing = false } = {}) {
     comments = next;
     // Typing a comment changes the drafts on every key. Writing the whole
-    // JSON each time is slow, so a store with a delay writes once typing
-    // pauses (and on flush, when the page hides).
-    if (writeDelayMs > 0) {
+    // JSON each time is slow, so while typing a store with a delay writes at
+    // most once per delay: the first change starts the timer, and later keys
+    // ride along with it (and a flush writes at once, when the page hides).
+    // Every other change (sent, pruned or deleted drafts) writes at once, so
+    // a quit right after sending cannot bring sent drafts back.
+    if (typing && writeDelayMs > 0) {
       if (writeTimer === null) writeTimer = setTimeout(write, writeDelayMs);
     } else {
       write();
@@ -141,15 +144,29 @@ export function createReviewCommentStore(
     flush() {
       if (writeTimer !== null) write();
     },
+    /** True when no new draft fits; editing an existing draft still works. */
+    isFull: () => Object.keys(comments).length >= MAX_REVIEW_COMMENTS,
+    /** Forget the cached snapshot of a scope that left the screen. */
+    releaseScope(scope: string) {
+      scopes.delete(scope);
+    },
+    /** How many scope snapshots are cached (for tests). */
+    cachedScopeCount: () => scopes.size,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
+    /**
+     * Set or delete one draft. A new draft is refused (returns false) when
+     * the store already holds the maximum, instead of dropping the oldest.
+     */
     set(key: string, text: string) {
-      if ((comments[key] ?? "") === text) return;
+      if ((comments[key] ?? "") === text) return true;
+      if (text && !(key in comments) && Object.keys(comments).length >= MAX_REVIEW_COMMENTS) return false;
       const entries = Object.entries(comments).filter(([existing]) => existing !== key);
       if (text) entries.push([key, text.slice(0, MAX_REVIEW_COMMENT_LENGTH)]);
-      commit(bounded(entries));
+      commit(Object.fromEntries(entries), { typing: Boolean(text) });
+      return true;
     },
     clearSent(sent: Comments) {
       const entries = Object.entries(comments).filter(([key, text]) => sent[key] !== text);
@@ -177,4 +194,18 @@ export const reviewCommentStore = createReviewCommentStore(browserStorage(), {
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => reviewCommentStore.flush());
   window.addEventListener("beforeunload", () => reviewCommentStore.flush());
+}
+
+/**
+ * How many user messages in a transcript are this review. A send can fail
+ * after the agent already received the message (the turn errors or is
+ * stopped); comparing the count before and after tells a delivered review
+ * from one that never went out.
+ */
+export function reviewMessageCount(
+  transcript: readonly { role: string; content: string }[],
+  text: string,
+) {
+  const review = text.trim();
+  return transcript.filter((message) => message.role === "user" && message.content.trim() === review).length;
 }

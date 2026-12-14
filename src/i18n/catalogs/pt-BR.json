@@ -2137,6 +2137,7 @@
   "You cannot use your own invite code.": "Você não pode usar seu próprio código de convite.",
   "You connected an AI account": "Você conectou uma conta de IA",
   "You have version {version}.": "Você está na versão {version}.",
+  "You have {count} draft comments, the most Halv keeps. Send or delete some to add another.": "Você tem {count} rascunhos de comentário, o máximo que o Halv guarda. Envie ou apague alguns para adicionar outro.",
   "You need a ChatGPT or Claude plan, or an API key. Halv does not sell model access.": "Você precisa de um plano ChatGPT ou Claude, ou de uma chave de API. O Halv não vende acesso a modelos.",
   "You need no Halv account to start.": "Você não precisa de uma conta Halv para começar.",
   "You opened checkout": "Você abriu o pagamento",

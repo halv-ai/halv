@@ -1636,6 +1636,10 @@ function TurnDiffGroup({
     if (hasDrafts) setReviewing(true);
   }, [hasDrafts]);
 
+  // The store caches one snapshot per turn. Drop it when the turn or its
+  // thread leaves the screen, so the cache does not grow for the session.
+  useEffect(() => () => reviewCommentStore.releaseScope(scope), [scope]);
+
   useEffect(() => {
     if (disabled || !fileDiffs || fileDiffs.some((card) => card.truncated)) return;
     reviewCommentStore.prune((key) => key.startsWith(`${scope}\0`) && !targets.has(key));

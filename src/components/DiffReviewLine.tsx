@@ -1,6 +1,8 @@
-import { memo } from "react";
+import { memo, useSyncExternalStore } from "react";
 import { useT } from "../i18n/runtime";
-import { MAX_REVIEW_COMMENT_LENGTH, reviewLineNumber } from "../reviewComments";
+import {
+  MAX_REVIEW_COMMENT_LENGTH, MAX_REVIEW_COMMENTS, reviewCommentStore, reviewLineNumber,
+} from "../reviewComments";
 import type { ReviewLine } from "../types";
 
 export function ReviewCommentEditor({
@@ -12,6 +14,12 @@ export function ReviewCommentEditor({
   split?: boolean;
 }) {
   const t = useT();
+  // A full store refuses a new draft. Say so instead of losing the text.
+  const full = useSyncExternalStore(
+    reviewCommentStore.subscribe,
+    reviewCommentStore.isFull,
+    () => false,
+  );
   return (
     <div className={split ? "diff-split-comment" : undefined}>
       <textarea
@@ -23,6 +31,11 @@ export function ReviewCommentEditor({
         placeholder={t("Leave feedback for this line…")}
         value={comment}
       />
+      {full && !comment ? (
+        <p className="mx-2 mb-2 text-xs text-warning" role="status">
+          {t("You have {count} draft comments, the most Halv keeps. Send or delete some to add another.", { count: MAX_REVIEW_COMMENTS })}
+        </p>
+      ) : null}
       {comment ? (
         <button className="diff-rail-button diff-rail-button-small mx-2 mb-2" onClick={() => onComment("")} type="button">
           {t("Delete comment")}
