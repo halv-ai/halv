@@ -114,6 +114,43 @@ test("a project whose sessions all run in Halv offers nothing on its first visit
   await expect(dialog(page)).toHaveCount(0);
 });
 
+test("a first visit whose list fails offers the sessions on the next visit", async ({ page }) => {
+  await page.addInitScript(() => {
+    // Only the first load fails.
+    if (sessionStorage.getItem("importSessionsFailedOnce")) return;
+    sessionStorage.setItem("importSessionsFailedOnce", "1");
+    (window as HarnessWindow & { __harnessImportSessionsError?: string }).__harnessImportSessionsError =
+      "Permission denied (os error 13)";
+  });
+  await openWorkspace(page);
+  await expect
+    .poll(() => page.evaluate(() => (window as HarnessWindow).__harnessImportSessionsRequests?.length ?? 0))
+    .toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  await expect(dialog(page)).toHaveCount(0);
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('main[data-workspace-tabs="ready"]').waitFor();
+  await expect(dialog(page)).toBeVisible();
+});
+
+test("the agent labels have one width, so the titles line up", async ({ page }) => {
+  await openWorkspace(page);
+  await expect(dialog(page).getByTestId("import-session-row")).toHaveCount(3);
+  const boxes = await dialog(page)
+    .getByTestId("import-session-agent")
+    .evaluateAll((labels) =>
+      labels.map((label) => {
+        const box = label.getBoundingClientRect();
+        const title = label.nextElementSibling!.getBoundingClientRect();
+        return { width: Math.round(box.width), titleLeft: Math.round(title.left), clipped: label.scrollWidth > label.clientWidth };
+      }),
+    );
+  expect(new Set(boxes.map((box) => box.width)).size).toBe(1);
+  expect(new Set(boxes.map((box) => box.titleLeft)).size).toBe(1);
+  expect(boxes.every((box) => !box.clipped)).toBe(true);
+});
+
 test("the workspace menu lists the sessions, filters them, and resumes one in an agent tab", async ({ page }) => {
   await openWorkspace(page);
   await expect(dialog(page)).toBeVisible();

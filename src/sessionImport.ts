@@ -59,6 +59,10 @@ export function readOfferedProjects(storage: OfferedStorage | null): Set<number>
   }
 }
 
+export function projectOffered(storage: OfferedStorage | null, projectId: number): boolean {
+  return readOfferedProjects(storage).has(projectId);
+}
+
 /** Records the offer. False when the project had it already. */
 export function markProjectOffered(storage: OfferedStorage | null, projectId: number): boolean {
   const offered = readOfferedProjects(storage);

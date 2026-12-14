@@ -132,11 +132,12 @@ pub(crate) fn list_sessions(
     let started = Instant::now();
     let mut list = ImportableSessionList::default();
     let mut seen = HashSet::new();
+    let mut project = ProjectDirectory::new(cwd);
     for root in &roots.claude {
-        collect_claude(root, cwd, &mut seen, &mut list);
+        collect_claude(root, &mut project, &mut seen, &mut list);
     }
     for root in &roots.codex {
-        collect_codex(root, cwd, &mut seen, &mut list);
+        collect_codex(root, &mut project, &mut seen, &mut list);
     }
     for session in &mut list.sessions {
         session.open_conversation_id = open_sessions
@@ -150,13 +151,49 @@ pub(crate) fn list_sessions(
     list
 }
 
+/// The project folder, and whether a session recorded in another spelling of
+/// a path ran in it. Claude Code names its history folder after the path
+/// with every character other than a letter or a digit turned into `-`, so
+/// `/x/my-app`, `/x/my_app` and `/x/my/app` share one folder. Each session
+/// is kept only when its recorded `cwd` is the project itself, compared as
+/// written and then as the real path (`/tmp` and `/private/tmp` on macOS).
+struct ProjectDirectory<'a> {
+    path: &'a Path,
+    real: Option<PathBuf>,
+    /// The real path of each recorded `cwd` already compared. Many sessions
+    /// share one, so each is resolved once.
+    matches: HashMap<String, bool>,
+}
+
+impl<'a> ProjectDirectory<'a> {
+    fn new(path: &'a Path) -> Self {
+        Self {
+            path,
+            real: fs::canonicalize(path).ok(),
+            matches: HashMap::new(),
+        }
+    }
+
+    fn contains_session_of(&mut self, recorded: &str) -> bool {
+        if let Some(matches) = self.matches.get(recorded) {
+            return *matches;
+        }
+        let matches = Path::new(recorded) == self.path
+            || self.real.as_deref().is_some_and(|real| {
+                fs::canonicalize(recorded).is_ok_and(|recorded| recorded == real)
+            });
+        self.matches.insert(recorded.to_string(), matches);
+        matches
+    }
+}
+
 fn collect_claude(
     root: &HistoryRoot,
-    cwd: &Path,
+    project: &mut ProjectDirectory<'_>,
     seen: &mut HashSet<(ImportAgent, String)>,
     list: &mut ImportableSessionList,
 ) {
-    let folder = super::claude_projects::project_folder(cwd).directory_in(&root.path);
+    let folder = super::claude_projects::project_folder(project.path).directory_in(&root.path);
     let Ok(entries) = fs::read_dir(&folder) else {
         return;
     };
@@ -180,27 +217,32 @@ fn collect_claude(
             list.skipped += 1;
             continue;
         };
-        if !seen.insert((ImportAgent::Claude, id.to_ascii_lowercase())) {
+        let Some(header) = read_claude(&path) else {
+            list.skipped += 1;
+            continue;
+        };
+        // A session of another folder that shares this history folder, or
+        // one with no recorded folder, would resume in the wrong place.
+        let Some(recorded) = header
+            .cwd
+            .as_deref()
+            .filter(|recorded| project.contains_session_of(recorded))
+        else {
+            continue;
+        };
+        if !header.has_prompt || !seen.insert((ImportAgent::Claude, id.to_ascii_lowercase())) {
             continue;
         }
-        match read_claude(&path) {
-            Some(header) if header.has_prompt => list.sessions.push(ImportableSession {
-                agent_kind: ImportAgent::Claude,
-                cli_session_id: id.to_string(),
-                cwd: header
-                    .cwd
-                    .unwrap_or_else(|| cwd.to_string_lossy().into_owned()),
-                started_at: header.started_at,
-                updated_at: modified_at(&metadata),
-                title: header.title,
-                account_id: root.account_id.clone(),
-                open_conversation_id: None,
-            }),
-            // A transcript with no prompt (a summary or an empty start) has
-            // nothing to resume.
-            Some(_) => {}
-            None => list.skipped += 1,
-        }
+        list.sessions.push(ImportableSession {
+            agent_kind: ImportAgent::Claude,
+            cli_session_id: id.to_string(),
+            cwd: recorded.to_string(),
+            started_at: header.started_at,
+            updated_at: modified_at(&metadata),
+            title: header.title,
+            account_id: root.account_id.clone(),
+            open_conversation_id: None,
+        });
     }
 }
 
@@ -302,30 +344,26 @@ fn modified_at(metadata: &fs::Metadata) -> String {
 
 fn collect_codex(
     root: &HistoryRoot,
-    cwd: &Path,
+    project: &mut ProjectDirectory<'_>,
     seen: &mut HashSet<(ImportAgent, String)>,
     list: &mut ImportableSessionList,
 ) {
     let mut paths = Vec::new();
     collect_rollouts(&root.path, 0, &mut paths);
-    let cwd_text = cwd.to_string_lossy();
+    let cwd_text = project.path.to_string_lossy().into_owned();
     for (path, metadata) in paths {
         let Some((created_at, id)) = super::codex::rollout_created_at_and_session_id(&path) else {
             list.skipped += 1;
             continue;
         };
-        let Some(header) = read_codex(&path) else {
-            list.skipped += 1;
-            continue;
+        let header = match read_codex(&path, project) {
+            CodexRollout::Unreadable => {
+                list.skipped += 1;
+                continue;
+            }
+            CodexRollout::OtherProject => continue,
+            CodexRollout::Session(header) => header,
         };
-        if header.cwd.as_deref() != Some(cwd_text.as_ref())
-            && header
-                .cwd
-                .as_deref()
-                .is_none_or(|recorded| Path::new(recorded) != cwd)
-        {
-            continue;
-        }
         if !header.has_prompt || !seen.insert((ImportAgent::Codex, id.to_ascii_lowercase())) {
             continue;
         }
@@ -338,7 +376,7 @@ fn collect_codex(
         list.sessions.push(ImportableSession {
             agent_kind: ImportAgent::Codex,
             cli_session_id: id,
-            cwd: cwd_text.clone().into_owned(),
+            cwd: cwd_text.clone(),
             started_at,
             updated_at: modified_at(&metadata),
             title: header.title,
@@ -373,15 +411,40 @@ fn collect_rollouts(directory: &Path, depth: usize, paths: &mut Vec<(PathBuf, fs
     }
 }
 
+enum CodexRollout {
+    /// The first line is not a session header.
+    Unreadable,
+    /// The session ran in another folder. Only its header line was read.
+    OtherProject,
+    Session(SessionHeader),
+}
+
 /// The header of a Codex rollout: the `session_meta` line, then the first
-/// prompt a person typed. None when the first line is not a session header.
-fn read_codex(path: &Path) -> Option<SessionHeader> {
+/// prompt a person typed. Every session of every project lives in one tree,
+/// so a rollout of another folder stops after its header line.
+fn read_codex(path: &Path, project: &mut ProjectDirectory<'_>) -> CodexRollout {
+    let Some((lines, header)) = read_codex_meta(path) else {
+        return CodexRollout::Unreadable;
+    };
+    if !header
+        .cwd
+        .as_deref()
+        .is_some_and(|recorded| project.contains_session_of(recorded))
+    {
+        return CodexRollout::OtherProject;
+    }
+    CodexRollout::Session(read_codex_prompt(lines, header))
+}
+
+type RolloutLines = std::io::Split<BufReader<std::io::Take<File>>>;
+
+fn read_codex_meta(path: &Path) -> Option<(RolloutLines, SessionHeader)> {
     let file = File::open(path).ok()?;
     let mut lines = BufReader::new(file.take(CODEX_PEEK_BYTES)).split(b'\n');
     let first = serde_json::from_slice::<Value>(&lines.next()?.ok()?).ok()?;
     let payload = first.get("payload")?;
     let cwd = payload.get("cwd").and_then(Value::as_str)?;
-    let mut header = SessionHeader {
+    let header = SessionHeader {
         cwd: Some(cwd.to_string()),
         started_at: payload
             .get("timestamp")
@@ -390,6 +453,10 @@ fn read_codex(path: &Path) -> Option<SessionHeader> {
             .map(str::to_string),
         ..SessionHeader::default()
     };
+    Some((lines, header))
+}
+
+fn read_codex_prompt(lines: RolloutLines, mut header: SessionHeader) -> SessionHeader {
     let mut fallback = None;
     for line in lines {
         let Ok(line) = line else {
@@ -407,7 +474,7 @@ fn read_codex(path: &Path) -> Option<SessionHeader> {
             if let Some(text) = typed_text(payload.get("message")) {
                 header.title = Some(title_from(&text));
                 header.has_prompt = true;
-                return Some(header);
+                return header;
             }
         }
         if fallback.is_none()
@@ -422,7 +489,7 @@ fn read_codex(path: &Path) -> Option<SessionHeader> {
         header.title = Some(title_from(&text));
         header.has_prompt = true;
     }
-    Some(header)
+    header
 }
 
 #[cfg(test)]
@@ -605,6 +672,96 @@ mod tests {
             Some("2026-11-02T10:00:00.000Z")
         );
         assert_eq!(claude.cwd, fixture.project.to_string_lossy());
+    }
+
+    #[test]
+    fn folders_that_share_a_claude_history_folder_list_only_their_own_sessions() {
+        let fixture = Fixture::new("collision");
+        let base = fixture._root.0.join("x");
+        let dash = base.join("my-app");
+        let underscore = base.join("my_app");
+        let nested = base.join("my").join("app");
+        for folder in [&dash, &underscore, &nested] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        // Claude Code writes the three into one history folder.
+        assert_eq!(
+            fixture.claude_folder(&dash),
+            fixture.claude_folder(&underscore)
+        );
+        assert_eq!(fixture.claude_folder(&dash), fixture.claude_folder(&nested));
+        fixture.add_claude(&dash, &uuid(1), "Dash");
+        fixture.add_claude(&underscore, &uuid(2), "Underscore");
+        fixture.add_claude(&nested, &uuid(3), "Nested");
+        // A transcript with no recorded folder cannot be placed.
+        write(
+            &fixture
+                .claude_folder(&dash)
+                .join(format!("{}.jsonl", uuid(4))),
+            &[serde_json::json!({
+                "type": "user",
+                "message": {"role": "user", "content": "No folder"}
+            })
+            .to_string()],
+        );
+
+        for (folder, id) in [(&dash, uuid(1)), (&underscore, uuid(2)), (&nested, uuid(3))] {
+            let list = list_sessions(&fixture.roots, folder, &HashMap::new());
+            let found = list
+                .sessions
+                .iter()
+                .map(|session| (session.cli_session_id.clone(), session.cwd.clone()))
+                .collect::<Vec<_>>();
+            assert_eq!(found, vec![(id, folder.to_string_lossy().into_owned())]);
+            assert_eq!(list.skipped, 0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_recorded_under_the_real_path_of_the_project_is_listed() {
+        let fixture = Fixture::new("real-path");
+        let link = fixture._root.0.join("link-to-halv");
+        std::os::unix::fs::symlink(&fixture.project, &link).unwrap();
+        // The CLI recorded the real path; Halv opened the project through
+        // the link (`/tmp` and `/private/tmp` on macOS).
+        fixture.add_codex(&fixture.project, &uuid(1), "Codex under the real path");
+        fixture.add_codex(&fixture.other_project, &uuid(2), "Other project");
+        write(
+            &fixture
+                .claude_folder(&link)
+                .join(format!("{}.jsonl", uuid(3))),
+            &claude_lines(&fixture.project, "Claude under the real path"),
+        );
+
+        let list = list_sessions(&fixture.roots, &link, &HashMap::new());
+
+        let mut found = list
+            .sessions
+            .iter()
+            .map(|session| session.cli_session_id.clone())
+            .collect::<Vec<_>>();
+        found.sort();
+        assert_eq!(found, vec![uuid(1), uuid(3)]);
+    }
+
+    #[test]
+    fn a_codex_rollout_belongs_to_the_folder_in_its_header() {
+        let fixture = Fixture::new("codex-header");
+        let path = fixture._root.0.join("rollout.jsonl");
+        let lines = codex_lines(&fixture.other_project, "Elsewhere");
+        write(&path, &lines);
+
+        let mut project = ProjectDirectory::new(&fixture.project);
+        assert!(matches!(
+            read_codex(&path, &mut project),
+            CodexRollout::OtherProject
+        ));
+        let mut other = ProjectDirectory::new(&fixture.other_project);
+        let CodexRollout::Session(header) = read_codex(&path, &mut other) else {
+            panic!("the rollout of its own folder is read");
+        };
+        assert_eq!(header.title.as_deref(), Some("Elsewhere"));
     }
 
     #[test]

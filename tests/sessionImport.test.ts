@@ -5,6 +5,7 @@ import {
   filterImportableSessions,
   importSessionsWorthOffering,
   markProjectOffered,
+  projectOffered,
   readOfferedProjects,
   resumeAccountId,
   type OfferedStorage,
@@ -70,6 +71,8 @@ test("records the first-visit offer once per project", () => {
   assert.equal(markProjectOffered(storage, 7), false);
   assert.equal(markProjectOffered(storage, 8), true);
   assert.deepEqual([...readOfferedProjects(storage)], [7, 8]);
+  assert.equal(projectOffered(storage, 7), true);
+  assert.equal(projectOffered(storage, 9), false);
   storage.values.set("halv.importSessions.offered.v1", "{broken");
   assert.deepEqual([...readOfferedProjects(storage)], []);
   assert.deepEqual([...readOfferedProjects(null)], []);

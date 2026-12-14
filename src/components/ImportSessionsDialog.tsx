@@ -261,7 +261,8 @@ export function ImportSessionsDialog({
                     key={`${session.agentKind}:${session.cliSessionId}`}
                   >
                     <span
-                      className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-meta ${
+                      data-testid="import-session-agent"
+                      className={`w-[calc(11ch+0.75rem)] shrink-0 truncate rounded-md px-1.5 py-0.5 text-center font-mono text-meta ${
                         session.agentKind === "claude"
                           ? "bg-accent/12 text-accent"
                           : "bg-surface-raised text-content-secondary"

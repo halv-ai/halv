@@ -134,6 +134,7 @@ import {
   browserOfferedStorage,
   importSessionsWorthOffering,
   markProjectOffered,
+  projectOffered,
   resumeAccountId,
 } from "./sessionImport.ts";
 import { KeyboardShortcutsPanel } from "./components/KeyboardShortcutsPanel";
@@ -5292,12 +5293,16 @@ function App() {
   useEffect(() => {
     if (!importFirstUseWorkspaceId) return;
     const target = importSessionsTarget(importFirstUseWorkspaceId);
-    if (!target || !markProjectOffered(browserOfferedStorage(), target.projectId)) return;
+    if (!target || projectOffered(browserOfferedStorage(), target.projectId)) return;
     let cancelled = false;
     ipc.agent
       .importSessionsList({ cwd: target.cwd })
       .then((list) => {
-        if (cancelled || !importSessionsWorthOffering(list)) return;
+        if (cancelled) return;
+        // Only a list that was read marks the project: a failed one offers
+        // again on the next visit.
+        markProjectOffered(browserOfferedStorage(), target.projectId);
+        if (!importSessionsWorthOffering(list)) return;
         setImportSessions((current) => current ?? { ...target, firstUse: true, list });
       })
       .catch(() => undefined);
