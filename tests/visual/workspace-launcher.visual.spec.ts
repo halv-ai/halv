@@ -111,6 +111,83 @@ test("closing an empty text draft goes back to the launcher", async ({ page }) =
   await expect(draftTab).toHaveCount(0);
 });
 
+test("with Pro mode off, closing an empty text draft goes back to the launcher (#759)", async ({ page }) => {
+  await openWorkspaceTabs(page);
+  await page.getByRole("switch", { name: "Agent terminals" }).click();
+  await expect(
+    page.getByRole("switch", { name: "Agent terminals" }),
+  ).toHaveAttribute("aria-checked", "false");
+  await treeRow(page, "project:2").click();
+  await expect(launcher(page)).toBeVisible();
+  await launcherItem(page, "text").click();
+  const draftTab = strip(page).locator('.workspace-tab[data-draft="true"]');
+  await expect(draftTab).toHaveText("Text conversation");
+  await draftTab.hover();
+  await draftTab.locator(".workspace-tab-close").click();
+  await expect(launcher(page)).toBeVisible();
+  await expect(draftTab).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+});
+
+// Records the mode of each draft row the renderer creates. `failFirst`
+// rejects the first creation, like a failed save.
+async function recordDraftModes(page: Page, failFirst = false) {
+  await page.evaluate(async (failFirst) => {
+    const { ipc } = await import("/src/ipc.ts");
+    const create = ipc.storage.createConversationDraft;
+    const modes: string[] = [];
+    (window as unknown as { __draftModes: string[] }).__draftModes = modes;
+    ipc.storage.createConversationDraft = (request: Parameters<typeof create>[0]) => {
+      modes.push(String(request.mode));
+      if (failFirst && modes.length === 1) {
+        return Promise.reject(new Error("draft save failed"));
+      }
+      return create(request);
+    };
+  }, failFirst);
+}
+
+function draftModes(page: Page) {
+  return page.evaluate(() => (window as unknown as { __draftModes: string[] }).__draftModes);
+}
+
+async function openNewTaskInTabbedStrip(page: Page) {
+  await openWorkspaceTabsWithShells(page);
+  await treeRow(page, "project:2").click();
+  await launcherItem(page, "terminal").click();
+  await expect(launcher(page)).toHaveCount(0);
+  await page.getByRole("button", { name: /^New task/ }).first().click();
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await expect(composer).toBeVisible();
+  const draftTab = strip(page).locator('.workspace-tab[data-draft="true"]');
+  await expect(draftTab).toHaveText("New task");
+  return { composer, draftTab };
+}
+
+test("clearing a New task draft in a strip with tabs keeps the agent mode (#759)", async ({ page }) => {
+  const { composer, draftTab } = await openNewTaskInTabbedStrip(page);
+  await recordDraftModes(page);
+  await composer.fill("first");
+  await expect(activeTab(page)).toHaveText("first");
+  await composer.fill("");
+  await expect(composer).toBeVisible();
+  await expect(draftTab).toHaveText("New task");
+  await composer.fill("second");
+  await expect(activeTab(page)).toHaveText("second");
+  expect(await draftModes(page)).toEqual(["agent", "agent"]);
+});
+
+test("a failed save of a New task draft keeps the agent mode (#759)", async ({ page }) => {
+  const { composer, draftTab } = await openNewTaskInTabbedStrip(page);
+  await recordDraftModes(page, true);
+  await composer.fill("first");
+  await expect(draftTab).toHaveText("New task");
+  await composer.fill("");
+  await composer.fill("second");
+  await expect(activeTab(page)).toHaveText("second");
+  expect(await draftModes(page)).toEqual(["agent", "agent"]);
+});
+
 test("a command prefill on the launcher opens the composer with the command", async ({ page }) => {
   await openWorkspaceTabsWithShells(page);
   await treeRow(page, "project:2").click();

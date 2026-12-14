@@ -1342,6 +1342,9 @@ function App() {
   // while the draft composes.
   const [textDraft, setTextDraft] = useState(false);
   const textDraftRef = useRef(false);
+  // Drafts created from "Text conversation": removing one restores that
+  // origin, so an agent draft stays an agent draft (#759).
+  const textDraftConversationIdsRef = useRef(new Set<string>());
   const [draftApprovalPolicy, setDraftApprovalPolicy] =
     useState<ApprovalPolicy | null>(null);
   const [draftWorkflowMode, setDraftWorkflowMode] =
@@ -1985,6 +1988,7 @@ function App() {
   }
 
   function removeDraftConversation(conversationId: string) {
+    const wasTextDraft = textDraftConversationIdsRef.current.delete(conversationId);
     const timer = draftSaveTimersRef.current.get(conversationId);
     if (timer !== undefined) {
       window.clearTimeout(timer);
@@ -2005,9 +2009,10 @@ function App() {
     // evidence that the hold is resolved, even after a renderer reload.
     if (currentConversationIdRef.current === conversationId) {
       // The user cleared the text in the composer: keep composing there
+      // with the draft's own origin. A text draft keeps the chat composer
       // instead of falling back to the launcher (#759).
-      textDraftRef.current = true;
-      setTextDraft(true);
+      textDraftRef.current = wasTextDraft;
+      setTextDraft(wasTextDraft);
       startComposing();
       setMessages([]);
       setDraftAgentMode(agentModeForNewDraft());
@@ -2095,6 +2100,7 @@ function App() {
     const projectId = selectedProjectIdRef.current;
     const hasProject = projectId !== null;
     const mode = modeForComposerDraft(proMode && hasProject, textDraftRef.current);
+    if (textDraftRef.current) textDraftConversationIdsRef.current.add(conversationId);
     const model = selectedModelRef.current;
     const modelInfo = modelsRef.current.find((item) => item.id === model);
     const agentBackend = agentBackendForModel(modelInfo, mode === "agent");
@@ -12159,8 +12165,9 @@ function App() {
                       const nav = navigationRef.current;
                       if (view && view.keys.length > 0 && view.activeKey) {
                         activateWorkspaceTab(view.activeKey);
-                      } else if (proMode && nav.kind === "workspace") {
-                        // An empty strip goes back to the launcher (ADR 0020).
+                      } else if (nav.kind === "workspace") {
+                        // An empty strip goes back to the launcher, with
+                        // Pro mode on or off (ADR 0020, #759).
                         switchComposerDraft(null);
                         navigate(workspaceNavigation(nav.workspaceId));
                         focusVisibleTab();
