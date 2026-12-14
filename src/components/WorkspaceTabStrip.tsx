@@ -1009,6 +1009,9 @@ function TabItem({
     <div
       aria-busy={closing || undefined}
       aria-hidden={overflow || undefined}
+      // A tab's children are presentational: without its own name, the tab
+      // takes the close button's label into its name ("Fix Close tab Fix").
+      aria-label={title}
       aria-selected={selected}
       className="workspace-tab"
       data-active={selected}

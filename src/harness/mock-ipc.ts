@@ -1037,6 +1037,16 @@ export class FixtureTransport implements Transport {
         const refusal = refusals?.[session.id];
         if (refusal && session.status === "running") session.terminalLimitRefusal = refusal;
       }
+      // A spec can move a pane to another agent state, as Rust would.
+      (window as Window & {
+        __harnessSetAgentStatus?: (entry: AgentStatusEntry) => void;
+      }).__harnessSetAgentStatus = (entry) => {
+        this.agentStatuses = [
+          ...this.agentStatuses.filter((candidate) => candidate.sessionId !== entry.sessionId),
+          clone(entry),
+        ];
+        void this.emit("agent-status", clone(entry));
+      };
     }
     if (state.fixture.agentStatus) {
       this.terminalSessions.push(...clone(AGENT_STATUS_EXTRA_TERMINALS));
@@ -3711,7 +3721,12 @@ export class FixtureTransport implements Transport {
         // Tests inspect what reached the PTY.
         const global = window as typeof window & {
           __harnessTerminalWrites?: Array<{ sessionId: string; data: string }>;
+          __harnessTerminalWriteFault?: string;
         };
+        // A test can make the PTY refuse input, as a closed terminal does.
+        if (global.__harnessTerminalWriteFault) {
+          throw new Error(global.__harnessTerminalWriteFault);
+        }
         (global.__harnessTerminalWrites ??= []).push({
           sessionId: stringArg(args, "sessionId"),
           data: stringArg(args, "data"),
