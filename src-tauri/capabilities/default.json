@@ -261,6 +261,7 @@
     "allow-storage-list-usage-windows",
     "allow-storage-list-profile-cooldowns",
     "allow-storage-get-messages",
+    "allow-storage-count-user-messages",
     "allow-storage-get-latest-conversation-compaction",
     "allow-storage-get-conversation-task-plan",
     "allow-storage-list-task-routes",

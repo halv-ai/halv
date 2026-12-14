@@ -2046,6 +2046,11 @@ export class FixtureTransport implements Transport {
         }
         return clone(this.messagesWithSequence(conversationId));
       }
+      case "storage_count_user_messages": {
+        const text = stringArg(args, "text").trim();
+        return this.messagesWithSequence(stringArg(args, "conversationId"))
+          .filter((message) => message.role === "user" && message.content === text).length;
+      }
       case "fork_conversation":
         return this.forkConversation(
           stringArg(args, "conversationId"),
@@ -5505,6 +5510,7 @@ export const fixtureCommandHandlers: Record<
   storage_get_conversation_task_plan: routeFixtureCommand("storage_get_conversation_task_plan"),
   storage_get_latest_conversation_compaction: routeFixtureCommand("storage_get_latest_conversation_compaction"),
   storage_get_messages: routeFixtureCommand("storage_get_messages"),
+  storage_count_user_messages: routeFixtureCommand("storage_count_user_messages"),
   storage_rebuild_agent_memories: routeFixtureCommand("storage_rebuild_agent_memories"),
   storage_list_agent_memories: routeFixtureCommand("storage_list_agent_memories"),
   storage_list_conversations: routeFixtureCommand("storage_list_conversations"),

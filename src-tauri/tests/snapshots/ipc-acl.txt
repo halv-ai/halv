@@ -332,6 +332,7 @@ main skill_read
 main skills_set_enabled
 main storage_clear_agent_memories
 main storage_consume_conversation_draft
+main storage_count_user_messages
 main storage_create_conversation_draft
 main storage_daily_token_activity
 main storage_delete_agent_memory

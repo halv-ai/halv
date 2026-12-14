@@ -126,7 +126,7 @@ import { KeyboardShortcutsPanel } from "./components/KeyboardShortcutsPanel";
 import { MessageList } from "./components/MessageList";
 import { composerPrimaryAction } from "./composerPresentation";
 import {
-  isConversationReviewComment, reviewCommentKey, reviewCommentStore, reviewMessageCount, turnReviewScope,
+  isConversationReviewComment, reviewCommentKey, reviewCommentStore, deliverTurnReview, turnReviewScope,
 } from "./reviewComments";
 import { ReasoningSummary } from "./components/ReasoningSummary";
 import { SubagentOverviewStrip } from "./components/SubagentOverviewStrip";
@@ -8823,20 +8823,15 @@ function App() {
     });
     if (action.disabledReason || action.kind === "stop") return Promise.resolve(false);
 
-    const transcriptCount = () => ipc.storage.getMessages({ conversationId })
-      .then((transcript) => reviewMessageCount(transcript, text));
-    const send = transcriptCount().catch(() => null).then((before) => {
-      const delivery = action.kind === "steer"
-        ? handleSteerMessage(text, [], conversationId).then(() => true)
-        : handleQueueMessage(text, [], [], conversationId, true);
-      return delivery.then((sent) => sent === true, () => false).then(async (sent) => {
-        if (sent || before === null) return sent;
-        // A turn that fails or stops after the agent got the review still
-        // delivered it. Report it as sent, so the drafts clear and a retry
-        // does not send the same review twice.
-        return await transcriptCount().then((after) => after > before, () => false);
-      });
-    }).finally(() => pendingTurnReviews.current.delete(key));
+    const send = (action.kind === "steer"
+      ? deliverTurnReview({
+          deliver: () => handleSteerMessage(text, [], conversationId).then(() => true),
+        })
+      : deliverTurnReview({
+          deliver: () => handleQueueMessage(text, [], [], conversationId, true),
+          countStored: () => ipc.storage.countUserMessages({ conversationId, text }),
+        })
+    ).finally(() => pendingTurnReviews.current.delete(key));
     pendingTurnReviews.current.set(key, send);
     return send;
   }

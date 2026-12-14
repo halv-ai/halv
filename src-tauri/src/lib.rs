@@ -466,6 +466,7 @@ pub fn run() {
             storage::storage_list_usage_windows,
             storage::storage_list_profile_cooldowns,
             storage::storage_get_messages,
+            storage::storage_count_user_messages,
             storage::storage_get_latest_conversation_compaction,
             storage::storage_get_conversation_task_plan,
             storage::storage_list_task_routes,
