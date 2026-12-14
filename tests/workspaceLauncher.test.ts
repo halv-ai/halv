@@ -67,24 +67,43 @@ test("the launcher chords follow the platform, and Terminal needs shell tabs", (
   assert.deepEqual(noShells.map(launcherItemKey), ["text"], "a text conversation is always there");
 });
 
-test("the launcher shows only in Pro mode, on an empty strip, while nothing composes", () => {
-  assert.equal(workspaceLauncherShown({ proMode: true, stripKeys: [], composing: false }), true);
+test("an empty strip shows the launcher, never the empty chat (#759)", () => {
   assert.equal(
-    workspaceLauncherShown({ proMode: false, stripKeys: [], composing: false }),
-    false,
-    "Pro mode off keeps the composer",
+    workspaceLauncherShown({ stripKeys: [], composing: false, textDraft: false }),
+    true,
+    "a workspace without tabs, or the last tab closed",
   );
   assert.equal(
-    workspaceLauncherShown({ proMode: true, stripKeys: ["shell:a"], composing: false }),
+    workspaceLauncherShown({ stripKeys: [], composing: true, textDraft: false }),
+    true,
+    "New task and a new project land on the launcher",
+  );
+});
+
+test("only a Text conversation draft shows the composer on an empty strip", () => {
+  assert.equal(
+    workspaceLauncherShown({ stripKeys: [], composing: true, textDraft: true }),
+    false,
+  );
+  // A text draft that stopped composing does not hold the chat.
+  assert.equal(
+    workspaceLauncherShown({ stripKeys: [], composing: false, textDraft: true }),
+    true,
+  );
+});
+
+test("a strip with a tab or no strip shows no launcher", () => {
+  assert.equal(
+    workspaceLauncherShown({ stripKeys: ["conversation:a"], composing: false, textDraft: false }),
+    false,
+    "an existing conversation reopens in its tab",
+  );
+  assert.equal(
+    workspaceLauncherShown({ stripKeys: ["shell:a"], composing: true, textDraft: false }),
     false,
   );
   assert.equal(
-    workspaceLauncherShown({ proMode: true, stripKeys: [], composing: true }),
-    false,
-    "a text conversation draft shows the composer",
-  );
-  assert.equal(
-    workspaceLauncherShown({ proMode: true, stripKeys: null, composing: false }),
+    workspaceLauncherShown({ stripKeys: null, composing: false, textDraft: false }),
     false,
     "no strip, no launcher",
   );

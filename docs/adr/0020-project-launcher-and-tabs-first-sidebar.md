@@ -32,7 +32,7 @@ Orca puts its Quick Commands split button at the right end of the tab row (`TabG
 
 ### The launcher of an empty workspace
 
-In Pro mode, a workspace strip with no tab shows a launcher instead of the "New task" composer.
+A workspace strip with no tab shows a launcher instead of the "New task" composer. Since #759 this holds with Pro mode off too.
 `src/workspaceLauncher.ts` decides when it shows and what it lists.
 `src/components/WorkspaceLauncher.tsx` draws it.
 
@@ -42,8 +42,9 @@ In Pro mode, a workspace strip with no tab shows a launcher instead of the "New 
 - Each choice opens one tab in that workspace. "Terminal" does the same as Cmd+T. An agent does the same as the "+" menu.
 - The rows show the Option+Cmd+T hint for the default agent on macOS and the Cmd+T hint for the terminal.
 - A workspace click moves the focus to the first row. The arrow keys, Home and End move between rows. Enter opens the row.
-- The launcher shows only while nothing composes. With Pro mode off, the composer stays, as before.
-- The close of the last tab of a strip shows the launcher in Pro mode. The close of an empty draft also goes back to the launcher.
+- The launcher shows on every empty strip: at start, on a project open, and for "New task". Only a "Text conversation" draft shows the composer there (#759).
+- The close of the last tab of a strip shows the launcher. The close of an empty draft also goes back to the launcher.
+- "New project" at the top of the sidebar picks a folder, adds the project and opens its launcher (#759).
 
 ### Text conversation
 
@@ -52,7 +53,7 @@ The draft tab reads "Text conversation".
 The composer lists the chat models, so the user picks the agent and the model as before Pro mode.
 `modeForComposerDraft` in `src/conversationMode.ts` gives the mode.
 "Text conversation" replaces "New task…" in the "+" menu of the strip. It has no chord.
-Cmd+N and "New chat" still open the composer, and the Pro toggle still decides the mode there.
+Cmd+N and "New chat" open the composer in a strip that has tabs, and the Pro toggle still decides the mode there. On an empty strip they show the launcher (#759).
 
 ### One click opens a project
 

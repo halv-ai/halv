@@ -1261,6 +1261,7 @@ function App() {
   const guidedTerminalSawSustainedOutputRef = useRef(false);
   const guidedTerminalTrackingArmedRef = useRef(false);
   const firstRunProjectPickPendingRef = useRef(false);
+  const newProjectPickPendingRef = useRef(false);
   const [firstRunProjectPending, setFirstRunProjectPending] = useState(false);
   const [firstTaskGoal, setFirstTaskGoal] = useState<FirstTaskGoal>("quick-win");
   const guidedTaskPromptRef = useRef("");
@@ -1345,6 +1346,9 @@ function App() {
   // while the draft composes.
   const [textDraft, setTextDraft] = useState(false);
   const textDraftRef = useRef(false);
+  // Drafts created from "Text conversation": removing one restores that
+  // origin, so an agent draft stays an agent draft (#759).
+  const textDraftConversationIdsRef = useRef(new Set<string>());
   const [draftApprovalPolicy, setDraftApprovalPolicy] =
     useState<ApprovalPolicy | null>(null);
   const [draftWorkflowMode, setDraftWorkflowMode] =
@@ -1992,6 +1996,7 @@ function App() {
   }
 
   function removeDraftConversation(conversationId: string) {
+    const wasTextDraft = textDraftConversationIdsRef.current.delete(conversationId);
     const timer = draftSaveTimersRef.current.get(conversationId);
     if (timer !== undefined) {
       window.clearTimeout(timer);
@@ -2011,6 +2016,11 @@ function App() {
     // The restricted send can still use this ID. Removing a draft is not
     // evidence that the hold is resolved, even after a renderer reload.
     if (currentConversationIdRef.current === conversationId) {
+      // The user cleared the text in the composer: keep composing there
+      // with the draft's own origin. A text draft keeps the chat composer
+      // instead of falling back to the launcher (#759).
+      textDraftRef.current = wasTextDraft;
+      setTextDraft(wasTextDraft);
       startComposing();
       setMessages([]);
       setDraftAgentMode(agentModeForNewDraft());
@@ -2098,6 +2108,7 @@ function App() {
     const projectId = selectedProjectIdRef.current;
     const hasProject = projectId !== null;
     const mode = modeForComposerDraft(proMode && hasProject, textDraftRef.current);
+    if (textDraftRef.current) textDraftConversationIdsRef.current.add(conversationId);
     const model = selectedModelRef.current;
     const modelInfo = modelsRef.current.find((item) => item.id === model);
     const agentBackend = agentBackendForModel(modelInfo, mode === "agent");
@@ -4659,13 +4670,13 @@ function App() {
       navigation.kind === "workspace" &&
       (navigation.composing || strip.keys.length === 0),
   );
-  // In Pro mode, an empty strip shows the launcher instead of the draft
-  // composer (ADR 0020).
+  // An empty strip shows the launcher instead of the draft composer. Only
+  // a "Text conversation" draft composes there (ADR 0020, #759).
   const composingNow = navigation.kind === "workspace" && navigation.composing;
   const launcherShown = workspaceLauncherShown({
-    proMode,
     stripKeys: strip?.keys ?? null,
     composing: composingNow,
+    textDraft,
   });
   // A text conversation holds only while its draft composes.
   useEffect(() => {
@@ -7196,6 +7207,28 @@ function App() {
     }
   }
 
+  // "New project" at the top of the sidebar (#759): the folder picker, then
+  // the launcher of the new project. The manual path form stays the fallback.
+  async function startNewProject() {
+    if (newProjectPickPendingRef.current) return;
+    newProjectPickPendingRef.current = true;
+    setProjectError(null);
+    setProjectSwitcherOpen(false);
+    try {
+      const path = await open({
+        directory: true,
+        multiple: false,
+        title: t("Choose a project folder"),
+      });
+      if (typeof path === "string") await handleAddFolder(path, { openLauncher: true });
+    } catch (error) {
+      setProjectError(errorMessage(error));
+      openAddFolderModal();
+    } finally {
+      newProjectPickPendingRef.current = false;
+    }
+  }
+
   function prepareGuidedFirstTask(prompt = firstTaskPrompt(firstTaskGoal)) {
     firstRunProjectPickPendingRef.current = false;
     void recordAnalyticsEvent("project_selected");
@@ -7231,7 +7264,7 @@ function App() {
     dismissGuidedFirstTask();
   }
 
-  async function handleAddFolder(path: string) {
+  async function handleAddFolder(path: string, options: { openLauncher?: boolean } = {}) {
     const prepareFirstRunTask = firstRunProjectPickPendingRef.current;
     const preparedPrompt =
       guidedTaskPhase === "prepared" ? draft : firstTaskPrompt(firstTaskGoal);
@@ -7247,7 +7280,8 @@ function App() {
       rememberProjectSelection(project.id);
       updateSelectedProjectId(project.id);
       setProjectModal(null);
-      if (currentConversationIdRef.current !== null) {
+      // A new project opens on its launcher (#759).
+      if (options.openLauncher || currentConversationIdRef.current !== null) {
         startNewConversationForProject(project.id);
       }
       await loadProjects();
@@ -12005,6 +12039,7 @@ function App() {
             void handleUnarchiveConversation(conversationId)
           }
           onAddFolder={openAddFolderModal}
+          onNewProject={() => void startNewProject()}
           onCloneGithub={openCloneGithubModal}
           onLoadConversation={(conversationId) => {
             setDotOpen(false);
@@ -12206,8 +12241,9 @@ function App() {
                       const nav = navigationRef.current;
                       if (view && view.keys.length > 0 && view.activeKey) {
                         activateWorkspaceTab(view.activeKey);
-                      } else if (proMode && nav.kind === "workspace") {
-                        // An empty strip goes back to the launcher (ADR 0020).
+                      } else if (nav.kind === "workspace") {
+                        // An empty strip goes back to the launcher, with
+                        // Pro mode on or off (ADR 0020, #759).
                         switchComposerDraft(null);
                         navigate(workspaceNavigation(nav.workspaceId));
                         focusVisibleTab();

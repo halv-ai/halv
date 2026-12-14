@@ -8,8 +8,8 @@ import {
   treeRow,
 } from "./workspaceTabsProbe";
 
-// The launcher of an empty workspace in Pro mode (ADR 0020): one click on
-// a project opens its primary workspace, and an empty strip asks for an
+// The launcher of an empty workspace (ADR 0020, #759): one click on a
+// project opens its primary workspace, and an empty strip asks for an
 // agent, a terminal or a text conversation. Each choice opens one tab.
 
 function launcher(page: Page) {
@@ -111,6 +111,83 @@ test("closing an empty text draft goes back to the launcher", async ({ page }) =
   await expect(draftTab).toHaveCount(0);
 });
 
+test("with Pro mode off, closing an empty text draft goes back to the launcher (#759)", async ({ page }) => {
+  await openWorkspaceTabs(page);
+  await page.getByRole("switch", { name: "Agent terminals" }).click();
+  await expect(
+    page.getByRole("switch", { name: "Agent terminals" }),
+  ).toHaveAttribute("aria-checked", "false");
+  await treeRow(page, "project:2").click();
+  await expect(launcher(page)).toBeVisible();
+  await launcherItem(page, "text").click();
+  const draftTab = strip(page).locator('.workspace-tab[data-draft="true"]');
+  await expect(draftTab).toHaveText("Text conversation");
+  await draftTab.hover();
+  await draftTab.locator(".workspace-tab-close").click();
+  await expect(launcher(page)).toBeVisible();
+  await expect(draftTab).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+});
+
+// Records the mode of each draft row the renderer creates. `failFirst`
+// rejects the first creation, like a failed save.
+async function recordDraftModes(page: Page, failFirst = false) {
+  await page.evaluate(async (failFirst) => {
+    const { ipc } = await import("/src/ipc.ts");
+    const create = ipc.storage.createConversationDraft;
+    const modes: string[] = [];
+    (window as unknown as { __draftModes: string[] }).__draftModes = modes;
+    ipc.storage.createConversationDraft = (request: Parameters<typeof create>[0]) => {
+      modes.push(String(request.mode));
+      if (failFirst && modes.length === 1) {
+        return Promise.reject(new Error("draft save failed"));
+      }
+      return create(request);
+    };
+  }, failFirst);
+}
+
+function draftModes(page: Page) {
+  return page.evaluate(() => (window as unknown as { __draftModes: string[] }).__draftModes);
+}
+
+async function openNewTaskInTabbedStrip(page: Page) {
+  await openWorkspaceTabsWithShells(page);
+  await treeRow(page, "project:2").click();
+  await launcherItem(page, "terminal").click();
+  await expect(launcher(page)).toHaveCount(0);
+  await page.getByRole("button", { name: /^New task/ }).first().click();
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await expect(composer).toBeVisible();
+  const draftTab = strip(page).locator('.workspace-tab[data-draft="true"]');
+  await expect(draftTab).toHaveText("New task");
+  return { composer, draftTab };
+}
+
+test("clearing a New task draft in a strip with tabs keeps the agent mode (#759)", async ({ page }) => {
+  const { composer, draftTab } = await openNewTaskInTabbedStrip(page);
+  await recordDraftModes(page);
+  await composer.fill("first");
+  await expect(activeTab(page)).toHaveText("first");
+  await composer.fill("");
+  await expect(composer).toBeVisible();
+  await expect(draftTab).toHaveText("New task");
+  await composer.fill("second");
+  await expect(activeTab(page)).toHaveText("second");
+  expect(await draftModes(page)).toEqual(["agent", "agent"]);
+});
+
+test("a failed save of a New task draft keeps the agent mode (#759)", async ({ page }) => {
+  const { composer, draftTab } = await openNewTaskInTabbedStrip(page);
+  await recordDraftModes(page, true);
+  await composer.fill("first");
+  await expect(draftTab).toHaveText("New task");
+  await composer.fill("");
+  await composer.fill("second");
+  await expect(activeTab(page)).toHaveText("second");
+  expect(await draftModes(page)).toEqual(["agent", "agent"]);
+});
+
 test("a command prefill on the launcher opens the composer with the command", async ({ page }) => {
   await openWorkspaceTabsWithShells(page);
   await treeRow(page, "project:2").click();
@@ -126,19 +203,57 @@ test("a command prefill on the launcher opens the composer with the command", as
   await expect(activeTab(page)).toHaveText("/model");
 });
 
-test("with Pro mode off an empty workspace keeps the composer", async ({ page }) => {
+test("with Pro mode off an empty workspace shows the launcher too (#759)", async ({ page }) => {
   await openWorkspaceTabs(page);
   await page.getByRole("switch", { name: "Agent terminals" }).click();
   await expect(
     page.getByRole("switch", { name: "Agent terminals" }),
   ).toHaveAttribute("aria-checked", "false");
   await treeRow(page, "project:2").click();
-  await expect(launcher(page)).toHaveCount(0);
-  await expect(strip(page).locator('.workspace-tab[data-draft="true"]')).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  await expect(launcher(page)).toBeVisible();
+  await expect(strip(page).locator('.workspace-tab[data-draft="true"]')).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+  // Only Text conversation opens the chat composer.
+  await launcherItem(page, "text").click();
   await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+});
+
+test("New task on an empty strip shows the launcher, not an empty chat (#759)", async ({ page }) => {
+  await openWorkspaceTabsWithShells(page);
+  await treeRow(page, "project:2").click();
+  await expect(launcher(page)).toBeVisible();
+  await page.getByRole("button", { name: /^New task/ }).first().click();
+  await expect(launcher(page)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+});
+
+test("closing the last tab goes back to the launcher (#759)", async ({ page }) => {
+  await openWorkspaceTabsWithShells(page);
+  await treeRow(page, "project:2").click();
+  await launcherItem(page, "terminal").click();
+  await expect(launcher(page)).toHaveCount(0);
+  expect(await tabKeys(page)).toEqual([expect.stringMatching(/^shell:/)]);
+  await activeTab(page).hover();
+  await activeTab(page).locator(".workspace-tab-close").click();
+  await expect(strip(page).locator(".workspace-tab")).toHaveCount(0);
+  await expect(launcher(page)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+});
+
+test("New project at the top of the sidebar opens the launcher of the new project (#759)", async ({ page }) => {
+  await openWorkspaceTabsWithShells(page);
+  const sidebar = page.getByRole("complementary", { name: "Conversation navigation" });
+  const newProject = sidebar.getByRole("button", { name: "New project", exact: true });
+  await expect(newProject).toBeVisible();
+  // It sits in the head of the sidebar, above the search field.
+  const buttonBox = await newProject.boundingBox();
+  const searchBox = await sidebar.getByRole("searchbox").or(sidebar.locator(".sidebar-search")).first().boundingBox();
+  expect(buttonBox && searchBox && buttonBox.y < searchBox.y).toBe(true);
+  await newProject.click();
+  await expect(launcher(page)).toBeVisible();
+  await expect(launcher(page)).toContainText("canned-project");
+  await expect(strip(page).locator(".workspace-tab")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
 });
 
 test("the chevron collapses a project without opening it", async ({ page }) => {
