@@ -54,7 +54,13 @@ export function ReviewDiffLines({
     () => visibleReviewRange(tops, view.top, view.height),
     [tops, view],
   );
-  const minWidth = useMemo(() => `calc(${longestReviewLine(rows)}ch + ${REVIEW_GUTTER_PX}px)`, [rows]);
+  // At least the box, so short lines still tint, hover and head the hunk to
+  // its edge; wider when the longest line needs it. The rows' code text is
+  // `--type-label`, so the wrapper uses it too and `ch` matches their glyphs.
+  const minWidth = useMemo(
+    () => `max(100%, calc(${longestReviewLine(rows)}ch + ${REVIEW_GUTTER_PX}px))`,
+    [rows],
+  );
 
   const syncView = useCallback(() => {
     const scroller = scrollerRef.current;
@@ -98,7 +104,7 @@ export function ReviewDiffLines({
       onScroll={syncView}
       ref={scrollerRef}
     >
-      <div className="diff-unified-lines" style={{ minWidth }}>
+      <div className="diff-unified-lines" style={{ fontSize: "var(--type-label)", minWidth }}>
         <div aria-hidden="true" style={{ height: tops[range.start] }} />
         {visible.map((row) => row.kind === "hunk" ? (
           <div className="diff-hunk-header" key={row.id}><code>{row.header}</code></div>

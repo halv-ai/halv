@@ -500,6 +500,14 @@ test("GUI turn review of a long file keeps only nearby lines in the page and sti
   await expect(line(1)).toBeVisible();
   expect(await rows.count()).toBeLessThan(80);
   await expect(line(lineCount)).toHaveCount(0);
+  // Short lines still fill the box: tints, hover and the hunk header reach its edge.
+  const widths = await box.evaluate((el) => ({
+    box: el.clientWidth,
+    hunk: el.querySelector<HTMLElement>(".diff-hunk-header")!.offsetWidth,
+    row: el.querySelector<HTMLElement>(".diff-line")!.offsetWidth,
+    scroll: el.scrollWidth,
+  }));
+  expect(widths).toEqual({ box: widths.box, hunk: widths.box, row: widths.box, scroll: widths.box });
   // The spacers keep the full scroll height: 2,000 lines of 24 px and the hunk header.
   expect(await box.evaluate((el) => el.scrollHeight)).toBeGreaterThanOrEqual(lineCount * 24);
 
