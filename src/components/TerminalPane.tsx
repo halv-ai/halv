@@ -62,6 +62,11 @@ import { AccountRestartChip } from "./AccountRestartChip";
 import { TerminalLimitCard } from "./TerminalLimitCard";
 import { terminalLimitStore } from "../terminalLimitContinue";
 import { terminalStopping } from "../terminalStopping";
+import {
+  awaitTerminalAttachStage,
+  TerminalAttachTimeout,
+  type TerminalAttachStage,
+} from "../terminalAttach";
 
 type TerminalPaneProps = {
   active: boolean;
@@ -167,30 +172,17 @@ type TerminalWithRenderDimensions = Terminal & {
 };
 
 const MAX_TERMINAL_FIT_FOLLOW_UPS = 3;
-const TERMINAL_ATTACH_TIMEOUT_MS = 10_000;
 
-class TerminalAttachTimeout extends Error {}
-
-async function awaitTerminalAttach<T>(request: Promise<T>, signal: AbortSignal): Promise<T> {
-  let timer: number | undefined;
-  let cancel: () => void = () => undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    cancel = () => reject(new Error("Terminal attach cancelled"));
-    if (signal.aborted) {
-      cancel();
-      return;
-    }
-    signal.addEventListener("abort", cancel, { once: true });
-    timer = window.setTimeout(
-      () => reject(new TerminalAttachTimeout()),
-      TERMINAL_ATTACH_TIMEOUT_MS,
-    );
-  });
-  try {
-    return await Promise.race([request, deadline]);
-  } finally {
-    window.clearTimeout(timer);
-    signal.removeEventListener("abort", cancel);
+// The message names the attach step that did not finish, so a report of a
+// stuck pane tells where it stopped.
+function terminalAttachTimeoutMessage(t: Translate, timeout: TerminalAttachTimeout) {
+  switch (timeout.stage) {
+    case "listener":
+      return t("Halv could not subscribe to the terminal output in time.");
+    case "snapshot":
+      return t("The terminal service did not answer in time.");
+    case "replay":
+      return t("The terminal view did not finish drawing the terminal output in time.");
   }
 }
 
@@ -887,25 +879,25 @@ export function TerminalPane({
       attachingRef.current = false;
       setAttaching(false);
     } else {
-      const waitForAttach = <T,>(request: Promise<T>) =>
-        awaitTerminalAttach(request, attachLifetime.signal);
+      const waitForAttach = <T,>(request: Promise<T>, stage: TerminalAttachStage) =>
+        awaitTerminalAttachStage(request, stage, attachLifetime.signal);
       const replaySnapshot = async (chunk: string, prelude = false) => {
         replaying = true;
         replayingPrelude = prelude;
         try {
           await waitForAttach(new Promise<void>((resolve) => {
             terminal.write(chunk, resolve);
-          }));
+          }), "replay");
         } finally {
           replaying = false;
           replayingPrelude = false;
         }
       };
       const attach = async () => {
-        await waitForAttach(listenerReadyRef.current);
+        await waitForAttach(listenerReadyRef.current, "listener");
         if (!isCurrentAttach()) return;
         const readSnapshot = () =>
-          waitForAttach(ipc.terminal.attach({ sessionId: session.id }));
+          waitForAttach(ipc.terminal.attach({ sessionId: session.id }), "snapshot");
         let attached: TerminalAttach;
         try {
           attached = await readSnapshot();
@@ -981,9 +973,16 @@ export function TerminalPane({
       };
       void attach().catch((cause) => {
         if (!isCurrentAttach()) return;
-        const message = cause instanceof TerminalAttachTimeout
-          ? t("Timed out while connecting to the terminal.")
-          : errorMessage(cause);
+        let message: string;
+        if (cause instanceof TerminalAttachTimeout) {
+          message = terminalAttachTimeoutMessage(t, cause);
+          // The developer console keeps the step and the session for a report.
+          console.error(
+            `[terminal] attach of ${session.id} (${session.agentKind ?? "shell"}) stopped at the ${cause.stage} step after ${cause.timeoutMs} ms`,
+          );
+        } else {
+          message = errorMessage(cause);
+        }
         attachingRef.current = false;
         const pendingEvents = eventsAfterTerminalSnapshot(
           sequence,

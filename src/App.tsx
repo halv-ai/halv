@@ -7598,7 +7598,7 @@ function App() {
       ipc.terminal.attach({ sessionId }),
       new Promise<never>((_, reject) => {
         timer = window.setTimeout(
-          () => reject(new Error(t("Timed out while connecting to the terminal."))),
+          () => reject(new Error(t("The terminal service did not answer in time."))),
           waitMs,
         );
       }),
