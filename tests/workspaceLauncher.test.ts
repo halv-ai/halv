@@ -6,6 +6,8 @@ import {
   launcherFocusIndex,
   launcherItemKey,
   launcherItems,
+  newTaskChoosesProject,
+  projectChoiceOrder,
   workspaceLauncherShown,
 } from "../src/workspaceLauncher.ts";
 // @ts-expect-error Node's test runner needs the source extension.
@@ -92,6 +94,29 @@ test("only a Text conversation draft shows the composer on an empty strip", () =
   );
 });
 
+test("a New task draft whose row failed to save keeps its composer", () => {
+  assert.equal(
+    workspaceLauncherShown({
+      stripKeys: ["shell:1"],
+      composing: true,
+      textDraft: false,
+      draftSaveFailed: true,
+    }),
+    false,
+    "the composer shows the save error instead of the launcher",
+  );
+  assert.equal(
+    workspaceLauncherShown({
+      stripKeys: ["shell:1"],
+      composing: false,
+      textDraft: false,
+      draftSaveFailed: true,
+    }),
+    false,
+    "a strip that stopped composing shows its tab",
+  );
+});
+
 test("a strip with a tab or no strip shows no launcher", () => {
   assert.equal(
     workspaceLauncherShown({ stripKeys: ["conversation:a"], composing: false, textDraft: false }),
@@ -99,14 +124,64 @@ test("a strip with a tab or no strip shows no launcher", () => {
     "an existing conversation reopens in its tab",
   );
   assert.equal(
-    workspaceLauncherShown({ stripKeys: ["shell:a"], composing: true, textDraft: false }),
+    workspaceLauncherShown({ stripKeys: null, composing: true, textDraft: false }),
     false,
+    "the loose view has no workspace launcher",
   );
   assert.equal(
     workspaceLauncherShown({ stripKeys: null, composing: false, textDraft: false }),
     false,
     "no strip, no launcher",
   );
+});
+
+test("New task in a strip with tabs shows the launcher, not the chat composer (#855)", () => {
+  assert.equal(
+    workspaceLauncherShown({ stripKeys: ["shell:a"], composing: true, textDraft: false }),
+    true,
+  );
+  assert.equal(
+    workspaceLauncherShown({
+      stripKeys: ["conversation:a", "agent:b"],
+      composing: true,
+      textDraft: false,
+    }),
+    true,
+  );
+  // A draft that has text (a typed or prefilled command) keeps its composer.
+  assert.equal(
+    workspaceLauncherShown({
+      stripKeys: ["shell:a", "conversation:draft"],
+      composing: true,
+      draftConversation: true,
+      textDraft: false,
+    }),
+    false,
+  );
+  // "Text conversation" still opens the chat composer.
+  assert.equal(
+    workspaceLauncherShown({ stripKeys: ["shell:a"], composing: true, textDraft: true }),
+    false,
+  );
+});
+
+test("New task without a project asks for the project, never the chat (#855)", () => {
+  const base = { projectId: null, newTask: true, textDraft: false, workspaceTabs: true };
+  assert.equal(newTaskChoosesProject(base), true);
+  assert.equal(newTaskChoosesProject({ ...base, projectId: 4 }), false, "a project has its launcher");
+  assert.equal(newTaskChoosesProject({ ...base, textDraft: true }), false, "Text conversation is chat");
+  assert.equal(newTaskChoosesProject({ ...base, newTask: false }), false, "Quick chat stays chat");
+  assert.equal(newTaskChoosesProject({ ...base, workspaceTabs: false }), false);
+});
+
+test("the project choice lists the last opened projects first", () => {
+  const order = projectChoiceOrder([
+    { id: 1, name: "beta", lastOpenedAt: "2026-12-01T10:00:00Z" },
+    { id: 2, name: "alpha", lastOpenedAt: null },
+    { id: 3, name: "gamma", lastOpenedAt: "2026-12-10T10:00:00Z" },
+    { id: 4, name: "Aardvark" },
+  ]);
+  assert.deepEqual(order.map((project) => project.id), [3, 1, 4, 2]);
 });
 
 test("the arrow keys move through the launcher and wrap", () => {

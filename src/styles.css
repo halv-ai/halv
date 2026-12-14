@@ -6241,6 +6241,19 @@ a.diff-rail-pull-request-title:hover {
   background: rgb(var(--surface-base));
 }
 
+.project-launcher-avatar {
+  color: rgb(var(--content-primary));
+  font-size: var(--type-label);
+  font-weight: 600;
+}
+
+.project-launcher-avatar[data-color="peach"] { background: rgb(240 196 170 / 0.35); }
+.project-launcher-avatar[data-color="sage"] { background: rgb(188 205 175 / 0.35); }
+.project-launcher-avatar[data-color="lavender"] { background: rgb(205 191 215 / 0.35); }
+.project-launcher-avatar[data-color="sand"] { background: rgb(228 209 165 / 0.35); }
+.project-launcher-avatar[data-color="blue"] { background: rgb(177 199 211 / 0.35); }
+.project-launcher-avatar[data-color="rose"] { background: rgb(225 181 185 / 0.35); }
+
 .workspace-launcher-text {
   display: flex;
   min-width: 0;

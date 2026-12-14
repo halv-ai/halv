@@ -155,41 +155,152 @@ function draftModes(page: Page) {
   return page.evaluate(() => (window as unknown as { __draftModes: string[] }).__draftModes);
 }
 
+// A strip with a terminal tab, then New task: the launcher, not the chat
+// composer (#855).
 async function openNewTaskInTabbedStrip(page: Page) {
   await openWorkspaceTabsWithShells(page);
   await treeRow(page, "project:2").click();
   await launcherItem(page, "terminal").click();
   await expect(launcher(page)).toHaveCount(0);
   await page.getByRole("button", { name: /^New task/ }).first().click();
-  const composer = page.getByRole("textbox", { name: "Message" });
-  await expect(composer).toBeVisible();
-  const draftTab = strip(page).locator('.workspace-tab[data-draft="true"]');
-  await expect(draftTab).toHaveText("New task");
-  return { composer, draftTab };
+  await expect(launcher(page)).toBeVisible();
 }
 
-test("clearing a New task draft in a strip with tabs keeps the agent mode (#759)", async ({ page }) => {
-  const { composer, draftTab } = await openNewTaskInTabbedStrip(page);
+// A command prefill from that launcher: an agent draft in the composer.
+async function prefillModelCommand(page: Page) {
+  await page.keyboard.press("Meta+k");
+  await page.getByRole("combobox", { name: "Search commands" }).fill("model");
+  await page.locator("#halv-command-option-agent\\.model").click();
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await expect(composer).toBeVisible();
+  await expect(composer).toHaveText("/model");
+  return composer;
+}
+
+for (const how of ["button", "Cmd+N"] as const) {
+  test(`New task (${how}) in a strip with tabs opens the launcher, not the chat (#855)`, async ({ page }) => {
+    await openWorkspaceTabsWithShells(page);
+    await treeRow(page, "project:2").click();
+    await launcherItem(page, "terminal").click();
+    await expect(launcher(page)).toHaveCount(0);
+    const tabs = await tabKeys(page);
+    if (how === "button") {
+      await page.getByRole("button", { name: /^New task/ }).first().click();
+    } else {
+      await page.keyboard.press("Meta+n");
+    }
+    await expect(launcher(page)).toBeVisible();
+    await expect(launcher(page)).toContainText("Design System");
+    await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+    await expect(strip(page).locator('.workspace-tab[data-draft="true"]')).toHaveCount(0);
+    // The tabs of the strip stay, none of them shows.
+    expect(await tabKeys(page)).toEqual(tabs);
+    await expect(launcher(page).locator("[data-launcher-item^='agent:']").first()).toBeFocused();
+    await expect(launcherItem(page, "terminal")).toBeVisible();
+    await expect(launcherItem(page, "text")).toBeVisible();
+  });
+}
+
+test("Text conversation from New task in a strip with tabs opens the chat composer (#855)", async ({ page }) => {
+  await openNewTaskInTabbedStrip(page);
+  await launcherItem(page, "text").click();
+  await expect(launcher(page)).toHaveCount(0);
+  await expect(strip(page).locator('.workspace-tab[data-draft="true"]')).toHaveText(
+    "Text conversation",
+  );
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+});
+
+test("an agent draft from the New task launcher keeps the agent mode (#759, #855)", async ({ page }) => {
+  await openNewTaskInTabbedStrip(page);
   await recordDraftModes(page);
+  const composer = await prefillModelCommand(page);
   await composer.fill("first");
   await expect(activeTab(page)).toHaveText("first");
+  // Clearing an agent draft goes back to the launcher, as on an empty strip.
   await composer.fill("");
-  await expect(composer).toBeVisible();
-  await expect(draftTab).toHaveText("New task");
-  await composer.fill("second");
+  await expect(launcher(page)).toBeVisible();
+  const again = await prefillModelCommand(page);
+  await again.fill("second");
   await expect(activeTab(page)).toHaveText("second");
   expect(await draftModes(page)).toEqual(["agent", "agent"]);
 });
 
-test("a failed save of a New task draft keeps the agent mode (#759)", async ({ page }) => {
-  const { composer, draftTab } = await openNewTaskInTabbedStrip(page);
+test("a failed save of a New task draft keeps the composer, the error and the agent mode (#759, #855)", async ({ page }) => {
+  await openNewTaskInTabbedStrip(page);
   await recordDraftModes(page, true);
+  // The prefill's row is the creation that fails.
+  const composer = await prefillModelCommand(page);
+  // The row failed to save: the composer stays with the text that failed
+  // and the error, instead of going back to the launcher.
+  await expect(page.getByText("draft save failed")).toBeVisible();
+  await expect(launcher(page)).toHaveCount(0);
+  await expect(composer).toBeVisible();
+  await expect(composer).toHaveText("/model");
+  // The next edit saves the draft again, still as an agent draft.
   await composer.fill("first");
-  await expect(draftTab).toHaveText("New task");
-  await composer.fill("");
-  await composer.fill("second");
-  await expect(activeTab(page)).toHaveText("second");
+  await expect(activeTab(page)).toHaveText("first");
   expect(await draftModes(page)).toEqual(["agent", "agent"]);
+});
+
+for (const via of ["button", "shortcut"] as const) {
+  test(`New task by ${via} after a failed draft save opens the launcher (#855)`, async ({ page }) => {
+    await openNewTaskInTabbedStrip(page);
+    await recordDraftModes(page, true);
+    await prefillModelCommand(page);
+    await expect(page.getByText("draft save failed")).toBeVisible();
+    if (via === "button") {
+      await page.getByRole("button", { name: /^New task/ }).first().click();
+    } else {
+      await page.keyboard.press("Meta+n");
+    }
+    await expect(launcher(page)).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+  });
+}
+
+test("clearing the text kept after a failed draft save goes back to the launcher (#855)", async ({ page }) => {
+  await openNewTaskInTabbedStrip(page);
+  await recordDraftModes(page, true);
+  const composer = await prefillModelCommand(page);
+  await expect(page.getByText("draft save failed")).toBeVisible();
+  await expect(composer).toHaveText("/model");
+  await composer.fill("");
+  await expect(launcher(page)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+});
+
+test("New task without a project asks for the project, never the chat (#855)", async ({ page }) => {
+  await openWorkspaceTabsWithShells(page);
+  // Quick chat leaves the project: a chat without a project.
+  await page.keyboard.press("Meta+Alt+n");
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  await page.keyboard.press("Meta+n");
+  const choice = page.locator("[data-project-launcher]");
+  await expect(choice).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+  await expect(choice.locator("[data-launcher-item^='project:']").first()).toBeFocused();
+  await expect(choice.locator('[data-launcher-item="new-project"]')).toBeVisible();
+  await expect(choice.locator('[data-launcher-item="text"]')).toBeVisible();
+  await expect(choice).toHaveScreenshot("project-launcher-dark.png");
+  // A project row opens the launcher of that project.
+  await choice.locator('[data-launcher-item="project:2"]').click();
+  await expect(choice).toHaveCount(0);
+  await expect(launcher(page)).toBeVisible();
+  await expect(launcher(page).locator("[data-launcher-item^='agent:']").first()).toBeVisible();
+});
+
+test("Text conversation from the project choice opens a chat without a project (#855)", async ({ page }) => {
+  await openWorkspaceTabsWithShells(page);
+  await page.keyboard.press("Meta+Alt+n");
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  // The sidebar button of a chat without a project reads "New chat".
+  await page.getByRole("button", { name: /^New (task|chat)/ }).first().click();
+  const choice = page.locator("[data-project-launcher]");
+  await expect(choice).toBeVisible();
+  await choice.locator('[data-launcher-item="text"]').click();
+  await expect(choice).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
 });
 
 test("a command prefill on the launcher opens the composer with the command", async ({ page }) => {

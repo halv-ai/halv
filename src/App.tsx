@@ -385,7 +385,13 @@ import { RecentTabSwitcher, type RecentTabItem } from "./components/RecentTabSwi
 import type { WorkspaceTabMenuAction } from "./components/WorkspaceTabContextMenu";
 import { WorkspaceRunButton } from "./components/WorkspaceRunButton";
 import { WorkspaceLauncher } from "./components/WorkspaceLauncher";
-import { launcherItems, workspaceLauncherShown } from "./workspaceLauncher";
+import { ProjectLauncher } from "./components/ProjectLauncher";
+import {
+  launcherItems,
+  newTaskChoosesProject,
+  projectChoiceOrder,
+  workspaceLauncherShown,
+} from "./workspaceLauncher";
 import {
   adoptionPlan,
   adoptionWorkspace,
@@ -1351,6 +1357,14 @@ function App() {
   // while the draft composes.
   const [textDraft, setTextDraft] = useState(false);
   const textDraftRef = useRef(false);
+  // The draft row of a New task failed to save: its composer stays with
+  // the error instead of going back to the launcher. It holds only while
+  // the draft composes.
+  const [draftSaveFailed, setDraftSaveFailed] = useState(false);
+  // "New task" without a project asks for the project first (#855). It
+  // holds while the loose view composes a new task.
+  const [projectChoice, setProjectChoice] = useState(false);
+  const projectChoiceRef = useRef(false);
   // Drafts created from "Text conversation": removing one restores that
   // origin, so an agent draft stays an agent draft (#759).
   const textDraftConversationIdsRef = useRef(new Set<string>());
@@ -2112,6 +2126,8 @@ function App() {
 
   function createConversationDraft(value: string) {
     const conversationId = window.crypto.randomUUID();
+    // A new attempt: clearing its text goes back to the launcher again.
+    setDraftSaveFailed(false);
     const projectId = selectedProjectIdRef.current;
     const hasProject = projectId !== null;
     const mode = modeForComposerDraft(proMode && hasProject, textDraftRef.current);
@@ -2166,6 +2182,8 @@ function App() {
       }).catch((error) => {
       const draftIsVisible = currentConversationIdRef.current === conversationId &&
         draftVisit === currentChatVisit();
+      // Keep the composer, its text and the error on screen (#855).
+      if (draftIsVisible) setDraftSaveFailed(true);
       removeDraftConversation(conversationId);
       // Report a failed creation in the composer that initiated it. A normal
       // draft removal does not carry the draft's banner into that composer.
@@ -2251,6 +2269,10 @@ function App() {
       scheduleConversationDraftSave(conversationId, resolved);
     } else if (resolved.trim()) {
       createConversationDraft(resolved);
+    } else {
+      // The text kept after a failed save was cleared: nothing is left to
+      // save, so the composer goes back to the launcher (#855).
+      setDraftSaveFailed(false);
     }
     setDraftState(resolved);
   }
@@ -4683,14 +4705,36 @@ function App() {
   const launcherShown = workspaceLauncherShown({
     stripKeys: strip?.keys ?? null,
     composing: composingNow,
+    draftConversation:
+      navigation.kind === "workspace" && Boolean(navigation.draftConversationId),
     textDraft,
+    draftSaveFailed,
   });
   // A text conversation holds only while its draft composes.
   useEffect(() => {
     if (composingNow) return;
     textDraftRef.current = false;
     setTextDraft(false);
+    setDraftSaveFailed(false);
   }, [composingNow]);
+  // The project choice holds only while the loose view composes (#855).
+  const looseComposing = navigation.kind === "loose" && navigation.conversationId === null;
+  const projectLauncherShown = projectChoice && looseComposing && featureFlags.workspaceTabs;
+  useEffect(() => {
+    if (looseComposing) return;
+    projectChoiceRef.current = false;
+    setProjectChoice(false);
+  }, [looseComposing]);
+  const projectChoices = useMemo(
+    () =>
+      projectChoiceOrder(projects).map((project) => ({
+        id: project.id,
+        name: project.name,
+        rootPath: project.rootPath,
+        avatar: projectAvatar(project),
+      })),
+    [projects],
+  );
   // The agent names of the strip: the "+" menu and the hover card. Orca's
   // names, but Claude shows as "Claude Code".
   const tabAgentLabel = (kind: string) =>
@@ -6743,6 +6787,24 @@ function App() {
         return;
       }
 
+      // New task and Quick chat also work from a focused terminal (#855). A
+      // terminal never gets Cmd, so only Cmd chords pass; Ctrl chords stay
+      // with the shell.
+      if (event.metaKey && !event.ctrlKey) {
+        if (matches("task.new")) {
+          event.preventDefault();
+          setSettingsOpen(false);
+          startNewConversation();
+          return;
+        }
+        if (matches("task.quick_chat")) {
+          event.preventDefault();
+          setSettingsOpen(false);
+          void handleSelectProject(null);
+          return;
+        }
+      }
+
       if (
         event.target instanceof Element &&
         event.target.closest("[data-terminal-root]")
@@ -7155,7 +7217,13 @@ function App() {
       updateSelectedProjectId(null);
       setProjectSwitcherOpen(false);
       setProjectError(null);
-      if (currentConversationIdRef.current !== null) {
+      // Quick chat is a chat without a project, also from a workspace whose
+      // visible tab is a shell and from the project choice.
+      if (
+        currentConversationIdRef.current !== null ||
+        navigationRef.current.kind === "workspace" ||
+        projectChoiceRef.current
+      ) {
         startNewConversationForProject(null);
       }
       return;
@@ -9949,7 +10017,7 @@ function App() {
 
   function startNewConversationForProject(
     projectId: number | null,
-    options: { text?: boolean } = {},
+    options: { text?: boolean; newTask?: boolean } = {},
   ) {
     setDotOpen(false);
     beginNavigation();
@@ -9957,6 +10025,16 @@ function App() {
     resetChatVisit(chatVisitRef.current.key);
     textDraftRef.current = options.text === true;
     setTextDraft(textDraftRef.current);
+    // A failed save belongs to the composer it left: New task opens the
+    // launcher again (#855).
+    setDraftSaveFailed(false);
+    projectChoiceRef.current = newTaskChoosesProject({
+      projectId,
+      newTask: options.newTask === true,
+      textDraft: textDraftRef.current,
+      workspaceTabs: featureFlagStore.getSnapshot().workspaceTabs,
+    });
+    setProjectChoice(projectChoiceRef.current);
     pendingConversationNavigationRef.current = null;
     const pendingNewTurn = conversationTurnState(null)?.pendingNewTurn;
     if (anySendPending && pendingNewTurn) {
@@ -9967,6 +10045,11 @@ function App() {
     // The draft tab shows the composer: the user types next.
     if (featureFlagStore.getSnapshot().workspaceTabs) {
       setComposerFocusSignal((current) => current + 1);
+      // A launcher that mounts with this render missed the signal: send
+      // it once more after the frame, so its first row takes the focus.
+      if (!textDraftRef.current) {
+        window.requestAnimationFrame(() => setComposerFocusSignal((current) => current + 1));
+      }
     }
     setMessages([]);
     setDraft("");
@@ -9986,15 +10069,26 @@ function App() {
     setTaskFindOpen(false);
   }
 
+  // "New task" (the button, Cmd+N, the command): the launcher of the
+  // selected project, or the project choice without one (#855).
+  // The ref, not the state: the shortcut handler keeps an older closure,
+  // and New task must open the launcher of the project selected now.
   function startNewConversation() {
-    startNewConversationForProject(selectedProjectId);
+    startNewConversationForProject(selectedProjectIdRef.current, { newTask: true });
+  }
+
+  // A project row of the project choice: that project's launcher.
+  async function chooseNewTaskProject(projectId: number) {
+    await handleSelectProject(projectId);
+    if (selectedProjectIdRef.current !== projectId) return;
+    startNewConversationForProject(projectId, { newTask: true });
   }
 
   // "Text conversation" (ADR 0020): the composer of the visible workspace
   // starts a chat conversation, also in Pro mode. The user picks the agent
   // and the model in the composer, as before Pro mode.
   function startTextConversation() {
-    startNewConversationForProject(selectedProjectId, { text: true });
+    startNewConversationForProject(selectedProjectIdRef.current, { text: true });
     focusVisibleTab();
   }
 
@@ -12015,6 +12109,7 @@ function App() {
   }
 
   const denseChat = workspaceView === "chat" && !showProTerminalSurface && !launcherShown &&
+    !projectLauncherShown &&
     (navigation.kind === "loose" || (!featureFlags.workspaceTabs &&
       (!featureFlags.projectTree || currentConversation?.mode === "chat")));
   const denseWorkspaceChat = featureFlags.workspaceTabs && navigation.kind !== "loose" &&
@@ -13261,6 +13356,14 @@ function App() {
                   projectName={launcherProject?.name ?? null}
                   workspaceLabel={stripWorkspaceLabel}
                 />
+              ) : projectLauncherShown ? (
+                <ProjectLauncher
+                  focusSignal={composerFocusSignal}
+                  onNewProject={() => void startNewProject()}
+                  onProject={(projectId) => void chooseNewTaskProject(projectId)}
+                  onText={startTextConversation}
+                  projects={projectChoices}
+                />
               ) : chatBodyLoading ? (
                 // A tab switch never shows the messages of the previous
                 // conversation. The note shows only for a slow load.
@@ -13497,7 +13600,8 @@ function App() {
         {showProTerminalSurface ||
         showFirstRunCard ||
         guidedTaskPhase === "prepared" ||
-        launcherShown ? null : (
+        launcherShown ||
+        projectLauncherShown ? null : (
           <ChatComposer
           attachments={draftAttachments}
           agentBackend={currentConversation?.agentBackend ?? null}
