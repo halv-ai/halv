@@ -11170,6 +11170,51 @@ mod tests {
     }
 
     #[test]
+    fn conversation_access_mode_is_per_conversation_and_survives_reopen() {
+        let path = test_db_path("conversation-access-mode");
+        let storage = Storage::open(&path).expect("storage should open");
+        let full = storage
+            .ensure_conversation(None, "Full access", "gpt-5.5", None)
+            .expect("conversation should create");
+        let ask = storage
+            .ensure_conversation(None, "Ask first", "gpt-5.5", None)
+            .expect("conversation should create");
+        storage
+            .set_conversation_approval_policy(&ask, Some("ask"))
+            .expect("ask should save");
+        assert_eq!(
+            storage
+                .set_conversation_approval_policy(&full, Some("skip_all"))
+                .expect("full access should save")
+                .approval_policy_override
+                .as_deref(),
+            Some("skip_all")
+        );
+        assert!(storage
+            .set_conversation_approval_policy(&full, Some("everything"))
+            .is_err());
+
+        drop(storage);
+        let reopened = Storage::open(&path).expect("storage should reopen");
+        assert_eq!(
+            reopened
+                .conversation_approval_policy_override(&full)
+                .expect("override should load")
+                .as_deref(),
+            Some("skip_all")
+        );
+        assert_eq!(
+            reopened
+                .conversation_approval_policy_override(&ask)
+                .expect("override should load")
+                .as_deref(),
+            Some("ask")
+        );
+        drop(reopened);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn conversation_mode_persists_and_rejects_invalid_values() {
         let path = test_db_path("conversation-mode");
         let storage = Storage::open(&path).expect("storage should open");

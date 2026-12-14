@@ -1,5 +1,6 @@
 import type { NotificationPermissionState } from "../types";
 import type {
+  AgentCapabilities,
   AgentMemory,
   AnalyticsConsent,
   AnalyticsConsentAsked,
@@ -650,12 +651,32 @@ function harnessSessionStorage() {
 
 function createHarnessRuntime(selection: HarnessSelection) {
   const state = createFixtureState(selection.definition.fixture);
+  applyHarnessApprovalPolicies(state);
   const transport = new FixtureTransport(state);
   const mock: UxAuditHarnessMock = {
     invoke: (command, args = {}) => transport.invokeHarness(command, args),
     subscribe: (event, handler) => transport.subscribe(event, handler),
   };
   return { mock, router: transport, runtime: transport, state };
+}
+
+// A spec can pin a conversation's access before the app loads, as a guided
+// task pins its conversation read-only (#832).
+function applyHarnessApprovalPolicies(state: HarnessFixtureState) {
+  if (typeof window === "undefined") return;
+  const policies = (
+    window as Window & {
+      __harnessConversationApprovalPolicies?: Record<string, unknown>;
+    }
+  ).__harnessConversationApprovalPolicies;
+  if (!policies) return;
+  for (const conversation of state.conversations) {
+    if (Object.prototype.hasOwnProperty.call(policies, conversation.id)) {
+      conversation.approvalPolicyOverride = normalizeApprovalPolicy(
+        policies[conversation.id],
+      );
+    }
+  }
 }
 
 function suppressBrowserNotifications() {
@@ -2211,8 +2232,13 @@ export class FixtureTransport implements Transport {
           return clone(this.claudeCliInstalled ? CLAUDE_CLI_CATALOG : CHAT_MODELS);
         }
         return clone(CHAT_MODELS);
-      case "chat_agent_capabilities":
-        return clone(AGENT_CAPABILITIES);
+      case "chat_agent_capabilities": {
+        // A spec can stand in a machine without the sandbox (#832).
+        const harness = window as Window & {
+          __harnessAgentCapabilities?: AgentCapabilities;
+        };
+        return clone(harness.__harnessAgentCapabilities ?? AGENT_CAPABILITIES);
+      }
       case "chat_list_turn_diffs": {
         const conversationId = stringArg(args, "conversationId");
         const harness = window as Window & {

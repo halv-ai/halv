@@ -5320,6 +5320,13 @@ function App() {
     conversationDefaultsRef.current.approvalPolicy,
     composerProject?.trustLevel ?? null,
   );
+  // A guided task pins its conversation to read-only access. The composer
+  // shows that access locked, and /mode cannot change it either.
+  const accessModeLocked =
+    currentConversation?.approvalPolicyOverride === "read_only";
+  const accessModeLockedReason = t(
+    "This conversation stays read-only. Start a new conversation to choose another access mode.",
+  );
   const agentModeAvailable = agentCapabilities?.sandboxAvailable ?? false;
   const agentModeStatus =
     agentCapabilities?.message ?? t("Checking sandbox availability");
@@ -10100,6 +10107,10 @@ function App() {
 
   async function handleAgentModeChange(enabled: boolean): Promise<boolean> {
     setChatError(null);
+    if (accessModeLocked) {
+      setChatError(accessModeLockedReason);
+      return false;
+    }
     if (!enabled) {
       if (currentConversationIdRef.current) {
         try {
@@ -10319,9 +10330,12 @@ function App() {
         setConversations((current) => upsertConversation(current, summary));
         await loadConversations();
       } else {
+        // A new conversation takes the draft's policy when it is created.
         setDraftApprovalPolicy(policy);
       }
-      await persistConversationDefaults({ approvalPolicy: policy });
+      // The access mode belongs to this conversation alone. Saving it as the
+      // global default would also move every conversation that has no
+      // policy of its own (#832).
       return true;
     } catch (error) {
       setChatError(errorMessage(error));
@@ -10332,6 +10346,12 @@ function App() {
   async function handleChatModeChange(
     mode: Exclude<ChatMode, "legacy_restricted">,
   ): Promise<boolean> {
+    // Checked before the Chat path: turning Agent off would leave a locked
+    // read-only conversation stuck in Chat (#832).
+    if (accessModeLocked) {
+      setChatError(accessModeLockedReason);
+      return false;
+    }
     if (mode === "chat") {
       return handleAgentModeChange(false);
     }
@@ -13485,6 +13505,7 @@ function App() {
           agentModeAvailable={agentModeAvailable}
           agentModeStatus={agentModeStatus}
           approvalPolicy={effectiveApprovalPolicy}
+          accessLockedReason={accessModeLocked ? accessModeLockedReason : null}
           workflowMode={activeWorkflowMode}
           cancelAndRevertPending={cancelAndRevertPending}
           commands={activeCommandRegistry}

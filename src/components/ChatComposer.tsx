@@ -78,6 +78,11 @@ type ChatComposerProps = {
   agentModeAvailable: boolean;
   agentModeStatus: string;
   approvalPolicy: ApprovalPolicy;
+  /**
+   * Why this conversation's access mode cannot change (a guided task pins it
+   * read-only). Null when the mode can change.
+   */
+  accessLockedReason?: string | null;
   workflowMode: WorkflowMode;
   proxyDown: boolean;
   sendPending: boolean;
@@ -415,6 +420,7 @@ export function ChatComposer({
   agentModeAvailable,
   agentModeStatus,
   approvalPolicy,
+  accessLockedReason = null,
   workflowMode,
   proxyDown,
   sendPending,
@@ -569,7 +575,17 @@ export function ChatComposer({
     : null;
   const chatMode = chatModeFor(agentMode, approvalPolicy);
   const conversationModeKey = currentConversationId ?? "new-thread";
-  const accessLabel = composerModeAccessLabelTranslated(chatMode, t);
+  const accessLocked = accessLockedReason !== null;
+  const accessLabel = accessLocked && chatMode !== "chat"
+    ? t("Read-only")
+    : composerModeAccessLabelTranslated(chatMode, t);
+  // Agent access needs a project and the sandbox. Without them every Agent
+  // option stays visible but disabled, with the reason.
+  const agentAccessUnavailableReason = !currentProject
+    ? t("Choose a project before enabling Agent tools.")
+    : !agentModeAvailable
+      ? agentModeStatus
+      : null;
   const inputRoute = useMemo(
     () =>
       workflowMode === "plan"
@@ -917,7 +933,7 @@ export function ChatComposer({
 
   useEffect(() => {
     setModeMenuOpen(false);
-  }, [chatMode, sendPending, workflowMode]);
+  }, [chatMode, currentConversationId, sendPending, workflowMode]);
 
   useEffect(() => {
     if (chatMode !== "chat" && chatMode !== "legacy_restricted") {
@@ -1091,7 +1107,7 @@ export function ChatComposer({
   }
 
   function selectAgentSegment() {
-    if (!currentProject || !agentModeAvailable || sendPending) {
+    if (!currentProject || !agentModeAvailable || sendPending || accessLocked) {
       return;
     }
     const effectiveMode = chatModeFor(true, approvalPolicy);
@@ -1847,12 +1863,11 @@ export function ChatComposer({
                         <div className="my-1 border-t border-surface-border/25" />
                         {(["chat", "sandbox", "on_failure", "ask", "full_access"] as const).map((mode) => {
                           const option = composerModePresentationLabel("default", mode, t);
-                          const disabled = mode !== "chat" && (!currentProject || !agentModeAvailable);
-                          const disabledReason = !currentProject
-                            ? t("Choose a project before enabling Agent tools.")
-                            : !agentModeAvailable
-                              ? agentModeStatus
-                              : null;
+                          const disabled =
+                            accessLocked ||
+                            (mode !== "chat" && agentAccessUnavailableReason !== null);
+                          const disabledReason =
+                            accessLockedReason ?? agentAccessUnavailableReason;
                           return (
                             <button
                               aria-selected="false"
@@ -1887,9 +1902,10 @@ export function ChatComposer({
                       <button
                         aria-checked={chatMode === "chat"}
                         aria-label={t("Chat")}
-                        disabled={sendPending}
+                        disabled={sendPending || accessLocked}
                         onClick={() => void selectComposerMode("default", "chat")}
                         role="radio"
+                        title={accessLockedReason ?? undefined}
                         type="button"
                       >
                         {t("Chat")}
@@ -1897,15 +1913,17 @@ export function ChatComposer({
                       <button
                         aria-checked={chatMode !== "chat"}
                         aria-label={t("Agent")}
-                        disabled={!currentProject || !agentModeAvailable || sendPending}
+                        disabled={
+                          agentAccessUnavailableReason !== null ||
+                          sendPending ||
+                          accessLocked
+                        }
                         onClick={selectAgentSegment}
                         role="radio"
                         title={
-                          !currentProject
-                            ? t("Choose a project before enabling Agent tools.")
-                            : !agentModeAvailable
-                              ? agentModeStatus
-                              : undefined
+                          accessLockedReason ??
+                          agentAccessUnavailableReason ??
+                          undefined
                         }
                         type="button"
                       >
@@ -1921,21 +1939,30 @@ export function ChatComposer({
                             access: accessLabel,
                           })}
                           className={`chat-composer__control font-semibold ${
-                            chatMode === "full_access"
-                              ? "border-danger/25 bg-danger/10 text-danger"
-                              : chatMode === "legacy_restricted"
-                                ? "border-warning/30 bg-warning-surface/55 text-warning"
-                                : "border-accent/25 bg-accent/10 text-accent"
+                            accessLocked
+                              ? "border-warning/30 bg-warning-surface/55 text-warning disabled:cursor-not-allowed"
+                              : chatMode === "full_access"
+                                ? "border-danger/25 bg-danger/10 text-danger"
+                                : chatMode === "legacy_restricted"
+                                  ? "border-warning/30 bg-warning-surface/55 text-warning"
+                                  : "border-accent/25 bg-accent/10 text-accent"
                           }`}
-                          disabled={sendPending}
+                          data-access-mode={accessLocked ? "locked" : chatMode}
+                          disabled={sendPending || accessLocked}
                           onClick={() => {
                             setResponseMenuOpen(false);
                             setModeMenuOpen((open) => !open);
                           }}
+                          title={accessLockedReason ?? undefined}
                           type="button"
                         >
+                          {chatMode === "full_access" && !accessLocked ? (
+                            <span aria-hidden>⚠</span>
+                          ) : null}
                           <span>{accessLabel}</span>
-                          <span aria-hidden className="text-meta">▾</span>
+                          <span aria-hidden className="text-meta">
+                            {accessLocked ? "🔒" : "▾"}
+                          </span>
                         </button>
                         {modeMenuOpen ? (
                           <div
@@ -1946,16 +1973,24 @@ export function ChatComposer({
                             {(["sandbox", "on_failure", "ask", "full_access"] as const).map((mode) => {
                               const option = composerModePresentationLabel("default", mode, t);
                               const selected = chatMode === mode;
+                              const disabled = !selected && agentAccessUnavailableReason !== null;
                               return (
                                 <button
                                   aria-selected={selected}
-                                  className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors focus:bg-surface-raised ${
-                                    selected ? "bg-accent/10 text-accent" : "hover:bg-surface-raised hover:text-content-primary"
+                                  className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors focus:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-45 ${
+                                    selected
+                                      ? mode === "full_access"
+                                        ? "bg-danger/10 text-danger"
+                                        : "bg-accent/10 text-accent"
+                                      : mode === "full_access"
+                                        ? "text-danger hover:bg-danger/10"
+                                        : "hover:bg-surface-raised hover:text-content-primary"
                                   }`}
+                                  disabled={disabled}
                                   key={mode}
                                   onClick={() => void selectComposerMode("default", mode)}
                                   role="option"
-                                  title={option.description}
+                                  title={disabled ? agentAccessUnavailableReason ?? undefined : option.description}
                                   type="button"
                                 >
                                   <span className="w-3 pt-0.5 text-center" aria-hidden>{selected ? "✓" : ""}</span>
@@ -1963,7 +1998,9 @@ export function ChatComposer({
                                     <span className="block font-semibold">
                                       {composerModeAccessLabelTranslated(mode, t)}
                                     </span>
-                                    <span className="mt-0.5 block text-meta text-content-muted">{option.description}</span>
+                                    <span className="mt-0.5 block text-meta text-content-muted">
+                                      {disabled ? agentAccessUnavailableReason : option.description}
+                                    </span>
                                   </span>
                                 </button>
                               );
