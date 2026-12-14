@@ -62,6 +62,7 @@ export type CommandHandlerContext = {
   openKeyboardShortcuts: () => void;
   openExtensions: () => void;
   openAutomations: () => void;
+  openImportSessions: () => void;
   toggleTerminal: () => void;
   openShell: () => void;
   openReview: () => void;
@@ -744,6 +745,18 @@ export const commandRegistry: CommandRegistryEntry[] = [
     },
   },
   {
+    id: "application.import-sessions",
+    name: "import-sessions",
+    argsHint: "",
+    description: "Resume Claude Code or Codex sessions started in this project outside Halv.",
+    category: "Application",
+    aliases: ["import", "resume"],
+    keywords: ["claude", "codex", "history", "sessions", "resume"],
+    handler({ openImportSessions }) {
+      openImportSessions();
+    },
+  },
+  {
     id: "application.keyboard-shortcuts",
     name: "shortcuts",
     argsHint: "",
@@ -964,6 +977,8 @@ export function commandDescriptionLabel(
       return t("Schedule local work or hand tasks to Halv Cloud.");
     case "Manage skills, plugins, and MCP servers.":
       return t("Manage skills, plugins, and MCP servers.");
+    case "Resume Claude Code or Codex sessions started in this project outside Halv.":
+      return t("Resume Claude Code or Codex sessions started in this project outside Halv.");
     case "Find, customize, or reset keyboard shortcuts.":
       return t("Find, customize, or reset keyboard shortcuts.");
     case "Open application settings.":

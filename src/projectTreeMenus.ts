@@ -110,6 +110,8 @@ export function workspaceRowMenu(
     available: boolean;
     /** Workspace tabs: "New agent here" opens an agent tab. */
     agentTabs: boolean;
+    /** "Import sessions…" resumes a CLI session in an agent tab (#834). */
+    importSessions?: boolean;
   },
   platform: MenuPlatform,
   t: Translate,
@@ -120,6 +122,7 @@ export function workspaceRowMenu(
   return tidyMenu([
     ...(workspace.agentTabs ? [item("new-agent", t("New agent here"), unavailable)] : []),
     item("new-terminal", t("New terminal here"), unavailable),
+    ...(workspace.importSessions ? [item("import-sessions", t("Import sessions…"), unavailable)] : []),
     SEPARATOR,
     item("open-file-manager", fileManagerLabel(platform, t), unavailable),
     item("open-editor", t("Open in editor"), unavailable),

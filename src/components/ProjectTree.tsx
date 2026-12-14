@@ -603,6 +603,9 @@ export type ProjectTreeActions = {
   /** Workspace tabs only. */
   newAgentHere: ((workspaceId: string) => Promise<void>) | null;
   newTerminalHere: (projectId: number, workspaceId: string) => Promise<void>;
+  /** "Import sessions…": the CLI sessions of the workspace from outside
+   *  Halv (#834). Workspace tabs only. */
+  importSessionsHere: ((workspaceId: string) => Promise<void>) | null;
   openWorkspaceIn: (workspaceId: string, target: "fileManager" | "editor") => Promise<void>;
   setWorkspacePinned: (workspaceId: string, pinned: boolean) => Promise<void>;
   /** The status of one workspace, with its changes and conversations. */
@@ -942,6 +945,7 @@ export function ProjectTree<T extends TreeTerminal>({
         pinned: workspace.pinned,
         available: workspace.available,
         agentTabs: actions.newAgentHere !== null,
+        importSessions: actions.importSessionsHere !== null,
       },
       platform,
       t,
@@ -963,6 +967,8 @@ export function ProjectTree<T extends TreeTerminal>({
           return run(() => actions.newAgentHere?.(workspace.id));
         case "new-terminal":
           return run(() => actions.newTerminalHere(project.project.id, workspace.id));
+        case "import-sessions":
+          return run(() => actions.importSessionsHere?.(workspace.id));
         case "open-file-manager":
           return run(() => actions.openWorkspaceIn(workspace.id, "fileManager"));
         case "open-editor":
