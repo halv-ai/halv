@@ -63,10 +63,17 @@ export function workspaceLauncherShown(input: {
   draftConversation?: boolean;
   /** The draft that composes came from "Text conversation". */
   textDraft: boolean;
+  /**
+   * The draft's row failed to save: the composer keeps its text and shows
+   * the error instead of going back to the launcher.
+   */
+  draftSaveFailed?: boolean;
 }) {
   if (input.stripKeys === null) return false;
   // "New task" before any text: the launcher, whatever the strip holds.
-  if (input.composing && !input.draftConversation) return !input.textDraft;
+  if (input.composing && !input.draftConversation && !input.draftSaveFailed) {
+    return !input.textDraft;
+  }
   // A draft with text keeps its composer, as a tab of the strip.
   if (input.composing) return false;
   return input.stripKeys.length === 0;

@@ -1357,6 +1357,10 @@ function App() {
   // while the draft composes.
   const [textDraft, setTextDraft] = useState(false);
   const textDraftRef = useRef(false);
+  // The draft row of a New task failed to save: its composer stays with
+  // the error instead of going back to the launcher. It holds only while
+  // the draft composes.
+  const [draftSaveFailed, setDraftSaveFailed] = useState(false);
   // "New task" without a project asks for the project first (#855). It
   // holds while the loose view composes a new task.
   const [projectChoice, setProjectChoice] = useState(false);
@@ -2122,6 +2126,8 @@ function App() {
 
   function createConversationDraft(value: string) {
     const conversationId = window.crypto.randomUUID();
+    // A new attempt: clearing its text goes back to the launcher again.
+    setDraftSaveFailed(false);
     const projectId = selectedProjectIdRef.current;
     const hasProject = projectId !== null;
     const mode = modeForComposerDraft(proMode && hasProject, textDraftRef.current);
@@ -2176,6 +2182,8 @@ function App() {
       }).catch((error) => {
       const draftIsVisible = currentConversationIdRef.current === conversationId &&
         draftVisit === currentChatVisit();
+      // Keep the composer, its text and the error on screen (#855).
+      if (draftIsVisible) setDraftSaveFailed(true);
       removeDraftConversation(conversationId);
       // Report a failed creation in the composer that initiated it. A normal
       // draft removal does not carry the draft's banner into that composer.
@@ -4696,12 +4704,14 @@ function App() {
     draftConversation:
       navigation.kind === "workspace" && Boolean(navigation.draftConversationId),
     textDraft,
+    draftSaveFailed,
   });
   // A text conversation holds only while its draft composes.
   useEffect(() => {
     if (composingNow) return;
     textDraftRef.current = false;
     setTextDraft(false);
+    setDraftSaveFailed(false);
   }, [composingNow]);
   // The project choice holds only while the loose view composes (#855).
   const looseComposing = navigation.kind === "loose" && navigation.conversationId === null;

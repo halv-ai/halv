@@ -94,6 +94,29 @@ test("only a Text conversation draft shows the composer on an empty strip", () =
   );
 });
 
+test("a New task draft whose row failed to save keeps its composer", () => {
+  assert.equal(
+    workspaceLauncherShown({
+      stripKeys: ["shell:1"],
+      composing: true,
+      textDraft: false,
+      draftSaveFailed: true,
+    }),
+    false,
+    "the composer shows the save error instead of the launcher",
+  );
+  assert.equal(
+    workspaceLauncherShown({
+      stripKeys: ["shell:1"],
+      composing: false,
+      textDraft: false,
+      draftSaveFailed: true,
+    }),
+    false,
+    "a strip that stopped composing shows its tab",
+  );
+});
+
 test("a strip with a tab or no strip shows no launcher", () => {
   assert.equal(
     workspaceLauncherShown({ stripKeys: ["conversation:a"], composing: false, textDraft: false }),

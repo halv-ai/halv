@@ -222,6 +222,23 @@ test("an agent draft from the New task launcher keeps the agent mode (#759, #855
   expect(await draftModes(page)).toEqual(["agent", "agent"]);
 });
 
+test("a failed save of a New task draft keeps the composer, the error and the agent mode (#759, #855)", async ({ page }) => {
+  await openNewTaskInTabbedStrip(page);
+  await recordDraftModes(page, true);
+  const composer = await prefillModelCommand(page);
+  await composer.fill("first");
+  // The row failed to save: the composer stays with its text and the
+  // error, instead of going back to the launcher.
+  await expect(page.getByText("draft save failed")).toBeVisible();
+  await expect(launcher(page)).toHaveCount(0);
+  await expect(composer).toBeVisible();
+  await expect(composer).toHaveText("first");
+  // The next edit saves the draft again, still as an agent draft.
+  await composer.fill("second");
+  await expect(activeTab(page)).toHaveText("second");
+  expect(await draftModes(page)).toEqual(["agent", "agent"]);
+});
+
 test("New task without a project asks for the project, never the chat (#855)", async ({ page }) => {
   await openWorkspaceTabsWithShells(page);
   // Quick chat leaves the project: a chat without a project.
