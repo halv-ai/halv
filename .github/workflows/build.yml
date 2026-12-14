@@ -21,6 +21,13 @@ env:
   LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
+    - A workspace without tabs now opens on the terminal launcher, with Pro mode on or off: at start, when you open a project, for New task, and after you close the last tab. The chat composer opens there only when you choose Text conversation.
+    - New project at the top of the sidebar picks a folder, adds the project, and opens its launcher.
+    - The Codex tab no longer stays on "Opening terminal…" when Codex exits near the start of the session. The pane shows the exit code, the output, and the option to open a shell.
+    - In a conversation that went on in the GUI after its terminal exited, switching back to the terminal now opens a new terminal instead of doing nothing.
+    - A saved Claude Code pane resumes on the Claude account you selected for it, after a cold restore or Resume. If Halv cannot confirm a safe resume on that account, it keeps the pane and its history instead of switching accounts.
+
+    ## 1.0.9
     - When Codex or another CLI exits while a terminal pane is still attaching, the pane no longer stays on "Opening terminal…". Halv clears the loading state and keeps the exit error visible.
 
     ## 1.0.8
