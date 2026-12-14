@@ -79,7 +79,9 @@ type TerminalPaneProps = {
   title: string;
   savingsHeadline?: ReactNode;
   onActivate: () => void;
-  onAttached: (sessionId: string) => void;
+  /** The snapshot names the process state at attach. A process that ended
+   *  before the pane listened reports its end only here. */
+  onAttached: (sessionId: string, snapshot: TerminalSession) => void;
   onAttachError: (sessionId: string, message: string) => void;
   onClose: () => void;
   onCycleTab: (offset: -1 | 1) => void;
@@ -965,7 +967,7 @@ export function TerminalPane({
         if (!isCurrentAttach()) return;
         setSceneComplete(true);
         setAttaching(false);
-        callbacksRef.current.onAttached(session.id);
+        callbacksRef.current.onAttached(session.id, attached.session);
         // A menu, a dialog or a tab rename that opened during the attach
         // keeps the focus.
         if (

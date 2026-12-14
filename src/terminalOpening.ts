@@ -31,12 +31,14 @@ export function openPlainTerminalSession(
 
 export type TerminalOpeningState =
   | { phase: "idle" }
-  | { phase: "opening" }
+  // `since` is the start time in milliseconds. A session created before it
+  // belongs to an earlier opening and cannot settle this one.
+  | { phase: "opening"; since?: number }
   | { phase: "attached" }
   | { phase: "error"; message: string };
 
 export type TerminalOpeningEvent =
-  | { type: "start" }
+  | { type: "start"; at?: number }
   | { type: "attach" }
   | { type: "fail"; message: string }
   | { type: "clear" };
@@ -47,7 +49,11 @@ export function reduceTerminalOpening(
   state: TerminalOpeningState,
   event: TerminalOpeningEvent,
 ): TerminalOpeningState {
-  if (event.type === "start") return { phase: "opening" };
+  if (event.type === "start") {
+    return event.at === undefined
+      ? { phase: "opening" }
+      : { phase: "opening", since: event.at };
+  }
   if (event.type === "attach") {
     return state.phase === "opening" ? { phase: "attached" } : state;
   }
@@ -66,6 +72,85 @@ export function terminalOpeningNotice(state: TerminalOpeningState) {
   }
   if (state.phase === "error") {
     return `Terminal failed to open — ${state.message}`;
+  }
+  return null;
+}
+
+export type TerminalOpeningMap = Record<string, TerminalOpeningState>;
+
+/** Moves the opening state of a draft turn to the conversation that the
+ *  response named. The pane of that conversation can attach or fail before
+ *  the response arrives. A settled target keeps its result, so the move
+ *  never puts a finished opening back to "opening". */
+export function moveTerminalOpeningState(
+  current: TerminalOpeningMap,
+  fromId: string,
+  toId: string,
+): TerminalOpeningMap {
+  if (fromId === toId) return current;
+  const pending = current[fromId];
+  if (!pending || pending.phase === "idle") return current;
+  const next = { ...current };
+  delete next[fromId];
+  const target = current[toId];
+  const targetSettled =
+    target?.phase === "attached" || target?.phase === "error";
+  if (!(targetSettled && pending.phase === "opening")) next[toId] = pending;
+  return next;
+}
+
+export type TerminalOpeningSession = {
+  status: string;
+  createdAt?: string | null;
+  exitCode?: number | null;
+};
+
+/** The most time an opening waits on a live session before it gives the
+ *  surface to the pane. The pane shows its own attach state and errors. */
+export const TERMINAL_OPENING_DEADLINE_MS = 30_000;
+
+const ENDED_SESSION_STATUSES = new Set(["exited", "failed"]);
+// The Rust clock and the webview clock are the same machine clock. The
+// margin covers the rounding of the session timestamp.
+const SESSION_CLOCK_MARGIN_MS = 2_000;
+
+/** Tells whether a session was created by this opening, not an earlier
+ *  one. A session without a usable time counts as current. */
+export function terminalOpeningSessionIsCurrent(
+  state: TerminalOpeningState,
+  createdAt: string | null | undefined,
+) {
+  if (state.phase !== "opening" || state.since === undefined) return true;
+  const created = createdAt ? Date.parse(createdAt) : Number.NaN;
+  return !Number.isFinite(created) || created >= state.since - SESSION_CLOCK_MARGIN_MS;
+}
+
+/** Settles an opening from the agent session that it started. A session
+ *  that ended before the pane attached fails the opening, so the surface
+ *  shows the terminal output and its exit code instead of a spinner. An
+ *  opening that outlives its deadline hands the surface to the pane. */
+export function settleTerminalOpening(
+  state: TerminalOpeningState,
+  session: TerminalOpeningSession | null,
+  now: number,
+  exitedMessage: string,
+): TerminalOpeningEvent | null {
+  if (state.phase !== "opening") return null;
+  const since = state.since;
+  if (session && ENDED_SESSION_STATUSES.has(session.status)) {
+    if (terminalOpeningSessionIsCurrent(state, session.createdAt)) {
+      return { type: "fail", message: exitedMessage };
+    }
+  }
+  // Without a session the request that creates it still runs. Its own
+  // result or error settles the opening.
+  if (
+    session &&
+    !ENDED_SESSION_STATUSES.has(session.status) &&
+    since !== undefined &&
+    now - since >= TERMINAL_OPENING_DEADLINE_MS
+  ) {
+    return { type: "attach" };
   }
   return null;
 }
