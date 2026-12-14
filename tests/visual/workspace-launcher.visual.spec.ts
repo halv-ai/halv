@@ -245,7 +245,9 @@ test("New task without a project asks for the project, never the chat (#855)", a
 test("Text conversation from the project choice opens a chat without a project (#855)", async ({ page }) => {
   await openWorkspaceTabsWithShells(page);
   await page.keyboard.press("Meta+Alt+n");
-  await page.getByRole("button", { name: /^New task/ }).first().click();
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  // The sidebar button of a chat without a project reads "New chat".
+  await page.getByRole("button", { name: /^New (task|chat)/ }).first().click();
   const choice = page.locator("[data-project-launcher]");
   await expect(choice).toBeVisible();
   await choice.locator('[data-launcher-item="text"]').click();

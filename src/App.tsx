@@ -6773,13 +6773,22 @@ function App() {
         return;
       }
 
-      // New task also works from a focused terminal (#855). A terminal never
-      // gets Cmd, so only the Cmd chord passes; Ctrl+N stays with the shell.
-      if (matches("task.new") && event.metaKey && !event.ctrlKey) {
-        event.preventDefault();
-        setSettingsOpen(false);
-        startNewConversation();
-        return;
+      // New task and Quick chat also work from a focused terminal (#855). A
+      // terminal never gets Cmd, so only Cmd chords pass; Ctrl chords stay
+      // with the shell.
+      if (event.metaKey && !event.ctrlKey) {
+        if (matches("task.new")) {
+          event.preventDefault();
+          setSettingsOpen(false);
+          startNewConversation();
+          return;
+        }
+        if (matches("task.quick_chat")) {
+          event.preventDefault();
+          setSettingsOpen(false);
+          void handleSelectProject(null);
+          return;
+        }
       }
 
       if (
