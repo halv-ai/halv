@@ -156,6 +156,8 @@
     "allow-project-commit",
     "allow-project-push",
     "allow-project-ship-status",
+    "allow-project-ship-step",
+    "allow-project-pull-request-status",
     "allow-project-search-files",
     "allow-project-review-snapshot",
     "allow-project-git-root-for-path",

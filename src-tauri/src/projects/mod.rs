@@ -49,6 +49,84 @@ pub struct ProjectShipStatus {
     pub staged: bool,
 }
 
+/// One step of the diff rail's Ship action.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ShipStep {
+    Commit,
+    Push,
+    PullRequest,
+}
+
+/// The result of one Ship step.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShipStepResult {
+    /// The branch that the step used.
+    pub branch: String,
+    /// The git or gh output. Empty when the step was skipped.
+    pub detail: String,
+    /// The commit step had no staged changes or no message.
+    pub skipped: bool,
+    /// The pull request step found an open pull request for the branch.
+    pub reused: bool,
+    /// The pull request step needs the GitHub CLI, installed and signed in.
+    pub needs_github_cli: bool,
+    pub pull_request: Option<PullRequestStatus>,
+}
+
+impl ShipStepResult {
+    fn new(branch: &str, detail: impl Into<String>) -> Self {
+        Self {
+            branch: branch.to_string(),
+            detail: detail.into(),
+            skipped: false,
+            reused: false,
+            needs_github_cli: false,
+            pull_request: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PullRequestState {
+    Draft,
+    Open,
+    Merged,
+    Closed,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PullRequestReview {
+    Approved,
+    ChangesRequested,
+    ReviewRequired,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestChecks {
+    pub passed: u32,
+    pub failed: u32,
+    pub pending: u32,
+}
+
+/// The pull request of the current branch, from `gh pr view --json`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestStatus {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub state: PullRequestState,
+    pub checks: PullRequestChecks,
+    pub review: PullRequestReview,
+    pub head_ref_name: String,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectReviewSnapshot {
@@ -328,6 +406,45 @@ pub async fn project_ship_status(
         .map_err(|error| format!("failed to read the ship status: {error}"))?
 }
 
+/// Runs one step of Ship (commit, push, open pull request) at the exact
+/// registered root. The diff rail calls the steps in order, so it can show
+/// the progress of each step and keep the result of the steps before a
+/// failure. Each step refuses the default branch and a detached HEAD.
+#[tauri::command]
+pub async fn project_ship_step(
+    storage: tauri::State<'_, Storage>,
+    id: i64,
+    workspace_id: Option<String>,
+    expected_root: String,
+    step: ShipStep,
+    message: Option<String>,
+) -> ProjectResult<ShipStepResult> {
+    let root = ship_status_root(&storage, id, workspace_id.as_deref(), &expected_root)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        run_ship_step(&root, step, message.as_deref(), &exec::github_cli_program())
+    })
+    .await
+    .map_err(|error| format!("failed to run the ship step: {error}"))?
+}
+
+/// Reads the pull request of the current branch with gh. `None` means that
+/// the branch has no pull request, or that gh cannot tell (missing, signed
+/// out, detached HEAD). This command does not change the repository.
+#[tauri::command]
+pub async fn project_pull_request_status(
+    storage: tauri::State<'_, Storage>,
+    id: i64,
+    workspace_id: Option<String>,
+    expected_root: String,
+) -> ProjectResult<Option<PullRequestStatus>> {
+    let root = ship_status_root(&storage, id, workspace_id.as_deref(), &expected_root)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        read_branch_pull_request(&root, &exec::github_cli_program())
+    })
+    .await
+    .map_err(|error| format!("failed to read the pull request: {error}"))?
+}
+
 fn ship_status_root(
     storage: &Storage,
     id: i64,
@@ -455,6 +572,464 @@ fn git_failure(prefix: &str, output: &std::process::Output) -> String {
         format!("{prefix} with status {}", output.status)
     } else {
         format!("{prefix}: {detail}")
+    }
+}
+
+/// The error of a Ship step on the default branch or a detached HEAD. The
+/// diff rail shows a translated message for it.
+pub(crate) const SHIP_REQUIRES_BRANCH: &str = "ship_requires_branch";
+/// The error of a Ship step in a repository without an `origin` remote.
+pub(crate) const SHIP_REQUIRES_REMOTE: &str = "ship_requires_remote";
+/// The error of a Ship step when neither `origin/HEAD` nor the remote tells
+/// the default branch. Ship cannot prove it is not on that branch.
+pub(crate) const SHIP_UNKNOWN_DEFAULT_BRANCH: &str = "ship_unknown_default_branch";
+/// The error of the commit step with staged changes and no commit message.
+pub(crate) const SHIP_REQUIRES_MESSAGE: &str = "ship_requires_message";
+/// The error of a Ship step on a branch with no commit ahead of the default
+/// branch and nothing to commit.
+pub(crate) const SHIP_NOTHING_TO_SHIP: &str = "ship_nothing_to_ship";
+const DEFAULT_BRANCH_READ_TIMEOUT: Duration = Duration::from_secs(20);
+const DEFAULT_BRANCH_OUTPUT_LIMIT_BYTES: usize = 64 * 1024;
+const PULL_REQUEST_JSON_FIELDS: &str =
+    "number,title,url,state,isDraft,statusCheckRollup,reviewDecision,headRefName";
+const PULL_REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(20);
+const PULL_REQUEST_CREATE_TIMEOUT: Duration = Duration::from_secs(60);
+const PULL_REQUEST_OUTPUT_LIMIT_BYTES: usize = 512 * 1024;
+const PULL_REQUEST_TITLE_LIMIT: usize = 300;
+
+/// Returns the current branch. Ship refuses a detached HEAD and a directory
+/// outside a repository. `ship_requires_default_branch` refuses the default
+/// branch once the origin check passed.
+fn ship_branch(root: &Path) -> ProjectResult<String> {
+    let status = exec::git_status(root);
+    if !status.is_git_repo {
+        return Err("not a git repository".to_string());
+    }
+    status
+        .branch
+        .ok_or_else(|| SHIP_REQUIRES_BRANCH.to_string())
+}
+
+/// Ship pushes to `origin`. Check it first, so a repository without that
+/// remote fails before the commit step instead of between commit and push.
+fn ship_requires_origin(root: &Path) -> ProjectResult<()> {
+    let output = exec::managed_git_command(root)?
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .map_err(|error| format!("failed to read the origin remote: {error}"))?;
+    if output.status.success() && !output.stdout.trim_ascii().is_empty() {
+        Ok(())
+    } else {
+        Err(SHIP_REQUIRES_REMOTE.to_string())
+    }
+}
+
+/// The default branch of `origin`: `origin/HEAD` when the clone has it, else
+/// the HEAD that the remote reports. A repository made with `git init` and
+/// `git remote add` has no `origin/HEAD`, and its default branch need not be
+/// main or master, so Ship never guesses it from the local branch names.
+fn ship_default_branch(root: &Path) -> ProjectResult<String> {
+    let output = exec::managed_git_command(root)?
+        .args(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+        .output()
+        .map_err(|error| format!("failed to read origin/HEAD: {error}"))?;
+    if output.status.success() {
+        let target = String::from_utf8_lossy(&output.stdout);
+        if let Some(branch) = target.trim().strip_prefix("refs/remotes/origin/") {
+            if !branch.is_empty() {
+                return Ok(branch.to_string());
+            }
+        }
+    }
+    let mut command = exec::managed_git_command(root)?;
+    command
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["ls-remote", "--symref", "origin", "HEAD"]);
+    let output = exec::run_process_with_limits(
+        command,
+        DEFAULT_BRANCH_READ_TIMEOUT,
+        DEFAULT_BRANCH_OUTPUT_LIMIT_BYTES,
+    )
+    .map_err(|_| SHIP_UNKNOWN_DEFAULT_BRANCH.to_string())?;
+    if !output.status.success() {
+        return Err(SHIP_UNKNOWN_DEFAULT_BRANCH.to_string());
+    }
+    parse_remote_head(&String::from_utf8_lossy(&output.output))
+        .ok_or_else(|| SHIP_UNKNOWN_DEFAULT_BRANCH.to_string())
+}
+
+/// Reads `ref: refs/heads/<branch>\tHEAD` from `git ls-remote --symref`.
+fn parse_remote_head(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let (target, name) = line.strip_prefix("ref: ")?.split_once('\t')?;
+        if name.trim() != "HEAD" {
+            return None;
+        }
+        let branch = target.trim().strip_prefix("refs/heads/")?;
+        (!branch.is_empty()).then(|| branch.to_string())
+    })
+}
+
+/// Refuses the default branch of `origin`, and returns it.
+fn ship_requires_default_branch(root: &Path, branch: &str) -> ProjectResult<String> {
+    let default_branch = ship_default_branch(root)?;
+    if default_branch == branch {
+        return Err(SHIP_REQUIRES_BRANCH.to_string());
+    }
+    Ok(default_branch)
+}
+
+/// The number of commits of HEAD that `origin/<default>` lacks, or `None`
+/// when the clone has no such remote-tracking branch.
+fn commits_ahead_of(root: &Path, default_branch: &str) -> ProjectResult<Option<u64>> {
+    let base = format!("refs/remotes/origin/{default_branch}");
+    let known = exec::managed_git_command(root)?
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("{base}^{{commit}}"))
+        .output()
+        .map_err(|error| format!("failed to read {base}: {error}"))?;
+    if !known.status.success() {
+        return Ok(None);
+    }
+    let output = exec::managed_git_command(root)?
+        .args(["rev-list", "--count"])
+        .arg(format!("{base}..HEAD"))
+        .output()
+        .map_err(|error| format!("failed to count the branch commits: {error}"))?;
+    if !output.status.success() {
+        return Err(git_failure("failed to count the branch commits", &output));
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .map(Some)
+        .map_err(|_| "git returned an invalid commit count".to_string())
+}
+
+fn run_ship_step(
+    root: &Path,
+    step: ShipStep,
+    message: Option<&str>,
+    gh: &OsStr,
+) -> ProjectResult<ShipStepResult> {
+    let branch = ship_branch(root)?;
+    ship_requires_origin(root)?;
+    let default_branch = ship_requires_default_branch(root, &branch)?;
+    match step {
+        ShipStep::Commit => {
+            let message = message.map(str::trim).unwrap_or_default();
+            if read_ship_status(root)?.staged {
+                // Never skip staged changes silently and ship without them.
+                if message.is_empty() {
+                    return Err(SHIP_REQUIRES_MESSAGE.to_string());
+                }
+                let detail = commit_staged_changes(root, message)?;
+                return Ok(ShipStepResult::new(&branch, detail));
+            }
+            // Nothing to commit. Stop before the push when the branch has no
+            // commit for a pull request either.
+            if commits_ahead_of(root, &default_branch)? == Some(0) {
+                return Err(SHIP_NOTHING_TO_SHIP.to_string());
+            }
+            Ok(ShipStepResult {
+                skipped: true,
+                ..ShipStepResult::new(&branch, "")
+            })
+        }
+        // `push_current_branch` sets the upstream and never forces.
+        ShipStep::Push => Ok(ShipStepResult::new(&branch, push_current_branch(root)?)),
+        ShipStep::PullRequest => open_pull_request(root, &branch, gh),
+    }
+}
+
+/// Reuses the open pull request of the branch, or creates a draft one with
+/// `gh pr create --draft --fill`. gh takes the title and body from the
+/// commits, so no user text reaches gh.
+fn open_pull_request(root: &Path, branch: &str, gh: &OsStr) -> ProjectResult<ShipStepResult> {
+    let needs_github_cli = || ShipStepResult {
+        needs_github_cli: true,
+        ..ShipStepResult::new(branch, "")
+    };
+    let reuse = |pull_request: PullRequestStatus| {
+        let url = pull_request.url.clone();
+        ShipStepResult {
+            reused: true,
+            pull_request: Some(pull_request),
+            ..ShipStepResult::new(branch, url)
+        }
+    };
+    match view_pull_request(root, gh)? {
+        GhPullRequest::Unavailable => return Ok(needs_github_cli()),
+        GhPullRequest::Found(pull_request) if is_open_for_branch(&pull_request, branch) => {
+            return Ok(reuse(pull_request));
+        }
+        GhPullRequest::Found(_) | GhPullRequest::Missing => {}
+    }
+
+    let mut command = gh_command(root, gh)?;
+    command.args(["pr", "create", "--draft", "--fill"]);
+    let output = match exec::run_process_with_limits(
+        command,
+        PULL_REQUEST_CREATE_TIMEOUT,
+        PULL_REQUEST_OUTPUT_LIMIT_BYTES,
+    ) {
+        Ok(output) => output,
+        Err(error) if gh_did_not_start(&error) => return Ok(needs_github_cli()),
+        Err(error) => return Err(format!("gh pr create {error}")),
+    };
+    let text = String::from_utf8_lossy(&output.output).trim().to_string();
+    if !output.status.success() {
+        if gh_is_signed_out(&text) {
+            return Ok(needs_github_cli());
+        }
+        // gh found no commit between the default branch and this branch.
+        if gh_found_no_commits(&text) {
+            return Err(SHIP_NOTHING_TO_SHIP.to_string());
+        }
+        // Another client opened the pull request after the read above.
+        if text.to_ascii_lowercase().contains("already exists") {
+            if let GhPullRequest::Found(pull_request) = view_pull_request(root, gh)? {
+                if is_open_for_branch(&pull_request, branch) {
+                    return Ok(reuse(pull_request));
+                }
+            }
+        }
+        return Err(if text.is_empty() {
+            format!("gh pr create failed with status {}", output.status)
+        } else {
+            format!("gh pr create failed: {text}")
+        });
+    }
+    let pull_request = match view_pull_request(root, gh) {
+        Ok(GhPullRequest::Found(pull_request)) => Some(pull_request),
+        _ => None,
+    };
+    let detail = pull_request
+        .as_ref()
+        .map(|pull_request| pull_request.url.clone())
+        .or_else(|| text.lines().last().map(str::to_string))
+        .unwrap_or_default();
+    Ok(ShipStepResult {
+        pull_request,
+        ..ShipStepResult::new(branch, detail)
+    })
+}
+
+fn is_open_for_branch(pull_request: &PullRequestStatus, branch: &str) -> bool {
+    pull_request.head_ref_name == branch
+        && matches!(
+            pull_request.state,
+            PullRequestState::Open | PullRequestState::Draft
+        )
+}
+
+fn read_branch_pull_request(root: &Path, gh: &OsStr) -> ProjectResult<Option<PullRequestStatus>> {
+    // gh cannot find a pull request for a detached HEAD.
+    let has_branch = exec::git_status(root).branch.is_some();
+    if !has_branch {
+        return Ok(None);
+    }
+    Ok(match view_pull_request(root, gh)? {
+        GhPullRequest::Found(pull_request) => Some(pull_request),
+        GhPullRequest::Missing | GhPullRequest::Unavailable => None,
+    })
+}
+
+#[derive(Debug)]
+enum GhPullRequest {
+    Found(PullRequestStatus),
+    /// The current branch has no pull request.
+    Missing,
+    /// gh is missing or signed out.
+    Unavailable,
+}
+
+/// Prepares gh like `exec::create_draft_pr`: no shell, the hardened git
+/// environment, and no prompts, so a signed-out gh fails instead of waiting.
+fn gh_command(root: &Path, gh: &OsStr) -> ProjectResult<Command> {
+    let mut command = Command::new(gh);
+    command.current_dir(root);
+    exec::harden_git_environment(&mut command)?;
+    command
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("GH_SPINNER_DISABLED", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("NO_COLOR", "1");
+    Ok(command)
+}
+
+/// Reads the pull request of the current branch, with a timeout and an
+/// output cap.
+fn view_pull_request(root: &Path, gh: &OsStr) -> ProjectResult<GhPullRequest> {
+    let mut command = gh_command(root, gh)?;
+    command.args(["pr", "view", "--json", PULL_REQUEST_JSON_FIELDS]);
+    let output = match exec::run_process_with_limits(
+        command,
+        PULL_REQUEST_READ_TIMEOUT,
+        PULL_REQUEST_OUTPUT_LIMIT_BYTES,
+    ) {
+        Ok(output) => output,
+        Err(error) if gh_did_not_start(&error) => return Ok(GhPullRequest::Unavailable),
+        Err(error) => return Err(format!("gh pr view {error}")),
+    };
+    let text = String::from_utf8_lossy(&output.output);
+    if !output.status.success() {
+        let lower = text.to_ascii_lowercase();
+        if lower.contains("no pull requests found") {
+            return Ok(GhPullRequest::Missing);
+        }
+        if gh_is_signed_out(&text) {
+            return Ok(GhPullRequest::Unavailable);
+        }
+        return Err(format!("gh pr view failed: {}", text.trim()));
+    }
+    if output.truncated {
+        return Err("gh pr view returned more output than Halv reads".to_string());
+    }
+    parse_pull_request_json(&text).map(GhPullRequest::Found)
+}
+
+fn gh_found_no_commits(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("could not find any commits between") || lower.contains("no commits between")
+}
+
+fn gh_did_not_start(error: &str) -> bool {
+    error.starts_with("could not start")
+}
+
+fn gh_is_signed_out(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "gh auth login",
+        "not logged in",
+        "authentication required",
+        "http 401",
+        "bad credentials",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhPullRequestJson {
+    number: u64,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    is_draft: bool,
+    #[serde(default)]
+    status_check_rollup: Option<Vec<GhCheckJson>>,
+    #[serde(default)]
+    review_decision: Option<String>,
+    #[serde(default)]
+    head_ref_name: String,
+}
+
+/// A `CheckRun` (status, conclusion) or a `StatusContext` (state).
+#[derive(Debug, Default, Deserialize)]
+struct GhCheckJson {
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    conclusion: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+}
+
+fn parse_pull_request_json(text: &str) -> ProjectResult<PullRequestStatus> {
+    // The bounded output joins stdout and stderr. gh writes the object to
+    // stdout and can write a warning line to stderr.
+    let json = match (text.find('{'), text.rfind('}')) {
+        (Some(start), Some(end)) if start < end => &text[start..=end],
+        _ => return Err("gh pr view returned no pull request".to_string()),
+    };
+    let raw: GhPullRequestJson = serde_json::from_str(json)
+        .map_err(|error| format!("gh pr view returned unreadable JSON: {error}"))?;
+    let state = match raw.state.to_ascii_uppercase().as_str() {
+        "MERGED" => PullRequestState::Merged,
+        "CLOSED" => PullRequestState::Closed,
+        _ if raw.is_draft => PullRequestState::Draft,
+        _ => PullRequestState::Open,
+    };
+    let review = match raw
+        .review_decision
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_uppercase()
+        .as_str()
+    {
+        "APPROVED" => PullRequestReview::Approved,
+        "CHANGES_REQUESTED" => PullRequestReview::ChangesRequested,
+        "REVIEW_REQUIRED" => PullRequestReview::ReviewRequired,
+        _ => PullRequestReview::None,
+    };
+    let mut checks = PullRequestChecks::default();
+    for check in raw.status_check_rollup.unwrap_or_default() {
+        match check_outcome(&check) {
+            CheckOutcome::Passed => checks.passed += 1,
+            CheckOutcome::Failed => checks.failed += 1,
+            CheckOutcome::Pending => checks.pending += 1,
+        }
+    }
+    Ok(PullRequestStatus {
+        number: raw.number,
+        title: raw.title.chars().take(PULL_REQUEST_TITLE_LIMIT).collect(),
+        // The rail opens only a GitHub web address.
+        url: if raw.url.starts_with("https://") {
+            raw.url
+        } else {
+            String::new()
+        },
+        state,
+        checks,
+        review,
+        head_ref_name: raw.head_ref_name,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckOutcome {
+    Passed,
+    Failed,
+    Pending,
+}
+
+const FAILED_CHECK_CONCLUSIONS: [&str; 6] = [
+    "FAILURE",
+    "CANCELLED",
+    "TIMED_OUT",
+    "ACTION_REQUIRED",
+    "STARTUP_FAILURE",
+    "ERROR",
+];
+
+fn upper_or_empty(value: &Option<String>) -> String {
+    value.as_deref().unwrap_or_default().to_ascii_uppercase()
+}
+
+fn check_outcome(check: &GhCheckJson) -> CheckOutcome {
+    let state = upper_or_empty(&check.state);
+    if !state.is_empty() {
+        return match state.as_str() {
+            "SUCCESS" => CheckOutcome::Passed,
+            "PENDING" | "EXPECTED" => CheckOutcome::Pending,
+            _ => CheckOutcome::Failed,
+        };
+    }
+    let conclusion = upper_or_empty(&check.conclusion);
+    if upper_or_empty(&check.status) != "COMPLETED" || conclusion.is_empty() {
+        CheckOutcome::Pending
+    } else if FAILED_CHECK_CONCLUSIONS.contains(&conclusion.as_str()) {
+        CheckOutcome::Failed
+    } else {
+        CheckOutcome::Passed
     }
 }
 
@@ -2437,6 +3012,489 @@ mod tests {
         assert_test_git(&remote, &["show-ref", "--verify", &refname]);
 
         let _ = fs::remove_dir_all(base);
+    }
+
+    /// A repository on `main`, pushed to a bare `origin`, with a staged
+    /// change. Returns (base, root, remote).
+    fn ship_sandbox(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        ship_sandbox_on(name, "main")
+    }
+
+    /// Like `ship_sandbox`, with `default_branch` as the default branch of
+    /// the project and of `origin`. Like a repository made with `git init`
+    /// and `git remote add`, the clone has no `origin/HEAD`.
+    fn ship_sandbox_on(name: &str, default_branch: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let base = test_path(name);
+        let root = base.join("project");
+        let remote = base.join("remote.git");
+        fs::create_dir_all(&root).expect("project root should create");
+        fs::create_dir_all(&remote).expect("remote root should create");
+        assert_test_git(&root, &["init", "-q", "-b", default_branch]);
+        assert_test_git(&root, &["config", "user.email", "halv@example.invalid"]);
+        assert_test_git(&root, &["config", "user.name", "Halv Tests"]);
+        assert_test_git(&remote, &["init", "--bare", "-q", "-b", default_branch]);
+        fs::write(root.join("tracked.txt"), "base\n").expect("base file should write");
+        assert_test_git(&root, &["add", "tracked.txt"]);
+        assert_test_git(&root, &["commit", "-qm", "initial"]);
+        let remote_path = remote.to_string_lossy().to_string();
+        assert_test_git(&root, &["remote", "add", "origin", &remote_path]);
+        assert_test_git(&root, &["push", "-q", "origin", default_branch]);
+        fs::write(root.join("tracked.txt"), "changed\n").expect("change should write");
+        assert_test_git(&root, &["add", "tracked.txt"]);
+        (base, root, remote)
+    }
+
+    fn test_git_text(root: &Path, args: &[&str]) -> String {
+        String::from_utf8_lossy(&run_test_git(root, args).stdout)
+            .trim()
+            .to_string()
+    }
+
+    /// A gh stand-in. `pr view` finds no pull request until `pr create`
+    /// ran; `pr create` appends its arguments to `create.log`.
+    #[cfg(unix)]
+    fn fake_gh(directory: &Path, branch: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        fs::create_dir_all(directory).expect("fake gh directory should create");
+        let state = directory.to_string_lossy();
+        let pull_request = serde_json::json!({
+            "number": 7,
+            "title": "Ship from the thread",
+            "url": "https://github.com/example/halv/pull/7",
+            "state": "OPEN",
+            "isDraft": true,
+            "headRefName": branch,
+            "reviewDecision": "REVIEW_REQUIRED",
+            "statusCheckRollup": [
+                { "__typename": "CheckRun", "status": "IN_PROGRESS", "conclusion": "" },
+                { "__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS" }
+            ]
+        });
+        let script = format!(
+            "#!/bin/sh\n\
+             case \"$1 $2\" in\n\
+             'pr view')\n\
+               if [ -f '{state}/created' ]; then printf '%s\\n' '{pull_request}'; exit 0; fi\n\
+               echo 'no pull requests found for branch \"{branch}\"' >&2; exit 1 ;;\n\
+             'pr create')\n\
+               echo \"$@\" >> '{state}/create.log'; : > '{state}/created'\n\
+               echo 'https://github.com/example/halv/pull/7'; exit 0 ;;\n\
+             esac\n\
+             exit 2\n"
+        );
+        let path = directory.join("gh");
+        fs::write(&path, script).expect("fake gh should write");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+            .expect("fake gh should be executable");
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ship_commits_pushes_and_opens_one_pull_request() {
+        let (base, root, remote) = ship_sandbox("ship-sequence");
+        assert_test_git(&root, &["checkout", "-q", "-b", "feature/ship"]);
+        let gh_dir = base.join("gh");
+        let gh = fake_gh(&gh_dir, "feature/ship");
+        let gh = gh.as_os_str();
+
+        let commit = run_ship_step(&root, ShipStep::Commit, Some("  ship it  "), gh)
+            .expect("the commit step should commit");
+        assert_eq!(commit.branch, "feature/ship");
+        assert!(!commit.skipped);
+        assert_eq!(
+            test_git_text(&root, &["log", "-1", "--pretty=%s"]),
+            "ship it"
+        );
+
+        let push = run_ship_step(&root, ShipStep::Push, None, gh)
+            .expect("the push step should push the feature branch");
+        assert!(!push.skipped);
+        assert_eq!(
+            test_git_text(&remote, &["rev-parse", "refs/heads/feature/ship"]),
+            test_git_text(&root, &["rev-parse", "HEAD"])
+        );
+        assert_eq!(
+            test_git_text(&root, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
+            "origin/feature/ship"
+        );
+
+        let opened = run_ship_step(&root, ShipStep::PullRequest, None, gh)
+            .expect("the pull request step should open a pull request");
+        assert!(!opened.reused);
+        assert!(!opened.needs_github_cli);
+        let pull_request = opened.pull_request.expect("a pull request");
+        assert_eq!(pull_request.number, 7);
+        assert_eq!(pull_request.state, PullRequestState::Draft);
+        assert_eq!(
+            pull_request.checks,
+            PullRequestChecks {
+                passed: 1,
+                failed: 0,
+                pending: 1,
+            }
+        );
+        assert_eq!(
+            fs::read_to_string(gh_dir.join("create.log")).expect("create should log"),
+            "pr create --draft --fill\n"
+        );
+
+        // A second Ship reuses the pull request and skips the empty commit.
+        let commit = run_ship_step(&root, ShipStep::Commit, Some("again"), gh)
+            .expect("an empty commit step should skip");
+        assert!(commit.skipped);
+        let reused = run_ship_step(&root, ShipStep::PullRequest, None, gh)
+            .expect("the pull request step should reuse the open PR");
+        assert!(reused.reused);
+        assert_eq!(reused.detail, "https://github.com/example/halv/pull/7");
+        assert_eq!(
+            fs::read_to_string(gh_dir.join("create.log"))
+                .expect("create should log")
+                .lines()
+                .count(),
+            1
+        );
+        assert_eq!(
+            read_branch_pull_request(&root, gh)
+                .expect("status should read")
+                .map(|pull_request| pull_request.number),
+            Some(7)
+        );
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn ship_refuses_the_default_branch_and_a_detached_head() {
+        let (base, root, remote) = ship_sandbox("ship-default-branch");
+        let head = test_git_text(&root, &["rev-parse", "HEAD"]);
+        let gh = OsStr::new("/nonexistent/halv-gh");
+        for step in [ShipStep::Commit, ShipStep::Push, ShipStep::PullRequest] {
+            assert_eq!(
+                run_ship_step(&root, step, Some("must not commit"), gh),
+                Err(SHIP_REQUIRES_BRANCH.to_string())
+            );
+        }
+        assert_test_git(&root, &["checkout", "-q", "--detach"]);
+        assert_eq!(
+            run_ship_step(&root, ShipStep::Commit, Some("must not commit"), gh),
+            Err(SHIP_REQUIRES_BRANCH.to_string())
+        );
+        // No commit, no push: the change stays staged, and origin keeps main.
+        assert_eq!(test_git_text(&root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(
+            test_git_text(&root, &["diff", "--cached", "--name-only"]),
+            "tracked.txt"
+        );
+        assert_eq!(
+            test_git_text(&remote, &["rev-parse", "refs/heads/main"]),
+            head
+        );
+        assert_eq!(read_branch_pull_request(&root, gh), Ok(None));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn ship_refuses_a_default_branch_that_is_not_main_or_master() {
+        for default_branch in ["trunk", "develop"] {
+            let (base, root, remote) =
+                ship_sandbox_on(&format!("ship-default-{default_branch}"), default_branch);
+            // A local main must not make Ship take main for the default branch.
+            assert_test_git(&root, &["branch", "main"]);
+            assert!(
+                run_test_git(&root, &["symbolic-ref", "refs/remotes/origin/HEAD"])
+                    .status
+                    .code()
+                    .is_some_and(|code| code != 0)
+            );
+            let head = test_git_text(&root, &["rev-parse", "HEAD"]);
+            let gh = OsStr::new("/nonexistent/halv-gh");
+            for step in [ShipStep::Commit, ShipStep::Push, ShipStep::PullRequest] {
+                assert_eq!(
+                    run_ship_step(&root, step, Some("must not commit"), gh),
+                    Err(SHIP_REQUIRES_BRANCH.to_string()),
+                    "{default_branch}: {step:?}"
+                );
+            }
+            assert_eq!(test_git_text(&root, &["rev-parse", "HEAD"]), head);
+            assert_eq!(
+                test_git_text(
+                    &remote,
+                    &["rev-parse", &format!("refs/heads/{default_branch}")]
+                ),
+                head
+            );
+            assert_eq!(
+                test_git_text(&root, &["diff", "--cached", "--name-only"]),
+                "tracked.txt"
+            );
+
+            // A feature branch off it ships.
+            assert_test_git(&root, &["checkout", "-q", "-b", "feature/off-default"]);
+            let commit = run_ship_step(&root, ShipStep::Commit, Some("feature"), gh)
+                .expect("a feature branch should commit");
+            assert!(!commit.skipped);
+            let _ = fs::remove_dir_all(base);
+        }
+    }
+
+    #[test]
+    fn ship_refuses_when_the_default_branch_is_unknown() {
+        let (base, root, remote) = ship_sandbox("ship-unknown-default");
+        // origin reports no HEAD branch, and the clone has no origin/HEAD.
+        assert_test_git(&remote, &["symbolic-ref", "HEAD", "refs/heads/nowhere"]);
+        assert_test_git(&root, &["checkout", "-q", "-b", "feature/unknown"]);
+        let head = test_git_text(&root, &["rev-parse", "HEAD"]);
+        let gh = OsStr::new("/nonexistent/halv-gh");
+        for step in [ShipStep::Commit, ShipStep::Push, ShipStep::PullRequest] {
+            assert_eq!(
+                run_ship_step(&root, step, Some("must not commit"), gh),
+                Err(SHIP_UNKNOWN_DEFAULT_BRANCH.to_string())
+            );
+        }
+        assert_eq!(test_git_text(&root, &["rev-parse", "HEAD"]), head);
+        assert!(!run_test_git(
+            &remote,
+            &["rev-parse", "--verify", "refs/heads/feature/unknown"]
+        )
+        .status
+        .success());
+
+        // With origin/HEAD set, Ship uses it without asking the remote.
+        assert_test_git(
+            &root,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        assert_eq!(ship_default_branch(&root), Ok("main".to_string()));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn ship_refuses_staged_changes_without_a_message() {
+        let (base, root, remote) = ship_sandbox("ship-no-message");
+        assert_test_git(&root, &["checkout", "-q", "-b", "feature/no-message"]);
+        let head = test_git_text(&root, &["rev-parse", "HEAD"]);
+        let gh = OsStr::new("/nonexistent/halv-gh");
+        for message in [None, Some(""), Some("   ")] {
+            assert_eq!(
+                run_ship_step(&root, ShipStep::Commit, message, gh),
+                Err(SHIP_REQUIRES_MESSAGE.to_string())
+            );
+        }
+        assert_eq!(test_git_text(&root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(
+            test_git_text(&root, &["diff", "--cached", "--name-only"]),
+            "tracked.txt"
+        );
+
+        // A branch with a commit and more staged changes refuses too, so
+        // Ship never opens a pull request without the staged changes.
+        let commit = run_ship_step(&root, ShipStep::Commit, Some("first"), gh)
+            .expect("the first commit should land");
+        assert!(!commit.skipped);
+        fs::write(root.join("tracked.txt"), "more\n").expect("edit");
+        assert_test_git(&root, &["add", "tracked.txt"]);
+        assert_eq!(
+            run_ship_step(&root, ShipStep::Commit, None, gh),
+            Err(SHIP_REQUIRES_MESSAGE.to_string())
+        );
+        assert!(!run_test_git(
+            &remote,
+            &["rev-parse", "--verify", "refs/heads/feature/no-message"]
+        )
+        .status
+        .success());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn ship_refuses_a_branch_with_nothing_to_ship() {
+        let (base, root, remote) = ship_sandbox("ship-nothing");
+        assert_test_git(&root, &["reset", "-q"]);
+        assert_test_git(&root, &["checkout", "-q", "-b", "feature/nothing"]);
+        let gh = OsStr::new("/nonexistent/halv-gh");
+        assert_eq!(
+            run_ship_step(&root, ShipStep::Commit, None, gh),
+            Err(SHIP_NOTHING_TO_SHIP.to_string())
+        );
+        assert!(!run_test_git(
+            &remote,
+            &["rev-parse", "--verify", "refs/heads/feature/nothing"]
+        )
+        .status
+        .success());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ship_names_the_gh_error_for_a_branch_without_commits() {
+        use std::os::unix::fs::PermissionsExt;
+        let (base, root, _remote) = ship_sandbox("ship-gh-no-commits");
+        assert_test_git(&root, &["checkout", "-q", "-b", "feature/gh-no-commits"]);
+        let gh = base.join("no-commits-gh");
+        fs::write(
+            &gh,
+            "#!/bin/sh
+\
+             if [ \"$1 $2\" = 'pr view' ]; then echo 'no pull requests found for branch' >&2; exit 1; fi
+\
+             echo 'pull request create failed: GraphQL: No commits between main and feature/gh-no-commits (createPullRequest)' >&2
+\
+             exit 1
+",
+        )
+        .expect("gh should write");
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("gh should run");
+        assert_eq!(
+            run_ship_step(&root, ShipStep::PullRequest, None, gh.as_os_str()),
+            Err(SHIP_NOTHING_TO_SHIP.to_string())
+        );
+        assert!(gh_found_no_commits(
+            "could not find any commits between origin/main and feature"
+        ));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn remote_head_parses_the_symref_line() {
+        assert_eq!(
+            parse_remote_head("ref: refs/heads/trunk\tHEAD\n31c4ca33\tHEAD\n"),
+            Some("trunk".to_string())
+        );
+        assert_eq!(parse_remote_head("31c4ca33\tHEAD\n"), None);
+        assert_eq!(parse_remote_head(""), None);
+        assert_eq!(
+            parse_remote_head("ref: refs/heads/main\trefs/heads/other\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn ship_without_an_origin_remote_changes_nothing() {
+        let (base, root, _remote) = ship_sandbox("ship-no-remote");
+        assert_test_git(&root, &["checkout", "-q", "-b", "feature/no-remote"]);
+        assert_test_git(&root, &["remote", "remove", "origin"]);
+        let head = test_git_text(&root, &["rev-parse", "HEAD"]);
+        let gh = OsStr::new("/nonexistent/halv-gh");
+        for step in [ShipStep::Commit, ShipStep::Push, ShipStep::PullRequest] {
+            assert_eq!(
+                run_ship_step(&root, step, Some("must not commit"), gh),
+                Err(SHIP_REQUIRES_REMOTE.to_string())
+            );
+        }
+        // No commit: the change stays staged for the next try.
+        assert_eq!(test_git_text(&root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(
+            test_git_text(&root, &["diff", "--cached", "--name-only"]),
+            "tracked.txt"
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ship_without_a_signed_in_github_cli_still_commits_and_pushes() {
+        use std::os::unix::fs::PermissionsExt;
+        let (base, root, remote) = ship_sandbox("ship-no-gh");
+        assert_test_git(&root, &["checkout", "-q", "-b", "feature/no-gh"]);
+        let signed_out = base.join("signed-out-gh");
+        fs::write(
+            &signed_out,
+            "#!/bin/sh\necho 'To get started with GitHub CLI, please run:  gh auth login' >&2\nexit 4\n",
+        )
+        .expect("signed-out gh should write");
+        fs::set_permissions(&signed_out, fs::Permissions::from_mode(0o755))
+            .expect("signed-out gh should be executable");
+        let missing = base.join("missing-gh");
+
+        for (gh, message) in [(&missing, "first"), (&signed_out, "second")] {
+            let gh = gh.as_os_str();
+            fs::write(root.join("tracked.txt"), format!("{message}\n")).expect("edit");
+            assert_test_git(&root, &["add", "tracked.txt"]);
+            let commit = run_ship_step(&root, ShipStep::Commit, Some(message), gh)
+                .expect("commit should not need gh");
+            assert!(!commit.skipped);
+            run_ship_step(&root, ShipStep::Push, None, gh).expect("push should not need gh");
+            let opened = run_ship_step(&root, ShipStep::PullRequest, None, gh)
+                .expect("a missing gh is not an error");
+            assert!(opened.needs_github_cli);
+            assert_eq!(opened.pull_request, None);
+            assert_eq!(read_branch_pull_request(&root, gh), Ok(None));
+            assert_eq!(
+                test_git_text(
+                    &remote,
+                    &["log", "-1", "--pretty=%s", "refs/heads/feature/no-gh"]
+                ),
+                message
+            );
+        }
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn pull_request_json_reports_checks_review_and_state() {
+        let parsed = parse_pull_request_json(
+            r#"warning: a stderr line before the JSON
+            {"number":42,"title":"Ship","url":"https://github.com/example/halv/pull/42",
+             "state":"OPEN","isDraft":false,"headRefName":"feature/ship",
+             "reviewDecision":"CHANGES_REQUESTED",
+             "statusCheckRollup":[
+               {"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"},
+               {"__typename":"CheckRun","status":"COMPLETED","conclusion":"SKIPPED"},
+               {"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"},
+               {"__typename":"CheckRun","status":"COMPLETED","conclusion":"TIMED_OUT"},
+               {"__typename":"CheckRun","status":"QUEUED","conclusion":""},
+               {"__typename":"StatusContext","state":"PENDING"},
+               {"__typename":"StatusContext","state":"SUCCESS"},
+               {"__typename":"StatusContext","state":"ERROR"}
+             ]}"#,
+        )
+        .expect("gh JSON should parse");
+        assert_eq!(
+            parsed,
+            PullRequestStatus {
+                number: 42,
+                title: "Ship".to_string(),
+                url: "https://github.com/example/halv/pull/42".to_string(),
+                state: PullRequestState::Open,
+                checks: PullRequestChecks {
+                    passed: 3,
+                    failed: 3,
+                    pending: 2,
+                },
+                review: PullRequestReview::ChangesRequested,
+                head_ref_name: "feature/ship".to_string(),
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(parsed).expect("status should serialize")["review"],
+            "changes_requested"
+        );
+
+        let parse = |state: &str, draft: bool, review: &str| {
+            let json = format!(
+                r#"{{"number":1,"title":"t","url":"javascript:alert(1)","state":"{state}","isDraft":{draft},"headRefName":"b","reviewDecision":"{review}","statusCheckRollup":null}}"#
+            );
+            parse_pull_request_json(&json).expect("gh JSON should parse")
+        };
+        let draft = parse("OPEN", true, "APPROVED");
+        assert_eq!(draft.state, PullRequestState::Draft);
+        assert_eq!(draft.review, PullRequestReview::Approved);
+        assert_eq!(draft.checks, PullRequestChecks::default());
+        assert_eq!(draft.url, "", "only https addresses reach the rail");
+        assert_eq!(parse("MERGED", false, "").state, PullRequestState::Merged);
+        assert_eq!(parse("CLOSED", true, "").state, PullRequestState::Closed);
+        assert_eq!(
+            parse("OPEN", false, "REVIEW_REQUIRED").review,
+            PullRequestReview::ReviewRequired
+        );
+        assert_eq!(parse("OPEN", false, "").review, PullRequestReview::None);
+        assert!(parse_pull_request_json("no pull requests found").is_err());
     }
 
     #[test]

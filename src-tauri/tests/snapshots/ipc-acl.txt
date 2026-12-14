@@ -294,6 +294,7 @@ main project_git_root_for_path
 main project_git_status
 main project_list
 main project_open
+main project_pull_request_status
 main project_push
 main project_remove
 main project_review_apply_action
@@ -306,6 +307,7 @@ main project_search_files
 main project_set_approval_policy
 main project_set_trust
 main project_ship_status
+main project_ship_step
 main receipt_write_png
 main remote_device_revoke
 main remote_devices_list

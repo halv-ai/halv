@@ -3828,6 +3828,45 @@ summary::marker {
   white-space: nowrap;
 }
 
+/* The pull request of the branch, under the ship row. */
+.diff-rail-pull-request {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 12px 8px;
+  font-size: var(--type-meta);
+  line-height: 1.4;
+}
+
+.diff-rail-pull-request-title {
+  overflow: hidden;
+  color: rgb(var(--content-primary));
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.diff-rail-pull-request-title:hover {
+  text-decoration: underline;
+}
+
+.diff-rail-pull-request-meta {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: rgb(var(--content-secondary));
+}
+
+.diff-rail-pull-request-state {
+  font-weight: 600;
+}
+
+.diff-rail-pull-request-checks[data-failed] {
+  color: rgb(var(--danger));
+}
+
 /* Under 1000 px the rail is narrower and stays in the row, so the agent
    pane stays visible beside it. */
 @media (max-width: 999px) {

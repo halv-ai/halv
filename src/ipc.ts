@@ -20,6 +20,9 @@ import type {
   AutomationDraft,
   BranchStatus,
   ProjectShipStatus,
+  PullRequestStatus,
+  ShipStep,
+  ShipStepResult,
   BriefSharing,
   BrowserAnnotationTarget,
   BrowserSettings,
@@ -490,6 +493,13 @@ export type ProjectWorkspaceIdArgs = ProjectIdArgs & {
   workspaceId: string | null;
 };
 export type ProjectCommitArgs = ProjectWorkspaceIdArgs & { message: string };
+/** The exact registered project or worktree root, as for `project_ship_status`. */
+export type ProjectShipRootArgs = ProjectWorkspaceIdArgs & { expectedRoot: string };
+export type ProjectShipStepArgs = ProjectShipRootArgs & {
+  step: ShipStep;
+  /** The commit message. The commit step skips without one. */
+  message?: string | null;
+};
 export type ProjectReviewScope =
   | "working_tree"
   | "staged"
@@ -855,8 +865,13 @@ export interface IpcContract {
   project_search_files: { args: ProjectSearchFilesArgs; result: ProjectFileSearchResult[] };
   project_set_trust: { args: ProjectTrustArgs; result: Project };
   project_ship_status: {
-    args: ProjectWorkspaceIdArgs & { expectedRoot: string };
+    args: ProjectShipRootArgs;
     result: ProjectShipStatus;
+  };
+  project_ship_step: { args: ProjectShipStepArgs; result: ShipStepResult };
+  project_pull_request_status: {
+    args: ProjectShipRootArgs;
+    result: PullRequestStatus | null;
   };
   receipt_write_png: { args: ReceiptWritePngArgs; result: void };
   remote_device_revoke: { args: RemoteDeviceRevokeArgs; result: RemoteStatus };
@@ -1213,6 +1228,8 @@ export const commandNames = [
   "project_search_files",
   "project_set_trust",
   "project_ship_status",
+  "project_ship_step",
+  "project_pull_request_status",
   "receipt_write_png",
   "remote_device_revoke",
   "remote_devices_list",
