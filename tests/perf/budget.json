@@ -1,0 +1,6 @@
+{
+  "startupMs": 1500,
+  "inputP95Ms": 120,
+  "frameP95Ms": 150,
+  "framesOver50Ms": 15
+}

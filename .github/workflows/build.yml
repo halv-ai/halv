@@ -305,6 +305,49 @@ jobs:
           cargo test --locked --lib -- --skip live_ @skips
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+  perf-budget:
+    name: Perf budget
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Measure performance
+        id: measure
+        env:
+          HALV_PERF_PORT: 1494
+        run: pnpm test:perf
+
+      - name: Upload performance results
+        if: always() && steps.measure.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-budget
+          path: test-results/perf/**/results.json
+          if-no-files-found: warn
+
   validate-release:
     name: Validate release
     # Only the public repository publishes releases, so each release comes

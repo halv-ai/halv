@@ -620,10 +620,13 @@ export type HarnessFixtureState = {
   nextProject: number;
 };
 
+const PERF_CHAT_TURNS = 30;
+
 export function createFixtureState(
   fixture: HarnessFixtureConfig,
 ): HarnessFixtureState {
-  const historyEnabled = fixture.history === "full";
+  const perfHistory = fixture.history === "perf";
+  const historyEnabled = fixture.history === "full" || perfHistory;
   const marketingHistory =
     fixture.history === "marketing" || fixture.history === "marketing-pro";
   const aggressiveSavings = fixture.savings === "aggressive";
@@ -656,6 +659,13 @@ export function createFixtureState(
     : fixture.worktrees
       ? createProjectTreeWorktrees(projects)
       : [];
+  const messages = historyEnabled || marketingHistory ? createMessages(marketingHistory) : {};
+  if (perfHistory) {
+    const transcript = messages["audit-markdown"];
+    messages["audit-markdown"] = Array.from({ length: PERF_CHAT_TURNS }, (_, turn) =>
+      transcript.map((entry) => ({ ...entry, id: `${entry.id}-${turn}` })),
+    ).flat();
+  }
   return {
     scenario: fixture.scenario,
     fixture,
@@ -686,7 +696,7 @@ export function createFixtureState(
     ),
     conversations: withFixtureWorktrees(
       historyEnabled || marketingHistory
-        ? createConversations(marketingHistory, projects).map((conversation) =>
+        ? createConversations(marketingHistory, projects, perfHistory).map((conversation) =>
             fixture.history === "marketing-pro" &&
             conversation.id === "audit-marketing"
               ? { ...conversation, mode: "agent" as const }
@@ -697,8 +707,7 @@ export function createFixtureState(
       fixture.parkedConversation === true,
       fixture.glyphShowcase === true,
     ),
-    messages:
-      historyEnabled || marketingHistory ? createMessages(marketingHistory) : {},
+    messages,
     projects,
     worktrees,
     turnDiffs: historyEnabled ? createTurnDiffs() : {},
@@ -1173,6 +1182,7 @@ function createProjects(marketing = false): Project[] {
 function createConversations(
   marketing: boolean,
   projects: Project[],
+  perfHistory: boolean,
 ): ConversationSummary[] {
   if (marketing) {
     const marketingConversation = conversation(
@@ -1213,9 +1223,9 @@ function createConversations(
   }
   return [
     conversation(HISTORICAL_AGENT_CONVERSATION_ID, "Audit agent refactor", "gpt-5.6-sol", 7, true, 1, 2, projects),
-    conversation("audit-markdown", "Streaming markdown polish", "gpt-5.6-terra", 24, false, null, 2, projects),
+    conversation("audit-markdown", "Streaming markdown polish", "gpt-5.6-terra", 24, false, perfHistory ? 1 : null, perfHistory ? PERF_CHAT_TURNS * 2 : 2, projects),
     conversation("audit-proxy", "Proxy restart investigation", "gpt-5.6-luna", 58, true, 1, 2, projects),
-    conversation("audit-usage", "ChatGPT usage limit", "gpt-5.5", 180, false, null, 2, projects),
+    conversation("audit-usage", "ChatGPT usage limit", "gpt-5.5", 180, false, perfHistory ? 1 : null, 2, projects),
     conversation("audit-onboarding", "Onboarding copy ideas", "gpt-5.6-terra", 420, false, null, 2, projects),
     conversation("audit-release", "Release checklist", "gpt-5.6-sol", 1_440, true, 2, 2, projects),
     conversation("audit-api", "Model capability notes", "gpt-5.5", 2_880, false, null, 2, projects),

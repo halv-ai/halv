@@ -23,6 +23,7 @@
     "test:headroom-runtime": "node --test scripts/headroom-runtime.test.mjs",
     "test:i18n": "node scripts/i18n-extract.mjs --check && node scripts/i18n-audit.mjs --require-complete",
     "test:native-bundle": "node --test scripts/native-bundle.test.mjs",
+    "test:perf": "playwright test --config playwright.perf.config.ts",
     "test:savings": "node --experimental-strip-types --test tests/savings.test.ts",
     "test:shell": "node --experimental-strip-types --test tests/shell.test.ts",
     "test:third-party-licenses": "node --test scripts/collect-third-party-licenses.test.mjs",
