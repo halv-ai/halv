@@ -1516,7 +1516,15 @@ export function ProjectTree<T extends TreeTerminal>({
               >
                 <FolderIcon />
               </span>
-            ) : null}
+            ) : (
+              <span
+                aria-hidden
+                className="project-tree-avatar"
+                data-color={project.avatar.color}
+              >
+                {project.avatar.initial}
+              </span>
+            )}
             <span className="min-w-0 flex-1 truncate text-body font-medium text-content-primary">
               {project.project.name}
               {project.groupFolder ? <span className="sr-only">{` ${t("folder")}`}</span> : null}

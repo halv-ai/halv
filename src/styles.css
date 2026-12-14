@@ -4945,6 +4945,28 @@ a.diff-rail-pull-request-title:hover {
 
 /* The chevron slot on the left of a row. A row without children keeps
    the slot empty, so the glyphs of one level stay in a column. */
+/* A project's colored initial beside its name in the sidebar and launcher. */
+.project-tree-avatar {
+  --avatar-color: 237 187 161;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--radius-4);
+  background: rgb(var(--avatar-color));
+  color: rgb(var(--accent-contrast));
+  font-size: var(--type-meta);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.project-tree-avatar[data-color="sage"] { --avatar-color: 188 205 175; }
+.project-tree-avatar[data-color="lavender"] { --avatar-color: 205 191 215; }
+.project-tree-avatar[data-color="sand"] { --avatar-color: 228 209 165; }
+.project-tree-avatar[data-color="blue"] { --avatar-color: 177 199 211; }
+.project-tree-avatar[data-color="rose"] { --avatar-color: 225 181 185; }
+
 .project-tree-lane {
   display: inline-flex;
   width: 16px;
