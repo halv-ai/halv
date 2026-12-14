@@ -7557,6 +7557,9 @@ function App() {
       const message = errorMessage(error);
       updateTerminalOpening(conversationId, { type: "fail", message });
       reportChatError(message);
+    } finally {
+      // The dedupe covers one live watcher, not the session for good.
+      terminalOpeningWatchesRef.current.delete(sessionId);
     }
   }
 
@@ -7584,9 +7587,11 @@ function App() {
     text: string,
     reportChatError: (message: string) => void,
   ) {
+    // An opening watcher that already follows the session keeps it.
+    const ownsWatch = !terminalOpeningWatchesRef.current.has(sessionId);
+    terminalOpeningWatchesRef.current.add(sessionId);
     try {
       const deadline = Date.now() + 15_000;
-      terminalOpeningWatchesRef.current.add(sessionId);
       for (;;) {
         const attached = await terminalAttachWithin(sessionId, deadline);
         if (attached.session.status !== "running") {
@@ -7616,9 +7621,15 @@ function App() {
       await ipc.terminal.write({ sessionId, data: "\r" });
       updateTerminalOpening(conversationId, { type: "attach" });
     } catch (error) {
+      // The opening already failed, for example with the session's exit,
+      // and the surface shows that error. A second one adds nothing. An
+      // opening handed to the pane still reports the lost message.
+      if (terminalOpeningRef.current[conversationId]?.phase === "error") return;
       const message = errorMessage(error);
       updateTerminalOpening(conversationId, { type: "fail", message });
       reportChatError(message);
+    } finally {
+      if (ownsWatch) terminalOpeningWatchesRef.current.delete(sessionId);
     }
   }
 
