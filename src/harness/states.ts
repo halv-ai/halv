@@ -44,6 +44,7 @@ export type MarketingStateName = (typeof MARKETING_STATE_NAMES)[number];
 
 // Feature states have their own visual specs, outside the generic suite.
 export const FEATURE_STATE_NAMES = [
+  "perf-chat",
   "agent-status-dark",
   "agent-status-light",
   "project-tree-dark",
@@ -114,7 +115,7 @@ export type HarnessFixtureConfig = {
   scenario: HarnessScenario;
   account: "signed-in" | "paywall" | "signed-out";
   credentials: "chatgpt" | "codex" | "api-key" | "none";
-  history: "full" | "empty" | "marketing" | "marketing-pro";
+  history: "full" | "perf" | "empty" | "marketing" | "marketing-pro";
   // "off" is a new install: the user did not turn Halv Engine on.
   sidecar: "running" | "missing" | "error" | "off";
   // "none" is a new install: no saving yet, so no trial card (ADR 0018).
@@ -400,6 +401,13 @@ export const HARNESS_STATES = {
   },
   "chat-active": {
     fixture: { ...RUNNING_FIXTURE, savings: "aggressive" },
+    onboarding: "dismissed",
+    bootstrap: "open-chat",
+    readyText: "Use a root HTML entry in development",
+  },
+  "perf-chat": {
+    fixture: { ...RUNNING_FIXTURE, history: "perf" },
+    flags: "workspaceTabs",
     onboarding: "dismissed",
     bootstrap: "open-chat",
     readyText: "Use a root HTML entry in development",
