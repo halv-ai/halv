@@ -243,3 +243,19 @@ test("the group items follow Orca: a submenu of the groups and a way out", () =>
   );
   assert.deepEqual(shape(groupRowMenu(t)), ["rename-group", "|", "delete-group"]);
 });
+
+test("a workspace offers its CLI sessions from outside Halv with workspace tabs", () => {
+  const menu = workspaceRowMenu(
+    { primary: true, managed: false, pinned: true, available: true, agentTabs: true, importSessions: true },
+    "mac",
+    t,
+  );
+  assert.deepEqual(shape(menu).slice(0, 4), ["new-agent", "new-terminal", "import-sessions", "|"]);
+  const gone = workspaceRowMenu(
+    { primary: false, managed: true, pinned: false, available: false, agentTabs: true, importSessions: true },
+    "mac",
+    t,
+  );
+  const item = gone.find((entry) => entry.kind === "item" && entry.id === "import-sessions");
+  assert.equal(item?.kind === "item" && item.disabled, true);
+});

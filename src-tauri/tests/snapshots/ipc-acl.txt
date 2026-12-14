@@ -7,6 +7,7 @@ main agent_claude_usage_windows
 main agent_cli_install
 main agent_codex_usage_windows
 main agent_ghostty_launch
+main agent_import_sessions_list
 main agent_login_launch
 main agent_session_checkpoint_preview
 main agent_session_checkpoint_restore

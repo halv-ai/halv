@@ -16,6 +16,7 @@ pub(crate) mod memories;
 pub(crate) mod model_catalog;
 mod probe_cache;
 pub(crate) mod session_files;
+pub(crate) mod session_import;
 #[cfg(test)]
 mod subscription_tests;
 mod transcript_watcher;
@@ -9263,6 +9264,33 @@ pub fn agent_session_list(
         }
     }
     Ok(rows)
+}
+
+/// The Claude Code and Codex sessions started in `cwd` outside Halv, newest
+/// first. It reads the CLI history folders on a blocking thread and never
+/// writes to them.
+#[tauri::command]
+pub async fn agent_import_sessions_list(
+    app: AppHandle,
+    cwd: String,
+) -> AgentSessionResult<session_import::ImportableSessionList> {
+    let cwd = PathBuf::from(cwd.trim());
+    if !cwd.is_absolute() {
+        return Err("The project folder must be an absolute path.".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let open_sessions = app
+            .state::<Storage>()
+            .agent_session_conversations_by_cli_session()
+            .map_err(|error| error.to_string())?;
+        Ok(session_import::list_sessions(
+            &session_import::history_roots(),
+            &cwd,
+            &open_sessions,
+        ))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

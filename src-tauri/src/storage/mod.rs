@@ -2149,6 +2149,35 @@ impl Storage {
         Ok(rows)
     }
 
+    /// The CLI session ids Halv has run, each with its newest conversation.
+    /// The keys are lowercase.
+    pub(crate) fn agent_session_conversations_by_cli_session(
+        &self,
+    ) -> StorageResult<HashMap<String, Option<String>>> {
+        let connection = self.connection.lock().expect("storage lock poisoned");
+        let mut statement = connection.prepare(
+            "SELECT cli_session_id, conversation_id
+             FROM agent_sessions
+             WHERE cli_session_id IS NOT NULL AND cli_session_id != ''
+             ORDER BY created_at ASC",
+        )?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut conversations = HashMap::new();
+        for (cli_session_id, conversation_id) in rows {
+            let entry = conversations
+                .entry(cli_session_id.to_ascii_lowercase())
+                .or_insert(None);
+            if conversation_id.is_some() {
+                *entry = conversation_id;
+            }
+        }
+        Ok(conversations)
+    }
+
     pub(crate) fn list_agent_session_lanes(&self) -> StorageResult<Vec<(String, String)>> {
         let connection = self.connection.lock().expect("storage lock poisoned");
         let mut statement = connection.prepare(

@@ -12,7 +12,14 @@ import {
   ConsentNoticeBanner,
   useAnonymousUsagePreference,
 } from "./components/AnonymousUsagePreference";
-import { ipc, setAgentLaunchGate, type PendingHandoff, type UnlistenFn } from "./ipc.ts";
+import {
+  ipc,
+  setAgentLaunchGate,
+  type ImportableSession,
+  type ImportableSessionList,
+  type PendingHandoff,
+  type UnlistenFn,
+} from "./ipc.ts";
 import { briefSharingGate } from "./briefSharingGate.ts";
 import { BRIEF_SHARING_NEEDED_EVENT } from "./briefSharing.ts";
 import { openExternalLink } from "./externalLinks.ts";
@@ -122,6 +129,13 @@ import { ConnectGate } from "./components/ConnectGate";
 import { copyText } from "./clipboard";
 import { ExtensionsPanel } from "./components/ExtensionsPanel";
 import { LocalEnvironmentsPanel } from "./components/LocalEnvironmentsPanel";
+import { ImportSessionsDialog } from "./components/ImportSessionsDialog";
+import {
+  browserOfferedStorage,
+  importSessionsWorthOffering,
+  markProjectOffered,
+  resumeAccountId,
+} from "./sessionImport.ts";
 import { KeyboardShortcutsPanel } from "./components/KeyboardShortcutsPanel";
 import { MessageList } from "./components/MessageList";
 import { composerPrimaryAction } from "./composerPresentation";
@@ -1060,6 +1074,14 @@ function App() {
     useState(false);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [localEnvironmentsOpen, setLocalEnvironmentsOpen] = useState(false);
+  // Import sessions (#834): the workspace whose CLI sessions the dialog lists.
+  const [importSessions, setImportSessions] = useState<{
+    workspaceId: string;
+    cwd: string;
+    projectName: string;
+    firstUse: boolean;
+    list: ImportableSessionList | null;
+  } | null>(null);
   const [automationsOpen, setAutomationsOpen] = useState(false);
   const [agentSessionsOpen, setAgentSessionsOpen] = useState(false);
   const [automationUnreadCount, setAutomationUnreadCount] = useState(0);
@@ -3245,7 +3267,7 @@ function App() {
   // "+" > agent and Option+Cmd+T: a new agent conversation in this
   // workspace. The CLI starts at once in the workspace root, with no
   // initial prompt (Orca).
-  async function startAgentTab(agentKind: AgentKind) {
+  async function startAgentTab(agentKind: AgentKind, resume?: ImportableSession) {
     const nav = navigationRef.current;
     const facts = workspaceTabsStore.getSnapshot().facts;
     const workspaceId = nav.kind === "workspace" ? nav.workspaceId : composingWorkspaceId();
@@ -3295,6 +3317,10 @@ function App() {
           agentSessionModel: agentModel,
         });
       }
+      const resumeTitle = resume?.title?.trim();
+      if (resumeTitle) {
+        summary = await ipc.storage.setConversationTitle({ conversationId: summary.id, title: resumeTitle });
+      }
       conversationId = summary.id;
       upsertConversationSummary(summary);
       updateTerminalOpening(summary.id, { type: "start" });
@@ -3304,7 +3330,7 @@ function App() {
       const created = await agentSessionStore.create({
         agentKind,
         lane,
-        cwd: overview?.rootPath ?? agentLaunchCwd({ conversation: summary, project }),
+        cwd: resume?.cwd ?? overview?.rootPath ?? agentLaunchCwd({ conversation: summary, project }),
         projectId: project.id,
         conversationId: summary.id,
         conversationTitle: summary.title,
@@ -3313,6 +3339,15 @@ function App() {
         cols: 100,
         rows: 24,
         permissionMode: approvalPolicyForConversation(summary),
+        // An imported session resumes its own history and never starts a
+        // fresh one in its place (#834).
+        ...(resume
+          ? {
+              resumeCliSessionId: resume.cliSessionId,
+              resumeMissing: "fail" as const,
+              ...(resumeAccountId(resume, lane) ? { accountId: resumeAccountId(resume, lane) } : {}),
+            }
+          : {}),
       });
       setTerminalFocusSessionId(created.id);
       void watchTerminalOpening(created.id, summary.id, reportChatError);
@@ -3323,6 +3358,45 @@ function App() {
       if (conversationId) updateTerminalOpening(conversationId, { type: "fail", message });
       setTabCloseError(message);
     }
+  }
+
+  // The workspace whose sessions "Import sessions" lists: the given one,
+  // else the workspace on screen.
+  function importSessionsTarget(workspaceId?: string | null) {
+    const nav = navigationRef.current;
+    const id = workspaceId ?? (nav.kind === "workspace" ? nav.workspaceId : composingWorkspaceId());
+    const facts = workspaceTabsStore.getSnapshot().facts;
+    const workspace = id ? facts.workspaces.get(id) : undefined;
+    const project = projects.find((item) => item.id === workspace?.projectId);
+    if (!id || !workspace || !project) return null;
+    const overview = workspaceOverviewRef.current?.find((item) => item.id === id);
+    return {
+      workspaceId: id,
+      projectId: project.id,
+      projectName: project.name,
+      cwd: overview?.rootPath ?? project.rootPath,
+    };
+  }
+
+  function openImportSessions(workspaceId?: string | null) {
+    const target = importSessionsTarget(workspaceId);
+    if (!target) {
+      setTabCloseError(t("Open a project before you import sessions."));
+      return;
+    }
+    setImportSessions({ ...target, firstUse: false, list: null });
+  }
+
+  // "Resume in terminal": an agent tab of the workspace that runs
+  // `claude --resume <id>` or `codex resume <id>` through the lane of a
+  // new agent tab.
+  async function resumeImportedSession(session: ImportableSession) {
+    const target = importSessions;
+    setImportSessions(null);
+    if (target && navigationRef.current.kind === "workspace" && navigationRef.current.workspaceId !== target.workspaceId) {
+      showWorkspace(target.workspaceId);
+    }
+    await startAgentTab(session.agentKind, session);
   }
 
   function clearTurnStop(conversationId: string) {
@@ -5209,6 +5283,31 @@ function App() {
       : currentConversation
         ? effectiveWorkspaceId(currentConversation)
         : selectedWorkspaceId;
+  // The first visit of a project offers its sessions from outside Halv once,
+  // when it has one that Halv does not run yet (#834).
+  const importFirstUseWorkspaceId =
+    featureFlags.workspaceTabs && navigation.kind === "workspace" && workspaceTabsSnapshot.facts.complete
+      ? navigation.workspaceId
+      : null;
+  useEffect(() => {
+    if (!importFirstUseWorkspaceId) return;
+    const target = importSessionsTarget(importFirstUseWorkspaceId);
+    if (!target || !markProjectOffered(browserOfferedStorage(), target.projectId)) return;
+    let cancelled = false;
+    ipc.agent
+      .importSessionsList({ cwd: target.cwd })
+      .then((list) => {
+        if (cancelled || !importSessionsWorthOffering(list)) return;
+        setImportSessions((current) => current ?? { ...target, firstUse: true, list });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // The offer follows the workspace on screen only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [importFirstUseWorkspaceId]);
+
   // With workspace tabs, the tree rows of a workspace are its open tabs in
   // strip order, then its live conversations without a tab.
   const treeTabs = useMemo(() => {
@@ -5244,7 +5343,10 @@ function App() {
   // functions of the latest render.
   type TreeActions = NonNullable<ThreadSidebarProjectTree["actions"]>;
   const treeActionImplRef = useRef<
-    Omit<TreeActions, "newAgentHere"> & { newAgentHere: (workspaceId: string) => Promise<void> }
+    Omit<TreeActions, "newAgentHere" | "importSessionsHere"> & {
+      newAgentHere: (workspaceId: string) => Promise<void>;
+      importSessionsHere: (workspaceId: string) => Promise<void>;
+    }
   >(null!);
   treeActionImplRef.current = {
     closeConversationTab: async (conversationId) => {
@@ -5261,6 +5363,10 @@ function App() {
       await startAgentTab(defaultAgentKind);
     },
     newTerminalHere: newTerminalInWorkspace,
+    importSessionsHere: async (workspaceId) => {
+      showWorkspace(workspaceId);
+      openImportSessions(workspaceId);
+    },
     openWorkspaceIn: (workspaceId, target) => ipc.workspace.openIn({ workspaceId, target }),
     setWorkspacePinned: setWorkspacePinnedFromTree,
     inspectWorkspace: async (projectId, workspaceId) =>
@@ -5282,6 +5388,9 @@ function App() {
         : null,
       newTerminalHere: (projectId, workspaceId) =>
         call.current.newTerminalHere(projectId, workspaceId),
+      importSessionsHere: featureFlags.workspaceTabs
+        ? (workspaceId) => call.current.importSessionsHere(workspaceId)
+        : null,
       openWorkspaceIn: (workspaceId, target) => call.current.openWorkspaceIn(workspaceId, target),
       setWorkspacePinned: (workspaceId, pinned) =>
         call.current.setWorkspacePinned(workspaceId, pinned),
@@ -11306,6 +11415,7 @@ function App() {
       openKeyboardShortcuts: () => setKeyboardShortcutsOpen(true),
       openExtensions: () => setExtensionsOpen(true),
       openAutomations: () => setAutomationsOpen(true),
+      openImportSessions: () => openImportSessions(),
       toggleTerminal: () => setTerminalOpen((current) => !current),
       openShell: () => {
         // A visible shell tab opens the shell in its own panel.
@@ -12918,6 +13028,17 @@ function App() {
                 >
                   {t("Local environments")}
                 </button>
+                <button
+                  className="block w-full rounded-lg px-3 py-2 text-left text-sm text-content-secondary hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-45"
+                  disabled={!composerProject}
+                  onClick={(event) => {
+                    closeParentDetails(event.currentTarget);
+                    openImportSessions();
+                  }}
+                  type="button"
+                >
+                  {t("Import sessions…")}
+                </button>
                 {featureFlags.mobileRemote ? (
                   <button
                     className="block w-full rounded-lg px-3 py-2 text-left text-sm text-content-secondary hover:bg-surface-raised hover:text-content-primary"
@@ -13783,6 +13904,20 @@ function App() {
         open={localEnvironmentsOpen}
         project={composerProject}
         selectedConfigPath={selectedEnvironmentConfigPath}
+      />
+
+      <ImportSessionsDialog
+        cwd={importSessions?.cwd ?? null}
+        firstUse={importSessions?.firstUse ?? false}
+        initialList={importSessions?.list ?? null}
+        onClose={() => setImportSessions(null)}
+        onOpenConversation={(conversationId) => {
+          setImportSessions(null);
+          void openConversation(conversationId);
+        }}
+        onResume={(session) => void resumeImportedSession(session)}
+        open={importSessions !== null}
+        projectName={importSessions?.projectName ?? null}
       />
 
       <AutomationsPanel

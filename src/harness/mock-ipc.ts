@@ -2958,6 +2958,23 @@ export class FixtureTransport implements Transport {
         return [];
       case "agent_session_pending_handoff":
         return this.pendingHandoff(stringArg(args, "conversationId"));
+      case "agent_import_sessions_list": {
+        // A spec sets the list with __harnessImportSessions. Every other
+        // scenario has no CLI sessions, so no first visit offers them.
+        const harness = window as typeof window & {
+          __harnessImportSessions?: unknown;
+          __harnessImportSessionsRequests?: string[];
+          __harnessImportSessionsError?: string | null;
+        };
+        (harness.__harnessImportSessionsRequests ??= []).push(stringArg(args, "cwd"));
+        const failure = harness.__harnessImportSessionsError;
+        if (failure) {
+          // One failure, then the retry reads the list.
+          harness.__harnessImportSessionsError = null;
+          throw new Error(failure);
+        }
+        return clone(harness.__harnessImportSessions ?? { sessions: [], skipped: 0, elapsedMs: 0 });
+      }
       case "agent_session_list":
         if (
           this.state.fixture.marketingWorkspace &&
@@ -5318,6 +5335,7 @@ export const fixtureCommandHandlers: Record<
   agent_session_kill: routeFixtureCommand("agent_session_kill"),
   agent_session_lane_options: routeFixtureCommand("agent_session_lane_options"),
   agent_session_list: routeFixtureCommand("agent_session_list"),
+  agent_import_sessions_list: routeFixtureCommand("agent_import_sessions_list"),
   agent_session_pending_handoff: routeFixtureCommand("agent_session_pending_handoff"),
   agent_session_probe: routeFixtureCommand("agent_session_probe"),
   agent_session_rename: routeFixtureCommand("agent_session_rename"),

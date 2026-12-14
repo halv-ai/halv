@@ -292,6 +292,7 @@ test("the workspace menu opens the folder, the editor and a terminal there", asy
   expect(await menuIds(page)).toEqual([
     "New agent here",
     "New terminal here",
+    "Import sessions…",
     "|",
     expect.stringMatching(/^Open in (Finder|File Explorer|file manager)$/),
     "Open in editor",

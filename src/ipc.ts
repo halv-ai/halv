@@ -137,6 +137,27 @@ export type AgentSessionPermissionArgs = {
 };
 export type AgentSessionSendArgs = { sessionId: string; text: string };
 export type AgentTerminalCreateArgs = Omit<AgentSessionCreateInput, "mode">;
+export type AgentImportSessionsArgs = { cwd: string };
+export type ImportableSession = {
+  agentKind: "claude" | "codex";
+  /** The id `claude --resume` or `codex resume` takes. */
+  cliSessionId: string;
+  cwd: string;
+  startedAt: string | null;
+  updatedAt: string;
+  /** The first prompt, on one line and cut to 80 characters. */
+  title: string | null;
+  /** "system" when the session lives in the CLI's own folder. */
+  accountId: string | null;
+  /** The Halv conversation that already runs this session. */
+  openConversationId: string | null;
+};
+export type ImportableSessionList = {
+  sessions: ImportableSession[];
+  /** History files that could not be read or have an unknown format. */
+  skipped: number;
+  elapsedMs: number;
+};
 export type AgentTerminalDuplicateArgs = {
   sessionId: string;
   cols: number;
@@ -710,6 +731,7 @@ export interface IpcContract {
   agent_session_kill: { args: AgentSessionIdArgs; result: AgentSession };
   agent_session_lane_options: { args: undefined; result: AgentSessionLaneOptions };
   agent_session_list: { args: undefined; result: AgentSession[] };
+  agent_import_sessions_list: { args: AgentImportSessionsArgs; result: ImportableSessionList };
   agent_session_pending_handoff: { args: ConversationIdArgs; result: PendingHandoff | null };
   agent_session_probe: { args: undefined; result: AgentSessionProbe };
   agent_session_rename: { args: AgentSessionRenameArgs; result: AgentSession };
@@ -1077,6 +1099,7 @@ export const commandNames = [
   "agent_session_kill",
   "agent_session_lane_options",
   "agent_session_list",
+  "agent_import_sessions_list",
   "agent_session_pending_handoff",
   "agent_session_probe",
   "agent_session_rename",
