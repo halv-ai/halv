@@ -23,6 +23,12 @@ updates:
       # Remove this when the minimum WebView is Chrome 111 and Safari 16.4.
       - dependency-name: tailwindcss
         versions: [">=4"]
+      # CI and the release build run Node 22, and tsconfig.node.json loads the
+      # Node types for the Vite and Playwright configs. A newer @types/node
+      # major would type-check APIs that Node 22 does not have. Move this
+      # together with the node-version in the workflows.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: cargo
     directory: /src-tauri
