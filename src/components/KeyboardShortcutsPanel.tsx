@@ -42,6 +42,9 @@ export function KeyboardShortcutsPanel({
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A message about the keys being recorded. It goes away when the
+  // recording ends (#1086).
+  const [recordingError, setRecordingError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -112,6 +115,7 @@ export function KeyboardShortcutsPanel({
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("pointerdown", stopOnOutsideClick, true);
+      setRecordingError(null);
     };
   }, [open, recordingId]);
 
@@ -124,12 +128,12 @@ export function KeyboardShortcutsPanel({
     }
     const recorded = shortcutFromKeyboardEvent(event);
     if (!recorded) {
-      setError(t("Use Command/Ctrl or Alt with another key."));
+      setRecordingError(t("Use Command/Ctrl or Alt with another key."));
       return;
     }
     const binding = recordedShortcutBinding(id, recorded);
     if (isReservedTerminalShortcut(binding)) {
-      setError(
+      setRecordingError(
         t("{binding} stays with the terminal. Choose a different shortcut.", {
           binding: formatShortcut(binding),
         }),
@@ -138,7 +142,7 @@ export function KeyboardShortcutsPanel({
     }
     const conflict = shortcutConflict(id, binding, draft);
     if (conflict) {
-      setError(
+      setRecordingError(
         t("{binding} is already assigned to {command}.", {
           binding: formatShortcut(binding),
           command: shortcutLabel(conflict, t),
@@ -361,9 +365,9 @@ export function KeyboardShortcutsPanel({
         </div>
 
         <footer className="flex flex-wrap items-center gap-3 border-t border-surface-border/25 px-5 py-4">
-          {error ? (
+          {recordingError ?? error ? (
             <p className="min-w-0 flex-1 text-xs text-danger" role="alert">
-              {error}
+              {recordingError ?? error}
             </p>
           ) : notice ? (
             <p className="min-w-0 flex-1 text-xs text-accent" role="status">

@@ -146,5 +146,6 @@ function keyFields(event: KeyboardEvent) {
     metaKey: event.metaKey,
     ctrlKey: event.ctrlKey,
     altKey: event.altKey,
+    getModifierState: (key: string) => event.getModifierState(key),
   };
 }

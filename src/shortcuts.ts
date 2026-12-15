@@ -402,7 +402,20 @@ export function recordedShortcutBinding(id: string, binding: string) {
   return binding.replace(/\+[1-9]$/, "+digit");
 }
 
-export function normalizeShortcutKey(key: string, code = "") {
+// A letter or digit key read from its physical position, for an event
+// whose `key` is not a plain ASCII letter or digit.
+const PHYSICAL_LETTER_OR_DIGIT = /^(?:Key([A-Z])|Digit([0-9]))$/;
+
+export function normalizeShortcutKey(key: string, code = "", physicalFallback = true) {
+  // On macOS, Option composes another character (Option+Shift+Y gives "Á"),
+  // and other layouts can give a non-Latin letter or a dead key. The binding
+  // then takes the physical key, so recording and matching agree and the
+  // stored value stays ASCII (#1086). Callers turn this off for AltGr, where
+  // the composed character is what the person means to type.
+  if (physicalFallback && !/^[a-z0-9]$/i.test(key)) {
+    const physical = PHYSICAL_LETTER_OR_DIGIT.exec(code);
+    if (physical) return (physical[1] ?? physical[2]).toLowerCase();
+  }
   const normalizedCode = code.toLowerCase();
   if (normalizedCode === "equal" || key === "+" || key === "=") return "plus";
   if (normalizedCode === "minus" || key === "-") return "minus";
@@ -419,16 +432,29 @@ export function normalizeShortcutKey(key: string, code = "") {
 type KeyboardEventLike = Pick<
   KeyboardEvent,
   "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"
->;
+> & { getModifierState?: (key: "AltGraph") => boolean };
+
+// Off for AltGr on Windows and Linux. Windows reports AltGr as Ctrl+Alt and
+// treats a real Ctrl+Alt the same way, so AltGr+B on a Czech layout ("{")
+// must stay "{" instead of matching mod+alt+b (#1089).
+function usesPhysicalKey(event: KeyboardEventLike, mac: boolean) {
+  if (mac) return true;
+  if (event.getModifierState?.("AltGraph")) return false;
+  return !(event.ctrlKey && event.altKey);
+}
+
+function eventShortcutKey(event: KeyboardEventLike, mac: boolean) {
+  return normalizeShortcutKey(event.key, event.code, usesPhysicalKey(event, mac));
+}
 
 export function shortcutFromKeyboardEvent(
   event: KeyboardEventLike,
   platform?: string,
 ) {
-  const key = normalizeShortcutKey(event.key, event.code);
+  const mac = isMacPlatform(platform);
+  const key = eventShortcutKey(event, mac);
   if (["meta", "control", "alt", "shift"].includes(key)) return null;
 
-  const mac = isMacPlatform(platform);
   const modifiers: string[] = [];
   if (mac ? event.metaKey : event.ctrlKey) modifiers.push("mod");
   if (mac && event.ctrlKey) modifiers.push("ctrl");
@@ -459,7 +485,7 @@ export function shortcutMatchesEvent(
   const keyMatches =
     key === "digit"
       ? eventDigit(event) !== null
-      : normalizeShortcutKey(event.key, event.code) === key;
+      : eventShortcutKey(event, mac) === key;
 
   return (
     keyMatches &&

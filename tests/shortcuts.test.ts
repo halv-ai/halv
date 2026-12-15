@@ -54,6 +54,114 @@ test("captures portable macOS and non-macOS shortcut chords", () => {
   assert.equal(shortcutFromKeyboardEvent(keyEvent("a"), "MacIntel"), null);
 });
 
+test("records Option and a letter on macOS from the physical key (#1086)", () => {
+  // Option+Shift+Y on a macOS keyboard composes "Á" in event.key.
+  const optionShiftY = keyEvent("Á", { code: "KeyY", altKey: true, shiftKey: true });
+  assert.equal(shortcutFromKeyboardEvent(optionShiftY, "MacIntel"), "alt+shift+y");
+  assert.equal(shortcutMatchesEvent(optionShiftY, "alt+shift+y", "MacIntel"), true);
+
+  // Option+Y gives "¥", and Command+Option+B gives "∫".
+  assert.equal(
+    shortcutFromKeyboardEvent(keyEvent("¥", { code: "KeyY", altKey: true }), "MacIntel"),
+    "alt+y",
+  );
+  const commandOptionB = keyEvent("∫", { code: "KeyB", metaKey: true, altKey: true });
+  assert.equal(shortcutFromKeyboardEvent(commandOptionB, "MacIntel"), "mod+alt+b");
+  assert.equal(shortcutMatchesEvent(commandOptionB, "mod+alt+b", "MacIntel"), true);
+
+  // A dead key (Option+E) and an Option digit (Option+1 gives "¡").
+  assert.equal(
+    shortcutFromKeyboardEvent(keyEvent("Dead", { code: "KeyE", altKey: true }), "MacIntel"),
+    "alt+e",
+  );
+  assert.equal(
+    shortcutFromKeyboardEvent(keyEvent("¡", { code: "Digit1", altKey: true }), "MacIntel"),
+    "alt+1",
+  );
+
+  // A Latin letter on another layout keeps its character.
+  assert.equal(
+    shortcutFromKeyboardEvent(keyEvent("a", { code: "KeyQ", metaKey: true }), "MacIntel"),
+    "mod+a",
+  );
+  // Named keys keep their names.
+  assert.equal(
+    shortcutFromKeyboardEvent(
+      keyEvent("ArrowUp", { code: "ArrowUp", metaKey: true, altKey: true }),
+      "MacIntel",
+    ),
+    "mod+alt+arrowup",
+  );
+});
+
+test("AltGr on Windows and Linux types its character, not a shortcut (#1089)", () => {
+  // Windows reports AltGr as Ctrl+Alt with the AltGraph modifier state on.
+  const altGr = (key: string, code: string) => ({
+    ...keyEvent(key, { code, ctrlKey: true, altKey: true }),
+    getModifierState: (modifier: string) => modifier === "AltGraph",
+  });
+
+  // AltGr+B on a Czech or Hungarian layout gives "{".
+  const leftBrace = altGr("{", "KeyB");
+  assert.equal(shortcutMatchesEvent(leftBrace, "mod+alt+b", "Win32"), false);
+  assert.notEqual(shortcutFromKeyboardEvent(leftBrace, "Win32"), "mod+alt+b");
+  assert.equal(
+    shortcutMatchesEvent(leftBrace, effectiveShortcut("workspace.toggle_review", {}, "Win32"), "Win32"),
+    false,
+  );
+
+  // AltGr+N gives "}" (Czech) or "ń" (Polish Programmers).
+  for (const key of ["}", "ń"]) {
+    const event = altGr(key, "KeyN");
+    assert.notEqual(shortcutFromKeyboardEvent(event, "Win32"), "mod+alt+n", key);
+    assert.equal(shortcutMatchesEvent(event, "mod+alt+n", "Win32"), false, key);
+  }
+
+  // Windows treats a real Ctrl+Alt like AltGr, even without the modifier state.
+  const ctrlAltB = keyEvent("{", { code: "KeyB", ctrlKey: true, altKey: true });
+  assert.equal(shortcutMatchesEvent(ctrlAltB, "mod+alt+b", "Win32"), false);
+
+  // Linux AltGr (ISO Level 3 Shift) can arrive without Ctrl or Alt.
+  const linuxAltGr = {
+    ...keyEvent("{", { code: "KeyB", ctrlKey: true }),
+    getModifierState: (modifier: string) => modifier === "AltGraph",
+  };
+  assert.equal(shortcutMatchesEvent(linuxAltGr, "mod+b", "Linux x86_64"), false);
+
+  // Ctrl+Alt+B that types "b" still matches and records.
+  const plain = keyEvent("b", { ctrlKey: true, altKey: true });
+  assert.equal(shortcutFromKeyboardEvent(plain, "Win32"), "mod+alt+b");
+  assert.equal(shortcutMatchesEvent(plain, "mod+alt+b", "Win32"), true);
+
+  // Option on macOS still takes the physical key.
+  const option = { ...keyEvent("∫", { code: "KeyB", metaKey: true, altKey: true }),
+    getModifierState: () => false };
+  assert.equal(shortcutMatchesEvent(option, "mod+alt+b", "MacIntel"), true);
+});
+
+test("every recorded Option chord passes the stored shortcut format", () => {
+  // The same byte rule as validate_keyboard_shortcuts in preferences.rs.
+  const stored = /^[A-Za-z0-9+\-[\]\/,.`]{1,64}$/;
+  const composed: Array<[string, string]> = [
+    ["Á", "KeyY"],
+    ["å", "KeyA"],
+    ["ß", "KeyS"],
+    ["Ω", "KeyZ"],
+    ["@", "KeyL"],
+    ["¡", "Digit1"],
+    ["Dead", "KeyN"],
+  ];
+  for (const [key, code] of composed) {
+    for (const shiftKey of [false, true]) {
+      const binding = shortcutFromKeyboardEvent(
+        keyEvent(key, { code, altKey: true, shiftKey }),
+        "MacIntel",
+      );
+      assert.ok(binding && stored.test(binding), `${key} ${code} gave ${binding}`);
+    }
+  }
+});
+
 test("matches bindings without accepting accidental extra modifiers", () => {
   assert.equal(
     shortcutMatchesEvent(keyEvent("k", { metaKey: true }), "mod+k", "MacIntel"),

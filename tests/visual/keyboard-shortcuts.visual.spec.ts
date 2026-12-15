@@ -67,3 +67,57 @@ test("a click outside ends the recording", async ({ page }) => {
   await page.keyboard.press("Alt+Shift+KeyY");
   await expect(dialog.getByText("custom", { exact: true })).toHaveCount(0);
 });
+
+// On macOS, Option composes another character in event.key: Option+Shift+Y
+// gives "Á". Chromium on other systems does not, so the test sends the event
+// the macOS WebKit view sends (#1086).
+test("Option and a letter record the physical key", async ({ page }) => {
+  const dialog = await openShortcuts(page);
+  const row = bindingRow(dialog, "Toggle sidebar");
+  const recorder = row.locator("[data-shortcut-recorder]");
+
+  await clickLikeWebKit(page, recorder);
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Á",
+        code: "KeyY",
+        altKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(recorder).not.toHaveText("Press keys…");
+  await expect(recorder).not.toContainText("Á");
+  await expect(recorder).toContainText("Y");
+
+  await dialog.getByRole("button", { name: "Save shortcuts", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Save shortcuts", exact: true })).toBeEnabled();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(row.getByText("custom", { exact: true })).toBeVisible();
+  await expect(recorder).toContainText("Y");
+});
+
+test("a recording message goes away when the recording ends", async ({ page }) => {
+  const dialog = await openShortcuts(page);
+  const sidebar = bindingRow(dialog, "Toggle sidebar").locator("[data-shortcut-recorder]");
+  const terminal = bindingRow(dialog, "Toggle terminal").locator("[data-shortcut-recorder]");
+
+  await clickLikeWebKit(page, sidebar);
+  await page.keyboard.press("Alt+Shift+KeyY");
+  await clickLikeWebKit(page, terminal);
+  await page.keyboard.press("Alt+Shift+KeyY");
+  await expect(dialog.getByRole("alert")).toContainText("is already assigned to Toggle sidebar");
+  await page.keyboard.press("Escape");
+  await expect(terminal).not.toHaveText("Press keys…");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+
+  await clickLikeWebKit(page, terminal);
+  await page.keyboard.press("Control+KeyC");
+  await expect(dialog.getByRole("alert")).toContainText("stays with the terminal");
+  await dialog.getByRole("heading", { name: "Keyboard shortcuts", exact: true }).click();
+  await expect(terminal).not.toHaveText("Press keys…");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
