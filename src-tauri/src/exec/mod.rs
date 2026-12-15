@@ -4297,6 +4297,10 @@ fn scrub_git_environment(command: &mut Command) -> Result<(), String> {
         command.env("PATH", host_env::absolute_path_entries(&path));
     }
     host_env::apply_to_command(command);
+    // Git translates its messages, and Halv reads some of them, for example
+    // "not a git repository". Thus ask for the untranslated text. LC_ALL has
+    // priority over LANG, and gettext ignores LANGUAGE in the C locale.
+    command.env("LC_ALL", "C");
     Ok(())
 }
 
@@ -7433,6 +7437,37 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn managed_git_ignores_the_language_of_the_user() {
+        let non_git =
+            std::env::temp_dir().join(format!("halv-git-locale-non-git-{}", new_uuid_v4()));
+        std::fs::create_dir_all(&non_git).expect("non-git folder should create");
+        let _environment = TestGitEnvironment::set(
+            [
+                ("LANG", "pt_BR.UTF-8"),
+                ("LC_ALL", "pt_BR.UTF-8"),
+                ("LANGUAGE", "pt_BR"),
+            ]
+            .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+            .to_vec(),
+        );
+
+        let mut command = managed_git_command(&non_git).expect("managed Git should prepare");
+        // Some Git builds have no translations, so also check the variable.
+        assert!(command
+            .get_envs()
+            .any(|(key, value)| key == "LC_ALL" && value == Some(std::ffi::OsStr::new("C"))));
+        let output = command
+            .args(["rev-parse", "--show-toplevel"])
+            .output()
+            .expect("git rev-parse should run");
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("not a git repository"), "{stderr}");
+
+        let _ = std::fs::remove_dir_all(non_git);
     }
 
     #[cfg(unix)]
