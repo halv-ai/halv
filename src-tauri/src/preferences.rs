@@ -2155,6 +2155,34 @@ mod tests {
     }
 
     #[test]
+    fn option_letter_shortcuts_persist_with_the_physical_key() {
+        // The macOS recorder stores Option+Shift+Y as alt+shift+y, not as the
+        // composed character (#1086).
+        let directory = TestDirectory::new("option-keyboard-shortcuts");
+        let manager = PreferencesManager::open(&directory.0).expect("open preferences");
+        let shortcuts = BTreeMap::from([(
+            "application.toggle_sidebar".to_string(),
+            "alt+shift+y".to_string(),
+        )]);
+        manager
+            .set_keyboard_shortcuts(shortcuts.clone())
+            .expect("an Option shortcut must save");
+        let reopened = PreferencesManager::open(&directory.0).expect("reopen preferences");
+        assert_eq!(
+            reopened.get().expect("read preferences").keyboard_shortcuts,
+            shortcuts
+        );
+
+        let error = manager
+            .set_keyboard_shortcuts(BTreeMap::from([(
+                "application.toggle_sidebar".to_string(),
+                "alt+shift+\u{e1}".to_string(),
+            )]))
+            .expect_err("a composed character must fail");
+        assert!(error.contains("Invalid keyboard shortcut for"));
+    }
+
+    #[test]
     fn invalid_keyboard_shortcuts_are_rejected() {
         let directory = TestDirectory::new("invalid-keyboard-shortcuts");
         let manager = PreferencesManager::open(&directory.0).expect("open preferences");

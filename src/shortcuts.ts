@@ -402,7 +402,19 @@ export function recordedShortcutBinding(id: string, binding: string) {
   return binding.replace(/\+[1-9]$/, "+digit");
 }
 
+// A letter or digit key read from its physical position, for an event
+// whose `key` is not a plain ASCII letter or digit.
+const PHYSICAL_LETTER_OR_DIGIT = /^(?:Key([A-Z])|Digit([0-9]))$/;
+
 export function normalizeShortcutKey(key: string, code = "") {
+  // On macOS, Option composes another character (Option+Shift+Y gives "Á"),
+  // and other layouts can give a non-Latin letter or a dead key. The binding
+  // then takes the physical key, so recording and matching agree and the
+  // stored value stays ASCII (#1086).
+  if (!/^[a-z0-9]$/i.test(key)) {
+    const physical = PHYSICAL_LETTER_OR_DIGIT.exec(code);
+    if (physical) return (physical[1] ?? physical[2]).toLowerCase();
+  }
   const normalizedCode = code.toLowerCase();
   if (normalizedCode === "equal" || key === "+" || key === "=") return "plus";
   if (normalizedCode === "minus" || key === "-") return "minus";
