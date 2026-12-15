@@ -44,6 +44,16 @@ import {
   resolveInputRoute,
 } from "../shell";
 import { chatModeFor, type ChatMode } from "../modes";
+import {
+  DRAFT_STASH_LIMIT,
+  addStashedDraft,
+  browserDraftStashStorage,
+  mentionPathsInText,
+  readDraftStash,
+  removeStashedDraft,
+  writeDraftStash,
+  type StashedDraft,
+} from "../draftStash";
 import { themePreferences, type ThemePreference } from "../theme";
 import { useT, type Translate } from "../i18n/runtime";
 import type {
@@ -100,6 +110,19 @@ type ChatComposerProps = {
   focusSignal: number;
   dictationSignal: number;
   dictationShortcut: string;
+  /**
+   * The draft stash this composer reads (#833); see `draftStashScope`.
+   * Without one the stash controls stay hidden.
+   */
+  stashScope?: string | null;
+  /** Bumped by /stash, the palette and the shortcut. */
+  stashSignal?: number;
+  /**
+   * The text of the last stash request. Empty stashes the composer draft,
+   * or opens the stash list when there is nothing to stash.
+   */
+  stashRequestText?: string;
+  stashShortcut?: string;
   mentionSeedPaths: string[];
   mentionSeedSignal: number;
   currentConversationId: string | null;
@@ -433,6 +456,10 @@ export function ChatComposer({
   focusSignal,
   dictationSignal,
   dictationShortcut,
+  stashScope = null,
+  stashSignal = 0,
+  stashRequestText = "",
+  stashShortcut = "",
   mentionSeedPaths,
   mentionSeedSignal,
   currentConversationId,
@@ -478,6 +505,21 @@ export function ChatComposer({
   const dictationRef = useRef<DictationRecognition | null>(null);
   const dictationBaseRef = useRef("");
   const lastDictationSignalRef = useRef(dictationSignal);
+  const stashStorage = useMemo(() => browserDraftStashStorage(), []);
+  const [stashedDrafts, setStashedDrafts] = useState<StashedDraft[]>(() =>
+    stashScope ? readDraftStash(stashStorage, stashScope) : [],
+  );
+  const [stashOpen, setStashOpen] = useState(false);
+  const [stashError, setStashError] = useState<string | null>(null);
+  const [restoreConfirmId, setRestoreConfirmId] = useState<string | null>(
+    null,
+  );
+  // A mount reads the current signal, so an old request never replays.
+  const lastStashSignalRef = useRef(stashSignal);
+  // A `/stash <text>` that the stash refused: the command's own clear puts
+  // the text back instead of emptying the composer.
+  const refusedStashTextRef = useRef<string | null>(null);
+  const stashPanelId = useId();
   const [draggingImages, setDraggingImages] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const latestDraftRef = useRef(draft);
@@ -604,6 +646,9 @@ export function ChatComposer({
   );
   const submissionHeld = sendPending && !queueAvailable;
   const slashActive = slashDraft !== null && !slashDismissed && !submissionHeld;
+  // A slash command is an action, not text to keep for later.
+  const draftStashable =
+    stashScope !== null && draft.trim().length > 0 && slashDraft === null;
   const presentationRoute: ComposerInputRoute =
     inputRoute.kind === "blocked_shell"
       ? inputRoute.reason === "empty_command"
@@ -895,6 +940,36 @@ export function ChatComposer({
     toggleDictation();
   }, [dictationSignal]);
 
+  useEffect(() => {
+    setStashedDrafts(stashScope ? readDraftStash(stashStorage, stashScope) : []);
+    setStashOpen(false);
+    setStashError(null);
+    setRestoreConfirmId(null);
+  }, [stashScope, stashStorage]);
+
+  useEffect(() => {
+    if (stashSignal === lastStashSignalRef.current) {
+      return;
+    }
+    lastStashSignalRef.current = stashSignal;
+    const requestText = stashRequestText.trim();
+    if (requestText) {
+      if (stashEntry(requestText, mentionPathsInText(requestText))) {
+        cancelDictation();
+      } else {
+        // The command clears the composer when it returns, which can come
+        // before or after this effect: put the text back now, and again
+        // when the command clears it.
+        refusedStashTextRef.current = requestText;
+        restoreComposerText(requestText);
+      }
+    } else if (draftStashable) {
+      stashCurrentDraft();
+    } else {
+      setStashOpen(true);
+    }
+  }, [stashSignal]);
+
   useEffect(
     () => () => {
       dictationRef.current?.abort();
@@ -971,6 +1046,20 @@ export function ChatComposer({
     dictationRef.current?.stop();
   }
 
+  /** Ends dictation and drops its pending results, so a late result does not
+   *  write the text that was just stashed or replaced back. */
+  function cancelDictation() {
+    const recognition = dictationRef.current;
+    if (!recognition) {
+      return;
+    }
+    dictationRef.current = null;
+    setDictationListening(false);
+    try {
+      recognition.abort();
+    } catch {}
+  }
+
   function toggleDictation() {
     if (dictationRef.current) {
       stopDictation();
@@ -996,6 +1085,9 @@ export function ChatComposer({
     recognition.interimResults = true;
     recognition.lang = navigator.language || "en-US";
     recognition.onresult = (event) => {
+      if (dictationRef.current !== recognition) {
+        return;
+      }
       const { finalText, interimText } = dictationTranscript(event.results);
       onDraftChange(
         appendDictation(dictationBaseRef.current, finalText, interimText),
@@ -1049,6 +1141,118 @@ export function ChatComposer({
     return fileMentions
       .filter((mention) => draft.includes(mention.token))
       .map((mention) => mention.path);
+  }
+
+  function saveStash(list: StashedDraft[]) {
+    setStashedDrafts(list);
+    if (stashScope) {
+      writeDraftStash(stashStorage, stashScope, list);
+    }
+  }
+
+  function newStashEntry(text: string, mentions: string[]): StashedDraft {
+    return {
+      id:
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      text,
+      mentions,
+      stashedAt: Date.now(),
+    };
+  }
+
+  /** Adds a text to the stash. A full stash keeps it out and says why. */
+  function stashEntry(text: string, mentions: string[]) {
+    if (!stashScope) {
+      return false;
+    }
+    const result = addStashedDraft(
+      stashedDrafts,
+      newStashEntry(text, mentions),
+    );
+    if (!result.ok) {
+      if (result.reason === "full") {
+        setStashError(
+          t(
+            "The stash holds {count} drafts. Delete one to stash another.",
+            { count: DRAFT_STASH_LIMIT },
+          ),
+        );
+        setStashOpen(true);
+      }
+      return false;
+    }
+    saveStash(result.list);
+    setStashError(null);
+    return true;
+  }
+
+  function restoreComposerText(text: string) {
+    onDraftChange(text);
+    setFileMentions(
+      mentionPathsInText(text).map((path) => ({ token: `@{${path}}`, path })),
+    );
+    focusTextarea();
+  }
+
+  function stashCurrentDraft() {
+    if (!draftStashable) {
+      return;
+    }
+    if (stashEntry(draft, currentMentionPaths())) {
+      cancelDictation();
+      onDraftChange("");
+      setFileMentions([]);
+      setRestoreConfirmId(null);
+      focusTextarea();
+    }
+  }
+
+  function applyStashedDraft(entry: StashedDraft) {
+    cancelDictation();
+    onDraftChange(entry.text);
+    setFileMentions(
+      entry.mentions.map((path) => ({ token: `@{${path}}`, path })),
+    );
+    setRestoreConfirmId(null);
+    setStashOpen(false);
+    setStashError(null);
+    focusTextarea();
+  }
+
+  /**
+   * Puts a stashed draft back in the composer. Text already there is never
+   * overwritten: it asks first, then stashes that text in its place.
+   */
+  function restoreStashedDraft(entry: StashedDraft, confirmed = false) {
+    const remaining = removeStashedDraft(stashedDrafts, entry.id);
+    if (!draft.trim()) {
+      saveStash(remaining);
+      applyStashedDraft(entry);
+      return;
+    }
+    if (!confirmed) {
+      setRestoreConfirmId(entry.id);
+      return;
+    }
+    const result = addStashedDraft(
+      remaining,
+      newStashEntry(draft, currentMentionPaths()),
+    );
+    if (!result.ok) {
+      return;
+    }
+    saveStash(result.list);
+    applyStashedDraft(entry);
+  }
+
+  function deleteStashedDraft(id: string) {
+    saveStash(removeStashedDraft(stashedDrafts, id));
+    setStashError(null);
+    if (restoreConfirmId === id) {
+      setRestoreConfirmId(null);
+    }
   }
 
   function updateCursorFromTextarea(textarea: HTMLTextAreaElement) {
@@ -1120,9 +1324,16 @@ export function ChatComposer({
   }
 
   async function executeCommand(command: CommandRegistryEntry, args: string) {
+    refusedStashTextRef.current = null;
     try {
       await onRunCommand(command, args);
-      onDraftChange("");
+      const refusedStashText = refusedStashTextRef.current;
+      refusedStashTextRef.current = null;
+      if (refusedStashText !== null) {
+        restoreComposerText(refusedStashText);
+      } else {
+        onDraftChange("");
+      }
       setCommandError(null);
       setSlashDismissed(false);
       setDismissedDraft(null);
@@ -1589,6 +1800,102 @@ export function ChatComposer({
           </div>
         ) : null}
 
+        {stashOpen && stashScope ? (
+          <div
+            aria-label={t("Stashed drafts")}
+            className="space-y-1.5"
+            id={stashPanelId}
+            role="region"
+          >
+            <div className="flex items-center gap-2 px-1 text-meta text-content-muted">
+              <span className="min-w-0 flex-1">
+                {t("{count} of {limit} stashed", {
+                  count: stashedDrafts.length,
+                  limit: DRAFT_STASH_LIMIT,
+                })}
+              </span>
+              <button
+                aria-label={t("Close stashed drafts")}
+                className="shrink-0 rounded-full px-1.5 text-content-muted transition-colors duration-150 hover:bg-surface-panel hover:text-content-primary"
+                onClick={() => {
+                  setStashOpen(false);
+                  setRestoreConfirmId(null);
+                }}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+            {stashedDrafts.length === 0 ? (
+              <div className="rounded-lg border border-surface-border/40 bg-surface-raised/50 px-3 py-2 text-xs text-content-muted">
+                {t("No stashed drafts. Press {shortcut} to stash the composer text.", {
+                  shortcut: stashShortcut,
+                })}
+              </div>
+            ) : (
+              <ul className="max-h-60 space-y-1.5 overflow-y-auto">
+                {stashedDrafts.map((entry) => (
+                  <li
+                    className="flex items-center gap-2 rounded-lg border border-surface-border/40 bg-surface-raised/50 px-3 py-2 text-xs text-content-secondary"
+                    key={entry.id}
+                  >
+                    {restoreConfirmId === entry.id ? (
+                      <>
+                        <span className="min-w-0 flex-1" role="status">
+                          {t("The composer has text. Stash it and restore this draft?")}
+                        </span>
+                        <button
+                          className="shrink-0 rounded-full bg-accent/10 px-2 py-0.5 font-semibold text-accent transition-colors duration-150 hover:bg-accent/20"
+                          onClick={() => restoreStashedDraft(entry, true)}
+                          type="button"
+                        >
+                          {t("Stash and restore")}
+                        </button>
+                        <button
+                          className="shrink-0 rounded-full px-2 py-0.5 text-content-muted transition-colors duration-150 hover:bg-surface-panel hover:text-content-primary"
+                          onClick={() => setRestoreConfirmId(null)}
+                          type="button"
+                        >
+                          {t("Cancel")}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="min-w-0 flex-1 truncate" title={entry.text}>
+                          {entry.text}
+                        </span>
+                        <button
+                          aria-label={t("Restore stashed draft: {text}", {
+                            text: entry.text.slice(0, 80),
+                          })}
+                          className="shrink-0 rounded-full px-2 py-0.5 text-accent transition-colors duration-150 hover:bg-accent/10"
+                          onClick={() => restoreStashedDraft(entry)}
+                          type="button"
+                        >
+                          {t("Restore")}
+                        </button>
+                        <button
+                          aria-label={t("Delete stashed draft: {text}", {
+                            text: entry.text.slice(0, 80),
+                          })}
+                          className="shrink-0 rounded-full px-2 py-0.5 text-content-muted transition-colors duration-150 hover:bg-surface-panel hover:text-content-primary"
+                          onClick={() => deleteStashedDraft(entry.id)}
+                          type="button"
+                        >
+                          {t("Delete")}
+                        </button>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="px-1 text-meta text-content-muted">
+              {t("Stashed drafts stay on this device. Attachments are not stashed.")}
+            </div>
+          </div>
+        ) : null}
+
         {shellMode ? (
           <div
             className={`flex w-fit items-center gap-2 rounded-full border px-3 py-1 font-mono text-meta ${
@@ -1702,6 +2009,35 @@ export function ChatComposer({
             >
               {dictationListening ? t("■ Listening") : t("◉ Dictate")}
             </button>
+            {stashScope ? (
+              <button
+                aria-label={t("Stash draft")}
+                className="chat-composer__chip"
+                disabled={!draftStashable}
+                onClick={stashCurrentDraft}
+                title={t("Stash draft · {shortcut}", { shortcut: stashShortcut })}
+                type="button"
+              >
+                {t("Stash")}
+              </button>
+            ) : null}
+            {stashScope && stashedDrafts.length > 0 ? (
+              <button
+                aria-controls={stashOpen ? stashPanelId : undefined}
+                aria-expanded={stashOpen}
+                aria-label={t("Stashed drafts: {count}", {
+                  count: stashedDrafts.length,
+                })}
+                className="chat-composer__chip"
+                onClick={() => {
+                  setStashOpen((open) => !open);
+                  setRestoreConfirmId(null);
+                }}
+                type="button"
+              >
+                {t("Stashed · {count}", { count: stashedDrafts.length })}
+              </button>
+            ) : null}
           </div>
           {attachments.length > 0 ? (
             <div className="flex flex-wrap gap-2 px-2">
@@ -1768,6 +2104,7 @@ export function ChatComposer({
             attachmentError ||
             dictationError ||
             steerError ||
+            stashError ||
             credentialProfileError) ? (
             <div className="space-y-1.5 px-3 pb-1">
               {commandError ? (
@@ -1792,6 +2129,12 @@ export function ChatComposer({
                 <ComposerErrorNotice
                   message={steerError}
                   onDismiss={() => setSteerError(null)}
+                />
+              ) : null}
+              {stashError ? (
+                <ComposerErrorNotice
+                  message={stashError}
+                  onDismiss={() => setStashError(null)}
                 />
               ) : null}
               {credentialProfileError ? (

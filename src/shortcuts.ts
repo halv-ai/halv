@@ -279,6 +279,13 @@ export const shortcutDefinitions: ShortcutDefinition[] = [
     category: "Input",
     defaultBinding: "ctrl+shift+d",
   },
+  {
+    id: "input.stash_draft",
+    label: "Stash draft",
+    description: "Set the composer text aside to restore it later.",
+    category: "Input",
+    defaultBinding: "ctrl+shift+s",
+  },
 ];
 
 export type KeyboardShortcutOverrides = Record<string, string>;

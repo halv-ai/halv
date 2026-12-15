@@ -424,6 +424,8 @@ function shortcutLabel(definition: ShortcutDefinition, t: Translate) {
       return t("Open next in queue");
     case "input.dictation":
       return t("Dictation");
+    case "input.stash_draft":
+      return t("Stash draft");
     default:
       return definition.label;
   }
@@ -502,6 +504,8 @@ function shortcutDescription(definition: ShortcutDefinition, t: Translate) {
       return t("Open the oldest item that waits for you or has an unread result.");
     case "input.dictation":
       return t("Start or stop speech dictation in the composer.");
+    case "input.stash_draft":
+      return t("Set the composer text aside to restore it later.");
     default:
       return definition.description;
   }
