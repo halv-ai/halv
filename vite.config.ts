@@ -1,6 +1,24 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+// The Tauri 2 CLI sets TAURI_ENV_* for its hook commands, such as
+// beforeBuildCommand. TAURI_ENV_DEBUG is "true" for `tauri dev` and
+// `tauri build --debug`, and "false" for a release build.
+// https://v2.tauri.app/reference/environment-variables/
+export function tauriBuildOptions(env: Record<string, string | undefined>) {
+  const debug = env.TAURI_ENV_DEBUG === "true";
+  return {
+    // Windows uses WebView2, which is Chromium 105 or newer.
+    // macOS 11, the oldest supported version, ships Safari 14. Do not go lower:
+    // for safari13, esbuild minifies xterm's requestMode into code that throws,
+    // and the terminal freezes when a CLI such as Codex queries a mode
+    // (xtermjs/xterm.js#5800, evanw/esbuild#4508).
+    target: env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari14",
+    minify: debug ? false : ("esbuild" as const),
+    sourcemap: debug,
+  };
+}
+
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
@@ -16,12 +34,6 @@ export default defineConfig({
   envPrefix: ["VITE_"],
   build: {
     rollupOptions: { input: { main: "index.html", tray: "tray.html" } },
-    // macOS 11, the oldest supported version, ships Safari 14. Do not go lower:
-    // for safari13, esbuild minifies xterm's requestMode into code that throws,
-    // and the terminal freezes when a CLI such as Codex queries a mode
-    // (xtermjs/xterm.js#5800, evanw/esbuild#4508).
-    target: process.env.TAURI_PLATFORM === "windows" ? "chrome105" : "safari14",
-    minify: process.env.TAURI_DEBUG ? false : "esbuild",
-    sourcemap: Boolean(process.env.TAURI_DEBUG),
+    ...tauriBuildOptions(process.env),
   },
 });
