@@ -21,6 +21,11 @@ env:
   LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
+    - The Codex CLI no longer freezes the terminal when it starts. In 1.2.2 its pane could stay empty and stop responding, also after you quit Codex.
+    - Folders that aren't Git projects are recognized again when your Git speaks another language (for example a translated Homebrew Git): the workspace, base refs and turn diff no longer show an error there. Git errors that Halv shows as they are now come in English.
+    - Updated dependencies, including the build tool (Vite 7) and the local database library.
+
+    ## 1.2.2
     - Import sessions… (in the workspace menu, the header menu and the command palette) lists the Claude Code and Codex sessions you ran for the project outside Halv, newest first, with a filter and search. Resume in terminal continues one in an agent tab; a session Halv already runs opens its conversation instead. On a project's first visit Halv offers this once. Halv only reads the CLI folders and never changes them.
     - Stash a composer draft and bring it back later: the Stash chip, Ctrl+Shift+S, or /stash set the text aside with its file mentions, and the Stashed chip lists the drafts with Restore and Delete. Each conversation keeps up to 20 drafts; a full list keeps your text in the composer instead of dropping an older draft. Attachments are not stashed.
     - New task (the button and ⌘N) opens the workspace launcher again, also when the workspace already has tabs, instead of an empty chat. Without a project selected it asks for the project first. ⌘N and ⌥⌘N also work from a focused terminal.
