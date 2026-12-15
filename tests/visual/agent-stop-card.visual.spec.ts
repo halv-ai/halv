@@ -297,7 +297,23 @@ for (const theme of ["dark", "light"] as const) {
       await expect(card(page)).toBeVisible();
       // The context preview starts closed; the Codex test reads its text.
       await expect(card(page).locator("details")).not.toHaveAttribute("open", "");
-      await card(page).scrollIntoViewIfNeeded();
+      // The transcript follows the turn with a smooth scroll. At 640 px the
+      // card is taller than the transcript, so a scroll from the test would
+      // stop that motion halfway and crop the card at a random row.
+      await expect
+        .poll(() =>
+          card(page).evaluate((node) => {
+            let scroller = node.parentElement;
+            while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
+              scroller = scroller.parentElement;
+            }
+            if (!scroller) return null;
+            return Math.round(
+              scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
+            );
+          }),
+        )
+        .toBe(0);
       await expect(card(page)).toHaveScreenshot(`agent-stop-card-${theme}-${width}x${height}.png`);
     });
   }

@@ -49,7 +49,8 @@ for (const theme of ["light", "dark"] as const) {
     // browser behavior; neither the field nor its card should gain a shadow ring.
     await composer.click();
     await expect(composer).toBeFocused();
-    await expectRing(composer, accents[theme]);
+    // The ring sits inside the field, so the composer card does not clip it.
+    await expectRing(composer, accents[theme], "-2px");
     await expect(composer).toHaveCSS("box-shadow", "none");
     await expect(card).toHaveCSS("box-shadow", unfocusedShadow);
     await page.keyboard.type("focus probe");
