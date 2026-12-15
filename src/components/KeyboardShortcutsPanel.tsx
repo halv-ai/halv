@@ -86,14 +86,43 @@ export function KeyboardShortcutsPanel({
     });
   }, [draft, keystrokeSearch, query, searchedBinding, t]);
 
-  function recordShortcut(id: string, event: React.KeyboardEvent) {
+  // A click does not focus a <button> in the macOS WKWebView, so the
+  // recording reads keys from the window, not from the focused button (#1065).
+  const recordShortcutRef = useRef(recordShortcut);
+  recordShortcutRef.current = recordShortcut;
+  useEffect(() => {
+    if (!open || recordingId === null) return;
+    const id = recordingId;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.isComposing) return;
+      recordShortcutRef.current(id, event);
+    }
+    function stopOnOutsideClick(event: PointerEvent) {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest(`[data-shortcut-recorder="${CSS.escape(id)}"]`)
+      ) {
+        return;
+      }
+      setRecordingId(null);
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("pointerdown", stopOnOutsideClick, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("pointerdown", stopOnOutsideClick, true);
+    };
+  }, [open, recordingId]);
+
+  function recordShortcut(id: string, event: KeyboardEvent) {
     event.preventDefault();
     event.stopPropagation();
     if (event.key === "Escape") {
       setRecordingId(null);
       return;
     }
-    const recorded = shortcutFromKeyboardEvent(event.nativeEvent);
+    const recorded = shortcutFromKeyboardEvent(event);
     if (!recorded) {
       setError(t("Use Command/Ctrl or Alt with another key."));
       return;
@@ -297,15 +326,11 @@ export function KeyboardShortcutsPanel({
                         ? "border-accent bg-accent/10 text-accent ring-2 ring-accent/20"
                         : "border-surface-border/35 bg-surface-raised text-content-primary hover:border-accent/45"
                     }`}
-                    onBlur={() => {
-                      if (recording) setRecordingId(null);
-                    }}
-                    onClick={() => {
+                    data-shortcut-recorder={definition.id}
+                    onClick={(event) => {
+                      event.currentTarget.focus();
                       setRecordingId(definition.id);
                       setError(null);
-                    }}
-                    onKeyDown={(event) => {
-                      if (recording) recordShortcut(definition.id, event);
                     }}
                     type="button"
                   >
