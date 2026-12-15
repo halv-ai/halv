@@ -268,6 +268,14 @@ import {
   latestUserForkSequence as resolveLatestUserForkSequence,
   userMessageForkSequence,
 } from "./forkConversation";
+import {
+  activeRewind,
+  canRewindMessage,
+  endRewind,
+  startRewind,
+  type ConversationRewind,
+  type ConversationRewinds,
+} from "./conversationRewind";
 import { accountStatusStore, gateDecision } from "./gate";
 import { cloudAccess } from "./halvCloud.ts";
 import {
@@ -1541,6 +1549,11 @@ function App() {
     signal: number;
     mentions: string[];
   }>({ signal: 0, mentions: [] });
+  // Rewinds waiting for their send, by conversation (#1027).
+  const [conversationRewinds, setConversationRewinds] =
+    useState<ConversationRewinds>(() => new Map());
+  const conversationRewindsRef = useRef<ConversationRewinds>(conversationRewinds);
+  const rewindSendsPendingRef = useRef(new Set<string>());
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   // A visit ends when the user leaves the chat, even if they return to it
   // before an IPC call finishes. The transcript owns the persisted error.
@@ -4151,6 +4164,11 @@ function App() {
         (conversation) => conversation.id === currentConversationId,
       ),
     [conversations, currentConversationId],
+  );
+  const currentRewind = activeRewind(
+    conversationRewinds,
+    currentConversationId,
+    messages,
   );
   const agentSessionsState = useSyncExternalStore(
     agentSessionStore.subscribe,
@@ -8974,6 +8992,23 @@ function App() {
     if (!text && attachments.length === 0) {
       return;
     }
+    const rewind = activeRewind(
+      conversationRewindsRef.current,
+      conversationTargetForNewInput(),
+      messages,
+    );
+    if (rewind) {
+      if (
+        conversationTurnStore
+          .getSnapshot()
+          .runningConversationIds.has(rewind.conversationId)
+      ) {
+        setChatError(t("Wait for the current turn to finish before sending the rewound message."));
+        return;
+      }
+      void sendRewoundDraft(rewind, text, mentions, attachments);
+      return;
+    }
     const currentConversationId = currentConversationIdRef.current;
     const currentConversation = currentConversationId
       ? conversationsRef.current.find(
@@ -9033,7 +9068,9 @@ function App() {
     setComposerFocusSignal((current) => current + 1);
   }
 
-  async function handleEditMessage(message: UiMessage) {
+  // Edit and Rewind change the history of the open conversation only while
+  // no turn, handoff or cancel-and-revert owns it.
+  function historyChangeIsBlocked(message: UiMessage) {
     if (
       reattachedHandoffs.current.has(message.conversationId) || liveHandoffStopFor(message.conversationId) ||
       conversationTurnStore
@@ -9043,12 +9080,21 @@ function App() {
       message.role !== "user" ||
       currentConversationIdRef.current !== message.conversationId
     ) {
-      return;
+      return true;
     }
     if (chatRouteIsHeld(message.conversationId)) {
       setChatError(t("The subscription route was not confirmed. Choose a model before sending again."));
-      return;
+      return true;
     }
+    return false;
+  }
+
+  // Deletes the message and every later one from Halv's view of the
+  // conversation and reloads the thread. Project files and the agent's own
+  // history are not touched. Returns the removed user message (a lookup miss
+  // retries once against the refreshed thread), or null when nothing changed
+  // or the conversation is no longer on screen.
+  async function truncateConversationFrom(message: UiMessage): Promise<UiMessage | null> {
     const editNavigationGeneration = navigationGenerationRef.current;
     const editIsVisible = () =>
       navigationIsCurrent(editNavigationGeneration) &&
@@ -9069,7 +9115,7 @@ function App() {
           if (editIsVisible()) {
             setChatError(storageTruncateErrorMessage(error));
           }
-          return;
+          return null;
         }
 
         let refreshedMessages: StoredMessage[] | null = null;
@@ -9087,7 +9133,7 @@ function App() {
           console.error("Failed to refresh savings after an Edit lookup miss", refreshError),
         );
         if (!editIsVisible()) {
-          return;
+          return null;
         }
 
         const retryTarget = refreshedMessages
@@ -9102,12 +9148,12 @@ function App() {
             "That message is no longer in this conversation — it may have been reverted. Refreshing the thread.",
           ),
         );
-        return;
+        return null;
       }
     }
 
     if (!summary) {
-      return;
+      return null;
     }
     try {
       upsertConversationSummary(summary);
@@ -9117,19 +9163,107 @@ function App() {
       await loadConversations();
       await refreshSavingsTotals();
       if (!messagesApplied || !editIsVisible()) {
-        return;
+        return null;
       }
-      setDraft(editTarget.content);
-      setDraftAttachments(editTarget.attachments ?? []);
-      setComposerMentionSeed((current) => ({
-        signal: current.signal + 1,
-        mentions: editTarget.mentions ?? [],
-      }));
-      setComposerFocusSignal((current) => current + 1);
+      return editTarget;
     } catch (error) {
       if (editIsVisible()) {
         setChatError(errorMessage(error));
       }
+      return null;
+    }
+  }
+
+  async function handleEditMessage(message: UiMessage) {
+    if (historyChangeIsBlocked(message)) {
+      return;
+    }
+    const editTarget = await truncateConversationFrom(message);
+    if (!editTarget) {
+      return;
+    }
+    endConversationRewind(message.conversationId);
+    loadTurnIntoComposer(editTarget);
+  }
+
+  function loadTurnIntoComposer(message: UiMessage) {
+    setDraft(message.content);
+    setDraftAttachments(message.attachments ?? []);
+    setComposerMentionSeed((current) => ({
+      signal: current.signal + 1,
+      mentions: message.mentions ?? [],
+    }));
+    setComposerFocusSignal((current) => current + 1);
+  }
+
+  function endConversationRewind(conversationId: string) {
+    const next = endRewind(conversationRewindsRef.current, conversationId);
+    conversationRewindsRef.current = next;
+    setConversationRewinds(next);
+  }
+
+  // Rewind (#1027): nothing is deleted now. The turn goes back into the
+  // composer, the later turns show as discarded, and the next send removes
+  // them like Edit does. Undo restores the previous draft.
+  function handleRewindMessage(message: UiMessage) {
+    if (!canRewindMessage(message) || historyChangeIsBlocked(message)) {
+      return;
+    }
+    const next = startRewind(conversationRewindsRef.current, {
+      conversationId: message.conversationId,
+      messageId: message.id,
+      restoreDraft: draft,
+      restoreAttachments: draftAttachments,
+    });
+    conversationRewindsRef.current = next;
+    setConversationRewinds(next);
+    loadTurnIntoComposer(message);
+  }
+
+  function handleUndoRewind() {
+    const conversationId = currentConversationIdRef.current;
+    const rewind = conversationId
+      ? conversationRewindsRef.current.get(conversationId)
+      : undefined;
+    if (!conversationId || !rewind) {
+      return;
+    }
+    endConversationRewind(conversationId);
+    setDraft(rewind.restoreDraft);
+    setDraftAttachments(rewind.restoreAttachments);
+    setComposerFocusSignal((current) => current + 1);
+  }
+
+  // The send of a rewound draft: the discarded turns leave first, then the
+  // draft goes out as a normal send.
+  async function sendRewoundDraft(
+    rewind: ConversationRewind,
+    text: string,
+    mentions: string[],
+    attachments: ImageAttachment[],
+  ) {
+    // A second Enter while the first one truncates must not truncate again.
+    if (rewindSendsPendingRef.current.has(rewind.conversationId)) {
+      return;
+    }
+    const anchor = messages.find((message) => message.id === rewind.messageId);
+    if (!anchor || historyChangeIsBlocked(anchor)) {
+      return;
+    }
+    rewindSendsPendingRef.current.add(rewind.conversationId);
+    try {
+      const removed = await truncateConversationFrom(anchor);
+      if (!removed) {
+        return;
+      }
+      endConversationRewind(rewind.conversationId);
+      await sendMessage(text, rewind.conversationId, {
+        mentions,
+        attachments,
+        clearComposerDraft: true,
+      });
+    } finally {
+      rewindSendsPendingRef.current.delete(rewind.conversationId);
     }
   }
 
@@ -13547,6 +13681,9 @@ function App() {
                     }
                     onEditMessage={(message) => void handleEditMessage(message)}
                     onForkMessage={(message) => void handleForkMessage(message)}
+                    onRewindMessage={handleRewindMessage}
+                    onUndoRewind={handleUndoRewind}
+                    rewoundMessageId={currentRewind?.messageId ?? null}
                     onConnectChatGpt={() => void handleChatGptLogin()}
                     onOpenSettings={() => setSettingsOpen(true)}
                     onRegenerateMessage={(message) =>

@@ -34,6 +34,7 @@ type MessageBubbleProps = {
   message: UiMessage;
   onEdit?: (message: UiMessage) => void;
   onFork?: (message: UiMessage) => void;
+  onRewind?: (message: UiMessage) => void;
   onOpenSettings?: () => void;
   onRegenerate?: (message: UiMessage) => void;
   onRestartProxy?: () => void;
@@ -49,6 +50,7 @@ export const MessageBubble = memo(function MessageBubble({
   message,
   onEdit,
   onFork,
+  onRewind,
   onOpenSettings,
   onRegenerate,
   onRestartProxy,
@@ -101,6 +103,12 @@ export const MessageBubble = memo(function MessageBubble({
     disabled: actionsDisabled || forkSequence === null,
     run: () => onFork(message),
   } : null;
+  const rewindAction = isUser && onRewind ? {
+    id: "rewind",
+    label: t("Rewind to here"),
+    disabled: actionsDisabled || Boolean(message.streaming),
+    run: () => onRewind(message),
+  } : null;
   const editAction = isUser && onEdit ? {
     id: "edit",
     label: t("Edit"),
@@ -138,7 +146,7 @@ export const MessageBubble = memo(function MessageBubble({
       {!sessionBacked && (isUser || isAssistant) ? (
         <TurnActions
           getActions={() => {
-            if (isUser) return [forkAction, editAction, copyAction];
+            if (isUser) return [forkAction, rewindAction, editAction, copyAction];
             const blocks = Array.from(
               bodyRef.current?.querySelectorAll("pre code") ?? [],
               (block) => block.textContent,
@@ -166,30 +174,20 @@ export const MessageBubble = memo(function MessageBubble({
         {!showTurnGutter || sessionBacked ? <MessageMetadata
           actionsOnly={showTurnGutter}
           action={
-            forkAction || editAction ? (
+            forkAction || rewindAction || editAction ? (
               <>
-                {forkAction ? (
+                {[forkAction, rewindAction, editAction].map((action) => action ? (
                   <button
                     className="rounded-full border border-surface-border/30 px-2 py-0.5 text-meta text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={forkAction.disabled}
-                    data-message-action="fork"
-                    onClick={forkAction.run}
+                    disabled={action.disabled}
+                    data-message-action={action.id}
+                    key={action.id}
+                    onClick={action.run}
                     type="button"
                   >
-                    {forkAction.label}
+                    {action.label}
                   </button>
-                ) : null}
-                {editAction ? (
-                  <button
-                    className="rounded-full border border-surface-border/30 px-2 py-0.5 text-meta text-content-muted transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={editAction.disabled}
-                    data-message-action="edit"
-                    onClick={editAction.run}
-                    type="button"
-                  >
-                    {editAction.label}
-                  </button>
-                ) : null}
+                ) : null)}
               </>
             ) : null
           }

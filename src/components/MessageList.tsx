@@ -31,6 +31,7 @@ import type {
   UiMessage,
 } from "../types";
 import { isCompactionBoundaryMessage } from "../compaction";
+import { rewindDiscardedCount } from "../conversationRewind";
 import { ErrorRecoveryActions, MessageBubble } from "./MessageBubble";
 import { SubagentActivityPanel } from "./SubagentActivityPanel";
 import { isSubagentActivityToolCall } from "../subagents";
@@ -74,6 +75,10 @@ type MessageListProps = {
   onSendTurnReview: (conversationId: string, text: string) => Promise<boolean>;
   onEditMessage: (message: UiMessage) => void;
   onForkMessage: (message: UiMessage) => void;
+  // Rewind (#1027). Left out where a turn cannot be rewound.
+  onRewindMessage?: (message: UiMessage) => void;
+  onUndoRewind?: () => void;
+  rewoundMessageId?: string | null;
   onConnectChatGpt: () => void;
   onOpenSettings: () => void;
   onRegenerateMessage: (message: UiMessage) => void;
@@ -103,6 +108,7 @@ type MessageListProps = {
 };
 
 const EMPTY_TOOL_CALLS: ToolCallUi[] = [];
+const NO_REWIND = () => {};
 const EMPTY_SUBAGENTS: SubagentThread[] = [];
 const EMPTY_TURN_DIFFS: TurnDiffSummary[] = [];
 
@@ -126,6 +132,9 @@ export function MessageList({
   onSendTurnReview,
   onEditMessage,
   onForkMessage,
+  onRewindMessage,
+  onUndoRewind,
+  rewoundMessageId = null,
   onConnectChatGpt,
   onOpenSettings,
   onRegenerateMessage,
@@ -151,6 +160,10 @@ export function MessageList({
   const handleSendTurnReview = useStableCallback(onSendTurnReview);
   const handleEditMessage = useStableCallback(onEditMessage);
   const handleForkMessage = useStableCallback(onForkMessage);
+  const handleRewindMessage = useStableCallback(
+    onRewindMessage ?? NO_REWIND,
+  );
+  const canRewind = Boolean(onRewindMessage);
   const handleOpenSettings = useStableCallback(onOpenSettings);
   const handleRegenerateMessage = useStableCallback(onRegenerateMessage);
   const handleRestartProxy = useStableCallback(onRestartProxy);
@@ -242,6 +255,13 @@ export function MessageList({
       ),
     [transcriptTurnSignature],
   );
+  const rewindStart = rewoundMessageId
+    ? streamItems.findIndex(
+        (item) =>
+          item.kind === "message" && item.message.id === rewoundMessageId,
+      )
+    : -1;
+  const rewindDiscarded = rewindDiscardedCount(messages, rewoundMessageId);
   const latestUserMessageId = useMemo(() => {
     for (let index = streamItems.length - 1; index >= 0; index -= 1) {
       const item = streamItems[index];
@@ -350,6 +370,57 @@ export function MessageList({
     window.requestAnimationFrame(() => scrollToBottom("smooth"));
   }, [scrollToBottomSignal]);
 
+  function renderStreamItem(item: (typeof streamItems)[number]) {
+    return (
+      item.kind === "message" ? (
+        <MessageRow
+          actionsDisabled={actionsDisabled}
+          approvalDecisionPending={approvalDecisionPending}
+          canRegenerate={item.message.id === regenerableAssistantId}
+          compaction={compaction}
+          effort={
+            showTurnGutter ? (item.message.streaming ? streamingEffort : effortByMessageId?.get(item.message.id)) : undefined
+          }
+          groupedTurnDiffs={groupedTurnDiffs}
+          key={`stream-message-${item.message.id}`}
+          laterMessageCount={
+            laterMessageCountById.get(item.message.id) ?? 0
+          }
+          latestUserMessageId={latestUserMessageId}
+          message={item.message}
+          onApprovalDecision={handleApprovalDecision}
+          onEditMessage={handleEditMessage}
+          onForkMessage={handleForkMessage}
+          onRewindMessage={canRewind ? handleRewindMessage : undefined}
+          onInterruptAllSubagents={handleInterruptAllSubagents}
+          onInterruptSubagent={handleInterruptSubagent}
+          onOpenSettings={handleOpenSettings}
+          onRegenerateMessage={handleRegenerateMessage}
+          onRestartProxy={handleRestartProxy}
+          onRevertTurnDiff={handleRevertTurnDiff}
+          onSendTurnReview={handleSendTurnReview}
+          onSendSubagentMessage={handleSendSubagentMessage}
+          pendingApproval={pendingApproval}
+          restartPending={restartPending}
+          sessionBacked={sessionBacked}
+          showTurnGutter={showTurnGutter}
+          showThinkingIndicator={showThinkingIndicator}
+          streaming={streaming}
+          subagents={stableSubagents}
+          taskPlan={taskPlan}
+          toolCalls={stableToolCalls}
+          turnStartedAt={turnStartedAt}
+          transcriptTurns={transcriptTurns}
+        />
+      ) : (
+        <ThreadNoticePill
+          key={`stream-notice-${item.notice.id}`}
+          notice={item.notice}
+        />
+      )
+    );
+  }
+
   return (
     <div
       className="relative min-h-0 flex-1 overflow-y-auto px-6 py-5"
@@ -371,53 +442,26 @@ export function MessageList({
             restartPending={restartPending}
           />
         ) : (
-          streamItems.map((item) =>
-            item.kind === "message" ? (
-              <MessageRow
-                actionsDisabled={actionsDisabled}
-                approvalDecisionPending={approvalDecisionPending}
-                canRegenerate={item.message.id === regenerableAssistantId}
-                compaction={compaction}
-                effort={
-                  showTurnGutter ? (item.message.streaming ? streamingEffort : effortByMessageId?.get(item.message.id)) : undefined
-                }
-                groupedTurnDiffs={groupedTurnDiffs}
-                key={`stream-message-${item.message.id}`}
-                laterMessageCount={
-                  laterMessageCountById.get(item.message.id) ?? 0
-                }
-                latestUserMessageId={latestUserMessageId}
-                message={item.message}
-                onApprovalDecision={handleApprovalDecision}
-                onEditMessage={handleEditMessage}
-                onForkMessage={handleForkMessage}
-                onInterruptAllSubagents={handleInterruptAllSubagents}
-                onInterruptSubagent={handleInterruptSubagent}
-                onOpenSettings={handleOpenSettings}
-                onRegenerateMessage={handleRegenerateMessage}
-                onRestartProxy={handleRestartProxy}
-                onRevertTurnDiff={handleRevertTurnDiff}
-                onSendTurnReview={handleSendTurnReview}
-                onSendSubagentMessage={handleSendSubagentMessage}
-                pendingApproval={pendingApproval}
-                restartPending={restartPending}
-                sessionBacked={sessionBacked}
-                showTurnGutter={showTurnGutter}
-                showThinkingIndicator={showThinkingIndicator}
-                streaming={streaming}
-                subagents={stableSubagents}
-                taskPlan={taskPlan}
-                toolCalls={stableToolCalls}
-                turnStartedAt={turnStartedAt}
-                transcriptTurns={transcriptTurns}
-              />
-            ) : (
-              <ThreadNoticePill
-                key={`stream-notice-${item.notice.id}`}
-                notice={item.notice}
-              />
-            ),
-          )
+          <>
+            {(rewindStart < 0 ? streamItems : streamItems.slice(0, rewindStart)).map(renderStreamItem)}
+            {rewindStart >= 0 ? (
+              <>
+                <RewindBanner
+                  count={rewindDiscarded}
+                  onUndo={onUndoRewind}
+                />
+                {/* Discarded turns stay readable but take no action until
+                    Undo; the next send removes them. */}
+                <div
+                  className="flex flex-col gap-2.5 opacity-50"
+                  data-rewind-discarded=""
+                  inert
+                >
+                  {streamItems.slice(rewindStart).map(renderStreamItem)}
+                </div>
+              </>
+            ) : null}
+          </>
         )}
 
         {continuationNotice}
@@ -467,6 +511,7 @@ type MessageRowProps = {
   onApprovalDecision: MessageListProps["onApprovalDecision"];
   onEditMessage: MessageListProps["onEditMessage"];
   onForkMessage: MessageListProps["onForkMessage"];
+  onRewindMessage?: (message: UiMessage) => void;
   onInterruptAllSubagents: MessageListProps["onInterruptAllSubagents"];
   onInterruptSubagent: MessageListProps["onInterruptSubagent"];
   onOpenSettings: MessageListProps["onOpenSettings"];
@@ -501,6 +546,7 @@ const MessageRow = memo(function MessageRow({
   onApprovalDecision,
   onEditMessage,
   onForkMessage,
+  onRewindMessage,
   onInterruptAllSubagents,
   onInterruptSubagent,
   onOpenSettings,
@@ -579,6 +625,7 @@ const MessageRow = memo(function MessageRow({
         showTurnGutter={showTurnGutter}
         onEdit={onEditMessage}
         onFork={onForkMessage}
+        onRewind={onRewindMessage}
         onOpenSettings={onOpenSettings}
         onRegenerate={onRegenerateMessage}
         onRestartProxy={onRestartProxy}
@@ -811,6 +858,44 @@ function EmptyThreadState({
             </button>
           ))}
         </div>
+      ) : null}
+    </div>
+  );
+}
+
+function RewindBanner({
+  count,
+  onUndo,
+}: {
+  count: number;
+  onUndo?: () => void;
+}) {
+  const t = useT();
+  return (
+    <div
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-accent/30 bg-accent/5 px-3 py-2 font-mono text-meta text-content-secondary"
+      data-rewind-banner=""
+      role="status"
+    >
+      <span className="text-accent">
+        {count === 1
+          ? t("Rewound to here. Sending removes 1 message from this conversation.")
+          : t("Rewound to here. Sending removes {count} messages from this conversation.", {
+              count,
+            })}
+      </span>
+      <span className="text-content-muted">
+        {t("Project files are not changed.")}
+      </span>
+      {onUndo ? (
+        <button
+          className="ml-auto rounded-full border border-surface-border/30 px-2 py-0.5 text-meta text-content-primary transition-colors duration-150 hover:bg-surface-raised"
+          data-rewind-undo=""
+          onClick={onUndo}
+          type="button"
+        >
+          {t("Undo rewind")}
+        </button>
       ) : null}
     </div>
   );
