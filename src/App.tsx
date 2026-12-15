@@ -2309,7 +2309,10 @@ function App() {
     const conversationId = currentConversationIdRef.current;
     if (conversationId) {
       draftsByConversationRef.current.set(conversationId, resolved);
-      scheduleConversationDraftSave(conversationId, resolved);
+      // Rewind is temporary. A restart should reopen the draft from before it.
+      if (!activeRewind(conversationRewindsRef.current, conversationId, messages)) {
+        scheduleConversationDraftSave(conversationId, resolved);
+      }
     } else if (resolved.trim()) {
       createConversationDraft(resolved);
     } else {
@@ -9209,10 +9212,13 @@ function App() {
     if (!canRewindMessage(message) || historyChangeIsBlocked(message)) {
       return;
     }
+    // Flush any debounced typing while the cache still holds the original draft.
+    // trackDraftSave reports storage errors.
+    void flushConversationDraft(message.conversationId).catch(() => undefined);
     const next = startRewind(conversationRewindsRef.current, {
       conversationId: message.conversationId,
       messageId: message.id,
-      restoreDraft: draft,
+      restoreDraft: draftRef.current,
       restoreAttachments: draftAttachments,
     });
     conversationRewindsRef.current = next;
@@ -9257,6 +9263,8 @@ function App() {
         return;
       }
       endConversationRewind(rewind.conversationId);
+      // Resume normal draft recovery if the send fails. sendMessage flushes it.
+      scheduleConversationDraftSave(rewind.conversationId, text);
       await sendMessage(text, rewind.conversationId, {
         mentions,
         attachments,
