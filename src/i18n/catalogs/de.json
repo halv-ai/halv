@@ -2647,5 +2647,9 @@
   "■ Listening": "■ Listening",
   "◉ Dictate": "◉ Dictate",
   "⚠ Skipped @{mention} (outside project or unreadable)": "⚠ Skipped @{mention} (outside project or unreadable)",
-  "⚠ {percent}% used · Near limit": "⚠ {percent} % genutzt · Limit fast erreicht"
+  "⚠ {percent}% used · Near limit": "⚠ {percent} % genutzt · Limit fast erreicht",
+  "Copy command": "Befehl kopieren",
+  "Copy output": "Ausgabe kopieren",
+  "Earlier output is not shown.": "Frühere Ausgabe wird nicht angezeigt.",
+  "{minutes}m {seconds}s": "{minutes} Min. {seconds} s"
 }

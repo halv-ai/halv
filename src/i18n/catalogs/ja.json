@@ -2647,5 +2647,9 @@
   "■ Listening": "■ Listening",
   "◉ Dictate": "◉ Dictate",
   "⚠ Skipped @{mention} (outside project or unreadable)": "⚠ Skipped @{mention} (outside project or unreadable)",
-  "⚠ {percent}% used · Near limit": "⚠ {percent}% 使用済み · 上限間近"
+  "⚠ {percent}% used · Near limit": "⚠ {percent}% 使用済み · 上限間近",
+  "Copy command": "コマンドをコピー",
+  "Copy output": "出力をコピー",
+  "Earlier output is not shown.": "これより前の出力は表示されません。",
+  "{minutes}m {seconds}s": "{minutes}分{seconds}秒"
 }

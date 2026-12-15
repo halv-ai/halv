@@ -2647,5 +2647,9 @@
   "■ Listening": "■ Listening",
   "◉ Dictate": "◉ Dictate",
   "⚠ Skipped @{mention} (outside project or unreadable)": "⚠ Skipped @{mention} (outside project or unreadable)",
-  "⚠ {percent}% used · Near limit": "⚠ {percent}% gebruikt · Bijna aan limiet"
+  "⚠ {percent}% used · Near limit": "⚠ {percent}% gebruikt · Bijna aan limiet",
+  "Copy command": "Opdracht kopiëren",
+  "Copy output": "Uitvoer kopiëren",
+  "Earlier output is not shown.": "Eerdere uitvoer wordt niet getoond.",
+  "{minutes}m {seconds}s": "{minutes} min {seconds} s"
 }
