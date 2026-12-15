@@ -17,6 +17,11 @@ import {
 import { reviewRows } from "../reviewRows";
 import { ReviewDiffLines } from "./ReviewDiffLines";
 import { copyText } from "../clipboard";
+import {
+  nextTranscriptFollow,
+  showTranscriptJump,
+  type TranscriptGeometry,
+} from "../transcriptFollow";
 import { useT, type Translate } from "../i18n/runtime";
 import type {
   ConversationCompaction,
@@ -175,9 +180,18 @@ export function MessageList({
   const handleSendSubagentMessage = useStableCallback(onSendSubagentMessage);
   const hasStopCard = Boolean(stopCard);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  // A click or a key in the transcript since the last follow. What grows
+  // after it, such as an opened diff, grew on the reader's request.
+  const readerActed = useRef(false);
   const pinnedToBottom = useRef(true);
   const persistFrameRef = useRef<number | null>(null);
   const scrollStateRef = useRef({ top: 0, pinnedToBottom: true });
+  const geometryRef = useRef<TranscriptGeometry>({
+    top: 0,
+    scrollHeight: 0,
+    clientHeight: 0,
+  });
   const [showJump, setShowJump] = useState(false);
   const stableToolCalls = toolCalls.length === 0 ? EMPTY_TOOL_CALLS : toolCalls;
   const stableSubagents = subagents.length === 0 ? EMPTY_SUBAGENTS : subagents;
@@ -281,6 +295,9 @@ export function MessageList({
       top: scroller.scrollHeight,
       behavior,
     });
+    // A wheel move can share its scroll event with this one. The event must
+    // compare the reader's place with the end, not with the place before it.
+    geometryRef.current = readGeometry(scroller);
   }
 
   function updatePinnedState() {
@@ -288,15 +305,20 @@ export function MessageList({
     if (!scroller) {
       return;
     }
-    const distanceFromBottom =
-      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-    const nextPinned = distanceFromBottom < 96;
+    const current = readGeometry(scroller);
+    const nextPinned = nextTranscriptFollow({
+      following: pinnedToBottom.current,
+      previous: geometryRef.current,
+      current,
+      streaming,
+    });
+    geometryRef.current = current;
     pinnedToBottom.current = nextPinned;
     scrollStateRef.current = {
       top: scroller.scrollTop,
       pinnedToBottom: nextPinned,
     };
-    setShowJump(!nextPinned && streaming);
+    setShowJump(showTranscriptJump({ following: nextPinned, current }));
     if (conversationId && persistFrameRef.current === null) {
       persistFrameRef.current = window.requestAnimationFrame(() => {
         persistFrameRef.current = null;
@@ -321,10 +343,16 @@ export function MessageList({
     const restoreFrame = window.requestAnimationFrame(() => {
       const scroller = scrollerRef.current;
       if (!scroller) return;
+      const following = saved?.pinnedToBottom ?? true;
       scroller.scrollTo({
-        top: saved?.top ?? scroller.scrollHeight,
+        // The end can have moved since the reader left it.
+        top: saved && !following ? saved.top : scroller.scrollHeight,
         behavior: "auto",
       });
+      // A scroll event of the previous conversation can come first.
+      pinnedToBottom.current = following;
+      readerActed.current = false;
+      geometryRef.current = readGeometry(scroller);
       updatePinnedState();
     });
     return () => {
@@ -343,11 +371,28 @@ export function MessageList({
   }, [conversationId]);
 
   useEffect(() => {
-    if (pinnedToBottom.current) {
-      window.requestAnimationFrame(() => scrollToBottom("smooth"));
-    }
+    const frame = window.requestAnimationFrame(() => {
+      const scroller = scrollerRef.current;
+      if (!scroller) return;
+      if (pinnedToBottom.current) {
+        // No animation: each delta would start a new one, and the text would
+        // move behind its own end.
+        readerActed.current = false;
+        scrollToBottom("auto");
+      } else {
+        setShowJump(
+          showTranscriptJump({
+            following: false,
+            current: readGeometry(scroller),
+          }),
+        );
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [
     streamItems,
+    stableToolCalls,
+    stableSubagents,
     taskPlan,
     chatError,
     hasStopCard,
@@ -357,9 +402,18 @@ export function MessageList({
     showThinkingIndicator,
   ]);
 
+  // Code blocks, fonts and images get their final height after the render.
   useEffect(() => {
-    setShowJump(streaming && !pinnedToBottom.current);
-  }, [streaming]);
+    const content = contentRef.current;
+    if (!content) return;
+    const observer = new ResizeObserver(() => {
+      if (pinnedToBottom.current && !readerActed.current) {
+        scrollToBottom("auto");
+      }
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (scrollToBottomSignal === 0) {
@@ -424,10 +478,17 @@ export function MessageList({
   return (
     <div
       className="relative min-h-0 flex-1 overflow-y-auto px-6 py-5"
+      onKeyDownCapture={() => {
+        readerActed.current = true;
+      }}
+      onPointerDownCapture={() => {
+        readerActed.current = true;
+      }}
       onScroll={updatePinnedState}
       ref={scrollerRef}
     >
       <div
+        ref={contentRef}
         className={`mx-auto flex max-w-4xl flex-col gap-2.5 ${
           showEmptyState ? "min-h-full justify-center" : ""
         }`}
@@ -482,20 +543,32 @@ export function MessageList({
       </div>
 
       {showJump ? (
-        <button
-          className="sticky bottom-4 left-1/2 mt-4 -translate-x-1/2 rounded-full border border-surface-border/30 bg-surface-raised/95 px-3 py-2 text-sm text-content-primary shadow-lg shadow-[rgb(var(--shadow-color)/0.18)] backdrop-blur-xl transition-colors duration-150 hover:border-accent/60 hover:bg-surface-panel"
-          onClick={() => {
-            pinnedToBottom.current = true;
-            setShowJump(false);
-            scrollToBottom();
-          }}
-          type="button"
-        >
-          {t("Scroll to bottom")}
-        </button>
+        // No height of its own: the button must not change the end it goes to.
+        <div className="pointer-events-none sticky bottom-4 z-10 flex h-0 items-end justify-center">
+          <button
+            className="pointer-events-auto shrink-0 rounded-full border border-surface-border/30 bg-surface-raised/95 px-3 py-2 text-sm text-content-primary shadow-lg shadow-[rgb(var(--shadow-color)/0.18)] backdrop-blur-xl transition-colors duration-150 hover:border-accent/60 hover:bg-surface-panel"
+            onClick={() => {
+              pinnedToBottom.current = true;
+              readerActed.current = false;
+              setShowJump(false);
+              scrollToBottom();
+            }}
+            type="button"
+          >
+            {t("Scroll to bottom")}
+          </button>
+        </div>
       ) : null}
     </div>
   );
+}
+
+function readGeometry(scroller: HTMLElement): TranscriptGeometry {
+  return {
+    top: scroller.scrollTop,
+    scrollHeight: scroller.scrollHeight,
+    clientHeight: scroller.clientHeight,
+  };
 }
 
 type MessageRowProps = {

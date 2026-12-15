@@ -1,0 +1,49 @@
+// The transcript follows the newest content until the reader moves away.
+// These rules are pure, so a test can check them without a browser.
+
+// Inside this distance the reader is at the end of the transcript.
+export const TRANSCRIPT_END_SLACK_PX = 96;
+
+export type TranscriptGeometry = {
+  top: number;
+  scrollHeight: number;
+  clientHeight: number;
+};
+
+export function distanceFromTranscriptEnd(geometry: TranscriptGeometry) {
+  return geometry.scrollHeight - geometry.top - geometry.clientHeight;
+}
+
+// Whether the transcript still follows the end after a scroll event.
+export function nextTranscriptFollow(input: {
+  following: boolean;
+  previous: TranscriptGeometry;
+  current: TranscriptGeometry;
+  streaming: boolean;
+}) {
+  const { following, previous, current, streaming } = input;
+  const distance = distanceFromTranscriptEnd(current);
+  if (distance <= 1) return true;
+  // Content that shrinks also lowers the scroll position. Only a move up
+  // over content of the same size or more comes from the reader.
+  const movedUp =
+    current.top < previous.top && current.scrollHeight >= previous.scrollHeight;
+  if (movedUp) {
+    // The next delta scrolls to the end. If a short move up kept the follow
+    // on, a reader with a slow wheel could not leave the end.
+    return !streaming && distance < TRANSCRIPT_END_SLACK_PX;
+  }
+  // New content, or a smooth scroll on its way to the end, leaves a gap that
+  // the reader did not ask for.
+  return following || distance < TRANSCRIPT_END_SLACK_PX;
+}
+
+export function showTranscriptJump(input: {
+  following: boolean;
+  current: TranscriptGeometry;
+}) {
+  return (
+    !input.following &&
+    distanceFromTranscriptEnd(input.current) >= TRANSCRIPT_END_SLACK_PX
+  );
+}
