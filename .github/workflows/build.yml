@@ -21,6 +21,12 @@ env:
   LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
+    - Rewind to here, on any of your messages in a conversation (the Actions menu or the bar under the message), loads that message and its attachments back into the composer. Later messages are dimmed, and sending removes them from the conversation; your project files and the agent's session history are not changed. Undo rewind brings back the draft you had before. If Halv closes during a rewind, that draft comes back when you reopen it.
+    - Type @ in the composer to mention another conversation of the same project. Each mention becomes a chip, and on send the agent gets a shortened transcript of that conversation as context (up to 8 conversations per message).
+    - Custom keyboard shortcuts now apply right away, without reopening terminals. Terminal keys such as Ctrl+C, Ctrl+D or Ctrl+R stay with the terminal and can't be assigned. The panel flags every conflict, including the tab number shortcuts, and Reset all is now Restore defaults. In a focused terminal, ⌘K clears the terminal without also opening the command menu.
+    - Windows builds now use the Chromium web target that WebView2 supports.
+
+    ## 1.2.3
     - The Codex CLI no longer freezes the terminal when it starts. In 1.2.2 its pane could stay empty and stop responding, also after you quit Codex.
     - Folders that aren't Git projects are recognized again when your Git speaks another language (for example a translated Homebrew Git): the workspace, base refs and turn diff no longer show an error there. Git errors that Halv shows as they are now come in English.
     - Updated dependencies, including the build tool (Vite 7) and the local database library.
