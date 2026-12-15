@@ -169,10 +169,27 @@ test("a full stash keeps the draft and says why", async ({ page }) => {
   await expect(composer(page)).toHaveValue("One draft too many");
   await expect(stashList(page)).toContainText("20 of 20 stashed");
 
+  // /stash with text: the command's clear gives the text and its mention
+  // back instead of losing them.
+  await composer(page).fill("/stash Keep @{src/lib.rs} for later");
+  await composer(page).press("Enter");
+  await expect(
+    page.getByText("The stash holds 20 drafts. Delete one to stash another."),
+  ).toBeVisible();
+  await expect(composer(page)).toHaveValue("Keep @{src/lib.rs} for later");
+  await page.waitForTimeout(300);
+  await expect(composer(page)).toHaveValue("Keep @{src/lib.rs} for later");
+  const refused = Object.values(await readStash(page)).flat();
+  expect(refused).toHaveLength(20);
+  expect(refused.some((entry) => entry.text.startsWith("Keep"))).toBe(false);
+
   await stashList(page)
     .getByRole("button", { name: "Delete stashed draft: Stashed draft 1", exact: true })
     .click();
   await stashButton(page).click();
   await expect(composer(page)).toHaveValue("");
   await expect(stashedChip(page)).toHaveAccessibleName("Stashed drafts: 20");
+  const [kept] = Object.values(await readStash(page)).flat();
+  expect(kept?.text).toBe("Keep @{src/lib.rs} for later");
+  expect(kept?.mentions).toEqual(["src/lib.rs"]);
 });

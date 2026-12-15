@@ -458,7 +458,7 @@ import {
 } from "./i18n/runtime";
 import { mergeStatus } from "./statusState";
 import { applyUiFontSize, readUiFontSize } from "./uiFontSize";
-import { draftStashScope } from "./draftStash";
+import { browserDraftStashStorage, draftStashScope, writeDraftStash } from "./draftStash";
 import {
   readAgentAccounts,
   readFocusRefresh,
@@ -9471,6 +9471,10 @@ function App() {
         draftSaveTimersRef.current.delete(conversationId);
       }
       await ipc.storage.deleteConversation({ conversationId });
+      // Its stashed drafts go with it (#833).
+      try {
+        writeDraftStash(browserDraftStashStorage(), `conversation:${conversationId}`, []);
+      } catch {}
       reviewCommentStore.prune((key) => isConversationReviewComment(key, conversationId));
       // Deletion is not route proof. A pending first Send may still use the ID.
       conversationTurnStore.forgetNativeContextReset(conversationId);

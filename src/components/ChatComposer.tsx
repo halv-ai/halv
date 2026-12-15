@@ -516,6 +516,9 @@ export function ChatComposer({
   );
   // A mount reads the current signal, so an old request never replays.
   const lastStashSignalRef = useRef(stashSignal);
+  // A `/stash <text>` that the stash refused: the command's own clear puts
+  // the text back instead of emptying the composer.
+  const refusedStashTextRef = useRef<string | null>(null);
   const stashPanelId = useId();
   const [draggingImages, setDraggingImages] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -951,7 +954,15 @@ export function ChatComposer({
     lastStashSignalRef.current = stashSignal;
     const requestText = stashRequestText.trim();
     if (requestText) {
-      stashEntry(requestText, mentionPathsInText(requestText));
+      if (stashEntry(requestText, mentionPathsInText(requestText))) {
+        cancelDictation();
+      } else {
+        // The command clears the composer when it returns, which can come
+        // before or after this effect: put the text back now, and again
+        // when the command clears it.
+        refusedStashTextRef.current = requestText;
+        restoreComposerText(requestText);
+      }
     } else if (draftStashable) {
       stashCurrentDraft();
     } else {
@@ -1035,6 +1046,20 @@ export function ChatComposer({
     dictationRef.current?.stop();
   }
 
+  /** Ends dictation and drops its pending results, so a late result does not
+   *  write the text that was just stashed or replaced back. */
+  function cancelDictation() {
+    const recognition = dictationRef.current;
+    if (!recognition) {
+      return;
+    }
+    dictationRef.current = null;
+    setDictationListening(false);
+    try {
+      recognition.abort();
+    } catch {}
+  }
+
   function toggleDictation() {
     if (dictationRef.current) {
       stopDictation();
@@ -1060,6 +1085,9 @@ export function ChatComposer({
     recognition.interimResults = true;
     recognition.lang = navigator.language || "en-US";
     recognition.onresult = (event) => {
+      if (dictationRef.current !== recognition) {
+        return;
+      }
       const { finalText, interimText } = dictationTranscript(event.results);
       onDraftChange(
         appendDictation(dictationBaseRef.current, finalText, interimText),
@@ -1160,11 +1188,20 @@ export function ChatComposer({
     return true;
   }
 
+  function restoreComposerText(text: string) {
+    onDraftChange(text);
+    setFileMentions(
+      mentionPathsInText(text).map((path) => ({ token: `@{${path}}`, path })),
+    );
+    focusTextarea();
+  }
+
   function stashCurrentDraft() {
     if (!draftStashable) {
       return;
     }
     if (stashEntry(draft, currentMentionPaths())) {
+      cancelDictation();
       onDraftChange("");
       setFileMentions([]);
       setRestoreConfirmId(null);
@@ -1173,6 +1210,7 @@ export function ChatComposer({
   }
 
   function applyStashedDraft(entry: StashedDraft) {
+    cancelDictation();
     onDraftChange(entry.text);
     setFileMentions(
       entry.mentions.map((path) => ({ token: `@{${path}}`, path })),
@@ -1286,9 +1324,16 @@ export function ChatComposer({
   }
 
   async function executeCommand(command: CommandRegistryEntry, args: string) {
+    refusedStashTextRef.current = null;
     try {
       await onRunCommand(command, args);
-      onDraftChange("");
+      const refusedStashText = refusedStashTextRef.current;
+      refusedStashTextRef.current = null;
+      if (refusedStashText !== null) {
+        restoreComposerText(refusedStashText);
+      } else {
+        onDraftChange("");
+      }
       setCommandError(null);
       setSlashDismissed(false);
       setDismissedDraft(null);
