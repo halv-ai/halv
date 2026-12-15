@@ -16,7 +16,11 @@ export default defineConfig({
   envPrefix: ["VITE_"],
   build: {
     rollupOptions: { input: { main: "index.html", tray: "tray.html" } },
-    target: process.env.TAURI_PLATFORM === "windows" ? "chrome105" : "safari13",
+    // macOS 11, the oldest supported version, ships Safari 14. Do not go lower:
+    // for safari13, esbuild minifies xterm's requestMode into code that throws,
+    // and the terminal freezes when a CLI such as Codex queries a mode
+    // (xtermjs/xterm.js#5800, evanw/esbuild#4508).
+    target: process.env.TAURI_PLATFORM === "windows" ? "chrome105" : "safari14",
     minify: process.env.TAURI_DEBUG ? false : "esbuild",
     sourcemap: Boolean(process.env.TAURI_DEBUG),
   },
