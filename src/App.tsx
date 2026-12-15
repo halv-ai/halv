@@ -1,3 +1,4 @@
+import { canReference, conversationContext, referencedText } from "./conversationMentions";
 import { DotPanel } from "./components/DotPanel";
 import { stopTerminalSessionForTabClose } from "./terminalClose";
 import { dismissSignInTerminal } from "./signInTerminal";
@@ -588,6 +589,7 @@ type SendMessageOptions = {
   clearComposerDraft?: boolean;
   waitForDelivery?: boolean;
   mentions?: string[];
+  referenceIds?: string[];
   attachments?: ImageAttachment[];
   pinnedProjectId?: number | null;
   pinnedWorkspaceId?: string | null;
@@ -5292,6 +5294,42 @@ function App() {
   const composerProject = currentConversation
     ? currentConversationProject
     : selectedProject;
+  const referenceScope = draftStashScope({
+    conversationId: currentConversationId,
+    draftOnly: currentConversation?.draftOnly ?? true,
+    projectId: composerProject?.id ?? null,
+  });
+  const [referencesByScope, setReferencesByScope] = useState(new Map<string, string[]>());
+  const references = (referencesByScope.get(referenceScope) ?? []).flatMap((id) =>
+    conversations.filter((row) => row.id === id &&
+      canReference(row, composerProject?.id ?? null, currentConversationId)),
+  );
+  const referenceIds = references.map((row) => row.id);
+  function setReferenceIds(ids: string[]) {
+    setReferencesByScope((previous) => {
+      const next = new Map(previous);
+      if (ids.length) next.set(referenceScope, ids);
+      else next.delete(referenceScope);
+      return next;
+    });
+  }
+
+  async function loadReferenceContext(ids: string[], projectId: number | null, target: string | null) {
+    const sources = [];
+    for (const id of ids) {
+      const row = conversationsRef.current.find((item) => item.id === id);
+      if (!row || !canReference(row, projectId, target)) {
+        throw new Error(t("Conversation is no longer available."));
+      }
+      const messages = await ipc.storage.getMessages({ conversationId: id });
+      sources.push({
+        title: row.title,
+        messages: messages.map(({ role, content, error }) => ({ role, content, error })),
+      });
+    }
+    return conversationContext(sources);
+  }
+
   const activeCommandRegistry = useMemo(
     () =>
       commandRegistryWithCustomPrompts(customPrompts).map((command) => ({
@@ -8000,6 +8038,7 @@ function App() {
     attachments: ImageAttachment[] = [],
     pinnedProjectId?: number | null,
     pinnedWorkspaceId?: string | null,
+    referenceIds?: string[],
   ) {
     const id = queuedMessageId();
     replaceQueuedMessages([
@@ -8009,6 +8048,7 @@ function App() {
         text,
         conversationId,
         origin,
+        referenceIds,
         mentions: mentions.length > 0 ? mentions : undefined,
         attachments: attachments.length > 0 ? attachments : undefined,
         pinnedProjectId,
@@ -8035,6 +8075,7 @@ function App() {
     attachments: ImageAttachment[] = [],
     conversationTarget = conversationTargetForNewInput(),
     waitForDelivery = false,
+    referenceIds?: string[],
   ) {
     const trimmed = text.trim();
     if (!trimmed && attachments.length === 0) {
@@ -8062,7 +8103,7 @@ function App() {
       ) === "queue";
     const targetTurnState = conversationTurnState(conversationTarget);
     if (!targetIsRunning && !targetTurnState?.cancelAndRevertPending) {
-      return sendMessage(trimmed, conversationTarget, { mentions, attachments, waitForDelivery });
+      return sendMessage(trimmed, conversationTarget, { mentions, attachments, waitForDelivery, referenceIds });
     }
     const queuedConversationId =
       conversationTarget === null && targetIsRunning
@@ -8078,6 +8119,7 @@ function App() {
       conversationTarget === null || queuedConversationId === NEW_THREAD
         ? selectedWorkspaceIdRef.current
         : null,
+      referenceIds,
     );
     if (waitForDelivery) {
       return new Promise<boolean>((resolve) => queuedReviewResults.current.set(id, resolve));
@@ -8088,6 +8130,7 @@ function App() {
     text: string,
     mentions: string[] = [],
     conversationId = conversationTargetForNewInput(),
+    referenceIds?: string[],
   ) {
     const reportChatError = captureChatError(conversationId);
     if (!conversationId) {
@@ -8096,6 +8139,9 @@ function App() {
     try {
       await ipc.chat.steer({
         conversationId,
+        conversationContext: referenceIds?.length
+          ? await loadReferenceContext(referenceIds, projectIdForQueuedTarget(conversationId), conversationId)
+          : undefined,
         text,
         mentions: mentions.length > 0 ? mentions : undefined,
       });
@@ -8211,6 +8257,7 @@ function App() {
       sent = (await sendMessageRef.current(queuedMessage.text, targetConversationId, {
         origin: queuedMessage.origin ?? "user",
         mentions: queuedMessage.mentions,
+        ...(queuedMessage.referenceIds?.length ? { referenceIds: queuedMessage.referenceIds } : {}),
         attachments: queuedMessage.attachments,
         pinnedProjectId: queuedMessage.pinnedProjectId,
         pinnedWorkspaceId: queuedMessage.pinnedWorkspaceId,
@@ -8284,6 +8331,7 @@ function App() {
           attachments,
           options.pinnedProjectId,
           options.pinnedWorkspaceId ?? selectedWorkspaceIdRef.current,
+          options.referenceIds,
         );
       }
       return;
@@ -8292,6 +8340,18 @@ function App() {
     if (chatRouteIsHeld(startingConversationId)) {
       reportChatError(t("The subscription route was not confirmed. Choose a model before sending again."));
       return;
+    }
+    let context: string | undefined;
+    const sourceProject = options.referenceIds?.length ? projectIdForQueuedTarget(startingConversationId) : null;
+    if (options.referenceIds?.length) {
+      try {
+        context = await loadReferenceContext(options.referenceIds, sourceProject, startingConversationId);
+      } catch (error) {
+        reportChatError(errorMessage(error));
+        queuedAdmission?.consume();
+        return;
+      }
+      if (chatSendIsPending(startingConversationId) || (queuedAdmission && !queuedAdmission.isCurrent())) return;
     }
     let savedDraftSummary: ConversationSummary | null = null;
     if (startingConversationId) {
@@ -8338,6 +8398,11 @@ function App() {
       liveProjectId,
       options.pinnedProjectId,
     );
+    if (context && requestProjectId !== sourceProject) {
+      reportChatError(t("Conversation is no longer available."));
+      queuedAdmission?.consume();
+      return;
+    }
     let responseConversationId: string | null = null;
     let turnFailed = false;
     let handoffDispatched = false;
@@ -8467,6 +8532,7 @@ function App() {
     }
     if (options.clearComposerDraft) {
       clearComposerDraftLocally(startingConversationId);
+      if (options.referenceIds?.length) setReferenceIds([]);
     }
     const requestSessionMode = handoff || subscriptionOnly
       ? "gui"
@@ -8494,7 +8560,7 @@ function App() {
       const terminalDelivery = await sendIntoConversationTerminal({
         conversationId: startingConversationId,
         chatErrorVisit,
-        text: trimmedText,
+        text: context ? `${trimmedText}\n\n${context}` : trimmedText,
         agentBackend: requestAgentBackend,
         model: requestModel,
         effort: requestAgentSessionEffort,
@@ -8510,6 +8576,9 @@ function App() {
           composerProject?.trustLevel ?? null,
         ),
       });
+      if (terminalDelivery === "failed" && options.clearComposerDraft && options.referenceIds?.length) {
+        setReferenceIds(options.referenceIds);
+      }
       if (terminalDelivery !== "unavailable") return terminalDelivery === "sent";
     }
     const optimisticConversationId = startingConversationId ?? "pending";
@@ -8688,6 +8757,7 @@ function App() {
           ? { credentialProfileId: requestCredentialProfileId }
           : {}),
         userInitiated: options.origin !== "goal",
+        conversationContext: context,
         mentions: options.mentions?.length ? options.mentions : undefined,
         attachments: attachments.length > 0 ? attachments : undefined,
         agentBackend: requestAgentBackend,
@@ -8880,6 +8950,7 @@ function App() {
           (conversation) => conversation.id === startingConversationId,
         )?.draft;
         if (savedDraft) {
+          if (options.referenceIds?.length) setReferenceIds(options.referenceIds);
           restoreComposerDraftLocally(
             startingConversationId,
             savedDraft,
@@ -8988,7 +9059,7 @@ function App() {
     mentions: string[] = [],
     attachments: ImageAttachment[] = [],
   ) {
-    const text = draft.trim();
+    const text = referencedText(draft, references);
     if (!text && attachments.length === 0) {
       return;
     }
@@ -9044,7 +9115,8 @@ function App() {
         NEW_THREAD,
       ) === "queue"
     ) {
-      handleQueueMessage(text, mentions, attachments);
+      handleQueueMessage(text, mentions, attachments, targetConversationId, false, referenceIds);
+      setReferenceIds([]);
       if (shouldTrackGuidedTask) {
         setGuidedTaskPhase("waiting");
       }
@@ -9054,6 +9126,7 @@ function App() {
     }
     void sendMessage(text, targetConversationId, {
       mentions,
+      referenceIds,
       attachments,
       clearComposerDraft: true,
       guidedTask: shouldTrackGuidedTask,
@@ -9187,6 +9260,7 @@ function App() {
   }
 
   function loadTurnIntoComposer(message: UiMessage) {
+    setReferenceIds([]);
     setDraft(message.content);
     setDraftAttachments(message.attachments ?? []);
     setComposerMentionSeed((current) => ({
@@ -9214,6 +9288,7 @@ function App() {
       messageId: message.id,
       restoreDraft: draft,
       restoreAttachments: draftAttachments,
+      restoreReferenceIds: referenceIds,
     });
     conversationRewindsRef.current = next;
     setConversationRewinds(next);
@@ -9229,6 +9304,7 @@ function App() {
       return;
     }
     endConversationRewind(conversationId);
+    setReferenceIds(rewind.restoreReferenceIds ?? []);
     setDraft(rewind.restoreDraft);
     setDraftAttachments(rewind.restoreAttachments);
     setComposerFocusSignal((current) => current + 1);
@@ -9259,6 +9335,7 @@ function App() {
       endConversationRewind(rewind.conversationId);
       await sendMessage(text, rewind.conversationId, {
         mentions,
+        referenceIds,
         attachments,
         clearComposerDraft: true,
       });
@@ -13900,11 +13977,10 @@ function App() {
           dictationShortcut={formatShortcut(
             shortcutForAction("input.dictation", shortcutOverrides),
           )}
-          stashScope={draftStashScope({
-            conversationId: currentConversationId,
-            draftOnly: currentConversation?.draftOnly ?? true,
-            projectId: composerProject?.id ?? null,
-          })}
+          stashScope={referenceScope}
+          conversations={conversations}
+          references={references}
+          onReferencesChange={setReferenceIds}
           stashSignal={draftStashRequest.signal}
           stashRequestText={draftStashRequest.text}
           stashShortcut={formatShortcut(
@@ -13946,8 +14022,14 @@ function App() {
           onCommandPaletteOpen={() => {
             void refreshCustomPrompts(composerProject?.rootPath ?? null);
           }}
-          onQueueMessage={handleQueueMessage}
-          onSteer={handleSteerMessage}
+          onQueueMessage={(text, paths, images) => {
+            void handleQueueMessage(referencedText(text, references), paths, images, undefined, false, referenceIds);
+            setReferenceIds([]);
+          }}
+          onSteer={async (text, paths) => {
+            await handleSteerMessage(referencedText(text, references), paths, undefined, referenceIds);
+            setReferenceIds([]);
+          }}
           onRemoveQueued={handleRemoveQueued}
           onRunCommand={handleRunCommand}
           onModeChange={(mode) => void handleChatModeChange(mode)}

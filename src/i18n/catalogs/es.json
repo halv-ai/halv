@@ -1433,6 +1433,7 @@
   "Remaining capacity": "Capacidad restante",
   "Remove": "Quitar",
   "Remove account": "Quitar cuenta",
+  "Remove conversation references before running a command.": "Quita las referencias a conversaciones antes de ejecutar un comando.",
   "Remove credential profile {name}?": "¿Eliminar el perfil de credenciales {name}?",
   "Remove failed": "Error al eliminar",
   "Remove from group": "Quitar del grupo",

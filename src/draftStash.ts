@@ -13,6 +13,7 @@ export type StashedDraft = {
   text: string;
   /** Project paths of the file mentions in the text. */
   mentions: string[];
+  referenceIds?: string[];
   /** Milliseconds since the epoch. */
   stashedAt: number;
 };
@@ -55,6 +56,8 @@ function isStashedDraft(value: unknown): value is StashedDraft {
     typeof item.id === "string" &&
     typeof item.text === "string" &&
     typeof item.stashedAt === "number" &&
+    (item.referenceIds === undefined || (Array.isArray(item.referenceIds) &&
+      item.referenceIds.every((id) => typeof id === "string"))) &&
     Array.isArray(item.mentions) &&
     item.mentions.every((path) => typeof path === "string")
   );

@@ -291,6 +291,7 @@ export type ChatSendArgs = {
   credentialProfileId?: string;
   userInitiated: boolean;
   mentions?: string[];
+  conversationContext?: string;
   attachments?: ImageAttachment[];
   agentBackend?: AgentBackend | null;
   conversationMode?: ConversationSummary["mode"];
@@ -312,6 +313,7 @@ export type ChatSetWorkflowModeArgs = ConversationIdArgs & { mode: WorkflowMode 
 export type ChatSteerArgs = ConversationIdArgs & {
   text: string;
   mentions?: string[];
+  conversationContext?: string;
 };
 export type ChatToolDecision =
   | "approved"

@@ -1009,6 +1009,7 @@ export type QueuedMessage = {
   text: string;
   conversationId: string | null;
   origin?: "user" | "goal";
+  referenceIds?: string[];
   mentions?: string[];
   attachments?: ImageAttachment[];
   pinnedProjectId?: number | null;
