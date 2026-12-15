@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import { compileFunction } from "node:vm";
 import { after, before, mock, test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -78,6 +81,54 @@ test("ending a rewind drops only that conversation", () => {
   assert.equal(ended.has("c1"), false);
   assert.equal(ended.has("c2"), true);
   assert.equal(endRewind(ended, "c1"), ended);
+});
+
+test("restarting during rewind recovers even a draft typed just before the click", async () => {
+  // Exercise the real composer and debounce handlers with an in-memory storage boundary.
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+  const source = [
+    "setDraft", "scheduleConversationDraftSave", "flushConversationDraft",
+    "handleRewindMessage", "loadTurnIntoComposer", "handleUndoRewind", "endConversationRewind",
+  ].map((name) => {
+    const start = app.search(new RegExp(String.raw`\n  (?:async )?function ${name}\(`));
+    assert.notEqual(start, -1, `App defines ${name}`);
+    return app.slice(start, app.indexOf("\n  }\n", start) + 4);
+  }).join("\n");
+  const original = "rascunho com acentuação";
+  const draftRef = { current: "" };
+  const stored = { id: "c1", draft: "" };
+  const noop = () => {};
+  const scope = {
+    activeRewind, startRewind, endRewind, canRewindMessage, messages: thread,
+    currentConversationIdRef: { current: stored.id }, draftRef,
+    draftsByConversationRef: { current: new Map() }, conversationRewindsRef: { current: new Map() },
+    draftSaveTimersRef: { current: new Map() }, draftSavePromisesRef: { current: new Map() },
+    conversationsRef: { current: [stored] }, window: { setTimeout, clearTimeout },
+    persistConversationDraft: async (id: string, value: string) => {
+      assert.equal(id, stored.id);
+      stored.draft = value;
+      return stored;
+    },
+    historyChangeIsBlocked: () => false, captureChatError: noop, setDraftState: noop,
+    setConversationRewinds: noop, setDraftAttachments: noop, draftAttachments: [],
+    setComposerMentionSeed: noop, setComposerFocusSignal: noop,
+  };
+  const handlers = compileFunction(
+    `${stripTypeScriptTypes(source)}\nreturn { setDraft, handleRewindMessage, handleUndoRewind, flushConversationDraft };`,
+    Object.keys(scope),
+  )(...Object.values(scope));
+  handlers.setDraft(original);
+  handlers.handleRewindMessage({ ...thread[2], conversationId: stored.id, content: "Second prompt" });
+  assert.equal(draftRef.current, "Second prompt");
+  assert.equal(stored.draft, original);
+  handlers.setDraft("Edited second prompt");
+  await handlers.flushConversationDraft(stored.id);
+  assert.equal(stored.draft, original, "only the stored text survives a restart");
+  handlers.handleUndoRewind();
+  assert.equal(draftRef.current, original);
+  handlers.setDraft("After Undo");
+  await handlers.flushConversationDraft(stored.id);
+  assert.equal(stored.draft, "After Undo");
 });
 
 let server: ViteDevServer;
