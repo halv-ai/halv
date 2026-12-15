@@ -317,14 +317,53 @@ export function effectiveShortcut(
   platform?: string,
 ) {
   const definition = definitionById.get(id);
-  return overrides[id] ?? (definition ? defaultShortcut(definition, platform) : "disabled");
+  const override = overrides[id];
+  // An override that takes a terminal chord does not apply. The chord stays
+  // with the terminal.
+  if (override !== undefined && !isReservedTerminalShortcut(override, platform)) {
+    return override;
+  }
+  return definition ? defaultShortcut(definition, platform) : "disabled";
+}
+
+// The CLIs in the terminal use Ctrl with these keys: interrupt (C), end of
+// input (D), suspend (Z), clear (L), reverse search (R), and line editing
+// (A, E, U, W). An app shortcut must not take them from the terminal.
+const TERMINAL_CONTROL_KEYS = new Set(["a", "c", "d", "e", "l", "r", "u", "w", "z"]);
+
+/** True when the binding is Ctrl and one terminal control key. On macOS,
+ *  `mod` is Command, so only `ctrl` is a terminal chord there. */
+export function isReservedTerminalShortcut(binding: string, platform?: string) {
+  const tokens = binding.split("+");
+  if (tokens.length !== 2 || !TERMINAL_CONTROL_KEYS.has(tokens[1])) return false;
+  return tokens[0] === "ctrl" || (tokens[0] === "mod" && !isMacPlatform(platform));
+}
+
+/** True when one key event can match both bindings. A `digit` binding
+ *  overlaps each chord with the same modifiers and a digit from 1 to 9. */
+export function shortcutsOverlap(left: string, right: string) {
+  if (!left || !right || left === "disabled" || right === "disabled") return false;
+  if (left === right) return true;
+  const split = (binding: string) => {
+    const tokens = binding.split("+");
+    return { modifiers: tokens.slice(0, -1).join("+"), key: tokens[tokens.length - 1] };
+  };
+  const first = split(left);
+  const second = split(right);
+  if (first.modifiers !== second.modifiers) return false;
+  return (
+    (first.key === "digit" && /^[1-9]$/.test(second.key)) ||
+    (second.key === "digit" && /^[1-9]$/.test(first.key))
+  );
 }
 
 // Each pair shares one chord on purpose. The workspace strip takes the
-// chord while it shows. Otherwise the task action keeps it.
+// chord while it shows. Otherwise the task action keeps it. A focused
+// terminal takes the clear chord. Otherwise the command menu keeps it.
 const ALLOWED_SHARED_CHORDS: ReadonlyArray<readonly [string, string]> = [
   ["workspace.previous_terminal_tab", "task.previous"],
   ["workspace.next_terminal_tab", "task.next"],
+  ["workspace.clear_terminal", "application.command_menu"],
 ];
 
 export function shortcutsMayShareChord(left: string, right: string) {
@@ -479,9 +518,29 @@ export function shortcutConflict(
       (definition) =>
         definition.id !== id &&
         !shortcutsMayShareChord(id, definition.id) &&
-        effectiveShortcut(definition.id, overrides, platform) === binding,
+        shortcutsOverlap(effectiveShortcut(definition.id, overrides, platform), binding),
     ) ?? null
   );
+}
+
+/** The first two actions that share a chord, or null. A reset can bring
+ *  back a default that another action now uses, so check before a save. */
+export function findShortcutConflict(
+  overrides: KeyboardShortcutOverrides,
+  platform?: string,
+) {
+  for (const [index, definition] of shortcutDefinitions.entries()) {
+    const binding = effectiveShortcut(definition.id, overrides, platform);
+    const other = shortcutDefinitions
+      .slice(index + 1)
+      .find(
+        (candidate) =>
+          !shortcutsMayShareChord(definition.id, candidate.id) &&
+          shortcutsOverlap(effectiveShortcut(candidate.id, overrides, platform), binding),
+      );
+    if (other) return { first: definition, second: other, binding };
+  }
+  return null;
 }
 
 export function shortcutSearchText(definition: ShortcutDefinition) {

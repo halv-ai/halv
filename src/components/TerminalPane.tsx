@@ -328,6 +328,10 @@ export function TerminalPane({
   // translator of the current locale.
   const tRef = useRef(t);
   tRef.current = t;
+  // The ref gives the terminal effect the current shortcuts. A saved change
+  // applies at once and does not recreate the terminal.
+  const shortcutOverridesRef = useRef(shortcutOverrides);
+  shortcutOverridesRef.current = shortcutOverrides;
   const activitySnapshot = useSyncExternalStore(
     terminalActivityStore.subscribe,
     terminalActivityStore.getSnapshot,
@@ -486,7 +490,7 @@ export function TerminalPane({
           event,
           shortcutForAction(
             "workspace.previous_terminal_tab",
-            shortcutOverrides,
+            shortcutOverridesRef.current,
           ),
         )
       ) {
@@ -498,7 +502,7 @@ export function TerminalPane({
         event.type === "keydown" &&
         shortcutMatchesEvent(
           event,
-          shortcutForAction("workspace.next_terminal_tab", shortcutOverrides),
+          shortcutForAction("workspace.next_terminal_tab", shortcutOverridesRef.current),
         )
       ) {
         event.preventDefault();
@@ -509,9 +513,11 @@ export function TerminalPane({
         event.type === "keydown" &&
         shortcutMatchesEvent(
           event,
-          shortcutForAction("workspace.clear_terminal", shortcutOverrides),
+          shortcutForAction("workspace.clear_terminal", shortcutOverridesRef.current),
         )
       ) {
+        // The command menu shares this chord. The focused terminal keeps it.
+        event.preventDefault();
         terminal.clear();
         return false;
       }
@@ -1033,7 +1039,7 @@ export function TerminalPane({
       terminal.dispose();
       if (terminalRef.current === terminal) terminalRef.current = null;
     };
-  }, [restoredScrollback, session.id, shortcutOverrides]);
+  }, [restoredScrollback, session.id]);
 
   useEffect(() => {
     // App starts tracking when it sends, even if this pane is not mounted.

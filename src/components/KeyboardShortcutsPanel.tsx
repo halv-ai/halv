@@ -3,7 +3,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   defaultShortcut,
   effectiveShortcut,
+  findShortcutConflict,
   formatShortcut,
+  isReservedTerminalShortcut,
   recordedShortcutBinding,
   shortcutConflict,
   shortcutDefinitions,
@@ -97,6 +99,14 @@ export function KeyboardShortcutsPanel({
       return;
     }
     const binding = recordedShortcutBinding(id, recorded);
+    if (isReservedTerminalShortcut(binding)) {
+      setError(
+        t("{binding} stays with the terminal. Choose a different shortcut.", {
+          binding: formatShortcut(binding),
+        }),
+      );
+      return;
+    }
     const conflict = shortcutConflict(id, binding, draft);
     if (conflict) {
       setError(
@@ -135,6 +145,18 @@ export function KeyboardShortcutsPanel({
   }
 
   async function save() {
+    const conflict = findShortcutConflict(draft);
+    if (conflict) {
+      setNotice(null);
+      setError(
+        t("{binding} is assigned to {first} and {second}. Change one of them, then save.", {
+          binding: formatShortcut(conflict.binding),
+          first: shortcutLabel(conflict.first, t),
+          second: shortcutLabel(conflict.second, t),
+        }),
+      );
+      return;
+    }
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -334,7 +356,7 @@ export function KeyboardShortcutsPanel({
             }}
             type="button"
           >
-            {t("Reset all")}
+            {t("Restore defaults")}
           </button>
           <button
             className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-contrast hover:bg-accent-strong disabled:opacity-50"
