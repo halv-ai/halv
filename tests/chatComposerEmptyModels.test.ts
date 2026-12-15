@@ -45,6 +45,9 @@ function props(overrides: Partial<ComposerProps> = {}): ComposerProps {
   const noop = () => undefined;
   return {
     draft: "",
+    conversations: [],
+    references: [],
+    onReferencesChange: noop,
     attachments: [],
     commands: [command("model"), command("effort")],
     models: [],
@@ -138,4 +141,16 @@ test("the composer still shows the model when the list has one", () => {
     selectedEffort: "high",
   });
   assert.match(html, /Response options: Opus 5\.5/);
+});
+
+test("the picker and selected chip keep conversation titles outside the textarea", () => {
+  const thread = { id: "a", title: "Roadmap", projectId: 1 } as ComposerProps["conversations"][number];
+  const base = {
+    conversations: [thread],
+    currentProject: { id: 1, name: "Halv" } as ComposerProps["currentProject"],
+  };
+  assert.match(render({ ...base, draft: "@road" }), /@Roadmap/);
+  const html = render({ ...base, references: [thread], draft: "Compare" });
+  assert.match(html, /aria-label="Remove Roadmap"/);
+  assert.match(html, />Compare<\/textarea>/);
 });

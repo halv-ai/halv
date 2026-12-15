@@ -1,3 +1,4 @@
+import { mentionCandidates, mentionTokenAt } from "../conversationMentions";
 import { ipc } from "../ipc.ts";
 import { useEffect, useId, useMemo, useRef, useState, type SetStateAction } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -70,6 +71,9 @@ import type {
 import "./ChatComposer.css";
 
 type ChatComposerProps = {
+  conversations: ConversationSummary[];
+  references: ConversationSummary[];
+  onReferencesChange: (ids: string[]) => void;
   draft: string;
   attachments: ImageAttachment[];
   commands: CommandRegistryEntry[];
@@ -176,13 +180,6 @@ type PaletteItem =
       value: ThemePreference;
       description: string;
     };
-
-type FileMentionToken = {
-  start: number;
-  end: number;
-  query: string;
-  key: string;
-};
 
 type FileMention = {
   token: string;
@@ -425,6 +422,9 @@ function credentialProfilePinNoticeLabel(
 }
 
 export function ChatComposer({
+  conversations,
+  references,
+  onReferencesChange,
   draft,
   attachments,
   commands,
@@ -671,7 +671,7 @@ export function ChatComposer({
   const action = composerPrimaryAction({
     attachmentCount: attachments.length,
     cancelAndRevertPending,
-    hasText: draft.trim().length > 0,
+    hasText: draft.trim().length > 0 || references.length > 0,
     inputRoute: presentationRoute,
     proxyDown,
     queueAvailable,
@@ -693,11 +693,23 @@ export function ChatComposer({
     () =>
       slashDraft || shellMode
         ? null
-        : parseFileMentionToken(draft, cursorPosition),
+        : mentionTokenAt(draft, cursorPosition),
     [cursorPosition, draft, shellMode, slashDraft],
   );
-  const mentionActive =
-    mentionToken !== null && dismissedMentionKey !== mentionToken.key;
+  const referenceIds = references.map((row) => row.id);
+  const threadResults = mentionToken
+    ? mentionCandidates(
+        conversations,
+        currentProject?.id ?? null,
+        currentConversationId,
+        mentionToken.query,
+        referenceIds,
+      ).slice(0, 6)
+    : [];
+  const multiword = mentionToken !== null && /\s/.test(mentionToken.query);
+  const mentionActive = mentionToken !== null && dismissedMentionKey !== mentionToken.key &&
+    (!multiword || threadResults.length > 0);
+  const mentionResults = multiword ? threadResults : [...threadResults, ...fileMentionResults];
   const showSubmitHint = primaryAction.kind !== "stop" && !mentionActive;
   const showSlashHint = !shellMode && !submissionHeld && commands.length > 0;
   const paletteItems = useMemo(
@@ -727,7 +739,7 @@ export function ChatComposer({
 
   useEffect(() => {
     setSelectedMentionIndex(0);
-  }, [mentionToken?.key, fileMentionResults.length]);
+  }, [mentionToken?.key, threadResults.length]);
 
   useEffect(() => {
     if (!slashDraft) {
@@ -785,7 +797,7 @@ export function ChatComposer({
   }, [draft]);
 
   useEffect(() => {
-    if (!mentionActive || !mentionToken) {
+    if (!mentionActive || !mentionToken || multiword) {
       setFileMentionResults([]);
       setFileMentionLoading(false);
       setFileMentionError(null);
@@ -799,6 +811,7 @@ export function ChatComposer({
     }
 
     let cancelled = false;
+    setFileMentionResults([]);
     setFileMentionLoading(true);
     setFileMentionError(null);
     const timer = window.setTimeout(() => {
@@ -829,7 +842,7 @@ export function ChatComposer({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [currentProject, mentionActive, mentionToken, workspaceId]);
+  }, [currentProject, mentionActive, mentionToken, multiword, workspaceId]);
 
   useEffect(() => {
     const textarea = textareaRef.current;
@@ -1158,6 +1171,7 @@ export function ChatComposer({
           : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       text,
       mentions,
+      referenceIds: text === draft ? referenceIds : [],
       stashedAt: Date.now(),
     };
   }
@@ -1202,6 +1216,7 @@ export function ChatComposer({
     }
     if (stashEntry(draft, currentMentionPaths())) {
       cancelDictation();
+      onReferencesChange([]);
       onDraftChange("");
       setFileMentions([]);
       setRestoreConfirmId(null);
@@ -1211,6 +1226,7 @@ export function ChatComposer({
 
   function applyStashedDraft(entry: StashedDraft) {
     cancelDictation();
+    onReferencesChange(entry.referenceIds ?? []);
     onDraftChange(entry.text);
     setFileMentions(
       entry.mentions.map((path) => ({ token: `@{${path}}`, path })),
@@ -1271,10 +1287,20 @@ export function ChatComposer({
     updateCursorFromTextarea(event.currentTarget);
   }
 
-  function selectFileMention(result: ProjectFileSearchResult) {
-    if (!mentionToken) {
+  function selectMention(result: ProjectFileSearchResult | ConversationSummary) {
+    if (!mentionToken) return;
+    if ("id" in result) {
+      const { start, end } = mentionToken;
+      onReferencesChange([...referenceIds, result.id]);
+      onDraftChange(draft.slice(0, start) + draft.slice(end));
+      setCursorPosition(start);
+      window.requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+        textareaRef.current?.setSelectionRange(start, start);
+      });
       return;
     }
+
     const token = `@{${result.path}}`;
     const nextDraft = `${draft.slice(0, mentionToken.start)}${token} ${draft.slice(
       mentionToken.end,
@@ -1548,6 +1574,10 @@ export function ChatComposer({
     // Keep the draft. Only Stop applies while this turn holds the chat.
     if (submissionHeld) return;
     if (primaryDisabledReason) return;
+    if (references.length && (shellMode || slashDraft)) {
+      setAttachmentError(t("Remove conversation references before running a command."));
+      return;
+    }
     if (slashDraft) {
       if (attachments.length > 0) {
         setAttachmentError(
@@ -1593,7 +1623,7 @@ export function ChatComposer({
       }
       return;
     }
-    if (sendPending && (trimmed || attachments.length > 0)) {
+    if (sendPending && (trimmed || attachments.length > 0 || references.length > 0)) {
       onQueueMessage(trimmed, currentMentionPaths(), attachments);
       onDraftChange("");
       attachmentListRef.current = [];
@@ -1619,6 +1649,12 @@ export function ChatComposer({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Backspace" && references.length && !event.nativeEvent.isComposing &&
+        event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === 0) {
+      event.preventDefault();
+      onReferencesChange(referenceIds.slice(0, -1));
+      return;
+    }
     if (event.key === "Tab" && event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       if (!sendPending && !shellMode) {
@@ -1652,9 +1688,9 @@ export function ChatComposer({
     if (mentionActive && event.key === "ArrowDown") {
       event.preventDefault();
       setSelectedMentionIndex((current) =>
-        fileMentionResults.length === 0
+        mentionResults.length === 0
           ? 0
-          : (current + 1) % fileMentionResults.length,
+          : (current + 1) % mentionResults.length,
       );
       return;
     }
@@ -1662,9 +1698,9 @@ export function ChatComposer({
     if (mentionActive && event.key === "ArrowUp") {
       event.preventDefault();
       setSelectedMentionIndex((current) =>
-        fileMentionResults.length === 0
+        mentionResults.length === 0
           ? 0
-          : (current - 1 + fileMentionResults.length) % fileMentionResults.length,
+          : (current - 1 + mentionResults.length) % mentionResults.length,
       );
       return;
     }
@@ -1688,16 +1724,16 @@ export function ChatComposer({
     }
 
     if (
-      event.key === "Enter" &&
+      (event.key === "Enter" || (event.key === "Tab" && mentionActive)) &&
       !event.shiftKey &&
       !event.nativeEvent.isComposing &&
       event.keyCode !== 229
     ) {
       event.preventDefault();
       if (mentionActive) {
-        const selectedResult = fileMentionResults[selectedMentionIndex];
+        const selectedResult = mentionResults[selectedMentionIndex];
         if (selectedResult) {
-          selectFileMention(selectedResult);
+          selectMention(selectedResult);
         }
         return;
       }
@@ -1746,12 +1782,12 @@ export function ChatComposer({
         ) : null}
 
         {mentionActive ? (
-          <FileMentionPalette
+          <MentionPalette
             currentProject={currentProject}
             error={fileMentionError}
             loading={fileMentionLoading}
-            onSelect={selectFileMention}
-            results={fileMentionResults}
+            onSelect={selectMention}
+            results={mentionResults}
             selectedIndex={selectedMentionIndex}
           />
         ) : null}
@@ -2078,6 +2114,25 @@ export function ChatComposer({
               ))}
             </div>
           ) : null}
+          {references.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {references.map(({ id, title }) => (
+                <button
+                  key={id}
+                  type="button"
+                  className="chat-composer__chip max-w-full"
+                  aria-label={t("Remove {name}", { name: title })}
+                  title={title}
+                  onClick={() => {
+                    onReferencesChange(referenceIds.filter((item) => item !== id));
+                    focusTextarea();
+                  }}
+                >
+                  <span className="truncate">@{title}</span> ×
+                </button>
+              ))}
+            </div>
+          )}
           <div className="relative">
             {shellMode ? (
               <span className="chat-composer__shell-prefix pointer-events-none absolute font-mono text-sm font-semibold text-accent">
@@ -2692,7 +2747,7 @@ function CommandPalette({
   );
 }
 
-function FileMentionPalette({
+function MentionPalette({
   currentProject,
   error,
   loading,
@@ -2703,20 +2758,22 @@ function FileMentionPalette({
   currentProject: Project | null;
   error: string | null;
   loading: boolean;
-  onSelect: (result: ProjectFileSearchResult) => void;
-  results: ProjectFileSearchResult[];
+  onSelect: (result: ProjectFileSearchResult | ConversationSummary) => void;
+  results: (ProjectFileSearchResult | ConversationSummary)[];
   selectedIndex: number;
 }) {
   const t = useT();
+  const activeOption = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    activeOption.current?.scrollIntoView({ block: "nearest" });
+  }, [selectedIndex]);
   const disabledLabel = !currentProject
     ? t("No project")
     : error
       ? t("Could not search files")
-      : loading && results.length === 0
+      : loading
         ? t("Searching files")
-        : results.length === 0
-          ? t("No matches")
-          : null;
+        : t("No matches");
 
   return (
     <div
@@ -2724,9 +2781,9 @@ function FileMentionPalette({
       data-update-card-yield=""
     >
       <div className="border-b border-surface-border/25 px-3 py-2 text-meta uppercase tracking-[0.16em] text-content-muted">
-        {t("Files")}
+        {t("Conversations")} · {t("Files")}
       </div>
-      {disabledLabel ? (
+      {results.length === 0 ? (
         <div className="px-3 py-4 text-sm text-content-muted" title={error ?? undefined}>
           {disabledLabel}
         </div>
@@ -2739,7 +2796,8 @@ function FileMentionPalette({
                   ? "bg-accent/10 text-content-primary"
                   : "text-content-secondary hover:bg-surface-raised/70"
               }`}
-              key={result.path}
+              key={"id" in result ? "thread:" + result.id : "file:" + result.path}
+              ref={index === selectedIndex ? activeOption : undefined}
               onMouseDown={(event) => {
                 event.preventDefault();
                 onSelect(result);
@@ -2748,10 +2806,10 @@ function FileMentionPalette({
             >
               <span className="min-w-0">
                 <span className="block truncate font-mono text-sm font-medium">
-                  {result.path}
+                  {"id" in result ? "@" + result.title : result.path}
                 </span>
                 <span className="mt-0.5 block truncate font-mono text-meta text-content-muted">
-                  {t("Reference this file")}
+                  {"id" in result ? t("Conversation") : t("Reference this file")}
                 </span>
               </span>
               {index === selectedIndex ? (
@@ -2933,34 +2991,6 @@ function parseSlashDraft(draft: string): SlashDraft | null {
     commandName,
     args: body.slice(separator + 1),
     hasArgs: true,
-  };
-}
-
-function parseFileMentionToken(
-  draft: string,
-  cursorPosition: number,
-): FileMentionToken | null {
-  const cursor = Math.min(Math.max(cursorPosition, 0), draft.length);
-  const beforeCursor = draft.slice(0, cursor);
-  let tokenStart = beforeCursor.length;
-  while (tokenStart > 0 && !/\s/.test(beforeCursor[tokenStart - 1])) {
-    tokenStart -= 1;
-  }
-
-  if (beforeCursor[tokenStart] !== "@") {
-    return null;
-  }
-
-  const query = beforeCursor.slice(tokenStart + 1);
-  if (/\s/.test(query)) {
-    return null;
-  }
-
-  return {
-    start: tokenStart,
-    end: cursor,
-    query,
-    key: `${tokenStart}:${query}`,
   };
 }
 

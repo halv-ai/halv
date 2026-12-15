@@ -1428,6 +1428,7 @@
   "Remaining capacity",
   "Remove",
   "Remove account",
+  "Remove conversation references before running a command.",
   "Remove credential profile {name}?",
   "Remove failed",
   "Remove from group",

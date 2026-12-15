@@ -1433,6 +1433,7 @@
   "Remaining capacity": "剩餘容量",
   "Remove": "移除",
   "Remove account": "移除帳戶",
+  "Remove conversation references before running a command.": "執行命令前，請移除對話參照。",
   "Remove credential profile {name}?": "要移除認證設定檔 {name} 嗎？",
   "Remove failed": "移除失敗",
   "Remove from group": "移出群組",

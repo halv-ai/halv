@@ -1250,6 +1250,7 @@ struct PreparedChatTurn {
     plan_mode: bool,
     ponytail_mode: PonytailMode,
     project_context: Option<ProjectPromptContext>,
+    conversation_context: Option<String>,
     referenced_files_context: Option<String>,
     skipped_mentions: Vec<String>,
 }
@@ -1904,6 +1905,7 @@ pub async fn chat_send(
     credential_profile_id: Option<String>,
     user_initiated: Option<bool>,
     mentions: Option<Vec<String>>,
+    conversation_context: Option<String>,
     attachments: Option<Vec<ImageAttachmentInput>>,
     agent_backend: Option<String>,
     conversation_mode: Option<String>,
@@ -2087,6 +2089,7 @@ pub async fn chat_send(
                 session_permission,
                 true,
                 &mentions,
+                conversation_context.as_deref(),
                 !attachments.is_empty(),
                 runtime.project.as_ref(),
                 &launch,
@@ -2134,6 +2137,7 @@ pub async fn chat_send(
                 session_permission,
                 true,
                 &mentions,
+                conversation_context.as_deref(),
                 !attachments.is_empty(),
                 runtime.project.as_ref(),
                 &launch,
@@ -2253,6 +2257,7 @@ pub async fn chat_send(
             plan_mode: runtime.plan_mode,
             ponytail_mode: app.state::<PreferencesManager>().ponytail()?,
             project_context,
+            conversation_context,
             referenced_files_context: merge_turn_contexts(
                 referenced_files_context.context,
                 selected_skill_context,
@@ -2379,6 +2384,7 @@ async fn run_agent_session_chat_turn(
     permission_mode: exec::ApprovalPolicy,
     persist_user_message: bool,
     mentions: &[String],
+    conversation_context: Option<&str>,
     has_attachments: bool,
     project: Option<&storage::Project>,
     launch: &agent_sessions::ConversationLaunch,
@@ -2428,7 +2434,7 @@ async fn run_agent_session_chat_turn(
             Some(project.id),
             approval_policy_storage_name(permission_mode),
             ponytail_mode,
-            text,
+            &agent_prompt(text, conversation_context),
             launch,
             preview_only,
             handoff_backend,
@@ -2950,6 +2956,7 @@ pub async fn chat_regenerate(
             },
             false,
             last_user_message.mentions.as_deref().unwrap_or(&[]),
+            None,
             false,
             runtime.project.as_ref(),
             &launch,
@@ -3028,6 +3035,7 @@ pub async fn chat_regenerate(
             plan_mode: runtime.plan_mode,
             ponytail_mode: app.state::<PreferencesManager>().ponytail()?,
             project_context,
+            conversation_context: None,
             referenced_files_context: merge_turn_contexts(
                 referenced_files_context.context,
                 selected_skill_context,
@@ -3236,13 +3244,23 @@ async fn run_registered_chat_turn(
     storage: &Storage,
     sidecar: &SidecarManager,
     extensions: &ExtensionManager,
-    turn: PreparedChatTurn,
+    mut turn: PreparedChatTurn,
     request: Arc<InFlightRequest>,
 ) -> Result<ChatSendResponse, String> {
     let headroom_project = gui_turn_headroom_project(&turn.conversation_id, &turn.turn_id);
     let rtk_database_path = exec::rtk_gui_turn_database_path(&turn.turn_id);
     let before_savings =
         restart_safe_savings_point(sidecar, &headroom_project.key, &rtk_database_path).await;
+    // Only the live request includes quoted conversations. Keep title and memory inputs clean.
+    let original = turn.conversation_context.take().and_then(|context| {
+        let index = turn
+            .messages
+            .iter()
+            .position(|message| message.id == turn.turn_id)?;
+        let text = &mut turn.messages[index].content;
+        let prompt = agent_prompt(text, Some(&context)).into_owned();
+        Some((index, std::mem::replace(text, prompt)))
+    });
     let result = stream_chat_response(
         app,
         chat,
@@ -3265,6 +3283,9 @@ async fn run_registered_chat_turn(
         request.cancel.clone(),
     )
     .await;
+    if let Some((index, text)) = original {
+        turn.messages[index].content = text;
+    }
     chat.clear_subagent_registry(&turn.conversation_id);
 
     let after_savings = settled_after_savings(
@@ -4584,6 +4605,7 @@ pub async fn chat_steer(
     conversation_id: String,
     text: String,
     mentions: Option<Vec<String>>,
+    conversation_context: Option<String>,
 ) -> Result<(), String> {
     let text = text.trim().to_string();
     if text.is_empty() {
@@ -4601,7 +4623,10 @@ pub async fn chat_steer(
         _ => return Err("This conversation does not support steering".to_string()),
     }
 
-    agent_sessions.steer_conversation_message(&conversation_id, &text)?;
+    agent_sessions.steer_conversation_message(
+        &conversation_id,
+        &agent_prompt(&text, conversation_context.as_deref()),
+    )?;
     storage
         .insert_message(NewMessage {
             conversation_id: &conversation_id,
@@ -12363,6 +12388,13 @@ fn build_referenced_files_context(
     }
 }
 
+fn agent_prompt<'a>(text: &'a str, context: Option<&str>) -> std::borrow::Cow<'a, str> {
+    match context {
+        Some(context) if !context.is_empty() => format!("{text}\n\n{context}").into(),
+        _ => text.into(),
+    }
+}
+
 fn merge_turn_contexts(first: Option<String>, second: Option<String>) -> Option<String> {
     match (first, second) {
         (Some(first), Some(second)) => Some(format!("{first}\n\n{second}")),
@@ -18377,6 +18409,16 @@ mod tests {
         assert!(confined_project_file(&root, "leak.txt").is_none());
 
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn conversation_context_only_extends_the_agent_prompt() {
+        let stored = "Question\n@Design";
+        assert_eq!(agent_prompt(stored, None), stored);
+        assert_eq!(
+            agent_prompt(stored, Some("user: details")),
+            "Question\n@Design\n\nuser: details"
+        );
     }
 
     #[test]

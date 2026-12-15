@@ -10,6 +10,7 @@ export type ConversationRewind = {
   messageId: string;
   restoreDraft: string;
   restoreAttachments: ImageAttachment[];
+  restoreReferenceIds?: string[];
 };
 
 export type ConversationRewinds = ReadonlyMap<string, ConversationRewind>;
@@ -49,6 +50,7 @@ export function startRewind(
           ...next,
           restoreDraft: current.restoreDraft,
           restoreAttachments: current.restoreAttachments,
+          restoreReferenceIds: current.restoreReferenceIds,
         }
       : next,
   );

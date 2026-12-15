@@ -1433,6 +1433,7 @@
   "Remaining capacity": "残りの容量",
   "Remove": "削除",
   "Remove account": "アカウントを削除",
+  "Remove conversation references before running a command.": "コマンドを実行する前に会話への参照を削除してください。",
   "Remove credential profile {name}?": "認証情報プロファイル{name}を削除しますか？",
   "Remove failed": "削除に失敗しました",
   "Remove from group": "グループから外す",

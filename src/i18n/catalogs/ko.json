@@ -1433,6 +1433,7 @@
   "Remaining capacity": "남은 용량",
   "Remove": "제거",
   "Remove account": "계정 제거",
+  "Remove conversation references before running a command.": "명령을 실행하기 전에 대화 참조를 제거하세요.",
   "Remove credential profile {name}?": "자격 증명 프로필 {name}, 제거할까요?",
   "Remove failed": "제거 실패",
   "Remove from group": "그룹에서 제거",
