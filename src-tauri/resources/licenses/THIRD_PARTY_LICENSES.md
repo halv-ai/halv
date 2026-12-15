@@ -29,7 +29,7 @@ components.
 
 To make this file again, run `pnpm licenses:collect`.
 
-- Rust crates: 601
+- Rust crates: 604
 - npm packages: 118
 - Entries with a standard SPDX text: 38
 - Entries without license text (exceptions): 0
@@ -400,7 +400,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/RustCrypto/AEADs
 - License texts: [t-59013a5c8d3a](#t-59013a5c8d3a) (`LICENSE-APACHE`), [t-1038b7737a0a](#t-1038b7737a0a) (`LICENSE-MIT`)
 
-### chrono 0.4.45
+### chrono 0.4.46
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/chronotope/chrono
@@ -1492,7 +1492,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://gitlab.redox-os.org/redox-os/libredox.git
 - License texts: [t-7dbbefcddfaa](#t-7dbbefcddfaa) (`LICENSE`)
 
-### libsqlite3-sys 0.40.0
+### libsqlite3-sys 0.41.0
 
 - License: MIT
 - Source: https://github.com/rusqlite/rusqlite
@@ -2077,11 +2077,11 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/r-efi/r-efi
 - License texts: [t-c274f80372d9](#t-c274f80372d9) (standard SPDX text: Apache-2.0)
 
-### rand 0.10.4
+### rand 0.10.5
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/rust-random/rand
-- License texts: [t-2411d70acb18](#t-2411d70acb18) (`COPYRIGHT`), [t-6508cf9942b4](#t-6508cf9942b4) (`LICENSE-APACHE`), [t-cc367a7134c2](#t-cc367a7134c2) (`LICENSE-MIT`)
+- License texts: [t-d7f7ad3079ae](#t-d7f7ad3079ae) (`COPYRIGHT`), [t-6508cf9942b4](#t-6508cf9942b4) (`LICENSE-APACHE`), [t-cc367a7134c2](#t-cc367a7134c2) (`LICENSE-MIT`)
 
 ### rand_core 0.10.1
 
@@ -2158,7 +2158,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Note: The published package has no license file. The license text comes from its source repository.
 - License texts: [t-4a219f6afd09](#t-4a219f6afd09) (copy of the upstream text: `packages/sqlite-wasm-rs/LICENSE`)
 
-### rusqlite 0.43.0
+### rusqlite 0.44.0
 
 - License: MIT
 - Source: https://github.com/rusqlite/rusqlite
@@ -2303,6 +2303,12 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/serde-rs/serde
 - License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
+### serde 1.0.230
+
+- License: MIT OR Apache-2.0
+- Source: https://github.com/serde-rs/serde
+- License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
+
 ### serde-untagged 0.1.9
 
 - License: MIT OR Apache-2.0
@@ -2321,7 +2327,19 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/serde-rs/serde
 - License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
+### serde_core 1.0.230
+
+- License: MIT OR Apache-2.0
+- Source: https://github.com/serde-rs/serde
+- License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
+
 ### serde_derive 1.0.229
+
+- License: MIT OR Apache-2.0
+- Source: https://github.com/serde-rs/serde
+- License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
+
+### serde_derive 1.0.230
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/serde-rs/serde
@@ -2339,7 +2357,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/serde-rs/json
 - License texts: [t-95bd3988beee](#t-95bd3988beee) (`LICENSE-APACHE`), [t-30fefc3a7d6a](#t-30fefc3a7d6a) (`LICENSE-MIT`)
 
-### serde_json 1.0.154
+### serde_json 1.0.157
 
 - License: MIT OR Apache-2.0
 - Source: https://github.com/serde-rs/json
@@ -2513,7 +2531,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://gitlab.gnome.org/World/Rust/soup3-rs
 - License texts: [t-4603441e4a5a](#t-4603441e4a5a) (`LICENSE`)
 
-### sqlite-wasm-rs 0.6.3
+### sqlite-wasm-rs 0.7.0
 
 - License: MIT
 - Source: https://github.com/Spxg/sqlite-wasm-rs
@@ -2832,7 +2850,7 @@ To make this file again, run `pnpm licenses:collect`.
 - Source: https://github.com/unicode-org/icu4x
 - License texts: [t-cde87abe221f](#t-cde87abe221f) (`LICENSE`)
 
-### tokio 1.54.1
+### tokio 1.54.2
 
 - License: MIT
 - Source: https://github.com/tokio-rs/tokio
@@ -5951,23 +5969,6 @@ INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
 LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE
 OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
-```
-
-### t-2411d70acb18
-
-```text
-Copyrights in the Rand project are retained by their contributors. No
-copyright assignment is required to contribute to the Rand project.
-
-For full authorship information, see the version control history.
-
-Except as otherwise noted (below and/or in individual files), Rand is
-licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
-<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
-<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
-
-The Rand project includes code from the Rust project
-published under these same licenses.
 ```
 
 ### t-24e26e8fb783
@@ -25546,6 +25547,23 @@ agreement.
 5.4. "Results" means any outcome obtained by computational analysis
 of Data, including for example machine learning models and models'
 insights.
+```
+
+### t-d7f7ad3079ae
+
+```text
+Copyrights in the Rand project are retained by their contributors. No
+copyright assignment is required to contribute to the Rand project.
+
+For full authorship information, see the version control history.
+
+Except as otherwise noted (below and/or in individual files), Rand is
+licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
+<https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT> or <https://opensource.org/license/mit>, at your option.
+
+The Rand project includes code from the Rust project
+published under these same licenses.
 ```
 
 ### t-d9a1b1e30d63
