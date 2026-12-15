@@ -889,7 +889,6 @@ where
 {
     let mut command = managed_git_command(cwd).map_err(CheckpointError::Invalid)?;
     command.args(arguments);
-    command.env("LC_ALL", "C");
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
     }
