@@ -21,6 +21,14 @@ env:
   LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
+    - Import sessions… (in the workspace menu, the header menu and the command palette) lists the Claude Code and Codex sessions you ran for the project outside Halv, newest first, with a filter and search. Resume in terminal continues one in an agent tab; a session Halv already runs opens its conversation instead. On a project's first visit Halv offers this once. Halv only reads the CLI folders and never changes them.
+    - Stash a composer draft and bring it back later: the Stash chip, Ctrl+Shift+S, or /stash set the text aside with its file mentions, and the Stashed chip lists the drafts with Restore and Delete. Each conversation keeps up to 20 drafts; a full list keeps your text in the composer instead of dropping an older draft. Attachments are not stashed.
+    - New task (the button and ⌘N) opens the workspace launcher again, also when the workspace already has tabs, instead of an empty chat. Without a project selected it asks for the project first. ⌘N and ⌥⌘N also work from a focused terminal.
+    - The colored initial is back beside each project name in the sidebar, and the launcher shows it again.
+    - Commenting on lines of a long turn no longer slows down typing: the review box draws only the lines near what you see, and long lines are no longer cut off. Sending a review no longer reads the whole transcript.
+    - When a terminal tab can't connect in time, the error now says which step stopped: subscribing to the output, the terminal service, or drawing the saved output.
+
+    ## 1.2.1
     - The access mode now belongs to each conversation. Changing it from the composer chip or with /mode no longer changes the default for your other conversations. A guided task stays read-only, with a lock and the reason, and modes the agent can't use right now are disabled with the reason.
     - Send comments and Review with AI in the diff rail now reach Codex and Claude Code terminal tabs: the review is typed into the agent's terminal. Nothing is sent while the agent waits for your answer to a permission prompt or a question, and your drafts stay. A failed send no longer renames the tab after the prompt.
 
