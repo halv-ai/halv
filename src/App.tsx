@@ -458,6 +458,7 @@ import {
 } from "./i18n/runtime";
 import { mergeStatus } from "./statusState";
 import { applyUiFontSize, readUiFontSize } from "./uiFontSize";
+import { draftStashScope } from "./draftStash";
 import {
   readAgentAccounts,
   readFocusRefresh,
@@ -1306,6 +1307,12 @@ function App() {
   const [searchFocusSignal, setSearchFocusSignal] = useState(0);
   const [composerFocusSignal, setComposerFocusSignal] = useState(0);
   const [dictationSignal, setDictationSignal] = useState(0);
+  // A stash request from /stash, the palette or the shortcut (#833). An
+  // empty text stashes the composer draft, or opens the stash list.
+  const [draftStashRequest, setDraftStashRequest] = useState({
+    signal: 0,
+    text: "",
+  });
   const [taskFindOpen, setTaskFindOpen] = useState(false);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [initialDataLoaded, setInitialDataLoaded] = useState(false);
@@ -7054,6 +7061,15 @@ function App() {
         return;
       }
 
+      if (matches("input.stash_draft")) {
+        event.preventDefault();
+        setDraftStashRequest((current) => ({
+          signal: current.signal + 1,
+          text: "",
+        }));
+        return;
+      }
+
       if (event.key === "Escape") {
         if (taskFindOpen) {
           event.preventDefault();
@@ -11431,6 +11447,11 @@ function App() {
       openReview: () => openDiffRail(true),
       openBrowser: () => { setDotOpen(false); setWorkspaceView("browser"); },
       startDictation: () => setDictationSignal((current) => current + 1),
+      stashDraft: (text) =>
+        setDraftStashRequest((current) => ({
+          signal: current.signal + 1,
+          text,
+        })),
       restartProxy: handleRestartSidecar,
       createDraftPr: handleCreateDraftPr,
       exportConversation: async (format) => {
@@ -13737,6 +13758,16 @@ function App() {
           dictationSignal={dictationSignal}
           dictationShortcut={formatShortcut(
             shortcutForAction("input.dictation", shortcutOverrides),
+          )}
+          stashScope={draftStashScope({
+            conversationId: currentConversationId,
+            draftOnly: currentConversation?.draftOnly ?? true,
+            projectId: composerProject?.id ?? null,
+          })}
+          stashSignal={draftStashRequest.signal}
+          stashRequestText={draftStashRequest.text}
+          stashShortcut={formatShortcut(
+            shortcutForAction("input.stash_draft", shortcutOverrides),
           )}
           focusSignal={composerFocusSignal}
           mentionSeedPaths={composerMentionSeed.mentions}

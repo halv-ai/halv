@@ -68,6 +68,11 @@ export type CommandHandlerContext = {
   openReview: () => void;
   openBrowser: () => void;
   startDictation: () => void;
+  /**
+   * Sets text aside in the composer's draft stash. An empty text stashes
+   * the composer draft, or opens the stash list when the draft is empty.
+   */
+  stashDraft: (text: string) => void;
   restartProxy: () => Promise<void>;
   createDraftPr: () => Promise<void>;
   exportConversation: (format: ConversationExportFormat) => Promise<void>;
@@ -593,6 +598,19 @@ export const commandRegistry: CommandRegistryEntry[] = [
     },
   },
   {
+    id: "input.stash",
+    name: "stash",
+    argsHint: "",
+    description: "Stash the composer draft for later, or show the stashed drafts.",
+    category: "Input",
+    keywords: ["draft", "save", "later", "restore"],
+    shortcut: "⌃⇧S",
+    shortcutActionId: "input.stash_draft",
+    handler({ args, stashDraft }) {
+      stashDraft(args.trim());
+    },
+  },
+  {
     id: "workspace.init",
     name: "init",
     argsHint: "",
@@ -955,6 +973,8 @@ export function commandDescriptionLabel(
       return t("Insert a project file mention into the composer.");
     case "Start or stop speech dictation in the message composer.":
       return t("Start or stop speech dictation in the message composer.");
+    case "Stash the composer draft for later, or show the stashed drafts.":
+      return t("Stash the composer draft for later, or show the stashed drafts.");
     case "Ask the agent to create or improve this project's AGENTS.md.":
       return t("Ask the agent to create or improve this project's AGENTS.md.");
     case "Switch the active project.":
