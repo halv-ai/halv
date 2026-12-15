@@ -197,6 +197,9 @@ test('"+" > Claude opens a tab and starts the agent in the workspace root', asyn
 test("the first typed character turns the draft tab into a conversation tab in place", async ({ page }) => {
   await openWorkspaceTabs(page);
   await page.getByRole("button", { name: /^(New chat|New task)$/ }).click();
+  // New task opens the launcher. Text conversation opens the draft tab.
+  await page.locator('[data-workspace-launcher] [data-launcher-item="text"]').click();
+  await expect(strip(page).locator('[data-draft="true"]')).toHaveCount(1);
   const before = await tabKeys(page);
   expect(before.at(-1)).toBe("draft");
   await page.getByRole("textbox", { name: "Message" }).pressSequentially("Plan", { delay: 5 });

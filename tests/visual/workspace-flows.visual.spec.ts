@@ -22,21 +22,29 @@ import {
 // active, and the focus where the user expects it.
 
 for (const theme of ["dark", "light"] as const) {
-  test(`a new task becomes a tab and its first message starts the agent in place (${theme})`, async ({ page }) => {
+  test(`a new task opens the launcher, and the first message of an agent draft starts the agent in its tab (${theme})`, async ({ page }) => {
     await openWorkspaceTabs(page, theme, "slow=2500");
     await expect(activeTab(page)).toHaveText("Audit agent refactor");
     await startLayoutProbe(page);
 
     await page.getByRole("button", { name: /^(New chat|New task)$/ }).click();
+    // The launcher shows beside the tabs of the strip, with no draft tab.
+    const launcher = page.locator("[data-workspace-launcher]");
     const draftTab = strip(page).locator('.workspace-tab[data-draft="true"]');
-    await expect(draftTab).toHaveAttribute("aria-selected", "true");
-    await expect(draftTab).toHaveText("New task");
-    const composer = page.getByRole("textbox", { name: "Message" });
-    await expect(composer).toBeFocused();
+    await expect(launcher.locator("[data-launcher-item^='agent:']").first()).toBeFocused();
+    await expect(draftTab).toHaveCount(0);
     await expect(page).toHaveScreenshot(`workspace-flow-new-task-${theme}.png`);
 
-    // The first character creates the conversation. Its tab replaces the
-    // draft tab in place and follows the text.
+    // A command from the launcher opens the composer of an agent draft. Its
+    // conversation has a tab at once, and the tab follows the text.
+    await page.keyboard.press("Meta+k");
+    await page.getByRole("combobox", { name: "Search commands" }).fill("model");
+    await page.locator("#halv-command-option-agent\\.model").click();
+    const composer = page.getByRole("textbox", { name: "Message" });
+    await expect(composer).toHaveValue("/model ");
+    await expect(launcher).toHaveCount(0);
+    // An empty agent draft goes back to the launcher, so type over the text.
+    await composer.selectText();
     await composer.pressSequentially("Fix the login redirect", { delay: 5 });
     await expect(draftTab).toHaveCount(0);
     await expect(activeTab(page)).toHaveText("Fix the login redirect");
@@ -190,13 +198,14 @@ test("clearing an agent search hit waits for its terminal to take focus", async 
 
 test("a chat conversation's first message keeps its tab and never shows a loading gap", async ({ page }) => {
   await openWorkspaceTabs(page);
-  // Pro off: a new task is a chat conversation.
+  // Pro off: the launcher shows too, and Text conversation opens the chat.
   await page.getByRole("switch", { name: "Agent terminals" }).click();
   await expect(page.getByRole("switch", { name: "Agent terminals" })).toHaveAttribute(
     "aria-checked",
     "false",
   );
   await page.getByRole("button", { name: /^(New chat|New task)$/ }).click();
+  await page.locator('[data-workspace-launcher] [data-launcher-item="text"]').click();
   const composer = page.getByRole("textbox", { name: "Message" });
   await expect(composer).toBeFocused();
   await composer.pressSequentially("Explain the login redirect", { delay: 5 });

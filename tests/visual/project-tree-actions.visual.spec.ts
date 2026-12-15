@@ -707,6 +707,9 @@ for (const theme of ["dark", "light"] as const) {
       .locator('[role="treeitem"][data-tree-key^="conversation:"]')
       .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-tree-key")));
     expect(times.length).toBeGreaterThan(0);
+    // The pointer rests where the menu item was. Move it off the tree, so
+    // the shot does not depend on the length of the menu.
+    await page.mouse.move(900, 400);
     await expect(sidebar(page).locator(".project-tree-root")).toHaveScreenshot(`tree-history-${theme}.png`);
 
     // A click opens the conversation as a tab. Its row leaves the History.
