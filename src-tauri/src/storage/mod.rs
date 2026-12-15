@@ -9376,7 +9376,11 @@ mod tests {
         );
         assert!(read("SELECT value FROM numbers WHERE rowid = 3").is_err());
         assert_eq!(read("SELECT COUNT(*) FROM numbers").unwrap(), 3);
-        assert!(rusqlite::ToSql::to_sql(&u64::MAX).is_err());
+        // A u64 above i64::MAX cannot bind as an INTEGER, so nothing is written.
+        assert!(connection
+            .execute("INSERT INTO numbers (value) VALUES (?1)", params![u64::MAX])
+            .is_err());
+        assert_eq!(read("SELECT COUNT(*) FROM numbers").unwrap(), 3);
     }
 
     #[test]
