@@ -98,6 +98,7 @@ test("restarting during rewind recovers even a draft typed just before the click
   const draftRef = { current: "" };
   const stored = { id: "c1", draft: "" };
   const noop = () => {};
+  const references = { ids: ["r1"] };
   const scope = {
     activeRewind, startRewind, endRewind, canRewindMessage, messages: thread,
     currentConversationIdRef: { current: stored.id }, draftRef,
@@ -112,6 +113,8 @@ test("restarting during rewind recovers even a draft typed just before the click
     historyChangeIsBlocked: () => false, captureChatError: noop, setDraftState: noop,
     setConversationRewinds: noop, setDraftAttachments: noop, draftAttachments: [],
     setComposerMentionSeed: noop, setComposerFocusSignal: noop,
+    referenceIds: references.ids,
+    setReferenceIds: (ids: string[]) => { references.ids = ids; },
   };
   const handlers = compileFunction(
     `${stripTypeScriptTypes(source)}\nreturn { setDraft, handleRewindMessage, handleUndoRewind, flushConversationDraft };`,
@@ -120,12 +123,14 @@ test("restarting during rewind recovers even a draft typed just before the click
   handlers.setDraft(original);
   handlers.handleRewindMessage({ ...thread[2], conversationId: stored.id, content: "Second prompt" });
   assert.equal(draftRef.current, "Second prompt");
+  assert.deepEqual(references.ids, []);
   assert.equal(stored.draft, original);
   handlers.setDraft("Edited second prompt");
   await handlers.flushConversationDraft(stored.id);
   assert.equal(stored.draft, original, "only the stored text survives a restart");
   handlers.handleUndoRewind();
   assert.equal(draftRef.current, original);
+  assert.deepEqual(references.ids, ["r1"]);
   handlers.setDraft("After Undo");
   await handlers.flushConversationDraft(stored.id);
   assert.equal(stored.draft, "After Undo");
