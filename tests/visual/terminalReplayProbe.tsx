@@ -59,7 +59,7 @@ export function installTerminalReplayProbe() {
   };
 
   return {
-    render() {
+    render(restoredScrollback?: string) {
       root.render(
         <TerminalPane
           active={false}
@@ -75,6 +75,7 @@ export function installTerminalReplayProbe() {
           onPromptSubmitSignalHandled={noop}
           onTitle={noop}
           promptSubmitSignal={0}
+          restoredScrollback={restoredScrollback}
           resumeFailure={null}
           resuming={false}
           retryingSupervisor={false}
