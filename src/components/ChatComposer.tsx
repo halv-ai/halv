@@ -1,6 +1,7 @@
 import { mentionCandidates, mentionTokenAt } from "../conversationMentions";
 import { ipc } from "../ipc.ts";
 import { useEffect, useId, useMemo, useRef, useState, type SetStateAction } from "react";
+import { flushSync } from "react-dom";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   appendImageFiles,
@@ -55,6 +56,11 @@ import {
   writeDraftStash,
   type StashedDraft,
 } from "../draftStash";
+import {
+  stepPromptRecall,
+  type PromptHistoryEntry,
+  type PromptRecall,
+} from "../promptHistory";
 import { themePreferences, type ThemePreference } from "../theme";
 import { useT, type Translate } from "../i18n/runtime";
 import type {
@@ -135,6 +141,8 @@ type ChatComposerProps = {
   credentialProfilesLoaded: boolean;
   credentialProfileId: string | null;
   onDraftChange: (draft: string) => void;
+  /** The texts the arrow keys bring back, read when a key needs them. */
+  readPromptHistory: () => PromptHistoryEntry[];
   onAttachmentsChange: (next: SetStateAction<ImageAttachment[]>) => void;
   onModelChange: (model: string) => void;
   onEffortChange: (effort: string) => void;
@@ -463,6 +471,7 @@ export function ChatComposer({
   stashShortcut = "",
   mentionSeedPaths,
   mentionSeedSignal,
+  readPromptHistory,
   currentConversationId,
   credentialProfiles,
   credentialProfilesLoaded,
@@ -532,6 +541,9 @@ export function ChatComposer({
   attachmentConversationIdRef.current = currentConversationId;
   attachmentListRef.current = attachments;
   const [cursorPosition, setCursorPosition] = useState(draft.length);
+  const [promptRecall, setPromptRecall] = useState<PromptRecall | null>(null);
+  // A recalled text opens no menu, so the arrows can go on through the history.
+  const recalling = promptRecall !== null && promptRecall.text === draft;
   const [fileMentionResults, setFileMentionResults] = useState<
     ProjectFileSearchResult[]
   >([]);
@@ -646,7 +658,8 @@ export function ChatComposer({
     [draft, shellMode],
   );
   const submissionHeld = sendPending && !queueAvailable;
-  const slashActive = slashDraft !== null && !slashDismissed && !submissionHeld;
+  const slashActive =
+    slashDraft !== null && !slashDismissed && !submissionHeld && !recalling;
   // A slash command is an action, not text to keep for later.
   const draftStashable =
     stashScope !== null && draft.trim().length > 0 && slashDraft === null;
@@ -692,10 +705,10 @@ export function ChatComposer({
   latestDraftRef.current = draft;
   const mentionToken = useMemo(
     () =>
-      slashDraft || shellMode
+      slashDraft || shellMode || recalling
         ? null
         : mentionTokenAt(draft, cursorPosition),
-    [cursorPosition, draft, shellMode, slashDraft],
+    [cursorPosition, draft, recalling, shellMode, slashDraft],
   );
   const referenceIds = references.map((row) => row.id);
   const threadResults = mentionToken
@@ -1280,8 +1293,43 @@ export function ChatComposer({
     if (dictationRef.current) {
       dictationRef.current.stop();
     }
+    setPromptRecall(null);
     onDraftChange(event.target.value);
     updateCursorFromTextarea(event.target);
+  }
+
+  function recallPrompt(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    const { selectionStart, selectionEnd, value } = event.currentTarget;
+    if (
+      (event.key !== "ArrowUp" && event.key !== "ArrowDown") ||
+      event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
+      event.nativeEvent.isComposing ||
+      selectionStart !== selectionEnd ||
+      // Inside a recalled text the arrows move the caret.
+      (selectionEnd !== 0 && selectionEnd !== value.length)
+    ) {
+      return false;
+    }
+    const step = stepPromptRecall(
+      readPromptHistory(),
+      promptRecall,
+      draft,
+      event.key === "ArrowUp" ? "older" : "newer",
+    );
+    if (!step) return false;
+    event.preventDefault();
+    cancelDictation();
+    const { text, mentions } = step.entry;
+    // The caret must be in place before the next key, which can come in the
+    // same frame. A later move would undo what that key did.
+    flushSync(() => {
+      setPromptRecall(step.recall);
+      onDraftChange(text);
+      setCursorPosition(text.length);
+      setFileMentions(mentions.map((path) => ({ token: `@{${path}}`, path })));
+    });
+    textareaRef.current?.setSelectionRange(text.length, text.length);
+    return true;
   }
 
   function handleTextareaSelect(event: React.SyntheticEvent<HTMLTextAreaElement>) {
@@ -1683,6 +1731,10 @@ export function ChatComposer({
         setSlashDismissed(true);
         setDismissedDraft(draft);
       }
+      return;
+    }
+
+    if (!mentionActive && !slashActive && recallPrompt(event)) {
       return;
     }
 

@@ -159,6 +159,7 @@ import { confirmDialog, promptDialog } from "./dialogs";
 import { offerCruxIndexApproval } from "./cruxIndexApproval";
 import { mergePersistedMessagesWithStream } from "./messageStream";
 import { completedTurnCount } from "./compaction";
+import { promptHistory } from "./promptHistory";
 import {
   conversationHandoffNotice,
   conversationSendRoute,
@@ -13979,6 +13980,7 @@ function App() {
           onCancelAndRevert={() => void handleCancelAndRevert()}
           onCredentialProfileChange={handleCredentialProfileChange}
           onDraftChange={setDraft}
+          readPromptHistory={() => promptHistory(messages)}
           onAttachmentsChange={setDraftAttachments}
           onEffortChange={handleEffortChange}
           onFastModeChange={(enabled) => {
