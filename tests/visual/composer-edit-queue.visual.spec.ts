@@ -86,6 +86,32 @@ test("Edit moves a queued message to the composer and sends only the new text", 
   ]);
 });
 
+test("Holding Enter on Edit keeps the message in the composer until a new press", async ({
+  page,
+}) => {
+  const turn = await openRunningTurn(page);
+  await queue(page, "First queued");
+  await queue(page, "Second queued");
+
+  // The first keydown activates Edit, which moves the focus to the composer.
+  // The next ones are the repeats of the same press.
+  await edit(page).first().focus();
+  await page.keyboard.down("Enter");
+  await expect(composer(page)).toBeFocused();
+  await expect(composer(page)).toHaveValue("First queued");
+  for (let repeat = 0; repeat < 3; repeat += 1) {
+    await page.keyboard.down("Enter");
+  }
+  await expect(composer(page)).toHaveValue("First queued");
+  await expect(edit(page)).toHaveCount(1);
+  await page.keyboard.up("Enter");
+
+  await composer(page).press("Enter");
+  await expect(composer(page)).toHaveValue("");
+  await expect(edit(page)).toHaveCount(2);
+  expect(await turn.evaluate((state) => state.texts)).toEqual(["Start a long turn"]);
+});
+
 test("Edit brings back the images of a queued message", async ({ page }) => {
   await openRunningTurn(page);
   await page.locator('input[type="file"]').first().setInputFiles({

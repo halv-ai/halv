@@ -156,3 +156,67 @@ test("the picker and selected chip keep conversation titles outside the textarea
   assert.match(html, /aria-label="Remove Roadmap"/);
   assert.match(html, />Compare<\/textarea>/);
 });
+
+type KeyHandler = (event: unknown) => void;
+
+/** The key handler of the message field, taken from the rendered composer. */
+function messageKeyHandler(overrides: Partial<ComposerProps>) {
+  let handler: KeyHandler | undefined;
+  const visit = (node: React.ReactNode) => {
+    React.Children.forEach(node, (child) => {
+      if (!React.isValidElement<{ children?: React.ReactNode; onKeyDown?: KeyHandler }>(child)) return;
+      if (child.type === "textarea") handler = child.props.onKeyDown;
+      visit(child.props.children);
+    });
+  };
+  function Probe() {
+    const tree = composer.ChatComposer(props(overrides));
+    visit(tree);
+    return tree;
+  }
+  ReactDOMServer.renderToStaticMarkup(React.createElement(Probe));
+  assert.ok(handler, "the message field has a key handler");
+  return handler;
+}
+
+function enter(repeat: boolean) {
+  const state = { prevented: false };
+  return {
+    state,
+    event: {
+      key: "Enter",
+      keyCode: 13,
+      repeat,
+      nativeEvent: { isComposing: false },
+      currentTarget: { selectionStart: 5, selectionEnd: 5, value: "Hello" },
+      preventDefault: () => {
+        state.prevented = true;
+      },
+    },
+  };
+}
+
+test("a held Enter does not submit the draft", () => {
+  // Edit on a queued message moves the focus here while Enter is still down.
+  const sent: string[] = [];
+  const routes: [string, Partial<ComposerProps>][] = [
+    ["send", {}],
+    ["queue", { sendPending: true }],
+    ["steer", { sendPending: true, steerAvailable: true }],
+  ];
+  for (const [route, overrides] of routes) {
+    const press = messageKeyHandler({
+      ...overrides,
+      draft: "Hello",
+      onSend: () => void sent.push("send"),
+      onQueueMessage: () => void sent.push("queue"),
+      onSteer: async () => void sent.push("steer"),
+    });
+    const held = enter(true);
+    press(held.event);
+    assert.deepEqual(sent, [], `${route}: a repeat does nothing`);
+    assert.equal(held.state.prevented, true, `${route}: a repeat adds no line break`);
+    press(enter(false).event);
+    assert.deepEqual(sent.splice(0), [route], `${route}: a new press submits`);
+  }
+});
