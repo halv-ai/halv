@@ -7,7 +7,6 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { imageAttachmentDataUrl } from "../attachments";
 import { copyText } from "../clipboard";
 import { formatCompactNumber, formatRelativeTime } from "../format";
 import { userMessageForkSequence } from "../forkConversation";
@@ -23,6 +22,8 @@ import {
 import type { TokenUsage, UiMessage } from "../types";
 import { AgentGlyph } from "./AgentGlyph";
 import { MarkdownMessage } from "./MarkdownMessage";
+import { MessageImages } from "./MessageImages";
+import { UserMessageText } from "./UserMessageText";
 import "./chatTurn.css";
 
 type MessageBubbleProps = {
@@ -199,28 +200,14 @@ export const MessageBubble = memo(function MessageBubble({
         /> : null}
         <div className={showTurnGutter ? "chat-turn-body" : "max-w-[75%] rounded-2xl bg-accent/10 px-3 py-2 text-content-primary"}>
           {message.attachments?.length ? (
-            <div className={`flex flex-wrap gap-2 ${showTurnGutter ? "" : "justify-end"}`}>
-              {message.attachments.map((attachment) => (
-                <a
-                  className="block max-w-full overflow-hidden rounded-xl border border-surface-border/30 bg-surface-sunken"
-                  href={imageAttachmentDataUrl(attachment)}
-                  key={attachment.id}
-                  rel="noreferrer"
-                  target="_blank"
-                  title={attachment.name}
-                >
-                  <img
-                    alt={attachment.name}
-                    className="max-h-72 max-w-full object-contain"
-                    src={imageAttachmentDataUrl(attachment)}
-                  />
-                </a>
-              ))}
-            </div>
+            <MessageImages
+              attachments={message.attachments}
+              className={showTurnGutter ? "" : "justify-end"}
+            />
           ) : null}
           {message.content.trim() ? (
-            <MarkdownMessage
-              className={`markdown-body-user ${message.attachments?.length ? "mt-2" : ""} ${showTurnGutter ? "" : "px-1"}`}
+            <UserMessageText
+              className={`${message.attachments?.length ? "mt-2" : ""} ${showTurnGutter ? "" : "px-1"}`}
               content={message.content}
             />
           ) : null}
