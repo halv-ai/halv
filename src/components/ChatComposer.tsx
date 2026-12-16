@@ -79,7 +79,8 @@ type ChatComposerProps = {
   commands: CommandRegistryEntry[];
   models: ChatModel[];
   directApiModelsAvailable: boolean;
-  proMode: boolean;
+  /** The conversation runs in an agent terminal, not in the chat. */
+  inTerminal: boolean;
   agentBackend: AgentBackend | null;
   selectedModel: string;
   resolvedModel: string | null;
@@ -430,7 +431,7 @@ export function ChatComposer({
   commands,
   models,
   directApiModelsAvailable,
-  proMode,
+  inTerminal,
   agentBackend,
   selectedModel,
   resolvedModel,
@@ -562,11 +563,11 @@ export function ChatComposer({
   const visibleModels = useMemo(
     () =>
       visibleComposerModels(models, {
-        proMode,
+        inTerminal,
         agentBackend,
         directApiModelsAvailable,
       }),
-    [agentBackend, directApiModelsAvailable, models, proMode],
+    [agentBackend, directApiModelsAvailable, models, inTerminal],
   );
   const selectedModelInfo = resolveComposerModel(
     visibleModels,

@@ -262,7 +262,7 @@ test("a Codex tab whose agent exits with 1 after the replay shows the exit", asy
 });
 
 // #776: a conversation whose terminal already exited goes on in the GUI.
-// Pro mode then switches it back to a terminal. The ended terminal must not
+// The app then switches it back to a terminal. The ended terminal must not
 // hide the live GUI session, or the switch never starts a new terminal.
 async function switchGuiConversationWithEndedTerminal(page: Page, newTerminalExits: boolean) {
   await page.goto("/ux-audit.html?state=workspace-tabs-dark&flags=projectTree,workspaceTabs,shellTabs&sidebar=projects&ghostty=off");

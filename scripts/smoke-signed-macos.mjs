@@ -566,7 +566,7 @@ async function driveToFirstSend(report, pid, home, prompt) {
       }
       continue;
     }
-    // A Pro mode conversation that the app reopened: the agent runs in the
+    // An agent conversation that the app reopened: the agent runs in the
     // terminal pane, and a prompt line with Return is the Send.
     if (has(nodes, "*", /^Claude embedded terminal$/) && has(nodes, "AXTextArea", /^Terminal input$/)) {
       const focus = driver(report, "focus", String(pid), "AXTextArea", "^Terminal input$");

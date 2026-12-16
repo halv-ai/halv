@@ -1,4 +1,4 @@
-import { enableAgentTerminalsForConversation } from "./agentTerminalsSwitch";
+import { continueInTerminal } from "./continueInTerminal";
 import { expect, test, type Page } from "@playwright/test";
 
 // A plain shell at any time (ADR 0007). In the Pro agent surface, the split
@@ -40,7 +40,7 @@ async function openAgentPane(page: Page, prompt: string) {
     .locator(".group button", { hasText: "Audit agent refactor" })
     .first()
     .click();
-  await enableAgentTerminalsForConversation(page);
+  await continueInTerminal(page);
   await page.getByPlaceholder(/describe a task|message/i).first().fill(prompt);
   await page.getByRole("button", { name: "Send" }).first().click();
   const pane = page.locator(".terminal-pane");

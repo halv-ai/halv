@@ -8,10 +8,9 @@ import {
   conversationNamingTerminal,
   conversationNamingTitle,
   conversationTerminalStatus,
-  conversationProModeSwitch,
   modeForComposerDraft,
+  terminalBackendForConversation,
   modeForConversationSelection,
-  modeForNewConversation,
 } from "../src/conversationMode.ts";
 import type { AgentSessionEntry } from "../src/agentSessions.ts";
 
@@ -52,8 +51,6 @@ test("stores mode on the conversation while Pro only selects the next default", 
   const chat = { mode: "chat" as const };
   const agent = { mode: "agent" as const };
 
-  assert.equal(modeForNewConversation(false), "chat");
-  assert.equal(modeForNewConversation(true), "agent");
   assert.equal(modeForConversationSelection(chat), "chat");
   assert.equal(modeForConversationSelection(agent), "agent");
   assert.equal(modeForConversationSelection(undefined), "chat");
@@ -353,21 +350,27 @@ test("a plain shell names the conversation only with a custom title", () => {
   );
 });
 
-test("turning Pro on converts only the open chat conversation", () => {
-  const chat = { mode: "chat" as const };
-  const agent = { mode: "agent" as const };
+test("continues only a text conversation in the terminal of its agent", () => {
+  const chat = { mode: "chat" as const, agentBackend: null };
 
-  assert.equal(conversationProModeSwitch(false, true, chat), "agent");
-  assert.equal(conversationProModeSwitch(false, true, agent), null);
-  assert.equal(conversationProModeSwitch(true, true, chat), null);
-  assert.equal(conversationProModeSwitch(true, false, chat), null);
-  assert.equal(conversationProModeSwitch(false, true, null), null);
+  assert.equal(terminalBackendForConversation(chat, "claude_session"), "claude_session");
+  // The saved agent of the conversation wins over the agent of the model.
+  assert.equal(
+    terminalBackendForConversation({ ...chat, agentBackend: "codex_session" }, "claude_session"),
+    "codex_session",
+  );
+  // No agent CLI runs this model, so there is no terminal to continue in.
+  assert.equal(terminalBackendForConversation(chat, null), null);
+  assert.equal(
+    terminalBackendForConversation({ mode: "agent", agentBackend: "claude_session" }, "claude_session"),
+    null,
+  );
+  assert.equal(terminalBackendForConversation(null, "claude_session"), null);
 });
 
-test("a text conversation draft is a chat, also in Pro mode (ADR 0020)", () => {
-  assert.equal(modeForComposerDraft(true, true), "chat");
+test("the composer starts a text conversation, except a guided task with tools", () => {
   assert.equal(modeForComposerDraft(false, true), "chat");
-  // Without the launcher choice, the Pro toggle decides as before.
-  assert.equal(modeForComposerDraft(true, false), "agent");
   assert.equal(modeForComposerDraft(false, false), "chat");
+  assert.equal(modeForComposerDraft(true, true), "agent");
+  assert.equal(modeForComposerDraft(true, false), "chat");
 });

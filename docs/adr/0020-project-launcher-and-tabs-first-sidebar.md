@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+The "Pro mode" toggle in the context of this ADR is gone. Each conversation has its own mode (ADR 0007, section "Text and terminal conversations").
+
 ## Context
 
 Pedro asked for these changes for release 0.8.0 (2026-10-16):
@@ -32,7 +34,7 @@ Orca puts its Quick Commands split button at the right end of the tab row (`TabG
 
 ### The launcher of an empty workspace
 
-A workspace strip with no tab shows a launcher instead of the "New task" composer. Since #759 this holds with Pro mode off too.
+A workspace strip with no tab shows a launcher instead of the "New task" composer.
 `src/workspaceLauncher.ts` decides when it shows and what it lists.
 `src/components/WorkspaceLauncher.tsx` draws it.
 
@@ -48,12 +50,12 @@ A workspace strip with no tab shows a launcher instead of the "New task" compose
 
 ### Text conversation
 
-"Text conversation" opens the composer of the workspace for a chat conversation, also in Pro mode.
+"Text conversation" opens the composer of the workspace for a chat conversation.
 The draft tab reads "Text conversation".
-The composer lists the chat models, so the user picks the agent and the model as before Pro mode.
+The composer lists the chat models, so the user picks the agent and the model.
 `modeForComposerDraft` in `src/conversationMode.ts` gives the mode.
 "Text conversation" replaces "New task…" in the "+" menu of the strip. It has no chord.
-Cmd+N and "New chat" open the composer in a strip that has tabs, and the Pro toggle still decides the mode there. On an empty strip they show the launcher (#759).
+Cmd+N and "New chat" open the composer in a strip that has tabs, and the composer starts a text conversation there too. On an empty strip they show the launcher (#759).
 
 ### One click opens a project
 
@@ -112,10 +114,10 @@ Without an action, the "•••" menu offers "Set up local environment…", so
 
 ### What this ADR supersedes
 
-- ADR 0007, section "Pro mode": a new conversation in a workspace follows the launcher choice. An agent choice opens an agent tab. "Text conversation" opens a chat conversation, also in Pro mode. The Pro toggle keeps its meaning for the composer (Cmd+N, "New chat") and for the switch of an open conversation.
+- ADR 0007: a new conversation in a workspace follows the launcher choice. An agent choice opens an agent tab. "Text conversation" opens a chat conversation.
 - ADR 0010, section "Sidebar": the Recent legacy view is removed. The sentence "Plain shells are not agent rows" changes. A plain shell is still not a workspace row. But a terminal without a tab now shows in the Chats area, and adoption moves it into a tab when it can. The "Other terminals" list is gone. A dimmed live conversation without a tab becomes a tab by adoption.
 - ADR 0010, invariant T4 ("Only explicit intents and the one-time seed create tabs"): adoption is a third source of tabs. It is not a render pass: one serial runner issues it, at most once per id. T6 ("A closed tab stays closed") still holds.
-- ADR 0010, the draft tab: in Pro mode, an empty strip shows the launcher, not the draft tab.
+- ADR 0010, the draft tab: an empty strip shows the launcher, not the draft tab.
 - The Run button of ADR 0010 stage S5b moves from the header to the right end of the strip. It hides without an action.
 
 ## Consequences

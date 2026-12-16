@@ -26,13 +26,11 @@ import { installUxAuditHarness } from "./mock-ipc.ts";
 import { briefSharingGate } from "../briefSharingGate.ts";
 import {
   AGENT_STATUS_SESSION_IDS,
-  prepareAgentStatusStorage,
 } from "./agent-status.ts";
 import { marketingGhosttyIsReady } from "./marketing-exports.ts";
+import { RETIRED_PRO_MODE_STORAGE_KEY } from "../retiredProMode.ts";
 import {
   MARKETING_PRO_SPLIT_AGENT_SESSIONS,
-  marketingProSplitCoachMarkIsAbsent,
-  prepareMarketingProSplitStorage,
 } from "./marketing-pro-split.ts";
 import {
   MARKETING_CRUX_AGENT_SESSIONS,
@@ -213,30 +211,18 @@ export function prepareHarnessStorage(
     return;
   }
 
-  prepareMarketingProSplitStorage(selection.name, storage);
-  prepareAgentStatusStorage(selection.name, storage);
   prepareMarketingWorkspaceStorage(selection.name, storage);
-  if (
-    selection.name.startsWith("workspace-tabs-") ||
-    selection.name.startsWith("agent-glyphs-")
-  ) {
-    // The strip specs look at the strip, not at the Pro mode hint.
-    storage.setItem("halv.agent-session-pro-mode-hint-seen", "true");
-  }
   storage.setItem(
     "halv.theme",
     selection.definition.theme ?? "dark",
   );
-  if (selection.definition.agentSessionProMode === undefined) {
-    // Pro defaults ON in the app; visual states without an explicit choice
-    // pin the classic chat so their snapshots stay stable.
-    storage.setItem("halv.agent-session-pro-mode", "false");
-  } else {
-    storage.setItem(
-      "halv.agent-session-pro-mode",
-      String(selection.definition.agentSessionProMode),
-    );
-  }
+  // The saved value of the retired toggle decides the tools of a new text
+  // conversation. States without a choice start without tools, so that their
+  // snapshots stay stable.
+  storage.setItem(
+    RETIRED_PRO_MODE_STORAGE_KEY,
+    String(selection.definition.retiredProMode ?? false),
+  );
   storage.removeItem("halv.selectedProject");
   if (selection.definition.welcome === "unseen") {
     storage.removeItem(WELCOME_SEEN_STORAGE_KEY);
@@ -491,7 +477,6 @@ async function waitForAgentStatusPanes() {
     AGENT_STATUS_SESSION_IDS.done,
   ];
   await waitFor(() => {
-    if (!marketingProSplitCoachMarkIsAbsent(document)) return false;
     const surface = document.querySelector<HTMLElement>(
       '.conversation-agent-mode-surface[data-active="true"]',
     );
@@ -547,7 +532,6 @@ async function waitForMarketingAppPanes() {
     session.defaultTitle ? [session.defaultTitle] : [],
   );
   await waitFor(() => {
-    if (!marketingProSplitCoachMarkIsAbsent(document)) return false;
     const surface = document.querySelector<HTMLElement>(
       '.conversation-agent-mode-surface[data-active="true"]',
     );
@@ -614,7 +598,6 @@ async function waitForMarketingTerminalPanes(
       '.conversation-agent-mode-surface[data-active="true"]',
     );
     if (!surface || !isVisible(surface)) return false;
-    if (!marketingProSplitCoachMarkIsAbsent(document)) return false;
     const panes = [...surface.querySelectorAll<HTMLElement>(".terminal-pane")];
     const mountedTitles = panes.map((pane) =>
       normalizedText(
@@ -691,7 +674,6 @@ async function waitForMarketingSubagentPanel() {
       ["Queued", "Running", "Completed", "Failed"].every((status) =>
         panelText.includes(status),
       ) &&
-      marketingProSplitCoachMarkIsAbsent(document) &&
       marketingLiveSavingsIsReady(document) &&
       marketingExpandedSidebarIsReady(document, false) &&
       marketingForbiddenChromeIsAbsent(document)
@@ -709,7 +691,6 @@ async function waitForMarketingSavingsDashboard() {
     return (
       advancedDiagnostics !== undefined &&
       isVisible(advancedDiagnostics) &&
-      marketingProSplitCoachMarkIsAbsent(document) &&
       marketingSavingsDashboardIsReady(document) &&
       marketingLiveSavingsIsReady(document) &&
       marketingExpandedSidebarIsReady(document, false) &&

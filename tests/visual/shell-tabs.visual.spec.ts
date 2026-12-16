@@ -308,7 +308,7 @@ test("with nothing to close, Cmd+W hides the window", async ({ page }) => {
   // The close button shows on hover or focus (issue #128).
   await activeTab(page).hover();
   await activeTab(page).locator(".workspace-tab-close").click();
-  // In Pro mode the empty strip shows the launcher (ADR 0020).
+  // The empty strip shows the launcher (ADR 0020).
   await expect(page.locator("[data-workspace-launcher]")).toBeVisible();
   await page.keyboard.press("Meta+w");
   await expect

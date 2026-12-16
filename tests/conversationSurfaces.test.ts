@@ -2,20 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-test("places the composer Pro toggle immediately before Commands", () => {
+test("shows the terminal of an agent conversation in its own surface", () => {
   const source = readFileSync(
     new URL("../src/App.tsx", import.meta.url),
     "utf8",
   );
-  const composerToggle = source.indexOf("<AgentSessionProModeToggle");
-  const commands = source.indexOf(">\n              Commands", composerToggle);
 
-  assert.notEqual(composerToggle, -1);
-  assert.notEqual(commands, -1);
-  assert.match(
-    source.slice(composerToggle, commands),
-    /ghostty=\{probeForGhostty\(connectGateProbe\)\}/,
-  );
   assert.match(source, /await agentSessionStore\.kill\(entry\.session\.id\)/);
   assert.match(source, /await agentSessionStore\.create\(\{/);
   assert.match(source, /showProTerminalSurface[\s\S]*?<TerminalPanel/);
@@ -31,22 +23,21 @@ test("places the composer Pro toggle immediately before Commands", () => {
   );
 });
 
-test("uses one Pro mode store in the composer and panel", () => {
-  const toggle = readFileSync(
-    new URL("../src/components/AgentSessionProModeToggle.tsx", import.meta.url),
-    "utf8",
-  );
+test("has no global switch between chat and terminal", () => {
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   const panel = readFileSync(
     new URL("../src/components/AgentSessionsPanel.tsx", import.meta.url),
     "utf8",
   );
 
-  assert.match(toggle, /agentSessionProModeStore\.toggle\(\)/);
-  assert.match(panel, /agentSessionProModeStore\.getSnapshot/);
-  assert.doesNotMatch(panel, /useState\(readAgentSessionProMode\)/);
+  for (const source of [app, panel]) assert.doesNotMatch(source, /proMode|ProModeToggle/);
+  // One conversation moves to a terminal, and only from its own menu.
+  assert.match(app, /data-continue-in-terminal[\s\S]*?void continueInTerminal\(\)/);
+  assert.match(app, /async function continueInTerminal\(\)[\s\S]*?chatRouteIsHeld\(conversationId\)/);
+  assert.match(panel, /agentTerminalMode\(terminalApp, probeForGhostty\(state\.probe\)\)/);
 });
 
-test("keeps the prepared tour and Pro default synchronized", () => {
+test("keeps the choice of the prepared tour and its draft together", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   const firstRunCard = readFileSync(
     new URL("../src/components/FirstRunCard.tsx", import.meta.url),
@@ -55,37 +46,29 @@ test("keeps the prepared tour and Pro default synchronized", () => {
 
   assert.match(
     app,
-    /modeForNewConversation\(agentSessionProModeStore\.getSnapshot\(\)\) ===[\s\S]*?"agent"/,
-  );
-  assert.match(
-    app,
-    /const \[draftAgentMode, setDraftAgentMode\] = useState\(agentModeForNewDraft\)/,
+    /const \[draftAgentMode, setDraftAgentMode\] = useState\(\(\) => newConversationTools\(true\)\)/,
   );
   assert.ok(
-    (app.match(/setDraftAgentMode\(agentModeForNewDraft\(\)\)/g) ?? [])
+    (app.match(/setDraftAgentMode\(conversationDefaultsRef\.current\.agentMode\)/g) ?? [])
       .length >= 4,
   );
   assert.match(
     app,
-    /!changed &&[\s\S]*?agentSessionProModeStore\.getSnapshot\(\) === enabled[\s\S]*?agentSessionProModeStore\.set\(effectiveAgentMode\)/,
+    /function handlePreparedTaskModeChange\([\s\S]*?ipc\.storage\.setConversationMode[\s\S]*?mode: requestedConversationMode/,
   );
+  // A refused access change puts the mode of the draft back.
   assert.match(
     app,
-    /currentConversation\?\.draftOnly[\s\S]*?conversationProModeSwitch/,
+    /!changed &&[\s\S]*?conversationModeChanged[\s\S]*?mode: previousConversationMode/,
   );
-  assert.match(
-    app,
-    /const requestedConversationMode = modeForNewConversation\(enabled\)[\s\S]*?ipc\.storage\.setConversationMode[\s\S]*?mode: requestedConversationMode/,
-  );
-  assert.match(app, /syncPreparedTaskMode\(proMode\)/);
   assert.match(app, /<PreparedFirstTask[\s\S]*?error=\{chatError\b/);
   assert.match(firstRunCard, /role="alert"/);
 });
 
-test("falls back to Chat for a project-free Pro draft", () => {
+test("falls back to Chat for a project-free draft", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
 
-  assert.match(app, /modeForComposerDraft\(proMode && hasProject, textDraftRef\.current\)/);
+  assert.match(app, /modeForComposerDraft\(\s*guidedTaskPhase === "prepared",\s*draftAgentMode && hasProject,\s*\)/);
   assert.match(app, /agentMode: draftAgentMode && hasProject/);
   assert.match(
     app,
@@ -145,11 +128,7 @@ test("binds every guided tour project pick before draft creation", () => {
   }
 });
 
-test("presents Agent terminals as a terminal-first flow", () => {
-  const toggle = readFileSync(
-    new URL("../src/components/AgentSessionProModeToggle.tsx", import.meta.url),
-    "utf8",
-  );
+test("opens the Agent sessions panel as a list of terminals", () => {
   const panel = readFileSync(
     new URL("../src/components/AgentSessionsPanel.tsx", import.meta.url),
     "utf8",
@@ -162,11 +141,6 @@ test("presents Agent terminals as a terminal-first flow", () => {
     /Agents run in real terminals — savings still measured\./,
   );
   assert.match(panel, /agentKinds\.map\(\(kind\) =>/);
-  assert.match(toggle, /claimAgentSessionProModeHint\(\)/);
-  assert.match(
-    toggle,
-    /Agent terminals are on\. Conversations open in a terminal with live token savings\./,
-  );
 });
 
 test("shows handoff context and terminal identity details", () => {

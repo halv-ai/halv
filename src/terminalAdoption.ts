@@ -172,7 +172,7 @@ export function adoptionPlan(input: {
   resolvedRoots?: ReadonlyMap<string, string>;
   /**
    * The visible workspace while its strip shows no tab (the launcher, or
-   * the composer with Pro mode off). A first tab would replace that view,
+   * the composer). A first tab would replace that view,
    * so adoption waits until the user leaves or opens a tab there.
    */
   waitWorkspaceId: string | null;

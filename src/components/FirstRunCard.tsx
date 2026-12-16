@@ -374,7 +374,7 @@ export function PreparedFirstTask({
       <details className="rounded-lg border border-surface-border/20 px-3 py-2 text-xs text-content-secondary">
         <summary className="cursor-pointer rounded">
           {t("Run in {mode} · change", {
-            mode: mode === "chat" ? t("Chat mode") : t("Pro mode"),
+            mode: mode === "chat" ? t("Chat mode") : t("Agent terminal"),
           })}
         </summary>
         <div className="mt-3 flex gap-2 pb-1">
@@ -388,7 +388,7 @@ export function PreparedFirstTask({
               type="button"
             >
               <span className="block font-semibold">
-                {option === "chat" ? t("Chat mode") : t("Pro mode")}
+                {option === "chat" ? t("Chat mode") : t("Agent terminal")}
               </span>
               <span className="mt-1 block text-content-muted">
                 {option === "chat"

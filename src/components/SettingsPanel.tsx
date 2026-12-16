@@ -5,6 +5,7 @@ import {
 import { NotificationPermissionNotice } from "./NotificationPermissionNotice";
 import { SettingsCategoryIcon } from "./SettingsCategoryIcon";
 import { SettingsMobile } from "./SettingsMobile";
+import { agentTerminalAppStore } from "../agentTerminalApp";
 import { featureFlagStore } from "../featureFlags";
 import { canManageBilling } from "../billingAvailability";
 import { ipc, type UnlistenFn } from "../ipc.ts";
@@ -224,6 +225,10 @@ export function SettingsPanel({
     },
   ] as const;
   // Mobile shows only while the mobileRemote feature flag is on (ADR 0009).
+  const agentTerminalApp = useSyncExternalStore(
+    agentTerminalAppStore.subscribe,
+    agentTerminalAppStore.getSnapshot,
+  );
   const mobileRemote = useSyncExternalStore(
     featureFlagStore.subscribe,
     () => featureFlagStore.getSnapshot().mobileRemote,
@@ -2165,6 +2170,48 @@ export function SettingsPanel({
             >
               {t("Open keyboard shortcuts")}
             </button>
+          </section>
+
+          <section
+            className="space-y-3 border-t border-surface-border/25 pt-5"
+            data-agent-terminal-app
+            hidden={activeCategory !== "preferences"}
+          >
+            <div>
+              <h4 className="text-sm font-medium text-content-primary">
+                {t("Agent terminal app")}
+              </h4>
+              <p className="mt-1 text-sm text-content-secondary">
+                {t(
+                  "Choose where Agent sessions and conversations that continue in a terminal open. Agent tabs always use the built-in terminal.",
+                )}
+              </p>
+            </div>
+            <fieldset className="grid gap-2 sm:grid-cols-2">
+              <legend className="sr-only">{t("Agent terminal app")}</legend>
+              {(["ghostty", "built-in"] as const).map((app) => (
+                <label
+                  className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors ${
+                    agentTerminalApp === app
+                      ? "border-accent/60 bg-accent/10 text-content-primary"
+                      : "border-surface-border/30 text-content-secondary hover:bg-surface-raised"
+                  }`}
+                  key={app}
+                >
+                  <input
+                    checked={agentTerminalApp === app}
+                    className="accent-accent"
+                    name="agent-terminal-app"
+                    onChange={() => agentTerminalAppStore.set(app)}
+                    type="radio"
+                  />
+                  {app === "ghostty" ? "Ghostty" : t("Built-in terminal")}
+                </label>
+              ))}
+            </fieldset>
+            <p className="text-xs text-content-muted">
+              {t("Without Ghostty on this Mac, the built-in terminal opens.")}
+            </p>
           </section>
 
           <section

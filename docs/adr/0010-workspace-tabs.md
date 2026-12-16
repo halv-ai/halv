@@ -2,12 +2,12 @@
 
 Status: Accepted
 
-Superseded in part by ADR 0020: the Recent view, the "Other terminals" list and the draft tab of an empty strip in Pro mode are gone. Terminal adoption is a new source of tabs (T4). The Run button moved to the strip.
+Superseded in part by ADR 0020: the Recent view, the "Other terminals" list and the draft tab of an empty strip are gone. Terminal adoption is a new source of tabs (T4). The Run button moved to the strip.
 
 ## Context
 
 Halv opens work through one flat conversation list and one header switcher for the workspaces of one project.
-In Pro mode, an agent conversation shows a terminal panel with its own split panes.
+An agent conversation shows a terminal panel with its own split panes.
 Open work has no visible home: a user cannot see which conversations run in which worktree.
 To open a conversation is slow and unstable: a half-open terminal shows first, and the layout jumps when the messages load.
 
@@ -41,7 +41,7 @@ The work spec is `workspace-spec` (2026-10-14). It lands in eleven stages, each 
 - A conversation tab has the key `conversation:<conversationId>`. Its body is the conversation in chat mode or in agent mode.
 - A shell tab has the key `shell:<uuid>`. It owns plain shells only. Cmd+T opens one (stage S5b).
 - The draft tab is the "New task" entry while the user writes a new task. Halv never stores it.
-- Chat-mode conversations are tabs too. The conversation mode selects the tab body. It never decides membership, so the Pro toggle never removes the visible tab.
+- Chat-mode conversations are tabs too. The conversation mode selects the tab body. It never decides membership, so "Continue in terminal" never removes the visible tab.
 - An agent session id or a terminal id is never a tab key. Both change on resume, split and continuation, and an identity change caused the August duplicates.
 - Panes are never tabs. A panel keeps one split tree.
 

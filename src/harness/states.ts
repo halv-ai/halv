@@ -196,7 +196,9 @@ export type HarnessStateDefinition = {
   bootstrap: HarnessBootstrapAction;
   readyText: string | null;
   theme?: "dark" | "light";
-  agentSessionProMode?: boolean;
+  /** The saved value of the retired "Pro mode" toggle (retiredProMode.ts):
+   *  true starts new text conversations with tools. Absent: without. */
+  retiredProMode?: boolean;
   welcome?: "seen" | "unseen";
   // The feature flags when the URL has no ?flags=, for example
   // "projectTree,workspaceTabs". Absent: every flag is off.
@@ -298,7 +300,7 @@ function wallet106States(): Record<Wallet106StateName, HarnessStateDefinition> {
       bootstrap: "none",
       readyText: "Docs refresh sweep",
       theme,
-      agentSessionProMode: true,
+      retiredProMode: true,
     };
     // The gate when Codex is connected: the optional state.
     states[`wallet-106-gate-optional-${theme}`] = {
@@ -325,7 +327,7 @@ function wallet106States(): Record<Wallet106StateName, HarnessStateDefinition> {
       bootstrap: "open-agent-status",
       readyText: null,
       theme,
-      agentSessionProMode: true,
+      retiredProMode: true,
     };
   }
   return states as Record<Wallet106StateName, HarnessStateDefinition>;
@@ -447,7 +449,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-agent-sessions",
     readyText: "Review the release checklist",
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-pro-light": {
     fixture: {
@@ -460,7 +462,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-agent-sessions",
     readyText: "Review the release checklist",
     theme: "light",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-app-dark": {
     fixture: {
@@ -474,7 +476,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-app",
     readyText: null,
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-app-light": {
     fixture: {
@@ -488,7 +490,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-app",
     readyText: null,
     theme: "light",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-pro-split-dark": {
     fixture: {
@@ -502,7 +504,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-pro-split",
     readyText: null,
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-pro-split-light": {
     fixture: {
@@ -516,7 +518,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-pro-split",
     readyText: null,
     theme: "light",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-subagents-dark": {
     fixture: {
@@ -530,7 +532,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-subagents",
     readyText: null,
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-subagents-light": {
     fixture: {
@@ -544,7 +546,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-subagents",
     readyText: null,
     theme: "light",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-crux-dark": {
     fixture: {
@@ -558,7 +560,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-crux",
     readyText: null,
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-crux-light": {
     fixture: {
@@ -572,7 +574,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-crux",
     readyText: null,
     theme: "light",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-savings": {
     fixture: {
@@ -585,7 +587,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-savings",
     readyText: null,
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-savings-dark": {
     fixture: {
@@ -598,7 +600,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-savings",
     readyText: null,
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-savings-light": {
     fixture: {
@@ -611,7 +613,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-savings",
     readyText: null,
     theme: "light",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-ghostty-dark": {
     fixture: {
@@ -625,7 +627,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-ghostty",
     readyText: null,
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-ghostty-light": {
     fixture: {
@@ -639,7 +641,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-ghostty",
     readyText: null,
     theme: "light",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "marketing-workspace-dark": {
     fixture: MARKETING_WORKSPACE_FIXTURE,
@@ -647,7 +649,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-workspace",
     readyText: null,
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
     flags: MARKETING_WORKSPACE_FLAGS,
   },
   "marketing-workspace-light": {
@@ -656,7 +658,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-marketing-workspace",
     readyText: null,
     theme: "light",
-    agentSessionProMode: true,
+    retiredProMode: true,
     flags: MARKETING_WORKSPACE_FLAGS,
   },
   "savings-dashboard": {
@@ -732,7 +734,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-agent-status",
     readyText: null,
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "account-restart-light": {
     fixture: { ...AGENT_STATUS_FIXTURE, wallet: "native-restart" },
@@ -740,7 +742,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-agent-status",
     readyText: null,
     theme: "light",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "account-swap-dark": {
     fixture: { ...RUNNING_FIXTURE, wallet: "native-limit" },
@@ -787,7 +789,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-agent-status",
     readyText: null,
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "agent-status-dark": {
     fixture: AGENT_STATUS_FIXTURE,
@@ -795,7 +797,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-agent-status",
     readyText: null,
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "agent-status-light": {
     fixture: AGENT_STATUS_FIXTURE,
@@ -803,7 +805,7 @@ export const HARNESS_STATES = {
     bootstrap: "open-agent-status",
     readyText: null,
     theme: "light",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "project-tree-dark": {
     fixture: PROJECT_TREE_FIXTURE,
@@ -835,7 +837,7 @@ export const HARNESS_STATES = {
     readyText: "No projects yet",
     theme: "light",
   },
-  // The workspace strip (ADR 0010) in Pro mode, on the Projects tree
+  // The workspace strip (ADR 0010), on the Projects tree
   // fixture: three workspaces, live agents, and chat conversations.
   "workspace-tabs-dark": {
     fixture: WORKSPACE_TABS_FIXTURE,
@@ -843,7 +845,7 @@ export const HARNESS_STATES = {
     bootstrap: "none",
     readyText: "Docs refresh sweep",
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "workspace-tabs-light": {
     fixture: WORKSPACE_TABS_FIXTURE,
@@ -851,7 +853,7 @@ export const HARNESS_STATES = {
     bootstrap: "none",
     readyText: "Docs refresh sweep",
     theme: "light",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   // Every agent glyph (Orca's vocabulary) in the tree, the chips and the
   // strip. Open it with ?flags=projectTree,workspaceTabs.
@@ -861,7 +863,7 @@ export const HARNESS_STATES = {
     bootstrap: "none",
     readyText: "Docs refresh sweep",
     theme: "dark",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
   "agent-glyphs-light": {
     fixture: AGENT_GLYPHS_FIXTURE,
@@ -869,7 +871,7 @@ export const HARNESS_STATES = {
     bootstrap: "none",
     readyText: "Docs refresh sweep",
     theme: "light",
-    agentSessionProMode: true,
+    retiredProMode: true,
   },
 } as const satisfies Record<HarnessStateName, HarnessStateDefinition>;
 

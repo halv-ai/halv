@@ -455,5 +455,4 @@ export function prepareMarketingWorkspaceStorage(
     `halv.terminal-layout.v1:conversation:${MARKETING_WORKSPACE_CONVERSATION_IDS.checkout}`,
     JSON.stringify(marketingWorkspaceLayout()),
   );
-  storage.setItem("halv.agent-session-pro-mode-hint-seen", "true");
 }

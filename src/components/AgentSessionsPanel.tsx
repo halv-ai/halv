@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
-  agentSessionModeForProMode,
-  agentSessionProModeStore,
   agentSessionStore,
   agentSessionTitle,
   buildAgentSessionLane,
@@ -17,6 +15,7 @@ import {
   type AgentSessionCreateLaneKind,
   type AgentSessionLaneOption,
 } from "../agentSessions";
+import { agentTerminalAppStore, agentTerminalMode } from "../agentTerminalApp";
 import { useT, type Translate } from "../i18n/runtime";
 import type { KeyboardShortcutOverrides } from "../shortcuts";
 import {
@@ -26,7 +25,6 @@ import {
   agentSubtitle,
   laneLabel,
 } from "./AgentSessionView";
-import { AgentSessionProModeToggle } from "./AgentSessionProModeToggle";
 import { TerminalPanel } from "./TerminalPanel";
 import { useSignInTerminal } from "../signInTerminal";
 
@@ -82,9 +80,9 @@ export function AgentSessionsPanel({
   const [credentialProfileId, setCredentialProfileId] = useState<string | null>(
     null,
   );
-  const proMode = useSyncExternalStore(
-    agentSessionProModeStore.subscribe,
-    agentSessionProModeStore.getSnapshot,
+  const terminalApp = useSyncExternalStore(
+    agentTerminalAppStore.subscribe,
+    agentTerminalAppStore.getSnapshot,
   );
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [cwd, setCwd] = useState(defaultCwd);
@@ -124,8 +122,7 @@ export function AgentSessionsPanel({
   const customLane = googleAgent
     ? null
     : agentLanes.find((lane) => lane.kind === "custom") ?? null;
-  const ghostty = probeForGhostty(state.probe);
-  const mode = agentSessionModeForProMode(proMode, ghostty);
+  const mode = agentTerminalMode(terminalApp, probeForGhostty(state.probe));
   const activeProfiles =
     selectedLane?.credentialProfiles.filter(
       (profile) => profile.status === "active",
@@ -359,8 +356,6 @@ export function AgentSessionsPanel({
             </button>
           </div>
 
-          <AgentSessionProModeToggle ghostty={ghostty} variant="panel" />
-
           <button
             className="agent-session-new-button"
             onClick={() => {
@@ -375,20 +370,12 @@ export function AgentSessionsPanel({
             type="button"
           >
             <span aria-hidden>{newSessionOpen ? "−" : "+"}</span>
-            {newSessionOpen
-              ? proMode
-                ? t("Cancel")
-                : t("Cancel new session")
-              : proMode
-                ? t("Open agent terminal")
-                : t("New session")}
+            {newSessionOpen ? t("Cancel") : t("Open agent terminal")}
           </button>
 
           {newSessionOpen ? (
             <form
-              className={`agent-session-new-form${
-                proMode ? " agent-session-terminal-form" : ""
-              }`}
+              className="agent-session-new-form agent-session-terminal-form"
               onSubmit={(event) => {
                 event.preventDefault();
                 void createSession();
@@ -426,18 +413,12 @@ export function AgentSessionsPanel({
 
               <details
                 className="agent-session-connection-disclosure"
-                onToggle={(event) => {
-                  if (proMode) {
-                    setAdvancedOpen(event.currentTarget.open);
-                  }
-                }}
-                open={!proMode || advancedOpen}
+                onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+                open={advancedOpen}
               >
-                {proMode ? <summary>{t("Advanced options")}</summary> : null}
+                <summary>{t("Advanced options")}</summary>
                 <fieldset disabled={creating || loginPending}>
-                  <legend>
-                    {proMode ? t("Connection") : t("2. Connection")}
-                  </legend>
+                  <legend>{t("Connection")}</legend>
                   <select
                     aria-label={t("Session connection")}
                     disabled={standardLanes.length === 0}
@@ -445,7 +426,6 @@ export function AgentSessionsPanel({
                       setLaneKind(
                         event.target.value as AgentSessionCreateLaneKind,
                       );
-                      setAdvancedOpen(false);
                       setFormError(null);
                     }}
                     value={laneKind === "custom" && !googleAgent ? "" : laneKind}
@@ -517,34 +497,7 @@ export function AgentSessionsPanel({
                   )
                 ) : null}
 
-                {customLane && !proMode ? (
-                  <details
-                    className="agent-session-advanced"
-                    onToggle={(event) =>
-                      setAdvancedOpen(event.currentTarget.open)
-                    }
-                    open={advancedOpen}
-                  >
-                    <summary>{t("Advanced")}</summary>
-                    <button
-                      aria-pressed={laneKind === "custom"}
-                      className="agent-session-custom-choice"
-                      onClick={() => setLaneKind("custom")}
-                      type="button"
-                    >
-                      {t("Custom environment")}
-                    </button>
-                    {laneKind === "custom" ? (
-                      <textarea
-                        aria-label={t("Custom environment variables")}
-                        onChange={(event) => setCustomEnv(event.target.value)}
-                        placeholder={t("NAME=value\nSECOND=value")}
-                        rows={3}
-                        value={customEnv}
-                      />
-                    ) : null}
-                  </details>
-                ) : customLane ? (
+                {customLane ? (
                   <div className="agent-session-advanced">
                     <button
                       aria-pressed={laneKind === "custom"}
@@ -566,12 +519,12 @@ export function AgentSessionsPanel({
                   </div>
                 ) : null}
                 {selectedLane?.kind === "zaiGlm" ? (
-                  <p className="agent-session-pro-caption">
+                  <p className="agent-session-lane-caption">
                     {t("Uses the API key from your GLM Coding Plan (Z.ai).")}
                   </p>
                 ) : null}
               {selectedLane?.kind === "grokApiKey" ? (
-                <p className="agent-session-pro-caption">
+                <p className="agent-session-lane-caption">
                   {t("Uses your xAI API key to run Grok through Claude Code.")}
                 </p>
                 ) : null}
@@ -579,7 +532,7 @@ export function AgentSessionsPanel({
               </details>
 
               <fieldset disabled={creating || loginPending}>
-                <legend>{proMode ? t("Folder") : t("3. Folder")}</legend>
+                <legend>{t("Folder")}</legend>
                 <div className="agent-session-folder-field">
                   <input
                     aria-label={t("Session folder")}
@@ -601,13 +554,7 @@ export function AgentSessionsPanel({
                 disabled={createDisabled}
                 type="submit"
               >
-                {creating
-                  ? proMode
-                    ? t("Opening terminal…")
-                    : t("Creating…")
-                  : proMode
-                    ? t("Open terminal")
-                    : t("Create session")}
+                {creating ? t("Opening terminal…") : t("Open terminal")}
               </button>
             </form>
           ) : null}
@@ -628,9 +575,7 @@ export function AgentSessionsPanel({
               </div>
             ) : state.entries.length === 0 ? (
               <div className="agent-session-list-empty">
-                {proMode
-                  ? t("No agent terminals open.")
-                  : t("No sessions yet. Create one above.")}
+                {t("No agent terminals open.")}
               </div>
             ) : (
               state.entries.map((entry) => {
@@ -743,60 +688,50 @@ export function AgentSessionsPanel({
               />
             )
           ) : (
-            proMode ? (
-              <div className="agent-sessions-welcome">
-                <div className="agent-sessions-pro-empty">
-                  <span className="agent-sessions-welcome-mark" aria-hidden>
-                    {">_"}
-                  </span>
-                  <h3>{t("Open an agent terminal")}</h3>
-                  <p>
-                    {t(
-                      "Agents run in real terminals — savings still measured.",
-                    )}
-                  </p>
-                  <div className="agent-sessions-quick-agents">
-                    {agentKinds.map((kind) => (
-                      <button
-                        disabled={quickOpenDisabled(kind)}
-                        key={kind}
-                        onClick={() => void openAgentTerminal(kind)}
-                        title={
-                          quickOpenDisabled(kind)
-                            ? t(
-                                "{agent} needs a login or saved key first.",
-                                { agent: agentLabel(kind) },
-                              )
-                            : t("Open {agent} in {folder}", {
-                                agent: agentLabel(kind),
-                                folder: defaultCwd,
-                              })
-                        }
-                        type="button"
-                      >
-                        <span>{agentLabel(kind)}</span>
-                        <small>
-                          {agentCardStatus(
-                            kind,
-                            laneOptionsForAgent(state.laneOptions, kind),
-                            probeForAgent(state.probe, kind)?.found,
-                            t,
-                          )}
-                        </small>
-                      </button>
-                    ))}
-                  </div>
+            <div className="agent-sessions-welcome">
+              <div className="agent-sessions-pro-empty">
+                <span className="agent-sessions-welcome-mark" aria-hidden>
+                  {">_"}
+                </span>
+                <h3>{t("Open an agent terminal")}</h3>
+                <p>
+                  {t(
+                    "Agents run in real terminals — savings still measured.",
+                  )}
+                </p>
+                <div className="agent-sessions-quick-agents">
+                  {agentKinds.map((kind) => (
+                    <button
+                      disabled={quickOpenDisabled(kind)}
+                      key={kind}
+                      onClick={() => void openAgentTerminal(kind)}
+                      title={
+                        quickOpenDisabled(kind)
+                          ? t(
+                              "{agent} needs a login or saved key first.",
+                              { agent: agentLabel(kind) },
+                            )
+                          : t("Open {agent} in {folder}", {
+                              agent: agentLabel(kind),
+                              folder: defaultCwd,
+                            })
+                      }
+                      type="button"
+                    >
+                      <span>{agentLabel(kind)}</span>
+                      <small>
+                        {agentCardStatus(
+                          kind,
+                          laneOptionsForAgent(state.laneOptions, kind),
+                          probeForAgent(state.probe, kind)?.found,
+                          t,
+                        )}
+                      </small>
+                    </button>
+                  ))}
                 </div>
               </div>
-            ) : (
-              <div className="agent-sessions-welcome">
-                <span className="agent-sessions-welcome-mark" aria-hidden>
-                  ◌
-                </span>
-                <h3>{t("Start an agent session")}</h3>
-                <p>{t("Choose an agent, connection, and folder.")}</p>
-              </div>
-            )
+            </div>
           )}
         </main>
       </section>

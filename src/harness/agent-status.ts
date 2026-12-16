@@ -1,7 +1,6 @@
 import type { AgentStatusEntry } from "../agentPaneStatus.ts";
 import type { TerminalSession } from "../types.ts";
 import {
-  MARKETING_PRO_SPLIT_PRO_MODE_HINT_SEEN_STORAGE_KEY,
   MARKETING_PRO_SPLIT_SESSION_IDS,
   seedMarketingProSplitLayout,
 } from "./marketing-pro-split.ts";
@@ -138,14 +137,6 @@ export const AGENT_STATUS_ENTRIES: AgentStatusEntry[] = [
     source: "hook",
   },
 ];
-
-export function prepareAgentStatusStorage(
-  stateName: string,
-  storage: Pick<Storage, "setItem">,
-) {
-  if (!isAgentStatusStateName(stateName)) return;
-  storage.setItem(MARKETING_PRO_SPLIT_PRO_MODE_HINT_SEEN_STORAGE_KEY, "true");
-}
 
 export function prepareAgentStatusHarness(stateName: string) {
   if (!isAgentStatusStateName(stateName)) return;

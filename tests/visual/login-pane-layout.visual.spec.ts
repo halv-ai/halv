@@ -59,8 +59,9 @@ for (const viewport of [
     await page.getByLabel("Workspace and application menu", { exact: true }).click();
     await page.getByRole("button", { name: "Agent sessions", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Agent sessions", exact: true });
-    await dialog.getByRole("button", { name: "New session", exact: true }).click();
-    await dialog.getByRole("button", { name: /^Kimi\b/ }).click();
+    await dialog.getByRole("button", { name: "Open agent terminal" }).click();
+    await dialog.locator(".agent-session-agent-card", { hasText: "Kimi" }).click();
+    await dialog.getByText("Advanced options", { exact: true }).click();
     await dialog.getByLabel("Session connection").selectOption("kimiSubscription");
     await dialog.getByRole("button", { name: "Log in", exact: true }).click();
 

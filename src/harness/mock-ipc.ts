@@ -2853,7 +2853,7 @@ export class FixtureTransport implements Transport {
             grok: missing,
           });
         }
-        // ?ghostty=off forces Pro mode onto the embedded terminal so the
+        // ?ghostty=off makes agents open in the built-in terminal so the
         // terminal-first flows are testable in a browser.
         return clone(
           this.state.fixture.history === "marketing-pro" ||

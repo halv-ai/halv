@@ -122,13 +122,6 @@
   background: rgb(var(--surface-base));
 }
 
-/* Keep the workspace tab strip's space when the label is in the tooltip. */
-.composer-pro-toggle-icon {
-  width: calc(17rem / 14);
-  height: calc(16rem / 14);
-  flex: none;
-}
-
 /* Keep menu controls above the update card when the menu extends down. */
 [data-app-header]:has(> div > details[open]) {
   z-index: var(--layer-overlay);

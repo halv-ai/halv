@@ -130,7 +130,7 @@ test("a long Run label waits for space without covering the active tab", async (
   }
   const run = strip(page).getByRole("button", { name: `Run ${longAction}`, exact: true });
   const actions = strip(page).getByRole("button", { name: "More actions", exact: true });
-  for (const [width, inline] of [[900, false], [1120, false], [1200, true], [900, false]] as const) {
+  for (const [width, inline] of [[900, false], [1040, false], [1200, true], [900, false]] as const) {
     await page.setViewportSize({ width, height: width === 900 ? 640 : 768 });
     await expect.poll(() => active.evaluate((tab) => {
       const a = tab.getBoundingClientRect();

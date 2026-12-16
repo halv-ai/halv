@@ -72,7 +72,7 @@ function queueFixture(items: QueuedMessage[]) {
     requestSettingsForConversation: () => ({ model: "fixture", agentBackend: "claude_session" }),
     selectedModelRef: { current: "fixture" }, selectedEffortRef: { current: "low" },
     modelsRef: { current: [] }, requestModelForChatModel: () => "fixture",
-    modeForConversationSelection: () => "chat", modeForComposerDraft: () => "chat", proMode: false,
+    modeForConversationSelection: () => "chat", modeForComposerDraft: () => "chat", draftAgentMode: false,
     textDraftRef: { current: "" }, agentBackendForModel: () => null,
     conversationAccountOverride: () => null, conversationAccountOverridesRef: { current: new Map() },
     draftCredentialProfileId: null, draftFastMode: false, draftWorkflowMode: "build",

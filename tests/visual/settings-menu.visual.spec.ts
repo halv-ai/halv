@@ -54,7 +54,7 @@ test("the auto-continue setting shows without agent chat and keeps its value", a
   });
   const readPreference = () => page.evaluate(() => localStorage.getItem("halv.agent-auto-continue.v1"));
 
-  // Agent terminals use the setting too, so Labs does not hide it (#126).
+  // Agent tabs use the setting too, so Labs does not hide it (#126).
   await expect(checkbox).toBeVisible();
   await expect(checkbox).not.toBeChecked();
   await checkbox.check();

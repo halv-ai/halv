@@ -86,15 +86,7 @@ for (const theme of ["dark", "light"] as const) {
       // The notice stays inside the window.
       const cardBox = (await card.boundingBox())!;
       expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(viewport.width);
-      // The first launch shows the Pro mode coach mark over the end of the
-      // notice. The notice button stays reachable under it.
-      const hint = page.locator(".agent-session-pro-hint");
-      await expect(hint).toBeVisible();
       expect(await hitsSelf(button)).toBe(true);
-      await evidence(page, `active-legacy-coach-mark-${theme}`);
-      // The baseline shows the notice alone, as after a dismiss.
-      await hint.getByRole("button", { name: "Dismiss Agent terminals hint" }).click();
-      await expect(hint).toHaveCount(0);
       expect(await hitsSelf(card.locator("p").last())).toBe(true);
       if (viewport.width === 1200) await expect(card).toHaveScreenshot(`wallet-reconnect-notice-${theme}.png`);
 

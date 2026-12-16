@@ -3,19 +3,13 @@ import test from "node:test";
 
 // @ts-expect-error Node's test runner needs the source extension.
 import {
-  AGENT_SESSION_PRO_MODE_HINT_SEEN_STORAGE_KEY,
-  AGENT_SESSION_PRO_MODE_STORAGE_KEY,
-  AgentSessionProModeStore,
   AgentSessionStore,
   agentSessionAgentLabel,
   agentSessionAgentSubtitle,
   agentSupportsInitialPrompt,
   agentSessionLaneLabel,
   agentSessionModeDecision,
-  agentSessionModeForProMode,
-  agentSessionProModeCaption,
   buildAgentSessionLane,
-  claimAgentSessionProModeHint,
   CONTINUATION_CANCELLED_ERROR,
   CONTINUATION_RUNNING_ERROR,
   CONTINUATION_UNCONFIRMED_ERROR,
@@ -25,7 +19,6 @@ import {
   emptyAgentSessionsState,
   pinnedClaudeResumeError,
   probeForAgent,
-  readAgentSessionProMode,
   reduceAgentSessionEvent,
   replaceAgentSessions,
   restartLaneForAgentSession,
@@ -33,7 +26,6 @@ import {
   resumeErrorMessage,
   sessionSavingsDisplay,
   sessionSavingsMeasurementNote,
-  writeAgentSessionProMode,
   type AgentSession,
   type AgentSessionEventPayload,
   type AgentSessionLaneOptions,
@@ -560,38 +552,6 @@ test("parses custom variables only when the custom lane is built", () => {
   );
 });
 
-test("maps Pro mode to Ghostty only when its automation is ready", () => {
-  assert.equal(agentSessionModeForProMode(false, null), "gui");
-  assert.equal(
-    agentSessionModeForProMode(true, {
-      found: true,
-      version: "1.3.0",
-      applescriptReady: true,
-    }),
-    "terminal_ghostty",
-  );
-  assert.equal(
-    agentSessionModeForProMode(true, {
-      found: true,
-      version: "1.2.0",
-      applescriptReady: false,
-    }),
-    "terminal_embedded",
-  );
-  assert.equal(
-    agentSessionProModeCaption({
-      found: true,
-      version: "1.3.0",
-      applescriptReady: true,
-    }),
-    "New conversations open in Ghostty",
-  );
-  assert.equal(
-    agentSessionProModeCaption(null),
-    "New conversations open in the built-in terminal",
-  );
-});
-
 test("switches each resumable agent kind between GUI and terminal modes", () => {
   for (const agentKind of [
     "antigravity",
@@ -608,12 +568,12 @@ test("switches each resumable agent kind between GUI and terminal modes", () => 
       status: "waiting_input" as const,
       cliSessionId: `${agentKind}-session`,
     };
-    assert.deepEqual(agentSessionModeDecision(true, null, gui), {
+    assert.deepEqual(agentSessionModeDecision("terminal_embedded", gui), {
       action: "replace",
       mode: "terminal_embedded",
     });
     assert.deepEqual(
-      agentSessionModeDecision(false, null, {
+      agentSessionModeDecision("gui", {
         ...gui,
         mode: "terminal_embedded",
         status: "running",
@@ -624,18 +584,18 @@ test("switches each resumable agent kind between GUI and terminal modes", () => 
 });
 
 test("waits for a safe resumable boundary before switching session mode", () => {
-  assert.deepEqual(agentSessionModeDecision(true, null, session), {
+  assert.deepEqual(agentSessionModeDecision("terminal_embedded", session), {
     action: "wait",
     mode: "terminal_embedded",
   });
   assert.deepEqual(
-    agentSessionModeDecision(true, null, {
+    agentSessionModeDecision("terminal_embedded", {
       ...session,
       cliSessionId: "claude-session",
     }),
     { action: "wait", mode: "terminal_embedded" },
   );
-  assert.deepEqual(agentSessionModeDecision(false, null, session), {
+  assert.deepEqual(agentSessionModeDecision("gui", session), {
     action: "keep",
     mode: "gui",
   });
@@ -698,79 +658,6 @@ test("uses Grok and xAI labels for the Grok API lane", () => {
   assert.equal(agentSessionAgentLabel("grok"), "Grok");
   assert.equal(agentSessionAgentSubtitle("grok"), "xAI API");
   assert.equal(agentSessionLaneLabel("grokApiKey"), "Grok API key");
-});
-
-test("persists the Pro mode preference", () => {
-  const values = new Map<string, string>();
-  const storage = {
-    getItem(key: string) {
-      return values.get(key) ?? null;
-    },
-    setItem(key: string, value: string) {
-      values.set(key, value);
-    },
-  };
-
-  // Pro is the default; only an explicit stored choice changes it.
-  assert.equal(readAgentSessionProMode(storage), true);
-  assert.equal(
-    AGENT_SESSION_PRO_MODE_STORAGE_KEY,
-    "halv.agent-session-pro-mode",
-  );
-  writeAgentSessionProMode(false, storage);
-  assert.equal(values.get(AGENT_SESSION_PRO_MODE_STORAGE_KEY), "false");
-  assert.equal(readAgentSessionProMode(storage), false);
-  writeAgentSessionProMode(true, storage);
-  assert.equal(readAgentSessionProMode(storage), true);
-});
-
-test("claims the first Pro mode hint only once", () => {
-  const values = new Map<string, string>();
-  const storage = {
-    getItem(key: string) {
-      return values.get(key) ?? null;
-    },
-    setItem(key: string, value: string) {
-      values.set(key, value);
-    },
-  };
-
-  assert.equal(claimAgentSessionProModeHint(storage), true);
-  assert.equal(claimAgentSessionProModeHint(storage), false);
-  assert.equal(
-    values.get(AGENT_SESSION_PRO_MODE_HINT_SEEN_STORAGE_KEY),
-    "true",
-  );
-});
-
-test("keeps composer and panel Pro mode subscribers synchronized", () => {
-  const values = new Map<string, string>();
-  const storage = {
-    getItem(key: string) {
-      return values.get(key) ?? null;
-    },
-    setItem(key: string, value: string) {
-      values.set(key, value);
-    },
-  };
-  const store = new AgentSessionProModeStore(storage);
-  let composerValue = store.getSnapshot();
-  let panelValue = store.getSnapshot();
-  const unsubscribeComposer = store.subscribe(() => {
-    composerValue = store.getSnapshot();
-  });
-  const unsubscribePanel = store.subscribe(() => {
-    panelValue = store.getSnapshot();
-  });
-
-  store.toggle();
-
-  // Default starts true; the first toggle lands on false for everyone.
-  assert.equal(composerValue, false);
-  assert.equal(panelValue, false);
-  assert.equal(values.get(AGENT_SESSION_PRO_MODE_STORAGE_KEY), "false");
-  unsubscribeComposer();
-  unsubscribePanel();
 });
 
 test("shows the resolved Claude model after the session init event", () => {

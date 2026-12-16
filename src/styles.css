@@ -541,15 +541,6 @@ summary::marker {
   gap: 1rem;
 }
 
-.agent-session-header-pro-mode {
-  display: grid;
-  gap: 0.35rem;
-  padding: 0.65rem;
-  border: 1px solid rgb(var(--surface-border) / 0.28);
-  border-radius: var(--radius-8);
-  background: rgb(var(--surface-sunken) / 0.45);
-}
-
 .agent-sessions-sidebar-header h2,
 .agent-session-view-title h3,
 .agent-sessions-welcome h3,
@@ -799,118 +790,18 @@ summary::marker {
   color: rgb(var(--accent-strong));
 }
 
-.agent-session-pro-toggle {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.65rem 0.7rem;
-  border: 1px solid rgb(var(--surface-border) / 0.34);
-  border-radius: var(--radius-8);
-  background: rgb(var(--surface-raised));
-  color: rgb(var(--content-primary));
-  cursor: pointer;
-  text-align: left;
-}
-
-.agent-session-pro-toggle-copy {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 0.1rem;
-}
-
-.agent-session-pro-toggle-copy strong {
-  font-size: var(--type-meta);
-}
-
-.agent-session-pro-toggle-copy small,
-.agent-session-pro-caption {
+.agent-session-lane-caption {
+  margin: 0.4rem 0 0;
   color: rgb(var(--content-muted));
   font-size: var(--type-meta);
-}
-
-.agent-session-toggle-track {
-  display: flex;
-  width: 2rem;
-  height: 1.1rem;
-  flex: none;
-  align-items: center;
-  padding: 0.12rem;
-  border-radius: var(--radius-pill);
-  background: rgb(var(--surface-border) / 0.75);
-  transition: background 150ms ease;
-}
-
-.agent-session-toggle-track > span {
-  width: 0.86rem;
-  height: 0.86rem;
-  border-radius: var(--radius-pill);
-  background: rgb(var(--surface-panel));
-  box-shadow: 0 1px 3px rgb(var(--shadow-color) / 0.3);
-  transition: transform 150ms ease;
-}
-
-.agent-session-pro-toggle[aria-checked="true"] .agent-session-toggle-track {
-  background: rgb(var(--accent));
-}
-
-.agent-session-pro-toggle[aria-checked="true"]
-  .agent-session-toggle-track
-  > span {
-  transform: translateX(0.9rem);
-}
-
-.composer-pro-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.42rem 0.55rem;
-  border: 1px solid rgb(var(--surface-border) / 0.34);
-  border-radius: var(--radius-6);
-  background: rgb(var(--surface-sunken));
-  color: rgb(var(--content-secondary));
-  font-size: var(--type-meta);
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background 150ms ease,
-    color 150ms ease,
-    border-color 150ms ease;
-}
-
-.composer-pro-toggle:hover {
-  background: rgb(var(--surface-raised));
-  color: rgb(var(--content-primary));
-}
-
-.composer-pro-toggle[aria-checked="true"] {
-  border-color: rgb(var(--accent) / 0.38);
-  background: rgb(var(--accent) / 0.1);
-  color: rgb(var(--accent-strong));
-}
-
-.composer-pro-toggle[aria-checked="true"] .agent-session-toggle-track {
-  background: rgb(var(--accent));
-}
-
-.composer-pro-toggle[aria-checked="true"]
-  .agent-session-toggle-track
-  > span {
-  transform: translateX(0.9rem);
-}
-
-.agent-session-pro-caption {
-  margin: 0.4rem 0 0;
   line-height: 1.45;
 }
 
-.agent-session-pro-toggle-anchor {
+.header-hint-anchor {
   position: relative;
 }
 
-.agent-session-pro-hint {
+.header-hint {
   position: absolute;
   z-index: var(--layer-panel);
   top: calc(100% + 0.55rem);
@@ -929,7 +820,7 @@ summary::marker {
   line-height: 1.45;
 }
 
-.agent-session-pro-hint::before {
+.header-hint::before {
   position: absolute;
   top: -0.3rem;
   right: 1rem;
@@ -942,17 +833,15 @@ summary::marker {
   transform: rotate(45deg);
 }
 
-/* Issue #128, direction A: the compact ⌘K button moved the Pro toggle to
-   the right. In the app header the coach mark opens to the left of the
-   toggle and points at its "Pro" label, so it does not cover the button at
-   the end of a notice under the header. */
+/* In the app header the coach mark opens to the left of its button, so it
+   does not cover the button at the end of a notice under the header. */
 @media (min-width: 768px) {
-  [data-app-header] .agent-session-pro-hint { right: calc(100% - 1.5rem); }
+  [data-app-header] .header-hint { right: calc(100% - 1.5rem); }
 
-  [data-app-header] .agent-session-pro-hint::before { right: 0.45rem; }
+  [data-app-header] .header-hint::before { right: 0.45rem; }
 }
 
-.agent-session-pro-hint button {
+.header-hint button {
   flex: none;
   min-width: 24px;
   min-height: 24px;
@@ -961,7 +850,7 @@ summary::marker {
   line-height: 1;
 }
 
-.agent-session-pro-hint button:hover {
+.header-hint button:hover {
   color: rgb(var(--content-primary));
 }
 
@@ -6136,7 +6025,7 @@ a.diff-rail-pull-request-title:hover {
   to { opacity: 1; }
 }
 
-/* The launcher of an empty workspace in Pro mode (ADR 0020). It follows
+/* The launcher of an empty workspace (ADR 0020). It follows
    Orca's Landing page: a quiet centered column, the place first, then one
    row per choice with its key hint. */
 .workspace-launcher {

@@ -123,7 +123,7 @@ function MobileHeaderButtonInner() {
       ? t("Phone")
       : t("Connect phone");
   return (
-    <div className="agent-session-pro-toggle-anchor hidden shrink-0 sm:flex">
+    <div className="header-hint-anchor hidden shrink-0 sm:flex">
       <button
         aria-haspopup="dialog"
         className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${
@@ -150,7 +150,7 @@ function MobileHeaderButtonInner() {
         {label}
       </button>
       {hintOpen ? (
-        <div className="agent-session-pro-hint" role="status">
+        <div className="header-hint" role="status">
           <span>{t("New: follow and control your agents from your phone.")}</span>
           <button aria-label={t("Dismiss")} onClick={closeHint} type="button">
             ×

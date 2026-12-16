@@ -1,4 +1,4 @@
-import { enableAgentTerminalsForConversation } from "./agentTerminalsSwitch";
+import { continueInTerminal } from "./continueInTerminal";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,8 +26,6 @@ async function openTerminalDiffFixture(
     .getByRole("button", { name: /Agent conversation Release readiness audit/ })
     .first()
     .click();
-  const dismissHint = page.getByRole("button", { name: "Dismiss Agent terminals hint" });
-  if (await dismissHint.isVisible()) await dismissHint.click();
   const surface = page.locator(".terminal-diff-surface-agent").first();
   await expect(surface.locator(".terminal-pane")).toHaveCount(1, {
     timeout: 15_000,
@@ -991,7 +989,7 @@ test("an open rail loads changes when the pane root resolves during the fetch", 
     };
   });
   await conversation.click();
-  await enableAgentTerminalsForConversation(page);
+  await continueInTerminal(page);
   await page.getByPlaceholder(/describe a task|message/i).first().fill("diff check");
   await page.getByRole("button", { name: "Send" }).first().click();
   await expect(page.locator(".terminal-pane")).toHaveCount(1, { timeout: 15_000 });

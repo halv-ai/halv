@@ -1,4 +1,4 @@
-import { enableAgentTerminalsForConversation } from "./agentTerminalsSwitch";
+import { continueInTerminal } from "./continueInTerminal";
 import { expect, test, type Page } from "@playwright/test";
 
 // Exit to shell (ADR 0007). A clean agent exit (`/exit`, code 0) drops the
@@ -42,7 +42,7 @@ async function openAgentPane(page: Page, prompt: string) {
   });
   await page.reload();
   await openFixtureConversation(page);
-  await enableAgentTerminalsForConversation(page);
+  await continueInTerminal(page);
   await page.getByPlaceholder(/describe a task|message/i).first().fill(prompt);
   await page.getByRole("button", { name: "Send" }).first().click();
   const pane = page.locator(".terminal-pane");

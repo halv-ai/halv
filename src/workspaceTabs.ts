@@ -767,7 +767,7 @@ export type SeedInput = {
   savedWithinMs?: number;
 };
 
-/** The first strips, from the panels that Pro mode keeps today. Live and
+/** The first strips, from the panels of the app before tabs. Live and
  *  last active conversations always stay. Saved agent panels fill up to the
  *  cap, newest first. A strip is in conversation creation order. */
 export function seedTabs(input: SeedInput): {

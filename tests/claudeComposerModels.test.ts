@@ -224,7 +224,7 @@ test("defaults a Claude-only first run to a visible Claude model", () => {
   assert.equal(claudeDefault?.agentBackend, "claude_session");
   assert.equal(
     visibleComposerModels(models, {
-      proMode: true,
+      inTerminal: true,
       agentBackend: null,
       directApiModelsAvailable: false,
     }).some((model) => model.id === claudeDefault?.id),
@@ -247,7 +247,7 @@ test("hides native models without API keys and defaults to a session", () => {
 
   assert.deepEqual(
     visibleComposerModels(models, {
-      proMode: false,
+      inTerminal: false,
       agentBackend: null,
       directApiModelsAvailable: false,
     }),
@@ -263,9 +263,9 @@ test("hides native models without API keys and defaults to a session", () => {
   );
 });
 
-test("keeps a model during the Pro mode lane loading race", () => {
+test("keeps a model in a terminal during the lane loading race", () => {
   const visibleBeforeLanes = visibleComposerModels([nativeModel], {
-    proMode: true,
+    inTerminal: true,
     agentBackend: null,
     directApiModelsAvailable: false,
   });
@@ -300,7 +300,7 @@ test("shows native models and respects their default with an OpenAI key", () => 
 
   assert.equal(
     visibleComposerModels(models, {
-      proMode: false,
+      inTerminal: false,
       agentBackend: null,
       directApiModelsAvailable: true,
     }),
@@ -312,7 +312,7 @@ test("shows native models and respects their default with an OpenAI key", () => 
   );
 });
 
-test("hides direct GPT models in pro mode or a session-backed conversation", () => {
+test("hides direct GPT models in a terminal or a session-backed conversation", () => {
   const nativeAnthropic: ChatModel = {
     ...nativeModel,
     id: "claude-api",
@@ -323,7 +323,7 @@ test("hides direct GPT models in pro mode or a session-backed conversation", () 
 
   assert.deepEqual(
     visibleComposerModels(models, {
-      proMode: true,
+      inTerminal: true,
       agentBackend: null,
       directApiModelsAvailable: true,
     }).map((model) => model.id),
@@ -331,7 +331,7 @@ test("hides direct GPT models in pro mode or a session-backed conversation", () 
   );
   assert.deepEqual(
     visibleComposerModels(models, {
-      proMode: false,
+      inTerminal: false,
       agentBackend: "claude_session",
       directApiModelsAvailable: true,
     }).map((model) => model.id),
