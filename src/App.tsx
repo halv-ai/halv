@@ -817,6 +817,12 @@ function isInteractiveElementFocused() {
   ].includes(active.tagName.toLowerCase());
 }
 
+// A click in a dialog can move the focus to the body. The app behind the
+// dialog must not approve, deny or stop anything with the next key.
+function isModalDialogOpen() {
+  return document.querySelector('[aria-modal="true"]') !== null;
+}
+
 function elementIntersectsViewport(element: Element) {
   const rect = element.getBoundingClientRect();
   return (
@@ -7003,6 +7009,7 @@ function App() {
         }
         if (
           isInteractiveElementFocused() ||
+          isModalDialogOpen() ||
           settingsOpen ||
           projectSwitcherOpen ||
           projectModal !== null ||
@@ -7127,7 +7134,7 @@ function App() {
         return;
       }
 
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !isModalDialogOpen()) {
         if (taskFindOpen) {
           event.preventDefault();
           setTaskFindOpen(false);

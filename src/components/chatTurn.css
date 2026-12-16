@@ -144,3 +144,15 @@
   cursor: not-allowed;
   color: rgb(var(--content-muted));
 }
+
+[data-message-fold="closed"] {
+  max-height: 240px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
+}
+
+/* The current match of the find bar can be below the fold. */
+[data-task-find-current="true"] [data-message-fold="closed"] {
+  max-height: none;
+  mask-image: none;
+}
