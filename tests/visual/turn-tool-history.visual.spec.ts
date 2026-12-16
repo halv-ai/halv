@@ -128,3 +128,14 @@ test("the keyboard opens the commands of an earlier turn", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(history(page).locator("summary code")).toHaveCount(3);
 });
+
+test("the conversation opens when its command history does not load", async ({ page }) => {
+  await openWithHistory(page);
+  await page.evaluate(() => {
+    (window as typeof window & { __harnessTurnToolCallsFail?: boolean })
+      .__harnessTurnToolCallsFail = true;
+  });
+  await reopen(page);
+  await expect(page.getByRole("button", { name: "Send message" }).first()).toBeVisible();
+  await expect(page.locator("details summary code", { hasText: "pnpm lint" })).toHaveCount(0);
+});

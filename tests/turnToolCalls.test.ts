@@ -68,6 +68,17 @@ test("a saved call with no result is interrupted after its turn", () => {
   assert.deepEqual(statuses(true), ["running", "awaiting_approval", "failed"]);
 });
 
+test("a live call with no result is interrupted after its turn", () => {
+  const statuses = (running: boolean) =>
+    toolCallsForTurn(
+      [saved("a", "user", { status: "running" })],
+      [live("a", { status: "running" }), live("b", { status: "running" })],
+      running,
+    ).map((call) => call.status);
+  assert.deepEqual(statuses(false), ["interrupted", "interrupted"]);
+  assert.deepEqual(statuses(true), ["running", "running"]);
+});
+
 test("the activity of a subagent is not a call of the turn", () => {
   const calls = toolCallsForTurn(
     [],

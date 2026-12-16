@@ -629,16 +629,15 @@ const MessageRow = memo(function MessageRow({
         : [],
     [isUser, subagents, userTurn],
   );
+  // An output event of the current turn must not change the earlier turns.
+  const liveToolCalls = isCurrentTurn ? toolCalls : EMPTY_TOOL_CALLS;
+  const turnIsRunning = isCurrentTurn && streaming;
   const turnToolCalls = useMemo(
     () =>
       isUser
-        ? toolCallsForTurn(
-            savedToolCalls,
-            isCurrentTurn ? toolCalls : EMPTY_TOOL_CALLS,
-            isCurrentTurn && streaming,
-          )
+        ? toolCallsForTurn(savedToolCalls, liveToolCalls, turnIsRunning)
         : EMPTY_TOOL_CALLS,
-    [isCurrentTurn, isUser, savedToolCalls, streaming, toolCalls],
+    [isUser, liveToolCalls, savedToolCalls, turnIsRunning],
   );
   const showTaskPlan =
     isUser &&
@@ -679,7 +678,7 @@ const MessageRow = memo(function MessageRow({
             onSendMessage={onSendSubagentMessage}
             onStopAll={onInterruptAllSubagents}
             threads={subagentsForTurn}
-            toolCalls={isCurrentTurn ? toolCalls : EMPTY_TOOL_CALLS}
+            toolCalls={liveToolCalls}
           />
 
           <ToolCallGroup

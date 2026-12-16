@@ -6112,7 +6112,11 @@ function App() {
         ipc.chat.listTurnDiffs({
           conversationId,
         }),
-        ipc.chat.listTurnToolCalls({ conversationId }),
+        // The messages must open also when the command history does not load.
+        ipc.chat.listTurnToolCalls({ conversationId }).catch((error) => {
+          console.error("Command history load failed", error);
+          return null;
+        }),
         ipc.storage.getConversationTaskPlan({
           conversationId,
         }),
@@ -6166,10 +6170,12 @@ function App() {
         conversationId,
         persistedTurnDiffs,
       );
-      setSavedToolCallsByConversation((current) => ({
-        ...current,
-        [conversationId]: persistedToolCalls,
-      }));
+      if (persistedToolCalls) {
+        setSavedToolCallsByConversation((current) => ({
+          ...current,
+          [conversationId]: persistedToolCalls,
+        }));
+      }
       setTaskPlansByConversation((current) => {
         const next = { ...current };
         if (persistedTaskPlan) {

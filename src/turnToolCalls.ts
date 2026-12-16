@@ -42,16 +42,15 @@ export function toolCallsForTurn(
   const liveById = new Map(live.map((call) => [call.callId, call]));
   const calls: ToolCallUi[] = saved.map((call) => {
     const liveCall = liveById.get(call.callId);
-    if (liveCall) {
-      liveById.delete(call.callId);
-      return liveCall;
-    }
-    // The turn stopped before this call ended, so no result came.
-    return !turnIsRunning && isOpenToolCallStatus(call.status)
-      ? { ...call, status: "interrupted" }
-      : call;
+    liveById.delete(call.callId);
+    return liveCall ?? call;
   });
-  return [...calls, ...liveById.values()].filter(
-    (call) => !isSubagentActivityToolCall(call),
-  );
+  return [...calls, ...liveById.values()]
+    .filter((call) => !isSubagentActivityToolCall(call))
+    .map((call) =>
+      // The turn stopped before this call ended, so no result came.
+      !turnIsRunning && isOpenToolCallStatus(call.status)
+        ? { ...call, status: "interrupted" }
+        : call,
+    );
 }

@@ -2266,7 +2266,9 @@ export class FixtureTransport implements Transport {
         // A spec gives the rows that Rust saved for the turns.
         const harness = window as Window & {
           __harnessTurnToolCalls?: Record<string, TurnToolCall[]>;
+          __harnessTurnToolCallsFail?: boolean;
         };
+        if (harness.__harnessTurnToolCallsFail) throw new Error("turn tool calls fail");
         return clone(harness.__harnessTurnToolCalls?.[stringArg(args, "conversationId")] ?? []);
       }
       case "chat_list_subagents":

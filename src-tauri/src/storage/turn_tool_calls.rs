@@ -6,14 +6,16 @@
 //! - A row belongs to the user message that its turn answers. When Halv
 //!   deletes that message, or deletes its reply for a retry, it deletes the
 //!   row.
-//! - A row keeps only the end of a long output.
+//! - A row keeps only the end of a long output and the start of a long
+//!   command.
 //! - A row can stay `running` when the turn stops before the call ends. The
 //!   window shows such a call as interrupted.
 
 use super::{now_string, Storage, StorageError, StorageResult};
 use crate::exec::apply_patch::PatchFileChange;
-use rusqlite::{params, types::Type, Connection};
+use rusqlite::{params, Connection};
 use serde::Serialize;
+use std::borrow::Cow;
 
 pub(super) const MIGRATION_TURN_TOOL_CALLS: &str = "0063_turn_tool_calls";
 
@@ -21,6 +23,10 @@ pub(super) const MIGRATION_TURN_TOOL_CALLS: &str = "0063_turn_tool_calls";
 /// transcript loads the rows of all the turns, so this limit is lower than
 /// the limit of a live card.
 pub(crate) const SAVED_OUTPUT_TAIL_CHARS: usize = 4_000;
+
+/// The maximum number of characters that a row keeps of one command. A shell
+/// command can contain a full file.
+const SAVED_COMMAND_CHARS: usize = 4_000;
 
 /// The start, or an update, of one tool call.
 #[derive(Debug, Clone, Copy)]
@@ -128,6 +134,14 @@ pub(super) fn delete_tool_calls_of_user_message(
     Ok(())
 }
 
+/// The first `limit` characters of `text`, with an ellipsis if it is longer.
+fn keep_head(text: &str, limit: usize) -> Cow<'_, str> {
+    match text.char_indices().nth(limit) {
+        Some((end, _)) => Cow::Owned(format!("{}…", &text[..end])),
+        None => Cow::Borrowed(text),
+    }
+}
+
 /// Keeps the last `limit` characters of `text` and tells if it removed some.
 pub(crate) fn keep_tail(text: &mut String, limit: usize) -> bool {
     // A string has no more characters than bytes.
@@ -153,6 +167,9 @@ impl Storage {
             .map(serde_json::to_string)
             .transpose()
             .map_err(|error| StorageError::Validation(error.to_string()))?;
+        let command = call
+            .command
+            .map(|command| keep_head(command, SAVED_COMMAND_CHARS));
         let connection = self.connection.lock().expect("storage lock poisoned");
         connection.execute(
             "INSERT INTO turn_tool_calls (
@@ -176,7 +193,7 @@ impl Storage {
                 call.anchor_message_id,
                 call.call_id,
                 call.tool_kind,
-                call.command,
+                command,
                 call.cwd,
                 call.status,
                 call.justification,
@@ -228,13 +245,13 @@ impl Storage {
              ORDER BY id ASC",
         )?;
         let rows = statement.query_map(params![conversation_id], |row| {
-            let file_changes = row
-                .get::<_, Option<String>>(9)?
-                .map(|json| serde_json::from_str(&json))
-                .transpose()
-                .map_err(|error| {
-                    rusqlite::Error::FromSqlConversionFailure(9, Type::Text, Box::new(error))
-                })?;
+            // One bad row must not hide the other calls, so it loses only its
+            // file list.
+            let file_changes = row.get::<_, Option<String>>(9)?.and_then(|json| {
+                serde_json::from_str(&json)
+                    .map_err(|error| eprintln!("Halv could not read the files of a call: {error}"))
+                    .ok()
+            });
             Ok(TurnToolCall {
                 turn_id: row.get(0)?,
                 anchor_message_id: row.get(1)?,
@@ -424,6 +441,56 @@ mod tests {
             .delete_conversation(&test.conversation_id)
             .unwrap();
         assert!(test.saved_call_ids().is_empty());
+    }
+
+    #[test]
+    fn a_bad_file_list_does_not_hide_the_calls() {
+        let test = TestStorage::new("bad-files");
+        let user = test.message("user");
+        for call_id in ["first", "second"] {
+            test.storage
+                .save_tool_call(test.call(&user, call_id))
+                .unwrap();
+        }
+        test.storage
+            .connection
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE turn_tool_calls SET file_changes_json = '{' WHERE call_id = 'first'",
+                [],
+            )
+            .unwrap();
+
+        let calls = test
+            .storage
+            .list_turn_tool_calls(&test.conversation_id)
+            .unwrap();
+        assert_eq!(test.saved_call_ids(), ["first", "second"]);
+        assert_eq!(calls[0].file_changes, None);
+    }
+
+    #[test]
+    fn a_long_command_keeps_its_start() {
+        let test = TestStorage::new("long-command");
+        let user = test.message("user");
+        let command = "ã".repeat(SAVED_COMMAND_CHARS + 1);
+        test.storage
+            .save_tool_call(ToolCallStart {
+                command: Some(&command),
+                ..test.call(&user, "first")
+            })
+            .unwrap();
+
+        let calls = test
+            .storage
+            .list_turn_tool_calls(&test.conversation_id)
+            .unwrap();
+        assert_eq!(
+            calls[0].command,
+            format!("{}…", "ã".repeat(SAVED_COMMAND_CHARS))
+        );
+        assert_eq!(keep_head("ação", 4), "ação");
     }
 
     #[test]
