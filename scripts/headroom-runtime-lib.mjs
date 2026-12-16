@@ -443,6 +443,39 @@ export function exportRuntimeManifest({ manifestText, runtimeDir, exportDir, nam
   return destination;
 }
 
+// The Cargo target folder of the app, as Cargo resolves it: CARGO_TARGET_DIR,
+// then build.target-dir in a .cargo/config.toml above the checkout, then
+// src-tauri/target. The default work folder of the Headroom build goes under
+// it, so a target folder on another disk takes this build with it. If cargo
+// cannot answer, the build uses src-tauri/target as before.
+export function appCargoTargetDir(appRoot, { run = defaultRun, env = process.env } = {}) {
+  const fallback = join(appRoot, "src-tauri", "target");
+  try {
+    const metadata = JSON.parse(
+      run(
+        "cargo",
+        [
+          "metadata",
+          "--no-deps",
+          "--format-version",
+          "1",
+          "--manifest-path",
+          join(appRoot, "src-tauri", "Cargo.toml"),
+        ],
+        { cwd: appRoot, env },
+      ),
+    );
+    const directory = metadata?.target_directory;
+    return typeof directory === "string" && isAbsolute(directory) ? directory : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function defaultWorkRoot(cargoTargetDir, target) {
+  return join(cargoTargetDir, "headroom-runtime-build", target);
+}
+
 function realOrResolved(path) {
   try {
     return realpathSync(path);

@@ -24,6 +24,7 @@ import {
   RUNTIME_FILES_SIGNED_MANIFEST,
   RUNTIME_MANIFEST_EXPORT_DIR,
   SUPPORTED_TARGETS,
+  appCargoTargetDir,
   assertHeadroomSource,
   assertManagedInterpreter,
   assertUvVersion,
@@ -31,6 +32,7 @@ import {
   collectToolchain,
   compareRuntimeFiles,
   createRuntimeFilesManifest,
+  defaultWorkRoot,
   determinismEnvironment,
   exportRuntimeManifest,
   inspectHeadroomSource,
@@ -629,6 +631,85 @@ test("determinism environment pins the hash seed, commit time, and Rust path rem
     /whitespace/,
   );
   assert.throws(() => determinismEnvironment({ sourceCommitTime: 0, sourceDir: "/a" }), /commit time/);
+});
+
+test("the default work folder follows the app's Cargo target folder", () => {
+  const appRoot = join(tmpdir(), "halv-app");
+  const calls = [];
+  const answer = (output) => (command, args, options) => {
+    calls.push({ command, args, options });
+    if (output instanceof Error) {
+      throw output;
+    }
+    return output;
+  };
+
+  // CARGO_TARGET_DIR or build.target-dir: Cargo reports the folder.
+  const external = appCargoTargetDir(appRoot, {
+    run: answer(JSON.stringify({ target_directory: "/Volumes/SSD/cargo-target/halv" })),
+    env: { CARGO_TARGET_DIR: "/Volumes/SSD/cargo-target/halv" },
+  });
+  assert.equal(external, "/Volumes/SSD/cargo-target/halv");
+  assert.equal(
+    defaultWorkRoot(external, "aarch64-apple-darwin"),
+    join("/Volumes/SSD/cargo-target/halv", "headroom-runtime-build", "aarch64-apple-darwin"),
+  );
+  assert.equal(calls[0].command, "cargo");
+  assert.deepEqual(calls[0].args, [
+    "metadata",
+    "--no-deps",
+    "--format-version",
+    "1",
+    "--manifest-path",
+    join(appRoot, "src-tauri", "Cargo.toml"),
+  ]);
+  // Cargo reads .cargo/config.toml from the working folder up.
+  assert.equal(calls[0].options.cwd, appRoot);
+  assert.equal(calls[0].options.env.CARGO_TARGET_DIR, "/Volumes/SSD/cargo-target/halv");
+
+  // Without cargo, or with an unusable answer, the old folder stays.
+  const fallback = join(appRoot, "src-tauri", "target");
+  assert.equal(appCargoTargetDir(appRoot, { run: answer(new Error("cargo: not found")) }), fallback);
+  assert.equal(appCargoTargetDir(appRoot, { run: answer("not json") }), fallback);
+  assert.equal(appCargoTargetDir(appRoot, { run: answer("{}") }), fallback);
+  assert.equal(
+    appCargoTargetDir(appRoot, { run: answer(JSON.stringify({ target_directory: "target" })) }),
+    fallback,
+  );
+  assert.equal(
+    defaultWorkRoot(fallback, "x86_64-pc-windows-msvc"),
+    join(appRoot, "src-tauri", "target", "headroom-runtime-build", "x86_64-pc-windows-msvc"),
+  );
+
+  const buildScript = readFileSync(join(ROOT, "scripts", "build-headroom-runtime.mjs"), "utf8");
+  assert.match(
+    buildScript,
+    /argumentValue\("--work-dir"\) \?\? defaultWorkRoot\(appCargoTargetDir\(appRoot\), target\)/,
+  );
+  assert.match(buildScript, /const cargoTargetDir = join\(workRoot, "cargo-target"\)/);
+});
+
+test("the Rust path remaps make the runtime independent of the work folder", () => {
+  const remapsFor = (cargoTargetDir) =>
+    determinismEnvironment({
+      sourceCommitTime: 1787095425,
+      sourceDir: "/work/source",
+      cargoHome: "/Users/runner/.cargo",
+      homeDir: "/Users/runner",
+      cargoTargetDir,
+      appleLinker: true,
+    }).RUSTFLAGS.split(" ");
+  for (const cargoTargetDir of [
+    "/Users/runner/halv/src-tauri/target/headroom-runtime-build/aarch64-apple-darwin/cargo-target",
+    "/Volumes/SSD/cargo-target/halv/headroom-runtime-build/aarch64-apple-darwin/cargo-target",
+  ]) {
+    const remaps = remapsFor(cargoTargetDir);
+    // rustc applies the last match: the target remap must come after the home
+    // remap, so a target folder inside the home folder still maps to /cargo-target.
+    const targetIndex = remaps.indexOf(`--remap-path-prefix=${cargoTargetDir}=/cargo-target`);
+    assert.ok(targetIndex > remaps.indexOf("--remap-path-prefix=/Users/runner=/home"));
+    assert.deepEqual(remaps.slice(-2), ["-C", "link-arg=-Wl,-S"]);
+  }
 });
 
 test("the dirty check fails on untracked files and ignores ignored files", () => {

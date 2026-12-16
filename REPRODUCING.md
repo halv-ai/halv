@@ -130,7 +130,12 @@ crates, which `Cargo.lock` pins.
    Without `--output-dir`, the build writes to
    `src-tauri/resources/headroom-runtime`, the folder that the Halv bundle
    uses. Without `--manifest-dir`, the release copy of the file manifest goes
-   to `src-tauri/target/headroom-runtime-manifests`.
+   to `src-tauri/target/headroom-runtime-manifests`. Without `--work-dir`,
+   the build environment goes to `headroom-runtime-build/<target>` in the
+   Cargo target folder of the app: `CARGO_TARGET_DIR`, or `build.target-dir`
+   from a `.cargo/config.toml` above the checkout, or `src-tauri/target`.
+   The Cargo target folder of the build is remapped to `/cargo-target`, so
+   the work folder does not change the runtime files.
 
 The build does these steps:
 
