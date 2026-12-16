@@ -19,6 +19,7 @@ export function UserMessageText({
     <MarkdownMessage
       className={`markdown-body-user ${className}`}
       content={content}
+      lineBreaks
     />
   );
   if (!long) {
@@ -28,8 +29,21 @@ export function UserMessageText({
     <div>
       <div
         data-message-fold={open ? "open" : "closed"}
-        // The keyboard can reach a link or a Copy button below the fold.
-        onFocus={() => setOpen(true)}
+        // The keyboard can reach a link or a Copy button below the fold. The
+        // browser scrolled to it inside the closed fold, so the page scrolls
+        // to it again when the fold is open.
+        onFocus={(event) => {
+          if (open) {
+            return;
+          }
+          const target = event.target;
+          setOpen(true);
+          requestAnimationFrame(() => {
+            if (document.activeElement === target) {
+              target.scrollIntoView({ block: "nearest" });
+            }
+          });
+        }}
       >
         {text}
       </div>

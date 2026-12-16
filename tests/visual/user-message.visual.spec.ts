@@ -27,6 +27,13 @@ async function send(page: Page, text: string) {
   await page.getByRole("button", { name: "Send message" }).first().click();
 }
 
+// The reply grows below the message and the chat follows it. A test that
+// measures or scrolls the message waits for the end of the turn.
+async function sendAndWait(page: Page, text: string) {
+  await send(page, text);
+  await expect(page.getByRole("button", { name: "Send message" }).first()).toBeVisible();
+}
+
 const message = (page: Page, text: string) =>
   page.locator("article[data-message-id]", { hasText: text });
 
@@ -35,7 +42,7 @@ const height = async (page: Page) =>
 
 test("a long user message folds, and its button opens and closes it", async ({ page }) => {
   await openConversation(page);
-  await send(page, LONG_TEXT);
+  await sendAndWait(page, LONG_TEXT);
   const row = message(page, "The build log");
   const fold = row.locator("[data-message-fold]");
   await expect(fold).toHaveAttribute("data-message-fold", "closed");
@@ -52,7 +59,7 @@ test("a long user message folds, and its button opens and closes it", async ({ p
 
 test("the keyboard opens the fold when it reaches a link in it", async ({ page }) => {
   await openConversation(page);
-  await send(page, LONG_TEXT);
+  await sendAndWait(page, LONG_TEXT);
   await page.getByRole("link", { name: "the last line" }).focus();
   await expect(page.locator("[data-message-fold]")).toHaveAttribute("data-message-fold", "open");
   await expect(page.getByRole("link", { name: "the last line" })).toBeInViewport();
@@ -60,8 +67,7 @@ test("the keyboard opens the fold when it reaches a link in it", async ({ page }
 
 test("the find bar shows its match in a folded message", async ({ page }) => {
   await openConversation(page);
-  await send(page, LONG_TEXT);
-  await expect(page.getByRole("button", { name: "Send message" }).first()).toBeVisible();
+  await sendAndWait(page, LONG_TEXT);
   await page.keyboard.press("ControlOrMeta+f");
   await page.getByRole("textbox", { name: "Find in task" }).fill("step 38");
   await expect(message(page, "The build log")).toHaveAttribute("data-task-find-current", "true");
@@ -79,8 +85,7 @@ test("a short user message keeps its line breaks and has no fold", async ({ page
   await expect(page.locator("[data-message-fold]")).toHaveCount(0);
 });
 
-test("an attached image opens in a large view and gives the focus back", async ({ page }) => {
-  await openConversation(page);
+async function attachImage(page: Page) {
   const image = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 2_400;
@@ -95,6 +100,23 @@ test("an attached image opens in a large view and gives the focus back", async (
     mimeType: "image/png",
     buffer: Buffer.from(image, "base64"),
   });
+}
+
+test("lines in a list and hard breaks show with no empty rows", async ({ page }) => {
+  await openConversation(page);
+  await send(page, "First line  \nSecond line");
+  const text = message(page, "First line").locator(".markdown-body-user p");
+  expect((await text.boundingBox())!.height).toBeLessThan(3 * 18);
+  await expect(page.getByRole("button", { name: "Send message" }).first()).toBeVisible();
+  await page.waitForTimeout(SEND_GRACE_MS);
+  await send(page, "- one\nsecond row");
+  const item = message(page, "second row").locator(".markdown-body-user li");
+  expect((await item.boundingBox())!.height).toBeGreaterThan(2 * 18);
+});
+
+test("an attached image opens in a large view and gives the focus back", async ({ page }) => {
+  await openConversation(page);
+  await attachImage(page);
   await send(page, "Look at this screen");
   const open = page.getByRole("button", { name: "Enlarge screen.png" });
   const small = (await open.boundingBox())!;
@@ -125,4 +147,68 @@ test("an attached image opens in a large view and gives the focus back", async (
   await open.click();
   await page.mouse.click(4, 4);
   await expect(dialog).toHaveCount(0);
+});
+
+test("a key after a click on the large image does not decide the command behind it", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as typeof window & { __harnessHoldOrdinaryChat?: boolean })
+      .__harnessHoldOrdinaryChat = true;
+  });
+  await openConversation(page);
+  await attachImage(page);
+  await send(page, "Look at this screen");
+  await page.evaluate(async () => {
+    const [send] = (window as typeof window & {
+      __harnessChatSends?: { conversationId: string }[];
+    }).__harnessChatSends!;
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const { emitHarnessEvent } = await import(modulePath);
+    await emitHarnessEvent("chat_delta", {
+      conversationId: send.conversationId,
+      kind: "tool_call",
+      callId: "push",
+      toolKind: "shell",
+      command: "git push --force",
+      cwd: "/tmp/halv",
+      status: "awaiting_approval",
+    });
+  });
+  const approve = page.locator(
+    "[data-approval-card='current'] [data-approval-action='approve']",
+  );
+  const stop = page.getByRole("button", { name: "Stop" }).first();
+  const dialog = page.getByRole("dialog", { name: "screen.png" });
+  const open = page.getByRole("button", { name: "Enlarge screen.png" });
+  await expect(approve).toBeInViewport();
+  await page.evaluate(() => {
+    // WebKit goes back in the history on Backspace. The app gets the key
+    // before this listener, which only keeps the page.
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "Backspace") event.preventDefault();
+    });
+    document.addEventListener("click", (event) => {
+      const button = (event.target as Element).closest("[data-approval-action]");
+      if (button) document.body.dataset.decided = "true";
+    }, true);
+  });
+
+  for (const key of ["Backspace", "Enter", "Escape"]) {
+    await open.click();
+    await dialog.locator("[data-enlarged-image]").click();
+    await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+    await page.keyboard.press(key);
+    // Enter presses Close, and Escape closes the view. Backspace does nothing.
+    await expect(dialog).toHaveCount(key === "Backspace" ? 1 : 0);
+
+    // The app ignores the key also when the dialog loses the focus.
+    if (key !== "Backspace") await open.click();
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.keyboard.press(key);
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+  await expect(page.locator("body[data-decided]")).toHaveCount(0);
+  await expect(approve).toBeEnabled();
+  await expect(stop).toBeVisible();
 });

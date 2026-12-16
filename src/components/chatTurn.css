@@ -145,12 +145,6 @@
   color: rgb(var(--content-muted));
 }
 
-/* Markdown joins the lines of a paragraph. A user message keeps the line
-   breaks that the user typed. */
-.markdown-body-user p {
-  white-space: pre-line;
-}
-
 [data-message-fold="closed"] {
   max-height: 240px;
   overflow: hidden;

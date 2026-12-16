@@ -1,5 +1,6 @@
 import { externalLinkUrl, handleMarkdownLinkClick } from "../externalLinks.ts";
 import { splitMarkdownBlocks } from "../markdownBlocks.ts";
+import { remarkLineBreaks } from "../markdownLineBreaks.ts";
 import { Fragment, lazy, memo, Suspense } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -11,6 +12,8 @@ const CodeBlock = lazy(() =>
 type MarkdownMessageProps = {
   content: string;
   className?: string;
+  /** Shows the line breaks of the text, which Markdown joins. */
+  lineBreaks?: boolean;
 };
 
 const components: Components = {
@@ -52,15 +55,21 @@ const components: Components = {
 };
 
 const remarkPlugins = [remarkGfm];
+const lineBreakPlugins = [remarkGfm, remarkLineBreaks];
 
 // A finished block keeps its text while the reply grows, so it renders once.
 const MarkdownBlock = memo(function MarkdownBlock({
   content,
+  lineBreaks,
 }: {
   content: string;
+  lineBreaks: boolean;
 }) {
   return (
-    <ReactMarkdown components={components} remarkPlugins={remarkPlugins}>
+    <ReactMarkdown
+      components={components}
+      remarkPlugins={lineBreaks ? lineBreakPlugins : remarkPlugins}
+    >
       {content}
     </ReactMarkdown>
   );
@@ -69,13 +78,14 @@ const MarkdownBlock = memo(function MarkdownBlock({
 export const MarkdownMessage = memo(function MarkdownMessage({
   className = "",
   content,
+  lineBreaks = false,
 }: MarkdownMessageProps) {
   return (
     <div className={`markdown-body ${className}`}>
       {splitMarkdownBlocks(content).map((block, index) => (
         <Fragment key={index}>
           {index > 0 ? "\n" : null}
-          <MarkdownBlock content={block} />
+          <MarkdownBlock content={block} lineBreaks={lineBreaks} />
         </Fragment>
       ))}
     </div>

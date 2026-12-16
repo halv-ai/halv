@@ -14,6 +14,9 @@ export function MessageImages({
 }) {
   const t = useT();
   const [enlarged, setEnlarged] = useState<ImageAttachment | null>(null);
+  // WebKit does not focus a button on a click, so the dialog cannot take the
+  // element to give the focus back to from document.activeElement.
+  const openerRef = useRef<HTMLButtonElement | null>(null);
   return (
     <div className={`flex flex-wrap gap-2 ${className}`}>
       {attachments.map((attachment) => (
@@ -21,7 +24,10 @@ export function MessageImages({
           aria-label={t("Enlarge {name}", { name: attachment.name })}
           className="block max-w-full cursor-zoom-in overflow-hidden rounded-xl border border-surface-border/30 bg-surface-sunken"
           key={attachment.id}
-          onClick={() => setEnlarged(attachment)}
+          onClick={(event) => {
+            openerRef.current = event.currentTarget;
+            setEnlarged(attachment);
+          }}
           title={attachment.name}
           type="button"
         >
@@ -35,7 +41,11 @@ export function MessageImages({
       {enlarged ? (
         <EnlargedImage
           attachment={enlarged}
-          onClose={() => setEnlarged(null)}
+          onClose={() => {
+            const opener = openerRef.current;
+            setEnlarged(null);
+            window.requestAnimationFrame(() => opener?.focus());
+          }}
         />
       ) : null}
     </div>
@@ -56,7 +66,7 @@ function EnlargedImage({
   useEffect(() => closeRef.current?.focus(), []);
 
   return createPortal(
-    <AppDialogFrame labelledBy={titleId} onDismiss={onClose} restoreFocus>
+    <AppDialogFrame labelledBy={titleId} onDismiss={onClose}>
       <div
         className="flex max-h-full max-w-full flex-col overflow-hidden rounded-xl border border-surface-border/35 bg-surface-panel shadow-2xl shadow-black/30"
         onKeyDown={(event) => {
@@ -70,6 +80,8 @@ function EnlargedImage({
             event.preventDefault();
           }
         }}
+        // A click on the image must leave the focus on Close.
+        onMouseDown={(event) => event.preventDefault()}
       >
         <div className="flex items-center justify-between gap-4 border-b border-surface-border/25 px-4 py-2">
           <h2

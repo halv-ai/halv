@@ -517,7 +517,11 @@ function TranscriptItem({
     case "userText":
       return (
         <article className="agent-session-user-message">
-          <MarkdownMessage className="markdown-body-user" content={item.text} />
+          <MarkdownMessage
+            className="markdown-body-user"
+            content={item.text}
+            lineBreaks
+          />
         </article>
       );
     case "assistantText":
