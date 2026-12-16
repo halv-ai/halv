@@ -314,7 +314,7 @@ for (const labs of [false, true]) {
     await page.getByRole("radio", { name: /Understand this project/ }).check();
     await page.getByRole("button", { name: "Choose a project folder", exact: true }).click();
     await page.getByText(/Run in .* · change/).click();
-    await page.getByRole("button", { name: /Pro mode/ }).click();
+    await page.getByRole("button", { name: /^Agent terminals/ }).click();
     await page.getByRole("button", { name: "Run my first task", exact: true }).click();
 
     const source = page.locator(".terminal-pane[data-terminal-session-id]:visible").first();

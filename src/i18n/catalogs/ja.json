@@ -1343,7 +1343,6 @@
   "Priority for {name}": "{name}の優先度",
   "Priority must be a whole number.": "優先度には整数を指定してください。",
   "Privacy settings": "プライバシー設定",
-  "Pro mode": "Proモード",
   "Process exited ({exitCode})": "Process exited ({exitCode})",
   "Project": "Project",
   "Project actions": "プロジェクトの操作",

@@ -1343,7 +1343,6 @@
   "Priority for {name}": "우선순위: {name}",
   "Priority must be a whole number.": "우선순위는 정수여야 합니다.",
   "Privacy settings": "개인정보 보호 설정",
-  "Pro mode": "Pro 모드",
   "Process exited ({exitCode})": "Process exited ({exitCode})",
   "Project": "Project",
   "Project actions": "프로젝트 작업",

@@ -46,8 +46,10 @@ test("a new user can connect, choose a task, edit it, and reach a completed repl
     "Review the README and suggest one small improvement. Do not edit files.",
   );
   await page.getByText(/Run in .* · change/).click();
+  // The card uses the name of the header switch (#1076).
+  await expect(page.getByRole("button", { name: /^Agent terminals/ })).toBeVisible();
   await page.getByRole("button", { name: "Chat mode" }).click();
-  await page.getByText(/Run in .* · change/).click();
+  await page.getByText("Run in Chat mode · change").click();
   await page.screenshot({ path: testInfo.outputPath("04-ready.png") });
   await page.evaluate(async () => {
     const { ipc } = await import("/src/ipc.ts");
@@ -336,7 +338,8 @@ test("Pro prepares the next task in the same terminal and Enter reaches the term
   await expect(page.getByRole("radio", { name: /Find a quick win/ })).toBeChecked();
   await prepareTask(page, "Find a quick win");
   await page.getByText(/Run in .* · change/).click();
-  await page.getByRole("button", { name: /Pro mode/ }).click();
+  await page.getByRole("button", { name: /^Agent terminals/ }).click();
+  await expect(page.getByText("Run in Agent terminals · change")).toBeVisible();
   await page.getByRole("button", { name: "Run my first task" }).click();
   const pane = page.locator('.terminal-pane:visible').first();
   await expect(pane).toBeVisible();
@@ -375,7 +378,7 @@ test("an aborted Pro task never counts as onboarding completion", async ({ page 
   await page.goto("/ux-audit.html?state=first-run-codex&ghostty=off");
   await prepareTask(page);
   await page.getByText(/Run in .* · change/).click();
-  await page.getByRole("button", { name: /Pro mode/ }).click();
+  await page.getByRole("button", { name: /^Agent terminals/ }).click();
   await page.getByRole("button", { name: "Run my first task" }).click();
   const pane = page.locator('.terminal-pane:visible').first();
   await expect(pane).toBeVisible();
