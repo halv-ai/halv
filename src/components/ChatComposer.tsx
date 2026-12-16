@@ -1793,6 +1793,11 @@ export function ChatComposer({
       event.keyCode !== 229
     ) {
       event.preventDefault();
+      // A held key is not a new press. It can start on a control that moves
+      // the focus here, such as Edit on a queued message.
+      if (event.repeat) {
+        return;
+      }
       if (mentionActive) {
         const selectedResult = mentionResults[selectedMentionIndex];
         if (selectedResult) {
