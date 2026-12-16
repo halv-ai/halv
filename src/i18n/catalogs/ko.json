@@ -2647,5 +2647,9 @@
   "■ Listening": "■ Listening",
   "◉ Dictate": "◉ Dictate",
   "⚠ Skipped @{mention} (outside project or unreadable)": "⚠ Skipped @{mention} (outside project or unreadable)",
-  "⚠ {percent}% used · Near limit": "⚠ {percent}% 사용 · 한도에 가까움"
+  "⚠ {percent}% used · Near limit": "⚠ {percent}% 사용 · 한도에 가까움",
+  "Copy command": "명령 복사",
+  "Copy output": "출력 복사",
+  "Earlier output is not shown.": "이전 출력은 표시되지 않습니다.",
+  "{minutes}m {seconds}s": "{minutes}분 {seconds}초"
 }

@@ -2647,5 +2647,9 @@
   "■ Listening": "■ Listening",
   "◉ Dictate": "◉ Dictate",
   "⚠ Skipped @{mention} (outside project or unreadable)": "⚠ Skipped @{mention} (outside project or unreadable)",
-  "⚠ {percent}% used · Near limit": "⚠ 已使用 {percent}% · 接近上限"
+  "⚠ {percent}% used · Near limit": "⚠ 已使用 {percent}% · 接近上限",
+  "Copy command": "複製命令",
+  "Copy output": "複製輸出",
+  "Earlier output is not shown.": "較早的輸出未顯示。",
+  "{minutes}m {seconds}s": "{minutes}分{seconds}秒"
 }

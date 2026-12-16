@@ -1422,6 +1422,8 @@ export type ToolCallUi = {
   status: string;
   justification?: string;
   tail: string;
+  // When this window first saw the call run. An approval wait comes before it.
+  startedAt?: number;
   exitCode?: number;
   wallTimeMs?: number;
   truncatedOutput?: boolean;
