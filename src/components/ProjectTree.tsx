@@ -710,6 +710,7 @@ export function ProjectTree<T extends TreeTerminal>({
   const operations = useSyncExternalStore(
     treeOperationsStore.subscribe,
     treeOperationsStore.getSnapshot,
+    treeOperationsStore.getSnapshot,
   );
   const platform = menuPlatform(typeof navigator === "undefined" ? "" : navigator.platform);
   const collapsedKeys = new Set(collapsed);
