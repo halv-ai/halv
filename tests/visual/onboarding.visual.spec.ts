@@ -336,7 +336,7 @@ test("Pro prepares the next task in the same terminal and Enter reaches the term
   await expect(page.getByRole("radio", { name: /Find a quick win/ })).toBeChecked();
   await prepareTask(page, "Find a quick win");
   await page.getByText(/Run in .* · change/).click();
-  await page.getByRole("button", { name: /Pro mode/ }).click();
+  await page.getByRole("button", { name: /^Agent terminal/ }).click();
   await page.getByRole("button", { name: "Run my first task" }).click();
   const pane = page.locator('.terminal-pane:visible').first();
   await expect(pane).toBeVisible();
@@ -375,7 +375,7 @@ test("an aborted Pro task never counts as onboarding completion", async ({ page 
   await page.goto("/ux-audit.html?state=first-run-codex&ghostty=off");
   await prepareTask(page);
   await page.getByText(/Run in .* · change/).click();
-  await page.getByRole("button", { name: /Pro mode/ }).click();
+  await page.getByRole("button", { name: /^Agent terminal/ }).click();
   await page.getByRole("button", { name: "Run my first task" }).click();
   const pane = page.locator('.terminal-pane:visible').first();
   await expect(pane).toBeVisible();

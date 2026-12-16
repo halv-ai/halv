@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 // @ts-expect-error Node's test runner needs source extensions.
+import { readRetiredProMode } from "../src/retiredProMode.ts";
 import {
-  AgentSessionProModeStore,
   AgentSessionStore,
   type AgentSession,
 } from "../src/agentSessions.ts";
@@ -23,8 +23,6 @@ import { createUxAuditHarnessMock } from "../src/harness/mock-ipc.ts";
 import { MARKETING_EXPORTS } from "../src/harness/marketing-exports.ts";
 // @ts-expect-error Node's test runner needs source extensions.
 import {
-  MARKETING_PRO_SPLIT_PRO_MODE_HINT_SEEN_STORAGE_KEY,
-  marketingProSplitCoachMarkIsAbsent,
 } from "../src/harness/marketing-pro-split.ts";
 // @ts-expect-error Node's test runner needs source extensions.
 import {
@@ -295,44 +293,6 @@ test("marketing terminal readiness waits for every completed scene", () => {
   );
 });
 
-test("marketing shots stage the Pro mode hint as acknowledged", () => {
-  for (const stateName of MARKETING_REALISM_STATE_NAMES) {
-    const values = new Map<string, string>();
-    prepareHarnessStorage(
-      readHarnessSelection(`?state=${stateName}`),
-      mapStorage(values),
-    );
-    assert.equal(
-      values.get(MARKETING_PRO_SPLIT_PRO_MODE_HINT_SEEN_STORAGE_KEY),
-      "true",
-      stateName,
-    );
-  }
-
-  const siblingValues = new Map<string, string>();
-  prepareHarnessStorage(
-    readHarnessSelection("?state=marketing-pro-dark"),
-    mapStorage(siblingValues),
-  );
-  assert.equal(
-    siblingValues.has(MARKETING_PRO_SPLIT_PRO_MODE_HINT_SEEN_STORAGE_KEY),
-    false,
-  );
-});
-
-test("marketing split coach mark readiness requires the hint to be absent", () => {
-  assert.equal(
-    marketingProSplitCoachMarkIsAbsent({ querySelector: () => null }),
-    true,
-  );
-  assert.equal(
-    marketingProSplitCoachMarkIsAbsent({
-      querySelector: () => ({}) as Element,
-    }),
-    false,
-  );
-});
-
 test("marketing savings base state passes every state-name guard", () => {
   assert.ok(MARKETING_STATE_NAMES.includes("marketing-savings"));
   assert.ok(MARKETING_SAVINGS_STATE_NAMES.includes("marketing-savings"));
@@ -381,7 +341,7 @@ test("marketing exports match the fourteen requested PNGs", () => {
   for (const entry of MARKETING_EXPORTS) {
     const selection = readHarnessSelection(`?state=${entry.state}`);
     assert.equal(selection.definition.theme, entry.colorScheme);
-    assert.equal(selection.definition.agentSessionProMode, true);
+    assert.equal(selection.definition.retiredProMode, true);
     const values = new Map<string, string>();
     prepareHarnessStorage(selection, mapStorage(values));
     assert.equal(values.get("halv.theme"), entry.colorScheme);
@@ -688,7 +648,7 @@ for (const stateName of ["marketing-chat-dark", "marketing-chat-light"]) {
     };
 
     prepareHarnessStorage(selection, storage);
-    assert.equal(new AgentSessionProModeStore(storage).getSnapshot(), false);
+    assert.equal(readRetiredProMode(storage), false);
 
     const mock = createUxAuditHarnessMock(selection);
     const prepared = await prepareHarnessMarketingChatState(selection, {
@@ -717,7 +677,7 @@ for (const stateName of ["marketing-pro-dark", "marketing-pro-light"]) {
     };
 
     prepareHarnessStorage(selection, storage);
-    assert.equal(new AgentSessionProModeStore(storage).getSnapshot(), true);
+    assert.equal(readRetiredProMode(storage), true);
 
     const mock = createUxAuditHarnessMock(selection);
     const store = new AgentSessionStore({

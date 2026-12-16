@@ -270,7 +270,7 @@ test("delete stops the sessions of the conversation before the row goes", async 
   await expect(stripTab(page, "Docs refresh sweep")).toHaveCount(0);
   const terminals = (await invoke(page, "terminal_list")) as Array<{ id: string; status: string }>;
   expect(terminals.some((item) => item.id === "tree-codex-docs" && item.status === "running")).toBe(false);
-  // The strip of the workspace is empty: in Pro mode the launcher shows.
+  // The strip of the workspace is empty: the launcher shows.
   await expect(page.locator("[data-workspace-launcher]")).toBeVisible();
   await expect(strip(page).locator('[data-draft="true"]')).toHaveCount(0);
 });

@@ -7,7 +7,7 @@ import {
 } from "../workspaceLauncher";
 import { AgentGlyph } from "./AgentGlyph";
 
-// The launcher of an empty workspace in Pro mode (ADR 0020). It copies the
+// The launcher of an empty workspace (ADR 0020). It copies the
 // visual language of Orca's Landing page and its quick launch menu: a quiet
 // centered column, the place first, then one row per choice with its key
 // hint. Each row opens one tab in this workspace.

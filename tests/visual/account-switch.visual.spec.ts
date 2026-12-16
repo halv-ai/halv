@@ -8,7 +8,7 @@ import {
   composerCredentialProfiles,
   composerModelGroups,
   holdNextAgentAccountsRead,
-  proModeTitle,
+  continueInTerminalTitle,
   responseOptions,
   watchModelReads,
 } from "./composerModels";
@@ -839,10 +839,12 @@ test("a switch of the active account refreshes the lanes, not the models, and ke
 for (const kind of Object.keys(walletSignIns) as WalletSignInKind[]) {
   for (const newer of ["an account switch", "a window focus"] as const) {
     test(`a read of ${kind} that ends after ${newer} does not bring back older lanes, probe or profiles`, async ({ page }) => {
+      // With Ghostty as the choice, the menu title shows the Ghostty probe.
+      await page.addInitScript(() => localStorage.setItem("halv.agent-terminal-app", "ghostty"));
       const model = kind === "Add account"
         ? await openChatWithoutClaude(page)
         : await openChatWithLegacyAccount(page);
-      const ghostty = await proModeTitle(page);
+      const ghostty = await continueInTerminalTitle(page);
       expect(ghostty).toContain("Ghostty");
       const watch = await watchModelReads(page);
       const read = await holdNextAgentAccountsRead(page);
@@ -867,7 +869,7 @@ for (const kind of Object.keys(walletSignIns) as WalletSignInKind[]) {
       await page.evaluate(() => new Promise((resolve) => window.setTimeout(resolve, 500)));
 
       expect(await claudeLaneSignedIn(page)).toBe(true);
-      expect(await proModeTitle(page)).toBe(ghostty);
+      expect(await continueInTerminalTitle(page)).toBe(ghostty);
       const profiles = await composerCredentialProfiles(page);
       expect(profiles).toContain("API work key");
       expect(profiles).not.toContain("Stale work key");

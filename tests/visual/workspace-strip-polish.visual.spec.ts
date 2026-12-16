@@ -11,7 +11,7 @@ import {
 // Stage S7 of ADR 0010 (parity polish of the strip, copied from Orca): drag
 // reorder with an insertion bar, the "› N more" overflow menu (issue #128),
 // the tab context menu, reopen of a closed tab, the Ctrl+Tab switcher, the
-// workspace chords, the hover card and the compact Pro header.
+// workspace chords, the hover card and the compact agent header.
 
 /** Opens `count` shell tabs with Cmd+T. */
 async function openShells(page: Page, count: number) {
@@ -574,7 +574,7 @@ test.describe("hover card", () => {
   }
 });
 
-test.describe("compact Pro header", () => {
+test.describe("compact agent header", () => {
   test("a tab body has one header: the pane title bar, with no panel header above it", async ({ page }) => {
     await openWorkspaceTabsWithShells(page);
     const body = page.locator('.conversation-mode-surface[data-active="true"]');

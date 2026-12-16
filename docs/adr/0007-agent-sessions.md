@@ -2,7 +2,7 @@
 
 Status: Accepted
 
-Superseded in part by ADR 0020: in a workspace, a new conversation follows the launcher choice, not the Pro toggle. See the section "Pro mode".
+ADR 0020 gives the launcher of a workspace. The "Pro mode" toggle of earlier versions is gone. See the section "Text and terminal conversations".
 
 ## Context
 
@@ -218,16 +218,37 @@ Halv reads cumulative usage from each nested Codex rollout in the temporary home
 
 Headroom project counters remain the authoritative savings source. Nested Codex rollouts provide input, output, and cache usage.
 
-## Pro mode
+## Text and terminal conversations
 
-ADR 0020 changes this section in part. In Pro mode, an empty workspace shows a launcher. An agent choice opens an agent tab, and "Text conversation" opens a chat conversation. The toggle keeps its meaning for the composer and for an open conversation.
+Each conversation has its own mode. `chat` is a text conversation and uses the GUI chat adapter. `agent` runs the agent CLI in a terminal.
+The app has no global switch between the two. Until version 1.3, a "Pro mode" toggle set the mode of all new conversations.
 
-The frontend shows one Pro mode toggle.
-Normal mode uses the GUI chat adapter.
-Pro mode uses Ghostty when its probe is ready.
-Otherwise, Pro mode uses the built-in terminal.
-The frontend stores the toggle in local storage.
-A caption identifies the terminal that Pro mode will open.
+- The launcher and the "+" menu of a workspace open an agent tab, a terminal tab, or a text conversation (ADR 0020).
+- The composer starts a text conversation.
+- The first guided task has its own choice between chat and an agent terminal.
+- The "•••" menu of a text conversation has "Continue in terminal". This action sets the mode of that conversation to `agent`. No action sets it back.
+- Agent sessions opens terminals only. Old GUI sessions stay in its list and still open.
+
+An agent tab always uses the built-in terminal.
+Agent sessions and "Continue in terminal" use the app of the "Agent terminal app" setting: Ghostty or the built-in terminal.
+With Ghostty as the choice, the built-in terminal opens when the Ghostty probe is not ready.
+The frontend stores the setting in local storage (`src/agentTerminalApp.ts`).
+
+### The saved value of the old toggle
+
+`src/retiredProMode.ts` reads the old key `halv.agent-session-pro-mode`. Halv never writes or removes it, so an older version still finds its value.
+The value gives two start values, so that an update does not change how new conversations start:
+
+| Old toggle | Tools in a new text conversation | Agent terminal app |
+| --- | --- | --- |
+| Off | No | Built-in terminal |
+| On, or never used | Yes | Ghostty |
+
+The first value applies until Halv saves the defaults of new conversations. After that, only the saved defaults count.
+The second value applies until the user chooses an app in Settings.
+The mode of a saved conversation does not change.
+
+### The terminal adapters
 
 Both terminal paths run each official CLI in interactive mode.
 The launch specification contains the program, arguments, environment, and removed environment names.
@@ -252,11 +273,10 @@ Halv cannot kill a Ghostty window through the agent session registry.
 
 Composer conversations change surfaces at a resumable turn boundary.
 The first GUI turn captures the CLI session ID from the stream protocol.
-When Pro mode becomes active, Halv stops the GUI process after that turn.
+After "Continue in terminal", Halv stops the GUI process at the end of that turn.
 Halv then starts an interactive terminal with `--resume <cliSessionId>`.
 The terminal replaces the GUI transcript before the next turn.
-When Pro mode becomes inactive, Halv stops the terminal process.
-Halv then starts a GUI process with the same resume ID before the next turn.
+A chat conversation that still owns a terminal session goes the other way: Halv stops the terminal, and starts a GUI process with the same resume ID before the next turn.
 This decision rule applies to each resumable agent kind.
 Halv cannot close a Ghostty window, so this switch leaves that window open.
 The user must close the old Ghostty window before using the resumed GUI session.

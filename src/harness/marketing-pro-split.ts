@@ -6,22 +6,6 @@ export const MARKETING_APP_STATE_NAMES = [
   "marketing-app-dark",
   "marketing-app-light",
 ] as const;
-const MARKETING_TERMINAL_COACH_MARK_DISMISSED_STATE_NAMES = [
-  ...MARKETING_APP_STATE_NAMES,
-  "marketing-pro-split-dark",
-  "marketing-pro-split-light",
-  "marketing-subagents-dark",
-  "marketing-subagents-light",
-  "marketing-crux-dark",
-  "marketing-crux-light",
-  "marketing-savings",
-  "marketing-savings-dark",
-  "marketing-savings-light",
-] as const;
-export const MARKETING_PRO_SPLIT_PRO_MODE_HINT_SEEN_STORAGE_KEY =
-  "halv.agent-session-pro-mode-hint-seen";
-export const MARKETING_PRO_SPLIT_PRO_MODE_HINT_SELECTOR =
-  ".agent-session-pro-hint";
 export const MARKETING_PRO_SPLIT_CONVERSATION_ID = "audit-marketing";
 export const MARKETING_PRO_SPLIT_CONVERSATION_TITLE =
   "Authentication middleware refactor";
@@ -330,23 +314,6 @@ MARKETING_PRO_SPLIT_TERMINAL_SCROLLBACK[MARKETING_PRO_SPLIT_SESSION_IDS.codex] +
   "\r\n\x1b[38;5;229mgpt-5.6-sol xhigh fast\x1b[0m · " +
   "\x1b[38;5;120m~/programming/halv\x1b[0m";
 
-export function prepareMarketingProSplitStorage(
-  stateName: string,
-  storage: Pick<Storage, "setItem">,
-) {
-  if (!isMarketingTerminalCoachMarkDismissedStateName(stateName)) return;
-  storage.setItem(
-    MARKETING_PRO_SPLIT_PRO_MODE_HINT_SEEN_STORAGE_KEY,
-    "true",
-  );
-}
-
-export function marketingProSplitCoachMarkIsAbsent(root: {
-  querySelector(selectors: string): Element | null;
-}) {
-  return root.querySelector(MARKETING_PRO_SPLIT_PRO_MODE_HINT_SELECTOR) === null;
-}
-
 export function prepareMarketingProSplitHarness(stateName: string) {
   if (!isMarketingAppStateName(stateName)) return;
   seedMarketingProSplitLayout();
@@ -402,10 +369,4 @@ function terminalBuffer(lines: string[]) {
 
 function isMarketingAppStateName(stateName: string) {
   return MARKETING_APP_STATE_NAMES.some((candidate) => candidate === stateName);
-}
-
-function isMarketingTerminalCoachMarkDismissedStateName(stateName: string) {
-  return MARKETING_TERMINAL_COACH_MARK_DISMISSED_STATE_NAMES.some(
-    (candidate) => candidate === stateName,
-  );
 }

@@ -1,11 +1,11 @@
-import { enableAgentTerminalsForConversation } from "./agentTerminalsSwitch";
+import { continueInTerminal } from "./continueInTerminal";
 import { expect, test, type Page } from "@playwright/test";
 
-// Regression for the terminal-restore saga: the terminal opens at send in
-// Pro mode, a split saves as a split, and a reload (the harness stand-in
-// for an app relaunch) restores the split side by side with every pane
-// auto-resumed. ?slow=1 gives session creation real-world latency so the
-// historical race conditions stay covered.
+// Regression for the terminal-restore saga: the terminal opens at the first
+// message after "Continue in terminal", a split saves as a split, and a reload
+// (the harness stand-in for an app relaunch) restores the split side by side
+// with every pane auto-resumed. ?slow=1 gives session creation real-world
+// latency so the historical race conditions stay covered.
 const HARNESS_URL = "/ux-audit.html?scenario=normal&ghostty=off&slow=1";
 
 async function waitForHarnessApp(page: Page) {
@@ -36,8 +36,7 @@ test("pro terminals restore their split and resume after a relaunch", async ({
   await page.reload();
 
   await openFixtureConversation(page);
-  // A real OFF→ON Pro click converts the open chat conversation.
-  await enableAgentTerminalsForConversation(page);
+  await continueInTerminal(page);
 
   // The terminal opens at send — before any assistant response.
   await page
@@ -106,7 +105,7 @@ test("pro terminals restore their split and resume after a relaunch", async ({
 test("a launch failure preserves the saved conversation for retry", async ({ page }) => {
   await page.goto(HARNESS_URL);
   await openFixtureConversation(page);
-  await enableAgentTerminalsForConversation(page);
+  await continueInTerminal(page);
   await page.getByPlaceholder(/describe a task|message/i).first().fill("restore failure check");
   await page.getByRole("button", { name: "Send" }).first().click();
   await expect(page.locator(".terminal-pane")).toHaveCount(1);

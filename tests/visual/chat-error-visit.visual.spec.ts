@@ -28,9 +28,6 @@ function open(page: Page, { query, title }: { query: string; title: string }) {
 async function start(page: Page, scenario = "normal") {
   await page.goto(`/ux-audit.html?scenario=${scenario}&${TABS_QUERY}`);
   await page.locator('main[data-workspace-tabs="ready"]').waitFor();
-  const pro = page.getByRole("switch", { name: "Agent terminals" });
-  if (await pro.getAttribute("aria-checked") === "true") await pro.click();
-  await expect(pro).toHaveAttribute("aria-checked", "false");
 }
 
 const launcher = (page: Page) => page.locator("[data-workspace-launcher]");

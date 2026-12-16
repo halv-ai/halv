@@ -52,7 +52,7 @@ function props(overrides: Partial<ComposerProps> = {}): ComposerProps {
     commands: [command("model"), command("effort")],
     models: [],
     directApiModelsAvailable: false,
-    proMode: false,
+    inTerminal: false,
     agentBackend: null,
     selectedModel: "gpt-5.5",
     resolvedModel: null,

@@ -63,10 +63,6 @@ for (const state of MARKETING_STATE_NAMES) {
       });
       await expect(sessionsDialog).toBeVisible();
       await expect(
-        sessionsDialog.getByRole("switch", { name: /Pro mode/ }),
-      ).toHaveAttribute("aria-checked", "true");
-      await expect(sessionsDialog).toContainText("Opens in the built-in terminal");
-      await expect(
         sessionsDialog.locator(".agent-session-status-dot-running").first(),
       ).toBeVisible();
 

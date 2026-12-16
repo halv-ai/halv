@@ -41,14 +41,11 @@ import { exit } from "@tauri-apps/plugin-process";
 import { AccountGate } from "./components/AccountGate";
 import { measuredTurnDollars } from "./messageSavings";
 import "./components/chatConsole.css";
-import { AgentSessionProModeToggle } from "./components/AgentSessionProModeToggle";
 import { AgentSessionsPanel } from "./components/AgentSessionsPanel";
 import { AgentSessionView } from "./components/AgentSessionView";
 import {
   agentSessionAgentLabel,
   agentSessionModeDecision,
-  agentSessionModeForProMode,
-  agentSessionProModeStore,
   agentSessionStore,
   agentSupportsInitialPrompt,
   currentTurnSavingsTokens,
@@ -95,17 +92,18 @@ import {
   requestModelForChatModel,
   visibleComposerModels,
 } from "./claudeComposerModels";
+import { agentTerminalAppStore, agentTerminalMode } from "./agentTerminalApp";
+import { newConversationTools, settleNewConversationTools } from "./retiredProMode";
 import {
   agentKindForBackend,
   agentSessionForConversationMode,
   conversationDisplayTitle,
   conversationNamingTitle,
-  conversationProModeSwitch,
   conversationTerminalStatus,
   conversationUsesAgentSurface,
   modeForComposerDraft,
   modeForConversationSelection,
-  modeForNewConversation,
+  terminalBackendForConversation,
   type ConversationMode,
 } from "./conversationMode";
 import { appUpdateStore } from "./appUpdateStore";
@@ -916,12 +914,6 @@ function initialNavigation(): Navigation {
   return readStoredNavigation(browserStorage()) ?? INITIAL_NAVIGATION;
 }
 
-function agentModeForNewDraft() {
-  return (
-    modeForNewConversation(agentSessionProModeStore.getSnapshot()) === "agent"
-  );
-}
-
 function emptyStateForStatus(
   status: StatusState,
   provider: "openai" | "anthropic" | "session",
@@ -1391,9 +1383,9 @@ function App() {
   >([]);
   const [agentCapabilities, setAgentCapabilities] =
     useState<AgentCapabilities | null>(null);
-  const [draftAgentMode, setDraftAgentMode] = useState(agentModeForNewDraft);
+  const [draftAgentMode, setDraftAgentMode] = useState(() => newConversationTools(true));
   // "Text conversation" of the launcher or the "+" menu (ADR 0020): the
-  // composer starts a chat conversation, also in Pro mode. It holds only
+  // composer starts a chat conversation instead of the launcher. It holds only
   // while the draft composes.
   const [textDraft, setTextDraft] = useState(false);
   const textDraftRef = useRef(false);
@@ -1787,7 +1779,7 @@ function App() {
   const conversationDefaultsRef = useRef<ConversationDefaults>({
     model: defaultModels[0].id,
     effort: defaultModels[0].defaultEffort,
-    agentMode: true,
+    agentMode: newConversationTools(true),
     approvalPolicy: null,
     fastMode: false,
   });
@@ -2089,7 +2081,7 @@ function App() {
       setTextDraft(wasTextDraft);
       startComposing();
       setMessages([]);
-      setDraftAgentMode(agentModeForNewDraft());
+      setDraftAgentMode(conversationDefaultsRef.current.agentMode);
     }
   }
 
@@ -2175,7 +2167,10 @@ function App() {
     setDraftSaveFailed(false);
     const projectId = selectedProjectIdRef.current;
     const hasProject = projectId !== null;
-    const mode = modeForComposerDraft(proMode && hasProject, textDraftRef.current);
+    const mode = modeForComposerDraft(
+      guidedTaskPhase === "prepared",
+      draftAgentMode && hasProject,
+    );
     if (textDraftRef.current) textDraftConversationIdsRef.current.add(conversationId);
     const model = selectedModelRef.current;
     const modelInfo = modelsRef.current.find((item) => item.id === model);
@@ -3082,9 +3077,8 @@ function App() {
         switchComposerDraft(null);
         markMessagesConversation(null);
         setMessages([]);
-        // An empty strip shows the launcher in Pro mode (ADR 0020), else
-        // the composer.
-        navigate(workspaceNavigation(home, !agentSessionProModeStore.getSnapshot()));
+        // An empty strip shows the launcher (ADR 0020).
+        navigate(workspaceNavigation(home));
         focusVisibleTab();
       }
     }
@@ -4019,7 +4013,7 @@ function App() {
           defaultFastMode: next.fastMode,
         }),
       )
-      .then(() => undefined);
+      .then(() => settleNewConversationTools());
     conversationDefaultsSaveRef.current = pending;
     return pending;
   }
@@ -4183,9 +4177,9 @@ function App() {
     diffRailStore.subscribe,
     diffRailStore.getSnapshot,
   );
-  const proMode = useSyncExternalStore(
-    agentSessionProModeStore.subscribe,
-    agentSessionProModeStore.getSnapshot,
+  const agentTerminalApp = useSyncExternalStore(
+    agentTerminalAppStore.subscribe,
+    agentTerminalAppStore.getSnapshot,
   );
   useEffect(() => {
     void agentSessionStore.connect();
@@ -4253,41 +4247,39 @@ function App() {
     }
     diffRailStore.setOpen(opening);
   }, []);
-  const previousProModeRef = useRef(proMode);
-  useEffect(() => {
-    const previous = previousProModeRef.current;
-    previousProModeRef.current = proMode;
-    if (guidedTaskPhase === "prepared" && currentConversation?.draftOnly) {
-      return;
-    }
-    const mode = conversationProModeSwitch(
-      previous,
-      proMode,
-      currentConversation,
-    );
-    if (!mode || !currentConversation) return;
-    const conversationId = currentConversation.id;
+  // "Continue in terminal": the open text conversation moves to the terminal
+  // of its agent at the next turn boundary, with the same CLI session
+  // (ADR 0007). The way back does not exist: the tab is an agent tab then.
+  const terminalBackend = terminalBackendForConversation(
+    currentConversation,
+    agentBackendForModel(
+      models.find((item) => item.id === currentConversation?.model),
+      true,
+    ),
+  );
+  async function continueInTerminal() {
+    const conversation = currentConversation;
+    if (!conversation || !terminalBackend) return;
+    const conversationId = conversation.id;
     if (chatRouteIsHeld(conversationId)) return;
-    const modelInfo = modelsRef.current.find(
-      (item) => item.id === currentConversation.model,
-    );
-    const agentBackend =
-      currentConversation.agentBackend ?? agentBackendForModel(modelInfo, true);
-    void (async () => {
-      let summary = await ipc.storage.setConversationMode({ conversationId, mode });
-      if (!currentConversation.agentBackend && agentBackend) {
+    const reportChatError = captureChatError(conversationId);
+    try {
+      let summary = await ipc.storage.setConversationMode({ conversationId, mode: "agent" });
+      if (!conversation.agentBackend) {
         summary = await ipc.storage.setConversationAgentBackend({
-            conversationId,
-            agentBackend,
-            agentSessionModel: requestModelForChatModel(
-              modelInfo,
-              currentConversation.model,
-            ),
-          });
+          conversationId,
+          agentBackend: terminalBackend,
+          agentSessionModel: requestModelForChatModel(
+            modelsRef.current.find((item) => item.id === conversation.model),
+            conversation.model,
+          ),
+        });
       }
       upsertConversationSummary(summary);
-    })().catch((error) => setChatError(errorMessage(error)));
-  }, [currentConversation, proMode]);
+    } catch (error) {
+      reportChatError(errorMessage(error));
+    }
+  }
   const refreshTerminalSessions = useCallback(async () => {
     const sessions = await ipc.terminal.list();
     await resolvePanelLoginIds(sessions);
@@ -5169,8 +5161,7 @@ function App() {
     const model = currentConversation?.agentSessionModel ?? entry?.session.model;
     const decision = entry
       ? agentSessionModeDecision(
-          true,
-          probeForGhostty(connectGateProbe),
+          agentTerminalMode(agentTerminalApp, probeForGhostty(connectGateProbe)),
           entry.session,
         )
       : null;
@@ -5249,6 +5240,7 @@ function App() {
         modeTransitionSessionIdsRef.current.delete(entry.session.id);
       });
   }, [
+    agentTerminalApp,
     connectGateProbe,
     currentAgentSessionEntry,
     currentConversation,
@@ -6297,7 +6289,7 @@ function App() {
     const { laneOptions, auth } = context;
     const nextConnections = connectGateConnections(laneOptions, credentialProfilesRef.current);
     const nextVisibleModels = visibleComposerModels(modelsRef.current, {
-      proMode: agentSessionProModeStore.getSnapshot(),
+      inTerminal: false,
       agentBackend: null,
       directApiModelsAvailable:
         nextConnections.openai || nextConnections.anthropic,
@@ -6420,7 +6412,7 @@ function App() {
         conversationDefaultsRef.current = {
           model: useHydratedDefaults ? preferences?.defaultModel ?? current.model : current.model,
           effort: useHydratedDefaults ? preferences?.defaultEffort ?? current.effort : current.effort,
-          agentMode: preferences?.defaultAgentMode ?? true,
+          agentMode: newConversationTools(preferences?.defaultAgentMode),
           approvalPolicy: preferences?.defaultApprovalPolicy ?? null,
           fastMode: preferences?.defaultFastMode ?? false,
         };
@@ -6438,7 +6430,7 @@ function App() {
         }
         endModelRead(ticket);
         if (pendingModelReadRef.current === null) reconcileModelDefaults();
-        setDraftAgentMode(agentModeForNewDraft());
+        setDraftAgentMode(conversationDefaultsRef.current.agentMode);
         setDraftApprovalPolicy(preferences?.defaultApprovalPolicy ?? null);
         setDraftFastMode(preferences?.defaultFastMode ?? false);
         setShortcutOverrides(preferences?.keyboardShortcuts ?? {});
@@ -6586,7 +6578,7 @@ function App() {
       return;
     }
     const defaults = conversationDefaultsRef.current;
-    setDraftAgentMode(agentModeForNewDraft());
+    setDraftAgentMode(conversationDefaultsRef.current.agentMode);
     setDraftApprovalPolicy(defaults.approvalPolicy);
   }, [selectedProjectId]);
 
@@ -7656,7 +7648,7 @@ function App() {
     }, 2400);
   }
 
-  // Pro mode runs the first turn inside the embedded terminal, so the
+  // An agent conversation runs its first turn inside the embedded terminal, so the
   // terminal opens at send instead of after the first GUI response. Returns
   // false when the regular pipeline should handle the send.
   async function sendIntoConversationTerminal(input: {
@@ -8439,7 +8431,7 @@ function App() {
       ? "chat"
       : startingConversation
         ? modeForConversationSelection(startingConversation)
-        : modeForComposerDraft(proMode, textDraftRef.current);
+        : modeForComposerDraft(options.guidedTask === true, draftAgentMode);
     let requestAgentBackend =
       handoff?.agentBackend ??
       requestSettings.agentBackend ??
@@ -8539,10 +8531,12 @@ function App() {
     }
     const requestSessionMode = handoff || subscriptionOnly
       ? "gui"
-      : agentSessionModeForProMode(
-          requestConversationMode === "agent",
-          probeForGhostty(connectGateProbe),
-        );
+      : requestConversationMode === "agent"
+        ? agentTerminalMode(
+            agentTerminalAppStore.getSnapshot(),
+            probeForGhostty(connectGateProbe),
+          )
+        : "gui";
     const opensTerminalForSend =
       inputRoute.kind === "chat" &&
       isSessionBackend(requestAgentBackend) &&
@@ -8551,7 +8545,7 @@ function App() {
       !targetsProjectFreeDraft &&
       (options.guidedTask === true ||
         (startingConversation ? startingConversation.agentMode : draftAgentMode));
-    // Pro mode: the terminal opens at send and the turn runs inside it —
+    // An agent conversation: the terminal opens at send and the turn runs inside it —
     // no GUI turn to wait through before the surface appears.
     if (
       opensTerminalForSend &&
@@ -9710,8 +9704,8 @@ function App() {
             : null;
         if (wasVisible && successor?.kind === "conversation") {
           void openConversation(successor.id);
-        } else if (wasVisible && emptyHome && agentSessionProModeStore.getSnapshot()) {
-          // An empty strip shows the launcher in Pro mode (ADR 0020).
+        } else if (wasVisible && emptyHome) {
+          // An empty strip shows the launcher (ADR 0020).
           switchComposerDraft(null);
           markMessagesConversation(null);
           setMessages([]);
@@ -10410,7 +10404,7 @@ function App() {
     setSelectedModel(defaults.model);
     setSelectedEffort(defaults.effort);
     setDraftCredentialProfileId(null);
-    setDraftAgentMode(agentModeForNewDraft());
+    setDraftAgentMode(conversationDefaultsRef.current.agentMode);
     setDraftApprovalPolicy(defaults.approvalPolicy);
     setDraftWorkflowMode("default");
     setDraftFastMode(defaults.fastMode);
@@ -10433,8 +10427,8 @@ function App() {
   }
 
   // "Text conversation" (ADR 0020): the composer of the visible workspace
-  // starts a chat conversation, also in Pro mode. The user picks the agent
-  // and the model in the composer, as before Pro mode.
+  // starts a chat conversation. The user picks the agent
+  // and the model in the composer.
   function startTextConversation() {
     startNewConversationForProject(selectedProjectIdRef.current, { text: true });
     focusVisibleTab();
@@ -10476,7 +10470,7 @@ function App() {
       if (creatingConversation) {
         summary = await ipc.storage.setConversationMode({
             conversationId: summary.id,
-            mode: modeForNewConversation(proMode),
+            mode: "chat",
           });
       }
       if (creatingConversation && draftAgentMode && summary.projectId != null) {
@@ -10818,21 +10812,12 @@ function App() {
     return handleAgentModeChange(true);
   }
 
-  function handlePreparedTaskModeChange(mode: ConversationMode) {
-    syncPreparedTaskMode(mode === "agent");
-  }
-
-  function syncPreparedTaskMode(enabled: boolean) {
-    // Publishing to the external store can synchronously run the sync effect.
-    // Reserve the transition first so an intermediate mode cannot reverse it.
-    if (preparedTaskModeChangePendingRef.current !== null) return;
-    if (enabled === activeAgentMode) {
-      agentSessionProModeStore.set(enabled);
-      return;
-    }
-    preparedTaskModeChangePendingRef.current = enabled;
-    agentSessionProModeStore.set(enabled);
-    const effectiveAgentMode = activeAgentMode;
+  // The first guided task has its own choice: the tools and the mode of its
+  // draft change together.
+  function handlePreparedTaskModeChange(requestedConversationMode: ConversationMode) {
+    const enabled = requestedConversationMode === "agent";
+    if (preparedTaskModeChangePendingRef.current || enabled === activeAgentMode) return;
+    preparedTaskModeChangePendingRef.current = true;
     void (async () => {
       let changed = false;
       const preparedDraftConversationId =
@@ -10843,8 +10828,7 @@ function App() {
           : null;
       const previousConversationMode = currentConversation
         ? modeForConversationSelection(currentConversation)
-        : modeForNewConversation(effectiveAgentMode);
-      const requestedConversationMode = modeForNewConversation(enabled);
+        : modeForComposerDraft(true, activeAgentMode);
       let conversationModeChanged = false;
       try {
         if (
@@ -10887,40 +10871,9 @@ function App() {
           setChatError(errorMessage(error)),
         );
       }
-      if (preparedTaskModeChangePendingRef.current !== enabled) {
-        return;
-      }
-      preparedTaskModeChangePendingRef.current = null;
-      if (
-        !changed &&
-        agentSessionProModeStore.getSnapshot() === enabled
-      ) {
-        agentSessionProModeStore.set(effectiveAgentMode);
-      }
+      preparedTaskModeChangePendingRef.current = false;
     })();
   }
-
-  useEffect(() => {
-    const targetsDraftConversation =
-      currentConversationId === null ||
-      currentConversation?.draftOnly === true ||
-      currentConversation === undefined;
-    if (
-      guidedTaskPhase !== "prepared" ||
-      !targetsDraftConversation ||
-      proMode === activeAgentMode
-    ) {
-      return;
-    }
-    syncPreparedTaskMode(proMode);
-  }, [
-    activeAgentMode,
-    currentConversation,
-    currentConversationId,
-    effectiveApprovalPolicy,
-    guidedTaskPhase,
-    proMode,
-  ]);
 
   function selectWorkspace(workspace: WorkspaceStatus) {
     if (!workspace.available) {
@@ -11051,7 +11004,7 @@ function App() {
     }
     const projectId = composerProject.id;
     // With shell tabs, the action runs in a new shell tab named after it.
-    // The bottom panel does not show in Pro mode, so its output was hidden.
+    // The bottom panel does not show in an agent tab, so its output was hidden.
     const inShellTab = () =>
       shellTabsEnabled() && navigationRef.current.kind === "workspace";
     const showError = (message: string) =>
@@ -11864,18 +11817,21 @@ function App() {
     Boolean(status.auth && (
       "chatgpt" in status.auth || "apiKey" in status.auth || "anthropicApiKey" in status.auth
     ));
+  const composerRunsInTerminal = currentConversation
+    ? conversationUsesAgentSurface(currentConversation)
+    : modeForComposerDraft(guidedTaskPhase === "prepared", draftAgentMode) === "agent";
   const composerVisibleModels = useMemo(
     () =>
       visibleComposerModels(models, {
-        proMode,
+        inTerminal: composerRunsInTerminal,
         agentBackend: currentConversation?.agentBackend ?? null,
         directApiModelsAvailable,
       }),
     [
       currentConversation?.agentBackend,
+      composerRunsInTerminal,
       directApiModelsAvailable,
       models,
-      proMode,
     ],
   );
   const anonymousUsagePreference = useAnonymousUsagePreference();
@@ -12806,8 +12762,8 @@ function App() {
                       if (view && view.keys.length > 0 && view.activeKey) {
                         activateWorkspaceTab(view.activeKey);
                       } else if (nav.kind === "workspace") {
-                        // An empty strip goes back to the launcher, with
-                        // Pro mode on or off (ADR 0020, #759).
+                        // An empty strip goes back to the launcher
+                        // (ADR 0020, #759).
                         switchComposerDraft(null);
                         navigate(workspaceNavigation(nav.workspaceId));
                         focusVisibleTab();
@@ -12982,18 +12938,8 @@ function App() {
               />
             ) : null}
 
-            {!denseChat ? <AgentSessionProModeToggle
-              iconOnly={featureFlags.workspaceTabs && navigation.kind !== "loose"}
-              ghostty={probeForGhostty(connectGateProbe)}
-              showIntroHint={!showFirstRunCard && guidedTaskPhase === "idle"}
-            /> : null}
-
             <MobileHeaderButton />
 
-            {/* Keep this source anchor for proModeComposer.test.ts.
->
-              Commands
-            */}
             {/* Issue #128, direction A: a compact Command menu button, so
                 the tabs keep their room. The name stays "Commands". */}
             <button
@@ -13026,7 +12972,6 @@ function App() {
                 </div>
                 {denseChat ? (
                   <div className="chat-console-menu-meta">
-                    <AgentSessionProModeToggle ghostty={probeForGhostty(connectGateProbe)} showIntroHint={false} />
                     {chatProvider && chatAccountEmail ? (
                       <p data-conversation-account={chatProvider}>
                         {walletProviderName(chatProvider)} · {chatAccountEmail}
@@ -13043,6 +12988,26 @@ function App() {
                   <p className="chat-console-menu-meta" data-conversation-account={chatProvider}>
                     {walletProviderName(chatProvider)} · {chatAccountEmail}
                   </p>
+                ) : null}
+                {(denseChat || denseWorkspaceChat) && terminalBackend &&
+                !currentConversation?.draftOnly ? (
+                  <button
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm text-content-secondary hover:bg-surface-raised hover:text-content-primary"
+                    data-continue-in-terminal
+                    onClick={(event) => {
+                      closeParentDetails(event.currentTarget);
+                      void continueInTerminal();
+                    }}
+                    title={
+                      agentTerminalMode(agentTerminalApp, probeForGhostty(connectGateProbe)) ===
+                      "terminal_ghostty"
+                        ? t("Opens in Ghostty")
+                        : t("Opens in the built-in terminal")
+                    }
+                    type="button"
+                  >
+                    {t("Continue in terminal")}
+                  </button>
                 ) : null}
                 {denseChat && !featureFlags.workspaceTabs && composerProject ? (
               <WorkspaceSwitcher
@@ -14008,9 +13973,8 @@ function App() {
           fastModeAvailable={fastModeAvailable}
           directApiModelsAvailable={directApiModelsAvailable}
           models={models}
-          // A chat conversation, and the draft of a text conversation,
-          // list the chat models also in Pro mode (ADR 0020).
-          proMode={proMode && !textDraft && currentConversation?.mode !== "chat"}
+          // A text conversation lists the chat models (ADR 0020).
+          inTerminal={composerRunsInTerminal}
           onCancel={() => void handleCancel()}
           onCancelAndRevert={() => void handleCancelAndRevert()}
           onCredentialProfileChange={handleCredentialProfileChange}

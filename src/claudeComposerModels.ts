@@ -190,7 +190,7 @@ export function firstRunComposerModel(
   auth: AuthStatus | null,
 ) {
   const visibleModels = visibleComposerModels(models, {
-    proMode: false,
+    inTerminal: false,
     agentBackend: null,
     directApiModelsAvailable:
       connections.openai || connections.anthropic ||
@@ -226,12 +226,12 @@ export function requestModelForChatModel(model: ChatModel | undefined, fallback:
 
 export function agentBackendForModel(
   model: ChatModel | undefined,
-  proMode: boolean,
+  inTerminal: boolean,
 ): AgentBackend | null {
   if (model?.agentBackend) {
     return model.agentBackend;
   }
-  if (proMode && model?.provider === "openai" && model.id.startsWith("gpt-")) {
+  if (inTerminal && model?.provider === "openai" && model.id.startsWith("gpt-")) {
     return "codex_session";
   }
   return null;
@@ -240,7 +240,8 @@ export function agentBackendForModel(
 export function visibleComposerModels(
   models: ChatModel[],
   options: {
-    proMode: boolean;
+    /** The conversation runs in an agent terminal, not in the chat. */
+    inTerminal: boolean;
     agentBackend?: AgentBackend | null;
     directApiModelsAvailable: boolean;
   },
@@ -248,7 +249,7 @@ export function visibleComposerModels(
   const availableModels = options.directApiModelsAvailable
     ? models
     : models.filter((model) => model.agentBackend != null);
-  if (!options.proMode && !isSessionBackend(options.agentBackend)) {
+  if (!options.inTerminal && !isSessionBackend(options.agentBackend)) {
     return availableModels;
   }
   return availableModels.filter(

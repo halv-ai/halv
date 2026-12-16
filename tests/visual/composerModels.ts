@@ -104,9 +104,10 @@ export function claudeLaneSignedIn(page: Page) {
   });
 }
 
-/** The Pro mode tooltip, which tells if the app saw Ghostty in the probe. */
-export function proModeTitle(page: Page) {
-  return page.locator("[data-composer-pro-mode]").first().getAttribute("title");
+/** Where "Continue in terminal" opens: it tells if the app saw Ghostty in
+ *  the probe. The menu of the header can stay closed. */
+export function continueInTerminalTitle(page: Page) {
+  return page.locator("[data-continue-in-terminal]").first().getAttribute("title");
 }
 
 /**

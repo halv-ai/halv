@@ -3,18 +3,15 @@ import type { AgentKind, AgentSessionEntry } from "./agentSessions";
 
 export type ConversationMode = "chat" | "agent";
 
-export function modeForNewConversation(proModeDefault: boolean): ConversationMode {
-  return proModeDefault ? "agent" : "chat";
-}
-
-/** The mode of a new conversation from the composer. A "Text conversation"
- *  of the launcher or the "+" menu (ADR 0020) is always a chat, also in Pro
- *  mode: the user picks the agent and the model in the composer. */
+/** The mode of a new conversation from the composer. The composer starts a
+ *  text conversation: an agent or a terminal comes from the launcher or the
+ *  "+" menu (ADR 0020). Only the first guided task can run in a terminal,
+ *  when its own choice gives it the tools. */
 export function modeForComposerDraft(
-  proModeDefault: boolean,
-  textConversation: boolean,
+  guidedTask: boolean,
+  agentMode: boolean,
 ): ConversationMode {
-  return textConversation ? "chat" : modeForNewConversation(proModeDefault);
+  return guidedTask && agentMode ? "agent" : "chat";
 }
 
 export function modeForConversationSelection(
@@ -40,17 +37,15 @@ export function agentKindForBackend(
   return null;
 }
 
-// The Pro toggle also applies to the open conversation, so an existing chat
-// can hand off to a terminal without starting over. Only a real OFF→ON
-// transition converts; app start and conversation switches never do.
-export function conversationProModeSwitch(
-  previousEnabled: boolean,
-  enabled: boolean,
-  conversation: Pick<ConversationSummary, "mode"> | null | undefined,
-): ConversationMode | null {
-  if (previousEnabled === enabled || !enabled) return null;
+/** The agent that "Continue in terminal" opens for a text conversation.
+ *  Null when the conversation is in a terminal already, or when no agent CLI
+ *  can run its model. */
+export function terminalBackendForConversation(
+  conversation: Pick<ConversationSummary, "mode" | "agentBackend"> | null | undefined,
+  modelBackend: AgentBackend | null,
+): AgentBackend | null {
   if (!conversation || conversation.mode === "agent") return null;
-  return "agent";
+  return conversation.agentBackend ?? modelBackend;
 }
 
 export function conversationDisplayTitle(

@@ -248,7 +248,7 @@ test("a close with a working agent asks once; an idle agent closes without a pro
   await activeTab(page).locator(".workspace-tab-close").click();
   await page.getByRole("dialog").getByRole("button", { name: "Close tab", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  // The strip is empty now: in Pro mode the launcher shows (ADR 0020).
+  // The strip is empty now: the launcher shows (ADR 0020).
   await expect(page.locator("[data-workspace-launcher]")).toBeVisible();
   await expect(strip(page).locator('[data-draft="true"]')).toHaveCount(0);
   const after = (await invoke(page, "terminal_list")) as Array<{ id: string; status: string }>;

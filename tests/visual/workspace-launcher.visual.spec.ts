@@ -83,7 +83,7 @@ test("an agent choice opens an agent tab in the workspace", async ({ page }) => 
   ).toHaveCount(1);
 });
 
-test("Text conversation starts a chat conversation, also in Pro mode", async ({ page }) => {
+test("Text conversation starts a chat conversation", async ({ page }) => {
   await openWorkspaceTabsWithShells(page);
   await treeRow(page, "project:2").click();
   await launcherItem(page, "text").click();
@@ -113,24 +113,6 @@ test("closing an empty text draft goes back to the launcher", async ({ page }) =
   await draftTab.locator(".workspace-tab-close").click();
   await expect(launcher(page)).toBeVisible();
   await expect(draftTab).toHaveCount(0);
-});
-
-test("with Pro mode off, closing an empty text draft goes back to the launcher (#759)", async ({ page }) => {
-  await openWorkspaceTabs(page);
-  await page.getByRole("switch", { name: "Agent terminals" }).click();
-  await expect(
-    page.getByRole("switch", { name: "Agent terminals" }),
-  ).toHaveAttribute("aria-checked", "false");
-  await treeRow(page, "project:2").click();
-  await expect(launcher(page)).toBeVisible();
-  await launcherItem(page, "text").click();
-  const draftTab = strip(page).locator('.workspace-tab[data-draft="true"]');
-  await expect(draftTab).toHaveText("Text conversation");
-  await draftTab.hover();
-  await draftTab.locator(".workspace-tab-close").click();
-  await expect(launcher(page)).toBeVisible();
-  await expect(draftTab).toHaveCount(0);
-  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
 });
 
 // Records the mode of each draft row the renderer creates. `failFirst`
@@ -166,7 +148,7 @@ async function openNewTaskInTabbedStrip(page: Page) {
   await expect(launcher(page)).toBeVisible();
 }
 
-// A command prefill from that launcher: an agent draft in the composer.
+// A command prefill from that launcher: a draft in the composer.
 async function prefillModelCommand(page: Page) {
   await page.keyboard.press("Meta+k");
   await page.getByRole("combobox", { name: "Search commands" }).fill("model");
@@ -211,22 +193,22 @@ test("Text conversation from New task in a strip with tabs opens the chat compos
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
 });
 
-test("an agent draft from the New task launcher keeps the agent mode (#759, #855)", async ({ page }) => {
+test("a command draft from the New task launcher is a text conversation each time (#759, #855)", async ({ page }) => {
   await openNewTaskInTabbedStrip(page);
   await recordDraftModes(page);
   const composer = await prefillModelCommand(page);
   await composer.fill("first");
   await expect(activeTab(page)).toHaveText("first");
-  // Clearing an agent draft goes back to the launcher, as on an empty strip.
+  // Clearing the draft goes back to the launcher, as on an empty strip.
   await composer.fill("");
   await expect(launcher(page)).toBeVisible();
   const again = await prefillModelCommand(page);
   await again.fill("second");
   await expect(activeTab(page)).toHaveText("second");
-  expect(await draftModes(page)).toEqual(["agent", "agent"]);
+  expect(await draftModes(page)).toEqual(["chat", "chat"]);
 });
 
-test("a failed save of a New task draft keeps the composer, the error and the agent mode (#759, #855)", async ({ page }) => {
+test("a failed save of a New task draft keeps the composer, the error and the mode (#759, #855)", async ({ page }) => {
   await openNewTaskInTabbedStrip(page);
   await recordDraftModes(page, true);
   // The prefill's row is the creation that fails.
@@ -237,10 +219,10 @@ test("a failed save of a New task draft keeps the composer, the error and the ag
   await expect(launcher(page)).toHaveCount(0);
   await expect(composer).toBeVisible();
   await expect(composer).toHaveText("/model");
-  // The next edit saves the draft again, still as an agent draft.
+  // The next edit saves the draft again, with the same mode.
   await composer.fill("first");
   await expect(activeTab(page)).toHaveText("first");
-  expect(await draftModes(page)).toEqual(["agent", "agent"]);
+  expect(await draftModes(page)).toEqual(["chat", "chat"]);
 });
 
 for (const via of ["button", "shortcut"] as const) {
@@ -318,12 +300,10 @@ test("a command prefill on the launcher opens the composer with the command", as
   await expect(activeTab(page)).toHaveText("/model");
 });
 
-test("with Pro mode off an empty workspace shows the launcher too (#759)", async ({ page }) => {
+test("a viewer that had Pro mode off sees the launcher of an empty workspace too (#759)", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("halv.agent-session-pro-mode", "false"));
   await openWorkspaceTabs(page);
-  await page.getByRole("switch", { name: "Agent terminals" }).click();
-  await expect(
-    page.getByRole("switch", { name: "Agent terminals" }),
-  ).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByRole("switch", { name: "Agent terminals" })).toHaveCount(0);
   await treeRow(page, "project:2").click();
   await expect(launcher(page)).toBeVisible();
   await expect(strip(page).locator('.workspace-tab[data-draft="true"]')).toHaveCount(0);

@@ -640,120 +640,15 @@ export function emptyAgentSessionsState(): AgentSessionsState {
   };
 }
 
-export const AGENT_SESSION_PRO_MODE_STORAGE_KEY =
-  "halv.agent-session-pro-mode";
-export const AGENT_SESSION_PRO_MODE_HINT_SEEN_STORAGE_KEY =
-  "halv.agent-session-pro-mode-hint-seen";
-
-type ProModeStorage = Pick<Storage, "getItem" | "setItem">;
-
-export function readAgentSessionProMode(
-  storage: Pick<ProModeStorage, "getItem"> | null = browserStorage(),
-) {
-  if (!storage) {
-    return true;
-  }
-  try {
-    // Pro is the default experience; a stored value is the user's own
-    // choice and always wins.
-    const stored = storage.getItem(AGENT_SESSION_PRO_MODE_STORAGE_KEY);
-    return stored === null ? true : stored === "true";
-  } catch {
-    return true;
-  }
-}
-
-export function writeAgentSessionProMode(
-  enabled: boolean,
-  storage: Pick<ProModeStorage, "setItem"> | null = browserStorage(),
-) {
-  if (!storage) {
-    return;
-  }
-  try {
-    storage.setItem(AGENT_SESSION_PRO_MODE_STORAGE_KEY, String(enabled));
-  } catch {
-    // Storage can be unavailable in private or restricted webviews.
-  }
-}
-
-export function claimAgentSessionProModeHint(
-  storage: ProModeStorage | null = browserStorage(),
-) {
-  if (!storage) {
-    return false;
-  }
-  try {
-    if (
-      storage.getItem(AGENT_SESSION_PRO_MODE_HINT_SEEN_STORAGE_KEY) === "true"
-    ) {
-      return false;
-    }
-    storage.setItem(AGENT_SESSION_PRO_MODE_HINT_SEEN_STORAGE_KEY, "true");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export class AgentSessionProModeStore {
-  private enabled: boolean;
-  private listeners = new Set<() => void>();
-  private readonly storage: ProModeStorage | null;
-
-  constructor(storage: ProModeStorage | null = browserStorage()) {
-    this.storage = storage;
-    this.enabled = readAgentSessionProMode(storage);
-  }
-
-  getSnapshot = () => this.enabled;
-
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
-
-  set(enabled: boolean) {
-    writeAgentSessionProMode(enabled, this.storage);
-    if (enabled === this.enabled) {
-      return;
-    }
-    this.enabled = enabled;
-    for (const listener of this.listeners) {
-      listener();
-    }
-  }
-
-  toggle() {
-    this.set(!this.enabled);
-  }
-}
-
-export const agentSessionProModeStore = new AgentSessionProModeStore();
-
-export function agentSessionModeForProMode(
-  enabled: boolean,
-  ghostty: GhosttyProbe | null | undefined,
-): AgentSessionMode {
-  if (!enabled) {
-    return "gui";
-  }
-  return ghostty?.found && ghostty.applescriptReady
-    ? "terminal_ghostty"
-    : "terminal_embedded";
-}
-
 export type AgentSessionModeDecision =
   | { action: "keep"; mode: AgentSessionMode }
   | { action: "wait"; mode: AgentSessionMode }
   | { action: "replace"; mode: AgentSessionMode };
 
 export function agentSessionModeDecision(
-  enabled: boolean,
-  ghostty: GhosttyProbe | null | undefined,
+  mode: AgentSessionMode,
   session: Pick<AgentSession, "cliSessionId" | "mode" | "status">,
 ): AgentSessionModeDecision {
-  const mode = agentSessionModeForProMode(enabled, ghostty);
   if (session.mode === mode) {
     return { action: "keep", mode };
   }
@@ -802,14 +697,6 @@ export function restartLaneForAgentSession(
     return { kind: "grokApiKey", credentialProfileId: profileId };
   }
   return null;
-}
-
-export function agentSessionProModeCaption(
-  ghostty: GhosttyProbe | null | undefined,
-) {
-  return ghostty?.found && ghostty.applescriptReady
-    ? "New conversations open in Ghostty"
-    : "New conversations open in the built-in terminal";
 }
 
 export function laneOptionsForAgent(
