@@ -4828,6 +4828,7 @@ a.diff-rail-pull-request-title:hover {
 }
 
 .project-tree-row {
+  position: relative;
   display: flex;
   min-height: 28px;
   min-width: 0;
@@ -5108,18 +5109,28 @@ a.diff-rail-pull-request-title:hover {
 .project-tree-row-button[aria-expanded="true"],
 .project-tree-row-button[data-visible] { opacity: 1; }
 
-/* The actions take room only while showing. The status stays visible. */
+/* The actions take room only while showing. The status stays visible. They
+   hide without `display: none`, because a dialog gives the focus back to one
+   of these buttons while the pointer is away from the row. */
 .project-tree-row-actions {
-  display: none;
+  position: absolute;
+  right: 6px;
+  display: flex;
   flex: none;
   align-items: center;
   gap: 2px;
+  pointer-events: none;
 }
 
 .project-tree-row:hover > .project-tree-row-actions,
 .project-tree-item:focus-visible > .project-tree-row > .project-tree-row-actions,
-.project-tree-row-actions[data-open] { display: flex; }
+.project-tree-row-actions:has(> :focus-visible),
+.project-tree-row-actions[data-open] {
+  position: static;
+  pointer-events: auto;
+}
 
+.project-tree-row-actions:has(> :focus-visible) > .project-tree-row-button,
 .project-tree-row-actions[data-open] > .project-tree-row-button { opacity: 1; }
 
 .project-tree-row-button:hover {

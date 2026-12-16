@@ -1551,6 +1551,9 @@ export function ProjectTree<T extends TreeTerminal>({
                     className="project-tree-row-button"
                     onClick={(event) => {
                       event.stopPropagation();
+                      // WebKit does not focus a clicked button. The dialog
+                      // gives the focus back to the element that has it now.
+                      event.currentTarget.focus();
                       openNewWorktree(project);
                     }}
                     tabIndex={-1}
