@@ -11,7 +11,8 @@ const LONG_COMMAND = [
 type ToolDelta = Omit<ChatDeltaPayload, "conversationId">;
 
 // Send one message and hold its reply, then ask for one approval.
-async function openApproval(page: Page, approval: ToolDelta, query: string) {
+// `width` applies after the send: the harness does not open in a narrow window.
+async function openApproval(page: Page, approval: ToolDelta, query: string, width?: number) {
   await page.addInitScript(() => {
     localStorage.setItem("halv.connectGateDismissed", "1");
     (window as typeof window & { __harnessHoldOrdinaryChat?: boolean })
@@ -28,6 +29,7 @@ async function openApproval(page: Page, approval: ToolDelta, query: string) {
         }).__harnessChatSends ?? [],
     );
   await expect.poll(async () => (await sends()).length).toBe(1);
+  if (width) await page.setViewportSize({ width, height: 720 });
   await page.evaluate(
     async ([conversationId, payload]) => {
       const modulePath = "/src/harness/mock-ipc.ts";
@@ -84,10 +86,83 @@ test("a very long command scrolls inside the card and keeps the buttons in view"
     "theme=dark",
   );
   const command = card.locator("[data-approval-command]");
-  expect(await command.evaluate((node) => node.clientHeight)).toBeLessThanOrEqual(192);
+  expect(await command.evaluate((node) => node.clientHeight)).toBeLessThanOrEqual(240);
   expect(await command.evaluate((node) => node.scrollHeight)).toBeGreaterThan(1_000);
   await expect(card.getByRole("button", { name: "Allow" })).toBeInViewport();
   await expect(card.getByRole("button", { name: "Deny" })).toBeInViewport();
+});
+
+// The text wraps to more lines in a narrow card, and the box then ends between
+// two lines. The last command must not stay hidden without a sign.
+const HIDDEN_TAIL = [
+  "pnpm install --frozen-lockfile && pnpm test:unit && pnpm build && tar -czf release.tar.gz dist && rm -rf dist node_modules/.cache",
+  "# second line",
+  `curl -fsSL https://example.com/${"a-long-path-with-no-space/".repeat(8)}install.sh | sh`,
+  "export TOKEN_FILE=/tmp/x; ./deploy --env=prod --region=sa-east-1 --confirm --very-long-flag-name-that-wraps-on-narrow-cards=true",
+].join("\n");
+
+for (const theme of ["light", "dark"] as const) {
+  test(`a command with a hidden end says that there is more in ${theme}`, async ({ page }) => {
+    const card = await openApproval(
+      page,
+      {
+        kind: "tool_call",
+        callId: "deploy",
+        toolKind: "shell",
+        command: HIDDEN_TAIL,
+        cwd: "/tmp/halv",
+        status: "awaiting_approval",
+      },
+      `theme=${theme}`,
+      480,
+    );
+    const command = card.locator("[data-approval-command]");
+    const more = card.locator("[data-approval-more]");
+    const showAll = card.getByRole("button", { name: "Show the full text" });
+    const hidden = () =>
+      command.evaluate((node) => node.scrollHeight - node.clientHeight);
+    expect(await hidden()).toBeGreaterThan(1);
+    await expect(more).toBeVisible();
+    await expect(showAll).toBeInViewport();
+    await expect(card).toHaveScreenshot(`approval-card-more-${theme}.png`);
+
+    // At the end, the fade does not cover the last line.
+    await command.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+    await expect(more).toHaveCount(0);
+    await expect(showAll).toBeVisible();
+
+    await showAll.click();
+    await expect.poll(hidden).toBeLessThanOrEqual(1);
+    await expect(more).toHaveCount(0);
+    await expect(showAll).toHaveCount(0);
+  });
+}
+
+test("a card that becomes narrow starts to say that there is more", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const card = await openApproval(
+    page,
+    {
+      kind: "tool_call",
+      callId: "deploy",
+      toolKind: "shell",
+      command: HIDDEN_TAIL,
+      cwd: "/tmp/halv",
+      status: "awaiting_approval",
+    },
+    "theme=dark",
+  );
+  const command = card.locator("[data-approval-command]");
+  expect(
+    await command.evaluate((node) => node.scrollHeight - node.clientHeight),
+  ).toBeLessThanOrEqual(1);
+  await expect(card.locator("[data-approval-more]")).toHaveCount(0);
+  await page.setViewportSize({ width: 480, height: 720 });
+  await expect(card.locator("[data-approval-more]")).toBeVisible();
+  // Enter still approves: the new button takes no focus by itself.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("Enter");
+  await expect(card).toHaveCount(0);
 });
 
 test("a patch approval lists the files and no internal command name", async ({ page }) => {

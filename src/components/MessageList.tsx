@@ -988,6 +988,70 @@ function ThinkingIndicator({
   );
 }
 
+/** The text that the user approves. A long one scrolls in a box, and the box
+ *  always tells that there is more: a macOS scroll bar hides when it is idle,
+ *  so a box that ends between two lines looks complete. */
+function ApprovalCommand({ text }: { text: string }) {
+  const t = useT();
+  const boxRef = useRef<HTMLPreElement | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [fit, setFit] = useState({ overflows: false, moreBelow: false });
+
+  const measure = useCallback(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const overflows = box.scrollHeight - box.clientHeight > 1;
+    const moreBelow =
+      box.scrollHeight - box.clientHeight - box.scrollTop > 1;
+    setFit((current) =>
+      current.overflows === overflows && current.moreBelow === moreBelow
+        ? current
+        : { overflows, moreBelow },
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    measure();
+    const box = boxRef.current;
+    if (!box) return;
+    // The width of the card decides how many lines the text has.
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [expanded, measure, text]);
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-surface-border/20 bg-code-bg">
+      <div className="relative">
+        <pre
+          className={`${expanded ? "" : "max-h-60 "}overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-xs leading-5 text-content-primary [overflow-wrap:anywhere]`}
+          data-approval-command=""
+          onScroll={measure}
+          ref={boxRef}
+        >
+          {text}
+        </pre>
+        {fit.moreBelow ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-code-bg to-transparent"
+            data-approval-more=""
+          />
+        ) : null}
+      </div>
+      {fit.overflows ? (
+        <button
+          className="block w-full border-t border-surface-border/20 px-3 py-1.5 text-left text-xs font-medium text-content-secondary transition hover:text-content-primary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          onClick={() => setExpanded(true)}
+          type="button"
+        >
+          {t("Show the full text")}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function ApprovalCard({
   approval,
   decisionPending,
@@ -1113,12 +1177,7 @@ function ApprovalCard({
         {/* The whole text: a cut command can hide what the user allows. A patch
             has no command, and its files are listed below. */}
         {!isPatch && approval.command ? (
-          <pre
-            className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-surface-border/20 bg-code-bg px-3 py-2 font-mono text-xs leading-5 text-content-primary [overflow-wrap:anywhere]"
-            data-approval-command=""
-          >
-            {approval.command}
-          </pre>
+          <ApprovalCommand key={approval.callId} text={approval.command} />
         ) : null}
 
         {isElicitation && approval.elicitationMode === "form" ? (
