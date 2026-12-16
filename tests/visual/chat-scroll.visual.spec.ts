@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { ChatDeltaPayload } from "../../src/types.ts";
 import { openVisualState } from "./capture";
 
 const JUMP = "Scroll to bottom";
@@ -113,6 +114,76 @@ test("a short wheel move up during a reply lets the reader go", async ({ page })
   await jump.click();
   await expect(jump).toBeHidden();
   await expect(page.getByText("Part 20.")).toBeVisible();
+  await expect.poll(() => fromEnd(target)).toBe(0);
+});
+
+type ToolDelta = Omit<ChatDeltaPayload, "conversationId">;
+
+test("tool output keeps the place of a reader who opened a card", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as typeof window & { __harnessHoldOrdinaryChat?: boolean })
+      .__harnessHoldOrdinaryChat = true;
+  });
+  const target = await openLongChat(page);
+  const jump = page.getByRole("button", { name: JUMP });
+  await page.getByRole("textbox", { name: "Message" }).fill("Run the checks");
+  await page.getByRole("button", { name: "Send message" }).first().click();
+  const sends = () =>
+    page.evaluate(
+      () =>
+        (window as typeof window & {
+          __harnessChatSends?: { conversationId: string }[];
+        }).__harnessChatSends ?? [],
+    );
+  await expect.poll(async () => (await sends()).length).toBe(1);
+  const conversationId = (await sends())[0].conversationId;
+  const emit = (...deltas: ToolDelta[]) =>
+    page.evaluate(
+      async ([id, payloads]) => {
+        const modulePath = "/src/harness/mock-ipc.ts";
+        const { emitHarnessEvent } = await import(modulePath);
+        for (const payload of payloads) {
+          await emitHarnessEvent("chat_delta", { conversationId: id, ...payload });
+        }
+      },
+      [conversationId, deltas] as const,
+    );
+  const lines = (name: string) =>
+    Array.from({ length: 40 }, (_, index) => `${name} ${index + 1}\n`).join("");
+  await emit(
+    { kind: "tool_call", callId: "lint", toolKind: "shell", command: "pnpm lint", cwd: "/tmp/halv", status: "running" },
+    { kind: "tool_output", callId: "lint", tail: lines("lint") },
+    { kind: "tool_result", callId: "lint", status: "completed", exitCode: 0, wallTimeMs: 900 },
+    { kind: "tool_call", callId: "test", toolKind: "shell", command: "pnpm test", cwd: "/tmp/halv", status: "running" },
+  );
+  const card = (command: string) =>
+    page
+      .locator("details", { has: page.locator("summary", { hasText: command }) })
+      .last();
+  await expect(card("pnpm test")).toBeVisible();
+  await expect.poll(() => fromEnd(target)).toBe(0);
+
+  const header = card("pnpm lint").locator("summary");
+  const top = async () => Math.round((await header.boundingBox())?.y ?? -1);
+  await header.click();
+  await expect(jump).toBeVisible();
+  const opened = await top();
+  await emit({ kind: "tool_output", callId: "test", tail: lines("test") });
+  await card("pnpm test").getByText("test 40").waitFor({ state: "attached" });
+  // The follow runs in the frame after the update.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  expect(await top()).toBe(opened);
+  await expect(jump).toBeVisible();
+
+  // The closed card brings the end back, and the follow starts again.
+  await header.click();
+  await expect(jump).toBeHidden();
+  await emit({
+    kind: "tool_call", callId: "build", toolKind: "shell", command: "pnpm build", cwd: "/tmp/halv", status: "running",
+  });
+  await expect(card("pnpm build")).toBeInViewport();
   await expect.poll(() => fromEnd(target)).toBe(0);
 });
 

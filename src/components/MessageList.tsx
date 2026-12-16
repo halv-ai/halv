@@ -181,8 +181,8 @@ export function MessageList({
   const hasStopCard = Boolean(stopCard);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  // A click or a key in the transcript since the last follow. What grows
-  // after it, such as an opened diff, grew on the reader's request.
+  // A press on a control in the transcript since the last follow. What grows
+  // after it, such as an opened card, grew on the reader's request.
   const readerActed = useRef(false);
   const pinnedToBottom = useRef(true);
   const persistFrameRef = useRef<number | null>(null);
@@ -300,6 +300,28 @@ export function MessageList({
     geometryRef.current = readGeometry(scroller);
   }
 
+  function noteReaderAction(event: { target: EventTarget }) {
+    if (
+      event.target instanceof Element &&
+      event.target.closest("summary, button, a, [role=button]")
+    ) {
+      readerActed.current = true;
+    }
+  }
+
+  // An opened card can push the end away with no scroll event. The reader then
+  // reads that card, so the next update must not scroll past it.
+  function releaseFollowAfterReaderAction() {
+    const scroller = scrollerRef.current;
+    if (!scroller || !pinnedToBottom.current || !readerActed.current) return;
+    const current = readGeometry(scroller);
+    if (!showTranscriptJump({ following: false, current })) return;
+    geometryRef.current = current;
+    pinnedToBottom.current = false;
+    scrollStateRef.current = { top: current.top, pinnedToBottom: false };
+    setShowJump(true);
+  }
+
   function updatePinnedState() {
     const scroller = scrollerRef.current;
     if (!scroller) {
@@ -406,9 +428,17 @@ export function MessageList({
   useEffect(() => {
     const content = contentRef.current;
     if (!content) return;
+    let height = content.offsetHeight;
     const observer = new ResizeObserver(() => {
-      if (pinnedToBottom.current && !readerActed.current) {
-        scrollToBottom("auto");
+      const shrank = content.offsetHeight < height;
+      height = content.offsetHeight;
+      if (!readerActed.current) {
+        if (pinnedToBottom.current) scrollToBottom("auto");
+      } else if (pinnedToBottom.current) {
+        releaseFollowAfterReaderAction();
+      } else if (shrank) {
+        // A closed card can bring the end back with no scroll event.
+        updatePinnedState();
       }
     });
     observer.observe(content);
@@ -478,12 +508,14 @@ export function MessageList({
   return (
     <div
       className="relative min-h-0 flex-1 overflow-y-auto px-6 py-5"
-      onKeyDownCapture={() => {
-        readerActed.current = true;
+      onClickCapture={(event) => {
+        noteReaderAction(event);
+        // The card opens after this event. An update can come before the
+        // resize observer sees the new height.
+        window.setTimeout(releaseFollowAfterReaderAction);
       }}
-      onPointerDownCapture={() => {
-        readerActed.current = true;
-      }}
+      onKeyDownCapture={noteReaderAction}
+      onPointerDownCapture={noteReaderAction}
       onScroll={updatePinnedState}
       ref={scrollerRef}
     >
