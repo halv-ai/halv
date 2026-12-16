@@ -38,6 +38,7 @@ mod savings;
 pub mod savings_mcp;
 mod secret_store;
 mod sidecar;
+pub mod startup_failure;
 mod storage;
 #[cfg(unix)]
 mod supervisor_link;
@@ -56,6 +57,7 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    startup_failure::install_panic_hook();
     let sidecar_manager = sidecar::SidecarManager::new(sidecar::random_default_port());
 
     let builder = tauri::Builder::default();
@@ -106,114 +108,10 @@ pub fn run() {
 
     builder
         .setup(|app| {
-            let app_data_dir =
-                app_data::resolved_app_data_dir(app.handle()).map_err(std::io::Error::other)?;
-            // Before any probe or launch of an agent CLI. On macOS this
-            // moves the CLIs of Halv 1.0.4 out of the app data directory.
-            agent_sessions::install::prepare_managed_root(&app_data_dir);
-            exec::initialize_rtk_state_directory(&app_data_dir);
-            agent_sessions::session_files::initialize_root(&app_data_dir);
-            wallet::init(&app_data_dir);
-            let sidecar_manager = app.state::<sidecar::SidecarManager>().inner().clone();
-            sidecar_manager.set_app_data_dir(app_data_dir.clone());
-            let boot_record = boot_record::BootRecordManager::open(&app_data_dir);
-            boot_record.start_run(&app.package_info().version.to_string());
-            boot_record::spawn_heartbeat(boot_record.clone());
-            app.manage(boot_record);
-            let storage = storage::Storage::open_app_data_dir(&app_data_dir)?;
-            workspace_tabs::collect_garbage(&storage);
-            let rtk_references = storage
-                .list_agent_sessions_with_status("running")?
-                .into_iter()
-                .map(|row| exec::RunningRtkSessionReference {
-                    id: row.id,
-                    rtk_db_path: row.rtk_db_path.map(Into::into),
-                    crux_ledger_path: row.crux_ledger_path.map(Into::into),
-                })
-                .collect();
-            exec::spawn_stale_rtk_state_cleanup(rtk_references);
-            agent_sessions::session_files::spawn_stale_cleanup(&storage);
-            app.manage(storage);
-            let preferences = preferences::PreferencesManager::open(&app_data_dir)?;
-            let headroom_enabled = preferences.headroom_enabled()?;
-            // Off stops the launch start and gives the `Off` status.
-            sidecar_manager.set_enabled(headroom_enabled);
-            app.manage(preferences);
-            app.manage(analytics::AnalyticsManager::open(&app_data_dir)?);
-            analytics::listen_for_download_links(app.handle());
-            analytics::on_app_start(app.handle());
-            agent_sessions::spawn_transcript_watcher(
-                app.handle().clone(),
-                app.state::<agent_sessions::AgentSessionManager>()
-                    .inner()
-                    .clone(),
-            );
-            app.state::<terminal::TerminalManager>()
-                .set_app_data_dir(&app_data_dir)
-                .map_err(std::io::Error::other)?;
-            #[cfg(unix)]
-            {
-                app.state::<terminal::TerminalManager>()
-                    .adopt_supervised_sessions(app.handle());
-                // Rows from 1.0.0 or older read the stored opt-in, not the
-                // effective one: the engine was always on then.
-                let legacy_claude_subscription_proxy = app
-                    .state::<preferences::PreferencesManager>()
-                    .get()?
-                    .claude_subscription_proxy;
-                if let Err(error) = app
-                    .state::<agent_sessions::AgentSessionManager>()
-                    .rehydrate_supervised(
-                        app.handle(),
-                        &app.state::<storage::Storage>(),
-                        &app.state::<terminal::TerminalManager>(),
-                        legacy_claude_subscription_proxy,
-                    )
-                {
-                    eprintln!("failed to rehydrate supervised agent sessions: {error}");
-                }
+            if let Err(error) = setup_app(app) {
+                startup_failure::exit_after_setup_error(app, &error);
             }
-            app_update::setup(app.handle(), &app_data_dir);
-            agent_status::start(app.handle(), &app_data_dir);
-            // The gateway stays inactive until the main window activates it (remote_set_active).
-            app.manage(remote::RemoteManager::new(app.handle()));
-            auth::profiles::ensure_default_credential_profiles(&app.state::<storage::Storage>());
-            app.state::<browser::BrowserManager>()
-                .set_app_data_dir(app_data_dir.clone())
-                .map_err(std::io::Error::other)?;
-            #[cfg(desktop)]
-            tray::install(app)?;
-
-            app.state::<extensions::ExtensionManager>()
-                .set_app_data_dir(app_data_dir.clone())
-                .map_err(std::io::Error::other)?;
-            let automation_manager = app
-                .state::<automations::AutomationManager>()
-                .inner()
-                .clone();
-            automation_manager
-                .set_app_data_dir(app_data_dir.clone())
-                .map_err(std::io::Error::other)?;
-            automations::spawn_scheduler(app.handle().clone(), automation_manager);
-
-            sidecar_manager.set_resource_dir(app.path().resource_dir()?);
-            auth::spawn_savings_reporter(app.handle().clone());
-            let analytics_app = app.handle().clone();
-            sidecar_manager.set_failure_reporter(std::sync::Arc::new(
-                move |category: &str, recovered: bool| {
-                    analytics::record_proxy_failure(&analytics_app, category, recovered);
-                },
-            ));
-            pricing::refresh::spawn(app.handle().clone());
-            // The Headroom proxy never pauses for the plan of the account
-            // (ADR 0021), so startup does not read the cached entitlements.
-            // With the Halv Engine off, the launch starts no engine, unless
-            // restored sessions point at its port (`rehydrate_supervised`).
-            if sidecar_manager.should_run() {
-                tauri::async_runtime::spawn(async move {
-                    sidecar_manager.startup().await;
-                });
-            }
+            startup_failure::mark_started();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -520,7 +418,7 @@ pub fn run() {
             notification_permission::notification_open_system_settings
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Halv")
+        .unwrap_or_else(|error| startup_failure::exit_after_error(&error))
         .run(|app_handle, event| {
             #[cfg(target_os = "macos")]
             if matches!(event, tauri::RunEvent::Reopen { .. }) {
@@ -533,6 +431,122 @@ pub fn run() {
                 run_exit_cleanup(app_handle);
             }
         });
+}
+
+/// Opens the stores and starts the services of Halv. An error stops the
+/// startup, and `startup_failure` reports it.
+fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let app_data_dir =
+        app_data::resolved_app_data_dir(app.handle()).map_err(std::io::Error::other)?;
+    // Before any probe or launch of an agent CLI. On macOS this
+    // moves the CLIs of Halv 1.0.4 out of the app data directory.
+    agent_sessions::install::prepare_managed_root(&app_data_dir);
+    exec::initialize_rtk_state_directory(&app_data_dir);
+    agent_sessions::session_files::initialize_root(&app_data_dir);
+    wallet::init(&app_data_dir);
+    let sidecar_manager = app.state::<sidecar::SidecarManager>().inner().clone();
+    sidecar_manager.set_app_data_dir(app_data_dir.clone());
+    let boot_record = boot_record::BootRecordManager::open(&app_data_dir);
+    boot_record.start_run(&app.package_info().version.to_string());
+    boot_record::spawn_heartbeat(boot_record.clone());
+    app.manage(boot_record);
+    let storage = storage::Storage::open_app_data_dir(&app_data_dir)?;
+    workspace_tabs::collect_garbage(&storage);
+    let rtk_references = storage
+        .list_agent_sessions_with_status("running")?
+        .into_iter()
+        .map(|row| exec::RunningRtkSessionReference {
+            id: row.id,
+            rtk_db_path: row.rtk_db_path.map(Into::into),
+            crux_ledger_path: row.crux_ledger_path.map(Into::into),
+        })
+        .collect();
+    exec::spawn_stale_rtk_state_cleanup(rtk_references);
+    agent_sessions::session_files::spawn_stale_cleanup(&storage);
+    app.manage(storage);
+    let preferences = preferences::PreferencesManager::open(&app_data_dir)?;
+    let headroom_enabled = preferences.headroom_enabled()?;
+    // Off stops the launch start and gives the `Off` status.
+    sidecar_manager.set_enabled(headroom_enabled);
+    app.manage(preferences);
+    app.manage(analytics::AnalyticsManager::open(&app_data_dir)?);
+    analytics::listen_for_download_links(app.handle());
+    analytics::on_app_start(app.handle());
+    agent_sessions::spawn_transcript_watcher(
+        app.handle().clone(),
+        app.state::<agent_sessions::AgentSessionManager>()
+            .inner()
+            .clone(),
+    );
+    app.state::<terminal::TerminalManager>()
+        .set_app_data_dir(&app_data_dir)
+        .map_err(std::io::Error::other)?;
+    #[cfg(unix)]
+    {
+        app.state::<terminal::TerminalManager>()
+            .adopt_supervised_sessions(app.handle());
+        // Rows from 1.0.0 or older read the stored opt-in, not the
+        // effective one: the engine was always on then.
+        let legacy_claude_subscription_proxy = app
+            .state::<preferences::PreferencesManager>()
+            .get()?
+            .claude_subscription_proxy;
+        if let Err(error) = app
+            .state::<agent_sessions::AgentSessionManager>()
+            .rehydrate_supervised(
+                app.handle(),
+                &app.state::<storage::Storage>(),
+                &app.state::<terminal::TerminalManager>(),
+                legacy_claude_subscription_proxy,
+            )
+        {
+            eprintln!("failed to rehydrate supervised agent sessions: {error}");
+        }
+    }
+    app_update::setup(app.handle(), &app_data_dir);
+    agent_status::start(app.handle(), &app_data_dir);
+    // The gateway stays inactive until the main window activates it (remote_set_active).
+    app.manage(remote::RemoteManager::new(app.handle()));
+    auth::profiles::ensure_default_credential_profiles(&app.state::<storage::Storage>());
+    app.state::<browser::BrowserManager>()
+        .set_app_data_dir(app_data_dir.clone())
+        .map_err(std::io::Error::other)?;
+    #[cfg(desktop)]
+    tray::install(app)?;
+
+    app.state::<extensions::ExtensionManager>()
+        .set_app_data_dir(app_data_dir.clone())
+        .map_err(std::io::Error::other)?;
+    let automation_manager = app
+        .state::<automations::AutomationManager>()
+        .inner()
+        .clone();
+    automation_manager
+        .set_app_data_dir(app_data_dir.clone())
+        .map_err(std::io::Error::other)?;
+    automations::spawn_scheduler(app.handle().clone(), automation_manager);
+
+    if let Some(resource_dir) = startup_failure::optional_resource_dir(app.path().resource_dir()) {
+        sidecar_manager.set_resource_dir(resource_dir);
+    }
+    auth::spawn_savings_reporter(app.handle().clone());
+    let analytics_app = app.handle().clone();
+    sidecar_manager.set_failure_reporter(std::sync::Arc::new(
+        move |category: &str, recovered: bool| {
+            analytics::record_proxy_failure(&analytics_app, category, recovered);
+        },
+    ));
+    pricing::refresh::spawn(app.handle().clone());
+    // The Headroom proxy never pauses for the plan of the account
+    // (ADR 0021), so startup does not read the cached entitlements.
+    // With the Halv Engine off, the launch starts no engine, unless
+    // restored sessions point at its port (`rehydrate_supervised`).
+    if sidecar_manager.should_run() {
+        tauri::async_runtime::spawn(async move {
+            sidecar_manager.startup().await;
+        });
+    }
+    Ok(())
 }
 
 /// Saves state and stops the app children before Halv exits. The Windows
