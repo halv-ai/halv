@@ -102,6 +102,7 @@ main chat_interrupt_subagent
 main chat_list_models
 main chat_list_subagents
 main chat_list_turn_diffs
+main chat_list_turn_tool_calls
 main chat_regenerate
 main chat_revert_turn
 main chat_run_shell

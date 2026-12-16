@@ -29,6 +29,7 @@ import type {
   ThreadNotice,
   ToolCallUi,
   TurnDiffSummary,
+  TurnToolCall,
   UiMessage,
 } from "../types";
 import { isCompactionBoundaryMessage } from "../compaction";
@@ -36,6 +37,11 @@ import { rewindDiscardedCount } from "../conversationRewind";
 import { ErrorRecoveryActions, MessageBubble } from "./MessageBubble";
 import { SubagentActivityPanel } from "./SubagentActivityPanel";
 import { isSubagentActivityToolCall } from "../subagents";
+import {
+  groupTurnToolCalls,
+  isOpenToolCallStatus,
+  toolCallsForTurn,
+} from "../turnToolCalls";
 import {
   artifactBelongsToUserTurn,
   indexTranscriptTurns,
@@ -65,6 +71,8 @@ type MessageListProps = {
   streamingEffort?: string;
   sessionBacked?: boolean;
   notices?: ThreadNotice[];
+  // The saved calls of all the turns, with the user message of each turn.
+  savedToolCalls?: TurnToolCall[];
   toolCalls: ToolCallUi[];
   subagents: SubagentThread[];
   taskPlan: TaskPlan | null;
@@ -109,6 +117,7 @@ type MessageListProps = {
 };
 
 const EMPTY_TOOL_CALLS: ToolCallUi[] = [];
+const EMPTY_SAVED_TOOL_CALLS: TurnToolCall[] = [];
 const NO_REWIND = () => {};
 const EMPTY_SUBAGENTS: SubagentThread[] = [];
 const EMPTY_TURN_DIFFS: TurnDiffSummary[] = [];
@@ -122,6 +131,7 @@ export function MessageList({
   showTurnGutter = false,
   sessionBacked = false,
   notices = [],
+  savedToolCalls = EMPTY_SAVED_TOOL_CALLS,
   toolCalls,
   subagents,
   taskPlan,
@@ -181,6 +191,10 @@ export function MessageList({
   const scrollStateRef = useRef({ top: 0, pinnedToBottom: true });
   const [showJump, setShowJump] = useState(false);
   const stableToolCalls = toolCalls.length === 0 ? EMPTY_TOOL_CALLS : toolCalls;
+  const savedToolCallsByMessage = useMemo(
+    () => groupTurnToolCalls(savedToolCalls),
+    [savedToolCalls],
+  );
   const stableSubagents = subagents.length === 0 ? EMPTY_SUBAGENTS : subagents;
   const stableTurnDiffs = turnDiffs.length === 0 ? EMPTY_TURN_DIFFS : turnDiffs;
   const showEmptyState =
@@ -407,6 +421,10 @@ export function MessageList({
           onSendSubagentMessage={handleSendSubagentMessage}
           pendingApproval={pendingApproval}
           restartPending={restartPending}
+          savedToolCalls={
+            savedToolCallsByMessage.get(item.message.id) ??
+            EMPTY_SAVED_TOOL_CALLS
+          }
           sessionBacked={sessionBacked}
           showTurnGutter={showTurnGutter}
           showThinkingIndicator={showThinkingIndicator}
@@ -533,6 +551,7 @@ type MessageRowProps = {
   streaming: boolean;
   subagents: SubagentThread[];
   taskPlan: TaskPlan | null;
+  savedToolCalls: TurnToolCall[];
   toolCalls: ToolCallUi[];
   transcriptTurns: TranscriptTurnIndex;
   turnStartedAt: number | null;
@@ -568,6 +587,7 @@ const MessageRow = memo(function MessageRow({
   streaming,
   subagents,
   taskPlan,
+  savedToolCalls,
   toolCalls,
   transcriptTurns,
   turnStartedAt,
@@ -608,6 +628,17 @@ const MessageRow = memo(function MessageRow({
           )
         : [],
     [isUser, subagents, userTurn],
+  );
+  const turnToolCalls = useMemo(
+    () =>
+      isUser
+        ? toolCallsForTurn(
+            savedToolCalls,
+            isCurrentTurn ? toolCalls : EMPTY_TOOL_CALLS,
+            isCurrentTurn && streaming,
+          )
+        : EMPTY_TOOL_CALLS,
+    [isCurrentTurn, isUser, savedToolCalls, streaming, toolCalls],
   );
   const showTaskPlan =
     isUser &&
@@ -651,9 +682,11 @@ const MessageRow = memo(function MessageRow({
             toolCalls={isCurrentTurn ? toolCalls : EMPTY_TOOL_CALLS}
           />
 
-          {isCurrentTurn ? (
-            <ToolCallGroup streaming={streaming} toolCalls={toolCalls} />
-          ) : null}
+          <ToolCallGroup
+            collapsed={!isCurrentTurn}
+            streaming={isCurrentTurn && streaming}
+            toolCalls={turnToolCalls}
+          />
 
           {isCurrentTurn && showThinkingIndicator ? (
             <ThinkingIndicator
@@ -1413,22 +1446,66 @@ function McpElicitationFieldInput({
   );
 }
 
+// The calls of an earlier turn stay behind one line. Their cards mount when
+// the reader opens the line, so a long conversation stays light.
 function ToolCallGroup({
+  collapsed,
+  streaming,
+  toolCalls,
+}: {
+  collapsed: boolean;
+  streaming: boolean;
+  toolCalls: ToolCallUi[];
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  if (toolCalls.length === 0) {
+    return null;
+  }
+  if (!collapsed || toolCalls.length === 1) {
+    return <ToolCallCards streaming={streaming} toolCalls={toolCalls} />;
+  }
+  const failedCount = toolCalls.filter(toolCallFailed).length;
+  return (
+    <details
+      className="group/turn-tools text-sm"
+      data-turn-tool-calls
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      open={open}
+    >
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-md px-3 py-1 text-xs text-content-muted transition-colors hover:text-content-secondary">
+        <span
+          aria-hidden
+          className="shrink-0 transition-transform group-open/turn-tools:rotate-90"
+        >
+          {"\u203a"}
+        </span>
+        <span>{t("{count} actions", { count: toolCalls.length })}</span>
+        {failedCount > 0 ? (
+          <span className="text-danger">
+            {t("{count} failed", { count: failedCount })}
+          </span>
+        ) : null}
+      </summary>
+      {open ? (
+        <div className="pt-2">
+          <ToolCallCards streaming={streaming} toolCalls={toolCalls} />
+        </div>
+      ) : null}
+    </details>
+  );
+}
+
+function ToolCallCards({
   streaming,
   toolCalls,
 }: {
   streaming: boolean;
   toolCalls: ToolCallUi[];
 }) {
-  const visibleToolCalls = toolCalls.filter(
-    (toolCall) => !isSubagentActivityToolCall(toolCall),
-  );
-  if (visibleToolCalls.length === 0) {
-    return null;
-  }
   return (
     <div className="space-y-2">
-      {visibleToolCalls.map((toolCall) => (
+      {toolCalls.map((toolCall) => (
         <ToolCallCard
           key={toolCall.callId}
           streaming={streaming}
@@ -1475,8 +1552,7 @@ function ToolCallCard({
   const t = useT();
   const failed = toolCallFailed(toolCall);
   const status = toolCall.status.toLowerCase();
-  const running =
-    status === "running" || status === "pending" || status.includes("awaiting");
+  const running = isOpenToolCallStatus(status);
   return (
     <details className="group/tool overflow-hidden rounded-lg border border-surface-border/20 bg-surface-panel/35 text-sm">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-content-secondary transition-colors hover:bg-surface-raised/55">

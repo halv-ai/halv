@@ -73,6 +73,7 @@ import type {
   SavingsQueueStatus,
   TerminalSupervisorStatus,
   TurnDiffSummary,
+  TurnToolCall,
   UsageWindow,
   WorkflowMode,
   WorkspaceHandoffResult,
@@ -804,6 +805,7 @@ export interface IpcContract {
   chat_list_models: { args: undefined; result: ChatModel[] };
   chat_list_subagents: { args: ConversationIdArgs; result: SubagentThread[] };
   chat_list_turn_diffs: { args: ConversationIdArgs; result: TurnDiffSummary[] };
+  chat_list_turn_tool_calls: { args: ConversationIdArgs; result: TurnToolCall[] };
   chat_regenerate: { args: ChatRegenerateArgs; result: ChatSendResponse };
   chat_revert_turn: { args: ChatRevertTurnArgs; result: TurnRevertResult };
   chat_run_shell: { args: ChatRunShellArgs; result: ChatSendResponse };
@@ -1173,6 +1175,7 @@ export const commandNames = [
   "chat_list_models",
   "chat_list_subagents",
   "chat_list_turn_diffs",
+  "chat_list_turn_tool_calls",
   "chat_regenerate",
   "chat_revert_turn",
   "chat_run_shell",

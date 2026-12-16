@@ -32,6 +32,7 @@ import type {
   TerminalSession,
   TokenUsage,
   TurnDiffSummary,
+  TurnToolCall,
   WorkspaceTabKey,
   WorkspaceTabRow,
   WorkspaceTabsOp,
@@ -2260,6 +2261,13 @@ export class FixtureTransport implements Transport {
           __harnessTurnDiffs?: HarnessFixtureState["turnDiffs"];
         };
         return clone(harness.__harnessTurnDiffs?.[conversationId] ?? this.state.turnDiffs[conversationId] ?? []);
+      }
+      case "chat_list_turn_tool_calls": {
+        // A spec gives the rows that Rust saved for the turns.
+        const harness = window as Window & {
+          __harnessTurnToolCalls?: Record<string, TurnToolCall[]>;
+        };
+        return clone(harness.__harnessTurnToolCalls?.[stringArg(args, "conversationId")] ?? []);
       }
       case "chat_list_subagents":
         return this.state.fixture.marketingSubagents &&
@@ -5415,6 +5423,7 @@ export const fixtureCommandHandlers: Record<
   chat_list_models: routeFixtureCommand("chat_list_models"),
   chat_list_subagents: routeFixtureCommand("chat_list_subagents"),
   chat_list_turn_diffs: routeFixtureCommand("chat_list_turn_diffs"),
+  chat_list_turn_tool_calls: routeFixtureCommand("chat_list_turn_tool_calls"),
   chat_regenerate: routeFixtureCommand("chat_regenerate"),
   chat_revert_turn: routeFixtureCommand("chat_revert_turn"),
   chat_run_shell: routeFixtureCommand("chat_run_shell"),

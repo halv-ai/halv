@@ -2503,6 +2503,7 @@
   "{binding} is assigned to {first} and {second}. Change one of them, then save.": "{binding} は {first} と {second} の両方に割り当てられています。どちらかを変更してから保存してください。",
   "{binding} stays with the terminal. Choose a different shortcut.": "{binding} はターミナル用に予約されています。別のショートカットを選んでください。",
   "{completed}/{total}": "{completed}/{total}",
+  "{count} actions": "{count} 件の操作",
   "{count} active": "{count} active",
   "{count} agent sessions reconnected.": "{count} 件のエージェントセッションが再接続されました。",
   "{count} agent turns": "エージェントのターン {count} 件",

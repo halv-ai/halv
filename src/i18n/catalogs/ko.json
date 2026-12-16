@@ -2503,6 +2503,7 @@
   "{binding} is assigned to {first} and {second}. Change one of them, then save.": "{binding}이(가) {first}와(과) {second}에 모두 지정되어 있습니다. 하나를 변경한 후 저장하세요.",
   "{binding} stays with the terminal. Choose a different shortcut.": "{binding}은(는) 터미널에서 사용합니다. 다른 단축키를 선택하세요.",
   "{completed}/{total}": "{completed}/{total}",
+  "{count} actions": "작업 {count}개",
   "{count} active": "{count} active",
   "{count} agent sessions reconnected.": "에이전트 세션 {count}개가 다시 연결되었습니다.",
   "{count} agent turns": "에이전트 턴 {count}개",

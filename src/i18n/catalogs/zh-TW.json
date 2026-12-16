@@ -2503,6 +2503,7 @@
   "{binding} is assigned to {first} and {second}. Change one of them, then save.": "{binding} 同時指派給 {first} 和 {second}。請修改其中一個後再儲存。",
   "{binding} stays with the terminal. Choose a different shortcut.": "{binding} 保留給終端機使用。請選擇其他快速鍵。",
   "{completed}/{total}": "{completed}/{total}",
+  "{count} actions": "{count} 項操作",
   "{count} active": "{count} active",
   "{count} agent sessions reconnected.": "已重新連線 {count} 個代理工作階段。",
   "{count} agent turns": "{count} 個代理回合",

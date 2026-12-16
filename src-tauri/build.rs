@@ -112,6 +112,7 @@ const APP_COMMANDS: &[&str] = &[
     "chat_approve_last_denied",
     "chat_agent_capabilities",
     "chat_list_turn_diffs",
+    "chat_list_turn_tool_calls",
     "chat_revert_turn",
     "diagnostics_snapshot",
     "diagnostics_boot_history",

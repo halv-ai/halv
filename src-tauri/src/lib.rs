@@ -325,6 +325,7 @@ pub fn run() {
             chat::chat_approve_last_denied,
             chat::chat_agent_capabilities,
             chat::chat_list_turn_diffs,
+            chat::chat_list_turn_tool_calls,
             chat::chat_revert_turn,
             diagnostics::diagnostics_snapshot,
             diagnostics::diagnostics_boot_history,

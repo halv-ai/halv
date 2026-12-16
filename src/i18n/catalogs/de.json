@@ -2503,6 +2503,7 @@
   "{binding} is assigned to {first} and {second}. Change one of them, then save.": "{binding} ist {first} und {second} zugewiesen. Ändere eines davon und speichere dann.",
   "{binding} stays with the terminal. Choose a different shortcut.": "{binding} bleibt dem Terminal vorbehalten. Wähle ein anderes Tastenkürzel.",
   "{completed}/{total}": "{completed}/{total}",
+  "{count} actions": "{count} Aktionen",
   "{count} active": "{count} active",
   "{count} agent sessions reconnected.": "{count} Agent-Sitzungen wieder verbunden.",
   "{count} agent turns": "{count} Agent-Durchläufe",

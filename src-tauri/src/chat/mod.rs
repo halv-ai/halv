@@ -20,7 +20,11 @@ use crate::{
     projects,
     savings::dollars::{self, PricedSavings, PromptRates, SavedTokens},
     sidecar::{halv_managed_listener_port, ProjectSavingsTotals, SidecarManager, SidecarStatus},
-    storage::{self, NewMessage, NewMessageAttachment, Storage, StoredMessage},
+    storage::{
+        self,
+        turn_tool_calls::{keep_tail, ToolCallFinish, ToolCallStart, SAVED_OUTPUT_TAIL_CHARS},
+        NewMessage, NewMessageAttachment, Storage, StoredMessage,
+    },
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::{Local, TimeZone, Utc};
@@ -358,6 +362,22 @@ struct InFlightRequest {
     revert_reserved: AtomicBool,
     workspace_key: Option<String>,
     crux_savings: Mutex<CruxSavingsMeter>,
+    /// The end of the output of each running tool call, by call ID. The
+    /// result of the call saves it, so a streamed line is not a disk write.
+    tool_output_tails: Mutex<HashMap<String, ToolOutputTail>>,
+}
+
+#[derive(Debug, Default)]
+struct ToolOutputTail {
+    text: String,
+    truncated: bool,
+}
+
+impl ToolOutputTail {
+    fn push(&mut self, text: &str) {
+        self.text.push_str(text);
+        self.truncated |= keep_tail(&mut self.text, SAVED_OUTPUT_TAIL_CHARS);
+    }
 }
 
 impl InFlightRequest {
@@ -371,6 +391,7 @@ impl InFlightRequest {
             revert_reserved: AtomicBool::new(false),
             workspace_key,
             crux_savings: Mutex::new(CruxSavingsMeter::default()),
+            tool_output_tails: Mutex::new(HashMap::new()),
         }
     }
 
@@ -551,6 +572,86 @@ impl ChatManager {
             return None;
         }
         request.turn_anchor_message_id()
+    }
+
+    /// Saves a tool event with its running turn. The transcript shows the
+    /// saved calls after the next turn starts and after a restart.
+    fn record_tool_event(&self, storage: &Storage, payload: &ChatDeltaPayload) {
+        if !matches!(
+            payload.kind,
+            ChatDeltaKind::ToolCall | ChatDeltaKind::ToolOutput | ChatDeltaKind::ToolResult
+        ) {
+            return;
+        }
+        // A subagent has its own saved thread. An MCP question can ask for
+        // private data, so Halv does not save it.
+        if matches!(
+            payload.tool_kind.as_deref(),
+            Some("subagent" | "mcp_elicitation")
+        ) {
+            return;
+        }
+        let Some(call_id) = payload.call_id.as_deref() else {
+            return;
+        };
+        let request = self
+            .in_flight
+            .lock()
+            .expect("chat lock poisoned")
+            .get(&payload.conversation_id)
+            .cloned();
+        let Some(request) = request else {
+            return;
+        };
+        let (Some(turn_id), Some(anchor_message_id)) =
+            (request.turn_id(), request.turn_anchor_message_id())
+        else {
+            return;
+        };
+        let mut tails = request
+            .tool_output_tails
+            .lock()
+            .expect("tool output lock poisoned");
+        let saved = match payload.kind {
+            ChatDeltaKind::ToolOutput => {
+                if let Some(text) = payload.tail.as_deref() {
+                    tails.entry(call_id.to_string()).or_default().push(text);
+                }
+                Ok(())
+            }
+            ChatDeltaKind::ToolResult => {
+                let output = tails.remove(call_id).unwrap_or_default();
+                storage.finish_tool_call(ToolCallFinish {
+                    conversation_id: &payload.conversation_id,
+                    turn_id: &turn_id,
+                    call_id,
+                    status: payload.status.as_deref(),
+                    tail: &output.text,
+                    exit_code: payload.exit_code,
+                    wall_time_ms: payload.wall_time_ms,
+                    truncated_output: output.truncated
+                        || payload.truncated_output.unwrap_or_default(),
+                    rtk_route: payload.rtk_route.as_deref(),
+                })
+            }
+            _ => storage.save_tool_call(ToolCallStart {
+                conversation_id: &payload.conversation_id,
+                turn_id: &turn_id,
+                anchor_message_id: &anchor_message_id,
+                call_id,
+                tool_kind: payload.tool_kind.as_deref(),
+                command: payload.command.as_deref(),
+                cwd: payload.cwd.as_deref(),
+                status: payload.status.as_deref(),
+                justification: payload.justification.as_deref(),
+                warning: payload.warning.as_deref(),
+                file_changes: payload.file_changes.as_deref(),
+            }),
+        };
+        // The history is not worth a failed turn.
+        if let Err(error) = saved {
+            eprintln!("Halv could not save a tool call of the turn: {error}");
+        }
     }
 
     fn record_finalization_error(&self, conversation_id: &str, error: &str) {
@@ -1261,6 +1362,11 @@ trait ChatDeltaEmitter {
 
 impl<R: tauri::Runtime> ChatDeltaEmitter for AppHandle<R> {
     fn emit_chat_delta(&self, payload: ChatDeltaPayload) -> Result<(), String> {
+        if let (Some(chat), Some(storage)) =
+            (self.try_state::<ChatManager>(), self.try_state::<Storage>())
+        {
+            chat.record_tool_event(&storage, &payload);
+        }
         self.emit(CHAT_DELTA_EVENT, payload)
             .map_err(|error| format!("failed to emit chat_delta: {error}"))
     }
@@ -4879,6 +4985,16 @@ pub async fn chat_list_turn_diffs(
 ) -> Result<Vec<storage::TurnDiffSummary>, String> {
     storage
         .list_turn_diffs(&conversation_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn chat_list_turn_tool_calls(
+    storage: tauri::State<'_, Storage>,
+    conversation_id: String,
+) -> Result<Vec<storage::turn_tool_calls::TurnToolCall>, String> {
+    storage
+        .list_turn_tool_calls(&conversation_id)
         .map_err(|error| error.to_string())
 }
 
@@ -19146,6 +19262,83 @@ mod tests {
             .ensure_conversation(None, "QA Retry probe", DEFAULT_MODEL, Some(project.id))
             .unwrap();
         (fixture, root, db_path, storage, conversation)
+    }
+
+    #[test]
+    fn the_tool_calls_of_a_turn_stay_after_the_next_turn_starts() {
+        let (fixture, root, _db_path, storage, conversation) = retry_fixture("halv-tool-history");
+        let workspace = root.to_str().map(ToString::to_string);
+        let chat = ChatManager::new();
+        let start = |text: &str| {
+            register_direct_shell_request_in_workspace(
+                &chat,
+                &storage,
+                &conversation,
+                text,
+                DEFAULT_MODEL,
+                workspace.as_deref(),
+            )
+            .unwrap()
+        };
+        let call = |call_id: &str, kind: &str, status: &str| ChatDeltaPayload {
+            call_id: Some(call_id.to_string()),
+            command: Some(format!("run {call_id}")),
+            tool_kind: Some(kind.to_string()),
+            status: Some(status.to_string()),
+            ..ChatDeltaPayload::new(&conversation, ChatDeltaKind::ToolCall)
+        };
+        let output = |call_id: &str, text: String| ChatDeltaPayload {
+            call_id: Some(call_id.to_string()),
+            tail: Some(text),
+            ..ChatDeltaPayload::new(&conversation, ChatDeltaKind::ToolOutput)
+        };
+        let result = |call_id: &str| ChatDeltaPayload {
+            call_id: Some(call_id.to_string()),
+            status: Some("completed".to_string()),
+            exit_code: Some(0),
+            truncated_output: Some(false),
+            ..ChatDeltaPayload::new(&conversation, ChatDeltaKind::ToolResult)
+        };
+
+        let (first_turn, request) = start("First");
+        for payload in [
+            call("long", "shell", "running"),
+            output("long", "a".repeat(SAVED_OUTPUT_TAIL_CHARS)),
+            output("long", "end".to_string()),
+            result("long"),
+            call("question", "mcp_elicitation", "awaiting_approval"),
+            call("helper", "subagent", "running"),
+        ] {
+            chat.record_tool_event(&storage, &payload);
+        }
+        chat.clear_request(&conversation, &request);
+        // No turn runs, so the event has no owner.
+        chat.record_tool_event(&storage, &call("late", "shell", "running"));
+
+        let (second_turn, request) = start("Second");
+        chat.record_tool_event(&storage, &call("stopped", "shell", "running"));
+        chat.clear_request(&conversation, &request);
+
+        let calls = storage.list_turn_tool_calls(&conversation).unwrap();
+        let owners: Vec<_> = calls
+            .iter()
+            .map(|call| (call.call_id.as_str(), call.anchor_message_id.as_str()))
+            .collect();
+        assert_eq!(
+            owners,
+            [
+                ("long", first_turn.as_str()),
+                ("stopped", second_turn.as_str())
+            ]
+        );
+        assert_eq!(calls[0].status, "completed");
+        assert_eq!(calls[0].tail.len(), SAVED_OUTPUT_TAIL_CHARS);
+        assert!(calls[0].tail.ends_with("aend"));
+        assert!(calls[0].truncated_output);
+        assert_eq!(calls[1].status, "running");
+
+        drop(storage);
+        let _ = std::fs::remove_dir_all(fixture);
     }
 
     /// Send writes retry.txt and then fails. Retry writes retry.txt again

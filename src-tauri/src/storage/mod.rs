@@ -19,6 +19,7 @@ use tauri_plugin_dialog::DialogExt;
 pub(crate) mod routing_savings;
 pub(crate) mod savings_dollars;
 pub(crate) mod session_token;
+pub(crate) mod turn_tool_calls;
 mod workspace_tabs;
 
 const DB_FILENAME: &str = "halv.sqlite3";
@@ -4909,7 +4910,7 @@ impl Storage {
         })?;
 
         let mut assistant_ids = Vec::new();
-        let mut user_content = None;
+        let mut user_message = None;
         for row in rows {
             let (id, role, content) = row?;
             if role == "assistant" {
@@ -4917,18 +4918,26 @@ impl Storage {
                 continue;
             }
             if role == "user" {
-                user_content = Some(content);
+                user_message = Some((id, content));
             }
             break;
         }
         drop(statement);
 
-        if assistant_ids.is_empty() || user_content.is_none() {
+        let Some((user_message_id, user_content)) =
+            user_message.filter(|_| !assistant_ids.is_empty())
+        else {
             transaction.commit()?;
             return Ok(None);
-        }
+        };
 
         delete_message_dependents(&transaction, conversation_id, &assistant_ids)?;
+        // The calls belong to the reply that the retry replaces.
+        turn_tool_calls::delete_tool_calls_of_user_message(
+            &transaction,
+            conversation_id,
+            &user_message_id,
+        )?;
         for id in &assistant_ids {
             transaction.execute(
                 "DELETE FROM messages WHERE conversation_id = ?1 AND id = ?2",
@@ -4937,7 +4946,7 @@ impl Storage {
         }
         refresh_conversation_after_message_delete(&transaction, conversation_id)?;
         transaction.commit()?;
-        Ok(user_content)
+        Ok(Some(user_content))
     }
 
     #[cfg(test)]
@@ -5721,7 +5730,7 @@ fn message_attachments_for_conversation(
 
 fn delete_message_dependents(
     connection: &Connection,
-    _conversation_id: &str,
+    conversation_id: &str,
     message_ids: &[String],
 ) -> rusqlite::Result<()> {
     for message_id in message_ids {
@@ -5741,6 +5750,11 @@ fn delete_message_dependents(
         connection.execute(
             "DELETE FROM savings_snapshots WHERE message_id = ?1",
             params![message_id],
+        )?;
+        turn_tool_calls::delete_tool_calls_of_user_message(
+            connection,
+            conversation_id,
+            message_id,
         )?;
     }
     Ok(())
@@ -6673,6 +6687,7 @@ pub(crate) fn run_migrations(connection: &Connection) -> StorageResult<()> {
         apply_agent_session_headroom_route_migration(connection)?;
         apply_agent_session_account_migration(connection)?;
         apply_conversation_subscription_migration(connection)?;
+        turn_tool_calls::apply_turn_tool_calls_migration(connection)?;
         apply_gui_chat_launch_migration(connection)?;
         savings_dollars::apply_savings_dollars_migration(connection)?;
         routing_savings::apply_routing_savings_migration(connection)?;
@@ -12774,7 +12789,7 @@ mod tests {
         let migration_count: i64 = connection
             .query_row("SELECT COUNT(*) FROM migrations", [], |row| row.get(0))
             .expect("migration count should query");
-        assert_eq!(migration_count, 63);
+        assert_eq!(migration_count, 64);
         assert!(column_exists(&connection, "agent_sessions", "account_id").unwrap());
         assert!(
             table_exists(&connection, "task_hierarchies").expect("hierarchy table should exist")

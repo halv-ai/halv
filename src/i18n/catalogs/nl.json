@@ -2503,6 +2503,7 @@
   "{binding} is assigned to {first} and {second}. Change one of them, then save.": "{binding} is toegewezen aan {first} en {second}. Wijzig er een en sla daarna op.",
   "{binding} stays with the terminal. Choose a different shortcut.": "{binding} blijft voor de terminal. Kies een andere sneltoets.",
   "{completed}/{total}": "{completed}/{total}",
+  "{count} actions": "{count} acties",
   "{count} active": "{count} active",
   "{count} agent sessions reconnected.": "{count} agentsessies opnieuw verbonden.",
   "{count} agent turns": "{count} agentbeurten",
