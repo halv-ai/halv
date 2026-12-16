@@ -21,6 +21,11 @@ env:
   LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
+    - On macOS, custom shortcuts that use Option with a letter or a number, such as ⌥⇧Y, now save and work. In 1.3.0, saving one failed with "Invalid keyboard shortcut".
+    - In the keyboard shortcuts panel, a message about a conflict or a terminal key now goes away when you stop recording.
+    - The keyboard shortcuts panel is now translated into Brazilian Portuguese.
+
+    ## 1.3.0
     - Rewind to here, on any of your messages in a conversation (the Actions menu or the bar under the message), loads that message and its attachments back into the composer. Later messages are dimmed, and sending removes them from the conversation; your project files and the agent's session history are not changed. Undo rewind brings back the draft you had before. If Halv closes during a rewind, that draft comes back when you reopen it.
     - Type @ in the composer to mention another conversation of the same project. Each mention becomes a chip, and on send the agent gets a shortened transcript of that conversation as context (up to 8 conversations per message).
     - Custom keyboard shortcuts now apply right away, without reopening terminals. Terminal keys such as Ctrl+C, Ctrl+D or Ctrl+R stay with the terminal and can't be assigned. The panel flags every conflict, including the tab number shortcuts, and Reset all is now Restore defaults. In a focused terminal, ⌘K clears the terminal without also opening the command menu.
