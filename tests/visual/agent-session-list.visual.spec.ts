@@ -78,3 +78,52 @@ test("Agent sessions shows a conversation that continued in the terminal one tim
   await expect(old).toHaveClass(/agent-session-list-row-selected/);
   await expect(page.locator(".agent-sessions-main").getByText("Release checklist").first()).toBeVisible();
 });
+
+// "Open agent terminal" uses the open conversation but starts a new CLI
+// session. It continues nothing, so the ended GUI session keeps its row.
+test("a new terminal in the same conversation keeps the row of an ended GUI session", async ({ page }) => {
+  await page.goto("/ux-audit.html?scenario=normal&ghostty=off");
+  const row = page.locator(".group button", { hasText: "Audit agent refactor" }).first();
+  await row.waitFor({ timeout: 30_000 });
+  await row.click();
+  await page.evaluate(async () => {
+    // @ts-expect-error The dev server serves the source module.
+    const { ipc } = await import("/src/ipc.ts");
+    // @ts-expect-error The dev server serves the source module.
+    const { agentSessionStore } = await import("/src/agentSessions.ts");
+    const title = "Audit agent refactor";
+    const conversation = (await ipc.storage.listConversations())
+      .find((item: { title: string }) => item.title === title);
+    const ended = {
+      id: "gui-ended", agentKind: "codex", laneKind: "codexChatGpt", mode: "gui",
+      projectId: 1, conversationId: conversation.id, conversationTitle: title,
+      model: "gpt-5.6-sol", cwd: "/tmp/audit", pid: 41, status: "exited",
+      cliSessionId: "gui-ended-thread",
+      createdAt: "2026-08-16T12:00:00Z", lastActiveAt: "2026-08-16T12:00:00Z",
+    };
+    const list = ipc.agent.sessionList;
+    ipc.agent.sessionList = async (...args: unknown[]) => [{ ...ended }, ...await list(...args)];
+    await agentSessionStore.refreshSessions();
+  });
+
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Agent sessions", exact: true }).click();
+  const overlay = page.locator(".agent-sessions-overlay");
+  const rows = overlay.locator(".agent-session-list").getByRole("listitem")
+    .filter({ hasText: "Audit agent refactor" });
+  await expect(rows).toHaveCount(1);
+
+  await overlay.getByRole("button", { name: /Open agent terminal/ }).click();
+  const form = overlay.locator(".agent-session-new-form");
+  await form.locator(".agent-session-agent-card", { hasText: "Codex" }).click();
+  await form.getByRole("button", { name: "Open terminal", exact: true }).click();
+  await expect(form).toHaveCount(0);
+
+  await expect(rows).toHaveCount(2);
+  // The new terminal has the selection. The old session still opens.
+  const old = rows.filter({ has: page.getByTitle("Session stopped", { exact: true }) });
+  await expect(old).toHaveCount(1);
+  await expect(old).not.toHaveClass(/agent-session-list-row-selected/);
+  await old.locator(".agent-session-list-select").click();
+  await expect(old).toHaveClass(/agent-session-list-row-selected/);
+});

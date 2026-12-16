@@ -1906,8 +1906,9 @@ function findPendingToolIndex(
 }
 
 /** The session that continued an ended GUI session: the newest later session
- *  of the same agent in the same conversation. "Continue in terminal" ends
- *  the GUI session and starts this one. */
+ *  that resumed its CLI session. "Continue in terminal" ends the GUI session
+ *  and starts this one. A new terminal in the same conversation has another
+ *  CLI session, so it continues nothing. */
 function replacementEntry(
   entry: AgentSessionEntry,
   entries: AgentSessionEntry[],
@@ -1916,6 +1917,7 @@ function replacementEntry(
   if (
     session.mode !== "gui" ||
     !session.conversationId ||
+    !session.cliSessionId ||
     (session.status !== "exited" && session.status !== "failed")
   ) {
     return null;
@@ -1925,6 +1927,7 @@ function replacementEntry(
     if (
       other.session.conversationId === session.conversationId &&
       other.session.agentKind === session.agentKind &&
+      other.session.cliSessionId === session.cliSessionId &&
       Date.parse(other.session.createdAt) > Date.parse(newest.session.createdAt)
     ) {
       newest = other;

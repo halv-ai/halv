@@ -623,7 +623,17 @@ test("lists a conversation that continued in the terminal one time", () => {
   const unrelated = rows(gui, other);
   assert.deepEqual([...unrelated.ids].sort(), ["gui", "terminal"]);
   assert.equal(unrelated.select("gui"), "gui");
+  // A new terminal or a new GUI session in the same conversation does not
+  // resume the old CLI session, so it continues nothing.
+  for (const mode of ["terminal_embedded", "terminal_ghostty", "gui"] as const) {
+    for (const cliSessionId of ["new-session", null, undefined]) {
+      const fresh = rows(gui, { ...terminal, mode, cliSessionId });
+      assert.deepEqual([...fresh.ids].sort(), ["gui", "terminal"]);
+      assert.equal(fresh.select("gui"), "gui");
+    }
+  }
   for (const [old, later] of [
+    [{ ...gui, cliSessionId: null }, { ...terminal, cliSessionId: null }],
     [{ ...gui, conversationId: null }, { ...terminal, conversationId: null }],
     [{ ...gui, status: "waiting_input" as const }, terminal],
     [gui, { ...terminal, agentKind: "codex" as const }],
