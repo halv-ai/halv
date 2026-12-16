@@ -498,6 +498,63 @@ test("PageUp during a reply lets the reader go", async ({ page }) => {
   expect(await fromEnd(target)).toBeGreaterThan(96);
 });
 
+// Sends a small delta each 100 ms, so every move comes right after an update.
+async function streamSmallDeltas(page: Page, conversationId: string) {
+  await page.evaluate(async (id) => {
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const { emitHarnessEvent } = await import(modulePath);
+    let count = 0;
+    window.setInterval(() => {
+      count += 1;
+      void emitHarnessEvent("chat_delta", {
+        conversationId: id, kind: "delta", text: `word${count} `,
+      });
+    }, 100);
+  }, conversationId);
+  await expect(page.getByText("word3 ")).toBeAttached();
+}
+
+test("Shift+Tab during a reply keeps the focused control in view", async ({ page }) => {
+  const { card, conversationId, jump, target } = await runCommands(page);
+  await card("pnpm test").locator("summary").focus();
+  await streamSmallDeltas(page, conversationId);
+
+  const offScreen: string[] = [];
+  let inTranscript = 0;
+  for (let press = 1; press <= 12; press += 1) {
+    await page.keyboard.press("Shift+Tab");
+    // Two or more updates come before the place is read.
+    await page.waitForTimeout(250);
+    const focus = await target.evaluate((node) => {
+      const control = document.activeElement;
+      if (!control || !node.contains(control)) return null;
+      const view = node.getBoundingClientRect();
+      const box = control.getBoundingClientRect();
+      return {
+        name: control.getAttribute("aria-label") ?? control.textContent?.slice(0, 40),
+        visible: box.bottom > view.top && box.top < view.bottom,
+      };
+    });
+    if (!focus) continue;
+    inTranscript += 1;
+    if (!focus.visible) offScreen.push(`${press}: ${focus.name}`);
+  }
+  expect(inTranscript).toBeGreaterThan(6);
+  expect(offScreen).toEqual([]);
+  await expect(jump).toBeVisible();
+  expect(await fromEnd(target)).toBeGreaterThan(96);
+});
+
+test("Find in task goes to its match during a reply", async ({ page }) => {
+  const { conversationId, jump } = await runCommands(page);
+  await streamSmallDeltas(page, conversationId);
+  await page.keyboard.press("ControlOrMeta+f");
+  await page.getByRole("textbox", { name: "Find in task" }).fill("root HTML entry");
+  await page.waitForTimeout(300);
+  await expect(page.locator("[data-task-find-current]")).toBeInViewport({ timeout: 1 });
+  await expect(jump).toBeVisible();
+});
+
 // The browser can move the place up on its own right after an update. That is
 // not the reader, so it must not end the follow.
 test("a move up that the page makes after Copy keeps the follow", async ({ page }) => {

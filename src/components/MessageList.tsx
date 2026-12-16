@@ -126,8 +126,9 @@ const READER_SCROLL_INPUT_MS = 1000;
 const PAGE_CHANGE_MS = 250;
 // The stored reply and the footer come this soon after the end of the turn.
 const TURN_END_MS = 2000;
+// Tab moves the focus, and the browser scrolls the focused control into view.
 const READER_SCROLL_INPUTS = new Set([
-  " ", "ArrowDown", "ArrowUp", "End", "Home", "PageDown", "PageUp",
+  " ", "ArrowDown", "ArrowUp", "End", "Home", "PageDown", "PageUp", "Tab",
 ]);
 
 export function MessageList({
@@ -667,7 +668,8 @@ export function MessageList({
         window.setTimeout(settleReaderAction);
       }}
       onPointerDown={(event) => {
-        if (event.target === event.currentTarget) {
+        // The scrollbar, or the middle button that pans on Windows and Linux.
+        if (event.target === event.currentTarget || event.button === 1) {
           readerHoldsScrollbar.current = true;
         }
       }}
