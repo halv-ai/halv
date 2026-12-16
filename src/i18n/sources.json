@@ -2511,6 +2511,7 @@
   "{binding} is assigned to {first} and {second}. Change one of them, then save.",
   "{binding} stays with the terminal. Choose a different shortcut.",
   "{completed}/{total}",
+  "{count} actions",
   "{count} active",
   "{count} agent sessions reconnected.",
   "{count} agent turns",

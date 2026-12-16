@@ -2508,6 +2508,7 @@
   "{binding} is assigned to {first} and {second}. Change one of them, then save.": "{binding} está asignado a {first} y a {second}. Cambia uno de ellos y guarda.",
   "{binding} stays with the terminal. Choose a different shortcut.": "{binding} queda reservado para el terminal. Elige otro atajo.",
   "{completed}/{total}": "{completed}/{total}",
+  "{count} actions": "{count} acciones",
   "{count} active": "{count} active",
   "{count} agent sessions reconnected.": "{count} sesiones de agentes reconectadas.",
   "{count} agent turns": "{count} turnos de agentes",

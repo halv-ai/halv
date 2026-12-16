@@ -120,6 +120,7 @@
     "allow-chat-approve-last-denied",
     "allow-chat-agent-capabilities",
     "allow-chat-list-turn-diffs",
+    "allow-chat-list-turn-tool-calls",
     "allow-chat-revert-turn",
     "allow-diagnostics-snapshot",
     "allow-diagnostics-boot-history",

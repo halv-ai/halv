@@ -10,6 +10,7 @@ import {
   type TokenUsage,
   type ToolCallUi,
   type TurnDiffSummary,
+  type TurnToolCall,
   type UiMessage,
 } from "./types.ts";
 
@@ -37,6 +38,8 @@ export type TurnState = {
 
 export type ConversationTurnStoreState = {
   toolCallsByConversation: Record<string, ToolCallUi[]>;
+  // The saved calls of all the turns. The live calls above are of one turn.
+  savedToolCallsByConversation: Record<string, TurnToolCall[]>;
   reasoningByConversation: Record<string, string>;
   turnDiffsByConversation: Record<string, TurnDiffSummary[]>;
   taskPlansByConversation: Record<string, TaskPlan>;
@@ -151,6 +154,7 @@ export type ConversationTurnStore = ReturnType<
 export function emptyConversationTurnStoreState(): ConversationTurnStoreState {
   return {
     toolCallsByConversation: {},
+    savedToolCallsByConversation: {},
     reasoningByConversation: {},
     turnDiffsByConversation: {},
     taskPlansByConversation: {},
@@ -1011,6 +1015,17 @@ export function createConversationTurnStore({
         ...state,
         toolCallsByConversation: resolveUpdater(
           state.toolCallsByConversation,
+          updater,
+        ),
+      });
+    },
+    setSavedToolCallsByConversation(
+      updater: StateUpdater<Record<string, TurnToolCall[]>>,
+    ) {
+      commit({
+        ...state,
+        savedToolCallsByConversation: resolveUpdater(
+          state.savedToolCallsByConversation,
           updater,
         ),
       });

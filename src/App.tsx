@@ -158,6 +158,7 @@ import { notify, notifyTerminalPane } from "./notifications";
 import { confirmDialog, promptDialog } from "./dialogs";
 import { offerCruxIndexApproval } from "./cruxIndexApproval";
 import { mergePersistedMessagesWithStream } from "./messageStream";
+import { withoutToolCallsOfMessage } from "./turnToolCalls";
 import { completedTurnCount } from "./compaction";
 import { promptHistory } from "./promptHistory";
 import {
@@ -521,6 +522,7 @@ import {
   type WorkspaceHandoffResult,
   type WorkspaceOverview,
   type WorkspaceStatus,
+  type TurnToolCall,
 } from "./types";
 
 const ONBOARDING_REPLAY_ENABLED = onboardingReplayEnabled();
@@ -832,6 +834,8 @@ function elementIntersectsViewport(element: Element) {
     rect.left < window.innerWidth
   );
 }
+
+const EMPTY_SAVED_TOOL_CALLS: TurnToolCall[] = [];
 
 function removeTrailingAssistantMessages(messages: UiMessage[]) {
   const next = [...messages];
@@ -1909,6 +1913,7 @@ function App() {
     reasoningByConversation,
     runningConversationIds,
     taskPlansByConversation,
+    savedToolCallsByConversation,
     toolCallsByConversation,
     turnDiffsByConversation,
     unviewedConversationIds,
@@ -1917,6 +1922,7 @@ function App() {
     setCompactionsByConversation,
     setPendingApprovals,
     setReasoningByConversation,
+    setSavedToolCallsByConversation,
     setTaskPlansByConversation,
     setToolCallsByConversation,
     setTurnDiffsByConversation,
@@ -5556,6 +5562,9 @@ function App() {
   const toolCalls = currentConversationId
     ? (toolCallsByConversation[currentConversationId] ?? [])
     : [];
+  const savedToolCalls = currentConversationId
+    ? (savedToolCallsByConversation[currentConversationId] ?? EMPTY_SAVED_TOOL_CALLS)
+    : EMPTY_SAVED_TOOL_CALLS;
   const taskPlan = currentConversationId
     ? (taskPlansByConversation[currentConversationId] ?? null)
     : null;
@@ -6097,6 +6106,7 @@ function App() {
       const [
         rows,
         persistedTurnDiffs,
+        persistedToolCalls,
         persistedTaskPlan,
         persistedSubagents,
         persistedCompaction,
@@ -6107,6 +6117,11 @@ function App() {
         }),
         ipc.chat.listTurnDiffs({
           conversationId,
+        }),
+        // The messages must open also when the command history does not load.
+        ipc.chat.listTurnToolCalls({ conversationId }).catch((error) => {
+          console.error("Command history load failed", error);
+          return null;
         }),
         ipc.storage.getConversationTaskPlan({
           conversationId,
@@ -6161,6 +6176,12 @@ function App() {
         conversationId,
         persistedTurnDiffs,
       );
+      if (persistedToolCalls) {
+        setSavedToolCallsByConversation((current) => ({
+          ...current,
+          [conversationId]: persistedToolCalls,
+        }));
+      }
       setTaskPlansByConversation((current) => {
         const next = { ...current };
         if (persistedTaskPlan) {
@@ -9470,6 +9491,16 @@ function App() {
       return next;
     });
     if (regenerateIsVisible()) {
+      const retriedMessage = [...messages]
+        .reverse()
+        .find((item) => item.role === "user");
+      setSavedToolCallsByConversation((current) => ({
+        ...current,
+        [conversationId]: withoutToolCallsOfMessage(
+          current[conversationId] ?? [],
+          retriedMessage?.id ?? null,
+        ),
+      }));
       setMessages((current) => removeTrailingAssistantMessages(current));
     }
 
@@ -9766,6 +9797,11 @@ function App() {
         return next;
       });
       setPendingApprovals((current) => {
+        const next = { ...current };
+        delete next[conversationId];
+        return next;
+      });
+      setSavedToolCallsByConversation((current) => {
         const next = { ...current };
         delete next[conversationId];
         return next;
@@ -13799,6 +13835,7 @@ function App() {
                     streaming={streaming}
                     subagents={subagents}
                     taskPlan={taskPlan}
+                    savedToolCalls={savedToolCalls}
                     toolCalls={toolCalls}
                     turnStartedAt={
                       selectedIsForegroundTurn ? turnStartedAt : null

@@ -1441,6 +1441,13 @@ export type ToolCallUi = {
   elicitationUrl?: string;
 };
 
+// A saved call of a turn. Rust keeps it with the user message of the turn.
+export type TurnToolCall = ToolCallUi & {
+  turnId: string;
+  anchorMessageId: string;
+  createdAt: string;
+};
+
 export type McpElicitationValue = string | number | boolean | string[];
 
 export type McpElicitationField = {
