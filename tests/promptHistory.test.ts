@@ -19,6 +19,15 @@ test("the prompt history has the user's texts without blanks or repeats in a row
   ]);
 });
 
+test("a message without a mentions field gets its files from the text", () => {
+  const text = "Check @{src/lib.rs} and @{docs/a b.md} later";
+  const expected = ["src/lib.rs", "docs/a b.md"];
+  const history = promptHistory([{ role: "user", content: text }]);
+  assert.deepEqual(history, [{ text, mentions: expected }]);
+  assert.deepEqual(stepPromptRecall(history, null, "", "older")!.entry.mentions, expected);
+  assert.deepEqual(promptHistory([{ role: "user", content: text, mentions: null }]), history);
+});
+
 test("the arrows walk to the oldest text and back to an empty draft", () => {
   const third = stepPromptRecall(entries, null, "", "older")!;
   assert.deepEqual(third, { recall: { index: 2, text: "Third" }, entry: entries[2] });

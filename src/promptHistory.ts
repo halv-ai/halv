@@ -1,3 +1,4 @@
+import { mentionPathsInText } from "./draftStash.ts";
 import type { StoredMessage } from "./types";
 
 export type PromptHistoryEntry = {
@@ -16,7 +17,8 @@ export function promptHistory(
   for (const { role, content, mentions } of messages) {
     const text = content.trim();
     if (role !== "user" || !text || entries[entries.length - 1]?.text === text) continue;
-    entries.push({ text, mentions: mentions ?? [] });
+    // The local copy of a message that was just sent has no mentions field.
+    entries.push({ text, mentions: mentions ?? mentionPathsInText(text) });
   }
   return entries;
 }
