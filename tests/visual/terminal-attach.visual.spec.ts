@@ -175,7 +175,9 @@ test("a missing xterm replay callback times out and releases the shell", async (
 
 test("a callback from a replaced xterm cannot drain or complete the new replay", async ({ page }) => {
   const { pane, state } = await startReplayProbe(page);
-  // A new shortcut map recreates xterm within the same React pane.
+  // A saved view that becomes live again recreates xterm within the same React pane.
+  await page.evaluate(() => Reflect.get(window, "__terminalReplayProbe").render("Saved output"));
+  await expect(pane.getByText("Opening terminal…", { exact: true })).toHaveCount(0);
   await page.evaluate(() => Reflect.get(window, "__terminalReplayProbe").render());
   await expect.poll(async () => (await state()).pending).toBe(2);
   await page.evaluate(async () => {
