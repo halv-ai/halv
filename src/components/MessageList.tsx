@@ -191,8 +191,11 @@ export function MessageList({
       message.streaming &&
       message.content.trim().length > 0,
   );
+  // A subagent has no card here and can run for minutes, so it must not hide
+  // the indicator of the main agent.
   const toolRunning = stableToolCalls.some(
-    (toolCall) => toolCall.status === "running",
+    (toolCall) =>
+      toolCall.status === "running" && !isSubagentActivityToolCall(toolCall),
   );
   const showThinkingIndicator =
     streaming &&

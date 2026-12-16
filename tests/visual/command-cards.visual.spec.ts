@@ -79,6 +79,24 @@ test("a failed command shows its exit code and keeps its place", async ({ page }
   expect(await commands.allTextContents()).toEqual(before);
 });
 
+test("a running command hides the thinking indicator, a running subagent does not", async ({ page }) => {
+  const conversationId = await openHeldTurn(page);
+  const thinking = page.getByText(/^Thinking · \d+s$/);
+  await emit(
+    page,
+    conversationId,
+    { kind: "tool_call", callId: "agent", toolKind: "subagent", command: "/root/review", status: "running" },
+    { kind: "tool_result", callId: "lint", status: "completed", exitCode: 0, wallTimeMs: 900 },
+  );
+  await expect(card(page, "pnpm lint").locator("[data-command-time=final]")).toBeVisible();
+  await expect(thinking).toBeHidden();
+
+  await emit(page, conversationId, {
+    kind: "tool_result", callId: "test", status: "completed", exitCode: 0, wallTimeMs: 1_200,
+  });
+  await expect(thinking).toBeVisible();
+});
+
 test("an open card follows its output until the reader moves up", async ({ page }) => {
   const conversationId = await openHeldTurn(page);
   const lint = card(page, "pnpm lint");
