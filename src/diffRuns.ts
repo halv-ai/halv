@@ -35,6 +35,22 @@ function lineKind(line: string, inHunk: boolean): DiffRun["kind"] {
   return "context";
 }
 
+/**
+ * The changed lines of one file card of a turn, or null when the card does not
+ * hold them. Until version 1.3.1, Halv wrote a changed file as all its old
+ * lines and then all its new lines, with no `diff --git` line. A count of that
+ * card would show a small change as the whole file. Halv also omits the lines
+ * of a large file.
+ */
+export function turnDiffCounts(
+  diff: string,
+  runs: readonly DiffRun[],
+): DiffCounts | null {
+  if (/^(Halv omitted |@@ -0,0 \+0,0 @@$)/m.test(diff)) return null;
+  if (/^--- a\/.*\n\+\+\+ b\//.test(diff)) return null;
+  return diffCounts(runs);
+}
+
 export function diffCounts(runs: readonly DiffRun[]): DiffCounts {
   const lines = (kind: DiffRun["kind"]) =>
     runs.reduce(

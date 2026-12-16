@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::process::Command;
 use std::process::Stdio;
+use std::time::Instant;
 
 const MAX_GIT_PATH_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 
@@ -293,6 +294,7 @@ pub(super) fn shell_turn_diff(
     let mut diff = String::new();
     let mut changed_paths = Vec::new();
     let mut failures = Vec::new();
+    let deadline = exec::apply_patch::diff_deadline();
 
     for path in candidates {
         let absolute_path = match exec::resolve_workspace_path(cwd, &path) {
@@ -385,7 +387,7 @@ pub(super) fn shell_turn_diff(
             after_exists: Some(after_exists),
             after_sha256,
         };
-        append_shell_file_diff(cwd, &snapshot, &post_fingerprint, &mut diff);
+        append_shell_file_diff(cwd, &snapshot, &post_fingerprint, &mut diff, deadline);
         snapshots.push(snapshot);
     }
 
@@ -742,6 +744,7 @@ fn append_shell_file_diff(
     snapshot: &FileSnapshot,
     postimage: &FileFingerprint,
     output: &mut String,
+    deadline: Instant,
 ) {
     const ADDITIONAL_OMITTED: &str =
         "Halv omitted additional file diffs because the rendered diff reached its safety limit.\n";
@@ -767,12 +770,14 @@ fn append_shell_file_diff(
         after.as_deref(),
         after_exists,
         force_omitted,
+        deadline,
     );
     if output.len().saturating_add(file_diff.len()) <= exec::apply_patch::MAX_RENDERED_DIFF_BYTES {
         output.push_str(&file_diff);
         return;
     }
-    let placeholder = exec::apply_patch::render_file_diff(cwd, snapshot, None, after_exists, true);
+    let placeholder =
+        exec::apply_patch::render_file_diff(cwd, snapshot, None, after_exists, true, deadline);
     if output.len().saturating_add(placeholder.len()) <= exec::apply_patch::MAX_RENDERED_DIFF_BYTES
     {
         output.push_str(&placeholder);
@@ -1144,6 +1149,39 @@ mod tests {
         exec::apply_patch::restore_snapshots(&root, &turn_diff.snapshots, &roots)
             .expect("clean tracked file should restore");
         assert_eq!(std::fs::read(&tracked_path).unwrap(), b"before\n");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn shell_turn_diff_shows_only_the_changed_line_of_a_long_file() {
+        let root =
+            std::env::temp_dir().join(format!("halv-shell-one-line-{}", storage::new_uuid_v4()));
+        init_git_repo(&root);
+        let tracked_path = root.join("tracked.txt");
+        let before = (1..=300)
+            .map(|line| format!("line {line}\n"))
+            .collect::<String>();
+        std::fs::write(&tracked_path, &before).expect("tracked file should write");
+        run_git(&root, &["add", "tracked.txt"]);
+        run_git(&root, &["commit", "-m", "initial"]);
+        let root_string = root.to_string_lossy().to_string();
+        let preimages = snapshot_git_shell_preimages(&root_string);
+
+        std::fs::write(&tracked_path, before.replace("line 150\n", "changed\n"))
+            .expect("tracked file should update");
+        let turn_diff = shell_turn_diff(&root_string, preimages)
+            .expect("shell diff should build")
+            .expect("shell diff should exist");
+
+        assert!(
+            turn_diff.diff.ends_with(
+                "@@ -147,7 +147,7 @@\n line 147\n line 148\n line 149\n-line 150\n+changed\n \
+                 line 151\n line 152\n line 153\n"
+            ),
+            "{}",
+            turn_diff.diff
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }

@@ -15,7 +15,7 @@ import {
   turnReviewScope,
 } from "../reviewComments";
 import { reviewRows } from "../reviewRows";
-import { diffCounts, diffRuns, type DiffCounts, type DiffRun } from "../diffRuns";
+import { diffRuns, turnDiffCounts, type DiffCounts, type DiffRun } from "../diffRuns";
 import { ReviewDiffLines } from "./ReviewDiffLines";
 import { copyText } from "../clipboard";
 import { useT, type Translate } from "../i18n/runtime";
@@ -1701,15 +1701,16 @@ function TurnDiffGroup({
       .flatMap((diff, index) => splitDiffPayload(diff, index, t))
       .map((card) => {
         const runs = diffRuns(card.diff);
-        return { ...card, runs, counts: diffCounts(runs) };
+        return { ...card, runs, counts: turnDiffCounts(card.diff, runs) };
       }),
     [turnDiff.diffs, t],
   );
+  // With one unknown file, the sum would look like the whole turn.
   const turnCounts = useMemo(
-    () => fileCards.reduce((sum, { counts }) => ({
+    () => fileCards.reduce<DiffCounts | null>((sum, { counts }) => sum && counts && {
       additions: sum.additions + counts.additions,
       deletions: sum.deletions + counts.deletions,
-    }), NO_CHANGES),
+    }, NO_CHANGES),
     [fileCards],
   );
   const reviewable = useMemo(
@@ -1881,8 +1882,8 @@ const DiffRunsText = memo(function DiffRunsText({ runs }: { runs: readonly DiffR
   );
 });
 
-function DiffCountsLabel({ counts }: { counts: DiffCounts }) {
-  if (counts.additions === 0 && counts.deletions === 0) return null;
+function DiffCountsLabel({ counts }: { counts: DiffCounts | null }) {
+  if (!counts || (counts.additions === 0 && counts.deletions === 0)) return null;
   return (
     <span className="ml-2 whitespace-nowrap font-mono text-meta font-normal" data-diff-counts="">
       <span className="diff-count-add">+{counts.additions}</span>{" "}
@@ -1893,7 +1894,7 @@ function DiffCountsLabel({ counts }: { counts: DiffCounts }) {
 
 function FileDiffDetails({ children, counts, label }: {
   children: ReactNode;
-  counts: DiffCounts;
+  counts: DiffCounts | null;
   label: string;
 }) {
   return (

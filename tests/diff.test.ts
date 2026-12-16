@@ -324,3 +324,16 @@ test("resets the word-diff budget for each parse call", () => {
   const [file] = parseUnifiedDiff(fileA);
   assert.notEqual(file.hunks[0].lines[0].segments, undefined);
 });
+
+test("gives each diff of a file that changes two times its own ids", () => {
+  const edit = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n";
+  const files = parseUnifiedDiff(edit + edit);
+  const ids = files.flatMap((file) => [
+    file.id,
+    ...file.hunks.flatMap((hunk) => [hunk.id, ...hunk.lines.map((line) => line.id)]),
+  ]);
+
+  assert.deepEqual(files.map((file) => file.path), ["a.ts", "a.ts"]);
+  assert.equal(files[0].id, "a.ts");
+  assert.equal(new Set(ids).size, ids.length);
+});
