@@ -805,10 +805,7 @@ function EmptyThreadState({
   const t = useT();
   const suggestions = [
     { label: t("Explain this repo"), value: "Explain this repo" },
-    {
-      label: t("Ship the auth refactor"),
-      value: "/goal ship the auth refactor",
-    },
+    { label: t("Review my changes"), value: "Review my uncommitted changes" },
     { label: t("Fix the failing test"), value: "Fix the failing test" },
   ];
 
