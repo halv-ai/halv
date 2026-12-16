@@ -1,4 +1,5 @@
 import {
+  Component,
   memo,
   useCallback,
   useEffect,
@@ -19,7 +20,9 @@ import { ReviewDiffLines } from "./ReviewDiffLines";
 import { copyText } from "../clipboard";
 import {
   nextTranscriptFollow,
+  shrankToTranscriptEnd,
   showTranscriptJump,
+  TRANSCRIPT_END_SLACK_PX,
   type TranscriptGeometry,
 } from "../transcriptFollow";
 import { useT, type Translate } from "../i18n/runtime";
@@ -184,6 +187,11 @@ export function MessageList({
   // A click on a control in the transcript that can still open a card, or that
   // opened the card the reader now reads. Growth after it is not a follow.
   const readerActed = useRef(false);
+  // The click is over, but nothing has looked at what it opened yet.
+  const readerActionOpen = useRef(false);
+  // The content height at the click. A reply delta can be on the page and not
+  // followed yet, so only growth after the click can come from the reader.
+  const heightAtReaderAction = useRef(0);
   // The content height that the follow has already handled.
   const contentHeight = useRef(0);
   const pinnedToBottom = useRef(true);
@@ -308,7 +316,16 @@ export function MessageList({
       event.target.closest("summary, button, a, [role=button]")
     ) {
       readerActed.current = true;
+      readerActionOpen.current = true;
+      heightAtReaderAction.current = contentRef.current?.offsetHeight ?? 0;
     }
+  }
+
+  // Whether the click opened something that pushed the end out of reach. A
+  // press that opens nothing, such as Copy, a link or Allow, adds no height.
+  function readerPushedEnd() {
+    const height = contentRef.current?.offsetHeight ?? 0;
+    return height - heightAtReaderAction.current >= TRANSCRIPT_END_SLACK_PX;
   }
 
   // An opened card can push the end away with no scroll event. The reader then
@@ -316,6 +333,7 @@ export function MessageList({
   function releaseFollowAfterReaderAction() {
     const scroller = scrollerRef.current;
     if (!scroller || !pinnedToBottom.current || !readerActed.current) return;
+    if (!readerPushedEnd()) return;
     const current = readGeometry(scroller);
     if (!showTranscriptJump({ following: false, current })) return;
     geometryRef.current = current;
@@ -324,14 +342,29 @@ export function MessageList({
     setShowJump(true);
   }
 
-  // Runs when the click is over and its card, if any, is open. With the end
+  // Runs when the click is over and its card, if any, is open: before the next
+  // update changes the page, or in a timer when no update comes. With the end
   // still in reach, the next growth comes from the reply, not from the reader.
   function settleReaderAction() {
+    if (!readerActionOpen.current) return;
+    readerActionOpen.current = false;
     releaseFollowAfterReaderAction();
     if (!pinnedToBottom.current) return;
     readerActed.current = false;
     // The resize observer can still report a small card. It must not move it.
     contentHeight.current = contentRef.current?.offsetHeight ?? 0;
+  }
+
+  // An update that makes the transcript shorter, such as an approval card that
+  // goes away, moves the place up. Note it now: a longer update can come before
+  // the scroll event, and the event would then look like a move by the reader.
+  function noteShorterTranscript() {
+    const scroller = scrollerRef.current;
+    if (!scroller || !pinnedToBottom.current) return;
+    const current = readGeometry(scroller);
+    if (shrankToTranscriptEnd(geometryRef.current, current)) {
+      geometryRef.current = current;
+    }
   }
 
   function updatePinnedState() {
@@ -532,6 +565,7 @@ export function MessageList({
       onScroll={updatePinnedState}
       ref={scrollerRef}
     >
+      <AroundUpdate after={noteShorterTranscript} before={settleReaderAction} />
       <div
         ref={contentRef}
         className={`mx-auto flex max-w-4xl flex-col gap-2.5 ${
@@ -606,6 +640,22 @@ export function MessageList({
       ) : null}
     </div>
   );
+}
+
+// Function components have no hook that runs before React changes the page.
+class AroundUpdate extends Component<{ after: () => void; before: () => void }> {
+  getSnapshotBeforeUpdate() {
+    this.props.before();
+    return null;
+  }
+
+  componentDidUpdate() {
+    this.props.after();
+  }
+
+  render() {
+    return null;
+  }
 }
 
 function readGeometry(scroller: HTMLElement): TranscriptGeometry {

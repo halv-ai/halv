@@ -14,6 +14,18 @@ export function distanceFromTranscriptEnd(geometry: TranscriptGeometry) {
   return geometry.scrollHeight - geometry.top - geometry.clientHeight;
 }
 
+// Whether shorter content moved the position up, with the end still in view.
+export function shrankToTranscriptEnd(
+  previous: TranscriptGeometry,
+  current: TranscriptGeometry,
+) {
+  return (
+    current.scrollHeight < previous.scrollHeight &&
+    current.top < previous.top &&
+    distanceFromTranscriptEnd(current) <= 1
+  );
+}
+
 // Whether the transcript still follows the end after a scroll event.
 export function nextTranscriptFollow(input: {
   following: boolean;

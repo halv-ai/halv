@@ -247,37 +247,189 @@ for (const [name, press] of Object.entries(PRESSES)) {
 }
 
 // A fast command answers in the frame of the press, before the follow runs.
-test("the chat follows the output that comes right after Allow", async ({ page }) => {
-  const { conversationId, emit, jump, lines, target } = await runCommands(page);
-  const approval = page.locator('[data-approval-card="current"]');
-  await emit({
-    kind: "tool_call", callId: "push", toolKind: "shell", command: "git push", cwd: "/tmp/halv", status: "awaiting_approval",
+const ANSWERS = {
+  "in the same task as Allow": "same-task",
+  "right after Allow": "next-task",
+  // The chat gets shorter, which moves the place up, and then longer than
+  // before. The scroll event comes after both.
+  "after the approval card is gone": "card-gone",
+} as const;
+
+for (const [name, timing] of Object.entries(ANSWERS)) {
+  test(`the chat follows the output that comes ${name}`, async ({ page }) => {
+    const { conversationId, emit, jump, lines, target } = await runCommands(page);
+    const approval = page.locator('[data-approval-card="current"]');
+    await emit({
+      kind: "tool_call", callId: "push", toolKind: "shell", command: "git push", cwd: "/tmp/halv", status: "awaiting_approval",
+    });
+    await expect(approval).toBeInViewport({ ratio: 1 });
+    await twoFrames(page);
+    const answer: ToolDelta[] = [
+      { kind: "tool_output", callId: "push", tail: lines("push") },
+      { kind: "tool_result", callId: "push", status: "completed", exitCode: 0, wallTimeMs: 9 },
+      { kind: "delta", text: `\`\`\`text\n${lines("pushed")}\`\`\`\n` },
+    ];
+    await approval.getByRole("button", { name: "Allow", exact: true }).evaluate(
+      async (button: HTMLElement, [id, payloads, when]) => {
+        const modulePath = "/src/harness/mock-ipc.ts";
+        const { emitHarnessEvent } = await import(modulePath);
+        const { port1, port2 } = new MessageChannel();
+        const task = () =>
+          new Promise<void>((done) => {
+            port1.onmessage = () => done();
+            port2.postMessage(null);
+          });
+        // The whole frame is left for the press and the answer.
+        await new Promise((done) => requestAnimationFrame(done));
+        await task();
+        button.click();
+        if (when === "next-task") await new Promise((done) => setTimeout(done));
+        if (when === "card-gone") {
+          const shown = () => document.querySelector('[data-approval-card="current"]');
+          for (let turn = 0; turn < 500 && shown(); turn += 1) await task();
+          // WebKit can do this layout by itself between two frames.
+          document.body.getBoundingClientRect();
+        }
+        for (const payload of payloads) {
+          await emitHarnessEvent("chat_delta", { conversationId: id, ...payload });
+        }
+      },
+      [conversationId, answer, timing] as const,
+    );
+    await expect(page.getByText("pushed 40")).toBeAttached();
+    await expect(approval).toBeHidden();
+    await twoFrames(page);
+    expect(await fromEnd(target)).toBe(0);
+    await expect(jump).toBeHidden();
   });
-  await expect(approval).toBeInViewport({ ratio: 1 });
-  await twoFrames(page);
-  const answer: ToolDelta[] = [
-    { kind: "tool_output", callId: "push", tail: lines("push") },
-    { kind: "tool_result", callId: "push", status: "completed", exitCode: 0, wallTimeMs: 9 },
-    { kind: "delta", text: `\`\`\`text\n${lines("pushed")}\`\`\`\n` },
-  ];
-  await approval.getByRole("button", { name: "Allow", exact: true }).evaluate(
-    async (button: HTMLElement, [id, payloads]) => {
-      const modulePath = "/src/harness/mock-ipc.ts";
-      const { emitHarnessEvent } = await import(modulePath);
-      button.click();
-      await new Promise((done) => setTimeout(done));
-      for (const payload of payloads) {
+}
+
+// A delta can be on the page before the follow reaches it. A press in that
+// gap opens nothing, so neither that delta nor the output after it is held.
+// The packaged app has no navigator.clipboard and copies through a textarea.
+for (const [name, fallback] of [["", false], [" through the hidden textarea", true]] as const) {
+  test(`a Copy press before the follow reaches the output keeps the follow${name}`, async ({ page }) => {
+    if (fallback) {
+      await page.addInitScript(() =>
+        Object.defineProperty(Navigator.prototype, "clipboard", {
+          configurable: true,
+          get: () => undefined,
+        }),
+      );
+    } else {
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    }
+    const { conversationId, emit, jump, lines, target } = await runCommands(page);
+    await emit({ kind: "delta", text: "```text\ncopy me\n```\n" });
+    const copy = page
+      .locator("article[data-message-id]")
+      .last()
+      .getByRole("button", { name: "Copy", exact: true })
+      .first();
+    await expect(copy).toBeInViewport({ ratio: 1 });
+    await twoFrames(page);
+    expect(await fromEnd(target)).toBe(0);
+    const gap = await copy.evaluate(
+      async (button: HTMLElement, [id, payload]) => {
+        const modulePath = "/src/harness/mock-ipc.ts";
+        const { emitHarnessEvent } = await import(modulePath);
+        let scroller = button.parentElement;
+        while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
+          scroller = scroller.parentElement;
+        }
+        if (!scroller) throw new Error("The transcript has no scroller.");
+        const node = scroller;
+        const fromEnd = () => node.scrollHeight - node.scrollTop - node.clientHeight;
+        // Mutation records come right after the update, before the next frame.
+        const pressed = new Promise<number>((done) => {
+          const observer = new MutationObserver(() => {
+            if (fromEnd() < 96) return;
+            observer.disconnect();
+            const distance = fromEnd();
+            button.click();
+            done(distance);
+          });
+          observer.observe(node, { characterData: true, childList: true, subtree: true });
+        });
         await emitHarnessEvent("chat_delta", { conversationId: id, ...payload });
-      }
-    },
-    [conversationId, answer] as const,
-  );
-  await expect(page.getByText("pushed 40")).toBeAttached();
-  await expect(approval).toBeHidden();
-  await twoFrames(page);
-  expect(await fromEnd(target)).toBe(0);
-  await expect(jump).toBeHidden();
-});
+        return pressed;
+      },
+      [conversationId, { kind: "delta", text: `\`\`\`text\n${lines("reply")}\`\`\`\n` }] as const,
+    );
+    expect(gap).toBeGreaterThanOrEqual(96);
+    await expect(page.getByRole("button", { name: "Copied", exact: true })).toBeAttached();
+    await twoFrames(page);
+    expect(await fromEnd(target)).toBe(0);
+    await expect(jump).toBeHidden();
+
+    // Output after the press is followed too.
+    await emit({ kind: "tool_output", callId: "test", tail: lines("test") });
+    await page.getByText("test 40").waitFor({ state: "attached" });
+    await twoFrames(page);
+    expect(await fromEnd(target)).toBe(0);
+    await expect(jump).toBeHidden();
+  });
+}
+
+// A press on Copy marks a click in the transcript. Output that comes after it,
+// even before the press has settled, is the reply and must be followed.
+const LATE_OUTPUT = {
+  "in the same task as the press": "same-task",
+  "before the next frame": "next-task",
+  "two frames after the press": "frames",
+} as const;
+
+for (const [name, timing] of Object.entries(LATE_OUTPUT)) {
+  test(`output that comes ${name} on Copy is followed`, async ({ page }) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const { conversationId, emit, jump, lines, target } = await runCommands(page);
+    await emit({ kind: "delta", text: "```text\ncopy me\n```\n" });
+    const copy = page
+      .locator("article[data-message-id]")
+      .last()
+      .getByRole("button", { name: "Copy", exact: true })
+      .first();
+    await expect(copy).toBeInViewport({ ratio: 1 });
+    await twoFrames(page);
+    expect(await fromEnd(target)).toBe(0);
+    await copy.evaluate(
+      async (button: HTMLElement, [id, payloads, when]) => {
+        const modulePath = "/src/harness/mock-ipc.ts";
+        const { emitHarnessEvent } = await import(modulePath);
+        const frame = () => new Promise((done) => requestAnimationFrame(done));
+        await frame();
+        button.click();
+        if (when === "next-task") await new Promise((done) => setTimeout(done));
+        if (when === "frames") {
+          await frame();
+          await frame();
+        }
+        for (const payload of payloads) {
+          await emitHarnessEvent("chat_delta", { conversationId: id, ...payload });
+        }
+      },
+      [
+        conversationId,
+        [
+          { kind: "tool_output", callId: "test", tail: lines("test") },
+          { kind: "delta", text: `More text.\n\n\`\`\`text\n${lines("late")}\`\`\`\n` },
+        ],
+        timing,
+      ] as const,
+    );
+    await expect(page.getByRole("button", { name: "Copied", exact: true })).toBeAttached();
+    await expect(page.getByText("late 40")).toBeAttached();
+    await twoFrames(page);
+    expect(await fromEnd(target)).toBe(0);
+    await expect(jump).toBeHidden();
+
+    // A later reply delta, with no other press, is followed as well.
+    await emit({ kind: "delta", text: PARAGRAPH.repeat(4) });
+    await twoFrames(page);
+    expect(await fromEnd(target)).toBe(0);
+    await expect(jump).toBeHidden();
+  });
+}
 
 test("a card opened before its output stays in view when the output comes", async ({ page }) => {
   const { card, emit, lines, target } = await runCommands(page);

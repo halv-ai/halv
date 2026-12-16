@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   nextTranscriptFollow,
   showTranscriptJump,
+  shrankToTranscriptEnd,
   type TranscriptGeometry,
 } from "../src/transcriptFollow.ts";
 
@@ -59,6 +60,14 @@ test("content that shrinks is not a move by the reader", () => {
     }),
     true,
   );
+});
+
+test("shorter content at the end counts, a move by the reader does not", () => {
+  assert.equal(shrankToTranscriptEnd(at(END), at(1200, 1800)), true);
+  // The reader is above the new end.
+  assert.equal(shrankToTranscriptEnd(at(END), at(1000, 1800)), false);
+  assert.equal(shrankToTranscriptEnd(at(END), at(END - 40)), false);
+  assert.equal(shrankToTranscriptEnd(at(END), at(END, 2600)), false);
 });
 
 test("the follow starts again near the end, not before", () => {
