@@ -1051,9 +1051,6 @@ function ApprovalCard({
                   ? t("Wants to control the browser")
                   : t("Wants to run a command")}
           </h3>
-          <code className="mt-1 block truncate font-mono text-xs text-content-secondary" title={approval.command}>
-            {approval.command}
-          </code>
           {approval.cwd ? (
             <span className="mt-0.5 block truncate font-mono text-meta text-content-muted">
               {approval.cwd}
@@ -1113,6 +1110,17 @@ function ApprovalCard({
       </div>
 
       <div className="mt-3 space-y-2 text-sm text-content-secondary">
+        {/* The whole text: a cut command can hide what the user allows. A patch
+            has no command, and its files are listed below. */}
+        {!isPatch && approval.command ? (
+          <pre
+            className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-surface-border/20 bg-code-bg px-3 py-2 font-mono text-xs leading-5 text-content-primary [overflow-wrap:anywhere]"
+            data-approval-command=""
+          >
+            {approval.command}
+          </pre>
+        ) : null}
+
         {isElicitation && approval.elicitationMode === "form" ? (
           <McpElicitationForm
             approval={approval}
