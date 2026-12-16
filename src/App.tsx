@@ -100,10 +100,10 @@ import {
   agentSessionForConversationMode,
   conversationDisplayTitle,
   conversationNamingTitle,
-  conversationProModeSwitch,
+  conversationTabModeChange,
   conversationTerminalStatus,
   conversationUsesAgentSurface,
-  modeForComposerDraft,
+  modeForTab,
   modeForConversationSelection,
   modeForNewConversation,
   type ConversationMode,
@@ -1397,6 +1397,22 @@ function App() {
   // while the draft composes.
   const [textDraft, setTextDraft] = useState(false);
   const textDraftRef = useRef(false);
+  // The choice of the terminal switch in a tab without a conversation. The
+  // first text stores it in the conversation, so it never reaches another tab.
+  const [draftModeChoice, setDraftModeChoiceState] = useState<ConversationMode | null>(null);
+  const draftModeChoiceRef = useRef<ConversationMode | null>(null);
+  function setDraftModeChoice(choice: ConversationMode | null) {
+    draftModeChoiceRef.current = choice;
+    setDraftModeChoiceState(choice);
+  }
+  function modeOfDraft() {
+    return modeForTab({
+      conversation: null,
+      draftChoice: draftModeChoiceRef.current,
+      textConversation: textDraftRef.current,
+      terminalDefault: agentSessionProModeStore.getSnapshot(),
+    });
+  }
   // The draft row of a New task failed to save: its composer stays with
   // the error instead of going back to the launcher. It holds only while
   // the draft composes.
@@ -2068,6 +2084,9 @@ function App() {
       window.clearTimeout(timer);
       draftSaveTimersRef.current.delete(conversationId);
     }
+    const removed = conversationsRef.current.find(
+      (conversation) => conversation.id === conversationId,
+    );
     const next = conversationsRef.current.filter(
       (conversation) => conversation.id !== conversationId,
     );
@@ -2087,6 +2106,8 @@ function App() {
       // instead of falling back to the launcher (#759).
       textDraftRef.current = wasTextDraft;
       setTextDraft(wasTextDraft);
+      // The tab keeps the mode that its switch showed.
+      if (removed?.projectId != null) setDraftModeChoice(removed.mode ?? null);
       startComposing();
       setMessages([]);
       setDraftAgentMode(agentModeForNewDraft());
@@ -2175,7 +2196,7 @@ function App() {
     setDraftSaveFailed(false);
     const projectId = selectedProjectIdRef.current;
     const hasProject = projectId !== null;
-    const mode = modeForComposerDraft(proMode && hasProject, textDraftRef.current);
+    const mode = hasProject ? modeOfDraft() : "chat";
     if (textDraftRef.current) textDraftConversationIdsRef.current.add(conversationId);
     const model = selectedModelRef.current;
     const modelInfo = modelsRef.current.find((item) => item.id === model);
@@ -4183,7 +4204,8 @@ function App() {
     diffRailStore.subscribe,
     diffRailStore.getSnapshot,
   );
-  const proMode = useSyncExternalStore(
+  // The default for new conversations. Each tab keeps its own mode.
+  const terminalDefault = useSyncExternalStore(
     agentSessionProModeStore.subscribe,
     agentSessionProModeStore.getSnapshot,
   );
@@ -4253,19 +4275,32 @@ function App() {
     }
     diffRailStore.setOpen(opening);
   }, []);
-  const previousProModeRef = useRef(proMode);
-  useEffect(() => {
-    const previous = previousProModeRef.current;
-    previousProModeRef.current = proMode;
-    if (guidedTaskPhase === "prepared" && currentConversation?.draftOnly) {
+  // The first task of the tour sets the default too: it is the first choice of
+  // a new user.
+  const preparedTaskDraft =
+    guidedTaskPhase === "prepared" &&
+    (!currentConversation || currentConversation.draftOnly);
+  const tabMode = preparedTaskDraft
+    ? modeForNewConversation(terminalDefault)
+    : modeForTab({
+        conversation: currentConversation,
+        draftChoice: draftModeChoice,
+        textConversation: textDraft,
+        terminalDefault,
+      });
+  // The switch of the header changes the visible tab only. The other tabs and
+  // the default for new conversations stay as they are.
+  function handleTabModeChange(mode: ConversationMode) {
+    if (preparedTaskDraft) {
+      handlePreparedTaskModeChange(mode);
       return;
     }
-    const mode = conversationProModeSwitch(
-      previous,
-      proMode,
-      currentConversation,
-    );
-    if (!mode || !currentConversation) return;
+    if (!currentConversation) {
+      // A new row takes its mode at creation. Ignore a click until it exists.
+      if (currentConversationIdRef.current === null) setDraftModeChoice(mode);
+      return;
+    }
+    if (!conversationTabModeChange(mode, currentConversation)) return;
     const conversationId = currentConversation.id;
     if (chatRouteIsHeld(conversationId)) return;
     const modelInfo = modelsRef.current.find(
@@ -4274,8 +4309,10 @@ function App() {
     const agentBackend =
       currentConversation.agentBackend ?? agentBackendForModel(modelInfo, true);
     void (async () => {
+      // A draft that was typed now can still be on its way to storage.
+      if (currentConversation.draftOnly) await flushConversationDraft(conversationId);
       let summary = await ipc.storage.setConversationMode({ conversationId, mode });
-      if (!currentConversation.agentBackend && agentBackend) {
+      if (mode === "agent" && !currentConversation.agentBackend && agentBackend) {
         summary = await ipc.storage.setConversationAgentBackend({
             conversationId,
             agentBackend,
@@ -4287,7 +4324,7 @@ function App() {
       }
       upsertConversationSummary(summary);
     })().catch((error) => setChatError(errorMessage(error)));
-  }, [currentConversation, proMode]);
+  }
   const refreshTerminalSessions = useCallback(async () => {
     const sessions = await ipc.terminal.list();
     await resolvePanelLoginIds(sessions);
@@ -4820,6 +4857,7 @@ function App() {
     if (composingNow) return;
     textDraftRef.current = false;
     setTextDraft(false);
+    setDraftModeChoice(null);
     setDraftSaveFailed(false);
   }, [composingNow]);
   // The project choice holds only while the loose view composes (#855).
@@ -8439,7 +8477,7 @@ function App() {
       ? "chat"
       : startingConversation
         ? modeForConversationSelection(startingConversation)
-        : modeForComposerDraft(proMode, textDraftRef.current);
+        : modeOfDraft();
     let requestAgentBackend =
       handoff?.agentBackend ??
       requestSettings.agentBackend ??
@@ -10373,6 +10411,7 @@ function App() {
     resetChatVisit(chatVisitRef.current.key);
     textDraftRef.current = options.text === true;
     setTextDraft(textDraftRef.current);
+    setDraftModeChoice(null);
     // A failed save belongs to the composer it left: New task opens the
     // launcher again (#855).
     setDraftSaveFailed(false);
@@ -10476,7 +10515,7 @@ function App() {
       if (creatingConversation) {
         summary = await ipc.storage.setConversationMode({
             conversationId: summary.id,
-            mode: modeForNewConversation(proMode),
+            mode: modeOfDraft(),
           });
       }
       if (creatingConversation && draftAgentMode && summary.projectId != null) {
@@ -10908,18 +10947,18 @@ function App() {
     if (
       guidedTaskPhase !== "prepared" ||
       !targetsDraftConversation ||
-      proMode === activeAgentMode
+      terminalDefault === activeAgentMode
     ) {
       return;
     }
-    syncPreparedTaskMode(proMode);
+    syncPreparedTaskMode(terminalDefault);
   }, [
     activeAgentMode,
     currentConversation,
     currentConversationId,
     effectiveApprovalPolicy,
     guidedTaskPhase,
-    proMode,
+    terminalDefault,
   ]);
 
   function selectWorkspace(workspace: WorkspaceStatus) {
@@ -11867,7 +11906,7 @@ function App() {
   const composerVisibleModels = useMemo(
     () =>
       visibleComposerModels(models, {
-        proMode,
+        proMode: tabMode === "agent",
         agentBackend: currentConversation?.agentBackend ?? null,
         directApiModelsAvailable,
       }),
@@ -11875,7 +11914,7 @@ function App() {
       currentConversation?.agentBackend,
       directApiModelsAvailable,
       models,
-      proMode,
+      tabMode,
     ],
   );
   const anonymousUsagePreference = useAnonymousUsagePreference();
@@ -12462,6 +12501,17 @@ function App() {
     );
   }
 
+  // The launcher, a shell tab and a chat without a project have no terminal
+  // choice to make here.
+  const tabModeSwitchShown = !shellTabVisible && !launcherShown && !projectLauncherShown &&
+    (currentConversation && !currentConversation.draftOnly
+      ? true
+      : composerProject !== null);
+  const tabModeSwitch = {
+    enabled: tabMode === "agent",
+    locked: tabMode === "agent" && currentConversation?.draftOnly === false,
+    onChange: (enabled: boolean) => handleTabModeChange(enabled ? "agent" : "chat"),
+  };
   const denseChat = workspaceView === "chat" && !showProTerminalSurface && !launcherShown &&
     !projectLauncherShown &&
     (navigation.kind === "loose" || (!featureFlags.workspaceTabs &&
@@ -12982,7 +13032,8 @@ function App() {
               />
             ) : null}
 
-            {!denseChat ? <AgentSessionProModeToggle
+            {!denseChat && tabModeSwitchShown ? <AgentSessionProModeToggle
+              {...tabModeSwitch}
               iconOnly={featureFlags.workspaceTabs && navigation.kind !== "loose"}
               ghostty={probeForGhostty(connectGateProbe)}
               showIntroHint={!showFirstRunCard && guidedTaskPhase === "idle"}
@@ -13026,7 +13077,9 @@ function App() {
                 </div>
                 {denseChat ? (
                   <div className="chat-console-menu-meta">
-                    <AgentSessionProModeToggle ghostty={probeForGhostty(connectGateProbe)} showIntroHint={false} />
+                    {tabModeSwitchShown ? (
+                      <AgentSessionProModeToggle {...tabModeSwitch} ghostty={probeForGhostty(connectGateProbe)} showIntroHint={false} />
+                    ) : null}
                     {chatProvider && chatAccountEmail ? (
                       <p data-conversation-account={chatProvider}>
                         {walletProviderName(chatProvider)} · {chatAccountEmail}
@@ -14009,8 +14062,8 @@ function App() {
           directApiModelsAvailable={directApiModelsAvailable}
           models={models}
           // A chat conversation, and the draft of a text conversation,
-          // list the chat models also in Pro mode (ADR 0020).
-          proMode={proMode && !textDraft && currentConversation?.mode !== "chat"}
+          // list the chat models (ADR 0020).
+          proMode={tabMode === "agent"}
           onCancel={() => void handleCancel()}
           onCancelAndRevert={() => void handleCancelAndRevert()}
           onCredentialProfileChange={handleCredentialProfileChange}

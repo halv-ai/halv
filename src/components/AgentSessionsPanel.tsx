@@ -26,7 +26,7 @@ import {
   agentSubtitle,
   laneLabel,
 } from "./AgentSessionView";
-import { AgentSessionProModeToggle } from "./AgentSessionProModeToggle";
+import { NewConversationModeSwitch } from "./AgentSessionProModeToggle";
 import { TerminalPanel } from "./TerminalPanel";
 import { useSignInTerminal } from "../signInTerminal";
 
@@ -359,7 +359,7 @@ export function AgentSessionsPanel({
             </button>
           </div>
 
-          <AgentSessionProModeToggle ghostty={ghostty} variant="panel" />
+          <NewConversationModeSwitch ghostty={ghostty} />
 
           <button
             className="agent-session-new-button"

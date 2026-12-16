@@ -8,50 +8,44 @@ import { useT, type Translate } from "../i18n/runtime";
 
 type AgentSessionProModeToggleProps = {
   ghostty: GhosttyProbe | null | undefined;
-  variant?: "compact" | "panel";
+  /** The mode of the visible tab. */
+  enabled: boolean;
+  /** The conversation already runs in a terminal and cannot go back to chat. */
+  locked: boolean;
+  onChange: (enabled: boolean) => void;
   showIntroHint?: boolean;
   iconOnly?: boolean;
 };
 
+/** The terminal switch of the visible tab. It never changes another tab. */
 export function AgentSessionProModeToggle({
   ghostty,
-  variant = "compact",
+  enabled,
+  locked,
+  onChange,
   showIntroHint = true,
   iconOnly = false,
 }: AgentSessionProModeToggleProps) {
   const t = useT();
-  const enabled = useSyncExternalStore(
-    agentSessionProModeStore.subscribe,
-    agentSessionProModeStore.getSnapshot,
-  );
   const caption = proModeCaptionLabel(ghostty, t);
-  const proModeTooltip = t(
-    "Agent terminals open conversations in a real terminal. Turning them on also switches the current conversation.",
-  );
-  const title = `${t("Agent terminals")} · ${proModeTooltip} ${caption}.`;
+  const tooltip = locked
+    ? t("This conversation runs in a terminal. To use chat, start a text conversation.")
+    : t("Run the agent of this tab in a real terminal. Other tabs do not change.");
+  const title = `${t("Agent terminals")} · ${tooltip} ${caption}.`;
   const [hintOpen, setHintOpen] = useState(false);
 
-  // Pro is on by default; the one-time hint doubles as onboarding for
-  // users who never touched the toggle.
+  // Terminals are the default. The one-time hint explains the first one.
   useEffect(() => {
     if (enabled && claimAgentSessionProModeHint()) {
       setHintOpen(showIntroHint);
     }
   }, [enabled, showIntroHint]);
 
-  function toggleProMode() {
-    const turningOn = !enabled;
-    agentSessionProModeStore.toggle();
-    if (turningOn && claimAgentSessionProModeHint()) {
-      setHintOpen(showIntroHint);
-    }
-  }
-
   const hint = hintOpen && showIntroHint ? (
     <div className="agent-session-pro-hint" role="status">
       <span>
         {t(
-          "Agent terminals are on. Conversations open in a terminal with live token savings. Turn them off to use chat.",
+          "This conversation runs in a terminal with live token savings. To use chat, start a text conversation.",
         )}
       </span>
       <button
@@ -64,31 +58,6 @@ export function AgentSessionProModeToggle({
     </div>
   ) : null;
 
-  if (variant === "panel") {
-    return (
-      <div className="agent-session-header-pro-mode agent-session-pro-toggle-anchor">
-        <button
-          aria-checked={enabled}
-          className="agent-session-pro-toggle"
-          onClick={toggleProMode}
-          role="switch"
-          title={proModeTooltip}
-          type="button"
-        >
-          <span className="agent-session-pro-toggle-copy">
-            <strong>{t("New conversation mode")}</strong>
-            <small>{proModeStateLabel(enabled, t)}</small>
-          </span>
-          <span className="agent-session-toggle-track" aria-hidden>
-            <span />
-          </span>
-        </button>
-        <p className="agent-session-pro-caption">{caption}</p>
-        {hint}
-      </div>
-    );
-  }
-
   return (
     <div
       className="agent-session-pro-toggle-anchor flex shrink-0 items-center gap-1.5"
@@ -99,7 +68,8 @@ export function AgentSessionProModeToggle({
         aria-checked={enabled}
         aria-label={t("Agent terminals")}
         className="composer-pro-toggle"
-        onClick={toggleProMode}
+        disabled={locked}
+        onClick={() => onChange(!enabled)}
         role="switch"
         type="button"
       >
@@ -113,6 +83,38 @@ export function AgentSessionProModeToggle({
         </span>
       </button>
       {hint}
+    </div>
+  );
+}
+
+/** The default for new conversations, in the Agent sessions panel. */
+export function NewConversationModeSwitch({
+  ghostty,
+}: Pick<AgentSessionProModeToggleProps, "ghostty">) {
+  const t = useT();
+  const enabled = useSyncExternalStore(
+    agentSessionProModeStore.subscribe,
+    agentSessionProModeStore.getSnapshot,
+  );
+  return (
+    <div className="agent-session-header-pro-mode agent-session-pro-toggle-anchor">
+      <button
+        aria-checked={enabled}
+        className="agent-session-pro-toggle"
+        onClick={() => agentSessionProModeStore.toggle()}
+        role="switch"
+        title={t("The default for new conversations. Open conversations do not change.")}
+        type="button"
+      >
+        <span className="agent-session-pro-toggle-copy">
+          <strong>{t("New conversation mode")}</strong>
+          <small>{proModeStateLabel(enabled, t)}</small>
+        </span>
+        <span className="agent-session-toggle-track" aria-hidden>
+          <span />
+        </span>
+      </button>
+      <p className="agent-session-pro-caption">{proModeCaptionLabel(ghostty, t)}</p>
     </div>
   );
 }

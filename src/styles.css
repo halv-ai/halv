@@ -880,7 +880,11 @@ summary::marker {
     border-color 150ms ease;
 }
 
-.composer-pro-toggle:hover {
+.composer-pro-toggle:disabled {
+  cursor: default;
+}
+
+.composer-pro-toggle:hover:not(:disabled) {
   background: rgb(var(--surface-raised));
   color: rgb(var(--content-primary));
 }

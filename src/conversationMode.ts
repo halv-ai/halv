@@ -40,17 +40,33 @@ export function agentKindForBackend(
   return null;
 }
 
-// The Pro toggle also applies to the open conversation, so an existing chat
-// can hand off to a terminal without starting over. Only a real OFF→ON
-// transition converts; app start and conversation switches never do.
-export function conversationProModeSwitch(
-  previousEnabled: boolean,
-  enabled: boolean,
-  conversation: Pick<ConversationSummary, "mode"> | null | undefined,
+/** The mode of the visible tab. An open conversation keeps its own mode. A
+ *  new tab takes the choice of its switch, then the choice of the launcher
+ *  ("Text conversation"), then the default for new conversations. */
+export function modeForTab(input: {
+  conversation: Pick<ConversationSummary, "mode"> | null | undefined;
+  draftChoice: ConversationMode | null;
+  textConversation: boolean;
+  terminalDefault: boolean;
+}): ConversationMode {
+  if (input.conversation) return modeForConversationSelection(input.conversation);
+  return (
+    input.draftChoice ??
+    modeForComposerDraft(input.terminalDefault, input.textConversation)
+  );
+}
+
+/** The switch of a tab changes only the conversation of that tab. A chat can
+ *  continue in a terminal, because the terminal resumes the session of the
+ *  agent. The chat cannot resume a session that a terminal started, so only a
+ *  draft goes back to chat. */
+export function conversationTabModeChange(
+  mode: ConversationMode,
+  conversation: Pick<ConversationSummary, "mode" | "draftOnly">,
 ): ConversationMode | null {
-  if (previousEnabled === enabled || !enabled) return null;
-  if (!conversation || conversation.mode === "agent") return null;
-  return "agent";
+  if (modeForConversationSelection(conversation) === mode) return null;
+  if (mode === "chat" && !conversation.draftOnly) return null;
+  return mode;
 }
 
 export function conversationDisplayTitle(

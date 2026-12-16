@@ -8,10 +8,11 @@ import {
   conversationNamingTerminal,
   conversationNamingTitle,
   conversationTerminalStatus,
-  conversationProModeSwitch,
+  conversationTabModeChange,
   modeForComposerDraft,
   modeForConversationSelection,
   modeForNewConversation,
+  modeForTab,
 } from "../src/conversationMode.ts";
 import type { AgentSessionEntry } from "../src/agentSessions.ts";
 
@@ -357,11 +358,34 @@ test("turning Pro on converts only the open chat conversation", () => {
   const chat = { mode: "chat" as const };
   const agent = { mode: "agent" as const };
 
-  assert.equal(conversationProModeSwitch(false, true, chat), "agent");
-  assert.equal(conversationProModeSwitch(false, true, agent), null);
-  assert.equal(conversationProModeSwitch(true, true, chat), null);
-  assert.equal(conversationProModeSwitch(true, false, chat), null);
-  assert.equal(conversationProModeSwitch(false, true, null), null);
+  assert.equal(conversationTabModeChange("agent", chat), "agent");
+  assert.equal(conversationTabModeChange("chat", chat), null);
+  assert.equal(conversationTabModeChange("agent", agent), null);
+  // The chat cannot resume the session of a terminal. Only a draft goes back.
+  assert.equal(conversationTabModeChange("chat", agent), null);
+  assert.equal(conversationTabModeChange("chat", { ...agent, draftOnly: true }), "chat");
+});
+
+test("each tab has its own mode, and the default applies only to a new tab", () => {
+  const tab = {
+    conversation: null,
+    draftChoice: null,
+    textConversation: false,
+    terminalDefault: true,
+  };
+  for (const terminalDefault of [true, false]) {
+    for (const mode of ["chat", "agent"] as const) {
+      assert.equal(modeForTab({ ...tab, terminalDefault, conversation: { mode } }), mode);
+      assert.equal(modeForTab({ ...tab, terminalDefault, draftChoice: mode }), mode);
+    }
+  }
+  assert.equal(modeForTab(tab), "agent");
+  assert.equal(modeForTab({ ...tab, terminalDefault: false }), "chat");
+  assert.equal(modeForTab({ ...tab, textConversation: true }), "chat");
+  assert.equal(
+    modeForTab({ ...tab, textConversation: true, draftChoice: "agent" }),
+    "agent",
+  );
 });
 
 test("a text conversation draft is a chat, also in Pro mode (ADR 0020)", () => {

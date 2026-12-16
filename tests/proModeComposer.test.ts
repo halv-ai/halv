@@ -31,7 +31,7 @@ test("places the composer Pro toggle immediately before Commands", () => {
   );
 });
 
-test("uses one Pro mode store in the composer and panel", () => {
+test("the header switch is of the tab, and the panel sets the default", () => {
   const toggle = readFileSync(
     new URL("../src/components/AgentSessionProModeToggle.tsx", import.meta.url),
     "utf8",
@@ -41,6 +41,12 @@ test("uses one Pro mode store in the composer and panel", () => {
     "utf8",
   );
 
+  const tabSwitch = toggle.slice(
+    toggle.indexOf("export function AgentSessionProModeToggle"),
+    toggle.indexOf("export function NewConversationModeSwitch"),
+  );
+  assert.ok(tabSwitch.length > 0);
+  assert.doesNotMatch(tabSwitch, /agentSessionProModeStore/);
   assert.match(toggle, /agentSessionProModeStore\.toggle\(\)/);
   assert.match(panel, /agentSessionProModeStore\.getSnapshot/);
   assert.doesNotMatch(panel, /useState\(readAgentSessionProMode\)/);
@@ -71,13 +77,13 @@ test("keeps the prepared tour and Pro default synchronized", () => {
   );
   assert.match(
     app,
-    /currentConversation\?\.draftOnly[\s\S]*?conversationProModeSwitch/,
+    /if \(preparedTaskDraft\) \{\s*handlePreparedTaskModeChange\(mode\);/,
   );
   assert.match(
     app,
     /const requestedConversationMode = modeForNewConversation\(enabled\)[\s\S]*?ipc\.storage\.setConversationMode[\s\S]*?mode: requestedConversationMode/,
   );
-  assert.match(app, /syncPreparedTaskMode\(proMode\)/);
+  assert.match(app, /syncPreparedTaskMode\(terminalDefault\)/);
   assert.match(app, /<PreparedFirstTask[\s\S]*?error=\{chatError\b/);
   assert.match(firstRunCard, /role="alert"/);
 });
@@ -85,7 +91,7 @@ test("keeps the prepared tour and Pro default synchronized", () => {
 test("falls back to Chat for a project-free Pro draft", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
 
-  assert.match(app, /modeForComposerDraft\(proMode && hasProject, textDraftRef\.current\)/);
+  assert.match(app, /const mode = hasProject \? modeOfDraft\(\) : "chat"/);
   assert.match(app, /agentMode: draftAgentMode && hasProject/);
   assert.match(
     app,
@@ -165,7 +171,7 @@ test("presents Agent terminals as a terminal-first flow", () => {
   assert.match(toggle, /claimAgentSessionProModeHint\(\)/);
   assert.match(
     toggle,
-    /Agent terminals are on\. Conversations open in a terminal with live token savings\./,
+    /This conversation runs in a terminal with live token savings\./,
   );
 });
 

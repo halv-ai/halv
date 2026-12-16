@@ -10,9 +10,18 @@ export async function revealAgentTerminalsSwitch(page: Page) {
   return toggle;
 }
 
-// Convert the current conversation through an actual off→on toggle.
+// Move the open chat conversation to a terminal.
 export async function enableAgentTerminalsForConversation(page: Page) {
   const toggle = await revealAgentTerminalsSwitch(page);
-  if (await toggle.getAttribute("aria-checked") === "true") await toggle.click();
-  await (await revealAgentTerminalsSwitch(page)).click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+}
+
+// The default for new conversations. The user sets it in the Agent sessions
+// panel. An open conversation keeps its mode.
+export async function setTerminalDefault(page: Page, enabled: boolean) {
+  await page.evaluate(async (enabled) => {
+    const { agentSessionProModeStore } = await import("/src/agentSessions.ts");
+    agentSessionProModeStore.set(enabled);
+  }, enabled);
 }

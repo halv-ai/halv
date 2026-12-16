@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setTerminalDefault } from "./agentTerminalsSwitch";
 import {
   activeTab,
   openWorkspaceTabs,
@@ -117,10 +118,7 @@ test("closing an empty text draft goes back to the launcher", async ({ page }) =
 
 test("with Pro mode off, closing an empty text draft goes back to the launcher (#759)", async ({ page }) => {
   await openWorkspaceTabs(page);
-  await page.getByRole("switch", { name: "Agent terminals" }).click();
-  await expect(
-    page.getByRole("switch", { name: "Agent terminals" }),
-  ).toHaveAttribute("aria-checked", "false");
+  await setTerminalDefault(page, false);
   await treeRow(page, "project:2").click();
   await expect(launcher(page)).toBeVisible();
   await launcherItem(page, "text").click();
@@ -209,6 +207,57 @@ test("Text conversation from New task in a strip with tabs opens the chat compos
     "Text conversation",
   );
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+});
+
+test("the terminal switch changes only the visible tab (#1076)", async ({ page }) => {
+  const terminals = page.getByRole("switch", { name: "Agent terminals" });
+  const readDefault = () =>
+    page.evaluate(async () => {
+      const { agentSessionProModeStore } = await import("/src/agentSessions.ts");
+      return agentSessionProModeStore.getSnapshot();
+    });
+  await openWorkspaceTabsWithShells(page);
+  await treeRow(page, "project:2").click();
+  // The launcher is the choice, so the header has no switch.
+  await expect(launcher(page)).toBeVisible();
+  await expect(terminals).toHaveCount(0);
+
+  // A text conversation is a chat. Its draft goes to a terminal and back.
+  await recordDraftModes(page);
+  await launcherItem(page, "text").click();
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await expect(terminals).toHaveAttribute("aria-checked", "false");
+  await terminals.click();
+  await expect(terminals).toHaveAttribute("aria-checked", "true");
+  await terminals.click();
+  await expect(terminals).toHaveAttribute("aria-checked", "false");
+  await composer.fill("First tab");
+  await expect(activeTab(page)).toHaveText("First tab");
+  await expect.poll(() => draftModes(page)).toEqual(["chat"]);
+
+  // The second tab goes to a terminal. The first tab and the default stay.
+  await page.getByRole("button", { name: "New tab" }).click();
+  await page.getByRole("menuitem", { name: "Text conversation" }).click();
+  await expect(terminals).toHaveAttribute("aria-checked", "false");
+  await terminals.click();
+  await composer.fill("Second tab");
+  await expect(activeTab(page)).toHaveText("Second tab");
+  await expect.poll(() => draftModes(page)).toEqual(["chat", "agent"]);
+  await expect(terminals).toHaveAttribute("aria-checked", "true");
+
+  const tab = (title: string) => strip(page).getByRole("tab", { name: title });
+  await tab("First tab").click();
+  await expect(terminals).toHaveAttribute("aria-checked", "false");
+  await tab("Second tab").click();
+  await expect(terminals).toHaveAttribute("aria-checked", "true");
+  expect(await readDefault()).toBe(true);
+
+  // A stored draft goes back to chat too.
+  await terminals.click();
+  await expect(terminals).toHaveAttribute("aria-checked", "false");
+  await tab("First tab").click();
+  await tab("Second tab").click();
+  await expect(terminals).toHaveAttribute("aria-checked", "false");
 });
 
 test("an agent draft from the New task launcher keeps the agent mode (#759, #855)", async ({ page }) => {
@@ -320,10 +369,7 @@ test("a command prefill on the launcher opens the composer with the command", as
 
 test("with Pro mode off an empty workspace shows the launcher too (#759)", async ({ page }) => {
   await openWorkspaceTabs(page);
-  await page.getByRole("switch", { name: "Agent terminals" }).click();
-  await expect(
-    page.getByRole("switch", { name: "Agent terminals" }),
-  ).toHaveAttribute("aria-checked", "false");
+  await setTerminalDefault(page, false);
   await treeRow(page, "project:2").click();
   await expect(launcher(page)).toBeVisible();
   await expect(strip(page).locator('.workspace-tab[data-draft="true"]')).toHaveCount(0);

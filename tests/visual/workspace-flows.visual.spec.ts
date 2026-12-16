@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { setTerminalDefault } from "./agentTerminalsSwitch";
 import {
   activeTab,
   expectStableLayout,
@@ -198,12 +199,9 @@ test("clearing an agent search hit waits for its terminal to take focus", async 
 
 test("a chat conversation's first message keeps its tab and never shows a loading gap", async ({ page }) => {
   await openWorkspaceTabs(page);
-  // Pro off: the launcher shows too, and Text conversation opens the chat.
-  await page.getByRole("switch", { name: "Agent terminals" }).click();
-  await expect(page.getByRole("switch", { name: "Agent terminals" })).toHaveAttribute(
-    "aria-checked",
-    "false",
-  );
+  // With the chat default the launcher shows too, and Text conversation opens
+  // the chat.
+  await setTerminalDefault(page, false);
   await page.getByRole("button", { name: /^(New chat|New task)$/ }).click();
   await page.locator('[data-workspace-launcher] [data-launcher-item="text"]').click();
   const composer = page.getByRole("textbox", { name: "Message" });

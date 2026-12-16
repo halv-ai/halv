@@ -36,7 +36,7 @@ test("pro terminals restore their split and resume after a relaunch", async ({
   await page.reload();
 
   await openFixtureConversation(page);
-  // A real OFF→ON Pro click converts the open chat conversation.
+  // The switch of the tab converts the open chat conversation.
   await enableAgentTerminalsForConversation(page);
 
   // The terminal opens at send — before any assistant response.
@@ -48,6 +48,10 @@ test("pro terminals restore their split and resume after a relaunch", async ({
   await expect(page.locator(".terminal-pane")).toHaveCount(1, {
     timeout: 15_000,
   });
+  // A conversation in a terminal cannot go back to chat.
+  const terminals = page.getByRole("switch", { name: "Agent terminals" });
+  await expect(terminals).toHaveAttribute("aria-checked", "true");
+  await expect(terminals).toBeDisabled();
 
   // The message rides along as the CLI's prompt argument at spawn; typing
   // it into the booting TUI used to lose it.

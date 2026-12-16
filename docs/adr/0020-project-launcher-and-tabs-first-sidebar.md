@@ -51,9 +51,9 @@ A workspace strip with no tab shows a launcher instead of the "New task" compose
 "Text conversation" opens the composer of the workspace for a chat conversation, also in Pro mode.
 The draft tab reads "Text conversation".
 The composer lists the chat models, so the user picks the agent and the model as before Pro mode.
-`modeForComposerDraft` in `src/conversationMode.ts` gives the mode.
+`modeForTab` in `src/conversationMode.ts` gives the mode.
 "Text conversation" replaces "New task…" in the "+" menu of the strip. It has no chord.
-Cmd+N and "New chat" open the composer in a strip that has tabs, and the Pro toggle still decides the mode there. On an empty strip they show the launcher (#759).
+Cmd+N and "New chat" open the composer in a strip that has tabs, and the default for new conversations decides the mode there. The switch of the header changes the mode of that tab only (#1076). On an empty strip they show the launcher (#759).
 
 ### One click opens a project
 
@@ -112,7 +112,7 @@ Without an action, the "•••" menu offers "Set up local environment…", so
 
 ### What this ADR supersedes
 
-- ADR 0007, section "Pro mode": a new conversation in a workspace follows the launcher choice. An agent choice opens an agent tab. "Text conversation" opens a chat conversation, also in Pro mode. The Pro toggle keeps its meaning for the composer (Cmd+N, "New chat") and for the switch of an open conversation.
+- ADR 0007, section "Pro mode": a new conversation in a workspace follows the launcher choice. An agent choice opens an agent tab. "Text conversation" opens a chat conversation, also in Pro mode. The default for new conversations applies to the composer (Cmd+N, "New chat"). The switch of the header applies to the visible tab (#1076).
 - ADR 0010, section "Sidebar": the Recent legacy view is removed. The sentence "Plain shells are not agent rows" changes. A plain shell is still not a workspace row. But a terminal without a tab now shows in the Chats area, and adoption moves it into a tab when it can. The "Other terminals" list is gone. A dimmed live conversation without a tab becomes a tab by adoption.
 - ADR 0010, invariant T4 ("Only explicit intents and the one-time seed create tabs"): adoption is a third source of tabs. It is not a render pass: one serial runner issues it, at most once per id. T6 ("A closed tab stays closed") still holds.
 - ADR 0010, the draft tab: in Pro mode, an empty strip shows the launcher, not the draft tab.

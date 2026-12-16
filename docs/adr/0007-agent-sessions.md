@@ -220,13 +220,18 @@ Headroom project counters remain the authoritative savings source. Nested Codex 
 
 ## Pro mode
 
-ADR 0020 changes this section in part. In Pro mode, an empty workspace shows a launcher. An agent choice opens an agent tab, and "Text conversation" opens a chat conversation. The toggle keeps its meaning for the composer and for an open conversation.
+ADR 0020 changes this section in part. In Pro mode, an empty workspace shows a launcher. An agent choice opens an agent tab, and "Text conversation" opens a chat conversation. Since #1076 the name in the app is "Agent terminals", and the choice between chat and terminal belongs to each tab.
 
-The frontend shows one Pro mode toggle.
+The header shows the switch of the visible tab.
+The switch changes only the conversation of that tab.
+Other tabs keep their mode.
+The Agent sessions panel holds the default for new conversations.
+The first task of a new user also sets that default.
 Normal mode uses the GUI chat adapter.
 Pro mode uses Ghostty when its probe is ready.
 Otherwise, Pro mode uses the built-in terminal.
-The frontend stores the toggle in local storage.
+Storage keeps the mode in each conversation.
+Local storage keeps only the default.
 A caption identifies the terminal that Pro mode will open.
 
 Both terminal paths run each official CLI in interactive mode.
@@ -252,14 +257,12 @@ Halv cannot kill a Ghostty window through the agent session registry.
 
 Composer conversations change surfaces at a resumable turn boundary.
 The first GUI turn captures the CLI session ID from the stream protocol.
-When Pro mode becomes active, Halv stops the GUI process after that turn.
+When the user turns the switch of a chat on, Halv stops the GUI process after that turn.
 Halv then starts an interactive terminal with `--resume <cliSessionId>`.
 The terminal replaces the GUI transcript before the next turn.
-When Pro mode becomes inactive, Halv stops the terminal process.
-Halv then starts a GUI process with the same resume ID before the next turn.
-This decision rule applies to each resumable agent kind.
-Halv cannot close a Ghostty window, so this switch leaves that window open.
-The user must close the old Ghostty window before using the resumed GUI session.
+A conversation in a terminal does not go back to chat, because the GUI path resumes only a session that the GUI started.
+Its switch stays on and locked, and the tooltip tells the user to start a text conversation.
+A draft has no session, so its switch works in the two directions.
 
 Built-in terminal tabs can contain a binary split tree.
 Each split records the user-selected direction and the first-pane ratio.
