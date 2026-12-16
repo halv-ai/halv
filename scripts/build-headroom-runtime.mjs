@@ -20,6 +20,7 @@ import {
   RESOURCE_DIR,
   RUNTIME_FILES_MANIFEST,
   RUNTIME_MANIFEST_EXPORT_DIR,
+  appCargoTargetDir,
   assertHeadroomSource,
   assertManifestDirOutsideRuntime,
   assertManagedInterpreter,
@@ -28,6 +29,7 @@ import {
   buildManifest,
   collectToolchain,
   createRuntimeFilesManifest,
+  defaultWorkRoot,
   determinismEnvironment,
   exportRuntimeManifest,
   hostTarget,
@@ -108,10 +110,14 @@ const manifestDir = checked(() =>
     outputDir,
   ),
 );
+// Without --work-dir, the build goes under the app's Cargo target folder
+// (CARGO_TARGET_DIR or build.target-dir), by default src-tauri/target. Its
+// Cargo target folder is remapped to /cargo-target, so the location does not
+// change the runtime files.
 const workRoot = resolve(
-  argumentValue("--work-dir") ??
-    join(appRoot, "src-tauri", "target", "headroom-runtime-build", target),
+  argumentValue("--work-dir") ?? defaultWorkRoot(appCargoTargetDir(appRoot), target),
 );
+console.log(`build-headroom-runtime: work folder ${workRoot}`);
 const environmentDir = join(workRoot, ".venv");
 const distDir = join(workRoot, "dist");
 const pyinstallerWorkDir = join(workRoot, "pyinstaller");
