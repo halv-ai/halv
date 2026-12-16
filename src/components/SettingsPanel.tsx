@@ -6,6 +6,7 @@ import { NotificationPermissionNotice } from "./NotificationPermissionNotice";
 import { SettingsCategoryIcon } from "./SettingsCategoryIcon";
 import { SettingsMobile } from "./SettingsMobile";
 import { agentTerminalAppStore } from "../agentTerminalApp";
+import { isMacPlatform } from "../shortcuts.ts";
 import { featureFlagStore } from "../featureFlags";
 import { canManageBilling } from "../billingAvailability";
 import { ipc, type UnlistenFn } from "../ipc.ts";
@@ -224,11 +225,14 @@ export function SettingsPanel({
       description: t("App updates, the proxy, and savings data."),
     },
   ] as const;
-  // Mobile shows only while the mobileRemote feature flag is on (ADR 0009).
   const agentTerminalApp = useSyncExternalStore(
     agentTerminalAppStore.subscribe,
     agentTerminalAppStore.getSnapshot,
   );
+  // Ghostty exists only on macOS, and elsewhere the built-in terminal always
+  // opens (agentTerminalMode), so the choice shows only on a Mac.
+  const agentTerminalChoice = isMacPlatform();
+  // Mobile shows only while the mobileRemote feature flag is on (ADR 0009).
   const mobileRemote = useSyncExternalStore(
     featureFlagStore.subscribe,
     () => featureFlagStore.getSnapshot().mobileRemote,
@@ -2175,7 +2179,7 @@ export function SettingsPanel({
           <section
             className="space-y-3 border-t border-surface-border/25 pt-5"
             data-agent-terminal-app
-            hidden={activeCategory !== "preferences"}
+            hidden={activeCategory !== "preferences" || !agentTerminalChoice}
           >
             <div>
               <h4 className="text-sm font-medium text-content-primary">
