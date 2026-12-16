@@ -39,12 +39,13 @@ export function parseUnifiedDiffWithLimit(
 ): ParsedUnifiedDiff {
   const limited = limitUnifiedDiff(diff, maxCharacters, maxLines);
   const budget: WordDiffBudget = { remaining: MAX_WORD_DIFF_TOTAL_CELLS };
+  const seen = new Map<string, number>();
   const starts = [...limited.diff.matchAll(/^diff --git .+$/gm)].map(
     (match) => match.index ?? 0,
   );
   if (starts.length === 0) {
     return {
-      files: limited.diff.trim() ? [parseFileDiff(limited.diff, 0, budget)] : [],
+      files: limited.diff.trim() ? [parseFileDiff(limited.diff, 0, budget, seen)] : [],
       truncated: limited.truncated,
     };
   }
@@ -57,6 +58,7 @@ export function parseUnifiedDiffWithLimit(
         ),
         index,
         budget,
+        seen,
       ),
     ),
     truncated: limited.truncated,
@@ -98,6 +100,7 @@ function parseFileDiff(
   raw: string,
   fileIndex: number,
   budget: WordDiffBudget,
+  seen: Map<string, number>,
 ): ReviewFile {
   const lines = raw.replace(/\r\n/g, "\n").split("\n");
   const oldHeader = lines.find((line) => line.startsWith("--- "))?.slice(4);
@@ -119,7 +122,10 @@ function parseFileDiff(
         : newHeader === "/dev/null"
           ? "deleted"
           : "modified";
-  const fileIdentity = path;
+  // A turn that edits a file two times has two diffs of it.
+  const repeat = seen.get(path) ?? 0;
+  seen.set(path, repeat + 1);
+  const fileIdentity = repeat === 0 ? path : `${path}\0${repeat}`;
   const hunks: ReviewHunk[] = [];
   let additions = 0;
   let deletions = 0;

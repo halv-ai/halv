@@ -3586,6 +3586,39 @@ summary::marker {
   color: rgb(var(--content-secondary));
 }
 
+/* A chat diff card: one block per run of lines, as wide as its longest line. */
+.diff-runs > code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+}
+
+.diff-runs > code > span {
+  display: block;
+  padding-inline: 12px;
+}
+
+.diff-run-add {
+  background: rgb(var(--add-bg));
+}
+
+.diff-run-delete {
+  background: rgb(var(--del-bg));
+}
+
+.diff-run-hunk,
+.diff-run-meta {
+  color: rgb(var(--content-secondary));
+}
+
+.diff-count-add {
+  color: rgb(var(--add));
+}
+
+.diff-count-delete {
+  color: rgb(var(--del));
+}
+
 .diff-line mark,
 .diff-split-cell mark {
   border-radius: 3px;

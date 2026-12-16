@@ -6,6 +6,7 @@ use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 #[cfg(unix)]
@@ -24,6 +25,16 @@ const MAX_SNAPSHOT_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_SNAPSHOT_FILES: usize = 10_000;
 pub(crate) const MAX_INLINE_DIFF_INPUT_BYTES: usize = 512 * 1024;
 pub(crate) const MAX_RENDERED_DIFF_BYTES: usize = 2 * 1024 * 1024;
+/// The time that all the files of one diff have for the line comparison. After
+/// it, the part of a file between its first and last change shows as removed
+/// and added lines. That diff is longer, but it is still correct.
+const DIFF_TIME_LIMIT: Duration = Duration::from_millis(500);
+const DIFF_CONTEXT_LINES: usize = 3;
+
+/// The moment when the line comparison of one diff stops.
+pub(crate) fn diff_deadline() -> Instant {
+    Instant::now() + DIFF_TIME_LIMIT
+}
 
 #[derive(Debug)]
 pub(crate) struct SnapshotBudget {
@@ -659,6 +670,7 @@ pub(super) fn apply_parsed_patch_with_staging(
 
 pub fn unified_diff(cwd: &Path, snapshots: &mut [FileSnapshot]) -> Result<String, String> {
     let mut budget = SnapshotBudget::default();
+    let deadline = diff_deadline();
     let mut output = String::new();
     for snapshot in snapshots {
         let after = budget.read(&snapshot.absolute_path).map_err(|error| {
@@ -671,7 +683,14 @@ pub fn unified_diff(cwd: &Path, snapshots: &mut [FileSnapshot]) -> Result<String
         if snapshot.before == after {
             continue;
         }
-        let file_diff = simple_file_diff(cwd, snapshot, after.as_deref(), after.is_some(), false);
+        let file_diff = render_file_diff(
+            cwd,
+            snapshot,
+            after.as_deref(),
+            after.is_some(),
+            false,
+            deadline,
+        );
         if output.len().saturating_add(file_diff.len()) > MAX_RENDERED_DIFF_BYTES {
             return Err(format!(
                 "rendered diff exceeds the {} MiB safety limit",
@@ -1035,22 +1054,15 @@ fn join_patch_lines(lines: &[String]) -> String {
     }
 }
 
+/// One file of a turn diff, in the format of Git. The `diff --git` line tells
+/// it from the diffs of Halv 1.3.1 and earlier, which had no line comparison.
 pub(crate) fn render_file_diff(
     cwd: &Path,
     snapshot: &FileSnapshot,
     after: Option<&[u8]>,
     after_exists: bool,
     force_omitted: bool,
-) -> String {
-    simple_file_diff(cwd, snapshot, after, after_exists, force_omitted)
-}
-
-fn simple_file_diff(
-    cwd: &Path,
-    snapshot: &FileSnapshot,
-    after: Option<&[u8]>,
-    after_exists: bool,
-    force_omitted: bool,
+    deadline: Instant,
 ) -> String {
     let path = snapshot
         .absolute_path
@@ -1059,63 +1071,93 @@ fn simple_file_diff(
         .and_then(|path| path.to_str())
         .unwrap_or(&snapshot.display_path)
         .replace('\\', "/");
-    let mut output = format!(
-        "--- {}\n+++ {}\n",
-        if snapshot.before.is_some() {
-            format!("a/{path}")
-        } else {
-            "/dev/null".to_string()
-        },
-        if after_exists {
-            format!("b/{path}")
-        } else {
-            "/dev/null".to_string()
-        }
-    );
-    let inline_bytes = snapshot
-        .before
-        .as_ref()
-        .map_or(0, Vec::len)
-        .saturating_add(after.map_or(0, <[u8]>::len));
-    let binary = snapshot
-        .before
-        .as_deref()
-        .is_some_and(|bytes| std::str::from_utf8(bytes).is_err())
-        || after.is_some_and(|bytes| std::str::from_utf8(bytes).is_err());
-    if force_omitted || binary || inline_bytes > MAX_INLINE_DIFF_INPUT_BYTES {
-        output.push_str("@@ -0,0 +0,0 @@\n+Halv omitted a binary or oversized file diff.\n");
+    let before = snapshot.before.as_deref();
+    let old_name = if before.is_some() {
+        format!("a/{path}")
+    } else {
+        "/dev/null".to_string()
+    };
+    let new_name = if after_exists {
+        format!("b/{path}")
+    } else {
+        "/dev/null".to_string()
+    };
+    let mut output = format!("diff --git a/{path} b/{path}\n--- {old_name}\n+++ {new_name}\n");
+
+    let (Some(before_text), Some(after_text)) = (
+        diff_text(before.unwrap_or_default()),
+        diff_text(after.unwrap_or_default()),
+    ) else {
+        output.push_str(&format!("Binary files {old_name} and {new_name} differ\n"));
+        return output;
+    };
+    if force_omitted
+        || before_text.len().saturating_add(after_text.len()) > MAX_INLINE_DIFF_INPUT_BYTES
+    {
+        output.push_str("Halv omitted a binary or oversized file diff.\n");
         return output;
     }
-
-    let before_text = snapshot
-        .before
-        .as_deref()
-        .map(|bytes| String::from_utf8_lossy(bytes).to_string());
-    let after_text = after.map(|bytes| String::from_utf8_lossy(bytes).to_string());
-    let before_lines = before_text
-        .as_deref()
-        .map(|text| split_text_lines(text).0)
-        .unwrap_or_default();
-    let after_lines = after_text
-        .as_deref()
-        .map(|text| split_text_lines(text).0)
-        .unwrap_or_default();
-    output.push_str(&format!(
-        "@@ -1,{} +1,{} @@\n",
-        before_lines.len(),
-        after_lines.len()
-    ));
-    for line in before_lines {
-        output.push('-');
-        output.push_str(&line);
-        output.push('\n');
-    }
-    for line in after_lines {
-        output.push('+');
-        output.push_str(&line);
-        output.push('\n');
-    }
+    append_hunks(&mut output, before_text, after_text, deadline);
     output
+}
+
+/// The bytes of a text file, or nothing for a binary file. As in Git, a NUL
+/// byte makes a file binary.
+fn diff_text(bytes: &[u8]) -> Option<&str> {
+    std::str::from_utf8(bytes)
+        .ok()
+        .filter(|text| !text.contains('\0'))
+}
+
+fn append_hunks(output: &mut String, before: &str, after: &str, deadline: Instant) {
+    // Each line keeps its line break, so a change of only the last line break
+    // is a change of that line.
+    let before = before.split_inclusive('\n').collect::<Vec<_>>();
+    let after = after.split_inclusive('\n').collect::<Vec<_>>();
+    let ops = similar::capture_diff_slices_deadline(
+        similar::Algorithm::Myers,
+        &before,
+        &after,
+        Some(deadline),
+    );
+    for hunk in similar::group_diff_ops(ops, DIFF_CONTEXT_LINES) {
+        let (Some(first), Some(last)) = (hunk.first(), hunk.last()) else {
+            continue;
+        };
+        output.push_str(&format!(
+            "@@ -{} +{} @@\n",
+            hunk_range(first.old_range().start, last.old_range().end),
+            hunk_range(first.new_range().start, last.new_range().end),
+        ));
+        for op in &hunk {
+            if matches!(op, similar::DiffOp::Equal { .. }) {
+                append_diff_lines(output, ' ', &before[op.old_range()]);
+            } else {
+                append_diff_lines(output, '-', &before[op.old_range()]);
+                append_diff_lines(output, '+', &after[op.new_range()]);
+            }
+        }
+    }
+}
+
+/// The range of a hunk header, from line indexes that start at zero. As in
+/// Git, an empty range names the line before it.
+fn hunk_range(start: usize, end: usize) -> String {
+    match end - start {
+        0 => format!("{start},0"),
+        1 => (start + 1).to_string(),
+        count => format!("{},{count}", start + 1),
+    }
+}
+
+fn append_diff_lines(output: &mut String, marker: char, lines: &[&str]) {
+    for line in lines {
+        output.push(marker);
+        output.push_str(line);
+        if !line.ends_with('\n') {
+            output.push_str("\n\\ No newline at end of file\n");
+        }
+    }
 }
 
 fn change(path: &str, change_type: PatchChangeType) -> PatchFileChange {
@@ -1521,5 +1563,138 @@ mod tests {
 
         let unicode = vec!["    let label = \"cafe\u{0301}\";".to_string()];
         assert_eq!(seek_sequence(&lines, &unicode, 0), Some(1));
+    }
+
+    fn file_diff(before: Option<&[u8]>, after: Option<&[u8]>) -> String {
+        file_diff_until(before, after, diff_deadline())
+    }
+
+    fn file_diff_until(before: Option<&[u8]>, after: Option<&[u8]>, deadline: Instant) -> String {
+        let cwd = Path::new("/project");
+        let snapshot = FileSnapshot {
+            display_path: "src/app.ts".to_string(),
+            absolute_path: cwd.join("src/app.ts"),
+            before: before.map(<[u8]>::to_vec),
+            after_exists: None,
+            after_sha256: None,
+        };
+        render_file_diff(cwd, &snapshot, after, after.is_some(), false, deadline)
+    }
+
+    fn numbered_lines(count: usize) -> Vec<String> {
+        (1..=count).map(|line| format!("line {line}\n")).collect()
+    }
+
+    #[test]
+    fn one_changed_line_in_a_long_file_shows_only_that_line_and_its_context() {
+        let mut lines = numbered_lines(300);
+        let before = lines.concat();
+        lines[149] = "changed\n".to_string();
+
+        assert_eq!(
+            file_diff(Some(before.as_bytes()), Some(lines.concat().as_bytes())),
+            "diff --git a/src/app.ts b/src/app.ts\n\
+             --- a/src/app.ts\n\
+             +++ b/src/app.ts\n\
+             @@ -147,7 +147,7 @@\n \
+             line 147\n \
+             line 148\n \
+             line 149\n\
+             -line 150\n\
+             +changed\n \
+             line 151\n \
+             line 152\n \
+             line 153\n"
+        );
+    }
+
+    #[test]
+    fn distant_changes_make_separate_hunks() {
+        let mut lines = numbered_lines(100);
+        let before = lines.concat();
+        lines[9] = "ten\n".to_string();
+        lines.remove(89);
+        lines.insert(50, "new\n".to_string());
+        let diff = file_diff(Some(before.as_bytes()), Some(lines.concat().as_bytes()));
+
+        let headers = diff
+            .lines()
+            .filter(|line| line.starts_with("@@"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            headers,
+            ["@@ -7,7 +7,7 @@", "@@ -48,6 +48,7 @@", "@@ -87,7 +88,6 @@"]
+        );
+    }
+
+    #[test]
+    fn new_deleted_and_empty_files_keep_the_git_ranges() {
+        assert_eq!(
+            file_diff(None, Some(b"one\ntwo\n")),
+            "diff --git a/src/app.ts b/src/app.ts\n--- /dev/null\n+++ b/src/app.ts\n\
+             @@ -0,0 +1,2 @@\n+one\n+two\n"
+        );
+        assert_eq!(
+            file_diff(Some(b"one\n"), None),
+            "diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ /dev/null\n\
+             @@ -1 +0,0 @@\n-one\n"
+        );
+        assert_eq!(
+            file_diff(None, Some(b"")),
+            "diff --git a/src/app.ts b/src/app.ts\n--- /dev/null\n+++ b/src/app.ts\n"
+        );
+    }
+
+    #[test]
+    fn a_change_of_only_the_last_line_break_shows() {
+        let diff = file_diff(Some(b"one\ntwo\n"), Some(b"one\ntwo"));
+        assert!(
+            diff.ends_with("@@ -1,2 +1,2 @@\n one\n-two\n+two\n\\ No newline at end of file\n"),
+            "{diff}"
+        );
+    }
+
+    #[test]
+    fn binary_and_oversized_files_have_no_changed_lines() {
+        for bytes in [&b"\xff\xfe\x00"[..], &b"text\0text"[..]] {
+            assert!(file_diff(Some(b"text\n"), Some(bytes))
+                .ends_with("\nBinary files a/src/app.ts and b/src/app.ts differ\n"));
+        }
+        let oversized = "x\n".repeat(MAX_INLINE_DIFF_INPUT_BYTES / 2 + 1);
+        let diff = file_diff(Some(b"text\n"), Some(oversized.as_bytes()));
+        assert!(
+            diff.ends_with("\nHalv omitted a binary or oversized file diff.\n"),
+            "{diff}"
+        );
+        assert!(!diff.contains("@@"));
+    }
+
+    #[test]
+    fn a_comparison_with_no_time_left_still_gives_the_whole_change() {
+        // Each second line changes, so a full comparison has much to find.
+        let before = numbered_lines(2_000);
+        let after = before
+            .iter()
+            .enumerate()
+            .map(|(index, line)| match index % 2 {
+                0 => format!("new {line}"),
+                _ => line.clone(),
+            })
+            .collect::<Vec<_>>();
+        let diff = file_diff_until(
+            Some(before.concat().as_bytes()),
+            Some(after.concat().as_bytes()),
+            Instant::now(),
+        );
+
+        let side = |marker: char| {
+            diff.lines()
+                .skip_while(|line| !line.starts_with("@@"))
+                .filter(|line| line.starts_with([' ', marker]))
+                .map(|line| format!("{}\n", &line[1..]))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(side('-'), before);
+        assert_eq!(side('+'), after);
     }
 }

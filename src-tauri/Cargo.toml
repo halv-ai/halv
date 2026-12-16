@@ -49,6 +49,9 @@ rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11.1"
+# The line comparison of the turn diffs (src/exec/apply_patch.rs). With
+# these features it adds no other crate to the build.
+similar = { version = "3.3.0", default-features = false, features = ["std"] }
 sysinfo = { version = "0.40.1", default-features = false, features = ["system"] }
 tar = "0.4"
 tauri = { version = "2.13.0", features = ["image-png", "tray-icon", "macos-private-api", "unstable"] }

@@ -348,8 +348,24 @@ test("a turn without review drafts keeps each file as one pre until review start
   // A long conversation can hold tens of thousands of diff lines; one
   // element per line made typing in the composer slow.
   const html = renderTurnDiff([{}]);
-  assert.ok(html.includes(`${internalDiff}</pre>`));
+  // One element per run of changed lines, with the whole text in order.
+  const pre = /<pre class="diff-runs[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? "";
+  const runs = [...pre.matchAll(/<span class="diff-run-([a-z]+)">([^<]*)<\/span>/g)];
+  assert.equal(runs.map((run) => run[2]).join("\n"), internalDiff);
+  assert.ok(runs.length < internalDiff.split("\n").length);
   assert.doesNotMatch(html, /class="diff-line /);
   assert.match(html, /<button[^>]*>Comment on lines<\/button>/);
   assert.doesNotMatch(html, /Send review/);
+});
+
+test("a turn has a total only when Halv knows the changed lines of all its files", () => {
+  const changed =
+    "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,2 +1,2 @@\n same\n-old\n+new\n";
+  const omitted =
+    "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\nHalv omitted a binary or oversized file diff.\n";
+  const labels = (diff: string) => renderTurnDiff([{ diff }]).match(/data-diff-counts/g)?.length ?? 0;
+
+  assert.equal(labels(changed), 2, "the turn and its file");
+  assert.equal(labels(changed + omitted), 1, "only the known file");
+  assert.equal(labels(internalDiff), 0, "a turn of an earlier version");
 });
