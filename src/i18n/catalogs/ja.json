@@ -1715,6 +1715,7 @@
   "Show tab 1 to 8 of the workspace. 9 shows the last tab.": "ワークスペースのタブ 1〜8 を表示します。9 は最後のタブを表示します。",
   "Show the QR code that connects your phone.": "スマートフォンを接続する QR コードを表示します。",
   "Show the current model, mode, project, and conversation state.": "Show the current model, mode, project, and conversation state.",
+  "Show the full text": "全文を表示",
   "Show the next tab of the workspace.": "ワークスペースの次のタブを表示します。",
   "Show the previous tab of the workspace.": "ワークスペースの前のタブを表示します。",
   "Show the workspace above in the sidebar.": "サイドバーで上のワークスペースを表示します。",

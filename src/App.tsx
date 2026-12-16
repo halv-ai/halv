@@ -6996,6 +6996,11 @@ function App() {
         !hasShortcutModifier &&
         (event.key === "Enter" || event.key === "Backspace")
       ) {
+        // A held press is not a decision. It can start on a control that is no
+        // longer on the page, such as "Show the full text".
+        if (event.repeat) {
+          return;
+        }
         if (
           isInteractiveElementFocused() ||
           settingsOpen ||
