@@ -42,9 +42,10 @@ export function MessageImages({
         <EnlargedImage
           attachment={enlarged}
           onClose={() => {
-            const opener = openerRef.current;
+            // The focus goes back at once: in a later frame, a key could land
+            // with no dialog and no focused control, and reach the app.
+            openerRef.current?.focus();
             setEnlarged(null);
-            window.requestAnimationFrame(() => opener?.focus());
           }}
         />
       ) : null}

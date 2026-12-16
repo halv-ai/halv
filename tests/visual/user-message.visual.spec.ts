@@ -149,7 +149,9 @@ test("an attached image opens in a large view and gives the focus back", async (
   await expect(dialog).toHaveCount(0);
 });
 
-test("a key after a click on the large image does not decide the command behind it", async ({ page }) => {
+// A turn is running and a force push awaits approval. The message has an
+// attached image.
+async function awaitApprovalWithImage(page: Page) {
   await page.addInitScript(() => {
     (window as typeof window & { __harnessHoldOrdinaryChat?: boolean })
       .__harnessHoldOrdinaryChat = true;
@@ -176,10 +178,15 @@ test("a key after a click on the large image does not decide the command behind 
   const approve = page.locator(
     "[data-approval-card='current'] [data-approval-action='approve']",
   );
+  await expect(approve).toBeInViewport();
+  return approve;
+}
+
+test("a key after a click on the large image does not decide the command behind it", async ({ page }) => {
+  const approve = await awaitApprovalWithImage(page);
   const stop = page.getByRole("button", { name: "Stop" }).first();
   const dialog = page.getByRole("dialog", { name: "screen.png" });
   const open = page.getByRole("button", { name: "Enlarge screen.png" });
-  await expect(approve).toBeInViewport();
   await page.evaluate(() => {
     // WebKit goes back in the history on Backspace. The app gets the key
     // before this listener, which only keeps the page.
@@ -211,4 +218,53 @@ test("a key after a click on the large image does not decide the command behind 
   await expect(page.locator("body[data-decided]")).toHaveCount(0);
   await expect(approve).toBeEnabled();
   await expect(stop).toBeVisible();
+});
+
+const toolDecisions = (page: Page) =>
+  page.evaluate(() =>
+    (window as typeof window & {
+      __harnessToolDecisions?: { callId: string; decision: string }[];
+    }).__harnessToolDecisions ?? [],
+  );
+
+test("a held key after the large image closes does not decide the command behind it", async ({ page }) => {
+  const approve = await awaitApprovalWithImage(page);
+  const dialog = page.getByRole("dialog", { name: "screen.png" });
+  const close = dialog.getByRole("button", { name: "Close" });
+  const open = page.getByRole("button", { name: "Enlarge screen.png" });
+  await page.evaluate(() => {
+    // WebKit goes back in the history on Backspace.
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "Backspace") event.preventDefault();
+    });
+  });
+
+  for (const key of ["Enter", "Backspace"]) {
+    await open.click();
+    await expect(close).toBeFocused();
+    await page.keyboard.down(key);
+    if (key === "Enter") {
+      // Enter presses Close, and the focus goes back to the image at once.
+      await expect(dialog).toHaveCount(0);
+      await expect(open).toBeFocused();
+    } else {
+      await close.click();
+      await expect(dialog).toHaveCount(0);
+    }
+    // The key is held and repeats. Each repeat finds no dialog and no
+    // focused control, as in a frame after the view closes.
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    for (let repeat = 0; repeat < 10; repeat += 1) {
+      await page.keyboard.down(key);
+    }
+    await page.keyboard.up(key);
+  }
+  expect(await toolDecisions(page)).toEqual([]);
+  await expect(approve).toBeEnabled();
+
+  // One press with no dialog still approves.
+  await page.keyboard.press("Enter");
+  await expect.poll(() => toolDecisions(page)).toEqual([
+    { callId: "push", decision: "approved" },
+  ]);
 });

@@ -2304,8 +2304,14 @@ export class FixtureTransport implements Transport {
         return null;
       case "chat_interrupt_all_subagents":
         return 0;
-      case "chat_tool_decision":
+      case "chat_tool_decision": {
+        // Tests read the decisions. Nothing runs.
+        const global = window as typeof window & {
+          __harnessToolDecisions?: Array<Record<string, unknown>>;
+        };
+        (global.__harnessToolDecisions ??= []).push({ ...args });
         return null;
+      }
       case "chat_approve_last_denied":
         return false;
       case "chat_revert_turn":
