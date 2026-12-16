@@ -19,6 +19,7 @@ import { reviewRows } from "../reviewRows";
 import { ReviewDiffLines } from "./ReviewDiffLines";
 import { copyText } from "../clipboard";
 import {
+  distanceFromTranscriptEnd,
   nextTranscriptFollow,
   shrankToTranscriptEnd,
   showTranscriptJump,
@@ -119,6 +120,15 @@ const EMPTY_TOOL_CALLS: ToolCallUi[] = [];
 const NO_REWIND = () => {};
 const EMPTY_SUBAGENTS: SubagentThread[] = [];
 const EMPTY_TURN_DIFFS: TurnDiffSummary[] = [];
+// A wheel, touch or key input this recent can still be moving the transcript.
+const READER_SCROLL_INPUT_MS = 1000;
+// The browser moves the place for a change on the page within some frames.
+const PAGE_CHANGE_MS = 250;
+// The stored reply and the footer come this soon after the end of the turn.
+const TURN_END_MS = 2000;
+const READER_SCROLL_INPUTS = new Set([
+  " ", "ArrowDown", "ArrowUp", "End", "Home", "PageDown", "PageUp",
+]);
 
 export function MessageList({
   conversationId,
@@ -194,6 +204,18 @@ export function MessageList({
   const heightAtReaderAction = useRef(0);
   // The content height that the follow has already handled.
   const contentHeight = useRef(0);
+  // The visible height of the transcript that the follow has already handled.
+  const viewportHeight = useRef(0);
+  // When the reader last used the wheel, a touch, PageUp and the like, or a
+  // drag on the transcript, and whether they hold the scrollbar.
+  const readerScrollInputAt = useRef(Number.NEGATIVE_INFINITY);
+  const readerHoldsScrollbar = useRef(false);
+  // When the page last changed: an update, new content, or a viewport of
+  // another height. The browser can then move the place on its own.
+  const pageChangedAt = useRef(Number.NEGATIVE_INFINITY);
+  // The last update of a running turn, or the one that ended it.
+  const turnLiveAt = useRef(Number.NEGATIVE_INFINITY);
+  const wasStreaming = useRef(false);
   const pinnedToBottom = useRef(true);
   const persistFrameRef = useRef<number | null>(null);
   const scrollStateRef = useRef({ top: 0, pinnedToBottom: true });
@@ -367,19 +389,69 @@ export function MessageList({
     }
   }
 
+  function noteReaderScrollInput() {
+    readerScrollInputAt.current = performance.now();
+  }
+
+  function notePageUpdate() {
+    pageChangedAt.current = performance.now();
+    if (streaming || wasStreaming.current) turnLiveAt.current = pageChangedAt.current;
+    wasStreaming.current = streaming;
+    noteShorterTranscript();
+  }
+
+  // Whether the reader can have made the move of this scroll event. With no
+  // reply running, a move up is always theirs.
+  function scrollIsByReader() {
+    const now = performance.now();
+    return (
+      (!streaming && now - turnLiveAt.current > TURN_END_MS) ||
+      readerHoldsScrollbar.current ||
+      now - readerScrollInputAt.current < READER_SCROLL_INPUT_MS ||
+      now - pageChangedAt.current > PAGE_CHANGE_MS ||
+      readerWentToPlace()
+    );
+  }
+
+  // Find in task and the subagent strip scroll to a place for the reader.
+  function readerWentToPlace() {
+    const content = contentRef.current;
+    const focused = document.activeElement;
+    return Boolean(
+      content?.querySelector("[data-task-find-current]") ||
+        (content?.contains(focused) &&
+          focused?.matches('[aria-label="Subagent activity"]')),
+    );
+  }
+
   function updatePinnedState() {
     const scroller = scrollerRef.current;
     if (!scroller) {
       return;
     }
     const current = readGeometry(scroller);
+    const previous = geometryRef.current;
+    const byReader = scrollIsByReader();
     const nextPinned = nextTranscriptFollow({
       following: pinnedToBottom.current,
-      previous: geometryRef.current,
+      previous,
       current,
       streaming,
+      byReader,
     });
     geometryRef.current = current;
+    // The page moved the place up on its own, such as at the end of a turn
+    // after a press on Copy. The follow goes on, so go back to the end now:
+    // no later update may come to do it.
+    if (
+      nextPinned &&
+      pinnedToBottom.current &&
+      !byReader &&
+      current.top < previous.top &&
+      distanceFromTranscriptEnd(current) > 1
+    ) {
+      scrollToBottom("auto");
+    }
     // The reader is back at the end, so the opened card no longer holds it.
     if (nextPinned && !pinnedToBottom.current) readerActed.current = false;
     pinnedToBottom.current = nextPinned;
@@ -475,9 +547,19 @@ export function MessageList({
   useEffect(() => {
     const content = contentRef.current;
     if (!content) return;
+    const scroller = scrollerRef.current;
     const observer = new ResizeObserver(() => {
+      // The composer below can grow or shrink, as at the end of a turn. The
+      // end then leaves the view with no new content and no scroll event.
+      const viewport = scroller?.clientHeight ?? 0;
+      if (viewport !== viewportHeight.current) {
+        viewportHeight.current = viewport;
+        pageChangedAt.current = performance.now();
+        if (pinnedToBottom.current && !readerActed.current) scrollToBottom("auto");
+      }
       const height = content.offsetHeight;
       if (height === contentHeight.current) return;
+      pageChangedAt.current = performance.now();
       const shrank = height < contentHeight.current;
       contentHeight.current = height;
       if (!readerActed.current) {
@@ -490,7 +572,29 @@ export function MessageList({
       }
     });
     observer.observe(content);
-    return () => observer.disconnect();
+    if (scroller) observer.observe(scroller);
+    // The scrollbar belongs to the scroller, so a press on it targets the
+    // scroller itself. The reader can let go of it anywhere.
+    const letGo = () => {
+      readerHoldsScrollbar.current = false;
+    };
+    // PageUp moves the transcript also when the focus is on the page.
+    const noteScrollPress = (event: KeyboardEvent) => {
+      if (!READER_SCROLL_INPUTS.has(event.key)) return;
+      const on = event.target instanceof Element ? event.target : null;
+      if (on?.closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
+      if (event.key === " " && on?.closest("button, summary, a")) return;
+      noteReaderScrollInput();
+    };
+    window.addEventListener("keydown", noteScrollPress);
+    window.addEventListener("pointerup", letGo);
+    window.addEventListener("pointercancel", letGo);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("keydown", noteScrollPress);
+      window.removeEventListener("pointerup", letGo);
+      window.removeEventListener("pointercancel", letGo);
+    };
   }, []);
 
   useEffect(() => {
@@ -562,10 +666,25 @@ export function MessageList({
         // resize observer sees the new height.
         window.setTimeout(settleReaderAction);
       }}
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) {
+          readerHoldsScrollbar.current = true;
+        }
+      }}
+      onPointerMove={(event) => {
+        // A drag that selects text can scroll. A press on a control does not.
+        if (event.buttons !== 0 && window.getSelection()?.isCollapsed === false) {
+          noteReaderScrollInput();
+        }
+      }}
       onScroll={updatePinnedState}
+      onTouchMove={noteReaderScrollInput}
+      onWheel={noteReaderScrollInput}
       ref={scrollerRef}
     >
-      <AroundUpdate after={noteShorterTranscript} before={settleReaderAction} />
+      {/* `before` ends the press before the update is on the page, so a control
+          that opens a card must keep its open state below MessageList. */}
+      <AroundUpdate after={notePageUpdate} before={settleReaderAction} />
       <div
         ref={contentRef}
         className={`mx-auto flex max-w-4xl flex-col gap-2.5 ${

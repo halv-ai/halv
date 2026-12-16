@@ -53,6 +53,12 @@ test("new content and a scroll on its way to the end keep the follow", () => {
   );
 });
 
+test("a move up that the page makes keeps the follow, and starts none", () => {
+  const move = { previous: at(END), current: at(END - 200), streaming: true, byReader: false };
+  assert.equal(nextTranscriptFollow({ ...move, following: true }), true);
+  assert.equal(nextTranscriptFollow({ ...move, following: false }), false);
+});
+
 test("content that shrinks is not a move by the reader", () => {
   assert.equal(
     nextTranscriptFollow({

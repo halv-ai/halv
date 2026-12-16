@@ -431,6 +431,137 @@ for (const [name, timing] of Object.entries(LATE_OUTPUT)) {
   });
 }
 
+// The packaged app has no clipboard API, so a press there also moves the focus
+// to a hidden field.
+for (const ending of ["done", "error"] as const) {
+  test(`Copy, more updates, then the end of the turn (${ending}) keep the follow`, async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+      document.execCommand = () => true;
+    });
+    const target = await openLongChat(page);
+    const jump = page.getByRole("button", { name: JUMP });
+    if (ending === "error") {
+      await page.evaluate((paragraph) => {
+        (window as typeof window & { __harnessChatStreamFailure?: unknown })
+          .__harnessChatStreamFailure = {
+          deltas: Array.from(
+            { length: 24 },
+            (_, index) => `${paragraph}\`\`\`sh\necho ${index + 1}\n\`\`\`\n\n`,
+          ),
+          error: "The fixture ends this reply.",
+        };
+      }, PARAGRAPH);
+    }
+    await page.getByRole("textbox", { name: "Message" }).fill("Run the checks");
+    await page.getByRole("button", { name: "Send message" }).first().click();
+    const code = page.getByText(ending === "done" ? "await invoke" : "echo 4").last();
+    await code.waitFor({ state: "attached" });
+    // A locator click scrolls the button into view first, and that is a move up.
+    const point = await target.evaluate((node) => {
+      const view = node.getBoundingClientRect();
+      const box = [...node.querySelectorAll("button")]
+        .filter((button) => button.textContent === "Copy")
+        .map((button) => button.getBoundingClientRect())
+        .filter((rect) => rect.top > view.top && rect.bottom < view.bottom - 40)
+        .at(-1);
+      if (!box) throw new Error("No Copy button is in view.");
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    });
+    await page.mouse.click(point.x, point.y);
+    await expect(page.getByRole("button", { name: "Copied", exact: true })).toBeAttached();
+
+    const lastWords = page
+      .getByText(ending === "done" ? "use the production rendering path." : "The fixture ends this reply.")
+      .last();
+    await lastWords.waitFor({ state: "attached" });
+    // The stored reply takes the place of the stream, and the footer comes.
+    await expect(page.getByRole("button", { name: "Send message" }).first()).toBeVisible();
+    await page.waitForTimeout(500);
+    await expect(lastWords).toBeInViewport();
+    expect(await fromEnd(target)).toBe(0);
+    await expect(jump).toBeHidden();
+  });
+}
+
+test("PageUp during a reply lets the reader go", async ({ page }) => {
+  const { emit, jump, lines, target } = await runCommands(page);
+  await target.evaluate((node) => {
+    node.tabIndex = -1;
+    node.focus({ preventScroll: true });
+  });
+  await emit({ kind: "tool_output", callId: "test", tail: lines("test") });
+  await page.keyboard.press("PageUp");
+  await expect(jump).toBeVisible();
+  await emit({ kind: "delta", text: PARAGRAPH });
+  await twoFrames(page);
+  expect(await fromEnd(target)).toBeGreaterThan(96);
+});
+
+// The browser can move the place up on its own right after an update. That is
+// not the reader, so it must not end the follow.
+test("a move up that the page makes after Copy keeps the follow", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const { conversationId, emit, jump, lines, target } = await runCommands(page);
+  await emit({ kind: "delta", text: "```text\ncopy me\n```\n" });
+  const copy = page
+    .locator("article[data-message-id]")
+    .last()
+    .getByRole("button", { name: "Copy", exact: true })
+    .first();
+  await expect(copy).toBeInViewport({ ratio: 1 });
+  await copy.click();
+  await expect(page.getByRole("button", { name: "Copied", exact: true })).toBeAttached();
+  // Later output after the press is followed.
+  await emit({ kind: "tool_output", callId: "test", tail: lines("test") });
+  await twoFrames(page);
+  expect(await fromEnd(target)).toBe(0);
+
+  await target.evaluate(
+    async (node, [id, tail]) => {
+      const modulePath = "/src/harness/mock-ipc.ts";
+      const { emitHarnessEvent } = await import(modulePath);
+      // The update is on the page, and the browser moves the place up before
+      // the next frame.
+      const moved = new Promise<void>((done) => {
+        const observer = new MutationObserver(() => {
+          if (!node.textContent?.includes("The last words.")) return;
+          observer.disconnect();
+          node.scrollTop -= 40;
+          done();
+        });
+        observer.observe(node, { characterData: true, childList: true, subtree: true });
+      });
+      await emitHarnessEvent("chat_delta", { conversationId: id, kind: "delta", text: tail });
+      await moved;
+    },
+    [conversationId, `\n\nThe last words.\n\n\`\`\`text\n${lines("end")}\`\`\`\n`] as const,
+  );
+  await page.getByText("end 40").waitFor({ state: "attached" });
+  await twoFrames(page);
+  expect(await fromEnd(target)).toBe(0);
+  await expect(jump).toBeHidden();
+
+  // A wheel move up is still the reader's, and it ends the follow.
+  const box = await target.boundingBox();
+  if (!box) throw new Error("The transcript has no box.");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -400);
+  await expect(jump).toBeVisible();
+});
+
+test("a shorter view keeps the end in view while it follows", async ({ page }) => {
+  const { jump, target } = await runCommands(page);
+  // The composer grows at the end of a turn: no new content, no scroll event.
+  await target.evaluate((node) => {
+    node.style.flex = "none";
+    node.style.height = `${node.clientHeight - 120}px`;
+  });
+  await twoFrames(page);
+  await expect.poll(() => fromEnd(target)).toBe(0);
+  await expect(jump).toBeHidden();
+});
+
 test("a card opened before its output stays in view when the output comes", async ({ page }) => {
   const { card, emit, lines, target } = await runCommands(page);
   const running = card("pnpm test");

@@ -32,15 +32,20 @@ export function nextTranscriptFollow(input: {
   previous: TranscriptGeometry;
   current: TranscriptGeometry;
   streaming: boolean;
+  // Whether the reader can have made this move: a wheel, touch, key or
+  // scrollbar input came with it, or the page did not change just before.
+  // A page that changes moves the place on its own (a viewport that grows,
+  // a row that is replaced), and that move must not end the follow.
+  byReader?: boolean;
 }) {
-  const { following, previous, current, streaming } = input;
+  const { following, previous, current, streaming, byReader = true } = input;
   const distance = distanceFromTranscriptEnd(current);
   if (distance <= 1) return true;
   // Content that shrinks also lowers the scroll position. Only a move up
   // over content of the same size or more comes from the reader.
   const movedUp =
     current.top < previous.top && current.scrollHeight >= previous.scrollHeight;
-  if (movedUp) {
+  if (movedUp && byReader) {
     // The next delta scrolls to the end. If a short move up kept the follow
     // on, a reader with a slow wheel could not leave the end.
     return !streaming && distance < TRANSCRIPT_END_SLACK_PX;
