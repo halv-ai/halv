@@ -15,6 +15,7 @@ import {
   turnReviewScope,
 } from "../reviewComments";
 import { reviewRows } from "../reviewRows";
+import { diffCounts, diffRuns, type DiffCounts, type DiffRun } from "../diffRuns";
 import { ReviewDiffLines } from "./ReviewDiffLines";
 import { copyText } from "../clipboard";
 import { useT, type Translate } from "../i18n/runtime";
@@ -1631,6 +1632,8 @@ type FileDiffCard = {
   diff: string;
 };
 
+const NO_CHANGES: DiffCounts = { additions: 0, deletions: 0 };
+
 function groupTurnDiffs(turnDiffs: TurnDiffSummary[]) {
   const grouped: GroupedTurnDiff[] = [];
   const byTurnId = new Map<string, GroupedTurnDiff>();
@@ -1686,16 +1689,28 @@ function TurnDiffGroup({
   );
   const hasDrafts = Object.keys(comments).length > 0;
   // A long conversation holds tens of thousands of diff lines. Each file
-  // stays one <pre>, as before review comments, until the turn is opened
-  // for review or has drafts; only then is it parsed into lines.
+  // stays one <pre>, with one element per run of changed lines, until the
+  // turn is opened for review or has drafts; only then is it parsed into lines.
   const [reviewing, setReviewing] = useState(hasDrafts);
   const lineMode = reviewing || hasDrafts;
   const [selectedLine, setSelectedLine] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const fileCards = useMemo(
-    () => turnDiff.diffs.flatMap((diff, index) => splitDiffPayload(diff, index, t)),
+    () => turnDiff.diffs
+      .flatMap((diff, index) => splitDiffPayload(diff, index, t))
+      .map((card) => {
+        const runs = diffRuns(card.diff);
+        return { ...card, runs, counts: diffCounts(runs) };
+      }),
     [turnDiff.diffs, t],
+  );
+  const turnCounts = useMemo(
+    () => fileCards.reduce((sum, { counts }) => ({
+      additions: sum.additions + counts.additions,
+      deletions: sum.deletions + counts.deletions,
+    }), NO_CHANGES),
+    [fileCards],
   );
   const reviewable = useMemo(
     () => fileCards.some((card) => /^@@ /m.test(card.diff)),
@@ -1777,6 +1792,7 @@ function TurnDiffGroup({
       <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 border-b border-surface-border/20 px-3 py-2 text-content-secondary transition-colors duration-150 hover:bg-surface-raised/45">
         <span className="font-medium text-content-primary">
           {t("Turn Diff")}
+          <DiffCountsLabel counts={turnCounts} />
         </span>
         {turnDiff.hasOutsideWorkspaceWrites ? (
           <span className="min-w-0 max-w-2xl text-xs text-content-secondary">
@@ -1805,7 +1821,7 @@ function TurnDiffGroup({
       </summary>
       <div className="space-y-2 p-2">
         {fileDiffs ? fileDiffs.map((fileDiff) => (
-          <FileDiffDetails key={fileDiff.id} label={fileDiff.label}>
+          <FileDiffDetails counts={fileDiff.counts} key={fileDiff.id} label={fileDiff.label}>
             {fileDiff.files.some((file) => file.hunks.length > 0) ? (
               <ReviewDiffLines
                 comments={comments}
@@ -1818,16 +1834,12 @@ function TurnDiffGroup({
                 selectedLine={selectedLine}
               />
             ) : (
-              <pre className="max-h-80 overflow-auto bg-code-bg p-3 font-mono text-xs leading-5 text-content-primary">
-                {fileDiff.diff}
-              </pre>
+              <DiffRunsText runs={fileDiff.runs} />
             )}
           </FileDiffDetails>
         )) : fileCards.map((fileDiff) => (
-          <FileDiffDetails key={fileDiff.id} label={fileDiff.label}>
-            <pre className="max-h-80 overflow-auto bg-code-bg p-3 font-mono text-xs leading-5 text-content-primary">
-              {fileDiff.diff}
-            </pre>
+          <FileDiffDetails counts={fileDiff.counts} key={fileDiff.id} label={fileDiff.label}>
+            <DiffRunsText runs={fileDiff.runs} />
           </FileDiffDetails>
         ))}
         {lineMode && targets.size > 0 ? (
@@ -1854,11 +1866,41 @@ function TurnDiffGroup({
   );
 }
 
-function FileDiffDetails({ children, label }: { children: ReactNode; label: string }) {
+const DiffRunsText = memo(function DiffRunsText({ runs }: { runs: readonly DiffRun[] }) {
+  return (
+    <pre className="diff-runs max-h-80 overflow-auto bg-code-bg py-3 font-mono text-xs leading-5 text-content-primary">
+      <code>
+        {runs.map((run, index) => (
+          // A block with no text has no height, so an empty line gets a space.
+          <span className={`diff-run-${run.kind}`} key={index}>
+            {run.text.replace(/^$/gm, " ")}
+          </span>
+        ))}
+      </code>
+    </pre>
+  );
+});
+
+function DiffCountsLabel({ counts }: { counts: DiffCounts }) {
+  if (counts.additions === 0 && counts.deletions === 0) return null;
+  return (
+    <span className="ml-2 whitespace-nowrap font-mono text-meta font-normal" data-diff-counts="">
+      <span className="diff-count-add">+{counts.additions}</span>{" "}
+      <span className="diff-count-delete">−{counts.deletions}</span>
+    </span>
+  );
+}
+
+function FileDiffDetails({ children, counts, label }: {
+  children: ReactNode;
+  counts: DiffCounts;
+  label: string;
+}) {
   return (
     <details className="group/file-diff overflow-hidden rounded-md border border-surface-border/25 bg-surface-raised/45" open>
       <summary className="cursor-pointer list-none border-b border-surface-border/20 px-3 py-2 font-mono text-meta text-content-secondary transition-colors duration-150 hover:bg-surface-raised">
         {label}
+        <DiffCountsLabel counts={counts} />
       </summary>
       {children}
     </details>

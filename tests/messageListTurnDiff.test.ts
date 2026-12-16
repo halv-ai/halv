@@ -348,7 +348,11 @@ test("a turn without review drafts keeps each file as one pre until review start
   // A long conversation can hold tens of thousands of diff lines; one
   // element per line made typing in the composer slow.
   const html = renderTurnDiff([{}]);
-  assert.ok(html.includes(`${internalDiff}</pre>`));
+  // One element per run of changed lines, with the whole text in order.
+  const pre = /<pre class="diff-runs[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? "";
+  const runs = [...pre.matchAll(/<span class="diff-run-([a-z]+)">([^<]*)<\/span>/g)];
+  assert.equal(runs.map((run) => run[2]).join("\n"), internalDiff);
+  assert.ok(runs.length < internalDiff.split("\n").length);
   assert.doesNotMatch(html, /class="diff-line /);
   assert.match(html, /<button[^>]*>Comment on lines<\/button>/);
   assert.doesNotMatch(html, /Send review/);
