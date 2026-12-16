@@ -1,5 +1,6 @@
 import { externalLinkUrl, handleMarkdownLinkClick } from "../externalLinks.ts";
-import { lazy, memo, Suspense } from "react";
+import { splitMarkdownBlocks } from "../markdownBlocks.ts";
+import { Fragment, lazy, memo, Suspense } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -50,15 +51,33 @@ const components: Components = {
   },
 };
 
+const remarkPlugins = [remarkGfm];
+
+// A finished block keeps its text while the reply grows, so it renders once.
+const MarkdownBlock = memo(function MarkdownBlock({
+  content,
+}: {
+  content: string;
+}) {
+  return (
+    <ReactMarkdown components={components} remarkPlugins={remarkPlugins}>
+      {content}
+    </ReactMarkdown>
+  );
+});
+
 export const MarkdownMessage = memo(function MarkdownMessage({
   className = "",
   content,
 }: MarkdownMessageProps) {
   return (
     <div className={`markdown-body ${className}`}>
-      <ReactMarkdown components={components} remarkPlugins={[remarkGfm]}>
-        {content}
-      </ReactMarkdown>
+      {splitMarkdownBlocks(content).map((block, index) => (
+        <Fragment key={index}>
+          {index > 0 ? "\n" : null}
+          <MarkdownBlock content={block} />
+        </Fragment>
+      ))}
     </div>
   );
 });

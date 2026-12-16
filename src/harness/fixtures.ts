@@ -622,6 +622,15 @@ export type HarnessFixtureState = {
 
 const PERF_CHAT_TURNS = 30;
 
+// "?chatTurns=260" makes the perf conversation longer, for the long chat specs.
+function perfChatTurns() {
+  if (typeof window === "undefined") return PERF_CHAT_TURNS;
+  const turns = Number(
+    new URLSearchParams(window.location?.search ?? "").get("chatTurns"),
+  );
+  return Number.isInteger(turns) && turns > 0 ? turns : PERF_CHAT_TURNS;
+}
+
 export function createFixtureState(
   fixture: HarnessFixtureConfig,
 ): HarnessFixtureState {
@@ -662,7 +671,7 @@ export function createFixtureState(
   const messages = historyEnabled || marketingHistory ? createMessages(marketingHistory) : {};
   if (perfHistory) {
     const transcript = messages["audit-markdown"];
-    messages["audit-markdown"] = Array.from({ length: PERF_CHAT_TURNS }, (_, turn) =>
+    messages["audit-markdown"] = Array.from({ length: perfChatTurns() }, (_, turn) =>
       transcript.map((entry) => ({ ...entry, id: `${entry.id}-${turn}` })),
     ).flat();
   }
@@ -1223,7 +1232,7 @@ function createConversations(
   }
   return [
     conversation(HISTORICAL_AGENT_CONVERSATION_ID, "Audit agent refactor", "gpt-5.6-sol", 7, true, 1, 2, projects),
-    conversation("audit-markdown", "Streaming markdown polish", "gpt-5.6-terra", 24, false, perfHistory ? 1 : null, perfHistory ? PERF_CHAT_TURNS * 2 : 2, projects),
+    conversation("audit-markdown", "Streaming markdown polish", "gpt-5.6-terra", 24, false, perfHistory ? 1 : null, perfHistory ? perfChatTurns() * 2 : 2, projects),
     conversation("audit-proxy", "Proxy restart investigation", "gpt-5.6-luna", 58, true, 1, 2, projects),
     conversation("audit-usage", "ChatGPT usage limit", "gpt-5.5", 180, false, perfHistory ? 1 : null, 2, projects),
     conversation("audit-onboarding", "Onboarding copy ideas", "gpt-5.6-terra", 420, false, null, 2, projects),

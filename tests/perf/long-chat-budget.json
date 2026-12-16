@@ -1,0 +1,5 @@
+{
+  "longOpenMs": 1500,
+  "longStreamScriptMsPerDelta": 25,
+  "longScrollFrameP95Ms": 150
+}
