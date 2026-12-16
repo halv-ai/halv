@@ -1,4 +1,4 @@
-import { canReference, conversationContext, referencedText } from "./conversationMentions";
+import { canReference, conversationContext, referencedText, textWithoutReferences } from "./conversationMentions";
 import { DotPanel } from "./components/DotPanel";
 import { stopTerminalSessionForTabClose } from "./terminalClose";
 import { dismissSignInTerminal } from "./signInTerminal";
@@ -8040,6 +8040,7 @@ function App() {
     pinnedProjectId?: number | null,
     pinnedWorkspaceId?: string | null,
     referenceIds?: string[],
+    editableText?: string,
   ) {
     const id = queuedMessageId();
     replaceQueuedMessages([
@@ -8054,6 +8055,7 @@ function App() {
         attachments: attachments.length > 0 ? attachments : undefined,
         pinnedProjectId,
         pinnedWorkspaceId,
+        editableText,
       },
     ]);
     return id;
@@ -8121,6 +8123,8 @@ function App() {
         ? selectedWorkspaceIdRef.current
         : null,
       referenceIds,
+      // A turn review waits for its own delivery, and it keeps its own draft.
+      waitForDelivery ? undefined : textWithoutReferences(trimmed, references),
     );
     if (waitForDelivery) {
       return new Promise<boolean>((resolve) => queuedReviewResults.current.set(id, resolve));
@@ -8173,6 +8177,17 @@ function App() {
 
   function handleRemoveQueued(id: string) {
     replaceQueuedMessages(queuedRef.current.filter((item) => item.id !== id));
+  }
+
+  /**
+   * Moves a queued message back to the composer. A send that is already in its
+   * checks stops, because it must find its item in the queue to continue.
+   */
+  function handleEditQueued(id: string) {
+    const item = queuedRef.current.find((queued) => queued.id === id);
+    if (item?.editableText === undefined) return;
+    handleRemoveQueued(id);
+    loadTurnIntoComposer({ ...item, content: item.editableText });
   }
 
   function purgeQueuedForConversation(
@@ -9262,8 +9277,11 @@ function App() {
     loadTurnIntoComposer(editTarget);
   }
 
-  function loadTurnIntoComposer(message: UiMessage) {
-    setReferenceIds([]);
+  function loadTurnIntoComposer(
+    message: Pick<UiMessage, "content" | "attachments" | "mentions"> &
+      Pick<QueuedMessage, "referenceIds">,
+  ) {
+    setReferenceIds(message.referenceIds ?? []);
     setDraft(message.content);
     setDraftAttachments(message.attachments ?? []);
     setComposerMentionSeed((current) => ({
@@ -14009,6 +14027,7 @@ function App() {
             await handleSteerMessage(referencedText(text, references), paths, undefined, referenceIds);
             setReferenceIds([]);
           }}
+          onEditQueued={handleEditQueued}
           onRemoveQueued={handleRemoveQueued}
           onRunCommand={handleRunCommand}
           onModeChange={(mode) => void handleChatModeChange(mode)}

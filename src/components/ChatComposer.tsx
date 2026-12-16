@@ -158,6 +158,7 @@ type ChatComposerProps = {
     attachments?: ImageAttachment[],
   ) => void;
   onSteer: (text: string, mentions?: string[]) => Promise<void>;
+  onEditQueued: (id: string) => void;
   onRemoveQueued: (id: string) => void;
   onSend: (mentions?: string[], attachments?: ImageAttachment[]) => void;
   onCancel: () => void;
@@ -488,6 +489,7 @@ export function ChatComposer({
   onWorkflowModeChange,
   onQueueMessage,
   onSteer,
+  onEditQueued,
   onRemoveQueued,
   onSend,
   onCancel,
@@ -682,6 +684,8 @@ export function ChatComposer({
         currentProject?.name ?? null,
         t,
       );
+  const composerEmpty =
+    !draft.trim() && attachments.length === 0 && references.length === 0;
   const action = composerPrimaryAction({
     attachmentCount: attachments.length,
     cancelAndRevertPending,
@@ -1222,6 +1226,12 @@ export function ChatComposer({
       mentionPathsInText(text).map((path) => ({ token: `@{${path}}`, path })),
     );
     focusTextarea();
+  }
+
+  function editQueuedMessage(id: string) {
+    cancelDictation();
+    setPromptRecall(null);
+    onEditQueued(id);
   }
 
   function stashCurrentDraft() {
@@ -1869,6 +1879,23 @@ export function ChatComposer({
                             count: message.attachments.length,
                           })}
                     </span>
+                  ) : null}
+                  {message.editableText !== undefined ? (
+                    <button
+                      aria-label={t("Edit queued message")}
+                      className="shrink-0 rounded-full px-1.5 text-content-muted transition-colors duration-150 hover:bg-surface-panel hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-content-muted"
+                      // A draft is never overwritten or joined to this text.
+                      disabled={!composerEmpty}
+                      onClick={() => editQueuedMessage(message.id)}
+                      title={
+                        composerEmpty
+                          ? undefined
+                          : t("Send or clear your draft before you edit a queued message.")
+                      }
+                      type="button"
+                    >
+                      {t("Edit")}
+                    </button>
                   ) : null}
                   <button
                     aria-label={t("Remove queued message")}

@@ -34,6 +34,7 @@ function queueFixture(items: QueuedMessage[]) {
   const sendMessageRef = { current: (..._args: unknown[]): Promise<void> => { throw new Error("No send handler"); } };
   const started: unknown[][] = [];
   const queuedReviewResults = { current: new Map<string, (sent: boolean) => void>() };
+  const composer: unknown[] = [];
   const delivery = { result: undefined as Promise<boolean> | undefined };
   const notices: string[] = [];
   const held = new Set<string | null>();
@@ -56,6 +57,8 @@ function queueFixture(items: QueuedMessage[]) {
     queuedAdmissionsRef: { current: new Map() },
     queuedReviewResults,
     setQueuedMessages: noOp,
+    loadTurnIntoComposer: (message: unknown) => { composer.push(message); },
+    projectIdForQueuedTarget: () => 1, loadReferenceContext: async () => "",
     conversationTurnKey: (id: string | null) => id ?? NEW_THREAD,
     conversationTurnStore: { getSnapshot: () => ({ runningConversationIds: running }) },
     conversationTurnState: (id: string | null) => ({ cancelAndRevertPending: reverting.has(id) }),
@@ -87,17 +90,18 @@ function queueFixture(items: QueuedMessage[]) {
     },
   };
   const handlers = compileFunction(`${stripTypeScriptTypes([
-    "replaceQueuedMessages", "handleRemoveQueued", "queuedMessageTarget", "chatSendIsHandoffBlocked", "chatSendIsPending",
+    "replaceQueuedMessages", "handleRemoveQueued", "handleEditQueued", "queuedMessageTarget", "chatSendIsHandoffBlocked", "chatSendIsPending",
     "findQueuedMessage", "dispatchQueuedMessage", "dispatchQueuedNewThreadMessage", "dispatchNextQueuedMessage",
   ].map(source).concat(`${send.slice(0, execution)}    return submit(startingConversationId, trimmedText, options);\n  }`).join("\n"))}
     sendMessageRef.current = sendMessage;
-    return { dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued };
+    return { dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
   `, Object.keys(scope))(...Object.values(scope)) as {
     dispatchNextQueuedMessage: (id: string | null) => boolean;
     dispatchQueuedNewThreadMessage: () => boolean;
     handleRemoveQueued: (id: string) => void;
+    handleEditQueued: (id: string) => void;
   };
-  return { ...handlers, queuedRef, queuedReviewResults, delivery, started, notices, held, running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags };
+  return { ...handlers, queuedRef, queuedReviewResults, composer, delivery, started, notices, held, running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags };
 }
 
 for (const refusal of ["route hold", "flush failure", "running turn", "replay", "live handoff", "reattached handoff", "stop and revert"] as const) {
@@ -159,6 +163,28 @@ test("removing a reserved item while its draft is flushing prevents submission",
   await setImmediate();
   assert.deepEqual(queue.queuedRef.current, []);
   assert.deepEqual(queue.started, []);
+});
+
+test("editing a reserved item moves it to the composer and prevents submission", async () => {
+  const a: QueuedMessage = { ...queueItem("a"), origin: "user", referenceIds: ["b"], editableText: "Typed text" };
+  const queue = queueFixture([a]);
+  const draft = queue.flush("a");
+  assert.equal(queue.dispatchNextQueuedMessage("a"), true);
+  queue.handleEditQueued(a.id);
+  draft.resolve();
+  await setImmediate();
+  assert.deepEqual(queue.queuedRef.current, []);
+  assert.deepEqual(queue.started, []);
+  assert.deepEqual(queue.composer, [{ ...a, content: "Typed text" }]);
+});
+
+test("a queued item that the user did not write in the composer stays in the queue on edit", () => {
+  const a = queueItem("a");
+  const queue = queueFixture([a]);
+  queue.handleEditQueued(a.id);
+  queue.handleEditQueued("sent-already");
+  assert.deepEqual(queue.queuedRef.current, [a]);
+  assert.deepEqual(queue.composer, []);
 });
 
 test("one drain never repeats refused targets, even when they remain eligible", async () => {

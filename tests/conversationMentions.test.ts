@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { conversationContext, mentionCandidates, mentionTokenAt, referencedText, transcript } from "../src/conversationMentions.ts";
+import { conversationContext, mentionCandidates, mentionTokenAt, referencedText, textWithoutReferences, transcript } from "../src/conversationMentions.ts";
 
 const row = {
   id: "one", title: "API Design", projectId: 1, draftOnly: false,
@@ -51,6 +51,11 @@ test("visible references stay separate from the shared agent context budget", ()
   }));
   assert.equal(referencedText(" Compare ", sources), "Compare\n@Design\n@Release");
   assert.equal(referencedText("", [row]), "@API Design");
+  assert.equal(textWithoutReferences(referencedText(" Compare ", sources), sources), "Compare");
+  assert.equal(textWithoutReferences(referencedText("", [row]), [row]), "");
+  assert.equal(textWithoutReferences("Compare", []), "Compare");
+  // Only the titles that Halv added go away.
+  assert.equal(textWithoutReferences("Ask @API Design", [row]), "Ask @API Design");
   assert.equal(conversationContext([]), undefined);
   for (const budget of [100, 8000]) {
     const context = conversationContext(sources, budget)!;
