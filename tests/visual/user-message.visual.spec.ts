@@ -268,3 +268,27 @@ test("a held key after the large image closes does not decide the command behind
     { callId: "push", decision: "approved" },
   ]);
 });
+
+test("after the large image closes, Backspace denies and Escape stops the turn", async ({ page }) => {
+  await awaitApprovalWithImage(page);
+  const dialog = page.getByRole("dialog", { name: "screen.png" });
+  const open = page.getByRole("button", { name: "Enlarge screen.png" });
+  await page.evaluate(() => {
+    // WebKit goes back in the history on Backspace.
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "Backspace") event.preventDefault();
+    });
+  });
+  await open.click();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => toolDecisions(page)).toEqual([
+    { callId: "push", decision: "denied" },
+  ]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Send message" }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+});
