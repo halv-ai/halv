@@ -36,6 +36,18 @@ const samples: Record<string, string> = {
     "- ```sh\n  one\n\nText.\n\n```\na\n\nb\n```\n\nEnd.",
   "an indented fence with text at the start of the line":
     "  ```\na\n\nb\n  ```\n\nEnd.",
+  "an indented fence inside a fence":
+    "Look:\n\n```md\n1. Install:\n\n    ```sh\n    pnpm i\n    ```\n\nThen run it.\n\n2. Build\n```\n\n**End.**",
+  "a fence with a tab before it inside a fence":
+    "Look:\n\n```md\n- Install:\n\n\t```sh\n\tpnpm i\n\t```\n\nThen run it.\n\n- Build\n```\n\n**End.**",
+  "a closing fence with a few spaces around it":
+    "```\na\n\nb\n   ``` \t\n\nText.\n\n```\nc\n\nd\n```\n\nEnd.",
+  "indented code that looks like a fence":
+    "    ```\n```\na\n\nb\n```\n\nEnd.",
+  "indented code that looks like a fence, with less indentation inside":
+    "\t```\n 1. y\n\t```\n\n```\na\n\nb\n```\n\nEnd.",
+  "a fence in a list with a deeper fence inside":
+    "- Run:\n\n  ```md\n  a\n\n      ```\n\n  b\n  ```\n\nText.\n\nEnd.",
   "indented code": "Text.\n\n    a\n\n    b\n\nEnd.\n\n\tc\n\nd",
   quotes:
     "> One\n\n> Two\n> ```\n> code\n\nText.\n\n> - a\n>\n> - b\n\nEnd.",
@@ -100,6 +112,27 @@ test("a long reply keeps its finished blocks while it grows", () => {
     splitMarkdownBlocks(`${before} the reply.`, 0).slice(0, 3),
     blocks.slice(0, 3),
   );
+});
+
+test("a README with an indented fence stays in one code block", () => {
+  for (const indent of ["    ", "\t"]) {
+    const readme = `\`\`\`md\n# App\n\n${"word ".repeat(200).trim()}\n\n1. Install:\n\n${indent}\`\`\`sh\n${indent}pnpm i\n${indent}\`\`\`\n\nThen run it.\n\n2. Build\n\`\`\`\n\n`;
+    const end = "That is all. **Tell me** if it works.";
+    const blocks = splitMarkdownBlocks(`Here is the README:\n\n${readme}${end}`);
+    assert.deepEqual(blocks, [`Here is the README:\n\n${readme}`, end]);
+    assert.equal(
+      blocks.map(render).join("\n"),
+      render(`Here is the README:\n\n${readme}${end}`),
+    );
+  }
+});
+
+test("a long reply with code in its lists still gets many parts", () => {
+  for (const indent of ["  ", "    ", "\t"]) {
+    const section = `Text.\n\n- Run:\n\n${indent}\`\`\`sh\n${indent}one\n\n${indent}two\n${indent}\`\`\`\n\n`;
+    assert.equal(splitMarkdownBlocks(section.repeat(5), 0).length, 5);
+    assertSameAsWhole(section.repeat(5));
+  }
 });
 
 test("a short message stays in one part, and a long one gets few parts", () => {
