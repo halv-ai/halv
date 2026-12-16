@@ -556,6 +556,48 @@ for (const close of ["backdrop", "Escape", "Cancel"] as const) {
   });
 }
 
+for (const key of ["Enter", "Space"] as const) {
+  test(`${key} on the refocused New worktree button opens the dialog again`, async ({ page }) => {
+    await openTree(page);
+    const login = item(page, "workspace:audit-wt-login");
+    await login.locator(":scope > .project-tree-row").click();
+    await expect(login).toHaveAttribute("aria-current", "page");
+    const dialog = await openNewWorktree(page);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(item(page, "project:1").getByTitle("New worktree in Halv Desktop")).toBeFocused();
+    await page.keyboard.press(key);
+    await expect(dialog).toBeVisible();
+    // The key does not also open the primary workspace.
+    await expect(login).toHaveAttribute("aria-current", "page");
+  });
+}
+
+test("a held Enter on Create makes one worktree and keeps the workspace", async ({ page }) => {
+  await openTree(page);
+  const login = item(page, "workspace:audit-wt-login");
+  await login.locator(":scope > .project-tree-row").click();
+  await expect(login).toHaveAttribute("aria-current", "page");
+  const dialog = await openNewWorktree(page);
+  await dialog.getByLabel("Branch name").fill("feature/held-enter");
+  await page.evaluate(() => {
+    (window as typeof window & { __harnessHoldWorktreeOps?: boolean }).__harnessHoldWorktreeOps = true;
+  });
+  await dialog.getByRole("button", { name: "Create", exact: true }).focus();
+  await page.keyboard.down("Enter");
+  const button = item(page, "project:1").getByTitle("New worktree in Halv Desktop");
+  await expect(button).toBeFocused();
+  // Each further down is a repeat of the held key.
+  for (let repeat = 0; repeat < 20; repeat += 1) {
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(30);
+  }
+  await page.keyboard.up("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(item(page, "project:1").locator(".project-tree-pending")).toHaveCount(1);
+  await expect(login).toHaveAttribute("aria-current", "page");
+});
+
 async function newGroupFromProject(page: Page, projectKey: string, name: string) {
   await rowMenu(page, projectKey);
   await treeMenu(page).getByRole("menuitem", { name: "New group from project…" }).click();

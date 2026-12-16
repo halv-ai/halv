@@ -177,6 +177,12 @@ function handleTreeKeyDown(
       return;
     case "Enter":
     case " ":
+      // A focused button of the row does its own action. A held key does not
+      // repeat it: the focus can come back to "+" while Enter is still down.
+      if (target.closest("button")) {
+        if (event.repeat) event.preventDefault();
+        return;
+      }
       event.preventDefault();
       activateItem(item);
       return;
