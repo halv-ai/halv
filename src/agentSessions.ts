@@ -1905,6 +1905,55 @@ function findPendingToolIndex(
   return -1;
 }
 
+/** The session that continued an ended GUI session: the newest later session
+ *  of the same agent in the same conversation. "Continue in terminal" ends
+ *  the GUI session and starts this one. */
+function replacementEntry(
+  entry: AgentSessionEntry,
+  entries: AgentSessionEntry[],
+): AgentSessionEntry | null {
+  const { session } = entry;
+  if (
+    session.mode !== "gui" ||
+    !session.conversationId ||
+    (session.status !== "exited" && session.status !== "failed")
+  ) {
+    return null;
+  }
+  let newest = entry;
+  for (const other of entries) {
+    if (
+      other.session.conversationId === session.conversationId &&
+      other.session.agentKind === session.agentKind &&
+      Date.parse(other.session.createdAt) > Date.parse(newest.session.createdAt)
+    ) {
+      newest = other;
+    }
+  }
+  return newest === entry ? null : newest;
+}
+
+/** The rows of Agent sessions. A GUI session that a later session continued
+ *  has no row, so its conversation shows one time (ADR 0007). */
+export function listedAgentSessionEntries(
+  entries: AgentSessionEntry[],
+): AgentSessionEntry[] {
+  return entries.filter((entry) => !replacementEntry(entry, entries));
+}
+
+/** The row that Agent sessions selects. The selection can still point to a
+ *  session without a row: the session that continued it takes its place. */
+export function selectedAgentSessionEntry(
+  entries: AgentSessionEntry[],
+  selectedSessionId: string | null,
+): AgentSessionEntry | null {
+  const selected = entries.find(
+    (entry) => entry.session.id === selectedSessionId,
+  );
+  if (!selected) return listedAgentSessionEntries(entries)[0] ?? null;
+  return replacementEntry(selected, entries) ?? selected;
+}
+
 function compareEntriesByActivity(
   left: AgentSessionEntry,
   right: AgentSessionEntry,

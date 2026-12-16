@@ -17,6 +17,7 @@ import {
   defaultLaneKindForAgent,
   defaultLaneSelectionForAgent,
   emptyAgentSessionsState,
+  listedAgentSessionEntries,
   pinnedClaudeResumeError,
   probeForAgent,
   reduceAgentSessionEvent,
@@ -25,6 +26,7 @@ import {
   resolvedAgentSessionModelForConversation,
   resumeErrorMessage,
   sessionSavingsDisplay,
+  selectedAgentSessionEntry,
   sessionSavingsMeasurementNote,
   type AgentSession,
   type AgentSessionEventPayload,
@@ -580,6 +582,55 @@ test("switches each resumable agent kind between GUI and terminal modes", () => 
       }),
       { action: "replace", mode: "gui" },
     );
+  }
+});
+
+test("lists a conversation that continued in the terminal one time", () => {
+  const gui = {
+    ...session,
+    id: "gui",
+    conversationId: "conversation-1",
+    status: "exited" as const,
+    cliSessionId: "claude-session",
+  };
+  const terminal = {
+    ...gui,
+    id: "terminal",
+    mode: "terminal_embedded" as const,
+    status: "running" as const,
+    createdAt: "2026-08-16T13:00:00Z",
+    lastActiveAt: "2026-08-16T13:00:00Z",
+  };
+  const rows = (...sessions: AgentSession[]) => {
+    const { entries } = replaceAgentSessions(emptyAgentSessionsState(), sessions);
+    return {
+      ids: listedAgentSessionEntries(entries).map((entry) => entry.session.id),
+      select: (id: string | null) =>
+        selectedAgentSessionEntry(entries, id)?.session.id ?? null,
+    };
+  };
+
+  const continued = rows(gui, terminal);
+  assert.deepEqual(continued.ids, ["terminal"]);
+  // The selection of the old session moves to the session that continued it.
+  assert.equal(continued.select("gui"), "terminal");
+  assert.equal(continued.select(null), "terminal");
+  // A terminal that ended later keeps the one row.
+  assert.deepEqual(rows(gui, { ...terminal, status: "exited" }).ids, ["terminal"]);
+
+  // A GUI session that nothing continued keeps its row and still opens.
+  const other = { ...terminal, conversationId: "conversation-2" };
+  const unrelated = rows(gui, other);
+  assert.deepEqual([...unrelated.ids].sort(), ["gui", "terminal"]);
+  assert.equal(unrelated.select("gui"), "gui");
+  for (const [old, later] of [
+    [{ ...gui, conversationId: null }, { ...terminal, conversationId: null }],
+    [{ ...gui, status: "waiting_input" as const }, terminal],
+    [gui, { ...terminal, agentKind: "codex" as const }],
+    [gui, { ...terminal, createdAt: "2026-08-16T11:00:00Z" }],
+    [{ ...gui, mode: "terminal_embedded" as const }, terminal],
+  ]) {
+    assert.equal(rows(old, later).ids.length, 2);
   }
 });
 

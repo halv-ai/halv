@@ -7,8 +7,10 @@ import {
   defaultLaneSelectionForAgent,
   laneOptionsForAgent,
   launchAgentLogin,
+  listedAgentSessionEntries,
   probeForAgent,
   probeForGhostty,
+  selectedAgentSessionEntry,
   type AgentKind,
   type AgentSession,
   type AgentSessionCreateInput,
@@ -103,11 +105,12 @@ export function AgentSessionsPanel({
     () => new Set(),
   );
   const selectedEntry = useMemo(
-    () =>
-      state.entries.find(
-        (entry) => entry.session.id === state.selectedSessionId,
-      ) ?? state.entries[0] ?? null,
+    () => selectedAgentSessionEntry(state.entries, state.selectedSessionId),
     [state.entries, state.selectedSessionId],
+  );
+  const listedEntries = useMemo(
+    () => listedAgentSessionEntries(state.entries),
+    [state.entries],
   );
   const agentLanes = useMemo(
     () => laneOptionsForAgent(state.laneOptions, agentKind),
@@ -569,16 +572,16 @@ export function AgentSessionsPanel({
           ) : null}
 
           <div className="agent-session-list" role="list">
-            {state.loading && state.entries.length === 0 ? (
+            {state.loading && listedEntries.length === 0 ? (
               <div className="agent-session-list-empty">
                 {t("Loading sessions…")}
               </div>
-            ) : state.entries.length === 0 ? (
+            ) : listedEntries.length === 0 ? (
               <div className="agent-session-list-empty">
                 {t("No agent terminals open.")}
               </div>
             ) : (
-              state.entries.map((entry) => {
+              listedEntries.map((entry) => {
                 const terminal =
                   entry.session.status === "exited" ||
                   entry.session.status === "failed";
