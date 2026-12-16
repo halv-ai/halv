@@ -119,7 +119,8 @@ test("a short wheel move up during a reply lets the reader go", async ({ page })
 
 type ToolDelta = Omit<ChatDeltaPayload, "conversationId">;
 
-test("tool output keeps the place of a reader who opened a card", async ({ page }) => {
+// Starts a turn that stays open: "pnpm lint" is finished, "pnpm test" runs.
+async function runCommands(page: Page) {
   await page.addInitScript(() => {
     (window as typeof window & { __harnessHoldOrdinaryChat?: boolean })
       .__harnessHoldOrdinaryChat = true;
@@ -162,7 +163,17 @@ test("tool output keeps the place of a reader who opened a card", async ({ page 
       .last();
   await expect(card("pnpm test")).toBeVisible();
   await expect.poll(() => fromEnd(target)).toBe(0);
+  return { card, conversationId, emit, jump, lines, target };
+}
 
+// The follow runs in the frame after the update.
+const twoFrames = (page: Page) =>
+  page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+
+test("tool output keeps the place of a reader who opened a card", async ({ page }) => {
+  const { card, emit, jump, lines, target } = await runCommands(page);
   const header = card("pnpm lint").locator("summary");
   const top = async () => Math.round((await header.boundingBox())?.y ?? -1);
   await header.click();
@@ -170,10 +181,7 @@ test("tool output keeps the place of a reader who opened a card", async ({ page 
   const opened = await top();
   await emit({ kind: "tool_output", callId: "test", tail: lines("test") });
   await card("pnpm test").getByText("test 40").waitFor({ state: "attached" });
-  // The follow runs in the frame after the update.
-  await page.evaluate(
-    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-  );
+  await twoFrames(page);
   expect(await top()).toBe(opened);
   await expect(jump).toBeVisible();
 
@@ -185,6 +193,108 @@ test("tool output keeps the place of a reader who opened a card", async ({ page 
   });
   await expect(card("pnpm build")).toBeInViewport();
   await expect.poll(() => fromEnd(target)).toBe(0);
+});
+
+type Commands = Awaited<ReturnType<typeof runCommands>>;
+
+// None of these leaves the reader away from the end.
+const PRESSES: Record<string, (page: Page, commands: Commands) => Promise<void>> = {
+  "Copy": async (page) => {
+    const turn = page.locator("article[data-message-id]", { hasText: "Run the checks" });
+    await turn.hover();
+    await turn.getByRole("button", { name: "Actions", exact: true }).click();
+    await turn.getByRole("menuitem", { name: "Copy", exact: true }).click();
+    await expect(turn.getByRole("menu")).toBeHidden();
+  },
+  "a card opened and closed": async (_page, { card, jump }) => {
+    const header = card("pnpm lint").locator("summary");
+    await header.click();
+    await expect(jump).toBeVisible();
+    await header.click();
+    await expect(jump).toBeHidden();
+  },
+  "a press released outside the control": async (page, { card }) => {
+    await card("pnpm lint").locator("summary").hover();
+    await page.mouse.down();
+    await page.mouse.move(5, 5);
+    await page.mouse.up();
+  },
+  "a key that only moves the focus": async (page, { card }) => {
+    await card("pnpm lint").locator("summary").focus();
+    await page.keyboard.press("Tab");
+  },
+  "a return to the end with the card open": async (page, { card, jump, target }) => {
+    await card("pnpm lint").locator("summary").click();
+    await expect(jump).toBeVisible();
+    await target.evaluate((node) => node.scrollTo({ top: node.scrollHeight }));
+    await expect(jump).toBeHidden();
+  },
+};
+
+for (const [name, press] of Object.entries(PRESSES)) {
+  test(`an approval card comes into view after ${name}`, async ({ page }) => {
+    const commands = await runCommands(page);
+    await press(page, commands);
+    await twoFrames(page);
+    await commands.emit({
+      kind: "tool_call", callId: "push", toolKind: "shell", command: "git push", cwd: "/tmp/halv", status: "awaiting_approval",
+    });
+    await expect(page.locator('[data-approval-card="current"]')).toBeInViewport({ ratio: 1 });
+    await twoFrames(page);
+    expect(await fromEnd(commands.target)).toBe(0);
+    await expect(commands.jump).toBeHidden();
+  });
+}
+
+// A fast command answers in the frame of the press, before the follow runs.
+test("the chat follows the output that comes right after Allow", async ({ page }) => {
+  const { conversationId, emit, jump, lines, target } = await runCommands(page);
+  const approval = page.locator('[data-approval-card="current"]');
+  await emit({
+    kind: "tool_call", callId: "push", toolKind: "shell", command: "git push", cwd: "/tmp/halv", status: "awaiting_approval",
+  });
+  await expect(approval).toBeInViewport({ ratio: 1 });
+  await twoFrames(page);
+  const answer: ToolDelta[] = [
+    { kind: "tool_output", callId: "push", tail: lines("push") },
+    { kind: "tool_result", callId: "push", status: "completed", exitCode: 0, wallTimeMs: 9 },
+    { kind: "delta", text: `\`\`\`text\n${lines("pushed")}\`\`\`\n` },
+  ];
+  await approval.getByRole("button", { name: "Allow", exact: true }).evaluate(
+    async (button: HTMLElement, [id, payloads]) => {
+      const modulePath = "/src/harness/mock-ipc.ts";
+      const { emitHarnessEvent } = await import(modulePath);
+      button.click();
+      await new Promise((done) => setTimeout(done));
+      for (const payload of payloads) {
+        await emitHarnessEvent("chat_delta", { conversationId: id, ...payload });
+      }
+    },
+    [conversationId, answer] as const,
+  );
+  await expect(page.getByText("pushed 40")).toBeAttached();
+  await expect(approval).toBeHidden();
+  await twoFrames(page);
+  expect(await fromEnd(target)).toBe(0);
+  await expect(jump).toBeHidden();
+});
+
+test("a card opened before its output stays in view when the output comes", async ({ page }) => {
+  const { card, emit, lines, target } = await runCommands(page);
+  const running = card("pnpm test");
+  const header = running.locator("summary");
+  const top = async () => Math.round((await header.boundingBox())?.y ?? -1);
+  const closed = await top();
+  await header.click();
+  await twoFrames(page);
+  // A small card leaves the end in reach, and opening it moves nothing.
+  expect(await top()).toBe(closed);
+
+  await emit({ kind: "tool_output", callId: "test", tail: lines("test") });
+  await running.getByText("test 40").waitFor({ state: "attached" });
+  await twoFrames(page);
+  await expect(running).toBeInViewport({ ratio: 1 });
+  expect(await fromEnd(target)).toBe(0);
 });
 
 test("a conversation opens again where the reader left it", async ({ page }) => {
