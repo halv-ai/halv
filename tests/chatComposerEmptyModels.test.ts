@@ -95,6 +95,7 @@ function props(overrides: Partial<ComposerProps> = {}): ComposerProps {
     onWorkflowModeChange: async () => undefined,
     onQueueMessage: noop,
     onSteer: async () => undefined,
+    onEditQueued: noop,
     onRemoveQueued: noop,
     onSend: noop,
     onCancel: noop,

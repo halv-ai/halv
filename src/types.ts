@@ -1014,6 +1014,12 @@ export type QueuedMessage = {
   attachments?: ImageAttachment[];
   pinnedProjectId?: number | null;
   pinnedWorkspaceId?: string | null;
+  /**
+   * The text that Edit puts back in the composer: `text` without the titles of
+   * the referenced conversations. Absent when the user did not write this
+   * message in the composer, so it cannot go back there.
+   */
+  editableText?: string;
 };
 
 export type StoredMessage = {

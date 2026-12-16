@@ -40,6 +40,14 @@ export function referencedText(text: string, references: readonly Pick<Candidate
     .filter(Boolean).join("\n");
 }
 
+/** Undoes `referencedText`: the text that the user typed, without the titles. */
+export function textWithoutReferences(text: string, references: readonly Pick<Candidate, "title">[]) {
+  const titles = referencedText("", references);
+  if (!titles) return text;
+  if (text === titles) return "";
+  return text.endsWith("\n" + titles) ? text.slice(0, -titles.length - 1) : text;
+}
+
 export function transcript(messages: readonly Turn[], limit: number) {
   if (limit <= 0) return "";
   const marker = "[Earlier content truncated]\n";
