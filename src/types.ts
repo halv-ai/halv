@@ -526,6 +526,19 @@ export type WorkspaceTabsSnapshot = {
 export type WorkspaceHandoffResult = {
   workspace: WorkspaceStatus;
   warning?: string | null;
+  // Set when the handoff created the worktree and ran a setup script.
+  setup?: LocalEnvironmentScriptReport | null;
+};
+
+// How a setup or cleanup script ended, with the output that it wrote.
+export type LocalEnvironmentScriptReport = {
+  succeeded: boolean;
+  output: string;
+};
+
+// A failed setup script keeps the new worktree, so `setup` holds the result.
+export type WorkspaceCreateResult = WorkspaceStatus & {
+  setup?: LocalEnvironmentScriptReport | null;
 };
 
 export type LocalEnvironmentPlatformScript = {

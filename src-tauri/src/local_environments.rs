@@ -74,6 +74,14 @@ pub struct LocalEnvironmentDescriptor {
     pub approved: bool,
 }
 
+/// How a setup or cleanup script ended, with the output that it wrote.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LifecycleReport {
+    pub succeeded: bool,
+    pub output: String,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedLocalEnvironment {
     pub config_path: PathBuf,
@@ -234,7 +242,59 @@ pub(crate) fn load_environment_for_project(
     })
 }
 
-pub(crate) fn run_setup(
+/// Runs setup for a new worktree. A failure is a report, not an error, so it
+/// never blocks the worktree. Returns `None` when there is no script.
+pub(crate) fn report_setup(
+    environment: &LoadedLocalEnvironment,
+    worktree_root: &Path,
+) -> Option<LifecycleReport> {
+    if platform_script(&environment.config.setup).trim().is_empty() {
+        return None;
+    }
+    Some(match run_setup(environment, worktree_root) {
+        Ok(output) => LifecycleReport {
+            succeeded: true,
+            output,
+        },
+        Err(output) => LifecycleReport {
+            succeeded: false,
+            output,
+        },
+    })
+}
+
+/// Runs cleanup before a removal. A failure stays an error, so the caller
+/// keeps the worktree. Returns `None` when there is no script.
+pub(crate) fn report_cleanup(
+    environment: &LoadedLocalEnvironment,
+    worktree_root: &Path,
+) -> EnvironmentResult<Option<LifecycleReport>> {
+    let has_script = environment
+        .config
+        .cleanup
+        .as_ref()
+        .is_some_and(|cleanup| !platform_script(cleanup).trim().is_empty());
+    if !has_script {
+        return Ok(None);
+    }
+    run_cleanup(environment, worktree_root).map(|output| {
+        Some(LifecycleReport {
+            succeeded: true,
+            output,
+        })
+    })
+}
+
+// Approves the file as it is now, for tests of other modules.
+#[cfg(test)]
+pub(crate) fn approve_current_content(storage: &Storage, project_id: i64, config_path: &str) {
+    let raw = fs::read(config_path).expect("environment should read");
+    storage
+        .set_local_environment_approval(project_id, config_path, &sha256_hex(&raw))
+        .expect("approval should save");
+}
+
+fn run_setup(
     environment: &LoadedLocalEnvironment,
     worktree_root: &Path,
 ) -> EnvironmentResult<String> {

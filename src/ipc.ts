@@ -45,6 +45,7 @@ import type {
   LocalEnvironmentAction,
   LocalEnvironmentConfig,
   LocalEnvironmentDescriptor,
+  LocalEnvironmentScriptReport,
   McpConnectionResult,
   McpElicitationValue,
   McpServerConfig,
@@ -76,6 +77,7 @@ import type {
   TurnToolCall,
   UsageWindow,
   WorkflowMode,
+  WorkspaceCreateResult,
   WorkspaceHandoffResult,
   WorkspaceOverview,
   WorkspaceStatus,
@@ -979,13 +981,13 @@ export interface IpcContract {
   diagnostics_resource_usage: { args: undefined; result: ResourceUsageSnapshot };
   workspace_bind_conversation: { args: WorkspaceBindArgs; result: WorkspaceStatus };
   workspace_create_branch: { args: WorkspaceCreateBranchArgs; result: WorkspaceStatus };
-  workspace_create_worktree: { args: WorkspaceCreateWorktreeArgs; result: WorkspaceStatus };
+  workspace_create_worktree: { args: WorkspaceCreateWorktreeArgs; result: WorkspaceCreateResult };
   workspace_current: { args: WorkspaceCurrentArgs; result: WorkspaceStatus | null };
   workspace_handoff: { args: WorkspaceHandoffArgs; result: WorkspaceHandoffResult };
   workspace_list: { args: WorkspaceProjectArgs; result: WorkspaceStatus[] };
   workspace_overview: { args: undefined; result: WorkspaceOverview[] };
   workspace_list_base_refs: { args: WorkspaceProjectArgs; result: string[] };
-  workspace_remove: { args: WorkspaceIdArgs; result: void };
+  workspace_remove: { args: WorkspaceIdArgs; result: LocalEnvironmentScriptReport | null };
   workspace_open_in: { args: WorkspaceOpenInArgs; result: void };
   workspace_set_pinned: { args: WorkspaceSetPinnedArgs; result: void };
   workspace_tabs_snapshot: { args: undefined; result: WorkspaceTabsSnapshot };

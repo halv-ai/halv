@@ -5,6 +5,7 @@ import type {
   LocalEnvironmentConfig,
   LocalEnvironmentDescriptor,
   LocalEnvironmentLifecycle,
+  LocalEnvironmentScriptReport,
 } from "./types";
 
 type SelectionStorage = Pick<Storage, "getItem" | "setItem">;
@@ -66,6 +67,69 @@ export function resolveLocalEnvironmentSelection(
     )
     ? storedPath
     : null;
+}
+
+// Finds the environment for a new worktree from the current files. A broken or
+// deleted file does not block the worktree: it gives `problem`, and the
+// worktree starts with no setup.
+export async function resolveWorktreeEnvironment(
+  storedPath: string | null,
+  list: () => Promise<LocalEnvironmentDescriptor[]>,
+  t: Translate,
+): Promise<{ configPath: string | null; problem: string | null }> {
+  if (!storedPath) return { configPath: null, problem: null };
+  const environment = (await list()).find(
+    (row) => row.configPath === storedPath,
+  );
+  if (environment?.config && !environment.error) {
+    return { configPath: storedPath, problem: null };
+  }
+  return {
+    configPath: null,
+    problem:
+      environment?.error ??
+      t("{file} no longer exists.", { file: visibleText(storedPath) }),
+  };
+}
+
+// What the notice shows after Halv ran, or could not run, a worktree script.
+export type WorktreeScriptNotice = {
+  kind: "setup" | "setupSkipped" | "cleanup";
+  workspace: string;
+  succeeded: boolean;
+  output: string;
+};
+
+// Returns null when there was no script to run.
+export function worktreeSetupNotice(
+  workspace: string,
+  setup: LocalEnvironmentScriptReport | null | undefined,
+  problem: string | null,
+): WorktreeScriptNotice | null {
+  if (problem) {
+    return { kind: "setupSkipped", workspace, succeeded: false, output: problem };
+  }
+  return setup ? { kind: "setup", workspace, ...setup } : null;
+}
+
+export function worktreeScriptNoticeTitle(
+  { kind, succeeded, workspace }: WorktreeScriptNotice,
+  t: Translate,
+) {
+  if (kind === "cleanup") {
+    return t("Cleanup finished for {workspace}.", { workspace });
+  }
+  if (kind === "setupSkipped") {
+    return t(
+      "Setup did not run in {workspace}, because Halv cannot use the environment file.",
+      { workspace },
+    );
+  }
+  return succeeded
+    ? t("Setup finished in {workspace}.", { workspace })
+    : t("Setup failed in {workspace}. The worktree is there, but its setup is not complete.", {
+        workspace,
+      });
 }
 
 export function isLocalEnvironmentApprovalError(message: string) {

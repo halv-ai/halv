@@ -128,6 +128,7 @@ import { ConnectGate } from "./components/ConnectGate";
 import { copyText } from "./clipboard";
 import { ExtensionsPanel } from "./components/ExtensionsPanel";
 import { LocalEnvironmentsPanel } from "./components/LocalEnvironmentsPanel";
+import { WorktreeScriptNotice } from "./components/WorktreeScriptNotice";
 import { ImportSessionsDialog } from "./components/ImportSessionsDialog";
 import {
   browserOfferedStorage,
@@ -439,7 +440,10 @@ import { readFeatureFlags } from "./featureFlags";
 import {
   readLocalEnvironmentSelection,
   resolveLocalEnvironmentSelection,
+  resolveWorktreeEnvironment,
   runWithLocalEnvironmentApproval,
+  worktreeSetupNotice,
+  type WorktreeScriptNotice as WorktreeScriptNoticeState,
   writeLocalEnvironmentSelection,
 } from "./localEnvironments";
 import {
@@ -1372,6 +1376,8 @@ function App() {
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
+  const [worktreeScriptNotice, setWorktreeScriptNotice] =
+    useState<WorktreeScriptNoticeState | null>(null);
   const [localEnvironments, setLocalEnvironments] = useState<
     LocalEnvironmentDescriptor[]
   >([]);
@@ -11041,6 +11047,39 @@ function App() {
     });
   }
 
+  // The user's environment for new worktrees of a project, from the current
+  // files. The Projects tree can create a worktree of any project.
+  function worktreeEnvironment(projectId: number) {
+    return resolveWorktreeEnvironment(
+      readLocalEnvironmentSelection(projectId, window.localStorage) ??
+        (projectId === composerProject?.id ? selectedEnvironmentConfigPath : null),
+      () => ipc.local.environmentList({ projectId }),
+      t,
+    );
+  }
+
+  // Creates a worktree and shows how its setup script ended. It returns null
+  // when the user declines the scripts.
+  async function createWorktreeWithSetup(
+    projectId: number,
+    request: { branch: string | null; baseRef: string },
+  ) {
+    const { configPath, problem } = await worktreeEnvironment(projectId);
+    const workspace = await withLocalEnvironmentApproval(projectId, configPath, () =>
+      ipc.workspace.createWorktree({
+        projectId,
+        ...request,
+        environmentConfigPath: configPath,
+      }),
+    );
+    if (workspace) {
+      setWorktreeScriptNotice(
+        worktreeSetupNotice(workspace.name, workspace.setup, problem),
+      );
+    }
+    return workspace;
+  }
+
   function handleLocalEnvironmentsChanged(
     rows: LocalEnvironmentDescriptor[],
   ) {
@@ -11125,19 +11164,10 @@ function App() {
     setWorkspaceError(null);
     setWorkspaceNotice(null);
     try {
-      const projectId = composerProject.id;
-      const environmentConfigPath = selectedEnvironmentConfigPath;
-      const workspace = await withLocalEnvironmentApproval(
-        projectId,
-        environmentConfigPath,
-        () =>
-          ipc.workspace.createWorktree({
-            projectId,
-            baseRef: selectedWorktreeBaseRef,
-            branch: null,
-            environmentConfigPath,
-          }),
-      );
+      const workspace = await createWorktreeWithSetup(composerProject.id, {
+        baseRef: selectedWorktreeBaseRef,
+        branch: null,
+      });
       if (!workspace) return;
       if (currentConversationIdRef.current) {
         startNewConversation();
@@ -11168,18 +11198,10 @@ function App() {
     setWorkspaceError(null);
     setWorkspaceNotice(null);
     try {
-      const environmentConfigPath = selectedEnvironmentConfigPath;
-      const workspace = await withLocalEnvironmentApproval(
-        retry.projectId,
-        environmentConfigPath,
-        () =>
-          ipc.workspace.createWorktree({
-            projectId: retry.projectId,
-            baseRef: selectedWorktreeBaseRef,
-            branch: null,
-            environmentConfigPath,
-          }),
-      );
+      const workspace = await createWorktreeWithSetup(retry.projectId, {
+        baseRef: selectedWorktreeBaseRef,
+        branch: null,
+      });
       if (!workspace) return;
       const conversationRows = await loadConversations();
       const failedConversation = conversationRows.find(
@@ -11236,7 +11258,8 @@ function App() {
     setWorkspaceError(null);
     setWorkspaceNotice(null);
     try {
-      const environmentConfigPath = selectedEnvironmentConfigPath;
+      const { configPath: environmentConfigPath, problem } =
+        await worktreeEnvironment(composerProject.id);
       // A handoff runs setup only when it creates the worktree.
       const result = await withLocalEnvironmentApproval(
         composerProject.id,
@@ -11249,6 +11272,14 @@ function App() {
           }),
       );
       if (!result) return;
+      const createdWorktree =
+        target === "worktree" &&
+        !workspaces.some((item) => item.id === result.workspace.id);
+      if (createdWorktree) {
+        setWorktreeScriptNotice(
+          worktreeSetupNotice(result.workspace.name, result.setup, problem),
+        );
+      }
       selectedWorkspaceIdRef.current = result.workspace.id;
       setSelectedWorkspaceId(result.workspace.id);
       const handedOff = conversationsRef.current.find((item) => item.id === handedOffId);
@@ -11371,6 +11402,7 @@ function App() {
   // function returns false when the user declines.
   async function removeWorkspaceNow(workspace: {
     id: string;
+    name: string;
     projectId: number;
     localEnvironmentConfigPath?: string | null;
   }) {
@@ -11378,7 +11410,14 @@ function App() {
       workspace.projectId,
       workspace.localEnvironmentConfigPath,
       async () => {
-        await ipc.workspace.remove({ workspaceId: workspace.id });
+        const cleanup = await ipc.workspace.remove({ workspaceId: workspace.id });
+        if (cleanup) {
+          setWorktreeScriptNotice({
+            kind: "cleanup",
+            workspace: workspace.name,
+            ...cleanup,
+          });
+        }
         return true;
       },
     );
@@ -11477,13 +11516,11 @@ function App() {
   ) {
     const creation = treeOperationsStore.startCreation(projectId, request.branch);
     try {
-      const workspace = await ipc.workspace.createWorktree({
-        projectId,
-        baseRef: request.baseRef,
-        branch: request.branch,
-        environmentConfigPath:
-          composerProject?.id === projectId ? selectedEnvironmentConfigPath : null,
-      });
+      const workspace = await createWorktreeWithSetup(projectId, request);
+      if (!workspace) {
+        treeOperationsStore.finishCreation(creation);
+        return;
+      }
       await refreshWorkspaceOverview();
       treeOperationsStore.finishCreation(creation);
       await selectTreeWorkspaceRef.current(projectId, workspace.id);
@@ -13374,6 +13411,15 @@ function App() {
             <div className="mt-3 rounded-md border border-accent/25 bg-accent/10 px-3 py-2 text-xs text-content-secondary">
               {workspaceNotice}
             </div>
+          ) : null}
+
+          {worktreeScriptNotice ? (
+            <WorktreeScriptNotice
+              // A new result starts with its own open or closed output.
+              key={`${worktreeScriptNotice.kind}:${worktreeScriptNotice.workspace}`}
+              notice={worktreeScriptNotice}
+              onDismiss={() => setWorktreeScriptNotice(null)}
+            />
           ) : null}
 
           {tabCloseError ? (

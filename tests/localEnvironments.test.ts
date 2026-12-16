@@ -11,7 +11,10 @@ import {
   localEnvironmentStorageKey,
   readLocalEnvironmentSelection,
   resolveLocalEnvironmentSelection,
+  resolveWorktreeEnvironment,
   runWithLocalEnvironmentApproval,
+  worktreeScriptNoticeTitle,
+  worktreeSetupNotice,
   writeLocalEnvironmentSelection,
 } from "../src/localEnvironments.ts";
 import type {
@@ -316,4 +319,69 @@ test("a missing or invalid file stops without a dialog", async () => {
     assert.equal(shown.length, 0);
     assert.deepEqual(approved, []);
   }
+});
+
+test("a new worktree uses the chosen environment of the current files", async () => {
+  assert.deepEqual(
+    await resolveWorktreeEnvironment(
+      repositoryPath,
+      async () => [environment(repositoryPath)],
+      translate,
+    ),
+    { configPath: repositoryPath, problem: null },
+  );
+  // With no choice, Halv does not read the files.
+  assert.deepEqual(
+    await resolveWorktreeEnvironment(
+      null,
+      () => Promise.reject(new Error("unexpected list")),
+      translate,
+    ),
+    { configPath: null, problem: null },
+  );
+});
+
+test("a malformed or deleted file gives a problem and no setup", async () => {
+  assert.deepEqual(
+    await resolveWorktreeEnvironment(
+      repositoryPath,
+      async () => [
+        environment(repositoryPath, { config: null, error: "invalid file" }),
+      ],
+      translate,
+    ),
+    { configPath: null, problem: "invalid file" },
+  );
+  assert.deepEqual(
+    await resolveWorktreeEnvironment(repositoryPath, async () => [], translate),
+    { configPath: null, problem: `${repositoryPath} no longer exists.` },
+  );
+});
+
+test("the setup notice says how the script ended and keeps its output", () => {
+  assert.equal(worktreeSetupNotice("login", null, null), null);
+
+  const finished = worktreeSetupNotice(
+    "login",
+    { succeeded: true, output: "done" },
+    null,
+  )!;
+  assert.equal(finished.output, "done");
+  assert.equal(
+    worktreeScriptNoticeTitle(finished, translate),
+    "Setup finished in login.",
+  );
+
+  const failed = worktreeSetupNotice(
+    "login",
+    { succeeded: false, output: "no registry" },
+    null,
+  )!;
+  assert.equal(failed.output, "no registry");
+  assert.match(worktreeScriptNoticeTitle(failed, translate), /^Setup failed in login\./);
+
+  const skipped = worktreeSetupNotice("login", null, "invalid file")!;
+  assert.equal(skipped.succeeded, false);
+  assert.equal(skipped.output, "invalid file");
+  assert.match(worktreeScriptNoticeTitle(skipped, translate), /^Setup did not run in login,/);
 });

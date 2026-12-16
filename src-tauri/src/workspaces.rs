@@ -1,7 +1,9 @@
 use crate::{
     app_data,
     chat::ChatManager,
-    exec, local_environments, projects,
+    exec,
+    local_environments::{self, LifecycleReport},
+    projects,
     storage::{NewWorkspace, Storage, Workspace},
 };
 use futures_util::StreamExt;
@@ -56,6 +58,18 @@ pub struct WorkspaceStatus {
 pub struct WorkspaceHandoffResult {
     pub workspace: WorkspaceStatus,
     pub warning: Option<String>,
+    /// The setup script, when the handoff created the worktree and ran one.
+    pub setup: Option<LifecycleReport>,
+}
+
+/// A new worktree. A failed setup script keeps the worktree, so `setup` says
+/// how the script ended.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceCreateResult {
+    #[serde(flatten)]
+    pub status: WorkspaceStatus,
+    pub setup: Option<LifecycleReport>,
 }
 
 /// One workspace of the Projects tree (ADR 0010). It has no `dirty` flag and
@@ -154,9 +168,9 @@ pub async fn workspace_create_worktree(
     base_ref: Option<String>,
     branch: Option<String>,
     environment_config_path: Option<String>,
-) -> WorkspaceResult<WorkspaceStatus> {
+) -> WorkspaceResult<WorkspaceCreateResult> {
     create_managed_worktree(
-        &app,
+        &managed_worktrees_root(&app)?,
         storage.inner(),
         project_id,
         base_ref,
@@ -167,14 +181,14 @@ pub async fn workspace_create_worktree(
 }
 
 fn create_managed_worktree(
-    app: &tauri::AppHandle,
+    worktrees_root: &Path,
     storage: &Storage,
     project_id: i64,
     base_ref: Option<String>,
     branch: Option<String>,
     environment_config_path: Option<String>,
     transfer_override: Option<TransferSnapshot>,
-) -> WorkspaceResult<WorkspaceStatus> {
+) -> WorkspaceResult<WorkspaceCreateResult> {
     let project = storage
         .get_project(project_id)
         .map_err(|error| error.to_string())?;
@@ -242,10 +256,7 @@ fn create_managed_worktree(
         .clone()
         .unwrap_or_else(|| format!("Worktree {suffix}"));
 
-    let managed_root = app_data::resolved_app_data_dir(app)
-        .map_err(|error| format!("failed to locate Halv app data: {error}"))?
-        .join("worktrees")
-        .join(&suffix);
+    let managed_root = worktrees_root.join(&suffix);
     fs::create_dir_all(&managed_root)
         .map_err(|error| format!("failed to create managed worktree directory: {error}"))?;
     let destination = managed_root.join(safe_component(&project.name));
@@ -277,22 +288,11 @@ fn create_managed_worktree(
             "failed to copy local changes into worktree: {error}"
         ));
     }
-    if let Some(environment) = environment.as_ref() {
-        if let Err(error) = local_environments::run_setup(environment, &canonical_destination) {
-            let _ = local_environments::run_cleanup(environment, &canonical_destination);
-            let _ = managed_git(&project_root).and_then(|mut command| {
-                command
-                    .args(["worktree", "remove", "--force"])
-                    .arg(&canonical_destination);
-                command
-                    .output()
-                    .map_err(|cleanup_error| cleanup_error.to_string())
-                    .and_then(|output| ensure_git_success(output, "worktree cleanup"))
-            });
-            let _ = fs::remove_dir_all(&managed_root);
-            return Err(error);
-        }
-    }
+    // A failed setup script keeps the worktree. The user sees the output and
+    // can fix the script, or finish the setup in the worktree.
+    let setup = environment.as_ref().and_then(|environment| {
+        local_environments::report_setup(environment, &canonical_destination)
+    });
     let saved_environment_config_path = environment
         .as_ref()
         .map(|environment| environment.config_path.to_string_lossy().into_owned());
@@ -325,7 +325,10 @@ fn create_managed_worktree(
             return Err(error.to_string());
         }
     };
-    workspace_status(storage, workspace)
+    Ok(WorkspaceCreateResult {
+        status: workspace_status(storage, workspace)?,
+        setup,
+    })
 }
 
 #[tauri::command]
@@ -404,9 +407,11 @@ pub async fn workspace_handoff(
         return Ok(WorkspaceHandoffResult {
             workspace: workspace_status(storage.inner(), current)?,
             warning: None,
+            setup: None,
         });
     }
 
+    let mut setup = None;
     let (target_workspace, snapshot) = if normalized_target == "worktree" && associated.is_none() {
         if current.kind != "primary" {
             return Err("only a local task can create its associated worktree".to_string());
@@ -414,7 +419,7 @@ pub async fn workspace_handoff(
         let base_commit = git_text(Path::new(&current.root_path), ["rev-parse", "HEAD"])?;
         let snapshot = capture_transfer(Path::new(&current.root_path), &base_commit, true)?;
         let created = create_managed_worktree(
-            &app,
+            &managed_worktrees_root(&app)?,
             storage.inner(),
             project.id,
             Some("HEAD".to_string()),
@@ -423,8 +428,9 @@ pub async fn workspace_handoff(
             Some(snapshot.clone()),
         )?;
         let workspace = storage
-            .get_workspace(&created.workspace.id)
+            .get_workspace(&created.status.workspace.id)
             .map_err(|error| error.to_string())?;
+        setup = created.setup;
         associated = Some(workspace.clone());
         (workspace, snapshot)
     } else {
@@ -468,6 +474,7 @@ pub async fn workspace_handoff(
     Ok(WorkspaceHandoffResult {
         workspace: workspace_status(storage.inner(), target_workspace)?,
         warning,
+        setup,
     })
 }
 
@@ -514,9 +521,23 @@ pub async fn workspace_remove(
     app: tauri::AppHandle,
     storage: tauri::State<'_, Storage>,
     workspace_id: String,
-) -> WorkspaceResult<()> {
+) -> WorkspaceResult<Option<LifecycleReport>> {
+    remove_managed_workspace(
+        &managed_worktrees_root(&app)?,
+        storage.inner(),
+        &workspace_id,
+    )
+}
+
+// Returns the report of the cleanup script. A failed cleanup script keeps the
+// worktree, because the script can need its files for the next try.
+fn remove_managed_workspace(
+    worktrees_root: &Path,
+    storage: &Storage,
+    workspace_id: &str,
+) -> WorkspaceResult<Option<LifecycleReport>> {
     let workspace = storage
-        .get_workspace(&workspace_id)
+        .get_workspace(workspace_id)
         .map_err(|error| error.to_string())?;
     if workspace.kind != "worktree" || !workspace.managed {
         return Err("the primary workspace cannot be removed".to_string());
@@ -525,7 +546,7 @@ pub async fn workspace_remove(
         return Err("unpin the workspace before removing it".to_string());
     }
     if storage
-        .workspace_conversation_count(&workspace_id)
+        .workspace_conversation_count(workspace_id)
         .map_err(|error| error.to_string())?
         > 0
     {
@@ -536,11 +557,12 @@ pub async fn workspace_remove(
         .map_err(|error| error.to_string())?;
     let project_root = projects::validate_registered_project(&project)?;
     let workspace_root = PathBuf::from(&workspace.root_path);
-    validate_managed_workspace_path(&app, &workspace_root)?;
+    validate_managed_workspace_path(worktrees_root, &workspace_root)?;
     if workspace_root.exists() && git_dirty(&workspace_root)? {
         return Err("workspace has uncommitted changes and will not be removed".to_string());
     }
 
+    let mut cleanup = None;
     if workspace_root.exists() {
         if let Some(config_path) = workspace
             .local_environment_config_path
@@ -548,12 +570,12 @@ pub async fn workspace_remove(
             .filter(|path| Path::new(path).is_file())
         {
             let environment = local_environments::load_environment_for_project(
-                storage.inner(),
+                storage,
                 project.id,
                 &project_root,
                 config_path,
             )?;
-            local_environments::run_cleanup(&environment, &workspace_root)?;
+            cleanup = local_environments::report_cleanup(&environment, &workspace_root)?;
         }
         let output = managed_git(&project_root)?
             .args(["worktree", "remove"])
@@ -569,12 +591,12 @@ pub async fn workspace_remove(
         ensure_git_success(output, "git worktree prune")?;
     }
     storage
-        .delete_managed_workspace(&workspace_id)
+        .delete_managed_workspace(workspace_id)
         .map_err(|error| error.to_string())?;
     if let Some(parent) = workspace_root.parent() {
         let _ = fs::remove_dir(parent);
     }
-    Ok(())
+    Ok(cleanup)
 }
 
 fn all_workspaces(storage: &Storage) -> WorkspaceResult<Vec<Workspace>> {
@@ -1170,11 +1192,14 @@ fn normalize_base_ref(base_ref: Option<&str>) -> WorkspaceResult<String> {
     Ok(base_ref.to_string())
 }
 
-fn validate_managed_workspace_path(app: &tauri::AppHandle, root: &Path) -> WorkspaceResult<()> {
-    let managed_root = app_data::resolved_app_data_dir(app)
-        .map_err(|error| format!("failed to locate Halv app data: {error}"))?
-        .join("worktrees");
-    fs::create_dir_all(&managed_root)
+fn managed_worktrees_root(app: &tauri::AppHandle) -> WorkspaceResult<PathBuf> {
+    app_data::resolved_app_data_dir(app)
+        .map(|directory| directory.join("worktrees"))
+        .map_err(|error| format!("failed to locate Halv app data: {error}"))
+}
+
+fn validate_managed_workspace_path(managed_root: &Path, root: &Path) -> WorkspaceResult<()> {
+    fs::create_dir_all(managed_root)
         .map_err(|error| format!("failed to validate managed worktree root: {error}"))?;
     let managed_root = managed_root
         .canonicalize()
@@ -1626,6 +1651,191 @@ mod tests {
         assert!(refs.is_empty());
         drop(storage);
         let _ = fs::remove_dir_all(base);
+    }
+
+    struct EnvironmentFixture {
+        base: PathBuf,
+        worktrees: PathBuf,
+        storage: Storage,
+        project_id: i64,
+        config_path: String,
+    }
+
+    impl EnvironmentFixture {
+        // A committed repository with an approved environment file.
+        fn new(name: &str, setup: &str, cleanup: &str) -> Self {
+            let base = test_root(name);
+            let repo = base.join("repo");
+            let directory = repo.join(".codex/environments");
+            fs::create_dir_all(&directory).expect("environment directory should create");
+            let config_path = directory.join("environment.toml");
+            fs::write(
+                &config_path,
+                format!(
+                    "version = 1\nname = \"Dev\"\n[setup]\nscript = '{setup}'\n[cleanup]\nscript = '{cleanup}'\n"
+                ),
+            )
+            .expect("environment should write");
+            run_git(&repo, &["init", "-q", "-b", "trunk"]);
+            run_git(&repo, &["config", "user.email", "halv@example.invalid"]);
+            run_git(&repo, &["config", "user.name", "Halv Test"]);
+            run_git(&repo, &["add", "."]);
+            run_git(&repo, &["commit", "-qm", "base"]);
+            let repo = repo.canonicalize().expect("repo should canonicalize");
+            let config_path = config_path
+                .canonicalize()
+                .expect("environment should canonicalize")
+                .to_string_lossy()
+                .into_owned();
+            let storage = Storage::open(base.join("halv.sqlite3")).expect("storage should open");
+            let project_id = storage
+                .upsert_project("repo", repo.to_str().expect("path should be UTF-8"))
+                .expect("project should insert")
+                .id;
+            let fixture = Self {
+                worktrees: base.join("worktrees"),
+                base,
+                storage,
+                project_id,
+                config_path,
+            };
+            fixture.approve();
+            fixture
+        }
+
+        fn approve(&self) {
+            local_environments::approve_current_content(
+                &self.storage,
+                self.project_id,
+                &self.config_path,
+            );
+        }
+
+        fn create(&self) -> WorkspaceResult<WorkspaceCreateResult> {
+            create_managed_worktree(
+                &self.worktrees,
+                &self.storage,
+                self.project_id,
+                None,
+                None,
+                Some(self.config_path.clone()),
+                None,
+            )
+        }
+
+        fn remove(&self, workspace_id: &str) -> WorkspaceResult<Option<LifecycleReport>> {
+            remove_managed_workspace(&self.worktrees, &self.storage, workspace_id)
+        }
+
+        fn worktree_count(&self) -> usize {
+            self.storage
+                .list_workspaces(self.project_id)
+                .expect("workspaces should list")
+                .iter()
+                .filter(|workspace| workspace.kind == "worktree")
+                .count()
+        }
+
+        fn finish(self) {
+            drop(self.storage);
+            let _ = fs::remove_dir_all(self.base);
+        }
+    }
+
+    #[test]
+    fn worktree_scripts_run_at_creation_and_removal_and_report_their_output() {
+        let fixture = EnvironmentFixture::new("scripts", "echo setup-ran", "echo cleanup-ran");
+
+        let created = fixture.create().expect("worktree should create");
+        assert_eq!(
+            created.setup,
+            Some(LifecycleReport {
+                succeeded: true,
+                output: "setup-ran".to_string(),
+            })
+        );
+        let json = serde_json::to_value(&created).expect("result should serialize");
+        assert_eq!(json["kind"], "worktree");
+        assert_eq!(json["setup"]["succeeded"], true);
+
+        let removed = fixture
+            .remove(&created.status.workspace.id)
+            .expect("worktree should remove");
+        assert_eq!(
+            removed,
+            Some(LifecycleReport {
+                succeeded: true,
+                output: "cleanup-ran".to_string(),
+            })
+        );
+        assert!(!Path::new(&created.status.workspace.root_path).exists());
+        assert_eq!(fixture.worktree_count(), 0);
+        fixture.finish();
+    }
+
+    #[test]
+    fn a_failed_setup_script_keeps_the_worktree_and_reports_the_output() {
+        let fixture = EnvironmentFixture::new("setup-fails", "echo no-registry; exit 7", "");
+
+        let created = fixture
+            .create()
+            .expect("a failed setup must not block the worktree");
+        let setup = created.setup.expect("setup should report");
+        assert!(!setup.succeeded);
+        assert!(setup.output.contains("no-registry"), "{}", setup.output);
+        assert!(created.status.available);
+        assert!(Path::new(&created.status.workspace.root_path)
+            .join(".git")
+            .exists());
+        assert_eq!(fixture.worktree_count(), 1);
+
+        // An empty cleanup script runs nothing, so it has no report.
+        assert_eq!(fixture.remove(&created.status.workspace.id), Ok(None));
+        fixture.finish();
+    }
+
+    #[test]
+    fn a_failed_cleanup_script_keeps_the_worktree_and_shows_the_output() {
+        let fixture = EnvironmentFixture::new("cleanup-fails", "", "echo still-in-use; exit 7");
+
+        let created = fixture.create().expect("worktree should create");
+        assert_eq!(created.setup, None);
+        let error = fixture
+            .remove(&created.status.workspace.id)
+            .expect_err("a failed cleanup should stop the removal");
+        assert!(error.contains("still-in-use"), "{error}");
+        assert!(Path::new(&created.status.workspace.root_path).is_dir());
+        assert_eq!(fixture.worktree_count(), 1);
+        fixture.finish();
+    }
+
+    #[test]
+    fn malformed_and_missing_environment_files_give_a_clear_error() {
+        let fixture = EnvironmentFixture::new("malformed", "echo setup-ran", "echo cleanup-ran");
+        let created = fixture.create().expect("worktree should create");
+
+        fs::write(&fixture.config_path, "version = 1\nname = [").expect("file should write");
+        for error in [
+            fixture.create().expect_err("creation should refuse"),
+            fixture
+                .remove(&created.status.workspace.id)
+                .expect_err("removal should refuse"),
+        ] {
+            assert!(error.contains("invalid local environment"), "{error}");
+            assert!(error.contains("environment.toml"), "{error}");
+        }
+        assert_eq!(fixture.worktree_count(), 1);
+
+        fs::remove_file(&fixture.config_path).expect("file should remove");
+        let error = fixture.create().expect_err("creation should refuse");
+        assert!(
+            error.contains("failed to locate local environment"),
+            "{error}"
+        );
+        // A deleted file has no cleanup script, so the worktree can go.
+        assert_eq!(fixture.remove(&created.status.workspace.id), Ok(None));
+        assert_eq!(fixture.worktree_count(), 0);
+        fixture.finish();
     }
 
     #[cfg(unix)]

@@ -19,6 +19,7 @@ import type {
   ConversationSummary,
   CredentialProfile,
   ImageAttachment,
+  LocalEnvironmentScriptReport,
   MessageSearchResult,
   Project,
   RouteDecision,
@@ -2539,6 +2540,11 @@ export class FixtureTransport implements Transport {
           return harnessWorktreeGate().then(() => {
             const failure = (window as HarnessWorktreeWindow).__harnessWorktreeCreateError;
             if (failure) throw new Error(failure);
+            // Like Rust: an unapproved setup script stops the creation.
+            const environmentConfigPath = nullableStringArg(args, "environmentConfigPath");
+            if (environmentConfigPath && !this.fixtureEnvironmentApproved) {
+              throw new Error("local environment needs approval before its scripts run");
+            }
             const now = new Date().toISOString();
             const workspace: WorkspaceStatus = {
               id: `audit-wt-${suffix}`,
@@ -2550,6 +2556,7 @@ export class FixtureTransport implements Transport {
               baseRef: stringArg(args, "baseRef"),
               baseCommit: "4a487d0",
               branch,
+              localEnvironmentConfigPath: environmentConfigPath,
               managed: true,
               pinned: false,
               state: "available",
@@ -2562,7 +2569,15 @@ export class FixtureTransport implements Transport {
               isGitRepo: true,
             };
             this.state.worktrees.push(workspace);
-            return clone(workspace);
+            return {
+              ...clone(workspace),
+              setup: environmentConfigPath
+                ? (window as HarnessWorktreeWindow).__harnessSetupReport ?? {
+                    succeeded: true,
+                    output: "setup done",
+                  }
+                : null,
+            };
           });
         }
         return {
@@ -2661,7 +2676,9 @@ export class FixtureTransport implements Transport {
             const failure = (window as HarnessWorktreeWindow).__harnessWorkspaceRemoveError;
             if (failure) throw new Error(failure);
             this.state.worktrees = this.state.worktrees.filter((item) => item.id !== workspaceId);
-            return null;
+            return workspace.localEnvironmentConfigPath
+              ? { succeeded: true, output: "cleanup done" }
+              : null;
           });
         }
         return null;
@@ -4019,6 +4036,20 @@ export class FixtureTransport implements Transport {
     }
     const project = this.state.projects.find((item) => item.id === projectId);
     const root = project?.rootPath ?? "/tmp/project";
+    const fileError = (window as HarnessWorktreeWindow).__harnessEnvironmentError;
+    if (fileError) {
+      return [
+        {
+          configPath: `${root}/.codex/environments/environment.toml`,
+          workspaceRoot: root,
+          inherited: false,
+          config: null,
+          error: fileError,
+          contentSha256: null,
+          approved: false,
+        },
+      ];
+    }
     return [
       {
         configPath: `${root}/.codex/environments/environment.toml`,
@@ -5716,6 +5747,10 @@ type HarnessWorktreeWindow = typeof window & {
   __harnessReleaseWorktreeOps?: () => void;
   __harnessWorkspaceRemoveError?: string;
   __harnessWorktreeCreateError?: string;
+  // The result of the setup script of the next worktree.
+  __harnessSetupReport?: LocalEnvironmentScriptReport;
+  // Makes the ?environments=1 file malformed.
+  __harnessEnvironmentError?: string;
 };
 
 function harnessWorktreeGate(): Promise<void> {
