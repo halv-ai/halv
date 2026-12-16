@@ -228,6 +228,7 @@ The app has no global switch between the two. Until version 1.3, a "Pro mode" to
 - The first guided task has its own choice between chat and an agent terminal.
 - The "•••" menu of a text conversation has "Continue in terminal". This action sets the mode of that conversation to `agent`. No action sets it back.
 - Agent sessions opens terminals only. Old GUI sessions stay in its list and still open.
+- When a later session of the same agent continues a GUI session that ended, Agent sessions shows only the later session. The registry keeps the two sessions.
 
 An agent tab always uses the built-in terminal.
 Agent sessions and "Continue in terminal" use the app of the "Agent terminal app" setting: Ghostty or the built-in terminal.
