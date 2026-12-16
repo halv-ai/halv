@@ -29,7 +29,7 @@ components.
 
 To make this file again, run `pnpm licenses:collect`.
 
-- Rust crates: 604
+- Rust crates: 605
 - npm packages: 118
 - Entries with a standard SPDX text: 38
 - Entries without license text (exceptions): 0
@@ -2482,6 +2482,12 @@ To make this file again, run `pnpm licenses:collect`.
 - License: MIT OR Apache-2.0
 - Source: https://github.com/rusticstuff/simdutf8
 - License texts: [t-59899c6091b5](#t-59899c6091b5) (`LICENSE-Apache`), [t-1847e0e06981](#t-1847e0e06981) (`LICENSE-MIT`)
+
+### similar 3.3.0
+
+- License: Apache-2.0
+- Source: https://github.com/mitsuhiko/similar
+- License texts: [t-769f80b5bcb4](#t-769f80b5bcb4) (`LICENSE`)
 
 ### siphasher 1.0.3
 
