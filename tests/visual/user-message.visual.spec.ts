@@ -147,6 +147,7 @@ test("an attached image opens in a large view and gives the focus back", async (
   await open.click();
   await page.mouse.click(4, 4);
   await expect(dialog).toHaveCount(0);
+  await expect(open).toBeFocused();
 });
 
 // A turn is running and a force push awaits approval. The message has an
@@ -291,4 +292,28 @@ test("after the large image closes, Backspace denies and Escape stops the turn",
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Send message" }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+});
+
+test("a click outside the large image gives the focus back, so Enter does not decide the command", async ({ page }) => {
+  const approve = await awaitApprovalWithImage(page);
+  const dialog = page.getByRole("dialog", { name: "screen.png" });
+  const open = page.getByRole("button", { name: "Enlarge screen.png" });
+
+  for (const clickImageFirst of [false, true]) {
+    await open.click();
+    if (clickImageFirst) await dialog.locator("[data-enlarged-image]").click();
+    // The dark backdrop, outside the image.
+    await page.mouse.click(4, 4);
+    await expect(dialog).toHaveCount(0);
+    await expect(open).toBeFocused();
+
+    // Enter presses the focused image and opens the view again.
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(open).toBeFocused();
+  }
+  expect(await toolDecisions(page)).toEqual([]);
+  await expect(approve).toBeEnabled();
 });
