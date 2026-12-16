@@ -1,6 +1,7 @@
 import { mentionCandidates, mentionTokenAt } from "../conversationMentions";
 import { ipc } from "../ipc.ts";
 import { useEffect, useId, useMemo, useRef, useState, type SetStateAction } from "react";
+import { flushSync } from "react-dom";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   appendImageFiles,
@@ -1318,14 +1319,15 @@ export function ChatComposer({
     event.preventDefault();
     cancelDictation();
     const { text, mentions } = step.entry;
-    setPromptRecall(step.recall);
-    onDraftChange(text);
-    setCursorPosition(text.length);
-    setFileMentions(mentions.map((path) => ({ token: `@{${path}}`, path })));
-    window.requestAnimationFrame(() => {
-      const textarea = textareaRef.current;
-      textarea?.setSelectionRange(textarea.value.length, textarea.value.length);
+    // The caret must be in place before the next key, which can come in the
+    // same frame. A later move would undo what that key did.
+    flushSync(() => {
+      setPromptRecall(step.recall);
+      onDraftChange(text);
+      setCursorPosition(text.length);
+      setFileMentions(mentions.map((path) => ({ token: `@{${path}}`, path })));
     });
+    textareaRef.current?.setSelectionRange(text.length, text.length);
     return true;
   }
 

@@ -26,6 +26,8 @@ async function send(page: Page, text: string) {
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Send message" }).first()).toBeVisible();
   await expect(composer(page)).toHaveValue("");
+  // ChatComposer ignores a submit for 300 ms after a turn ends; a margin is added.
+  await page.waitForTimeout(400);
 }
 
 test("the arrow keys bring back earlier messages and return to an empty draft", async ({
@@ -71,6 +73,26 @@ test("an arrow key keeps the text that the user wrote", async ({ page }) => {
   await composer(page).press("ArrowLeft");
   await composer(page).press("ArrowDown");
   await expect(composer(page)).toHaveValue("A message to recall");
+});
+
+test("a key in the same frame as a recall keeps the caret it moved", async ({ page }) => {
+  await openChat(page);
+  await send(page, "A message to recall");
+
+  const caret = await composer(page).evaluate(async (element) => {
+    const textarea = element as HTMLTextAreaElement;
+    textarea.focus();
+    textarea.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }),
+    );
+    const recalled = textarea.value;
+    textarea.setSelectionRange(3, 3);
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    return { recalled, position: textarea.selectionStart };
+  });
+  expect(caret).toEqual({ recalled: "A message to recall", position: 3 });
 });
 
 test("a recalled message that ends with a mention opens no menu", async ({ page }) => {
