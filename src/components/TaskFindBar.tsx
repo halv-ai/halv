@@ -56,7 +56,7 @@ export function TaskFindBar({ open, messages, onClose }: TaskFindBarProps) {
     );
     if (selected) {
       selected.dataset.taskFindCurrent = "true";
-      selected.scrollIntoView({ behavior: "smooth", block: "center" });
+      selected.scrollIntoView({ behavior: "auto", block: "center" });
     }
     return () => {
       nodes.forEach((node) => {

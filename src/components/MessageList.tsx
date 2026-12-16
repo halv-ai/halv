@@ -1,4 +1,5 @@
 import {
+  Component,
   memo,
   useCallback,
   useEffect,
@@ -19,6 +20,14 @@ import { diffRuns, turnDiffCounts, type DiffCounts, type DiffRun } from "../diff
 import { CommandOutput, CommandText, CommandTime } from "./CommandDetails";
 import { ReviewDiffLines } from "./ReviewDiffLines";
 import { copyText } from "../clipboard";
+import {
+  distanceFromTranscriptEnd,
+  nextTranscriptFollow,
+  shrankToTranscriptEnd,
+  showTranscriptJump,
+  TRANSCRIPT_END_SLACK_PX,
+  type TranscriptGeometry,
+} from "../transcriptFollow";
 import { useT, type Translate } from "../i18n/runtime";
 import type {
   ConversationCompaction,
@@ -122,6 +131,16 @@ const EMPTY_SAVED_TOOL_CALLS: TurnToolCall[] = [];
 const NO_REWIND = () => {};
 const EMPTY_SUBAGENTS: SubagentThread[] = [];
 const EMPTY_TURN_DIFFS: TurnDiffSummary[] = [];
+// A wheel, touch or key input this recent can still be moving the transcript.
+const READER_SCROLL_INPUT_MS = 1000;
+// The browser moves the place for a change on the page within some frames.
+const PAGE_CHANGE_MS = 250;
+// The stored reply and the footer come this soon after the end of the turn.
+const TURN_END_MS = 2000;
+// Tab moves the focus, and the browser scrolls the focused control into view.
+const READER_SCROLL_INPUTS = new Set([
+  " ", "ArrowDown", "ArrowUp", "End", "Home", "PageDown", "PageUp", "Tab",
+]);
 
 export function MessageList({
   conversationId,
@@ -187,9 +206,37 @@ export function MessageList({
   const handleSendSubagentMessage = useStableCallback(onSendSubagentMessage);
   const hasStopCard = Boolean(stopCard);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  // A click on a control in the transcript that can still open a card, or that
+  // opened the card the reader now reads. Growth after it is not a follow.
+  const readerActed = useRef(false);
+  // The click is over, but nothing has looked at what it opened yet.
+  const readerActionOpen = useRef(false);
+  // The content height at the click. A reply delta can be on the page and not
+  // followed yet, so only growth after the click can come from the reader.
+  const heightAtReaderAction = useRef(0);
+  // The content height that the follow has already handled.
+  const contentHeight = useRef(0);
+  // The visible height of the transcript that the follow has already handled.
+  const viewportHeight = useRef(0);
+  // When the reader last used the wheel, a touch, PageUp and the like, or a
+  // drag on the transcript, and whether they hold the scrollbar.
+  const readerScrollInputAt = useRef(Number.NEGATIVE_INFINITY);
+  const readerHoldsScrollbar = useRef(false);
+  // When the page last changed: an update, new content, or a viewport of
+  // another height. The browser can then move the place on its own.
+  const pageChangedAt = useRef(Number.NEGATIVE_INFINITY);
+  // The last update of a running turn, or the one that ended it.
+  const turnLiveAt = useRef(Number.NEGATIVE_INFINITY);
+  const wasStreaming = useRef(false);
   const pinnedToBottom = useRef(true);
   const persistFrameRef = useRef<number | null>(null);
   const scrollStateRef = useRef({ top: 0, pinnedToBottom: true });
+  const geometryRef = useRef<TranscriptGeometry>({
+    top: 0,
+    scrollHeight: 0,
+    clientHeight: 0,
+  });
   const [showJump, setShowJump] = useState(false);
   const stableToolCalls = toolCalls.length === 0 ? EMPTY_TOOL_CALLS : toolCalls;
   const savedToolCallsByMessage = useMemo(
@@ -301,6 +348,101 @@ export function MessageList({
       top: scroller.scrollHeight,
       behavior,
     });
+    // A wheel move can share its scroll event with this one. The event must
+    // compare the reader's place with the end, not with the place before it.
+    geometryRef.current = readGeometry(scroller);
+  }
+
+  function noteReaderAction(event: { target: EventTarget }) {
+    if (
+      event.target instanceof Element &&
+      event.target.closest("summary, button, a, [role=button]")
+    ) {
+      readerActed.current = true;
+      readerActionOpen.current = true;
+      heightAtReaderAction.current = contentRef.current?.offsetHeight ?? 0;
+    }
+  }
+
+  // Whether the click opened something that pushed the end out of reach. A
+  // press that opens nothing, such as Copy, a link or Allow, adds no height.
+  function readerPushedEnd() {
+    const height = contentRef.current?.offsetHeight ?? 0;
+    return height - heightAtReaderAction.current >= TRANSCRIPT_END_SLACK_PX;
+  }
+
+  // An opened card can push the end away with no scroll event. The reader then
+  // reads that card, so the next update must not scroll past it.
+  function releaseFollowAfterReaderAction() {
+    const scroller = scrollerRef.current;
+    if (!scroller || !pinnedToBottom.current || !readerActed.current) return;
+    if (!readerPushedEnd()) return;
+    const current = readGeometry(scroller);
+    if (!showTranscriptJump({ following: false, current })) return;
+    geometryRef.current = current;
+    pinnedToBottom.current = false;
+    scrollStateRef.current = { top: current.top, pinnedToBottom: false };
+    setShowJump(true);
+  }
+
+  // Runs when the click is over and its card, if any, is open: before the next
+  // update changes the page, or in a timer when no update comes. With the end
+  // still in reach, the next growth comes from the reply, not from the reader.
+  function settleReaderAction() {
+    if (!readerActionOpen.current) return;
+    readerActionOpen.current = false;
+    releaseFollowAfterReaderAction();
+    if (!pinnedToBottom.current) return;
+    readerActed.current = false;
+    // The resize observer can still report a small card. It must not move it.
+    contentHeight.current = contentRef.current?.offsetHeight ?? 0;
+  }
+
+  // An update that makes the transcript shorter, such as an approval card that
+  // goes away, moves the place up. Note it now: a longer update can come before
+  // the scroll event, and the event would then look like a move by the reader.
+  function noteShorterTranscript() {
+    const scroller = scrollerRef.current;
+    if (!scroller || !pinnedToBottom.current) return;
+    const current = readGeometry(scroller);
+    if (shrankToTranscriptEnd(geometryRef.current, current)) {
+      geometryRef.current = current;
+    }
+  }
+
+  function noteReaderScrollInput() {
+    readerScrollInputAt.current = performance.now();
+  }
+
+  function notePageUpdate() {
+    pageChangedAt.current = performance.now();
+    if (streaming || wasStreaming.current) turnLiveAt.current = pageChangedAt.current;
+    wasStreaming.current = streaming;
+    noteShorterTranscript();
+  }
+
+  // Whether the reader can have made the move of this scroll event. With no
+  // reply running, a move up is always theirs.
+  function scrollIsByReader() {
+    const now = performance.now();
+    return (
+      (!streaming && now - turnLiveAt.current > TURN_END_MS) ||
+      readerHoldsScrollbar.current ||
+      now - readerScrollInputAt.current < READER_SCROLL_INPUT_MS ||
+      now - pageChangedAt.current > PAGE_CHANGE_MS ||
+      readerWentToPlace()
+    );
+  }
+
+  // Find in task and the subagent strip scroll to a place for the reader.
+  function readerWentToPlace() {
+    const content = contentRef.current;
+    const focused = document.activeElement;
+    return Boolean(
+      content?.querySelector("[data-task-find-current]") ||
+        (content?.contains(focused) &&
+          focused?.matches('[aria-label="Subagent activity"]')),
+    );
   }
 
   function updatePinnedState() {
@@ -308,15 +450,37 @@ export function MessageList({
     if (!scroller) {
       return;
     }
-    const distanceFromBottom =
-      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-    const nextPinned = distanceFromBottom < 96;
+    const current = readGeometry(scroller);
+    const previous = geometryRef.current;
+    const byReader = scrollIsByReader();
+    const nextPinned = nextTranscriptFollow({
+      following: pinnedToBottom.current,
+      previous,
+      current,
+      streaming,
+      byReader,
+    });
+    geometryRef.current = current;
+    // The page moved the place up on its own, such as at the end of a turn
+    // after a press on Copy. The follow goes on, so go back to the end now:
+    // no later update may come to do it.
+    if (
+      nextPinned &&
+      pinnedToBottom.current &&
+      !byReader &&
+      current.top < previous.top &&
+      distanceFromTranscriptEnd(current) > 1
+    ) {
+      scrollToBottom("auto");
+    }
+    // The reader is back at the end, so the opened card no longer holds it.
+    if (nextPinned && !pinnedToBottom.current) readerActed.current = false;
     pinnedToBottom.current = nextPinned;
     scrollStateRef.current = {
       top: scroller.scrollTop,
       pinnedToBottom: nextPinned,
     };
-    setShowJump(!nextPinned && streaming);
+    setShowJump(showTranscriptJump({ following: nextPinned, current }));
     if (conversationId && persistFrameRef.current === null) {
       persistFrameRef.current = window.requestAnimationFrame(() => {
         persistFrameRef.current = null;
@@ -341,10 +505,16 @@ export function MessageList({
     const restoreFrame = window.requestAnimationFrame(() => {
       const scroller = scrollerRef.current;
       if (!scroller) return;
+      const following = saved?.pinnedToBottom ?? true;
       scroller.scrollTo({
-        top: saved?.top ?? scroller.scrollHeight,
+        // The end can have moved since the reader left it.
+        top: saved && !following ? saved.top : scroller.scrollHeight,
         behavior: "auto",
       });
+      // A scroll event of the previous conversation can come first.
+      pinnedToBottom.current = following;
+      readerActed.current = false;
+      geometryRef.current = readGeometry(scroller);
       updatePinnedState();
     });
     return () => {
@@ -363,11 +533,28 @@ export function MessageList({
   }, [conversationId]);
 
   useEffect(() => {
-    if (pinnedToBottom.current) {
-      window.requestAnimationFrame(() => scrollToBottom("smooth"));
-    }
+    const frame = window.requestAnimationFrame(() => {
+      const scroller = scrollerRef.current;
+      if (!scroller) return;
+      if (pinnedToBottom.current) {
+        // No animation: each delta would start a new one, and the text would
+        // move behind its own end.
+        readerActed.current = false;
+        scrollToBottom("auto");
+      } else {
+        setShowJump(
+          showTranscriptJump({
+            following: false,
+            current: readGeometry(scroller),
+          }),
+        );
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [
     streamItems,
+    stableToolCalls,
+    stableSubagents,
     taskPlan,
     chatError,
     hasStopCard,
@@ -377,9 +564,59 @@ export function MessageList({
     showThinkingIndicator,
   ]);
 
+  // Code blocks, fonts and images get their final height after the render.
   useEffect(() => {
-    setShowJump(streaming && !pinnedToBottom.current);
-  }, [streaming]);
+    const content = contentRef.current;
+    if (!content) return;
+    const scroller = scrollerRef.current;
+    const observer = new ResizeObserver(() => {
+      // The composer below can grow or shrink, as at the end of a turn. The
+      // end then leaves the view with no new content and no scroll event.
+      const viewport = scroller?.clientHeight ?? 0;
+      if (viewport !== viewportHeight.current) {
+        viewportHeight.current = viewport;
+        pageChangedAt.current = performance.now();
+        if (pinnedToBottom.current && !readerActed.current) scrollToBottom("auto");
+      }
+      const height = content.offsetHeight;
+      if (height === contentHeight.current) return;
+      pageChangedAt.current = performance.now();
+      const shrank = height < contentHeight.current;
+      contentHeight.current = height;
+      if (!readerActed.current) {
+        if (pinnedToBottom.current) scrollToBottom("auto");
+      } else if (pinnedToBottom.current) {
+        releaseFollowAfterReaderAction();
+      } else if (shrank) {
+        // A closed card can bring the end back with no scroll event.
+        updatePinnedState();
+      }
+    });
+    observer.observe(content);
+    if (scroller) observer.observe(scroller);
+    // The scrollbar belongs to the scroller, so a press on it targets the
+    // scroller itself. The reader can let go of it anywhere.
+    const letGo = () => {
+      readerHoldsScrollbar.current = false;
+    };
+    // PageUp moves the transcript also when the focus is on the page.
+    const noteScrollPress = (event: KeyboardEvent) => {
+      if (!READER_SCROLL_INPUTS.has(event.key)) return;
+      const on = event.target instanceof Element ? event.target : null;
+      if (on?.closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
+      if (event.key === " " && on?.closest("button, summary, a")) return;
+      noteReaderScrollInput();
+    };
+    window.addEventListener("keydown", noteScrollPress);
+    window.addEventListener("pointerup", letGo);
+    window.addEventListener("pointercancel", letGo);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("keydown", noteScrollPress);
+      window.removeEventListener("pointerup", letGo);
+      window.removeEventListener("pointercancel", letGo);
+    };
+  }, []);
 
   useEffect(() => {
     if (scrollToBottomSignal === 0) {
@@ -448,10 +685,34 @@ export function MessageList({
   return (
     <div
       className="relative min-h-0 flex-1 overflow-y-auto px-6 py-5"
+      onClickCapture={(event) => {
+        noteReaderAction(event);
+        // The card opens after this event. An update can come before the
+        // resize observer sees the new height.
+        window.setTimeout(settleReaderAction);
+      }}
+      onPointerDown={(event) => {
+        // The scrollbar, or the middle button that pans on Windows and Linux.
+        if (event.target === event.currentTarget || event.button === 1) {
+          readerHoldsScrollbar.current = true;
+        }
+      }}
+      onPointerMove={(event) => {
+        // A drag that selects text can scroll. A press on a control does not.
+        if (event.buttons !== 0 && window.getSelection()?.isCollapsed === false) {
+          noteReaderScrollInput();
+        }
+      }}
       onScroll={updatePinnedState}
+      onTouchMove={noteReaderScrollInput}
+      onWheel={noteReaderScrollInput}
       ref={scrollerRef}
     >
+      {/* `before` ends the press before the update is on the page, so a control
+          that opens a card must keep its open state below MessageList. */}
+      <AroundUpdate after={notePageUpdate} before={settleReaderAction} />
       <div
+        ref={contentRef}
         className={`mx-auto flex max-w-4xl flex-col gap-2.5 ${
           showEmptyState ? "min-h-full justify-center" : ""
         }`}
@@ -506,20 +767,48 @@ export function MessageList({
       </div>
 
       {showJump ? (
-        <button
-          className="sticky bottom-4 left-1/2 mt-4 -translate-x-1/2 rounded-full border border-surface-border/30 bg-surface-raised/95 px-3 py-2 text-sm text-content-primary shadow-lg shadow-[rgb(var(--shadow-color)/0.18)] backdrop-blur-xl transition-colors duration-150 hover:border-accent/60 hover:bg-surface-panel"
-          onClick={() => {
-            pinnedToBottom.current = true;
-            setShowJump(false);
-            scrollToBottom();
-          }}
-          type="button"
-        >
-          {t("Scroll to bottom")}
-        </button>
+        // No height of its own: the button must not change the end it goes to.
+        <div className="pointer-events-none sticky bottom-4 z-10 flex h-0 items-end justify-center">
+          <button
+            className="pointer-events-auto shrink-0 rounded-full border border-surface-border/30 bg-surface-raised/95 px-3 py-2 text-sm text-content-primary shadow-lg shadow-[rgb(var(--shadow-color)/0.18)] backdrop-blur-xl transition-colors duration-150 hover:border-accent/60 hover:bg-surface-panel"
+            onClick={() => {
+              pinnedToBottom.current = true;
+              readerActed.current = false;
+              setShowJump(false);
+              scrollToBottom();
+            }}
+            type="button"
+          >
+            {t("Scroll to bottom")}
+          </button>
+        </div>
       ) : null}
     </div>
   );
+}
+
+// Function components have no hook that runs before React changes the page.
+class AroundUpdate extends Component<{ after: () => void; before: () => void }> {
+  getSnapshotBeforeUpdate() {
+    this.props.before();
+    return null;
+  }
+
+  componentDidUpdate() {
+    this.props.after();
+  }
+
+  render() {
+    return null;
+  }
+}
+
+function readGeometry(scroller: HTMLElement): TranscriptGeometry {
+  return {
+    top: scroller.scrollTop,
+    scrollHeight: scroller.scrollHeight,
+    clientHeight: scroller.clientHeight,
+  };
 }
 
 type MessageRowProps = {
