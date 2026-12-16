@@ -1024,10 +1024,11 @@ function ApprovalCommand({ text }: { text: string }) {
     <div className="overflow-hidden rounded-lg border border-surface-border/20 bg-code-bg">
       <div className="relative">
         <pre
-          className={`${expanded ? "" : "max-h-60 "}overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-xs leading-5 text-content-primary [overflow-wrap:anywhere]`}
+          className={`${expanded ? "" : "max-h-60 "}overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-xs leading-5 text-content-primary [overflow-wrap:anywhere] focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent`}
           data-approval-command=""
           onScroll={measure}
           ref={boxRef}
+          tabIndex={-1}
         >
           {text}
         </pre>
@@ -1042,7 +1043,11 @@ function ApprovalCommand({ text }: { text: string }) {
       {fit.overflows ? (
         <button
           className="block w-full border-t border-surface-border/20 px-3 py-1.5 text-left text-xs font-medium text-content-secondary transition hover:text-content-primary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-          onClick={() => setExpanded(true)}
+          onClick={() => {
+            // The button goes away, so the text takes its focus.
+            boxRef.current?.focus({ preventScroll: true });
+            setExpanded(true);
+          }}
           type="button"
         >
           {t("Show the full text")}

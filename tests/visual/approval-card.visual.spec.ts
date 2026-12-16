@@ -165,6 +165,42 @@ test("a card that becomes narrow starts to say that there is more", async ({ pag
   await expect(card).toHaveCount(0);
 });
 
+test("Enter held on the full text button opens the text and does not approve", async ({ page }) => {
+  const card = await openApproval(
+    page,
+    {
+      kind: "tool_call",
+      callId: "deploy",
+      toolKind: "shell",
+      command: HIDDEN_TAIL,
+      cwd: "/tmp/halv",
+      status: "awaiting_approval",
+    },
+    "theme=dark",
+    480,
+  );
+  const command = card.locator("[data-approval-command]");
+  const showAll = card.getByRole("button", { name: "Show the full text" });
+  await showAll.focus();
+  // A second down without an up is a key repeat. The button is gone by then,
+  // so the repeat goes to the shortcuts of the window.
+  await page.keyboard.down("Enter");
+  await expect(showAll).toHaveCount(0);
+  await expect(command).toBeFocused();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await page.waitForTimeout(250);
+  await expect(card).toBeVisible();
+  expect(
+    await command.evaluate((node) => node.scrollHeight - node.clientHeight),
+  ).toBeLessThanOrEqual(1);
+
+  // A new press is a decision.
+  await page.keyboard.press("Enter");
+  await expect(card).toHaveCount(0);
+});
+
 test("a patch approval lists the files and no internal command name", async ({ page }) => {
   const card = await openApproval(
     page,
