@@ -21,6 +21,9 @@ env:
   LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
+    - The "Pro mode" switch is gone. Each conversation is now a text conversation or an agent terminal. If you had Pro mode on, a message from the composer now starts a text conversation. To work with an agent in a terminal, start it from the launcher or the "+" menu of the workspace, or choose "Continue in terminal" in the "•••" menu of a conversation. On macOS, Settings > Preferences > Agent terminal app selects Ghostty or the built-in terminal.
+
+    ## 1.3.1
     - On macOS, custom shortcuts that use Option with a letter or a number, such as ⌥⇧Y, now save and work. In 1.3.0, saving one failed with "Invalid keyboard shortcut".
     - In the keyboard shortcuts panel, a message about a conflict or a terminal key now goes away when you stop recording.
     - The keyboard shortcuts panel is now translated into Brazilian Portuguese.

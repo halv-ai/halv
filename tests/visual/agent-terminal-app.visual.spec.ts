@@ -60,3 +60,19 @@ for (const [saved, app] of [["false", "Built-in terminal"], ["true", "Ghostty"]]
     await expect(choice.getByRole("radio", { name: app, exact: true })).toBeChecked();
   });
 }
+
+// Ghostty exists only on macOS, and elsewhere the built-in terminal always
+// opens, so Settings offers the choice only on a Mac.
+for (const platform of ["Win32", "Linux x86_64"] as const) {
+  test(`Settings hides the agent terminal app on ${platform}`, async ({ page }) => {
+    await page.addInitScript((value) => {
+      Object.defineProperty(Navigator.prototype, "platform", { get: () => value });
+    }, platform);
+    await page.goto(HARNESS_URL);
+    await openConversation(page);
+    const { dialog, choice } = await openTerminalSetting(page);
+    await expect(dialog.getByRole("heading", { name: "Theme" })).toBeVisible();
+    await expect(choice).toHaveCount(0);
+    await expect(dialog.locator("[data-agent-terminal-app]")).toBeHidden();
+  });
+}
