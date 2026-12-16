@@ -176,9 +176,13 @@ export function finishStreamingAssistant(
   );
 }
 
+// The window keeps only the end of a long output.
+export const TOOL_OUTPUT_TAIL_LIMIT = 12_000;
+
 export function upsertToolCall(
   toolCalls: ToolCallUi[],
   payload: ChatDeltaPayload,
+  now: number,
 ) {
   if (!payload.callId) {
     return toolCalls;
@@ -186,14 +190,16 @@ export function upsertToolCall(
   const existing = toolCalls.find(
     (toolCall) => toolCall.callId === payload.callId,
   );
+  const status = payload.status ?? existing?.status ?? "running";
   const next: ToolCallUi = {
     callId: payload.callId,
     toolKind: payload.toolKind ?? existing?.toolKind ?? "shell",
     command: payload.command ?? existing?.command ?? "",
     cwd: payload.cwd ?? existing?.cwd ?? "",
-    status: payload.status ?? existing?.status ?? "running",
+    status,
     justification: payload.justification ?? existing?.justification,
     tail: existing?.tail ?? "",
+    startedAt: existing?.startedAt ?? (status === "running" ? now : undefined),
     exitCode: existing?.exitCode,
     wallTimeMs: existing?.wallTimeMs,
     truncatedOutput: existing?.truncatedOutput,
@@ -204,10 +210,11 @@ export function upsertToolCall(
     elicitationSchema: payload.elicitationSchema ?? existing?.elicitationSchema,
     elicitationUrl: payload.elicitationUrl ?? existing?.elicitationUrl,
   };
-  return [
-    ...toolCalls.filter((toolCall) => toolCall.callId !== next.callId),
-    next,
-  ];
+  // An update keeps the place of its card. With parallel calls, the cards
+  // would otherwise change places under the reader.
+  return existing
+    ? toolCalls.map((toolCall) => (toolCall === existing ? next : toolCall))
+    : [...toolCalls, next];
 }
 
 export function appendToolOutput(
@@ -217,12 +224,11 @@ export function appendToolOutput(
   if (!payload.callId || !payload.tail) {
     return toolCalls;
   }
-  const tailLimit = 12_000;
   return toolCalls.map((toolCall) =>
     toolCall.callId === payload.callId
       ? {
           ...toolCall,
-          tail: `${toolCall.tail}${payload.tail}`.slice(-tailLimit),
+          tail: `${toolCall.tail}${payload.tail}`.slice(-TOOL_OUTPUT_TAIL_LIMIT),
         }
       : toolCall,
   );
@@ -534,6 +540,7 @@ export function reduceChatDelta(
     const toolCalls = upsertToolCall(
       nextState.toolCallsByConversation[delta.conversationId] ?? [],
       delta,
+      Date.parse(context.now),
     );
     const active = toolCalls.find(
       (toolCall) => toolCall.callId === delta.callId,

@@ -15,6 +15,7 @@ import {
   turnReviewScope,
 } from "../reviewComments";
 import { reviewRows } from "../reviewRows";
+import { CommandOutput, CommandText, CommandTime } from "./CommandDetails";
 import { ReviewDiffLines } from "./ReviewDiffLines";
 import { copyText } from "../clipboard";
 import { useT, type Translate } from "../i18n/runtime";
@@ -190,14 +191,18 @@ export function MessageList({
       message.streaming &&
       message.content.trim().length > 0,
   );
-  const latestToolCall = stableToolCalls[stableToolCalls.length - 1] ?? null;
-  const latestToolRunning = latestToolCall?.status === "running";
+  // A subagent has no card here and can run for minutes, so it must not hide
+  // the indicator of the main agent.
+  const toolRunning = stableToolCalls.some(
+    (toolCall) =>
+      toolCall.status === "running" && !isSubagentActivityToolCall(toolCall),
+  );
   const showThinkingIndicator =
     streaming &&
     turnStartedAt !== null &&
     !chatError &&
     !hasVisibleStreamingAssistant &&
-    !latestToolRunning;
+    !toolRunning;
   const lastMessage = messages[messages.length - 1] ?? null;
   const regenerableAssistantId =
     lastMessage?.role === "assistant" && !lastMessage.streaming && !streaming
@@ -1412,7 +1417,7 @@ function McpElicitationFieldInput({
 }
 
 function ToolCallGroup({
-  streaming: _streaming,
+  streaming,
   toolCalls,
 }: {
   streaming: boolean;
@@ -1427,7 +1432,11 @@ function ToolCallGroup({
   return (
     <div className="space-y-2">
       {visibleToolCalls.map((toolCall) => (
-        <ToolCallCard key={toolCall.callId} toolCall={toolCall} />
+        <ToolCallCard
+          key={toolCall.callId}
+          streaming={streaming}
+          toolCall={toolCall}
+        />
       ))}
     </div>
   );
@@ -1459,18 +1468,18 @@ function toolCallFailed(toolCall: ToolCallUi) {
   return failedStatus || (toolCall.exitCode != null && toolCall.exitCode !== 0);
 }
 
-function ToolCallCard({ toolCall }: { toolCall: ToolCallUi }) {
+function ToolCallCard({
+  streaming,
+  toolCall,
+}: {
+  streaming: boolean;
+  toolCall: ToolCallUi;
+}) {
   const t = useT();
   const failed = toolCallFailed(toolCall);
   const status = toolCall.status.toLowerCase();
   const running =
     status === "running" || status === "pending" || status.includes("awaiting");
-  const wallTime =
-    toolCall.wallTimeMs == null
-      ? null
-      : t("{duration}s", {
-          duration: (toolCall.wallTimeMs / 1000).toFixed(2),
-        });
   return (
     <details className="group/tool overflow-hidden rounded-lg border border-surface-border/20 bg-surface-panel/35 text-sm">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-content-secondary transition-colors hover:bg-surface-raised/55">
@@ -1503,11 +1512,16 @@ function ToolCallCard({ toolCall }: { toolCall: ToolCallUi }) {
               : t("RTK tracked")}
           </span>
         ) : null}
-        {wallTime ? (
-          <span className="shrink-0 font-mono text-meta text-content-muted">
-            {wallTime}
+        {toolCall.exitCode ? (
+          <span className="shrink-0 font-mono text-meta text-danger">
+            {t("exit {exitCode}", { exitCode: toolCall.exitCode })}
           </span>
         ) : null}
+        <CommandTime
+          live={streaming && status === "running"}
+          startedAt={toolCall.startedAt}
+          wallTimeMs={toolCall.wallTimeMs}
+        />
         {toolCall.truncatedOutput ? (
           <span className="shrink-0 font-mono text-meta text-warning">
             {t("truncated")}
@@ -1518,6 +1532,9 @@ function ToolCallCard({ toolCall }: { toolCall: ToolCallUi }) {
         </span>
       </summary>
       <div className="space-y-2 px-3 py-3">
+        {toolCall.toolKind === "shell" && toolCall.command ? (
+          <CommandText command={toolCall.command} />
+        ) : null}
         <div className="grid gap-1 text-xs text-content-muted sm:grid-cols-[4rem_1fr]">
           {toolCall.cwd ? <><span>{t("Cwd")}</span><code className="min-w-0 truncate font-mono text-content-secondary">{toolCall.cwd}</code></> : null}
           {toolCall.justification ? (
@@ -1557,9 +1574,7 @@ function ToolCallCard({ toolCall }: { toolCall: ToolCallUi }) {
             ))}
           </div>
         ) : (
-          <pre className="max-h-64 overflow-auto rounded-md border border-surface-border/20 bg-code-bg p-3 font-mono text-xs leading-5 text-content-primary">
-            {toolCall.tail || t("No output yet")}
-          </pre>
+          <CommandOutput toolCall={toolCall} />
         )}
       </div>
     </details>
