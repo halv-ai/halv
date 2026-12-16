@@ -10,6 +10,14 @@ It runs the same scenario five times, each in a fresh browser context.
 | `frameP95Ms` | 95th percentile in milliseconds across 80 frame intervals while scrolling a 30-turn Markdown transcript and switching between two chat tabs. |
 | `framesOver50Ms` | Number of those frame intervals longer than 50 milliseconds. The budget for this metric is a count. |
 
+A second scenario opens a chat with 520 messages and streams a long reply into it.
+
+| Metric | Measurement |
+| --- | --- |
+| `longOpenMs` | Milliseconds from the click on the tab of the long chat to the second frame after its transcript shows. |
+| `longStreamScriptMsPerDelta` | Milliseconds of JavaScript on the main thread for each of 40 parts of a reply of about 11,000 characters. |
+| `longScrollFrameP95Ms` | 95th percentile in milliseconds across 80 frame intervals while scrolling up the long chat. |
+
 When Chromium supports long-task observation, the JSON also lists the duration of each observed long task in milliseconds.
 The long-task data helps diagnose a failure.
 
@@ -25,7 +33,7 @@ HALV_PERF_PORT=1494 pnpm test:perf
 ```
 
 Set `HALV_PERF_RUNS` to change the number of runs while you debug. The log shows the median across five runs, the budget, and each result.
-The suite fails if a median exceeds its threshold in [budget.json](../tests/perf/budget.json).
+The suite fails if a median exceeds its threshold in [budget.json](../tests/perf/budget.json) or [long-chat-budget.json](../tests/perf/long-chat-budget.json).
 Find `results.json` under `test-results/perf/` for the five runs and their comparisons.
 The **Perf budget** job writes the table to the GitHub Actions summary and uploads the JSON, including on budget failures.
 
@@ -41,6 +49,9 @@ Headless Chromium on a busy macOS machine can throttle animation frames to a few
 Local numbers there are only useful to compare two runs on the same machine, not against the budget.
 
 As a negative control, a 100 ms synchronous delay in the composer input handler raised the input p95 to 128 to 136 ms on the runner, over the 120 ms limit, and the job failed.
+
+For the long chat on the runner, five runs gave 528 to 586 ms to open, 13.8 to 14.1 ms of script per delta, and a 17 ms scroll frame p95.
+As a negative control, a parse of the whole reply for each delta took 41 to 42 ms per delta, over the 25 ms limit.
 
 A budget failure is a regression bug.
 Fix the regression or, if the slowdown is intended, raise the budget in the same pull request.
