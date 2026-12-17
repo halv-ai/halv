@@ -954,6 +954,14 @@
         "c566518c171b75e8": 1
       }
     },
+    "tests/featureFlags.test.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "37535c99eeeefb54": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "151e49d8251e2e6c": 1
+      }
+    },
     "tests/focusRefresh.test.ts": {
       "@typescript-eslint/require-await": {
         "1f5fe4cf04e8ec12": 3,
@@ -2065,6 +2073,7 @@
         "0f61d478ed6328dd": 1,
         "1294feee1557f1d5": 2,
         "86c790c7d648038c": 1,
+        "8ed8a994870c1b7b": 2,
         "a360db5a8054e761": 1,
         "b1129e0c5b032a07": 1,
         "de6319267a353259": 1,
@@ -2077,50 +2086,79 @@
       "@typescript-eslint/no-unsafe-assignment": {
         "1294feee1557f1d5": 1,
         "3f21b22f042349e6": 1,
+        "6f16c2530acd1cdf": 1,
         "77f17242c97b0718": 3,
+        "78cdc6e69fd73568": 1,
         "83d9dace376be2e3": 1,
+        "8b98a519520ca1e4": 1,
         "8c12a3b86dfd55a6": 2,
-        "91c8ce4e6776e0b2": 2,
+        "8ed8a994870c1b7b": 2,
+        "91c8ce4e6776e0b2": 3,
         "a360db5a8054e761": 1,
+        "a665cb605bd47f67": 1,
         "bfa10604ccb21c4b": 1,
+        "d2a294959298ae03": 1,
+        "db558d0b5fb72241": 1,
         "de6319267a353259": 1,
         "df6b89e971f541b5": 1,
         "ec0624649904f1e3": 1,
         "f2563485b12cd580": 1
       },
       "@typescript-eslint/no-unsafe-call": {
+        "68d5d3b1a3d6a7f3": 1,
+        "838f85598cd8f880": 1,
+        "9924922a761305e4": 1,
         "c6004c07cd334b38": 1,
+        "d4eead42cdb7eb80": 1,
         "e36deb7bf3089eb5": 6,
         "ecc2f83012552f29": 1,
+        "efe4f910b522fc6c": 1,
         "f0e4d32efdd028e5": 1
       },
       "@typescript-eslint/no-unsafe-member-access": {
         "012e8f96ec315a29": 1,
+        "097fe969b5ffff75": 1,
         "0f61d478ed6328dd": 1,
         "1294feee1557f1d5": 2,
         "1b8429e23ede642f": 1,
+        "234a4974039226d7": 1,
         "2530542bb85f7f15": 1,
         "2c0b6c7545dbf354": 1,
         "3f21b22f042349e6": 1,
         "41a7cdfdcc9a53c9": 1,
-        "52258e236edea30f": 1,
+        "52258e236edea30f": 2,
         "6805f9aa0fd45323": 1,
+        "6f16c2530acd1cdf": 1,
+        "78cdc6e69fd73568": 1,
         "83d9dace376be2e3": 1,
         "86c790c7d648038c": 1,
+        "8ac538d4c2abdb5c": 1,
+        "8b98a519520ca1e4": 1,
         "8c12a3b86dfd55a6": 2,
+        "8cb73fb4ffc91e0d": 1,
         "8f4001607633b8de": 1,
+        "930bb275b0010b17": 1,
+        "9924922a761305e4": 2,
         "a360db5a8054e761": 1,
+        "a665cb605bd47f67": 1,
+        "adf80c2cd7a2dccb": 1,
         "b1129e0c5b032a07": 1,
         "cfa3d6ce19c65717": 1,
         "d22eef2d34fc431c": 1,
+        "d2a294959298ae03": 1,
+        "db558d0b5fb72241": 1,
         "de6319267a353259": 1,
+        "efe4f910b522fc6c": 2,
         "f2563485b12cd580": 1,
         "fdba2aaff9abdeac": 1
       },
       "@typescript-eslint/no-unsafe-return": {
+        "68d5d3b1a3d6a7f3": 1,
+        "838f85598cd8f880": 1,
         "86c790c7d648038c": 1,
         "a360db5a8054e761": 1,
         "b1129e0c5b032a07": 1,
+        "d4eead42cdb7eb80": 1,
         "de6319267a353259": 1,
         "ecc2f83012552f29": 1,
         "f0e4d32efdd028e5": 1,
@@ -2130,8 +2168,10 @@
         "2530542bb85f7f15": 1
       },
       "@typescript-eslint/require-await": {
+        "234a4974039226d7": 1,
         "2530542bb85f7f15": 1,
-        "52258e236edea30f": 1
+        "52258e236edea30f": 2,
+        "930bb275b0010b17": 1
       }
     },
     "tests/visual/pinned-sidebar.visual.spec.ts": {
