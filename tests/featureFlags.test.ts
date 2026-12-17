@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 // @ts-expect-error Node's test runner needs the source extension.
 import {
   DEFAULT_FEATURE_FLAGS,
+  DEVELOPMENT_ONLY,
+  FEATURE_FLAG_NAMES,
+  FEATURE_FLAG_REGISTRY,
   FEATURE_FLAGS_STORAGE_KEY,
   NO_FEATURE_FLAGS,
   createFeatureFlagStore,
+  defaultFeatureFlags,
+  featureFlagDefinition,
   featureFlagsFromList,
   readFeatureFlags,
   writeFeatureFlags,
@@ -70,7 +76,7 @@ test("corrupt or wrongly typed values give the defaults", () => {
       shellTabs: false,
       mobileRemote: false,
       agentChat: false,
-    codexTerminalLimit: false,
+      codexTerminalLimit: false,
     },
   );
 });
@@ -166,4 +172,85 @@ test("the store keeps a toggled value when the storage throws", () => {
   const store = createFeatureFlagStore(() => throwingStorage);
   store.toggle("shellTabs");
   assert.equal(store.getSnapshot().shellTabs, false);
+});
+
+function compareVersions(a: string, b: string) {
+  const left = a.split(".").map(Number);
+  const right = b.split(".").map(Number);
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] !== right[index]) return left[index] - right[index];
+  }
+  return 0;
+}
+
+const appVersion: string = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+).version;
+
+test("the registry holds every flag, in the order of the Labs commands", () => {
+  assert.deepEqual(FEATURE_FLAG_NAMES, [
+    "projectTree",
+    "workspaceTabs",
+    "shellTabs",
+    "mobileRemote",
+    "agentChat",
+    "codexTerminalLimit",
+  ]);
+  assert.deepEqual(Object.keys(FEATURE_FLAG_REGISTRY), [...FEATURE_FLAG_NAMES]);
+});
+
+test("every flag names an owner, a removal date and a reason", () => {
+  for (const name of FEATURE_FLAG_NAMES) {
+    const flag = featureFlagDefinition(name);
+    assert.match(flag.owner, /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, `${name}: owner must be a GitHub login`);
+    assert.match(flag.removeBy, /^\d{4}-\d{2}-\d{2}$/, `${name}: removeBy must be YYYY-MM-DD`);
+    const date = new Date(`${flag.removeBy}T00:00:00Z`);
+    assert.equal(date.toISOString().slice(0, 10), flag.removeBy, `${name}: removeBy must be a real date`);
+    assert.ok(
+      flag.reason === "visible-feature" || flag.reason === "risky-change",
+      `${name}: a flag is for a visible feature or a risky change, never for a fix or a refactor`,
+    );
+  }
+});
+
+test("a Labs flag is off in a release, and only a shipped flag is on by default", () => {
+  const release = defaultFeatureFlags(false);
+  for (const name of FEATURE_FLAG_NAMES) {
+    const flag = featureFlagDefinition(name);
+    if (flag.stage === "labs") {
+      assert.equal(release[name], false, `${name}: a Labs flag must be off in a release`);
+    } else {
+      assert.equal(flag.stage, "shipped", name);
+      assert.equal(release[name], true, name);
+    }
+  }
+});
+
+test("a shipped flag names a release that already exists", () => {
+  for (const name of FEATURE_FLAG_NAMES) {
+    const flag = featureFlagDefinition(name);
+    if (flag.stage !== "shipped") continue;
+    assert.match(flag.shippedIn, /^\d+\.\d+\.\d+$/, name);
+    assert.ok(
+      compareVersions(flag.shippedIn, appVersion) <= 0,
+      `${name}: shippedIn ${flag.shippedIn} is newer than the app version ${appVersion}. ` +
+        "A new flag starts in the labs stage, off by default.",
+    );
+  }
+});
+
+test("the phone remote is on only in development builds", () => {
+  assert.equal(featureFlagDefinition("mobileRemote").defaultValue, DEVELOPMENT_ONLY);
+  assert.equal(defaultFeatureFlags(true).mobileRemote, true);
+  assert.equal(defaultFeatureFlags(false).mobileRemote, false);
+  assert.equal(defaultFeatureFlags(true).agentChat, false);
+  assert.equal(defaultFeatureFlags(true).codexTerminalLimit, false);
+});
+
+test("the registry, the defaults and the off state cannot change at run time", () => {
+  assert.ok(Object.isFrozen(FEATURE_FLAG_REGISTRY));
+  assert.ok(Object.isFrozen(FEATURE_FLAG_NAMES));
+  assert.ok(Object.isFrozen(DEFAULT_FEATURE_FLAGS));
+  assert.ok(Object.isFrozen(NO_FEATURE_FLAGS));
+  for (const name of FEATURE_FLAG_NAMES) assert.equal(NO_FEATURE_FLAGS[name], false, name);
 });
