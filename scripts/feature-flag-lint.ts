@@ -13,6 +13,11 @@ export const REGISTRY_FILE = "src/featureFlags.ts";
 // starts, so it can write them directly.
 const HARNESS_PREFIX = "src/harness/";
 
+// The remote off switch keeps the last valid manifest. Only it writes the
+// remote state that the store applies.
+export const REMOTE_FILE = "src/remoteFeatureFlags.ts";
+const REMOTE_ACCESSORS = ["REMOTE_FLAGS_STORAGE_KEY", "readRemoteFlagState"];
+
 // These exports read or write the stored flags, or give a flag's shipped
 // default, without the shared store. Only the registry and the harness can use
 // them. The app reads a flag through featureFlagStore, so the person's choice
@@ -28,6 +33,9 @@ const RAW_ACCESSORS = [
   "featureFlagsFromList",
   "NO_FEATURE_FLAGS",
   "DEFAULT_FEATURE_FLAGS",
+  ...REMOTE_ACCESSORS,
+  "applyRemoteOff",
+  "NO_REMOTE_FLAGS",
 ];
 
 const STORAGE_KEY_PREFIX = "halv.feature-flags";
@@ -147,6 +155,7 @@ export function lintFeatureFlags(options: {
 
     if (file.path.startsWith(HARNESS_PREFIX)) continue;
     for (const match of code.matchAll(accessor)) {
+      if (file.path === REMOTE_FILE && REMOTE_ACCESSORS.includes(match[1])) continue;
       diagnostics.push({
         rule: "direct-read",
         path: file.path,

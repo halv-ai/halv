@@ -341,6 +341,7 @@ import {
   type TerminalOpeningState,
 } from "./terminalOpening";
 import { featureFlagStore } from "./featureFlags";
+import { startRemoteFlagChecks } from "./remoteFeatureFlags";
 import {
   agentLaunchCwd,
   effectiveWorkspaceId,
@@ -1373,6 +1374,11 @@ function App() {
   const featureFlags = useSyncExternalStore(
     featureFlagStore.subscribe,
     featureFlagStore.getSnapshot,
+  );
+  // The remote off switch of the flags (src/remoteFeatureFlags.ts).
+  useEffect(
+    () => startRemoteFlagChecks(() => ipc.feature.flagManifestFetch(), featureFlagStore.refresh),
+    [],
   );
   const [workspaceOverview, setWorkspaceOverview] = useState<WorkspaceOverview[]>([]);
   const [workspaceBaseRefs, setWorkspaceBaseRefs] = useState<string[]>(["HEAD"]);

@@ -126,6 +126,7 @@
     "allow-diagnostics-boot-history",
     "allow-diagnostics-resource-usage",
     "allow-diagnostics-export-support-report",
+    "allow-feature-flag-manifest-fetch",
     "allow-preferences-get",
     "allow-preferences-set-keyboard-shortcuts",
     "allow-preferences-set-notifications",

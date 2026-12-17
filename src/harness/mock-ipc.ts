@@ -1723,6 +1723,8 @@ export class FixtureTransport implements Transport {
       case "analytics_flush":
         return null;
 
+      case "feature_flag_manifest_fetch":
+        return { kind: "unavailable", reason: "the harness has no network" };
       case "preferences_get":
         return clone(this.preferences);
       case "preferences_set_subagent_concurrency_limit":
@@ -5517,6 +5519,7 @@ export const fixtureCommandHandlers: Record<
   plugins_install_local: routeFixtureCommand("plugins_install_local"),
   plugins_set_enabled: routeFixtureCommand("plugins_set_enabled"),
   plugins_uninstall: routeFixtureCommand("plugins_uninstall"),
+  feature_flag_manifest_fetch: routeFixtureCommand("feature_flag_manifest_fetch"),
   preferences_get: routeFixtureCommand("preferences_get"),
   preferences_set_analytics_enabled: routeFixtureCommand("preferences_set_analytics_enabled"),
   preferences_set_analytics_consent: routeFixtureCommand("preferences_set_analytics_consent"),

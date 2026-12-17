@@ -1,5 +1,6 @@
 import type { TrayAction, TraySnapshot } from "./tray/model";
 import type { NotificationPermissionState } from "./types";
+import type { RemoteManifestFetch } from "./remoteFeatureFlags";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen } from "@tauri-apps/api/event";
 import type {
@@ -856,6 +857,7 @@ export interface IpcContract {
   tray_action: { args: { action: TrayAction }; result: void };
   tray_resize: { args: { height: number }; result: void };
   tray_set_labels: { args: { labels: Record<string, string> }; result: void };
+  feature_flag_manifest_fetch: { args: undefined; result: RemoteManifestFetch };
   preferences_get: { args: undefined; result: AppPreferences };
   preferences_set_analytics_enabled: { args: AnalyticsEnabledArgs; result: AppPreferences };
   preferences_set_analytics_consent: { args: AnalyticsConsentArgs; result: AppPreferences };
@@ -1222,6 +1224,7 @@ export const commandNames = [
   "plugins_install_local",
   "plugins_set_enabled",
   "plugins_uninstall",
+  "feature_flag_manifest_fetch",
   "preferences_get",
   "preferences_set_analytics_enabled",
   "preferences_set_analytics_consent",

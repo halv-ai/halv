@@ -196,24 +196,103 @@ export function featureFlagsFromList(list: string): FeatureFlags {
   return Object.freeze(flags);
 }
 
+// The remote off switch (src/remoteFeatureFlags.ts) stores the last valid
+// manifest under this key. It holds only flags that the manifest turned off.
+export const REMOTE_FLAGS_STORAGE_KEY = "halv.feature-flags.remote.v1";
+
+export interface RemoteFlagState {
+  /** Grows with each published manifest. A lower revision never wins. */
+  readonly revision: number;
+  readonly off: readonly FeatureFlagName[];
+  /** Epoch milliseconds of the last successful check, in any window. */
+  readonly checkedAt: number;
+}
+
+export const NO_REMOTE_FLAGS: RemoteFlagState = Object.freeze({
+  revision: 0,
+  off: Object.freeze([]) as readonly FeatureFlagName[],
+  checkedAt: 0,
+});
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** The stored remote state, or no remote off when it is missing or corrupt. */
+export function readRemoteFlagState(
+  storage: Pick<Storage, "getItem"> | null = browserStorage(),
+): RemoteFlagState {
+  if (!storage) return NO_REMOTE_FLAGS;
+  try {
+    const parsed: unknown = JSON.parse(storage.getItem(REMOTE_FLAGS_STORAGE_KEY) ?? "null");
+    if (!isPlainObject(parsed)) return NO_REMOTE_FLAGS;
+    const { revision, off, checkedAt } = parsed;
+    if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
+      return NO_REMOTE_FLAGS;
+    }
+    if (!Array.isArray(off) || typeof checkedAt !== "number" || !Number.isFinite(checkedAt)) {
+      return NO_REMOTE_FLAGS;
+    }
+    const names = new Set(off.filter((name): name is FeatureFlagName =>
+      typeof name === "string" && isFeatureFlagName(name)));
+    return Object.freeze({
+      revision,
+      off: Object.freeze(FEATURE_FLAG_NAMES.filter((name) => names.has(name))),
+      checkedAt,
+    });
+  } catch {
+    return NO_REMOTE_FLAGS;
+  }
+}
+
+/** A remote off wins over the default and over a Labs opt-in. */
+export function applyRemoteOff(flags: FeatureFlags, remote: RemoteFlagState): FeatureFlags {
+  if (!remote.off.some((name) => flags[name])) return flags;
+  const next: Record<FeatureFlagName, boolean> = { ...flags };
+  for (const name of remote.off) next[name] = false;
+  return Object.freeze(next);
+}
+
 // One snapshot for the whole app, read with useSyncExternalStore. A
-// change in another window arrives as a storage event.
+// change in another window arrives as a storage event. The snapshot is the
+// local value of each flag with the remote off applied. Labs changes only
+// the local value, so a viewer keeps the opt-in when the remote off goes.
 export function createFeatureFlagStore(
   storage: () => FlagStorage | null = browserStorage,
 ) {
   const listeners = new Set<() => void>();
+  let local: FeatureFlags | null = null;
   let snapshot: FeatureFlags | null = null;
   const notify = () => {
     for (const listener of listeners) listener();
   };
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== null && event.key !== FEATURE_FLAGS_STORAGE_KEY) return;
-    snapshot = readFeatureFlags(storage());
-    notify();
+  const effective = (flags: FeatureFlags) => applyRemoteOff(flags, readRemoteFlagState(storage()));
+  const getLocal = (): FeatureFlags => {
+    local ??= readFeatureFlags(storage());
+    return local;
   };
   const getSnapshot = (): FeatureFlags => {
-    snapshot ??= readFeatureFlags(storage());
+    snapshot ??= effective(getLocal());
     return snapshot;
+  };
+  /** Reads the stored values again, for example after a remote check. */
+  const refresh = () => {
+    const before = snapshot;
+    local = readFeatureFlags(storage());
+    snapshot = effective(local);
+    if (before === null || FEATURE_FLAG_NAMES.some((name) => before[name] !== snapshot![name])) {
+      notify();
+    }
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (
+      event.key !== null &&
+      event.key !== FEATURE_FLAGS_STORAGE_KEY &&
+      event.key !== REMOTE_FLAGS_STORAGE_KEY
+    ) {
+      return;
+    }
+    refresh();
   };
   const subscribe = (listener: () => void) => {
     if (listeners.size === 0 && typeof window !== "undefined") {
@@ -229,16 +308,19 @@ export function createFeatureFlagStore(
   };
   // The new value applies also when the storage refuses the write.
   const set = (name: FeatureFlagName, enabled: boolean): FeatureFlags => {
-    const current = getSnapshot();
-    if (current[name] === enabled) return current;
+    const current = getLocal();
+    if (current[name] === enabled) return getSnapshot();
+    const before = getSnapshot();
     const next: FeatureFlags = Object.freeze({ ...current, [name]: enabled });
     writeFeatureFlags(next, storage());
-    snapshot = next;
-    notify();
-    return next;
+    local = next;
+    snapshot = effective(next);
+    if (FEATURE_FLAG_NAMES.some((flag) => before[flag] !== snapshot![flag])) notify();
+    return snapshot;
   };
+  // Labs shows the value that applies, so a toggle starts from it.
   const toggle = (name: FeatureFlagName) => set(name, !getSnapshot()[name]);
-  return { getSnapshot, subscribe, set, toggle };
+  return { getSnapshot, subscribe, set, toggle, refresh };
 }
 
 export const featureFlagStore = createFeatureFlagStore();

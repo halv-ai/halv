@@ -132,6 +132,7 @@ main dot_reload
 main dot_set_view
 main export_conversation_to_file
 main extensions_snapshot
+main feature_flag_manifest_fetch
 main fork_conversation
 main list_custom_prompts
 main local_environment_approve
