@@ -8,11 +8,14 @@ import {
 export function WorktreeScriptNotice({
   notice,
   onDismiss,
+  onStopUsingFile,
 }: {
   notice: Notice;
   onDismiss: () => void;
+  onStopUsingFile: (file: NonNullable<Notice["unusableFile"]>) => void;
 }) {
   const t = useT();
+  const { unusableFile } = notice;
   return (
     <div
       className={`mt-3 flex items-start gap-2 rounded-md border px-3 py-2 text-xs ${
@@ -32,6 +35,15 @@ export function WorktreeScriptNotice({
               {notice.output}
             </pre>
           </details>
+        ) : null}
+        {unusableFile ? (
+          <button
+            className="mt-1 underline underline-offset-2 hover:no-underline"
+            onClick={() => onStopUsingFile(unusableFile)}
+            type="button"
+          >
+            {t("Stop using this file")}
+          </button>
         ) : null}
       </div>
       <button

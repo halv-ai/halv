@@ -15,6 +15,9 @@ import {
   runWithLocalEnvironmentApproval,
   worktreeScriptNoticeTitle,
   worktreeSetupNotice,
+  withWorktreeScriptNotice,
+  withoutRemovedWorktree,
+  withoutUnusableFile,
   writeLocalEnvironmentSelection,
 } from "../src/localEnvironments.ts";
 import type {
@@ -350,19 +353,29 @@ test("a malformed or deleted file gives a problem and no setup", async () => {
       ],
       translate,
     ),
-    { configPath: null, problem: "invalid file" },
+    {
+      configPath: null,
+      problem: { configPath: repositoryPath, message: "invalid file" },
+    },
   );
   assert.deepEqual(
     await resolveWorktreeEnvironment(repositoryPath, async () => [], translate),
-    { configPath: null, problem: `${repositoryPath} no longer exists.` },
+    {
+      configPath: null,
+      problem: {
+        configPath: repositoryPath,
+        message: `${repositoryPath} no longer exists.`,
+      },
+    },
   );
 });
 
 test("the setup notice says how the script ended and keeps its output", () => {
-  assert.equal(worktreeSetupNotice("login", null, null), null);
+  const login = { id: "wt-login", name: "login", projectId: 1 };
+  assert.equal(worktreeSetupNotice(login, null, null), null);
 
   const finished = worktreeSetupNotice(
-    "login",
+    login,
     { succeeded: true, output: "done" },
     null,
   )!;
@@ -373,15 +386,69 @@ test("the setup notice says how the script ended and keeps its output", () => {
   );
 
   const failed = worktreeSetupNotice(
-    "login",
+    login,
     { succeeded: false, output: "no registry" },
     null,
   )!;
   assert.equal(failed.output, "no registry");
   assert.match(worktreeScriptNoticeTitle(failed, translate), /^Setup failed in login\./);
 
-  const skipped = worktreeSetupNotice("login", null, "invalid file")!;
+  const skipped = worktreeSetupNotice(login, null, {
+    configPath: repositoryPath,
+    message: "invalid file",
+  })!;
+  assert.deepEqual(skipped.unusableFile, {
+    projectId: 1,
+    configPath: repositoryPath,
+  });
   assert.equal(skipped.succeeded, false);
   assert.equal(skipped.output, "invalid file");
   assert.match(worktreeScriptNoticeTitle(skipped, translate), /^Setup did not run in login,/);
+});
+
+function setupNotice(id: string, succeeded: boolean) {
+  return worktreeSetupNotice(
+    { id, name: id, projectId: 1 },
+    { succeeded, output: "" },
+    null,
+  )!;
+}
+
+test("a failed setup stays until the user dismisses it", () => {
+  const failed = setupNotice("a", false);
+  const finished = setupNotice("b", true);
+  const notices = withWorktreeScriptNotice([failed], finished);
+  assert.deepEqual(notices, [finished, failed]);
+  // A worktree with no setup clears the old good result, not the failure.
+  assert.deepEqual(withWorktreeScriptNotice(notices, null), [failed]);
+  const second = setupNotice("c", false);
+  assert.deepEqual(withWorktreeScriptNotice([failed], second), [second, failed]);
+});
+
+test("a removed worktree takes its notices with it", () => {
+  const failed = setupNotice("a", false);
+  const other = setupNotice("b", false);
+  assert.deepEqual(withoutRemovedWorktree([other, failed], "a", null), [other]);
+  const cleanup = { ...setupNotice("a", true), kind: "cleanup" as const };
+  assert.deepEqual(withoutRemovedWorktree([other, failed], "a", cleanup), [
+    cleanup,
+    other,
+  ]);
+});
+
+test("a dropped file takes only its own notices with it", () => {
+  const skipped = (id: string, projectId: number) =>
+    worktreeSetupNotice({ id, name: id, projectId }, null, {
+      configPath: repositoryPath,
+      message: "invalid file",
+    })!;
+  const failed = setupNotice("d", false);
+  const otherProject = skipped("c", 2);
+  assert.deepEqual(
+    withoutUnusableFile([skipped("a", 1), skipped("b", 1), otherProject, failed], {
+      projectId: 1,
+      configPath: repositoryPath,
+    }),
+    [otherProject, failed],
+  );
 });

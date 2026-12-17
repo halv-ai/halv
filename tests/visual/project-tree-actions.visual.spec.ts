@@ -559,17 +559,7 @@ test("New worktree asks for approval, runs setup, and the removal runs cleanup",
   await setup.getByRole("button", { name: "Dismiss" }).click();
   await expect(setup).toHaveCount(0);
 
-  const worktree = page.locator('[role="treeitem"][data-tree-key^="workspace:"]', {
-    hasText: "feature/with-setup",
-  });
-  await expect(worktree).toHaveCount(1);
-  await rowMenu(page, (await worktree.getAttribute("data-tree-key"))!);
-  await treeMenu(page).getByRole("menuitem", { name: "Remove worktree…" }).click();
-  await page
-    .getByRole("dialog", { name: "Remove worktree" })
-    .getByRole("button", { name: "Remove worktree" })
-    .click();
-  await expect(worktree).toHaveCount(0);
+  await removeWorktree(page, "feature/with-setup");
   await expect(scriptNotice(page, "cleanup")).toContainText("Cleanup finished for");
 });
 
@@ -610,6 +600,82 @@ test("a malformed environment file creates the worktree and says that setup did 
   await expect(skipped).toContainText("Setup did not run in");
   await expect(skipped.getByText("invalid Codex environment")).toBeVisible();
   await expect(item(page, "project:1")).toContainText("feature/bad-file");
+});
+
+async function setSetupReport(page: Page, report: { succeeded: boolean; output: string }) {
+  await page.evaluate((value) => {
+    (window as ScriptFixtures).__harnessSetupReport = value;
+  }, report);
+}
+
+function worktreeRow(page: Page, branch: string) {
+  return page.locator('[role="treeitem"][data-tree-key^="workspace:"]', { hasText: branch });
+}
+
+async function removeWorktree(page: Page, branch: string) {
+  const row = worktreeRow(page, branch);
+  await expect(row).toHaveCount(1);
+  await rowMenu(page, (await row.getAttribute("data-tree-key"))!);
+  await treeMenu(page).getByRole("menuitem", { name: "Remove worktree…" }).click();
+  await page
+    .getByRole("dialog", { name: "Remove worktree" })
+    .getByRole("button", { name: "Remove worktree" })
+    .click();
+  await expect(row).toHaveCount(0);
+}
+
+test("a failed setup stays on screen when another creation finishes", async ({ page }) => {
+  await openTreeWithEnvironment(page);
+  await setSetupReport(page, { succeeded: false, output: "ERR_PNPM_FETCH_404" });
+  await createWorktree(page, "feature/fails");
+  await page.getByRole("dialog").getByRole("button", { name: "Approve and run" }).click();
+  const failed = scriptNotice(page, "setup").filter({ hasText: "Setup failed in" });
+  await expect(failed).toHaveCount(1);
+
+  await setSetupReport(page, { succeeded: true, output: "setup done" });
+  await createWorktree(page, "feature/works");
+  const finished = scriptNotice(page, "setup").filter({ hasText: "Setup finished in" });
+  await expect(finished).toBeVisible();
+  await expect(failed).toBeVisible();
+  await expect(failed.getByText("ERR_PNPM_FETCH_404")).toBeVisible();
+
+  // Each notice has its own Dismiss.
+  await failed.getByRole("button", { name: "Dismiss" }).click();
+  await expect(failed).toHaveCount(0);
+  await expect(finished).toBeVisible();
+});
+
+test("the notice of a broken file can stop the use of that file", async ({ page }) => {
+  await openTreeWithEnvironment(page);
+  await page.evaluate(() => {
+    (window as ScriptFixtures).__harnessEnvironmentError = "invalid Codex environment: expected `=`";
+  });
+  await createWorktree(page, "feature/bad-file");
+  const skipped = scriptNotice(page, "setupSkipped");
+  await skipped.getByRole("button", { name: "Stop using this file" }).click();
+  await expect(skipped).toHaveCount(0);
+  expect(
+    await page.evaluate(() => window.localStorage.getItem("halv.localEnvironment.v2.1")),
+  ).toBe("none");
+
+  // The next worktree starts with no setup and no notice.
+  await createWorktree(page, "feature/after");
+  await expect(worktreeRow(page, "feature/after")).toHaveCount(1);
+  await expect(page.locator("[data-worktree-script-notice]")).toHaveCount(0);
+});
+
+test("the notice of a worktree goes away with its worktree", async ({ page }) => {
+  await openTreeWithEnvironment(page);
+  await page.evaluate(() => {
+    (window as ScriptFixtures).__harnessEnvironmentError = "invalid Codex environment: expected `=`";
+  });
+  // With no usable file, the removal has no cleanup result either.
+  await createWorktree(page, "feature/stays");
+  await expect(scriptNotice(page, "setupSkipped")).toHaveCount(1);
+  await createWorktree(page, "feature/goes");
+  await expect(scriptNotice(page, "setupSkipped")).toHaveCount(2);
+  await removeWorktree(page, "feature/goes");
+  await expect(scriptNotice(page, "setupSkipped")).toHaveCount(1);
 });
 
 test("the project menu opens New worktree too", async ({ page }) => {

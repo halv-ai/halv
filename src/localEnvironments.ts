@@ -69,6 +69,9 @@ export function resolveLocalEnvironmentSelection(
     : null;
 }
 
+// The chosen file that Halv cannot use, and the reason.
+export type EnvironmentProblem = { configPath: string; message: string };
+
 // Finds the environment for a new worktree from the current files. A broken or
 // deleted file does not block the worktree: it gives `problem`, and the
 // worktree starts with no setup.
@@ -76,7 +79,7 @@ export async function resolveWorktreeEnvironment(
   storedPath: string | null,
   list: () => Promise<LocalEnvironmentDescriptor[]>,
   t: Translate,
-): Promise<{ configPath: string | null; problem: string | null }> {
+): Promise<{ configPath: string | null; problem: EnvironmentProblem | null }> {
   if (!storedPath) return { configPath: null, problem: null };
   const environment = (await list()).find(
     (row) => row.configPath === storedPath,
@@ -86,30 +89,80 @@ export async function resolveWorktreeEnvironment(
   }
   return {
     configPath: null,
-    problem:
-      environment?.error ??
-      t("{file} no longer exists.", { file: visibleText(storedPath) }),
+    problem: {
+      configPath: storedPath,
+      message:
+        environment?.error ??
+        t("{file} no longer exists.", { file: visibleText(storedPath) }),
+    },
   };
 }
 
 // What the notice shows after Halv ran, or could not run, a worktree script.
 export type WorktreeScriptNotice = {
   kind: "setup" | "setupSkipped" | "cleanup";
+  workspaceId: string;
   workspace: string;
   succeeded: boolean;
   output: string;
+  // The broken choice behind "setupSkipped". The user can drop it.
+  unusableFile?: { projectId: number; configPath: string };
 };
 
 // Returns null when there was no script to run.
 export function worktreeSetupNotice(
-  workspace: string,
+  workspace: { id: string; name: string; projectId: number },
   setup: LocalEnvironmentScriptReport | null | undefined,
-  problem: string | null,
+  problem: EnvironmentProblem | null,
 ): WorktreeScriptNotice | null {
+  const target = { workspaceId: workspace.id, workspace: workspace.name };
   if (problem) {
-    return { kind: "setupSkipped", workspace, succeeded: false, output: problem };
+    return {
+      kind: "setupSkipped",
+      ...target,
+      succeeded: false,
+      output: problem.message,
+      unusableFile: {
+        projectId: workspace.projectId,
+        configPath: problem.configPath,
+      },
+    };
   }
-  return setup ? { kind: "setup", workspace, ...setup } : null;
+  return setup ? { kind: "setup", ...target, ...setup } : null;
+}
+
+// Adds the result of a new worktree, newest first. It replaces old good
+// results, but a failure stays until the user dismisses it.
+export function withWorktreeScriptNotice(
+  notices: readonly WorktreeScriptNotice[],
+  notice: WorktreeScriptNotice | null,
+): WorktreeScriptNotice[] {
+  const failures = notices.filter(
+    (item) => !item.succeeded && item.workspaceId !== notice?.workspaceId,
+  );
+  return notice ? [notice, ...failures] : failures;
+}
+
+// A removed worktree takes its notices with it. Only its cleanup result shows.
+export function withoutRemovedWorktree(
+  notices: readonly WorktreeScriptNotice[],
+  workspaceId: string,
+  cleanup: WorktreeScriptNotice | null,
+): WorktreeScriptNotice[] {
+  const others = notices.filter((item) => item.workspaceId !== workspaceId);
+  return cleanup ? withWorktreeScriptNotice(others, cleanup) : others;
+}
+
+// After the user stops using a file, no notice about that file stays.
+export function withoutUnusableFile(
+  notices: readonly WorktreeScriptNotice[],
+  file: { projectId: number; configPath: string },
+): WorktreeScriptNotice[] {
+  return notices.filter(
+    ({ unusableFile }) =>
+      unusableFile?.projectId !== file.projectId ||
+      unusableFile.configPath !== file.configPath,
+  );
 }
 
 export function worktreeScriptNoticeTitle(
