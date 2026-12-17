@@ -61,6 +61,9 @@ test("a read of the stored flags outside the registry fails and names the store"
 
 test("each raw accessor of the registry is a direct read", () => {
   for (const name of [
+    "defaultFeatureFlags",
+    "FEATURE_FLAG_REGISTRY",
+    "featureFlagDefinition",
     "readFeatureFlags",
     "writeFeatureFlags",
     "createFeatureFlagStore",
@@ -75,6 +78,30 @@ test("each raw accessor of the registry is a direct read", () => {
       today: "2027-01-01",
     });
     assert.deepEqual(rules(diagnostics), ["direct-read"], name);
+  }
+});
+
+test("a read of a flag's shipped default next to the app source fails", () => {
+  for (const [name, read] of [
+    ["defaultFeatureFlags", "defaultFeatureFlags(false).workspaceTabs"],
+    ["FEATURE_FLAG_REGISTRY", "FEATURE_FLAG_REGISTRY.workspaceTabs.defaultValue"],
+    ["featureFlagDefinition", 'featureFlagDefinition("workspaceTabs").defaultValue'],
+  ] as const) {
+    const text = `import { ${name} } from "./featureFlags";\n\nexport const tabs = ${read};\n`;
+    const diagnostics = lintFeatureFlags({
+      files: [...collectSourceFiles(root), { path: "src/example.ts", text }],
+      registry: FEATURE_FLAG_REGISTRY,
+      today,
+    });
+    assert.deepEqual(
+      diagnostics.map((diagnostic) => [diagnostic.rule, diagnostic.path, diagnostic.line]),
+      [
+        ["direct-read", "src/example.ts", 1],
+        ["direct-read", "src/example.ts", 3],
+      ],
+      read,
+    );
+    assert.match(diagnostics[1].message, /featureFlagStore\.getSnapshot\(\)/);
   }
 });
 

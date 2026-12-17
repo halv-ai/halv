@@ -13,10 +13,14 @@ export const REGISTRY_FILE = "src/featureFlags.ts";
 // starts, so it can write them directly.
 const HARNESS_PREFIX = "src/harness/";
 
-// These exports read or write the stored flags without the shared store. Only
-// the registry and the harness can use them. The app reads a flag through
-// featureFlagStore, so a remote off switch can apply to every read.
+// These exports read or write the stored flags, or give a flag's shipped
+// default, without the shared store. Only the registry and the harness can use
+// them. The app reads a flag through featureFlagStore, so the person's choice
+// and a remote off switch apply to every read.
 const RAW_ACCESSORS = [
+  "defaultFeatureFlags",
+  "FEATURE_FLAG_REGISTRY",
+  "featureFlagDefinition",
   "readFeatureFlags",
   "writeFeatureFlags",
   "createFeatureFlagStore",
