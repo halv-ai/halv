@@ -522,6 +522,7 @@ test("a failed creation keeps its row with the error until dismissed", async ({ 
 
 type ScriptFixtures = typeof window & {
   __harnessSetupReport?: { succeeded: boolean; output: string };
+  __harnessCleanupReport?: { succeeded: boolean; output: string };
   __harnessEnvironmentError?: string;
 };
 
@@ -612,7 +613,7 @@ function worktreeRow(page: Page, branch: string) {
   return page.locator('[role="treeitem"][data-tree-key^="workspace:"]', { hasText: branch });
 }
 
-async function removeWorktree(page: Page, branch: string) {
+async function confirmRemoval(page: Page, branch: string) {
   const row = worktreeRow(page, branch);
   await expect(row).toHaveCount(1);
   await rowMenu(page, (await row.getAttribute("data-tree-key"))!);
@@ -621,8 +622,79 @@ async function removeWorktree(page: Page, branch: string) {
     .getByRole("dialog", { name: "Remove worktree" })
     .getByRole("button", { name: "Remove worktree" })
     .click();
-  await expect(row).toHaveCount(0);
 }
+
+async function removeWorktree(page: Page, branch: string) {
+  await confirmRemoval(page, branch);
+  await expect(worktreeRow(page, branch)).toHaveCount(0);
+}
+
+// A worktree whose setup and cleanup scripts both fail.
+async function openFailedCleanup(page: Page, branch: string) {
+  await openTreeWithEnvironment(page);
+  await setSetupReport(page, { succeeded: false, output: "ERR_PNPM_FETCH_404" });
+  await page.evaluate(() => {
+    (window as ScriptFixtures).__harnessCleanupReport = {
+      succeeded: false,
+      output: "docker: container is still running",
+    };
+  });
+  await createWorktree(page, branch);
+  await page.getByRole("dialog").getByRole("button", { name: "Approve and run" }).click();
+  await expect(scriptNotice(page, "setup")).toContainText("Setup failed in");
+  await confirmRemoval(page, branch);
+  const dialog = page.getByRole("dialog", { name: /^The cleanup script failed for / });
+  await expect(dialog.getByText("docker: container is still running")).toBeVisible();
+  return dialog;
+}
+
+test("a failed cleanup shows its output and the worktree can go without it", async ({ page }) => {
+  const dialog = await openFailedCleanup(page, "feature/stuck");
+  // A stray Enter key keeps the worktree.
+  await expect(dialog.getByRole("button", { name: "Keep worktree" })).toBeFocused();
+  await expect(worktreeRow(page, "feature/stuck")).toHaveCount(1);
+  await expect(dialog).toHaveScreenshot("tree-cleanup-failed-dark.png");
+
+  await dialog.getByRole("button", { name: "Remove without cleanup" }).click();
+  await expect(worktreeRow(page, "feature/stuck")).toHaveCount(0);
+  // The notices of the worktree go with it.
+  await expect(page.locator("[data-worktree-script-notice]")).toHaveCount(0);
+});
+
+test("a kept worktree shows the failed cleanup until dismissed, next to its failed setup", async ({ page }) => {
+  const dialog = await openFailedCleanup(page, "feature/kept");
+  await dialog.getByRole("button", { name: "Keep worktree" }).click();
+  await expect(dialog).toHaveCount(0);
+  const row = worktreeRow(page, "feature/kept");
+  await expect(row).toHaveCount(1);
+  await expect(row).not.toHaveClass(/project-tree-removing/);
+  const cleanup = scriptNotice(page, "cleanup");
+  await expect(cleanup).toHaveAttribute("role", "alert");
+  await expect(cleanup).toContainText("The cleanup script failed for");
+  await expect(cleanup.getByText("docker: container is still running")).toBeVisible();
+  await expect(scriptNotice(page, "setup")).toHaveCount(1);
+
+  // The next removal runs the script again. Its result replaces the old one.
+  await page.evaluate(() => {
+    (window as ScriptFixtures).__harnessCleanupReport = { succeeded: true, output: "cleanup done" };
+  });
+  await removeWorktree(page, "feature/kept");
+  await expect(cleanup).toHaveCount(1);
+  await expect(cleanup).toContainText("Cleanup finished for");
+  await expect(scriptNotice(page, "setup")).toHaveCount(0);
+});
+
+test("a removal without cleanup still stops on the other rules", async ({ page }) => {
+  const dialog = await openFailedCleanup(page, "feature/dirty-after");
+  await page.evaluate(() => {
+    (window as typeof window & { __harnessWorkspaceRemoveError?: string }).__harnessWorkspaceRemoveError =
+      "workspace has uncommitted changes and will not be removed";
+  });
+  await dialog.getByRole("button", { name: "Remove without cleanup" }).click();
+  await expect(sidebar(page)).toContainText("Remove failed");
+  await expect(sidebar(page)).toContainText("uncommitted changes");
+  await expect(worktreeRow(page, "feature/dirty-after")).toHaveCount(1);
+});
 
 test("a failed setup stays on screen when another creation finishes", async ({ page }) => {
   await openTreeWithEnvironment(page);

@@ -6,6 +6,7 @@ import type { ConfirmDialogOptions } from "../src/dialogs.ts";
 import type { Translate } from "../src/i18n/runtime.tsx";
 import {
   LOCAL_ENVIRONMENT_APPROVAL_ERROR_TEXT,
+  cleanupFailedDialog,
   isLocalEnvironmentApprovalError,
   localEnvironmentApprovalDialog,
   localEnvironmentStorageKey,
@@ -434,6 +435,25 @@ test("a removed worktree takes its notices with it", () => {
     cleanup,
     other,
   ]);
+});
+
+test("a failed cleanup keeps the failed setup of its worktree on screen", () => {
+  const setup = setupNotice("a", false);
+  const cleanup = { ...setup, kind: "cleanup" as const, output: "first" };
+  const notices = withWorktreeScriptNotice([setup], cleanup);
+  assert.deepEqual(notices, [cleanup, setup]);
+  // The next failure of the same script replaces the old one.
+  const again = { ...cleanup, output: "second" };
+  assert.deepEqual(withWorktreeScriptNotice(notices, again), [again, setup]);
+  assert.match(worktreeScriptNoticeTitle(cleanup, translate), /cleanup script failed for a/);
+});
+
+test("the dialog of a failed cleanup shows the output and a removal without it", () => {
+  const dialog = cleanupFailedDialog("a", "still in use", translate);
+  assert.match(dialog.title!, /cleanup script failed for a/);
+  assert.deepEqual(dialog.details, [{ label: "Output", text: "still in use" }]);
+  assert.equal(dialog.confirmLabel, "Remove without cleanup");
+  assert.equal(dialog.danger, true);
 });
 
 test("a dropped file takes only its own notices with it", () => {

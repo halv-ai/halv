@@ -131,14 +131,17 @@ export function worktreeSetupNotice(
   return setup ? { kind: "setup", ...target, ...setup } : null;
 }
 
-// Adds the result of a new worktree, newest first. It replaces old good
-// results, but a failure stays until the user dismisses it.
+// Adds a result, newest first. It replaces old good results and the last
+// result of the same script, but other failures stay until the user dismisses
+// them.
 export function withWorktreeScriptNotice(
   notices: readonly WorktreeScriptNotice[],
   notice: WorktreeScriptNotice | null,
 ): WorktreeScriptNotice[] {
   const failures = notices.filter(
-    (item) => !item.succeeded && item.workspaceId !== notice?.workspaceId,
+    (item) =>
+      !item.succeeded &&
+      (item.workspaceId !== notice?.workspaceId || item.kind !== notice.kind),
   );
   return notice ? [notice, ...failures] : failures;
 }
@@ -170,7 +173,11 @@ export function worktreeScriptNoticeTitle(
   t: Translate,
 ) {
   if (kind === "cleanup") {
-    return t("Cleanup finished for {workspace}.", { workspace });
+    return succeeded
+      ? t("Cleanup finished for {workspace}.", { workspace })
+      : t("The cleanup script failed for {workspace}. The worktree is still there.", {
+          workspace,
+        });
   }
   if (kind === "setupSkipped") {
     return t(
@@ -183,6 +190,25 @@ export function worktreeScriptNoticeTitle(
     : t("Setup failed in {workspace}. The worktree is there, but its setup is not complete.", {
         workspace,
       });
+}
+
+// A failed cleanup script keeps the worktree. The user reads the output and can
+// remove the worktree without the script.
+export function cleanupFailedDialog(
+  workspace: string,
+  output: string,
+  t: Translate,
+): ConfirmDialogOptions {
+  return {
+    title: t("The cleanup script failed for {workspace}", { workspace }),
+    message: t(
+      "The worktree is still there. Fix the problem and remove it again, or remove it now without the cleanup. Anything that the script did not clean up stays on this computer.",
+    ),
+    details: output.trim() ? [{ label: t("Output"), text: output }] : [],
+    confirmLabel: t("Remove without cleanup"),
+    cancelLabel: t("Keep worktree"),
+    danger: true,
+  };
 }
 
 export function isLocalEnvironmentApprovalError(message: string) {

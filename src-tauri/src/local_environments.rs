@@ -263,26 +263,33 @@ pub(crate) fn report_setup(
     })
 }
 
-/// Runs cleanup before a removal. A failure stays an error, so the caller
-/// keeps the worktree. Returns `None` when there is no script.
+/// Runs cleanup before a removal. The report of a failed script has
+/// `succeeded: false`, and the caller then keeps the worktree. A script with no
+/// approval is an error. Returns `None` when there is no script.
 pub(crate) fn report_cleanup(
     environment: &LoadedLocalEnvironment,
     worktree_root: &Path,
 ) -> EnvironmentResult<Option<LifecycleReport>> {
-    let has_script = environment
+    let Some(cleanup) = environment
         .config
         .cleanup
         .as_ref()
-        .is_some_and(|cleanup| !platform_script(cleanup).trim().is_empty());
-    if !has_script {
+        .filter(|cleanup| !platform_script(cleanup).trim().is_empty())
+    else {
         return Ok(None);
-    }
-    run_cleanup(environment, worktree_root).map(|output| {
-        Some(LifecycleReport {
+    };
+    // The UI asks for the approval when it gets this error.
+    environment.check_approval(cleanup)?;
+    Ok(Some(match run_cleanup(environment, worktree_root) {
+        Ok(output) => LifecycleReport {
             succeeded: true,
             output,
-        })
-    })
+        },
+        Err(output) => LifecycleReport {
+            succeeded: false,
+            output,
+        },
+    }))
 }
 
 // Approves the file as it is now, for tests of other modules.

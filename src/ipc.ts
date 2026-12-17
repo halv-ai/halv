@@ -686,6 +686,7 @@ export type WorkspaceHandoffArgs = ConversationIdArgs & {
   environmentConfigPath: string | null;
 };
 export type WorkspaceIdArgs = { workspaceId: string };
+export type WorkspaceRemoveArgs = WorkspaceIdArgs & { skipCleanup?: boolean };
 export type WorkspaceSetPinnedArgs = WorkspaceIdArgs & { pinned: boolean };
 /** "Open in Finder" and "Open in editor" of the Projects tree. */
 export type WorkspaceOpenInArgs = WorkspaceIdArgs & { target: "fileManager" | "editor" };
@@ -987,7 +988,7 @@ export interface IpcContract {
   workspace_list: { args: WorkspaceProjectArgs; result: WorkspaceStatus[] };
   workspace_overview: { args: undefined; result: WorkspaceOverview[] };
   workspace_list_base_refs: { args: WorkspaceProjectArgs; result: string[] };
-  workspace_remove: { args: WorkspaceIdArgs; result: LocalEnvironmentScriptReport | null };
+  workspace_remove: { args: WorkspaceRemoveArgs; result: LocalEnvironmentScriptReport | null };
   workspace_open_in: { args: WorkspaceOpenInArgs; result: void };
   workspace_set_pinned: { args: WorkspaceSetPinnedArgs; result: void };
   workspace_tabs_snapshot: { args: undefined; result: WorkspaceTabsSnapshot };
