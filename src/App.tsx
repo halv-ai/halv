@@ -1377,7 +1377,7 @@ function App() {
   );
   // The remote off switch of the flags (src/remoteFeatureFlags.ts).
   useEffect(
-    () => startRemoteFlagChecks(() => ipc.feature.flagManifestFetch(), featureFlagStore.refresh),
+    () => startRemoteFlagChecks(() => ipc.feature.flagManifestFetch(), featureFlagStore.applyRemote),
     [],
   );
   const [workspaceOverview, setWorkspaceOverview] = useState<WorkspaceOverview[]>([]);

@@ -245,6 +245,12 @@ export function readRemoteFlagState(
   }
 }
 
+/** The state of the higher revision. A lower revision is an older manifest. */
+export function newerRemoteFlagState(a: RemoteFlagState, b: RemoteFlagState): RemoteFlagState {
+  if (a.revision !== b.revision) return a.revision > b.revision ? a : b;
+  return a.checkedAt >= b.checkedAt ? a : b;
+}
+
 /** A remote off wins over the default and over a Labs opt-in. */
 export function applyRemoteOff(flags: FeatureFlags, remote: RemoteFlagState): FeatureFlags {
   if (!remote.off.some((name) => flags[name])) return flags;
@@ -263,10 +269,14 @@ export function createFeatureFlagStore(
   const listeners = new Set<() => void>();
   let local: FeatureFlags | null = null;
   let snapshot: FeatureFlags | null = null;
+  // The newest manifest that this window downloaded. It applies even when the
+  // storage refused to keep it, and a newer stored revision replaces it.
+  let downloaded: RemoteFlagState = NO_REMOTE_FLAGS;
   const notify = () => {
     for (const listener of listeners) listener();
   };
-  const effective = (flags: FeatureFlags) => applyRemoteOff(flags, readRemoteFlagState(storage()));
+  const effective = (flags: FeatureFlags) =>
+    applyRemoteOff(flags, newerRemoteFlagState(downloaded, readRemoteFlagState(storage())));
   const getLocal = (): FeatureFlags => {
     local ??= readFeatureFlags(storage());
     return local;
@@ -275,14 +285,23 @@ export function createFeatureFlagStore(
     snapshot ??= effective(getLocal());
     return snapshot;
   };
-  /** Reads the stored values again, for example after a remote check. */
-  const refresh = () => {
+  const recompute = (flags: FeatureFlags) => {
     const before = snapshot;
-    local = readFeatureFlags(storage());
-    snapshot = effective(local);
+    local = flags;
+    snapshot = effective(flags);
     if (before === null || FEATURE_FLAG_NAMES.some((name) => before[name] !== snapshot![name])) {
       notify();
     }
+  };
+  /** Reads the stored values again, for example after a change in another window. */
+  const refresh = () => recompute(readFeatureFlags(storage()));
+  /**
+   * Applies a manifest that this window downloaded. The local values stay as
+   * they are, also when the storage refused to keep a Labs change.
+   */
+  const applyRemote = (state: RemoteFlagState) => {
+    downloaded = newerRemoteFlagState(downloaded, state);
+    recompute(getLocal());
   };
   const onStorage = (event: StorageEvent) => {
     if (
@@ -320,7 +339,7 @@ export function createFeatureFlagStore(
   };
   // Labs shows the value that applies, so a toggle starts from it.
   const toggle = (name: FeatureFlagName) => set(name, !getSnapshot()[name]);
-  return { getSnapshot, subscribe, set, toggle, refresh };
+  return { getSnapshot, subscribe, set, toggle, refresh, applyRemote };
 }
 
 export const featureFlagStore = createFeatureFlagStore();

@@ -16,7 +16,7 @@ const HARNESS_PREFIX = "src/harness/";
 // The remote off switch keeps the last valid manifest. Only it writes the
 // remote state that the store applies.
 export const REMOTE_FILE = "src/remoteFeatureFlags.ts";
-const REMOTE_ACCESSORS = ["REMOTE_FLAGS_STORAGE_KEY", "readRemoteFlagState"];
+const REMOTE_ACCESSORS = ["REMOTE_FLAGS_STORAGE_KEY", "readRemoteFlagState", "NO_REMOTE_FLAGS"];
 
 // These exports read or write the stored flags, or give a flag's shipped
 // default, without the shared store. Only the registry and the harness can use
@@ -35,7 +35,6 @@ const RAW_ACCESSORS = [
   "DEFAULT_FEATURE_FLAGS",
   ...REMOTE_ACCESSORS,
   "applyRemoteOff",
-  "NO_REMOTE_FLAGS",
 ];
 
 const STORAGE_KEY_PREFIX = "halv.feature-flags";

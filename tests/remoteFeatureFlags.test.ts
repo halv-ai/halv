@@ -134,7 +134,7 @@ test("the remote off wins over a Labs opt-in, and the opt-in comes back after it
   const checker = createRemoteFlagChecker({
     fetchManifest: async () => ({ kind: "fetched", body }),
     storage: () => storage,
-    onChange: store.refresh,
+    onChange: store.applyRemote,
     now: () => 10_000,
   });
 
@@ -161,9 +161,139 @@ test("the remote off can also turn off a shipped flag", async () => {
   await createRemoteFlagChecker({
     fetchManifest: fetched(manifest(1, { workspaceTabs: false })),
     storage: () => storage,
-    onChange: store.refresh,
+    onChange: store.applyRemote,
   }).check(true);
   assert.equal(store.getSnapshot().workspaceTabs, false);
+});
+
+for (const [failure, make] of [
+  ["no storage", () => null],
+  [
+    "a storage that refuses every write",
+    () => {
+      const storage = memoryStorage();
+      return {
+        getItem: storage.getItem,
+        setItem() {
+          throw new Error("QuotaExceededError");
+        },
+      };
+    },
+  ],
+] as const) {
+  test(`with ${failure}, the downloaded remote off still applies and keeps its revision`, async () => {
+    const storage = make();
+    const store = createFeatureFlagStore(() => storage);
+    store.set("agentChat", true);
+    assert.equal(store.getSnapshot().workspaceTabs, true);
+    let body = manifest(2, { workspaceTabs: false });
+    let now = 10_000;
+    const checker = createRemoteFlagChecker({
+      fetchManifest: async () => ({ kind: "fetched", body }),
+      storage: () => storage,
+      onChange: store.applyRemote,
+      now: () => now,
+    });
+
+    await checker.check(true);
+    assert.equal(store.getSnapshot().workspaceTabs, false);
+
+    // A stale copy from a cache does not bring the flag back.
+    body = manifest(1, {});
+    now += REMOTE_FLAGS_SHARED_CHECK_MS;
+    await checker.check(true);
+    assert.equal(store.getSnapshot().workspaceTabs, false);
+    // The newest state also counts as the last check, so the window waits.
+    let fetches = 0;
+    const counted = createRemoteFlagChecker({
+      fetchManifest: async () => {
+        fetches += 1;
+        return { kind: "fetched", body };
+      },
+      storage: () => storage,
+      onChange: store.applyRemote,
+      now: () => now,
+    });
+    await counted.check(true);
+    await counted.check();
+    assert.equal(fetches, 1);
+
+    // A newer revision brings the flag back, and the Labs opt-in stayed.
+    body = manifest(3, {});
+    now += REMOTE_FLAGS_SHARED_CHECK_MS;
+    await checker.check(true);
+    assert.equal(store.getSnapshot().workspaceTabs, true);
+    assert.equal(store.getSnapshot().agentChat, true);
+  });
+}
+
+test("a newer stored revision replaces the one that the window downloaded", async () => {
+  const storage = memoryStorage();
+  const store = createFeatureFlagStore(() => storage);
+  store.applyRemote({ revision: 2, off: ["workspaceTabs"], checkedAt: 1_000 });
+  assert.equal(store.getSnapshot().workspaceTabs, false);
+  // An older stored revision does not undo it.
+  storage.setItem(REMOTE_FLAGS_STORAGE_KEY, JSON.stringify({ revision: 1, off: [], checkedAt: 2_000 }));
+  store.refresh();
+  assert.equal(store.getSnapshot().workspaceTabs, false);
+  // Another window stored revision 3, which brings the flag back.
+  storage.setItem(REMOTE_FLAGS_STORAGE_KEY, JSON.stringify({ revision: 3, off: [], checkedAt: 3_000 }));
+  store.refresh();
+  assert.equal(store.getSnapshot().workspaceTabs, true);
+});
+
+test("a write that lands between another window's read and write heals on the next check", async () => {
+  const shared = memoryStorage();
+  // Window A read the stored state before window B wrote revision 3, and
+  // writes its revision 2 after it.
+  let frozen: string | null | undefined;
+  const viewA = {
+    getItem(key: string) {
+      return frozen !== undefined && key === REMOTE_FLAGS_STORAGE_KEY ? frozen : shared.getItem(key);
+    },
+    setItem(key: string, value: string) {
+      frozen = undefined;
+      shared.setItem(key, value);
+    },
+  };
+  const storeA = createFeatureFlagStore(() => viewA);
+  const storeB = createFeatureFlagStore(() => shared);
+  const slow = deferred<{ kind: "fetched"; body: string }>();
+  const windowA = createRemoteFlagChecker({
+    fetchManifest: () => slow.promise,
+    storage: () => viewA,
+    onChange: storeA.applyRemote,
+  });
+  let bodyB = manifest(3, {});
+  const windowB = createRemoteFlagChecker({
+    fetchManifest: async () => ({ kind: "fetched", body: bodyB }),
+    storage: () => shared,
+    onChange: storeB.applyRemote,
+  });
+  // Revision 1 turned the tabs off everywhere.
+  shared.setItem(REMOTE_FLAGS_STORAGE_KEY, JSON.stringify({ revision: 1, off: ["workspaceTabs"], checkedAt: 0 }));
+  assert.equal(storeB.getSnapshot().workspaceTabs, false);
+
+  const pending = windowA.check(true);
+  frozen = shared.getItem(REMOTE_FLAGS_STORAGE_KEY);
+  await windowB.check(true);
+  assert.equal(readRemoteFlagState(shared).revision, 3);
+  assert.equal(storeB.getSnapshot().workspaceTabs, true);
+  slow.resolve({ kind: "fetched", body: manifest(2, { workspaceTabs: false }) });
+  await pending;
+
+  // The race left revision 2 in the storage, but window B keeps revision 3.
+  assert.equal(readRemoteFlagState(shared).revision, 2);
+  storeB.refresh();
+  assert.equal(storeB.getSnapshot().workspaceTabs, true);
+
+  // Its next check writes revision 3 back, even from a stale copy.
+  bodyB = manifest(2, { workspaceTabs: false });
+  await windowB.check(true);
+  assert.equal(readRemoteFlagState(shared).revision, 3);
+  assert.deepEqual(readRemoteFlagState(shared).off, []);
+  storeA.refresh();
+  assert.equal(storeA.getSnapshot().workspaceTabs, true);
 });
 
 test("offline, an invalid manifest or a failed fetch keeps the last valid state", async () => {
@@ -368,7 +498,7 @@ test("a remote off reaches an open window in less than 300 seconds", async () =>
     const checker = createRemoteFlagChecker({
       fetchManifest: async () => ({ kind: "fetched", body: published }),
       storage: () => storage,
-      onChange: store.refresh,
+      onChange: store.applyRemote,
     });
     // The longest wait: the last check ran just before the change, and the
     // jitter made the next timer as long as it can be.

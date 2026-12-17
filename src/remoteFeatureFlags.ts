@@ -10,7 +10,9 @@
 import {
   FEATURE_FLAG_NAMES,
   REMOTE_FLAGS_STORAGE_KEY,
+  NO_REMOTE_FLAGS,
   isFeatureFlagName,
+  newerRemoteFlagState,
   readRemoteFlagState,
   type FeatureFlagName,
   type RemoteFlagState,
@@ -121,22 +123,30 @@ export type RemoteManifestFetch =
 export interface RemoteFlagCheckerOptions {
   readonly fetchManifest: () => Promise<RemoteManifestFetch>;
   readonly storage: () => RemoteStorage | null;
-  /** Called after the stored state changes, in this window. */
-  readonly onChange: () => void;
+  /**
+   * Called with the new state when a download changes it, also when the
+   * storage refused to keep it.
+   */
+  readonly onChange: (state: RemoteFlagState) => void;
   readonly now?: () => number;
 }
 
 /**
  * Checks the manifest once. Only one check runs at a time in a window. The
  * result is merged with the state that is stored when the check ends, so a
- * slower window cannot replace a newer revision from a faster one.
+ * slower window cannot replace a newer revision from a faster one. The window
+ * also keeps the newest state it downloaded: it applies when the storage
+ * fails, and the next check writes it back over an older stored revision.
  */
 export function createRemoteFlagChecker(options: RemoteFlagCheckerOptions) {
   const now = options.now ?? Date.now;
   let running: Promise<void> | null = null;
+  let latest: RemoteFlagState = NO_REMOTE_FLAGS;
+  const known = (storage: RemoteStorage | null) =>
+    newerRemoteFlagState(latest, readRemoteFlagState(storage));
 
   const run = async (force: boolean) => {
-    const before = readRemoteFlagState(options.storage());
+    const before = known(options.storage());
     const age = now() - before.checkedAt;
     if (!force && age >= 0 && age < REMOTE_FLAGS_SHARED_CHECK_MS) return;
     let result: RemoteManifestFetch;
@@ -152,11 +162,12 @@ export function createRemoteFlagChecker(options: RemoteFlagCheckerOptions) {
       return;
     }
     const storage = options.storage();
-    const current = readRemoteFlagState(storage);
+    const current = known(storage);
     const next = nextRemoteFlagState(current, manifest, now());
+    latest = next;
     writeRemoteFlagState(storage, next);
     if (next.revision !== current.revision || next.off.join() !== current.off.join()) {
-      options.onChange();
+      options.onChange(next);
     }
   };
 
@@ -225,12 +236,12 @@ function browserRemoteStorage(): RemoteStorage | null {
 }
 
 /**
- * Starts the checks of the main window. `onChange` reads the flags again, so
- * a remote off applies without a restart.
+ * Starts the checks of the main window. `onChange` gives the store the new
+ * state, so a remote off applies without a restart.
  */
 export function startRemoteFlagChecks(
   fetchManifest: () => Promise<RemoteManifestFetch>,
-  onChange: () => void,
+  onChange: (state: RemoteFlagState) => void,
 ) {
   const checker = createRemoteFlagChecker({
     fetchManifest,
