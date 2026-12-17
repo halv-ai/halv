@@ -1,0 +1,149 @@
+# Temporary measurement for #1470. Not meant to merge: it times the release
+# Rust build for each macOS target, native and cross-compiled, and runs the
+# cross-built Intel binaries on an Intel runner. No secrets, no signing.
+name: Release timing experiment
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release-timing-experiment.yml
+
+permissions:
+  contents: read
+
+jobs:
+  rust-build:
+    name: Rust ${{ matrix.leg }}
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: arm64-native
+            platform: macos-15
+            target: aarch64-apple-darwin
+          - leg: x86_64-native
+            platform: macos-15-intel
+            target: x86_64-apple-darwin
+          - leg: x86_64-cross
+            platform: macos-15
+            target: x86_64-apple-darwin
+    env:
+      TARGET: ${{ matrix.target }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$TARGET"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare build inputs
+        run: |
+          set -euo pipefail
+          pnpm build
+          node scripts/fetch-rtk.mjs --target "$TARGET"
+          node scripts/fetch-crux.mjs --target "$TARGET"
+
+      - name: Time the release Rust builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          cores="$(sysctl -n hw.ncpu)"
+          started=$SECONDS
+          CARGO_BUILD_TARGET="$TARGET" node scripts/build-supervisor.mjs
+          supervisor=$((SECONDS - started))
+
+          build_app() {
+            cargo build --release --locked --bins \
+              --manifest-path src-tauri/Cargo.toml \
+              --target "$TARGET" --features tauri/custom-protocol
+          }
+          started=$SECONDS
+          build_app
+          cold=$((SECONDS - started))
+
+          # What a warm dependency cache leaves to do: the workspace crates.
+          cargo clean --release --target "$TARGET" \
+            --manifest-path src-tauri/Cargo.toml -p halv -p halv-remote
+          started=$SECONDS
+          build_app
+          warm=$((SECONDS - started))
+
+          app="src-tauri/target/$TARGET/release/halv"
+          sup="src-tauri/binaries/halv-supervisor-$TARGET"
+          app_arch="$(lipo -archs "$app")"
+          sup_arch="$(lipo -archs "$sup")"
+          {
+            echo "### ${{ matrix.leg }} on ${{ matrix.platform }} ($(uname -m), $cores cores)"
+            echo
+            echo "| Step | Seconds |"
+            echo "| --- | --- |"
+            echo "| supervisor build | $supervisor |"
+            echo "| app build, cold | $cold |"
+            echo "| app build, dependencies warm | $warm |"
+            echo
+            echo "app: \`$app_arch\`, supervisor: \`$sup_arch\`, rtk: \`$(lipo -archs "src-tauri/binaries/rtk-$TARGET")\`, crux: \`$(lipo -archs "src-tauri/binaries/crux-$TARGET")\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "TIMING leg=${{ matrix.leg }} supervisor=$supervisor cold=$cold warm=$warm app=$app_arch supervisor_arch=$sup_arch"
+          [[ "$app_arch" == "${TARGET%%-*}" || ( "$TARGET" == aarch64-* && "$app_arch" == arm64 ) ]]
+          mkdir -p out
+          cp "$app" "$sup" out/
+
+      - name: Upload the cross-built binaries
+        if: matrix.leg == 'x86_64-cross'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: x86_64-cross
+          path: out/
+          retention-days: 1
+
+  run-cross-on-intel:
+    name: Run cross-built binaries on Intel
+    needs: rust-build
+    runs-on: macos-15-intel
+    steps:
+      - name: Download the cross-built binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: x86_64-cross
+          path: out
+
+      - name: Execute them natively
+        shell: bash
+        run: |
+          set -uo pipefail
+          chmod +x out/*
+          uname -m
+          lipo -archs out/halv out/halv-supervisor-x86_64-apple-darwin
+          # The apply-patch helper and the supervisor without its environment
+          # both exit on their own; exit 126 or "Bad CPU type" would mean the
+          # binary cannot run here.
+          HALV_APPLY_PATCH_HELPER=1 out/halv < /dev/null > app.out 2>&1
+          app_status=$?
+          out/halv-supervisor-x86_64-apple-darwin > sup.out 2>&1
+          sup_status=$?
+          cat app.out sup.out
+          echo "app exit $app_status, supervisor exit $sup_status"
+          if grep -qi "bad cpu type" app.out sup.out; then exit 1; fi
+          [[ $app_status -ne 126 && $sup_status -ne 126 ]]
