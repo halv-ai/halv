@@ -22,7 +22,7 @@ pub(crate) mod session_token;
 pub(crate) mod turn_tool_calls;
 mod workspace_tabs;
 
-const DB_FILENAME: &str = "halv.sqlite3";
+pub(crate) const DB_FILENAME: &str = "halv.sqlite3";
 const MIGRATION_INITIAL: &str = "0001_initial";
 const MIGRATION_CONVERSATION_GOAL: &str = "0002_conversation_goal";
 const MIGRATION_PROJECTS: &str = "0003_projects";

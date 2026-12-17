@@ -131,7 +131,6 @@ fn remove_fresh_dir(path: &Path) -> io::Result<()> {
 
 /// Returns the app data directory after `resolved_app_data_dir` resolved it.
 /// Before setup, or after a failed resolution, it returns `None`.
-#[cfg(target_os = "windows")]
 pub(crate) fn cached_app_data_dir() -> Option<PathBuf> {
     RESOLVED_APP_DATA_DIR
         .get()
