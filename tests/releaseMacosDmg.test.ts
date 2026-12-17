@@ -10,7 +10,7 @@ const script = fileURLToPath(new URL("../.github/scripts/build-release-macos.sh"
 const unix = { skip: process.platform === "win32" };
 
 function buildDmg({ arch = "aarch64", status = "Accepted", fail = "", notaryExit = 0,
-  detachFailures = 0, forceFails = false } = {}) {
+  detachFailures = 0, forceFails = false, submitFailures = 0, waitFailures = 0 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "halv-dmg-test-"));
   const target = `${arch}-apple-darwin`;
   const bundle = join(root, "src-tauri", "target", target, "release", "bundle", "dmg");
@@ -26,8 +26,21 @@ case "$command:$1:\${2:-}" in
     printf 'signed image\\n' > "$DMG"
     ;;
   xcrun:notarytool:submit)
-    [[ "$3" -ef "$DMG" && -s "$DMG" && " $* " == *' --wait '* ]]
+    [[ "$3" -ef "$DMG" && -s "$DMG" && " $* " == *' --no-wait '* && " $* " != *' --wait '* ]]
     printf 'submit: %s\\n' "\${3##*/}" >> "$LOG"
+    if (( $(grep -c '^submit:' "$LOG") <= SUBMIT_FAILURES )); then
+      printf 'Error: The Internet connection appears to be offline.\\n' >&2
+      exit 1
+    fi
+    printf '{"id":"fixture-submission","message":"fixture-detail","path":"%s"}\\n' "$3"
+    ;;
+  xcrun:notarytool:wait)
+    [[ "$3" == fixture-submission && " $* " == *' --timeout '* ]]
+    printf 'wait: %s\\n' "$3" >> "$LOG"
+    if (( $(grep -c '^wait:' "$LOG") <= WAIT_FAILURES )); then
+      printf 'Error: The Internet connection appears to be offline.\\n' >&2
+      exit 1
+    fi
     printf '{"status":"%s","id":"fixture-submission","message":"fixture-detail"}\\n' "$NOTARY_STATUS"
     exit "$NOTARY_EXIT"
     ;;
@@ -75,6 +88,9 @@ case "$command:$1:\${2:-}" in
     rmdir "$2/Halv.app"
     ;;
   sleep:1:*) ;;
+  sleep:30:*)
+    printf 'notary pause\\n' >> "$LOG"
+    ;;
   hdiutil:verify:*|codesign:--verify:*)
     printf '%s: %s\\n' "$command" "\${last##*/}" >> "$LOG"
     ;;
@@ -106,6 +122,8 @@ esac
         NOTARY_STATUS: status,
         NOTARY_EXIT: String(notaryExit),
         DETACH_FAILURES: String(detachFailures),
+        SUBMIT_FAILURES: String(submitFailures),
+        WAIT_FAILURES: String(waitFailures),
         FORCE_FAILS: String(forceFails),
         FAIL: fail,
       },
@@ -126,6 +144,7 @@ for (const arch of ["aarch64", "x86_64"]) {
       `tauri: tauri build --target ${arch}-apple-darwin --bundles app,dmg`,
       `codesign: ${dmg}`,
       `submit: ${dmg}`,
+      "wait: fixture-submission",
       `staple: ${dmg}`,
       `hdiutil: ${dmg}`,
       `codesign: ${dmg}`,
@@ -146,7 +165,7 @@ test("rejects a non-Accepted submission even if notarytool exits zero", unix, ()
   const { result, dmg, calls } = buildDmg({ status: "Invalid" });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /not accepted/i);
-  assert.equal(calls.at(-1), `submit: ${dmg}`);
+  assert.deepEqual(calls.slice(-2), [`submit: ${dmg}`, "wait: fixture-submission"]);
 });
 
 test("logs only the submission ID and status when notarytool exits nonzero", unix, () => {
@@ -155,7 +174,55 @@ test("logs only the submission ID and status when notarytool exits nonzero", uni
   assert.equal(result.status, 75);
   assert.match(result.stdout, /^\{"id":"fixture-submission","status":"Accepted"\}$/m);
   assert.doesNotMatch(`${result.stdout}${result.stderr}`, /fixture-detail/);
+  assert.deepEqual(calls.slice(-2), [`submit: ${dmg}`, "wait: fixture-submission"]);
+});
+
+test("sends the DMG again when an upload loses the connection", unix, () => {
+  const { result, dmg, calls } = buildDmg({ submitFailures: 2 });
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.deepEqual(calls.slice(1, 7), [
+    `codesign: ${dmg}`,
+    `submit: ${dmg}`,
+    "notary pause",
+    `submit: ${dmg}`,
+    "notary pause",
+    `submit: ${dmg}`,
+  ]);
+  assert.deepEqual(calls.filter(call => call.startsWith("wait:")), ["wait: fixture-submission"]);
+  assert.equal(calls.filter(call => call.startsWith("tauri:")).length, 1);
+  assert.equal((result.stderr.match(/upload failed \(exit 1, attempt \d\/3\)/g) ?? []).length, 2);
+});
+
+test("stops after three failed uploads without waiting or stapling", unix, () => {
+  const { result, dmg, calls } = buildDmg({ submitFailures: 99 });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /::error::DMG notarization upload failed \(exit 1\)/);
+  assert.deepEqual(calls.filter(call => call.startsWith("submit:")), Array(3).fill(`submit: ${dmg}`));
   assert.equal(calls.at(-1), `submit: ${dmg}`);
+});
+
+test("waits again for the same submission when the wait loses the connection", unix, () => {
+  const { result, dmg, calls } = buildDmg({ waitFailures: 2 });
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.deepEqual(calls.filter(call => call.startsWith("submit:")), [`submit: ${dmg}`]);
+  assert.deepEqual(calls.filter(call => call.startsWith("wait:")), Array(3).fill("wait: fixture-submission"));
+  assert.deepEqual(calls.filter(call => call.startsWith("staple:")), [`staple: ${dmg}`]);
+});
+
+test("fails after three dropped waits without stapling", unix, () => {
+  const { result, calls } = buildDmg({ waitFailures: 99 });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /::error::DMG notarization command failed \(exit 1\)/);
+  assert.deepEqual(calls.filter(call => call.startsWith("wait:")), Array(3).fill("wait: fixture-submission"));
+  assert.equal(calls.filter(call => call.startsWith("staple:")).length, 0);
+});
+
+test("does not wait again for a finished Invalid submission", unix, () => {
+  const { result, calls } = buildDmg({ status: "Invalid", notaryExit: 1 });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /^\{"id":"fixture-submission","status":"Invalid"\}$/m);
+  assert.deepEqual(calls.filter(call => call.startsWith("wait:")), ["wait: fixture-submission"]);
+  assert.equal(calls.filter(call => call.startsWith("staple:")).length, 0);
 });
 
 test("fails the build if no ticket is present after stapling", unix, () => {

@@ -16,15 +16,68 @@ if [[ "${#images[@]}" -ne 1 || ! -f "${images[0]}" || ! -s "${images[0]}" ]]; th
 fi
 dmg="${images[0]}"
 
+notary() {
+  xcrun notarytool "$@" --output-format json \
+    --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID"
+}
+
+# Prints only {id, status} of a notarytool response, never the raw response.
+notary_summary() {
+  jq -esc 'if length == 1 then .[0] | objects | {id, status} else empty end' \
+    2>/dev/null <<< "$1" || true
+}
+
 # Submit the final signed image, not the app or an updater archive.
+# The runner can lose its connection to Apple for a moment. A failed upload is
+# sent again, and a failed wait waits again for the same submission ID, so a
+# dropped connection does not rebuild and renotarize the whole app. A finished
+# submission is never retried: Invalid or Rejected fails the build.
 echo "Notarizing DMG: ${dmg##*/}"
 codesign --verify --strict --verbose=2 "$dmg"
+notary_attempts=3
+notary_pause="${HALV_NOTARY_RETRY_SECONDS:-30}"
+submission_id=
 submit_status=0
-submission="$(xcrun notarytool submit "$dmg" --wait --timeout 30m --output-format json \
-  --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")" || submit_status=$?
-# A failed wait can still return a submission ID. Do not print the raw response.
-summary="$(jq -esc 'if length == 1 then .[0] | objects | {id, status} else empty end' \
-  2>/dev/null <<< "$submission")" || summary=
+for (( attempt = 1; attempt <= notary_attempts; attempt++ )); do
+  submit_status=0
+  submission="$(notary submit "$dmg" --no-wait)" || submit_status=$?
+  summary="$(notary_summary "$submission")"
+  submission_id="$(jq -r '.id // empty' 2>/dev/null <<< "$summary")" || submission_id=
+  if [[ "$submission_id" =~ ^[A-Za-z0-9-]{1,64}$ ]]; then
+    printf '%s\n' "$summary"
+    break
+  fi
+  submission_id=
+  echo "::warning::DMG notarization upload failed (exit $submit_status, attempt $attempt/$notary_attempts)." >&2
+  if (( attempt < notary_attempts )); then
+    sleep "$notary_pause"
+  fi
+done
+if [[ -z "$submission_id" ]]; then
+  echo "::error::DMG notarization upload failed (exit $submit_status)." >&2
+  exit "$(( submit_status == 0 ? 1 : submit_status ))"
+fi
+
+deadline=$(( SECONDS + 30 * 60 ))
+summary=
+submit_status=0
+for (( attempt = 1; attempt <= notary_attempts; attempt++ )); do
+  remaining_minutes=$(( (deadline - SECONDS) / 60 ))
+  if (( remaining_minutes < 1 )); then
+    break
+  fi
+  submit_status=0
+  submission="$(notary wait "$submission_id" --timeout "${remaining_minutes}m")" || submit_status=$?
+  summary="$(notary_summary "$submission")"
+  status="$(jq -r '.status // empty' 2>/dev/null <<< "$summary")" || status=
+  if [[ -n "$status" && "$status" != "In Progress" ]]; then
+    break
+  fi
+  echo "::warning::Waiting for DMG notarization $submission_id failed (exit $submit_status, attempt $attempt/$notary_attempts)." >&2
+  if (( attempt < notary_attempts )); then
+    sleep "$notary_pause"
+  fi
+done
 if [[ -n "$summary" ]]; then
   printf '%s\n' "$summary"
 fi
