@@ -5318,6 +5318,12 @@ function App() {
   const composerProject = currentConversation
     ? currentConversationProject
     : selectedProject;
+  const environmentProjectIdRef = useRef(composerProject?.id ?? null);
+  useLayoutEffect(() => {
+    // Invalidate pending reads before the next project's passive refresh.
+    environmentProjectIdRef.current = composerProject?.id ?? null;
+    localEnvironmentsRequestRef.current++;
+  }, [composerProject?.id]);
   const referenceScope = draftStashScope({
     conversationId: currentConversationId,
     draftOnly: currentConversation?.draftOnly ?? true,
@@ -6015,16 +6021,17 @@ function App() {
   }
 
   async function loadLocalEnvironments(projectId: number | null) {
+    if (projectId !== environmentProjectIdRef.current) return null;
     // A slow answer must not replace the list of a later request.
     const request = ++localEnvironmentsRequestRef.current;
     if (projectId == null) {
       setLocalEnvironments([]);
       setSelectedEnvironmentConfigPath(null);
-      return [];
+      return null;
     }
     try {
       const rows = await ipc.local.environmentList({ projectId });
-      if (request !== localEnvironmentsRequestRef.current) return rows;
+      if (request !== localEnvironmentsRequestRef.current) return null;
       setLocalEnvironments(rows);
       // Repository files can run scripts, so only a stored user choice selects one.
       setSelectedEnvironmentConfigPath(
@@ -6033,13 +6040,13 @@ function App() {
           rows,
         ),
       );
-      return rows;
+      return request;
     } catch (error) {
-      if (request !== localEnvironmentsRequestRef.current) return [];
+      if (request !== localEnvironmentsRequestRef.current) return null;
       setLocalEnvironments([]);
       setSelectedEnvironmentConfigPath(null);
       setWorkspaceError(errorMessage(error));
-      return [];
+      return null;
     }
   }
 
@@ -6052,8 +6059,8 @@ function App() {
 
   async function openLocalEnvironments() {
     // The panel copies the selected file into its form when it opens.
-    await loadLocalEnvironments(composerProject?.id ?? null);
-    setLocalEnvironmentsOpen(true);
+    const request = await loadLocalEnvironments(composerProject?.id ?? null);
+    if (request === localEnvironmentsRequestRef.current) setLocalEnvironmentsOpen(true);
   }
 
   async function loadWorkspaceBaseRefs(projectId: number | null) {
@@ -6960,6 +6967,10 @@ function App() {
 
   // A workspace notice or error is about the workspace that was on screen.
   const visibleWorkspaceId = tabsOn ? navigationWorkspace : selectedWorkspaceId;
+  const workspaceVisitRef = useRef(0);
+  useLayoutEffect(() => {
+    workspaceVisitRef.current++;
+  }, [visibleWorkspaceId]);
   const lastVisibleWorkspaceIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (!visibleWorkspaceId) return;
@@ -11319,6 +11330,7 @@ function App() {
     // With workspace tabs, the strip on screen loses this tab during the
     // handoff, so keep the id from the start.
     const handedOffId = conversationId;
+    const visit = workspaceVisitRef.current;
     setWorkspaceBusy(true);
     setWorkspaceError(null);
     setWorkspaceNotice(null);
@@ -11379,7 +11391,7 @@ function App() {
         workspaceId: result.workspace.id,
       });
     } catch (error) {
-      setWorkspaceError(errorMessage(error));
+      if (visit === workspaceVisitRef.current) setWorkspaceError(errorMessage(error));
     } finally {
       setWorkspaceBusy(false);
     }

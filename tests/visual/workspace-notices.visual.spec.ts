@@ -149,8 +149,94 @@ test("the Local environments panel lists a file that was added while Halv was op
   await openWorkspaceTabs(page, "dark", "environments=1");
   await treeRow(page, "conversation:audit-proxy").click();
   await setHarness(page, { __harnessEnvironmentMissing: false });
-  await page.getByLabel("Workspace and application menu", { exact: true }).click();
-  await page.getByRole("button", { name: "Local environments", exact: true }).click();
+  await configureEnvironments(page);
   await expect(page.getByText("environment.toml").first()).toBeVisible();
   await expect(page.getByRole("button", { name: /^Dev\b/ })).toBeVisible();
+});
+
+type PendingWindow = typeof window & { pendingResponses: Array<() => void> };
+
+async function releaseResponse(page: Page, index: number) {
+  await page.evaluate(async (i) => {
+    (window as PendingWindow).pendingResponses[i]();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  }, index);
+}
+
+async function expectPending(page: Page, count: number) {
+  await expect.poll(() => page.evaluate(() => (window as PendingWindow).pendingResponses.length)).toBe(count);
+}
+
+test("a pending handoff cannot report its failure in another workspace", async ({ page }) => {
+  await openWorkspaceTabs(page);
+  await treeRow(page, "conversation:audit-proxy").click();
+  await expect(activeTab(page)).toHaveText(/Proxy restart/);
+  await page.evaluate(async (message) => {
+    const { ipc } = await import("/src/ipc.ts");
+    const pending: Array<() => void> = [];
+    (window as PendingWindow).pendingResponses = pending;
+    ipc.workspace.handoff = () => new Promise((_, reject) => {
+      pending.push(() => reject(new Error(message)));
+    });
+  }, HANDOFF_ERROR);
+  await handOffToLocal(page);
+  await expectPending(page, 1);
+  await treeRow(page, "conversation:audit-docs-sweep").click();
+  await expect(activeTab(page)).toHaveText(/Docs refresh sweep/);
+  await releaseResponse(page, 0);
+  await expect(page.getByRole("alert").filter({ hasText: HANDOFF_ERROR })).toHaveCount(0);
+});
+
+async function configureEnvironments(page: Page) {
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Local environments", exact: true }).click();
+}
+
+async function holdEnvironmentReads(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem("halv.localEnvironment.v2.1", "/Users/auditor/Projects/halv/.codex/environments/environment.toml");
+  });
+  await openWorkspaceTabs(page, "dark", "environments=1");
+  await treeRow(page, "conversation:audit-proxy").click();
+  const panel = page.getByRole("dialog", { name: "Local environments" });
+  const setup = panel.getByRole("textbox", { name: "Default script", exact: true }).first();
+  await configureEnvironments(page);
+  await expect(setup).toHaveValue("pnpm install");
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await page.evaluate(async () => {
+    const { ipc } = await import("/src/ipc.ts");
+    const list = ipc.local.environmentList;
+    const pending: Array<() => void> = [];
+    (window as PendingWindow).pendingResponses = pending;
+    ipc.local.environmentList = async (args) => {
+      const rows = await list(args);
+      if (args.projectId !== 1) return rows;
+      rows[0].config.setup.script = "pnpm install --frozen-lockfile";
+      await new Promise<void>((resolve) => pending.push(resolve));
+      return rows;
+    };
+  });
+  await configureEnvironments(page);
+  await expectPending(page, 1);
+  return { panel, setup };
+}
+
+test("a superseded read cannot initialize the editor with a cached script", async ({ page }) => {
+  const { panel, setup } = await holdEnvironmentReads(page);
+  await configureEnvironments(page);
+  await expectPending(page, 2);
+  await releaseResponse(page, 0);
+  await expect.soft(panel).toHaveCount(0);
+  await releaseResponse(page, 1);
+  await expect(setup).toBeEditable();
+  await expect(setup).toHaveValue("pnpm install --frozen-lockfile");
+});
+
+test("a pending environment read cannot open the editor in another project", async ({ page }) => {
+  const { panel } = await holdEnvironmentReads(page);
+  await treeRow(page, "workspace:primary-2").click();
+  await expect(page.locator('[data-tree-key="workspace:primary-2"]')).toHaveAttribute("aria-current", "page");
+  await releaseResponse(page, 0);
+  await expect(panel).toHaveCount(0);
 });
