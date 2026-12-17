@@ -67,11 +67,29 @@ export function CommandOutput({ toolCall }: { toolCall: ToolCallUi }) {
   const t = useT();
   const outputRef = useRef<HTMLPreElement>(null);
   const atEnd = useRef(true);
+  const droppedLines = toolCall.droppedOutputLines ?? 0;
+  const previousLines = useRef(droppedLines);
+  const readerTop = useRef(0);
+  const adjustedTop = useRef<number | null>(null);
 
   useLayoutEffect(() => {
     const output = outputRef.current;
-    if (output && atEnd.current) output.scrollTop = output.scrollHeight;
-  }, [toolCall.tail]);
+    const removed = droppedLines - previousLines.current;
+    previousLines.current = droppedLines;
+    if (!output) return;
+    if (atEnd.current) {
+      adjustedTop.current = null;
+      output.scrollTop = output.scrollHeight;
+    } else if (removed > 0) {
+      // The pre does not wrap. Each complete line removes one line height.
+      // Use the old position because the browser can clamp it as the text shrinks.
+      const height = parseFloat(getComputedStyle(output).lineHeight);
+      readerTop.current = Math.max(0, readerTop.current - removed * height);
+      output.scrollTop = readerTop.current;
+      // Keep the fractional position when the browser rounds the scroll offset.
+      adjustedTop.current = output.scrollTop;
+    }
+  }, [toolCall.tail, droppedLines]);
 
   return (
     <div className="space-y-1">
@@ -88,6 +106,9 @@ export function CommandOutput({ toolCall }: { toolCall: ToolCallUi }) {
           data-command-output
           onScroll={(event) => {
             const output = event.currentTarget;
+            if (output.scrollTop === adjustedTop.current) return;
+            adjustedTop.current = null;
+            readerTop.current = output.scrollTop;
             atEnd.current =
               output.scrollHeight - output.scrollTop - output.clientHeight <=
               OUTPUT_END_SLACK_PX;

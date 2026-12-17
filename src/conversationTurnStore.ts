@@ -203,6 +203,7 @@ export function upsertToolCall(
     status,
     justification: payload.justification ?? existing?.justification,
     tail: existing?.tail ?? "",
+    droppedOutputLines: existing?.droppedOutputLines ?? 0,
     startedAt: existing?.startedAt ?? (status === "running" ? now : undefined),
     exitCode: existing?.exitCode,
     wallTimeMs: existing?.wallTimeMs,
@@ -228,14 +229,17 @@ export function appendToolOutput(
   if (!payload.callId || !payload.tail) {
     return toolCalls;
   }
-  return toolCalls.map((toolCall) =>
-    toolCall.callId === payload.callId
-      ? {
-          ...toolCall,
-          tail: `${toolCall.tail}${payload.tail}`.slice(-TOOL_OUTPUT_TAIL_LIMIT),
-        }
-      : toolCall,
-  );
+  const chunk = payload.tail;
+  return toolCalls.map((toolCall) => {
+    if (toolCall.callId !== payload.callId) return toolCall;
+    const text = toolCall.tail + chunk;
+    const cut = Math.max(0, text.length - TOOL_OUTPUT_TAIL_LIMIT);
+    let droppedOutputLines = toolCall.droppedOutputLines ?? 0;
+    for (let i = 0; i < cut; i++) {
+      if (text[i] === "\n") droppedOutputLines++;
+    }
+    return { ...toolCall, tail: text.slice(cut), droppedOutputLines };
+  });
 }
 
 export function finishToolCall(

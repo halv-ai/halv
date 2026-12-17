@@ -153,3 +153,47 @@ for (const theme of ["light", "dark"] as const) {
       .toContain("4 passed (12.4s)");
   });
 }
+
+test("a reader keeps the same line when the output loses its first lines", async ({ page }) => {
+  const conversationId = await openHeldTurn(page);
+  const lint = card(page, "pnpm lint");
+  await lint.locator("summary").click();
+  const output = lint.locator("[data-command-output]");
+  const append = (tail: string) =>
+    emit(page, conversationId, { kind: "tool_output", callId: "lint", tail });
+  const move = (top: number) => output.evaluate((node, position) =>
+    new Promise<void>((resolve) => {
+      node.addEventListener("scroll", () => resolve(), { once: true });
+      node.scrollTop = position;
+    }), top);
+  const lineTop = () => output.evaluate((node) => {
+    const index = node.textContent!.indexOf("line 0800");
+    const range = document.createRange();
+    range.setStart(node.firstChild!, index);
+    range.setEnd(node.firstChild!, index + 9);
+    return range.getBoundingClientRect().top - node.getBoundingClientRect().top;
+  });
+  const gap = () => output.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight);
+  await append(Array.from({ length: 1_200 }, (_, i) => `line ${String(i).padStart(4, "0")}\n`).join(""));
+  await expect(output).toContainText("line 1199");
+  const top = await output.evaluate((node) => node.scrollTop);
+  await move(top + (await lineTop()) - 50);
+  const before = await lineTop();
+  expect(before).toBeGreaterThan(0);
+  expect(before).toBeLessThan(await output.evaluate((node) => node.clientHeight));
+  await append("new\n".repeat(51));
+  await expect(output).toContainText("new");
+  expect(Math.abs((await lineTop()) - before)).toBeLessThanOrEqual(1);
+  await append("extra\n");
+  await expect(output).toContainText("extra");
+  expect(Math.abs((await lineTop()) - before)).toBeLessThanOrEqual(1);
+  for (let i = 0; i < 8; i++) {
+    await append(`update 0${i}\n`);
+    await expect(output).toContainText(`update 0${i}`);
+    expect(Math.abs((await lineTop()) - before)).toBeLessThanOrEqual(1);
+  }
+  await move(await output.evaluate((node) => node.scrollHeight));
+  await append("end\n".repeat(100));
+  await expect(output).toContainText("end");
+  expect(await gap()).toBeLessThanOrEqual(1);
+});
