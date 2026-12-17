@@ -17,8 +17,7 @@ For more information, go to [halv.ai](https://halv.ai).
 
 Download the latest release from
 [github.com/halv-ai/halv](https://github.com/halv-ai/halv/releases/latest).
-Releases before 1.0.2 are in [pedr0v/halv-releases](https://github.com/pedr0v/halv-releases/releases).
-The app updates itself. It checks this repository first and pedr0v/halv-releases second.
+The app updates itself from the releases of this repository.
 
 ## Claude Code and Codex accounts
 

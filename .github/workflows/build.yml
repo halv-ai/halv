@@ -16,9 +16,6 @@ env:
   # Releases publish to the repository that runs this workflow, with
   # GITHUB_TOKEN.
   RELEASE_REPOSITORY: ${{ github.repository }}
-  # Halv 1.0.0 and older check only this repository for updates. Each release
-  # also puts its latest.json there, with RELEASE_REPO_TOKEN.
-  LEGACY_RELEASE_REPOSITORY: pedr0v/halv-releases
   RELEASE_NOTES: |
     ## What's new
     - The "Pro mode" switch is gone. Each conversation is now a text conversation or an agent terminal. If you had Pro mode on, a message from the composer now starts a text conversation. To work with an agent in a terminal, start it from the launcher or the "+" menu of the workspace, or choose "Continue in terminal" in the "•••" menu of a conversation. On macOS, Settings > Preferences > Agent terminal app selects Ghostty or the built-in terminal.
@@ -1485,7 +1482,7 @@ jobs:
             exit 0
           fi
           # A re-run after publication repeats only the latest-mark check, the
-          # legacy updater manifest, and the website refresh.
+          # check of the published latest.json, and the website refresh.
           for name in latest.json SHA256SUMS; do
             if ! jq -e --arg name "$name" 'any(.assets[]; .name == $name)' release-state.json > /dev/null; then
               echo "Published release $TAG_NAME has no $name."
@@ -1800,10 +1797,10 @@ jobs:
           fi
           gh api -H "Accept: application/octet-stream" \
             "repos/$RELEASE_REPOSITORY/releases/assets/${manifest_ids[0]}" \
-            > legacy-latest.json
+            > published-latest.json
 
-          # Halv 1.0.0 and older read this file from the legacy repository.
-          # Each URL must name an asset of this published release.
+          # The updater reads this file. Each URL must name an asset of this
+          # published release.
           prefix="https://github.com/$RELEASE_REPOSITORY/releases/download/$TAG_NAME/"
           if ! jq -e --arg version "${TAG_NAME#v}" --arg prefix "$prefix" '
               .version == $version
@@ -1811,11 +1808,11 @@ jobs:
               and all(.platforms[];
                 (.url | type == "string" and startswith($prefix))
                 and (.signature | type == "string" and length > 0))
-            ' legacy-latest.json > /dev/null; then
+            ' published-latest.json > /dev/null; then
             echo "Published latest.json does not describe $TAG_NAME in $RELEASE_REPOSITORY."
             exit 1
           fi
-          jq -r --arg prefix "$prefix" '.platforms[].url | ltrimstr($prefix)' legacy-latest.json \
+          jq -r --arg prefix "$prefix" '.platforms[].url | ltrimstr($prefix)' published-latest.json \
             | LC_ALL=C sort -u > manifest-assets.txt
           jq -r '.assets[].name | @uri' published-release.json | LC_ALL=C sort -u > published-assets.txt
           missing_assets="$(LC_ALL=C comm -23 manifest-assets.txt published-assets.txt)"
@@ -1824,119 +1821,13 @@ jobs:
             exit 1
           fi
 
-      - name: Publish latest.json for Halv 1.0.0 and older
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN }}
-          TAG_NAME: ${{ needs.validate-release.outputs.tag_name }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$GH_TOKEN" ]]; then
-            echo "RELEASE_REPO_TOKEN is required to update $LEGACY_RELEASE_REPOSITORY."
-            exit 1
-          fi
-          legacy_notes="Halv $TAG_NAME is at https://github.com/$RELEASE_REPOSITORY/releases/tag/$TAG_NAME. This release holds only latest.json, so that Halv 1.0.0 and older find the update."
-          if legacy_json="$(gh release view "$TAG_NAME" --repo "$LEGACY_RELEASE_REPOSITORY" --json databaseId 2>/dev/null)"; then
-            echo "Reusing release $TAG_NAME in $LEGACY_RELEASE_REPOSITORY."
-          else
-            gh release create "$TAG_NAME" --repo "$LEGACY_RELEASE_REPOSITORY" --target main --draft \
-              --title "Halv $TAG_NAME" \
-              --notes "$legacy_notes"
-            legacy_json="$(gh release view "$TAG_NAME" --repo "$LEGACY_RELEASE_REPOSITORY" --json databaseId)"
-          fi
-          legacy_id="$(jq -r '.databaseId' <<<"$legacy_json")"
-          if [[ ! "$legacy_id" =~ ^[0-9]+$ ]]; then
-            echo "GitHub did not return a numeric legacy release ID."
-            exit 1
-          fi
-          legacy_endpoint="repos/$LEGACY_RELEASE_REPOSITORY/releases/$legacy_id"
-          gh api "$legacy_endpoint" > legacy-release.json
-          if [[ "$(jq -r '.tag_name' legacy-release.json)" != "$TAG_NAME" ]]; then
-            echo "Legacy release identity changed; refusing to update it."
-            exit 1
-          fi
-
-          # Replace latest.json only when it changed. The new file goes up under
-          # a temporary name first. Then the published file is missing only
-          # between one delete call and one rename call.
-          new_digest="sha256:$(sha256sum legacy-latest.json | cut -d ' ' -f 1)"
-          mapfile -t old_ids < <(jq -r '.assets[] | select(.name == "latest.json") | .id' legacy-release.json)
-          old_digest="$(jq -r '[.assets[] | select(.name == "latest.json")][0].digest // ""' legacy-release.json)"
-          if [[ "${#old_ids[@]}" -eq 1 && "$old_digest" == "$new_digest" ]]; then
-            echo "latest.json of $TAG_NAME in $LEGACY_RELEASE_REPOSITORY is already current."
-          else
-            staged_name="latest.json.next"
-            while read -r asset_id; do
-              [[ "$asset_id" =~ ^[0-9]+$ ]] || exit 1
-              gh api --method DELETE "repos/$LEGACY_RELEASE_REPOSITORY/releases/assets/$asset_id"
-            done < <(jq -r --arg name "$staged_name" '.assets[] | select(.name == $name) | .id' legacy-release.json)
-            curl --fail-with-body --silent --show-error \
-              --request POST \
-              --header "Accept: application/vnd.github+json" \
-              --header "Authorization: Bearer $GH_TOKEN" \
-              --header "Content-Type: application/octet-stream" \
-              --header "X-GitHub-Api-Version: 2022-11-28" \
-              --data-binary @legacy-latest.json \
-              "https://uploads.github.com/repos/$LEGACY_RELEASE_REPOSITORY/releases/$legacy_id/assets?name=$staged_name" \
-              > legacy-uploaded-manifest.json
-            staged_id="$(jq -r '.id' legacy-uploaded-manifest.json)"
-            if [[ "$(jq -r '.name' legacy-uploaded-manifest.json)" != "$staged_name" \
-               || ! "$staged_id" =~ ^[0-9]+$ ]]; then
-              echo "GitHub did not confirm the legacy updater manifest upload."
-              exit 1
-            fi
-            for asset_id in "${old_ids[@]}"; do
-              [[ "$asset_id" =~ ^[0-9]+$ ]] || exit 1
-              gh api --method DELETE "repos/$LEGACY_RELEASE_REPOSITORY/releases/assets/$asset_id"
-            done
-            gh api --method PATCH "repos/$LEGACY_RELEASE_REPOSITORY/releases/assets/$staged_id" \
-              -f name=latest.json > legacy-renamed-manifest.json
-            if [[ "$(jq -r '.name' legacy-renamed-manifest.json)" != "latest.json" ]]; then
-              echo "GitHub did not rename the legacy updater manifest to latest.json."
-              exit 1
-            fi
-          fi
-          gh api "$legacy_endpoint" > legacy-release.json
-          if ! jq -e --arg digest "$new_digest" '
-              [.assets[] | select(.name == "latest.json")]
-              | length == 1 and (.[0].digest == null or .[0].digest == $digest)
-            ' legacy-release.json > /dev/null; then
-            echo "The legacy release must have exactly one latest.json with the new content."
-            exit 1
-          fi
-
-          # Older legacy releases stay public. This release becomes the latest
-          # one, so that /releases/latest/download/latest.json serves it. A
-          # re-run of an older release must not take the mark from a newer one.
-          make_latest=true
-          if gh api "repos/$LEGACY_RELEASE_REPOSITORY/releases/latest" > legacy-latest-release.json 2> /dev/null; then
-            current_tag="$(jq -r '.tag_name' legacy-latest-release.json)"
-            if [[ "$current_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ \
-               && "$(printf '%s\n' "${current_tag#v}" "${TAG_NAME#v}" | sort -V | tail -n 1)" != "${TAG_NAME#v}" ]]; then
-              echo "::warning::The newer release $current_tag is the latest release of $LEGACY_RELEASE_REPOSITORY; $TAG_NAME stays as it is."
-              make_latest=false
-            fi
-          fi
-          gh api --method PATCH "$legacy_endpoint" \
-            -F draft=false -f make_latest="$make_latest" -f body="$legacy_notes" --silent
-          if [[ "$make_latest" == "true" ]]; then
-            for attempt in 1 2 3; do
-              latest_tag="$(gh api "repos/$LEGACY_RELEASE_REPOSITORY/releases/latest" --jq '.tag_name' || true)"
-              [[ "$latest_tag" == "$TAG_NAME" ]] && break
-              if [[ "$attempt" == "3" ]]; then
-                echo "GitHub does not mark $TAG_NAME as the latest release of $LEGACY_RELEASE_REPOSITORY."
-                exit 1
-              fi
-              sleep 5
-            done
-          fi
-
       - name: Refresh website release metadata
         # The website also self-heals from GitHub Releases on a schedule. A
         # cross-repository token scope issue must not turn a published,
         # verified desktop release into a failed release run.
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.WEBSITE_REPO_TOKEN || secrets.RELEASE_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.WEBSITE_REPO_TOKEN }}
           TAG_NAME: ${{ needs.validate-release.outputs.tag_name }}
         run: |
           set -euo pipefail

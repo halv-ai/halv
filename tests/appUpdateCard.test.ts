@@ -25,10 +25,10 @@ import type {
 const t = (source: string, values?: Record<string, string | number>) =>
   source.replace(/\{(\w+)\}/g, (_, key: string) => String(values?.[key] ?? ""));
 
-// The notes of the real 0.7.1 release (latest.json on halv-releases).
+// The notes of the real 0.7.1 release, from its latest.json.
 const NOTES_0_7_1 =
   "## What's new\n\n- Orca accounts: when Orca is installed, Halv uses the same Claude and Codex accounts as Orca. Add or switch an account in one app, and the other app follows.\n- New status bar at the bottom of the window. It shows the plan usage of each provider and the tokens Halv saved.\n- Select a provider in the status bar to see its usage windows and to switch, add, or manage accounts.\n";
-const RELEASE_URL = "https://github.com/pedr0v/halv-releases/releases/tag/v0.7.2";
+const RELEASE_URL = "https://github.com/halv-ai/halv/releases/tag/v0.7.2";
 
 const READY: AppUpdateStatus = {
   state: "ready",

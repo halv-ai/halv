@@ -45,7 +45,7 @@ test("builds complete installer-specific and generic updater targets", () => {
   const manifest = buildUpdaterManifest({
     release: releaseWithArtifacts(REQUIRED_ARTIFACTS),
     signatures: signaturesFor(REQUIRED_ARTIFACTS),
-    repository: "pedr0v/halv-releases",
+    repository: "halv-ai/halv",
     tag: "v0.1.2",
     now: () => new Date("2026-08-08T00:00:00Z"),
   });
@@ -115,7 +115,7 @@ test("prefers updater archives and portable generic installers deterministically
   const manifest = buildUpdaterManifest({
     release: releaseWithArtifacts(artifacts),
     signatures: signaturesFor(artifacts),
-    repository: "pedr0v/halv-releases",
+    repository: "halv-ai/halv",
     tag: "v0.1.2",
   });
 
@@ -137,7 +137,7 @@ test("refuses to publish a manifest missing any shipped updater target", () => {
       buildUpdaterManifest({
         release: releaseWithArtifacts(incomplete),
         signatures: signaturesFor(incomplete),
-        repository: "pedr0v/halv-releases",
+        repository: "halv-ai/halv",
         tag: "v0.1.2",
       }),
     /missing required targets: windows-x86_64-msi/,
@@ -150,7 +150,7 @@ test("rejects orphaned and malformed updater signatures", () => {
       buildUpdaterManifest({
         release: releaseWithArtifacts(REQUIRED_ARTIFACTS),
         signatures: new Map([["orphan.msi.sig", SIGNATURE]]),
-        repository: "pedr0v/halv-releases",
+        repository: "halv-ai/halv",
         tag: "v0.1.2",
       }),
     /no matching release asset/,
@@ -163,7 +163,7 @@ test("rejects orphaned and malformed updater signatures", () => {
       buildUpdaterManifest({
         release: releaseWithArtifacts(REQUIRED_ARTIFACTS),
         signatures,
-        repository: "pedr0v/halv-releases",
+        repository: "halv-ai/halv",
         tag: "v0.1.2",
       }),
     /not valid base64/,
@@ -215,27 +215,29 @@ test("release workflow keeps updater signing enabled and uses the tested builder
   const publishIndex = workflow.indexOf(
     'gh api --method PATCH "$release_endpoint" -F draft=false --silent',
   );
-  const legacyIndex = workflow.indexOf(
-    "- name: Publish latest.json for Halv 1.0.0 and older",
+  const readManifestIndex = workflow.indexOf(
+    "- name: Read published latest.json",
   );
   const refreshWebsiteIndex = workflow.indexOf(
     "- name: Refresh website release metadata",
   );
   assert.ok(publishIndex >= 0);
-  assert.ok(legacyIndex > publishIndex);
-  assert.ok(refreshWebsiteIndex > legacyIndex);
-  // Older releases stay public in both repositories.
+  assert.ok(readManifestIndex > publishIndex);
+  assert.ok(refreshWebsiteIndex > readManifestIndex);
+  // Older releases stay public.
   assert.doesNotMatch(workflow, /-F draft=true/);
   assert.doesNotMatch(workflow, /Hide older public releases/);
   assert.match(workflow, /^  RELEASE_REPOSITORY: \$\{\{ github\.repository \}\}$/m);
-  assert.match(workflow, /^  LEGACY_RELEASE_REPOSITORY: pedr0v\/halv-releases$/m);
+  // Releases publish only to this repository; the legacy one is retired.
+  assert.doesNotMatch(workflow, /LEGACY_RELEASE_REPOSITORY/);
+  assert.doesNotMatch(workflow, /RELEASE_REPO_TOKEN/);
   assert.doesNotMatch(workflow, /owner: pedr0v/);
   // The release re-checks the latest mark after publication.
   const latestIndex = workflow.indexOf(
     "- name: Make sure that this release is the latest one",
   );
   assert.ok(latestIndex > publishIndex);
-  assert.ok(legacyIndex > latestIndex);
+  assert.ok(readManifestIndex > latestIndex);
   // The SBOM tool gets no token and runs after the keychain is gone.
   const sbomUses = workflow.match(/uses: anchore\/sbom-action@[0-9a-f]{40}/g) ?? [];
   const emptyTokens = workflow.match(/^          github-token: ""$/gm) ?? [];
@@ -249,10 +251,7 @@ test("release workflow keeps updater signing enabled and uses the tested builder
   assert.match(workflow, /repos\/\$WEBSITE_REPOSITORY\/dispatches/);
   const websiteStep = workflow.slice(refreshWebsiteIndex);
   assert.match(websiteStep, /continue-on-error: true/);
-  assert.match(
-    websiteStep,
-    /secrets\.WEBSITE_REPO_TOKEN \|\| secrets\.RELEASE_REPO_TOKEN/,
-  );
+  assert.match(websiteStep, /GH_TOKEN: \$\{\{ secrets\.WEBSITE_REPO_TOKEN \}\}/);
   assert.doesNotMatch(workflow, /def infer_platforms\(/);
 });
 
@@ -283,7 +282,7 @@ test("manifest builder CLI writes the validated release file used by CI", (conte
       "--signatures",
       signaturesPath,
       "--repository",
-      "pedr0v/halv-releases",
+      "halv-ai/halv",
       "--tag",
       "v0.1.2",
       "--output",

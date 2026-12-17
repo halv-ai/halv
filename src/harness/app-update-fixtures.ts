@@ -8,7 +8,7 @@ import { FIXED_VISUAL_NOW, type AppUpdateHarnessState } from "./states.ts";
 
 const CURRENT_VERSION = "0.7.1";
 const NEXT_VERSION = "0.7.2";
-const RELEASE_URL = `https://github.com/pedr0v/halv-releases/releases/tag/v${NEXT_VERSION}`;
+const RELEASE_URL = `https://github.com/halv-ai/halv/releases/tag/v${NEXT_VERSION}`;
 // The shape of a real latest.json note: a heading and bullet lines.
 const NOTES = [
   "## What's new",

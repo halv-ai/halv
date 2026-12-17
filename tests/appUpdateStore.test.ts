@@ -33,7 +33,7 @@ const READY: AppUpdateStatus = {
   state: "ready",
   version: "0.7.2",
   notes: null,
-  releaseUrl: "https://github.com/pedr0v/halv-releases/releases/tag/v0.7.2",
+  releaseUrl: "https://github.com/halv-ai/halv/releases/tag/v0.7.2",
 };
 
 function installTransport(invoke: Invoke) {
