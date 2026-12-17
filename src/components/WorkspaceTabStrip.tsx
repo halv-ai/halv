@@ -241,7 +241,6 @@ export function WorkspaceTabStrip({
     const tab = tabs.find((item) => item.key === renameRequest.key);
     if (tab?.renamable && onRename && !tab.closing) setRenamingKey(tab.key);
     // Only a new request starts a rename.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [renameRequest?.key, renameRequest?.nonce]);
 
   function focusTab(key: string) {

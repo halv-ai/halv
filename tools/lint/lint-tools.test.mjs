@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { dirname, join, resolve } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { addedEntries } from "./baseline-guard.mjs";
+import { collect, diffBaselines, lineHash } from "./lint.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "../..");
+
+const baseline = (entries) => ({ version: 1, entries });
+const A = lineHash("const a = value as string;");
+const B = lineHash("useEffect(() => run(), []);");
+
+test("the guard accepts the same baseline, a lower count and a dropped entry", () => {
+  const base = baseline({ "src/a.ts": { r1: { [A]: 2 } }, "src/b.ts": { r2: { [B]: 1 } } });
+  assert.deepEqual(addedEntries(base, base), []);
+  assert.deepEqual(addedEntries(base, baseline({ "src/a.ts": { r1: { [A]: 1 } } })), []);
+  assert.deepEqual(addedEntries(base, baseline({})), []);
+});
+
+test("the guard refuses a new file, a new rule and a raised count", () => {
+  const base = baseline({ "src/a.ts": { r1: { [A]: 1 } } });
+  assert.deepEqual(addedEntries(base, baseline({ "src/a.ts": { r1: { [A]: 1 } }, "src/new.ts": { r1: { [A]: 1 } } })), [
+    { file: "src/new.ts", rule: "r1", hash: A, base: 0, head: 1 },
+  ]);
+  assert.deepEqual(addedEntries(base, baseline({ "src/a.ts": { r1: { [A]: 1 }, r2: { [A]: 1 } } })), [
+    { file: "src/a.ts", rule: "r2", hash: A, base: 0, head: 1 },
+  ]);
+  assert.deepEqual(addedEntries(base, baseline({ "src/a.ts": { r1: { [A]: 2 } } })), [
+    { file: "src/a.ts", rule: "r1", hash: A, base: 1, head: 2 },
+  ]);
+});
+
+test("the guard refuses a swapped violation even when the total goes down", () => {
+  const base = baseline({ "src/a.ts": { r1: { [A]: 3 } } });
+  const head = baseline({ "src/a.ts": { r1: { [B]: 1 } } });
+  assert.deepEqual(addedEntries(base, head), [{ file: "src/a.ts", rule: "r1", hash: B, base: 0, head: 1 }]);
+});
+
+test("the guard rejects a malformed baseline", () => {
+  assert.throws(() => addedEntries(baseline({}), { entries: {} }), /version 1/);
+  assert.throws(() => addedEntries(baseline({}), baseline({ "src/a.ts": { r1: { [A]: 0 } } })), /positive whole count/);
+  assert.throws(() => addedEntries(baseline({}), baseline({ "src/a.ts": { r1: [A] } })), /fingerprints to counts/);
+});
+
+const result = (file, source, messages) => ({ filePath: join(root, file), source, messages });
+const error = (ruleId, line, column = 1) => ({ ruleId, line, column, severity: 2, message: `${ruleId} broke` });
+
+test("a fingerprint follows the line text, not its position", () => {
+  const before = collect([result("src/a.ts", "x;\nconst a = value as string;\n", [error("r1", 2, 11)])], () => "");
+  const moved = collect([result("src/a.ts", "x;\ny;\n\n  const a = value as string;\n", [error("r1", 4, 13)])], () => "");
+  assert.deepEqual(before.baseline, moved.baseline);
+  assert.deepEqual(diffBaselines(before.baseline, moved.baseline), { added: [], fixed: [] });
+});
+
+test("an edited line with a recorded violation counts as a new violation", () => {
+  const before = collect([result("src/a.ts", "const a = value as string;\n", [error("r1", 1)])], () => "");
+  const edited = collect([result("src/a.ts", "const b = value as string;\n", [error("r1", 1)])], () => "");
+  const { added, fixed } = diffBaselines(before.baseline, edited.baseline);
+  assert.equal(added.length, 1);
+  assert.equal(fixed.length, 1);
+  assert.deepEqual(addedEntries(before.baseline, edited.baseline).length, 1);
+});
+
+test("identical lines count each violation", () => {
+  const source = "f(x as string);\nf(x as string);\n";
+  const { baseline: b } = collect([result("src/a.ts", source, [error("r1", 1), error("r1", 2)])], () => "");
+  assert.deepEqual(b.entries, { "src/a.ts": { r1: { [lineHash("f(x as string);")]: 2 } } });
+  const one = collect([result("src/a.ts", source, [error("r1", 1)])], () => "").baseline;
+  assert.deepEqual(diffBaselines(b, one).fixed.length, 1);
+  assert.deepEqual(diffBaselines(one, b).added.length, 1);
+});
+
+test("parse errors, inline config comments and warnings are never recorded", () => {
+  const { baseline: b, unrecordable } = collect([result("src/a.ts", "x\n", [
+    { ruleId: null, fatal: true, severity: 2, line: 1, column: 1, message: "Parsing error" },
+    { ruleId: null, severity: 1, line: 1, column: 1, message: "has no effect because you have 'noInlineConfig'" },
+    { ruleId: "r1", severity: 1, line: 1, column: 1, message: "a warning" },
+  ])], () => "");
+  assert.deepEqual(b.entries, {});
+  assert.equal(unrecordable.length, 3);
+});
+
+test("the real config turns an eslint-disable comment into a problem", async () => {
+  const { ESLint } = await import("eslint");
+  const eslint = new ESLint({ cwd: root });
+  const [lintResult] = await eslint.lintText("// eslint-disable-next-line no-unused-vars\nexport const a = 1;\n", {
+    filePath: join(root, "tools/lint/probe.mjs"),
+  });
+  const { unrecordable } = collect([lintResult], () => "");
+  assert.equal(unrecordable.length, 1);
+  assert.match(unrecordable[0].message, /noInlineConfig/);
+});
+
+test("the guard command passes a shrinking baseline and fails a new entry", async () => {
+  const { execFileSync, spawnSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "halv-lint-guard-"));
+  const write = (name, value) => {
+    const path = join(dir, name);
+    writeFileSync(path, JSON.stringify(value));
+    return path;
+  };
+  const guard = join(here, "baseline-guard.mjs");
+  const base = write("base.json", baseline({ "src/a.ts": { r1: { [A]: 2 } } }));
+  const smaller = write("smaller.json", baseline({ "src/a.ts": { r1: { [A]: 1 } } }));
+  const swapped = write("swapped.json", baseline({ "src/a.ts": { r1: { [B]: 1 } } }));
+  execFileSync(process.execPath, [guard, base, smaller]);
+  execFileSync(process.execPath, [guard, join(dir, "missing.json"), smaller]);
+  const refused = spawnSync(process.execPath, [guard, base, swapped], { encoding: "utf8" });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /adds 1 violation/);
+});

@@ -1,0 +1,2783 @@
+{
+  "version": 1,
+  "entries": {
+    "src/App.tsx": {
+      "@typescript-eslint/no-floating-promises": {
+        "32acda8014e7c927": 1,
+        "435d9be1e20743eb": 1
+      },
+      "@typescript-eslint/no-unused-vars": {
+        "0a2539ec40eb1a6d": 1,
+        "16da3b2dfbed2e6e": 1,
+        "2809c08862e4790a": 1,
+        "290e43a91fe694ca": 1,
+        "36995b03df18bce8": 1,
+        "44bb9a034b8bca90": 1,
+        "73a554b41c120885": 1,
+        "81e5d43d48186416": 1,
+        "85fa3a573054838f": 1,
+        "cdbc9cc92053dbb4": 1,
+        "d2ddfdbf8ca5106f": 1,
+        "ec8e29c650d1a709": 1
+      },
+      "@typescript-eslint/require-await": {
+        "060c84678313dcb1": 1,
+        "f78cf3b2e5d6d093": 1
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "b0776d262a81156d": 1,
+        "bd99fd918a66fbc5": 1
+      },
+      "@typescript-eslint/unbound-method": {
+        "04f214f6edb7a9c7": 1,
+        "1c9e75350c77d7be": 1,
+        "1cf3b138255373b6": 1,
+        "247a3306d9a26b33": 1,
+        "26c58f7e8138c3a0": 1,
+        "2caab595b677814c": 1,
+        "3218932fdadd5267": 1,
+        "32268ea60ece3b41": 1,
+        "3e42d6233c5e7046": 1,
+        "ae45325fdc51700b": 1,
+        "dfa9a2ad8d5b0831": 1,
+        "dff4f718daaf8a83": 1,
+        "e5c491ea5adefc76": 1,
+        "e728a3e7166ec2bc": 1
+      },
+      "react-hooks/exhaustive-deps": {
+        "245843abef9e72e7": 1,
+        "27c7e19d1e112eea": 7,
+        "3940754bc4d8fde9": 1,
+        "4233905be859be67": 1,
+        "475d86b430e96452": 1,
+        "590dd8f8e2820c5f": 1,
+        "5af9a6419d927d62": 6,
+        "6e6eea905f71e10c": 1,
+        "7f054fd56f39edab": 1,
+        "add9c0e2555fb579": 1,
+        "b0420ce9a5b83acc": 1,
+        "c4f6edc806e01e40": 1,
+        "dde43669884d0aaf": 1,
+        "f0420d2dc3cb92ff": 1
+      }
+    },
+    "src/accountRestart.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "16275302c3269033": 1
+      },
+      "@typescript-eslint/no-unused-vars": {
+        "118dfe6d206820b8": 1
+      }
+    },
+    "src/agentAutoContinue.ts": {
+      "@typescript-eslint/no-unsafe-argument": {
+        "17a728f7a8d4429a": 2
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "17a728f7a8d4429a": 3,
+        "fd65249b54697e34": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "17a728f7a8d4429a": 5,
+        "7eba3d4b90703e92": 3,
+        "904e5c76b9e88944": 2,
+        "e5b418fd5aec7313": 4
+      }
+    },
+    "src/agentSessions.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "021fb596db81e6d0": 1,
+        "4fdf041bf168e88a": 1,
+        "c591ab77a48e7f41": 1
+      },
+      "@typescript-eslint/no-unused-vars": {
+        "765edcf7d03b4358": 1
+      },
+      "@typescript-eslint/switch-exhaustiveness-check": {
+        "05707705b9fe6f63": 1
+      }
+    },
+    "src/analytics.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "0b0d9aa90f09e083": 1
+      }
+    },
+    "src/clipboard.ts": {
+      "@typescript-eslint/no-deprecated": {
+        "323e6364b84b030e": 1
+      }
+    },
+    "src/components/AccountGate.tsx": {
+      "@typescript-eslint/no-deprecated": {
+        "a36a7514b9110d1f": 1,
+        "f3facc547166758b": 1
+      }
+    },
+    "src/components/AccountRestartChip.tsx": {
+      "@typescript-eslint/unbound-method": {
+        "cd75419d90048ff6": 2
+      }
+    },
+    "src/components/AccountSwapNotice.tsx": {
+      "@typescript-eslint/unbound-method": {
+        "77cb4572add45520": 2,
+        "85d600c6b192d8d6": 1,
+        "bbba9427081b3766": 1
+      }
+    },
+    "src/components/AgentGlyph.tsx": {
+      "@typescript-eslint/no-redundant-type-constituents": {
+        "5b5a77bacc7a818c": 1
+      }
+    },
+    "src/components/AgentSessionsPanel.tsx": {
+      "react-hooks/exhaustive-deps": {
+        "5007c15532fd8e55": 1
+      }
+    },
+    "src/components/AppUpdateCard.tsx": {
+      "@typescript-eslint/unbound-method": {
+        "67b80f44be526a91": 1,
+        "9bfbe183491dcd14": 1
+      }
+    },
+    "src/components/AutomationsPanel.tsx": {
+      "react-hooks/exhaustive-deps": {
+        "3531216f6648853d": 1
+      }
+    },
+    "src/components/ChatComposer.tsx": {
+      "@typescript-eslint/no-deprecated": {
+        "2fd64106ba05876a": 1,
+        "6cd3c291d3e656bb": 1
+      },
+      "react-hooks/exhaustive-deps": {
+        "1d6a967afd59e53f": 1,
+        "72a7798932834774": 1,
+        "79dd0434c50e7843": 1
+      }
+    },
+    "src/components/CommandPaletteDialog.tsx": {
+      "react-hooks/exhaustive-deps": {
+        "71a49b9ddcdb4fae": 1
+      }
+    },
+    "src/components/ConnectGate.tsx": {
+      "@typescript-eslint/no-deprecated": {
+        "6bf03bd170f7f984": 1,
+        "81503c1db7089bac": 1
+      },
+      "@typescript-eslint/no-unused-vars": {
+        "eaa3879146d4afa4": 1
+      }
+    },
+    "src/components/DiffRail.tsx": {
+      "@typescript-eslint/unbound-method": {
+        "0b8adeb310b43f29": 1,
+        "ae45325fdc51700b": 1
+      },
+      "react-hooks/exhaustive-deps": {
+        "1b8ae999811e83ff": 1
+      }
+    },
+    "src/components/DiffReviewLine.tsx": {
+      "@typescript-eslint/unbound-method": {
+        "0b8adeb310b43f29": 1
+      }
+    },
+    "src/components/ExtensionsPanel.tsx": {
+      "react-hooks/exhaustive-deps": {
+        "5af9a6419d927d62": 1,
+        "8a955e9d4cc2024d": 1
+      }
+    },
+    "src/components/HalvCloudCard.tsx": {
+      "@typescript-eslint/no-deprecated": {
+        "0e5dcfca84155929": 1
+      },
+      "react-hooks/exhaustive-deps": {
+        "139448785df7af3d": 1
+      }
+    },
+    "src/components/ImportSessionsDialog.tsx": {
+      "react-hooks/exhaustive-deps": {
+        "943a2fcf7af5029b": 2
+      }
+    },
+    "src/components/KeyboardShortcutsPanel.tsx": {
+      "@typescript-eslint/no-unused-vars": {
+        "8cc3c0b86a4df78c": 1
+      }
+    },
+    "src/components/LocalEnvironmentsPanel.tsx": {
+      "react-hooks/exhaustive-deps": {
+        "3bdeeb9bbd5746a6": 1
+      }
+    },
+    "src/components/MarkdownMessage.tsx": {
+      "@typescript-eslint/no-base-to-string": {
+        "e6e5494879b7b5e8": 1
+      }
+    },
+    "src/components/MessageList.tsx": {
+      "@typescript-eslint/no-unsafe-argument": {
+        "ef371b55746ef8d4": 1
+      },
+      "@typescript-eslint/unbound-method": {
+        "0b8adeb310b43f29": 1
+      },
+      "react-hooks/exhaustive-deps": {
+        "17c582fa73db9563": 1,
+        "27c7e19d1e112eea": 1,
+        "7e4669671723826c": 1,
+        "c586f87c45fa7bce": 1
+      }
+    },
+    "src/components/MobileConnect.tsx": {
+      "@typescript-eslint/unbound-method": {
+        "e02af90ca6266999": 1
+      }
+    },
+    "src/components/ProjectTree.tsx": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "94a36af76b0c7595": 1
+      },
+      "@typescript-eslint/unbound-method": {
+        "15a24ab03127a350": 1,
+        "15cbb6d87eb26dd7": 1,
+        "966675d5ca75bfb5": 1
+      }
+    },
+    "src/components/ProjectTreeDialogs.tsx": {
+      "@typescript-eslint/no-deprecated": {
+        "5dcf93df20a20b50": 1
+      },
+      "react-hooks/exhaustive-deps": {
+        "27c7e19d1e112eea": 2
+      }
+    },
+    "src/components/SavingsPanel.tsx": {
+      "@typescript-eslint/no-unused-vars": {
+        "530c3337164d7d85": 1,
+        "5f10bc1402dbeee4": 1,
+        "f4de6b56419ac922": 1
+      }
+    },
+    "src/components/SettingsConnections.tsx": {
+      "@typescript-eslint/unbound-method": {
+        "89a286ebf09254ed": 3,
+        "dfa9a2ad8d5b0831": 1,
+        "f196bfcecfff295d": 1
+      },
+      "react-hooks/exhaustive-deps": {
+        "e052090ee7a06d30": 1
+      }
+    },
+    "src/components/SettingsPanel.tsx": {
+      "@typescript-eslint/no-deprecated": {
+        "1e1dd5f45fa459cb": 1,
+        "6bf03bd170f7f984": 1,
+        "855654135648e193": 1,
+        "d2f247e27793c149": 1
+      },
+      "@typescript-eslint/no-unused-vars": {
+        "824d218ca5828229": 1,
+        "abaf8bce3669e21a": 1,
+        "cd027ebcf2ebb1ba": 1
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "33dcdc2f98bbd6f6": 1
+      }
+    },
+    "src/components/StatusBar.tsx": {
+      "@typescript-eslint/restrict-template-expressions": {
+        "9564247129f87913": 1
+      }
+    },
+    "src/components/SubscriptionPlans.tsx": {
+      "@typescript-eslint/switch-exhaustiveness-check": {
+        "29ed5331c2dc2d48": 2
+      },
+      "react-hooks/exhaustive-deps": {
+        "97c6cfb5207dfdb8": 1
+      }
+    },
+    "src/components/TaskBoard.tsx": {
+      "@typescript-eslint/unbound-method": {
+        "85d600c6b192d8d6": 1
+      }
+    },
+    "src/components/TerminalLimitCard.tsx": {
+      "@typescript-eslint/unbound-method": {
+        "1c7c0384bb02a706": 1,
+        "ba56a5cbc61aae6e": 1
+      }
+    },
+    "src/components/TerminalPane.tsx": {
+      "@typescript-eslint/no-redundant-type-constituents": {
+        "01bde6f9ca7937ab": 1
+      },
+      "@typescript-eslint/unbound-method": {
+        "ae45325fdc51700b": 1
+      },
+      "prefer-const": {
+        "1fae14aabe2c544a": 1
+      },
+      "react-hooks/exhaustive-deps": {
+        "e4ce7c0188b74d91": 1
+      }
+    },
+    "src/components/TerminalPanel.tsx": {
+      "@typescript-eslint/no-redundant-type-constituents": {
+        "01bde6f9ca7937ab": 1,
+        "af026ba0f2aa8079": 1
+      },
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "a6c894e02125cb37": 1
+      },
+      "@typescript-eslint/no-unused-vars": {
+        "ae2c33fc309c1812": 1,
+        "fa25f3b482a4f1a0": 1
+      },
+      "@typescript-eslint/require-await": {
+        "060c84678313dcb1": 1,
+        "b4d81f324dbde6bf": 1
+      },
+      "@typescript-eslint/unbound-method": {
+        "ae45325fdc51700b": 1
+      },
+      "react-hooks/exhaustive-deps": {
+        "4a8d8e22c6c17390": 1,
+        "5af9a6419d927d62": 1,
+        "abf85d9d324fbeed": 1,
+        "e2af6bc2a4e22207": 1,
+        "eee3846e50990a82": 1
+      }
+    },
+    "src/components/TokenActivityGrid.tsx": {
+      "@typescript-eslint/restrict-template-expressions": {
+        "855f7e0cf5375a65": 1
+      }
+    },
+    "src/components/WorkspaceTabContextMenu.tsx": {
+      "react-hooks/exhaustive-deps": {
+        "27c7e19d1e112eea": 1
+      }
+    },
+    "src/components/WorkspaceTabHoverCard.tsx": {
+      "react-hooks/exhaustive-deps": {
+        "241562942455baf0": 1
+      }
+    },
+    "src/components/WorkspaceTabStrip.tsx": {
+      "react-hooks/exhaustive-deps": {
+        "e3fe0f8c2ea9a422": 1
+      }
+    },
+    "src/conversationTurnStore.ts": {
+      "@typescript-eslint/restrict-template-expressions": {
+        "9a145f40af4824a9": 1
+      }
+    },
+    "src/credentialProfiles.ts": {
+      "@typescript-eslint/no-redundant-type-constituents": {
+        "f3baab079704c8ad": 2
+      }
+    },
+    "src/harness/marketing-terminal-scenes.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "c2475bf8a7e5da2b": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "1c92a46285ab9ebd": 1
+      }
+    },
+    "src/harness/mock-ipc.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "3614fbc8901bc666": 1,
+        "9284ecdd5c5da8f3": 1,
+        "c17be68cc9ac09cf": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "f7b2813aad430b76": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "1f98cc2b8519d16e": 1,
+        "afc456059363bf22": 1,
+        "bf6e8fac8f434960": 1,
+        "db9d55d6c9f5d035": 1,
+        "f1b88024b4c3f7fb": 1
+      },
+      "@typescript-eslint/only-throw-error": {
+        "b0d5e25fa39c8765": 1,
+        "bd188483a57b6491": 1,
+        "c0f18b4ed4102d13": 1
+      },
+      "@typescript-eslint/prefer-promise-reject-errors": {
+        "19a5983440e916dd": 1,
+        "36c835d9c0667e68": 1,
+        "42732dbd71329a82": 1,
+        "69b80b60a7d966e9": 1,
+        "9d5e14c6c62f439d": 4,
+        "9f08e972dc501867": 1,
+        "af2bf97739becc59": 1,
+        "c86d11b92a2a174d": 1,
+        "d97ffc32cd5d3aa9": 1,
+        "df59f20d0cfd3ee3": 1
+      },
+      "@typescript-eslint/require-await": {
+        "15d097809933d32d": 1
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "5b80d24b281ece0f": 1
+      },
+      "@typescript-eslint/switch-exhaustiveness-check": {
+        "03d52a6db62f60cc": 1,
+        "a22da729190a6803": 1
+      }
+    },
+    "src/harness/tray-preview.tsx": {
+      "@typescript-eslint/no-unused-vars": {
+        "9abf3e6700d98954": 1
+      }
+    },
+    "src/i18n/messages.ts": {
+      "@typescript-eslint/no-unsafe-member-access": {
+        "d2c78fdfece260de": 1
+      }
+    },
+    "src/ipc.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "c0c1a2a9a6c009ca": 1
+      },
+      "@typescript-eslint/no-unused-vars": {
+        "821848c1b797e4b7": 1
+      }
+    },
+    "src/main.tsx": {
+      "@typescript-eslint/no-unused-vars": {
+        "9abf3e6700d98954": 1
+      }
+    },
+    "src/notifications.ts": {
+      "@typescript-eslint/unbound-method": {
+        "0e6a78ebabd9196b": 1,
+        "ad5964a49c348a99": 1,
+        "e7a10c606e01d242": 1
+      }
+    },
+    "src/projectTreeState.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "cdff9f0a08820788": 1
+      }
+    },
+    "src/providerPlanWindows.ts": {
+      "@typescript-eslint/no-unused-vars": {
+        "31548f93d1a0b03d": 1
+      }
+    },
+    "src/taskBoard.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "591c637df95258ec": 2
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "32a3f6f7184bc5bf": 2,
+        "45d4199449e3fe66": 1,
+        "4748bd9a09d90c44": 1,
+        "591c637df95258ec": 2,
+        "cca34a63f84a6f64": 1,
+        "e31b1f6f41c1c970": 1
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "32a3f6f7184bc5bf": 2
+      }
+    },
+    "src/terminalAdoption.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "5dcf444fb3de119a": 1
+      }
+    },
+    "src/terminalClose.ts": {
+      "@typescript-eslint/only-throw-error": {
+        "d19eef72a171505e": 2
+      }
+    },
+    "src/terminalComposition.ts": {
+      "@typescript-eslint/no-deprecated": {
+        "46cd863338e46569": 1,
+        "dd884d6f9921d0fe": 1
+      }
+    },
+    "src/terminalInput.ts": {
+      "@typescript-eslint/prefer-promise-reject-errors": {
+        "54235d73c91d4f8e": 1
+      }
+    },
+    "src/terminalLimitContinue.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "4913bd1352badbfb": 1,
+        "60620993b8ee39cb": 1
+      }
+    },
+    "src/terminalPaneReconcile.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "acaa16b577b6065d": 1
+      }
+    },
+    "src/tray/TrayPanel.tsx": {
+      "@typescript-eslint/consistent-type-imports": {
+        "9abf3e6700d98954": 1
+      }
+    },
+    "src/tray/main.tsx": {
+      "@typescript-eslint/no-unused-vars": {
+        "195c97e22ca18e0c": 1
+      }
+    },
+    "src/useAccountAutoRotation.ts": {
+      "@typescript-eslint/unbound-method": {
+        "586e166ab8a233c6": 1,
+        "852fe15b76304d87": 1
+      }
+    },
+    "src/useTerminalLimitRunner.ts": {
+      "@typescript-eslint/require-await": {
+        "4b15225df9301903": 1
+      }
+    },
+    "tests/accountAutoRotation.test.ts": {
+      "@typescript-eslint/require-await": {
+        "7aa063e1f39892c0": 1,
+        "df38b3a5edf09f9f": 2,
+        "f54d61187fa132ab": 1
+      },
+      "prefer-const": {
+        "491bf32c3b596d3c": 1
+      }
+    },
+    "tests/accountRestart.test.ts": {
+      "@typescript-eslint/only-throw-error": {
+        "f1b4c4bd77d6fd91": 1
+      },
+      "@typescript-eslint/require-await": {
+        "08615574236fdca6": 1,
+        "0aa5abbaaaf133b7": 1,
+        "14a8725e4bedbcf9": 1,
+        "223deb7f4d02dea5": 1,
+        "24f7c5cfe84d5f2f": 1,
+        "2925bfe8cd8847ca": 4,
+        "5687d1d3ba5a8b1c": 1,
+        "6b8726c51f0c046d": 1,
+        "869132815c8fbad7": 1,
+        "901475eda372b483": 1,
+        "92fefca74ba58348": 1,
+        "9c08b4844d55b4c4": 1,
+        "ad24b084db9525f0": 1,
+        "cb5d874538e60592": 1,
+        "e26413deaf6f5c1a": 1,
+        "f1b4c4bd77d6fd91": 1,
+        "f556357d088b2353": 1,
+        "f6c1513ab9a7c20a": 1
+      }
+    },
+    "tests/accountWallet.test.ts": {
+      "@typescript-eslint/require-await": {
+        "1f5fe4cf04e8ec12": 1,
+        "3ca7b1647ab98c40": 2
+      }
+    },
+    "tests/agentHandoff.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "9a105eaaf40b005e": 1,
+        "dde44124f1ee421c": 1
+      }
+    },
+    "tests/agentSessionAccount.test.ts": {
+      "@typescript-eslint/no-unsafe-member-access": {
+        "d21f2448575ba3b5": 1
+      },
+      "@typescript-eslint/require-await": {
+        "1f5fe4cf04e8ec12": 1,
+        "c035770651d9fb9c": 1
+      }
+    },
+    "tests/agentSessionStoreRefresh.test.ts": {
+      "@typescript-eslint/require-await": {
+        "1da5769a1ea4fdf4": 1,
+        "1dd3ff3af0beaf1a": 1,
+        "24cccb6feb1b6e74": 1,
+        "29902e2d6b62a05c": 1,
+        "313eaa4b8c2f9077": 1,
+        "3fe1f32c8cb5fb42": 1,
+        "6063acf55fbb9b8f": 2,
+        "6280982bc27d5372": 1,
+        "71b79e43770335e1": 2,
+        "869132815c8fbad7": 1,
+        "8c96cef2cecf888e": 1,
+        "92c9e570b5bdb9de": 2,
+        "a77af3b329fa5812": 1,
+        "bb62d0bfbb539424": 1,
+        "cf54f22a2f265312": 1,
+        "cff05ecd7d476e48": 1,
+        "ef7c7419bd910273": 1,
+        "f41047cb41ab63ce": 2
+      }
+    },
+    "tests/agentSessions.test.ts": {
+      "@typescript-eslint/require-await": {
+        "1da5769a1ea4fdf4": 1,
+        "4448a2e7e21a2be4": 1,
+        "5097558ffbd7deb3": 1,
+        "611a1b630451f20d": 1,
+        "65fea66b1ecc1aef": 2,
+        "719cab0d77d4648e": 1,
+        "71b79e43770335e1": 1,
+        "76ddcb6ba8619885": 1,
+        "8414c85f840b88c8": 1,
+        "92c9e570b5bdb9de": 1,
+        "95ef1a79598044a3": 1,
+        "989eac8606532f60": 1,
+        "c35e08f8d37b777e": 1,
+        "c697089999a208a0": 1,
+        "e3a94b73edddb089": 1
+      }
+    },
+    "tests/analytics.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "6bcb4cb1b8eb4186": 1
+      },
+      "@typescript-eslint/require-await": {
+        "12a43fdffc140460": 1,
+        "1f5fe4cf04e8ec12": 2,
+        "8374b99acae2a171": 1,
+        "9c96d4e86a85abd3": 1,
+        "cb45574b73f75bfe": 1,
+        "d54a4af39e6fe797": 1
+      }
+    },
+    "tests/analyticsConsent.test.ts": {
+      "@typescript-eslint/no-unused-vars": {
+        "e6042475082817d7": 1
+      },
+      "@typescript-eslint/require-await": {
+        "1f5fe4cf04e8ec12": 2,
+        "cb45574b73f75bfe": 1,
+        "e6042475082817d7": 1
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "aa0e2e5347a8d5aa": 1,
+        "da43407f6b6107fb": 2
+      }
+    },
+    "tests/appUpdateStore.test.ts": {
+      "@typescript-eslint/only-throw-error": {
+        "d2feae753d132e87": 1
+      },
+      "@typescript-eslint/require-await": {
+        "1c607fdab024d95b": 2,
+        "3ca7b1647ab98c40": 3,
+        "5bdb9b828bef7f0c": 1,
+        "8db82b61821f8db8": 1,
+        "9c96d4e86a85abd3": 1
+      }
+    },
+    "tests/attachments.test.ts": {
+      "@typescript-eslint/require-await": {
+        "cb073e2dcd3ab2be": 1
+      }
+    },
+    "tests/billingActivation.test.ts": {
+      "@typescript-eslint/require-await": {
+        "90a114e9fe1e3364": 3,
+        "91a45f97a60a4f8a": 2
+      }
+    },
+    "tests/briefSharing.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "e25d7133a25f81dd": 1,
+        "e7faa8836b4097dc": 1
+      },
+      "@typescript-eslint/require-await": {
+        "129e2e303b7807bb": 1,
+        "1f5fe4cf04e8ec12": 1,
+        "2b0b283be872c6e0": 1,
+        "34e0891ad522553c": 2,
+        "53c19e6bdfa2d919": 1,
+        "7021eb49c1be5132": 1,
+        "e7faa8836b4097dc": 1,
+        "e8c0ac7cdc2917b8": 1
+      }
+    },
+    "tests/capabilities.test.ts": {
+      "@typescript-eslint/no-unsafe-call": {
+        "590770bcbbfff600": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "590770bcbbfff600": 1
+      }
+    },
+    "tests/chatComposerEmptyModels.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "dde44124f1ee421c": 1
+      },
+      "@typescript-eslint/require-await": {
+        "1c28aea563b4a87e": 1,
+        "3269b31810858f63": 1,
+        "73a2827dbee1d23b": 1,
+        "fd3750ef616dbf29": 1
+      }
+    },
+    "tests/chatErrorVisit.test.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "1e3e3f8975ace5da": 1,
+        "29759b7cccee4c97": 1,
+        "3c42e7cba08aa43f": 1,
+        "4435aa8c5788df11": 1,
+        "4e3c3cb9d6155357": 1,
+        "57db1da2f5aea640": 1,
+        "8698b2e51a28f1c2": 3,
+        "9443d6ee1cbea554": 1,
+        "98f8d2c9995d6704": 1,
+        "b3b592b797ed5cb5": 1,
+        "ba3f19873a0fbfcc": 1,
+        "e81618f530e23dea": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "13fb7d17107a99ec": 1,
+        "1e3e3f8975ace5da": 1,
+        "29759b7cccee4c97": 1,
+        "3c42e7cba08aa43f": 1,
+        "41efe2131b1cd6bb": 1,
+        "4435aa8c5788df11": 1,
+        "4e3c3cb9d6155357": 1,
+        "57db1da2f5aea640": 1,
+        "57dbe19628990df0": 2,
+        "6f8d7e1d50f850c1": 1,
+        "832acdf84c0b7591": 2,
+        "867a47e1f2088ba4": 1,
+        "92559a567c0ee613": 1,
+        "9443d6ee1cbea554": 1,
+        "98f8d2c9995d6704": 1,
+        "9e3016aa4b220c88": 2,
+        "9ee68fdb2cf78dc6": 1,
+        "b3b592b797ed5cb5": 1,
+        "ba3f19873a0fbfcc": 1,
+        "be55ed8293f2e38c": 1,
+        "e81618f530e23dea": 1,
+        "ef84d3964f290f99": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "13fb7d17107a99ec": 1,
+        "29759b7cccee4c97": 1,
+        "380698cab8b6015f": 1,
+        "485be1de5d107660": 1,
+        "57db1da2f5aea640": 1,
+        "57dbe19628990df0": 2,
+        "6f8d7e1d50f850c1": 2,
+        "832acdf84c0b7591": 2,
+        "867a47e1f2088ba4": 1,
+        "8f7a56bc464a9388": 1,
+        "92559a567c0ee613": 1,
+        "996cf89687a8e4a2": 1,
+        "9e3016aa4b220c88": 2,
+        "9ee68fdb2cf78dc6": 1,
+        "ba3f19873a0fbfcc": 1,
+        "be55ed8293f2e38c": 2,
+        "e81618f530e23dea": 1,
+        "ef84d3964f290f99": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "41efe2131b1cd6bb": 1,
+        "6f8d7e1d50f850c1": 1,
+        "832acdf84c0b7591": 1,
+        "996cf89687a8e4a2": 1,
+        "be55ed8293f2e38c": 1
+      },
+      "@typescript-eslint/require-await": {
+        "71e584dd691d87ba": 1,
+        "722cc775e03c4291": 1,
+        "7debb587ead47ee0": 1,
+        "88ffd44acf6536ce": 1,
+        "b9ad9a8d16aeb3a2": 1,
+        "d3472780e0949ec5": 1
+      }
+    },
+    "tests/chatQueueAdmission.test.ts": {
+      "@typescript-eslint/no-unsafe-argument": {
+        "95d5fd4b0e396954": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "03e39b8bf16898f9": 1,
+        "11d976d109c3d1f0": 1,
+        "2a89f44315552d8a": 1,
+        "4e97c2a1266d4fc5": 1,
+        "6d23d4904e2269d8": 1,
+        "8398eeb442ee4b94": 4,
+        "9443d6ee1cbea554": 1,
+        "b4a65a91a851d523": 1,
+        "e81618f530e23dea": 1,
+        "f0cbe3ab7fd4101b": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "170806d6ee6fa9cb": 1,
+        "22ac39a1e8c69da9": 3,
+        "2a89f44315552d8a": 1,
+        "337ab9e462619668": 1,
+        "6d23d4904e2269d8": 1,
+        "7966561dbf4b7f76": 1,
+        "832acdf84c0b7591": 2,
+        "8fa7f1705250c376": 1,
+        "9443d6ee1cbea554": 1,
+        "a7c5b20d5abe0c6f": 1,
+        "ca5e347217190be4": 1,
+        "d0baf16171e8b609": 1,
+        "e81618f530e23dea": 1,
+        "f0cbe3ab7fd4101b": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "170806d6ee6fa9cb": 1,
+        "22ac39a1e8c69da9": 3,
+        "337ab9e462619668": 1,
+        "4e97c2a1266d4fc5": 1,
+        "6d23d4904e2269d8": 1,
+        "832acdf84c0b7591": 2,
+        "8fa7f1705250c376": 1,
+        "95d5fd4b0e396954": 1,
+        "a7c5b20d5abe0c6f": 1,
+        "ca5e347217190be4": 1,
+        "d0baf16171e8b609": 1,
+        "e81618f530e23dea": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "66b502a3230a0307": 1,
+        "832acdf84c0b7591": 1
+      },
+      "@typescript-eslint/require-await": {
+        "f2b4621758f35d88": 1
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "337ab9e462619668": 1,
+        "d8c2c6b8fc2e459a": 1
+      },
+      "@typescript-eslint/switch-exhaustiveness-check": {
+        "1fbc496349131f18": 1
+      }
+    },
+    "tests/commandPalette.test.ts": {
+      "@typescript-eslint/require-await": {
+        "250e12c871d5dc46": 1
+      }
+    },
+    "tests/connectGate.test.ts": {
+      "@typescript-eslint/no-unsafe-call": {
+        "95df4031b9b4cbfd": 1
+      }
+    },
+    "tests/conversationRewind.test.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "9342fa64c4974f48": 1,
+        "9443d6ee1cbea554": 1,
+        "e7f60e6aa573bc19": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "0e547f6c5c972662": 1,
+        "546325c1fedb98be": 2,
+        "6c79ced500f157a9": 1,
+        "832acdf84c0b7591": 2,
+        "9342fa64c4974f48": 1,
+        "937a35fc578d3067": 1,
+        "9443d6ee1cbea554": 1,
+        "d4743d4e8fd8325d": 1,
+        "dbfe5f5b5604cb72": 1,
+        "e7f60e6aa573bc19": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "0e547f6c5c972662": 1,
+        "546325c1fedb98be": 2,
+        "6c79ced500f157a9": 1,
+        "832acdf84c0b7591": 2,
+        "937a35fc578d3067": 1,
+        "d4743d4e8fd8325d": 1,
+        "dbfe5f5b5604cb72": 1,
+        "e7f60e6aa573bc19": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "832acdf84c0b7591": 1
+      },
+      "@typescript-eslint/require-await": {
+        "acf102c919f661e4": 1,
+        "be8fcb72e123651d": 1,
+        "d8aff0f4c8177226": 1
+      }
+    },
+    "tests/conversationTurnStore.test.ts": {
+      "@typescript-eslint/require-await": {
+        "71b79e43770335e1": 1,
+        "e73d28ec28b5d782": 1
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "4f471b7e50fbc63f": 1,
+        "d2c6be713922dce7": 2
+      }
+    },
+    "tests/cruxIndexApproval.test.ts": {
+      "@typescript-eslint/require-await": {
+        "1f5fe4cf04e8ec12": 1,
+        "ad81466d83b3961f": 1
+      }
+    },
+    "tests/diffRailRepos.test.ts": {
+      "@typescript-eslint/require-await": {
+        "7891744957959260": 1
+      }
+    },
+    "tests/draftStash.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "1b58d3d628582720": 1
+      },
+      "@typescript-eslint/no-unsafe-argument": {
+        "1b58d3d628582720": 1
+      }
+    },
+    "tests/emailSignIn.test.ts": {
+      "@typescript-eslint/require-await": {
+        "3dc876e6f4649da7": 1,
+        "851a01ca6e7744a3": 1,
+        "c8792872282474d4": 1,
+        "e6f6a7351c536a17": 1,
+        "e6fe6d8300f35e5b": 1
+      }
+    },
+    "tests/externalLinks.test.ts": {
+      "@typescript-eslint/require-await": {
+        "1f5fe4cf04e8ec12": 1,
+        "c566518c171b75e8": 1
+      }
+    },
+    "tests/focusRefresh.test.ts": {
+      "@typescript-eslint/require-await": {
+        "1f5fe4cf04e8ec12": 3,
+        "8c3ec1b8cc7ca148": 1,
+        "e7faa8836b4097dc": 2
+      }
+    },
+    "tests/folderProjects.test.ts": {
+      "@typescript-eslint/require-await": {
+        "1b462e32b8fec65f": 1,
+        "ccb2626fd10d0ff5": 1
+      }
+    },
+    "tests/handoffRelease.test.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "3ba8320b6956082a": 1,
+        "4be2c99bcf9cff8f": 1,
+        "68ccecd1e99cdf29": 1,
+        "d982c6dcaa4eec17": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "0eae2929823b8ec0": 1,
+        "3734bb85fe48e009": 1,
+        "3ba8320b6956082a": 1,
+        "4be2c99bcf9cff8f": 1,
+        "561d5824925dd7b3": 1,
+        "68ccecd1e99cdf29": 1,
+        "d982c6dcaa4eec17": 1,
+        "e9daf706340c7b29": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "0eae2929823b8ec0": 1,
+        "21141059df5bd6f6": 1,
+        "3734bb85fe48e009": 1,
+        "561d5824925dd7b3": 1,
+        "571c0e28aa7c71f3": 1,
+        "9cb32d8e32915a86": 1,
+        "e9daf706340c7b29": 1,
+        "f8996b6c9a60db36": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "571c0e28aa7c71f3": 1,
+        "9cb32d8e32915a86": 1,
+        "f8996b6c9a60db36": 1
+      },
+      "@typescript-eslint/require-await": {
+        "6b2b609047861469": 1
+      }
+    },
+    "tests/harnessPreparation.test.ts": {
+      "@typescript-eslint/require-await": {
+        "b26ac75cbf7f6add": 1
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "e61fad7301d3807e": 3
+      }
+    },
+    "tests/i18n-audit.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "e8ac54c61a690c00": 1
+      }
+    },
+    "tests/i18n.test.ts": {
+      "@typescript-eslint/no-unsafe-argument": {
+        "6e41f350fcc60c7d": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "b6b0971f26b31bf8": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "b6b0971f26b31bf8": 2
+      }
+    },
+    "tests/ipcContract.test.ts": {
+      "@typescript-eslint/no-unsafe-call": {
+        "8220a79cf9906872": 1
+      }
+    },
+    "tests/localEnvironments.test.ts": {
+      "@typescript-eslint/only-throw-error": {
+        "3b39d4ebe14733a9": 1
+      },
+      "@typescript-eslint/prefer-promise-reject-errors": {
+        "54d4d20584ac6798": 1,
+        "e13942889774a370": 1
+      },
+      "@typescript-eslint/require-await": {
+        "09fd3b8602ae1883": 1,
+        "411439d759b5603a": 1,
+        "5843e02697ba6378": 1,
+        "a02d69fe33c799c4": 1,
+        "ad6d64b264ea283b": 1,
+        "c7db60de27c457ed": 1,
+        "fa2f0f1303cee07b": 1
+      }
+    },
+    "tests/messageListTurnDiff.test.ts": {
+      "@typescript-eslint/require-await": {
+        "acf102c919f661e4": 1,
+        "be8fcb72e123651d": 1
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "faa372e2127b16c5": 1
+      }
+    },
+    "tests/notifications.test.ts": {
+      "@typescript-eslint/require-await": {
+        "0f95ac6d6fd2ca9a": 1,
+        "4eef00382167dc16": 1,
+        "5f69c2e83e28f8c9": 1,
+        "95d7caa35deb228b": 1
+      }
+    },
+    "tests/perf/long-chat.perf.spec.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "878fd4884f3988d2": 1
+      }
+    },
+    "tests/projectTreeState.test.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "6d46def5e2117219": 1
+      }
+    },
+    "tests/releaseMacosDmg.test.ts": {
+      "@typescript-eslint/restrict-template-expressions": {
+        "c3a241d3018d2962": 1
+      }
+    },
+    "tests/remoteStore.test.ts": {
+      "@typescript-eslint/require-await": {
+        "237baa34b48bbbd4": 1,
+        "3b2cf4cfceafee3d": 1,
+        "71508006716beb3b": 1,
+        "9c96d4e86a85abd3": 1
+      }
+    },
+    "tests/reviewComments.test.ts": {
+      "@typescript-eslint/no-unsafe-return": {
+        "161f9c3d3f757b8b": 1
+      },
+      "@typescript-eslint/require-await": {
+        "05007b711f8e59d0": 1,
+        "1fb999f39b200614": 1,
+        "2dfcf61a0d2b98c8": 1,
+        "31326a3c08e940f2": 1,
+        "4f74fcd20abe7781": 1,
+        "5533c907970ac90e": 1,
+        "6c03b2ca34d4ee8c": 1,
+        "716a218ab9c995cc": 1,
+        "b800895f891adc52": 1,
+        "e2a672986ce32fa3": 1,
+        "e9d140ace94c3d78": 1,
+        "f5600b21e260103e": 1
+      }
+    },
+    "tests/savings.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "d2493071b1943150": 1
+      }
+    },
+    "tests/shortcuts.test.ts": {
+      "@typescript-eslint/restrict-template-expressions": {
+        "043a5dd6bc472286": 1
+      }
+    },
+    "tests/signInTerminalController.test.ts": {
+      "@typescript-eslint/require-await": {
+        "834b705d2badc8a7": 1
+      }
+    },
+    "tests/smokeSignedMacos.test.ts": {
+      "@typescript-eslint/no-unsafe-argument": {
+        "3bd1564d97aee1c0": 1,
+        "3f6eda7fe2bc3ba4": 1,
+        "856c4cd75b2b4768": 1,
+        "a089fd9fd649f43d": 1,
+        "a1bc9162bafb03c3": 1,
+        "c27c26e97e783c64": 1,
+        "c860676d5aad3e04": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "0993ad21b8b3a686": 1,
+        "148d7da4b7c0d026": 1,
+        "17591b545c8f6c02": 1,
+        "1a81ae4debb6e879": 1,
+        "1bd0b8a7fe501689": 1,
+        "3d597e3f62507788": 1,
+        "441a4383be556399": 1,
+        "65b88189e55e2962": 2,
+        "b7a9237702500485": 1,
+        "b8618c03a02065a8": 1,
+        "efe289318a65738e": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "007f2113a0e5bab0": 1,
+        "011735e67b3d6c1e": 1,
+        "0668866b389d11a1": 1,
+        "0993ad21b8b3a686": 1,
+        "0a692d88c8879c22": 1,
+        "10a9c84172f59a2b": 1,
+        "130b404083735c73": 1,
+        "148d7da4b7c0d026": 1,
+        "17591b545c8f6c02": 1,
+        "17c4046c75acb88c": 1,
+        "1bd0b8a7fe501689": 1,
+        "1f192057666e09f4": 1,
+        "210b450c14d19fa6": 1,
+        "2bbeac53fdc5a983": 1,
+        "32500d17626f00ef": 1,
+        "38a5075a5f02a1bc": 1,
+        "3a9092ff4a92f22b": 1,
+        "3bd1564d97aee1c0": 1,
+        "40b6b83c7a256367": 1,
+        "441a4383be556399": 1,
+        "4b6c6467f07ad16c": 1,
+        "4f66153c31d69616": 1,
+        "502e7077af18b89e": 1,
+        "50c8fc96504f48d0": 1,
+        "553d2047943e2301": 1,
+        "65b88189e55e2962": 2,
+        "672a4f0c2fe505b0": 1,
+        "698d37afd60636e1": 1,
+        "84f18036243b936f": 1,
+        "85ddfcba275b8eac": 1,
+        "9187f21a8873cece": 1,
+        "98e9fad241dd5576": 1,
+        "9a6fec0232111a51": 1,
+        "9edc14e07db89fc3": 1,
+        "a0238948e85c5433": 2,
+        "a089fd9fd649f43d": 1,
+        "a1bc9162bafb03c3": 1,
+        "b0b002ad20fe00e9": 1,
+        "b7a9237702500485": 1,
+        "ba50795212507ffc": 1,
+        "bd3bf73cdd64bfd4": 1,
+        "be5f6dc29363922f": 1,
+        "c4315361fc4cff60": 1,
+        "c860676d5aad3e04": 1,
+        "cc4f0a2030a55406": 2,
+        "cdc6085bdb74fd8c": 1,
+        "e12dec02fcb8bee2": 1,
+        "e97e1de5cee58aeb": 1,
+        "ec4c43d5a087a864": 1,
+        "efe289318a65738e": 1,
+        "f7eb775b30656d78": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "007f2113a0e5bab0": 1,
+        "011735e67b3d6c1e": 1,
+        "02658600edb4d8a3": 1,
+        "0269db6ff66623b0": 1,
+        "09607f8c7f3c4de1": 2,
+        "0cd9075f1d5c0c4a": 1,
+        "0d69a696b4f6f053": 1,
+        "177c5ba5c8187d8c": 1,
+        "17c4046c75acb88c": 1,
+        "1a3105ae3cb577c8": 3,
+        "1f192057666e09f4": 1,
+        "1ff8ff05841b864f": 1,
+        "27533afedb0acc10": 2,
+        "2bbeac53fdc5a983": 1,
+        "2cc3add5b4556e2f": 1,
+        "2d05e58ea73c9488": 1,
+        "2f4b77ad5d9a33cb": 1,
+        "32500d17626f00ef": 1,
+        "337e110dd3390c17": 1,
+        "38a5075a5f02a1bc": 1,
+        "3a9092ff4a92f22b": 1,
+        "3b5bbb4eb8cab658": 1,
+        "3ca45ce7c9afca3a": 1,
+        "3f6eda7fe2bc3ba4": 1,
+        "40a662222c29cc44": 1,
+        "46f1a5d505d87aa0": 1,
+        "4e2df14b3035fde4": 1,
+        "502e7077af18b89e": 1,
+        "50c8fc96504f48d0": 1,
+        "53973e5ad567d04d": 1,
+        "561f3ab53731c7d3": 1,
+        "5a4835bb3b57e140": 1,
+        "5b601cd2a8724a15": 1,
+        "5d1dcd6ff5575b82": 1,
+        "6c1e6309b6032d98": 1,
+        "6c5e7ec0621cf525": 1,
+        "6ed6a5d6000715bd": 1,
+        "74fa713998d6cd4c": 1,
+        "769a921c67d3db77": 1,
+        "7acad4c6298a4048": 1,
+        "7af40889fbb4699b": 1,
+        "81c99da4584baa9f": 1,
+        "84898e16febd7457": 2,
+        "84f18036243b936f": 1,
+        "856c4cd75b2b4768": 1,
+        "888a640d33e21ff4": 1,
+        "8dcd8ffaa68d0fab": 1,
+        "93e30a7e7a65968b": 1,
+        "94b87867018d4f45": 1,
+        "98aadf5c63c5dad3": 4,
+        "98e9fad241dd5576": 1,
+        "9edc14e07db89fc3": 1,
+        "9f6af4fd89a4999d": 3,
+        "a089fd9fd649f43d": 2,
+        "a1bc9162bafb03c3": 1,
+        "a4c004d9c77c3db9": 1,
+        "b76789f526f32584": 1,
+        "ba50795212507ffc": 1,
+        "bd3bf73cdd64bfd4": 1,
+        "c27c26e97e783c64": 2,
+        "c4315361fc4cff60": 1,
+        "c860676d5aad3e04": 2,
+        "cc4f0a2030a55406": 1,
+        "cdc6085bdb74fd8c": 1,
+        "cfc9d444afeb26b6": 2,
+        "d8285dfbc58137a7": 1,
+        "e12dec02fcb8bee2": 1,
+        "f1815d43074d170a": 1,
+        "f2054fae251fce74": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "cc4f0a2030a55406": 1,
+        "dde44124f1ee421c": 1
+      }
+    },
+    "tests/streamPartialError.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "bd72c73b163d12d4": 1
+      },
+      "@typescript-eslint/require-await": {
+        "e73d28ec28b5d782": 1
+      }
+    },
+    "tests/taskRouting.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "b68231adc7120180": 1
+      }
+    },
+    "tests/terminalClose.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "e951992388e6e4c0": 1
+      },
+      "@typescript-eslint/require-await": {
+        "23c2d9862101c0e9": 3,
+        "2acbc72f48048943": 1,
+        "3656e0623350de1b": 2,
+        "429717d2d2a151f7": 1,
+        "5f8d8060cb3bd425": 1,
+        "95241c1c3c2e42eb": 1,
+        "d6703c0446d0da7a": 1,
+        "f6c1513ab9a7c20a": 1,
+        "fb5ec6e61cb22d66": 1
+      }
+    },
+    "tests/terminalComposition.test.ts": {
+      "@typescript-eslint/no-deprecated": {
+        "5a4a6cc5c5fd7f97": 1
+      }
+    },
+    "tests/terminalContinuation.test.ts": {
+      "@typescript-eslint/require-await": {
+        "0507e297edb7f0aa": 2,
+        "22bac8dfcced41fb": 3,
+        "33e2cbedaae71334": 1,
+        "4217fd9e0bf89126": 3,
+        "95241c1c3c2e42eb": 1,
+        "f6532ca5cd5fb507": 1,
+        "f6c1513ab9a7c20a": 1
+      }
+    },
+    "tests/terminalDraft.test.ts": {
+      "@typescript-eslint/require-await": {
+        "46f7384cf8cb054e": 1,
+        "7b92017d849a9099": 1,
+        "8d29b8852e82a399": 1,
+        "9005a96e823be2f9": 1,
+        "940af327738200d9": 1
+      }
+    },
+    "tests/terminalDrop.test.ts": {
+      "@typescript-eslint/restrict-template-expressions": {
+        "5e70bb293325f06d": 1,
+        "b2b36d5ca6c2d315": 1
+      }
+    },
+    "tests/terminalInput.test.ts": {
+      "@typescript-eslint/require-await": {
+        "1f5fe4cf04e8ec12": 1,
+        "bdf997884ce5f4b1": 1,
+        "f037ed2cc6fe034d": 3
+      }
+    },
+    "tests/terminalLayout.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "0d574613337fbb2e": 1,
+        "3ba536abded8e9eb": 1,
+        "4bbe2bfd9fac34e2": 1,
+        "a1d5746da96b0138": 1,
+        "da5e419e776085e6": 1
+      }
+    },
+    "tests/terminalLimitContinue.test.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "6d17bed455f52e73": 1,
+        "b71b09de2d95e3dc": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "312a715c6e04b02a": 1,
+        "457e191a3b397f8b": 2,
+        "6d17bed455f52e73": 1,
+        "b71b09de2d95e3dc": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "312a715c6e04b02a": 1,
+        "457e191a3b397f8b": 2,
+        "7119825c37810a07": 1,
+        "c67a64b84ad4526e": 1
+      },
+      "@typescript-eslint/require-await": {
+        "007552b702714167": 1,
+        "2925bfe8cd8847ca": 1,
+        "2bb0a7404d8137d3": 1,
+        "4b748d754b52a6bb": 2,
+        "4f1d4635ca3acbd7": 1,
+        "50acc1a3602dddab": 1,
+        "6a71847c9e3395af": 1,
+        "92fefca74ba58348": 1,
+        "982c09812b76d925": 1,
+        "cd5c038b688d2c5a": 1,
+        "da308cb55ebe26e6": 1,
+        "e26413deaf6f5c1a": 1,
+        "f46dd0f0e892362c": 2,
+        "f6c1513ab9a7c20a": 1,
+        "fc1f9fb0ffd96f89": 1
+      }
+    },
+    "tests/terminalLinkProvider.test.ts": {
+      "@typescript-eslint/require-await": {
+        "01a525af9a26ead4": 1,
+        "0c3b611b6facffcb": 1,
+        "1f5fe4cf04e8ec12": 1,
+        "534ffe3979873154": 1,
+        "d48b819f2d45a4fe": 2,
+        "ede4f2719dcae631": 1
+      }
+    },
+    "tests/terminalOpening.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "9dc8daa2b8fbabef": 1
+      },
+      "@typescript-eslint/require-await": {
+        "3810c33de180f87f": 1,
+        "751d92ce8b81b2db": 1
+      }
+    },
+    "tests/terminalPaste.test.ts": {
+      "@typescript-eslint/no-deprecated": {
+        "b4dd03f0d938b250": 2
+      },
+      "@typescript-eslint/require-await": {
+        "0995c9f463391cc5": 1,
+        "80c6fd596c1d9715": 3,
+        "9e1cf0610e798029": 1,
+        "c1960b1ff539a28e": 1,
+        "f9fe88025fcd5a5c": 2
+      }
+    },
+    "tests/terminalRestore.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "2e2ff0bac83931bd": 1,
+        "324c664a35f4343f": 1,
+        "3e538dc2456edbc7": 1,
+        "c99929b26a268e75": 1
+      }
+    },
+    "tests/terminalSizeOwner.test.ts": {
+      "@typescript-eslint/require-await": {
+        "ef44cab57125cf0d": 1
+      },
+      "@typescript-eslint/unbound-method": {
+        "5eecd0a574eea1f0": 1
+      }
+    },
+    "tests/terminalSplit.test.ts": {
+      "@typescript-eslint/require-await": {
+        "6ab90ce1fe185b15": 1,
+        "869132815c8fbad7": 1,
+        "e4b21b149ab5f72e": 1
+      }
+    },
+    "tests/terminalSupervisorRestart.test.ts": {
+      "@typescript-eslint/require-await": {
+        "2b1579bc9e87c547": 2
+      }
+    },
+    "tests/tokenActivity.test.ts": {
+      "@typescript-eslint/restrict-template-expressions": {
+        "7e8bd620875ea722": 1
+      }
+    },
+    "tests/updaterManifest.test.ts": {
+      "@typescript-eslint/no-unsafe-argument": {
+        "283abb8f90b2b389": 2,
+        "3c1e0bf42cb292b3": 1,
+        "46e5be027df99edf": 1,
+        "58847890118c9cab": 1,
+        "d7c2a4a123ccd486": 1,
+        "df36b08e53d87052": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "5407ba9850b9af24": 1,
+        "b7707970c07f8ab7": 2
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "8a869ba474a29dbc": 1,
+        "910d0e3cf4c3b7b4": 1,
+        "a80f7d9aa5ff0922": 3,
+        "aca16d1c07aba263": 1,
+        "b7707970c07f8ab7": 2,
+        "e10aa642478e7dd3": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "0cbb3115ab87ca25": 2,
+        "283abb8f90b2b389": 4,
+        "3c1e0bf42cb292b3": 1,
+        "46e5be027df99edf": 1,
+        "480bf8ff90c4bf61": 1,
+        "4e7f8c72d2021d88": 1,
+        "539c057b1184a319": 1,
+        "58847890118c9cab": 1,
+        "8a869ba474a29dbc": 1,
+        "910d0e3cf4c3b7b4": 1,
+        "aca16d1c07aba263": 1,
+        "ce59dcdb2d658a2f": 1,
+        "d7c2a4a123ccd486": 1,
+        "df36b08e53d87052": 1,
+        "e10aa642478e7dd3": 1,
+        "ec9c4d02456f0b9f": 2
+      }
+    },
+    "tests/visual/account-switch.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "77f17242c97b0718": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "e83b412fad6e86a8": 1
+      }
+    },
+    "tests/visual/agent-auto-continue.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "cecfce378cda880c": 1,
+        "fb99663c28c4a142": 2
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "16ee97eed3c6d4f9": 1,
+        "324fea3bd1942330": 1,
+        "4a9e25426b9127e9": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "2d0529ef61859bff": 1,
+        "7ba063baa81f8265": 1,
+        "c833b3a398d958e4": 1
+      },
+      "@typescript-eslint/require-await": {
+        "0a7d15363121752c": 1,
+        "3ce74badd7abef4a": 1
+      }
+    },
+    "tests/visual/agent-session-list.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "144605999e9424a2": 3,
+        "3acafe871b75981f": 1,
+        "5f9cec16ea73ece7": 1,
+        "7b7d39810f6912e5": 1,
+        "7be28f8f67cdfb7a": 1,
+        "812623a7ec031882": 1,
+        "8d5e837c40619461": 2,
+        "91c8ce4e6776e0b2": 2,
+        "9a79171b116a8b90": 1,
+        "ba6c13aff166e2e7": 1,
+        "d2c62f3f40d8f499": 1,
+        "e62422d0c51337b1": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "206e87bc000cb9b7": 1,
+        "23cbcb4a8360381d": 3,
+        "3acafe871b75981f": 1,
+        "812623a7ec031882": 1,
+        "9a79171b116a8b90": 1,
+        "a6819ebc98f71d4b": 1,
+        "ba6c13aff166e2e7": 2,
+        "d2c62f3f40d8f499": 1,
+        "e62422d0c51337b1": 1,
+        "ed25eb4396849123": 1,
+        "f7b15e860ae072f6": 2
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "0e14445115959994": 1,
+        "1741d76cb043fe6a": 1,
+        "21c20bc05c824bb8": 1,
+        "298297968b758e9f": 1,
+        "2f59647d7c10051e": 1,
+        "3acafe871b75981f": 1,
+        "7b7d39810f6912e5": 1,
+        "7be28f8f67cdfb7a": 1,
+        "812623a7ec031882": 1,
+        "8d5e837c40619461": 2,
+        "a6819ebc98f71d4b": 2,
+        "afa02f55fcceddd1": 1,
+        "ba6c13aff166e2e7": 1,
+        "d2c62f3f40d8f499": 1,
+        "e62422d0c51337b1": 1,
+        "ed25eb4396849123": 1,
+        "edc69dcb5bda5430": 1,
+        "f7b15e860ae072f6": 2
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "206e87bc000cb9b7": 1,
+        "23cbcb4a8360381d": 1,
+        "3acafe871b75981f": 1,
+        "a6819ebc98f71d4b": 1,
+        "afa02f55fcceddd1": 1
+      },
+      "@typescript-eslint/require-await": {
+        "2f59647d7c10051e": 1
+      }
+    },
+    "tests/visual/agent-status.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "77f17242c97b0718": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "e9e56dd0552f553c": 1
+      }
+    },
+    "tests/visual/analytics-consent.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "252f1cf9a18b9561": 1,
+        "2d8c749b65889761": 1,
+        "57761ae4062958c2": 1,
+        "91c8ce4e6776e0b2": 2,
+        "bddf59419ecc578e": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "bddf59419ecc578e": 1,
+        "f7ed1520d3bc1637": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "252f1cf9a18b9561": 1,
+        "2d8c749b65889761": 1,
+        "57761ae4062958c2": 1,
+        "bddf59419ecc578e": 1,
+        "f7ed1520d3bc1637": 1
+      }
+    },
+    "tests/visual/anonymous-usage.visual.spec.ts": {
+      "@typescript-eslint/no-explicit-any": {
+        "5889980740ce2442": 1,
+        "722580e53b9c546e": 1
+      },
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "4724367a8f1c1214": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "57761ae4062958c2": 1,
+        "658d43c03dfa05ee": 1,
+        "917813beb4f01576": 1,
+        "91c8ce4e6776e0b2": 2,
+        "bddf59419ecc578e": 1,
+        "e07b512111d437a7": 1,
+        "f74435095c5f815d": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "4724367a8f1c1214": 1,
+        "5889980740ce2442": 1,
+        "bddf59419ecc578e": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "57761ae4062958c2": 1,
+        "5889980740ce2442": 1,
+        "658d43c03dfa05ee": 1,
+        "722580e53b9c546e": 1,
+        "96ea0427800dffc0": 1,
+        "bddf59419ecc578e": 1,
+        "e07b512111d437a7": 1,
+        "f74435095c5f815d": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "5889980740ce2442": 1
+      },
+      "@typescript-eslint/require-await": {
+        "96ea0427800dffc0": 1
+      }
+    },
+    "tests/visual/approval-card.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "fb99663c28c4a142": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "1847b176882d1ec7": 1
+      }
+    },
+    "tests/visual/attention-queue.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "77f17242c97b0718": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "e9e56dd0552f553c": 1
+      }
+    },
+    "tests/visual/chat-error-visit.visual.spec.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "e4b2e1f8920894ea": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "434896a9c165e1e1": 1,
+        "4617fe3fae1feab5": 1,
+        "6f16c2530acd1cdf": 1,
+        "71f8c7b23a80d908": 1,
+        "794a2c7d46967979": 1,
+        "91c8ce4e6776e0b2": 3,
+        "ad87fa0d2e922aa6": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "0cbd0352c7c02602": 1,
+        "4c7ea5f9fc41840b": 1,
+        "8fba795f5c89de86": 1,
+        "e5115ae338c5f598": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "29fc4e3449839d13": 1,
+        "434896a9c165e1e1": 1,
+        "5d96fd97f1334ed8": 1,
+        "6ae799f589f9a3ae": 1,
+        "6bb7734357da79ed": 1,
+        "6f16c2530acd1cdf": 1,
+        "71f8c7b23a80d908": 1,
+        "ad87fa0d2e922aa6": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "0cbd0352c7c02602": 1,
+        "4c7ea5f9fc41840b": 1,
+        "8fba795f5c89de86": 1,
+        "e5115ae338c5f598": 1
+      }
+    },
+    "tests/visual/chat-scroll.visual.spec.ts": {
+      "@typescript-eslint/no-deprecated": {
+        "f0c13cbf96c30a91": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "fb99663c28c4a142": 6
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "52f7f385b415dc36": 1,
+        "80c561706046f1f4": 4,
+        "ee6c415b625aa8e1": 1
+      }
+    },
+    "tests/visual/claude-pane-restore-account.visual.spec.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "2fe0ec74af0a209a": 1,
+        "43ebe63a6310b7aa": 1,
+        "5c9ca5493be031c9": 1,
+        "7c99738ffbc3dc0f": 1,
+        "9640c7e70fdaf5d8": 1,
+        "b2ff41a37cec87df": 2,
+        "cef2344a1476b113": 1,
+        "d19542bf9b0b23e6": 2,
+        "df54b260c10a8623": 1,
+        "ebd77548a8aa61cc": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "42a4aeafa8177a0d": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "0f1740cf6646958b": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "cfaf485ad91db8cb": 1
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "ec9c8f8d2f5b6550": 1
+      }
+    },
+    "tests/visual/command-cards.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "fb99663c28c4a142": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "80c561706046f1f4": 1
+      }
+    },
+    "tests/visual/composer-draft-stash.visual.spec.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "2e1ab2b0c3938630": 1
+      }
+    },
+    "tests/visual/composer-permission-chip.visual.spec.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "5e86b905087becc4": 1,
+        "f7e90d319802efc0": 1
+      }
+    },
+    "tests/visual/composerModels.ts": {
+      "@typescript-eslint/no-unsafe-argument": {
+        "1154f499bc625b43": 1,
+        "55cfd95f9a01a95b": 1,
+        "c69b710e481144f0": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "13dc70a7e7b8df72": 1,
+        "1b7428cf205f65d0": 2,
+        "3f21b22f042349e6": 1,
+        "e9f2a710319c61a3": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "674ec32d6b48e467": 1,
+        "7ab9f302b165f387": 1,
+        "e530964c3c46dd5d": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "1154f499bc625b43": 1,
+        "13dc70a7e7b8df72": 1,
+        "38ac81b0d7639a8b": 1,
+        "3f21b22f042349e6": 1,
+        "432559a724e8a773": 1,
+        "55cfd95f9a01a95b": 1,
+        "7ab9f302b165f387": 2,
+        "c69b710e481144f0": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "674ec32d6b48e467": 1,
+        "e530964c3c46dd5d": 1
+      }
+    },
+    "tests/visual/conversation-dense.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "6f16c2530acd1cdf": 1,
+        "91c8ce4e6776e0b2": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "d4eead42cdb7eb80": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "3b1cb431634818c4": 1,
+        "6f16c2530acd1cdf": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "d4eead42cdb7eb80": 1
+      }
+    },
+    "tests/visual/conversation-savings.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "32187843d48a049d": 1,
+        "a6874101ffb36145": 1,
+        "b825188b09545dcd": 2
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "20a8c8843505e1e3": 1,
+        "6696dfd0c4afaeb5": 1,
+        "babaf31f22153b53": 1,
+        "c104d8623956daf5": 1
+      }
+    },
+    "tests/visual/diff-rail-savings.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "144605999e9424a2": 1,
+        "77f17242c97b0718": 1,
+        "b3658182e55921f7": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "514b1d593a1bf663": 1,
+        "b3658182e55921f7": 2,
+        "d4b48a0c41cf49ce": 2
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "514b1d593a1bf663": 2,
+        "b3658182e55921f7": 2
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "01b42bddec3b5f51": 1,
+        "b56edcd2ebbcd146": 1
+      }
+    },
+    "tests/visual/diff-rail.visual.spec.ts": {
+      "@typescript-eslint/no-deprecated": {
+        "887dd8c4d6ce2995": 1
+      },
+      "@typescript-eslint/no-unsafe-argument": {
+        "4a7dbb7b70a3b53d": 1,
+        "ab3aa9b320ee215c": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "1fd6309612f90af6": 1,
+        "49fe5377df2cb956": 1,
+        "53de83a586936c58": 1,
+        "5a327e539e439187": 1,
+        "693d2333750d26e2": 1,
+        "6f38a2038934f65d": 1,
+        "78ca41d42d01d8de": 3,
+        "79e0d6f1ec894c71": 1,
+        "7c5510ad4452e56f": 1,
+        "7e3f22538f9ccde7": 1,
+        "887dd8c4d6ce2995": 1,
+        "91c8ce4e6776e0b2": 7,
+        "c4c7fa3f29dcaf8b": 3,
+        "d0213a66cd7ddef7": 2
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "1f9de004125c708e": 1,
+        "49fe5377df2cb956": 1,
+        "5a327e539e439187": 1,
+        "6f38a2038934f65d": 1,
+        "73292623aaf62a66": 1,
+        "78ca41d42d01d8de": 3,
+        "79e0d6f1ec894c71": 1,
+        "7c5510ad4452e56f": 1,
+        "bc9247e183c81aea": 1,
+        "c5c7c4646ce14290": 1,
+        "f95884183fa6df6d": 2
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "0279b2daec35c903": 1,
+        "07260cf4e65c29c4": 1,
+        "164a4a3d94ec2549": 1,
+        "19b8b73e05a48b9f": 1,
+        "1b9ba82397aa81b8": 2,
+        "1fd6309612f90af6": 1,
+        "245edb2ae9b08f1e": 1,
+        "53de83a586936c58": 1,
+        "5ddda489bcc5a0a4": 1,
+        "693d2333750d26e2": 1,
+        "6f38a2038934f65d": 2,
+        "79e0d6f1ec894c71": 1,
+        "7e3f22538f9ccde7": 1,
+        "854d383ce92b50df": 1,
+        "b15d3505b436fa24": 1,
+        "b83dc182c62ebd57": 2,
+        "bc9247e183c81aea": 2,
+        "c4c7fa3f29dcaf8b": 3,
+        "c5c7c4646ce14290": 1,
+        "ca924cb814907dcb": 1,
+        "e3e927b908c69b48": 1,
+        "ec906b9ca7986b74": 1,
+        "f2b210352dd5a698": 2,
+        "fadad71e1c662389": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "5b931b1184303ef2": 1,
+        "73292623aaf62a66": 1,
+        "892882812c60f8a9": 2,
+        "8b1317a5fae53c2f": 1,
+        "9dead5ea760a1290": 1,
+        "bc9247e183c81aea": 1,
+        "f95884183fa6df6d": 1
+      },
+      "@typescript-eslint/require-await": {
+        "0279b2daec35c903": 1,
+        "164a4a3d94ec2549": 1,
+        "1b9ba82397aa81b8": 2,
+        "ca924cb814907dcb": 1,
+        "ec906b9ca7986b74": 1,
+        "f2b210352dd5a698": 1
+      }
+    },
+    "tests/visual/focus-refresh.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "09600c8cd357d2db": 1,
+        "1b7428cf205f65d0": 3,
+        "29dee4f6bf9c46b2": 1,
+        "3f21b22f042349e6": 2,
+        "571b5c3b5aae9b24": 1,
+        "91c8ce4e6776e0b2": 1,
+        "94f2e5a6757e6c1c": 1,
+        "bb77e0406b940e91": 1,
+        "f03295e730372c24": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "52880d49d6a40573": 1,
+        "674ec32d6b48e467": 1,
+        "8bf105423d4918ab": 1,
+        "94f2e5a6757e6c1c": 1,
+        "bb77e0406b940e91": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "000becb46db725b6": 2,
+        "29dee4f6bf9c46b2": 1,
+        "3f21b22f042349e6": 2,
+        "571b5c3b5aae9b24": 1,
+        "81e4d51d1d846e39": 1,
+        "a4f3000204f2c2fb": 1,
+        "e7a3458a483d873e": 1,
+        "f03295e730372c24": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "116c9ec41e07a6a3": 1,
+        "52880d49d6a40573": 1,
+        "674ec32d6b48e467": 1,
+        "8bf105423d4918ab": 1
+      },
+      "@typescript-eslint/require-await": {
+        "e7a3458a483d873e": 1
+      }
+    },
+    "tests/visual/folder-project-groups.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "65f7981735cca0ca": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "399c6c73948207eb": 1,
+        "a286a174358f8b70": 1,
+        "d6507fa8cfd2ce8b": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "3a73f14f4bdc33f7": 1
+      }
+    },
+    "tests/visual/lifetime-offer.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "45e7110322ec256e": 1,
+        "91c8ce4e6776e0b2": 2,
+        "ed5454e01ee6c026": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "45b81f763b202523": 1,
+        "727ff0472269ff35": 1,
+        "ed5454e01ee6c026": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "45b81f763b202523": 1,
+        "45e7110322ec256e": 1,
+        "727ff0472269ff35": 1,
+        "a03d01f92897e840": 1,
+        "ed5454e01ee6c026": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "727ff0472269ff35": 1,
+        "a03d01f92897e840": 1
+      },
+      "@typescript-eslint/require-await": {
+        "a03d01f92897e840": 1
+      }
+    },
+    "tests/visual/login-pane-layout.visual.spec.ts": {
+      "@typescript-eslint/restrict-template-expressions": {
+        "fc396c72a8565d0d": 1
+      }
+    },
+    "tests/visual/login-terminals.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "16ee723c180e28de": 1,
+        "1b7428cf205f65d0": 8,
+        "2159805f3f21ff53": 1,
+        "27661656d4d22d56": 1,
+        "54211f11b361a52c": 1,
+        "72dd8aa79f134311": 1,
+        "7e81d480da183cf9": 1,
+        "a3f472622378fe29": 1,
+        "ab5e9bf6d103efae": 1,
+        "b22737723d4fd8b1": 1,
+        "bcaa888410bdb700": 1,
+        "f4cf907d99f00f6f": 1,
+        "fb99663c28c4a142": 2
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "1bc1eb4d25239397": 2,
+        "26edb2ac64d0f030": 1,
+        "4686ed61efc3db60": 2,
+        "54211f11b361a52c": 1,
+        "7e81d480da183cf9": 2,
+        "8ccfe61a84b8aaf6": 1,
+        "9155fe8de8b2c430": 1,
+        "b22737723d4fd8b1": 1,
+        "c888077b6a2b19fc": 1,
+        "cd46a6ffb5ab4d1b": 1,
+        "d94b15d51db2d2ed": 1,
+        "f4cf907d99f00f6f": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "1524acfe56e86610": 1,
+        "1bc1eb4d25239397": 4,
+        "1cea9852d1a7f9c0": 1,
+        "2159805f3f21ff53": 1,
+        "27661656d4d22d56": 1,
+        "72dd8aa79f134311": 1,
+        "7e81d480da183cf9": 1,
+        "81864731e9944bfd": 1,
+        "9320b5c21aae5c8d": 1,
+        "9d19b3193d52ae57": 1,
+        "a3f472622378fe29": 1,
+        "ab5e9bf6d103efae": 1,
+        "b22737723d4fd8b1": 1,
+        "bcaa888410bdb700": 1,
+        "c888077b6a2b19fc": 1,
+        "ebe6156b1d21998c": 1,
+        "f34f95fbe151f200": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "7e81d480da183cf9": 1,
+        "882101dd8697a52e": 1,
+        "9155fe8de8b2c430": 1,
+        "d94b15d51db2d2ed": 1
+      },
+      "@typescript-eslint/require-await": {
+        "1524acfe56e86610": 1,
+        "f34f95fbe151f200": 1
+      }
+    },
+    "tests/visual/onboarding.visual.spec.ts": {
+      "@typescript-eslint/no-explicit-any": {
+        "0f61d478ed6328dd": 1,
+        "1294feee1557f1d5": 2,
+        "86c790c7d648038c": 1,
+        "a360db5a8054e761": 1,
+        "b1129e0c5b032a07": 1,
+        "de6319267a353259": 1,
+        "f2563485b12cd580": 1,
+        "fdba2aaff9abdeac": 1
+      },
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "bfa10604ccb21c4b": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "1294feee1557f1d5": 1,
+        "3f21b22f042349e6": 1,
+        "77f17242c97b0718": 3,
+        "83d9dace376be2e3": 1,
+        "8c12a3b86dfd55a6": 2,
+        "91c8ce4e6776e0b2": 2,
+        "a360db5a8054e761": 1,
+        "bfa10604ccb21c4b": 1,
+        "de6319267a353259": 1,
+        "df6b89e971f541b5": 1,
+        "ec0624649904f1e3": 1,
+        "f2563485b12cd580": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "c6004c07cd334b38": 1,
+        "e36deb7bf3089eb5": 6,
+        "ecc2f83012552f29": 1,
+        "f0e4d32efdd028e5": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "012e8f96ec315a29": 1,
+        "0f61d478ed6328dd": 1,
+        "1294feee1557f1d5": 2,
+        "1b8429e23ede642f": 1,
+        "2530542bb85f7f15": 1,
+        "2c0b6c7545dbf354": 1,
+        "3f21b22f042349e6": 1,
+        "41a7cdfdcc9a53c9": 1,
+        "52258e236edea30f": 1,
+        "6805f9aa0fd45323": 1,
+        "83d9dace376be2e3": 1,
+        "86c790c7d648038c": 1,
+        "8c12a3b86dfd55a6": 2,
+        "8f4001607633b8de": 1,
+        "a360db5a8054e761": 1,
+        "b1129e0c5b032a07": 1,
+        "cfa3d6ce19c65717": 1,
+        "d22eef2d34fc431c": 1,
+        "de6319267a353259": 1,
+        "f2563485b12cd580": 1,
+        "fdba2aaff9abdeac": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "86c790c7d648038c": 1,
+        "a360db5a8054e761": 1,
+        "b1129e0c5b032a07": 1,
+        "de6319267a353259": 1,
+        "ecc2f83012552f29": 1,
+        "f0e4d32efdd028e5": 1,
+        "fdba2aaff9abdeac": 1
+      },
+      "@typescript-eslint/no-unused-vars": {
+        "2530542bb85f7f15": 1
+      },
+      "@typescript-eslint/require-await": {
+        "2530542bb85f7f15": 1,
+        "52258e236edea30f": 1
+      }
+    },
+    "tests/visual/pinned-sidebar.visual.spec.ts": {
+      "@typescript-eslint/no-explicit-any": {
+        "5d71a7ad9b67dfdb": 1,
+        "6e0a6b00f77156fa": 1,
+        "f0374573c4eef32f": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "6e0a6b00f77156fa": 1,
+        "f0374573c4eef32f": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "5d71a7ad9b67dfdb": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "5d71a7ad9b67dfdb": 2,
+        "6e0a6b00f77156fa": 1,
+        "f0374573c4eef32f": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "5d71a7ad9b67dfdb": 1,
+        "6e0a6b00f77156fa": 1,
+        "f0374573c4eef32f": 1
+      }
+    },
+    "tests/visual/project-tree-actions.visual.spec.ts": {
+      "@typescript-eslint/restrict-template-expressions": {
+        "dbd1584e6dccb0cb": 1
+      }
+    },
+    "tests/visual/retry-turn-diff.visual.spec.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "54fa5d3232537804": 1
+      },
+      "@typescript-eslint/no-unsafe-argument": {
+        "21cabb78844e377a": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "028e6ca96b57c42c": 1,
+        "58fc7bdebbdc82fe": 1,
+        "91c8ce4e6776e0b2": 1,
+        "d613ee05ff756a92": 1,
+        "ed5fb1f30764746f": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "58fc7bdebbdc82fe": 1,
+        "d613ee05ff756a92": 2
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "405b21eacaabd0c2": 1,
+        "58fc7bdebbdc82fe": 2,
+        "bfd0f60fc6eb7e7c": 1,
+        "d613ee05ff756a92": 2
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "028e6ca96b57c42c": 1,
+        "58fc7bdebbdc82fe": 1
+      },
+      "@typescript-eslint/no-unused-vars": {
+        "6f365c161ca13b6d": 1
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "14d3cc3bfa37fe96": 1,
+        "6b1c8dd5d2e7edd5": 1,
+        "a681449af735f1d3": 1,
+        "a76001740779f865": 1
+      }
+    },
+    "tests/visual/savings-clarity.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "77f17242c97b0718": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "abc0779faa7d0770": 1
+      }
+    },
+    "tests/visual/settings-menu.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "12b172e73ae0643a": 1,
+        "1b7428cf205f65d0": 7,
+        "2159805f3f21ff53": 1,
+        "362c97a5e2ad3564": 1,
+        "59138c7c3e1dcdb8": 1,
+        "72dd8aa79f134311": 2,
+        "76e66701a9230103": 1,
+        "91c8ce4e6776e0b2": 1,
+        "a390edb9f365f7c9": 1,
+        "b22737723d4fd8b1": 1,
+        "df6b89e971f541b5": 2
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "12b172e73ae0643a": 2,
+        "727a34560af9ebaa": 1,
+        "74a3f29cc67a0a7c": 1,
+        "81f88e374afecc51": 1,
+        "82439aa9062d7e62": 1,
+        "9155fe8de8b2c430": 2,
+        "a390edb9f365f7c9": 1,
+        "b22737723d4fd8b1": 1,
+        "c6004c07cd334b38": 1,
+        "d2b0d6b7b7e2599c": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "12b172e73ae0643a": 1,
+        "19efe36e9baf2af9": 1,
+        "2159805f3f21ff53": 1,
+        "2ad172c06773153c": 1,
+        "362c97a5e2ad3564": 1,
+        "47fe9c9cc63a0b3e": 1,
+        "4e9e299aec855554": 1,
+        "6e8bbdfa7a8e5ec7": 1,
+        "727a34560af9ebaa": 1,
+        "72dd8aa79f134311": 2,
+        "81864731e9944bfd": 1,
+        "81f88e374afecc51": 1,
+        "82439aa9062d7e62": 1,
+        "a390edb9f365f7c9": 2,
+        "a6bb16f7d7ead7a0": 1,
+        "b22737723d4fd8b1": 1,
+        "c1ee735be529de39": 1,
+        "ebe6156b1d21998c": 1,
+        "f34f95fbe151f200": 2,
+        "fbdd62c51c8e7ec6": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "12b172e73ae0643a": 1,
+        "4e9e299aec855554": 1,
+        "82439aa9062d7e62": 1,
+        "9155fe8de8b2c430": 2
+      },
+      "@typescript-eslint/require-await": {
+        "19efe36e9baf2af9": 1,
+        "47fe9c9cc63a0b3e": 1,
+        "a6bb16f7d7ead7a0": 1,
+        "c1ee735be529de39": 1,
+        "f34f95fbe151f200": 2,
+        "fbdd62c51c8e7ec6": 1
+      }
+    },
+    "tests/visual/shell-tabs.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "77f17242c97b0718": 1,
+        "d533201b71818e07": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "e9e56dd0552f553c": 1,
+        "f7037b7d32d3d738": 1
+      }
+    },
+    "tests/visual/status-bar.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "662e07dba7f7e6b8": 1,
+        "91c8ce4e6776e0b2": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "bbdaca93c4a2cde7": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "662e07dba7f7e6b8": 1,
+        "80aa30204d2fb13e": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "bbdaca93c4a2cde7": 1
+      }
+    },
+    "tests/visual/task-routing-workflow.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "76e66701a9230103": 1,
+        "91c8ce4e6776e0b2": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "82439aa9062d7e62": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "82439aa9062d7e62": 1,
+        "8bec2dbf8830c77f": 1,
+        "ca32d3e6696bc8c7": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "82439aa9062d7e62": 1
+      }
+    },
+    "tests/visual/terminal-activity.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "77f17242c97b0718": 3
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "4686ed61efc3db60": 1,
+        "e36deb7bf3089eb5": 2
+      }
+    },
+    "tests/visual/terminal-attach.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-argument": {
+        "259c13ed5aadcd6d": 1,
+        "403e0f0288eaf30d": 1,
+        "40985bbdc933ff29": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "09f9bde1e81638fa": 1,
+        "144605999e9424a2": 1,
+        "18af336e18c682b2": 1,
+        "1ab90521edec4d6b": 1,
+        "252417611a5d5152": 1,
+        "2ba57d4e0384d49d": 1,
+        "55e37a412447020f": 1,
+        "56c3b716ad381cc1": 1,
+        "5b0a164c297fe9af": 1,
+        "6bb64a5cbfd4ee1b": 1,
+        "7be28f8f67cdfb7a": 1,
+        "7c2ff1f9670e49df": 3,
+        "83c4713a79232826": 3,
+        "8d5e837c40619461": 1,
+        "8f87e018b84d9849": 1,
+        "91c8ce4e6776e0b2": 4,
+        "a45e3eed8e61d3ad": 1,
+        "aaa9d86f914c5e2d": 1,
+        "c5ef32ed941cd226": 1,
+        "d533201b71818e07": 4,
+        "d87ee234705fa76e": 1,
+        "e002294e06481afc": 1,
+        "e466a8efd6f1c2f7": 1,
+        "ff0d42ed9b3aa765": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "07d9955da36905c9": 1,
+        "252417611a5d5152": 2,
+        "25d474d397acc9c2": 1,
+        "2ae541f95c267b2b": 1,
+        "2e36e91259d3dd5b": 2,
+        "3273b65676636c28": 1,
+        "35577378df3ea024": 1,
+        "359fa347343b2b9f": 1,
+        "37e191f4a407731f": 1,
+        "5c9162377a872afc": 1,
+        "64525638c0fa0795": 1,
+        "68e0442b8bc95daf": 1,
+        "74572022dfa2f164": 1,
+        "7c2ff1f9670e49df": 3,
+        "a45e3eed8e61d3ad": 1,
+        "a83c1b60eb1a7b35": 1,
+        "aa63f22799822d70": 1,
+        "b0002d1ecd00b549": 2,
+        "b68f2a570a951ce5": 1,
+        "c3ac0d2694116a6c": 1,
+        "c5ef32ed941cd226": 1,
+        "daa7333261e4e2e0": 1,
+        "e953a949d29fdf46": 1,
+        "ec0397f1e8d6b992": 1,
+        "f0e4d32efdd028e5": 1,
+        "f7b15e860ae072f6": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "0078a26eb221ab01": 1,
+        "02c5c8f4781c441a": 1,
+        "07556ca193d20779": 1,
+        "07d9955da36905c9": 1,
+        "0b81e3fcdd5da50d": 1,
+        "12281c07146d38b3": 1,
+        "18af336e18c682b2": 1,
+        "1ab90521edec4d6b": 1,
+        "252417611a5d5152": 2,
+        "259c13ed5aadcd6d": 1,
+        "25d474d397acc9c2": 1,
+        "2ba57d4e0384d49d": 1,
+        "2e36e91259d3dd5b": 1,
+        "2f59647d7c10051e": 1,
+        "3273b65676636c28": 1,
+        "35577378df3ea024": 1,
+        "37e191f4a407731f": 1,
+        "39946f138623b819": 1,
+        "39ab702efe3c738b": 3,
+        "403e0f0288eaf30d": 1,
+        "4a7348191c299bba": 1,
+        "55e37a412447020f": 1,
+        "56c3b716ad381cc1": 1,
+        "58788723d0320c8e": 1,
+        "5b0a164c297fe9af": 1,
+        "5c9162377a872afc": 1,
+        "64525638c0fa0795": 1,
+        "68e0442b8bc95daf": 1,
+        "69e03597ffea51e0": 1,
+        "6bb64a5cbfd4ee1b": 1,
+        "74572022dfa2f164": 1,
+        "7be28f8f67cdfb7a": 1,
+        "82c79a530a6783ff": 1,
+        "83c4713a79232826": 3,
+        "8bcc31a5cb7c9480": 1,
+        "8d5e837c40619461": 1,
+        "8f87e018b84d9849": 1,
+        "a6aba6c1deff15d8": 1,
+        "a83c1b60eb1a7b35": 1,
+        "a865c9097e1c8ac0": 2,
+        "aa63f22799822d70": 1,
+        "c3ac0d2694116a6c": 1,
+        "c59e5c0388496909": 1,
+        "c5ef32ed941cd226": 1,
+        "daa7333261e4e2e0": 1,
+        "e002294e06481afc": 1,
+        "e953a949d29fdf46": 1,
+        "ec0397f1e8d6b992": 1,
+        "f7b15e860ae072f6": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "12281c07146d38b3": 1,
+        "1ab90521edec4d6b": 1,
+        "25d474d397acc9c2": 1,
+        "2ae541f95c267b2b": 1,
+        "2d6eea894bfe19b6": 1,
+        "2e36e91259d3dd5b": 1,
+        "3273b65676636c28": 1,
+        "359fa347343b2b9f": 1,
+        "37e191f4a407731f": 1,
+        "39946f138623b819": 1,
+        "4a7348191c299bba": 1,
+        "55e37a412447020f": 1,
+        "58788723d0320c8e": 1,
+        "69e03597ffea51e0": 1,
+        "6e1f71e9da6610d3": 1,
+        "74572022dfa2f164": 1,
+        "82c79a530a6783ff": 1,
+        "882101dd8697a52e": 3,
+        "8bcc31a5cb7c9480": 1,
+        "a6aba6c1deff15d8": 1,
+        "a83c1b60eb1a7b35": 1,
+        "aa63f22799822d70": 1,
+        "b68f2a570a951ce5": 1,
+        "c5ef32ed941cd226": 1,
+        "daa7333261e4e2e0": 1,
+        "e002294e06481afc": 1,
+        "ec0397f1e8d6b992": 1,
+        "f0e4d32efdd028e5": 1
+      },
+      "@typescript-eslint/require-await": {
+        "2f59647d7c10051e": 1
+      }
+    },
+    "tests/visual/terminal-exit-shell.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "119bb5a3cddb8484": 1,
+        "77f17242c97b0718": 1,
+        "91c8ce4e6776e0b2": 2,
+        "d533201b71818e07": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "119bb5a3cddb8484": 1,
+        "1565981f1f1f4734": 1,
+        "464f8e2c9d2b6b05": 1,
+        "4686ed61efc3db60": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "1565981f1f1f4734": 1,
+        "464f8e2c9d2b6b05": 1,
+        "674d5cd0b9da72e7": 1
+      }
+    },
+    "tests/visual/terminal-input.visual.spec.ts": {
+      "@typescript-eslint/no-deprecated": {
+        "1bd88cb394fdb883": 4,
+        "a7b2b4b7d5751c67": 1
+      },
+      "@typescript-eslint/no-explicit-any": {
+        "0f61d478ed6328dd": 1,
+        "8f44f6a63ee5aa67": 1,
+        "d2c139ccd6051ca4": 1
+      },
+      "@typescript-eslint/no-unsafe-argument": {
+        "4c4ed4c109f64e4b": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "77f17242c97b0718": 1,
+        "9f1847c3ff5a6f0e": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "4686ed61efc3db60": 1,
+        "aff6112342f2d24a": 1,
+        "d2c139ccd6051ca4": 3
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "0f61d478ed6328dd": 1,
+        "302868bd001c6316": 2,
+        "8f44f6a63ee5aa67": 1,
+        "aff6112342f2d24a": 1,
+        "d2c139ccd6051ca4": 1,
+        "eade2b9b72f1ae88": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "d2c139ccd6051ca4": 2
+      }
+    },
+    "tests/visual/terminal-limit.visual.spec.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "4cfe2b2ce7ffe62f": 1,
+        "a0bfae1fa69f420b": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "fb99663c28c4a142": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "33b069b26f3d166e": 1
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "bc6afca6a8c4a49a": 1
+      },
+      "@typescript-eslint/unbound-method": {
+        "5b94990fab5c185a": 1
+      }
+    },
+    "tests/visual/terminal-open-shell.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "066c5362b2d97b56": 1,
+        "91c8ce4e6776e0b2": 3
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "1565981f1f1f4734": 1,
+        "73cfd19143bdb982": 1,
+        "9263c8ffcbf3d916": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "066c5362b2d97b56": 1,
+        "1565981f1f1f4734": 1,
+        "9263c8ffcbf3d916": 1,
+        "9d1b657352e647f3": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "73cfd19143bdb982": 1
+      },
+      "@typescript-eslint/require-await": {
+        "9d1b657352e647f3": 1
+      }
+    },
+    "tests/visual/terminal-resize.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "5429e417add727e1": 1,
+        "91c8ce4e6776e0b2": 2,
+        "e024fab7f2025005": 2
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "5429e417add727e1": 2,
+        "f0e4d32efdd028e5": 2
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "5429e417add727e1": 2,
+        "582669c23c0b841e": 2,
+        "e024fab7f2025005": 2
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "f0e4d32efdd028e5": 2
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "8f3c45e869d75e48": 1,
+        "ceaebd9afeef0fff": 1
+      },
+      "@typescript-eslint/unbound-method": {
+        "62a33eac3cdf6bf2": 1
+      }
+    },
+    "tests/visual/terminal-restore.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "0c8b8f14a2ee9398": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "759fe5fc32ad9368": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "759fe5fc32ad9368": 1
+      }
+    },
+    "tests/visual/terminalReplayProbe.tsx": {
+      "@typescript-eslint/unbound-method": {
+        "56c3b716ad381cc1": 1
+      }
+    },
+    "tests/visual/turn-diff-colors.visual.spec.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "1c64a6f5140cd422": 1
+      }
+    },
+    "tests/visual/turn-tool-history.visual.spec.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "bfa10604ccb21c4b": 1
+      },
+      "@typescript-eslint/no-unsafe-assignment": {
+        "11e24b692df10c01": 1,
+        "925303d6304308d0": 1,
+        "bb5367a432480e25": 1,
+        "bfa10604ccb21c4b": 1,
+        "d6d84076e2919212": 1,
+        "dd500c71f4a6e439": 1,
+        "e25a9a1a5bf85a08": 2,
+        "f7c364042746dc4a": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "11e24b692df10c01": 1,
+        "925303d6304308d0": 1,
+        "d6d84076e2919212": 1,
+        "e25a9a1a5bf85a08": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "11e24b692df10c01": 1,
+        "925303d6304308d0": 1,
+        "bb5367a432480e25": 1,
+        "d6d84076e2919212": 1,
+        "dd500c71f4a6e439": 1,
+        "e25a9a1a5bf85a08": 2,
+        "e5a47806351ca8f5": 1,
+        "f7c364042746dc4a": 1
+      }
+    },
+    "tests/visual/user-message.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "fb99663c28c4a142": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "99785c737a80303b": 1
+      }
+    },
+    "tests/visual/wallet-reconnect.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "19cc0111bda05d93": 1,
+        "212791983091c57d": 1,
+        "212bfbdbe3d2756e": 1,
+        "2e459da25f20666c": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "7c435690b2096040": 1,
+        "bb5c03fd6936eb2c": 1,
+        "e73b1c0b0eca00a0": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "4abf6609a2ab483a": 1,
+        "7c435690b2096040": 2,
+        "bb5c03fd6936eb2c": 1,
+        "ce44a1c8dba5a1ec": 1,
+        "e73b1c0b0eca00a0": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "7c435690b2096040": 1
+      }
+    },
+    "tests/visual/webkitInput.ts": {
+      "@typescript-eslint/no-explicit-any": {
+        "8f44f6a63ee5aa67": 1,
+        "d2c139ccd6051ca4": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "d2c139ccd6051ca4": 2
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "4d595c1d70f3afa5": 1,
+        "8f44f6a63ee5aa67": 1,
+        "d2c139ccd6051ca4": 1,
+        "eade2b9b72f1ae88": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "d2c139ccd6051ca4": 2
+      }
+    },
+    "tests/visual/workspace-launcher.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "4a3cf11021a875d7": 1,
+        "91c8ce4e6776e0b2": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "a12bbcb1bb3eb556": 1
+      },
+      "@typescript-eslint/no-unsafe-member-access": {
+        "4a3cf11021a875d7": 1,
+        "f4a5741fdc454362": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "a12bbcb1bb3eb556": 1
+      }
+    },
+    "tests/visual/workspace-lifecycle.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "77f17242c97b0718": 2
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "7d1cf4bce469fc13": 2
+      }
+    },
+    "tests/visual/workspace-strip-polish.visual.spec.ts": {
+      "@typescript-eslint/require-await": {
+        "cdde4405006497c6": 1
+      }
+    },
+    "tests/visual/workspace-tabs.visual.spec.ts": {
+      "@typescript-eslint/no-unsafe-assignment": {
+        "77f17242c97b0718": 1
+      },
+      "@typescript-eslint/no-unsafe-call": {
+        "e9e56dd0552f553c": 1
+      }
+    },
+    "tests/workspaceLauncher.test.ts": {
+      "@typescript-eslint/restrict-template-expressions": {
+        "ceff945c59b6aa36": 1
+      }
+    },
+    "tests/workspaceTabStrip.test.ts": {
+      "@typescript-eslint/require-await": {
+        "0507e297edb7f0aa": 1,
+        "17ebe453d9055edb": 1,
+        "2208adaae6bdf080": 2,
+        "2780860b3a2dcdb9": 3,
+        "2fbe6bb6343f172e": 2,
+        "315c82b5624c44d3": 1,
+        "4ae6e0e9e9a8a8eb": 3,
+        "5794e9586c243afc": 1,
+        "77b16fbeed389cd0": 1,
+        "978d8783b1123346": 1,
+        "9b3441e3c1fbdda9": 2,
+        "a3a8c6784f798a04": 2,
+        "b61eebd5aec8201d": 1,
+        "bafe471f3b5869e5": 1,
+        "d3dc7765b41ab3ab": 1,
+        "e380733272acfd3f": 1
+      }
+    },
+    "tests/workspaceTabs.test.ts": {
+      "@typescript-eslint/no-unnecessary-type-assertion": {
+        "c79975666dbb208b": 1
+      },
+      "@typescript-eslint/no-unsafe-return": {
+        "9a532594c317e9cf": 1
+      },
+      "@typescript-eslint/restrict-template-expressions": {
+        "3783e613b2c03e11": 1,
+        "90bf062cf134f4d2": 1
+      }
+    },
+    "tests/workspaceTabsDisk.test.ts": {
+      "@typescript-eslint/restrict-template-expressions": {
+        "15d48e464be55fcc": 2
+      }
+    },
+    "tests/workspaceTabsStore.test.ts": {
+      "@typescript-eslint/prefer-promise-reject-errors": {
+        "1ecfa7623a890562": 1
+      },
+      "@typescript-eslint/require-await": {
+        "b700e2643f5dab7a": 1,
+        "d8ea602fac766598": 1,
+        "f095f2dfac044447": 1
+      }
+    }
+  }
+}

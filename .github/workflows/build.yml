@@ -417,6 +417,92 @@ jobs:
           path: test-results/perf/**/results.json
           if-no-files-found: warn
 
+  lint:
+    name: Lint
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      # The type-aware lint holds the whole frontend program in memory.
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Checkout the lint baseline of the base commit
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+          sparse-checkout: tools/lint
+          sparse-checkout-cone-mode: true
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            tools/lint/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install lint dependencies
+        run: pnpm lint:install
+
+      - name: Test the lint tools
+        run: pnpm test:lint-tools
+
+      # A pull request reuses the lint results that the latest main run saved.
+      # Only a push to main saves them, so a pull request never writes a cache.
+      # The key changes with the lint tools, their config and the lockfiles.
+      - name: Name the lint cache
+        run: echo "ESLINT_CACHE_PREFIX=eslint-v1-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'tools/lint/pnpm-lock.yaml', 'tools/lint/eslint.config.mjs', 'tools/lint/tsconfig.json', 'tsconfig.json') }}-" >> "$GITHUB_ENV"
+
+      - name: Restore lint results of main
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/lint/.cache
+          key: ${{ env.ESLINT_CACHE_PREFIX }}${{ github.sha }}
+          restore-keys: ${{ env.ESLINT_CACHE_PREFIX }}
+
+      # main lints every file from scratch, so its run is the full check.
+      - name: Lint the frontend
+        run: pnpm lint
+
+      # The guard comes from the base commit, so a pull request cannot change
+      # the check that judges its own baseline.
+      - name: Refuse new lint baseline entries
+        if: github.event_name == 'pull_request'
+        run: |
+          guard=base/tools/lint/baseline-guard.mjs
+          if [ ! -f "$guard" ]; then
+            echo "The base commit has no baseline guard yet. Using the one of this change."
+            guard=tools/lint/baseline-guard.mjs
+          fi
+          node "$guard" base/tools/lint/baseline.json tools/lint/baseline.json
+
+      - name: Save lint results of main
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/lint/.cache
+          key: ${{ env.ESLINT_CACHE_PREFIX }}${{ github.sha }}
+
   validate-release:
     name: Validate release
     # Only the public repository publishes releases, so each release comes

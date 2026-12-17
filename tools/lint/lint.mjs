@@ -1,0 +1,172 @@
+// Runs the type-aware lint and holds it to tools/lint/baseline.json.
+//
+//   pnpm lint                 Fails on any violation that the baseline does not hold,
+//                             and on baseline entries that no longer occur.
+//   pnpm lint:update          Rewrites the baseline after you fixed violations.
+//                             It refuses to add entries.
+//   pnpm lint:update --record Also records new violations. Use it only to turn on a rule
+//                             that the code already breaks: CI still refuses any entry
+//                             that the base branch does not have.
+//   pnpm lint --no-cache      Lints every file again instead of reusing tools/lint/.cache.
+//
+// A baseline entry is a fingerprint: the file, the rule and a hash of the trimmed
+// source line. Editing a line that holds a recorded violation makes it a new
+// violation, so fix it while you are there.
+
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "../..");
+export const BASELINE_PATH = join(here, "baseline.json");
+const TARGETS = ["src", "tests", "scripts", "tools/lint", "*.config.ts", "eslint.config.mjs"];
+
+/** @param {string} line */
+export function lineHash(line) {
+  return createHash("sha256").update(line.trim()).digest("hex").slice(0, 16);
+}
+
+/**
+ * Turns ESLint results into baseline entries and the problems no baseline may hold.
+ * @param {import("eslint").ESLint.LintResult[]} results
+ * @param {(filePath: string) => string} readSource
+ */
+export function collect(results, readSource) {
+  /** @type {Record<string, Record<string, Record<string, number>>>} */
+  const entries = {};
+  /** @type {Map<string, { file: string, rule: string, hash: string, line: number, column: number, message: string }[]>} */
+  const located = new Map();
+  /** @type {{ file: string, line: number, column: number, message: string }[]} */
+  const unrecordable = [];
+  for (const result of results) {
+    if (result.messages.length === 0) continue;
+    const file = relative(root, result.filePath).split(sep).join("/");
+    const lines = (result.source ?? readSource(result.filePath)).split(/\r?\n/);
+    for (const message of result.messages) {
+      const line = message.line ?? 0;
+      const column = message.column ?? 0;
+      // Parse errors, inline config comments and warnings are never recorded.
+      if (message.fatal || message.ruleId == null || message.severity !== 2) {
+        unrecordable.push({ file, line, column, message: message.message });
+        continue;
+      }
+      const rule = message.ruleId;
+      const hash = lineHash(lines[line - 1] ?? "");
+      const byRule = (entries[file] ??= {});
+      const byHash = (byRule[rule] ??= {});
+      byHash[hash] = (byHash[hash] ?? 0) + 1;
+      const key = JSON.stringify([file, rule, hash]);
+      const list = located.get(key) ?? [];
+      list.push({ file, rule, hash, line, column, message: message.message });
+      located.set(key, list);
+    }
+  }
+  return { baseline: sortBaseline({ version: 1, entries }), located, unrecordable };
+}
+
+/** @param {{ version: 1, entries: Record<string, Record<string, Record<string, number>>> }} baseline */
+export function sortBaseline(baseline) {
+  /** @type {Record<string, Record<string, Record<string, number>>>} */
+  const entries = {};
+  for (const file of Object.keys(baseline.entries).sort()) {
+    entries[file] = {};
+    for (const rule of Object.keys(baseline.entries[file]).sort()) {
+      entries[file][rule] = {};
+      for (const hash of Object.keys(baseline.entries[file][rule]).sort()) {
+        entries[file][rule][hash] = baseline.entries[file][rule][hash];
+      }
+    }
+  }
+  return { version: 1, entries };
+}
+
+/**
+ * @param {{ entries: Record<string, Record<string, Record<string, number>>> }} recorded
+ * @param {{ entries: Record<string, Record<string, Record<string, number>>> }} current
+ */
+export function diffBaselines(recorded, current) {
+  /** @type {{ file: string, rule: string, hash: string, recorded: number, current: number }[]} */
+  const added = [];
+  /** @type {{ file: string, rule: string, hash: string, recorded: number, current: number }[]} */
+  const fixed = [];
+  const count = (b, file, rule, hash) => b.entries[file]?.[rule]?.[hash] ?? 0;
+  const keys = new Set();
+  for (const b of [recorded, current]) {
+    for (const [file, rules] of Object.entries(b.entries)) {
+      for (const [rule, hashes] of Object.entries(rules)) {
+        for (const hash of Object.keys(hashes)) keys.add(JSON.stringify([file, rule, hash]));
+      }
+    }
+  }
+  for (const key of [...keys].sort()) {
+    const [file, rule, hash] = JSON.parse(key);
+    const before = count(recorded, file, rule, hash);
+    const now = count(current, file, rule, hash);
+    if (now > before) added.push({ file, rule, hash, recorded: before, current: now });
+    if (now < before) fixed.push({ file, rule, hash, recorded: before, current: now });
+  }
+  return { added, fixed };
+}
+
+async function main(argv) {
+  const record = argv.includes("--record");
+  const update = record || argv.includes("--update");
+  const useCache = !argv.includes("--no-cache");
+  const { ESLint } = await import("eslint");
+  const eslint = new ESLint({
+    cwd: root,
+    cache: useCache,
+    cacheLocation: join(here, ".cache", "eslint"),
+    cacheStrategy: "content",
+    errorOnUnmatchedPattern: true,
+  });
+  const started = Date.now();
+  const results = await eslint.lintFiles(TARGETS);
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  const { baseline, located, unrecordable } = collect(results, (path) => readFileSync(path, "utf8"));
+  const recorded = JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
+  const { added, fixed } = diffBaselines(recorded, baseline);
+  console.log(`Linted ${results.length} files in ${seconds} s${useCache ? " (with cache)" : ""}.`);
+
+  let failed = false;
+  if (unrecordable.length > 0) {
+    failed = true;
+    console.error(`\n${unrecordable.length} problem(s) that the baseline cannot hold:`);
+    for (const p of unrecordable) console.error(`  ${p.file}:${p.line}:${p.column}  ${p.message}`);
+  }
+  if (added.length > 0 && !record) {
+    failed = true;
+    console.error(`\n${added.reduce((n, a) => n + a.current - a.recorded, 0)} new violation(s):`);
+    for (const a of added) {
+      for (const p of located.get(JSON.stringify([a.file, a.rule, a.hash])) ?? []) {
+        console.error(`  ${p.file}:${p.line}:${p.column}  ${p.rule}  ${p.message}`);
+      }
+    }
+    console.error("\nFix them. The baseline only records violations that existed when a rule was turned on.");
+  }
+  if (update) {
+    if (failed) {
+      console.error("\nThe baseline was not updated.");
+      return 1;
+    }
+    writeFileSync(BASELINE_PATH, `${JSON.stringify(baseline, null, 2)}\n`);
+    console.log(`Updated tools/lint/baseline.json: ${fixed.length} entr${fixed.length === 1 ? "y" : "ies"} removed, ${record ? added.length : 0} recorded.`);
+    return 0;
+  }
+  if (fixed.length > 0) {
+    failed = true;
+    console.error(`\n${fixed.length} baseline entr${fixed.length === 1 ? "y no longer occurs" : "ies no longer occur"}. Run \`pnpm lint:update\` to drop ${fixed.length === 1 ? "it" : "them"}:`);
+    for (const f of fixed) console.error(`  ${f.file}  ${f.rule}  ${f.hash}  (recorded ${f.recorded}, now ${f.current})`);
+  }
+  if (!failed) console.log("No violation outside the baseline.");
+  return failed ? 1 : 0;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main(process.argv.slice(2)).then(
+    (code) => { process.exitCode = code; },
+    (error) => { console.error(error); process.exitCode = 2; },
+  );
+}

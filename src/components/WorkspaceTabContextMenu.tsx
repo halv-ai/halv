@@ -97,7 +97,6 @@ export function WorkspaceTabContextMenu({
       window.removeEventListener("resize", closeOnBlur);
     };
     // The menu mounts once per open.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const items: MenuItem[] = [

@@ -149,7 +149,6 @@ export function RemoveWorktreeDialog({
       cancelled = true;
     };
     // The dialog checks once, when it opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const workspace = status.kind === "ready" ? status.workspace : null;
@@ -296,7 +295,6 @@ export function NewWorktreeDialog({
       cancelled = true;
     };
     // The dialog reads the refs once, when it opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
