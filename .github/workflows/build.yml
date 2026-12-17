@@ -18,6 +18,8 @@ env:
   RELEASE_REPOSITORY: ${{ github.repository }}
   RELEASE_NOTES: |
     ## What's new
+    - On a new installation, the first guided task now opens in the agent terminal when the task card shows "Run in Agent terminal".
+    - If a cleanup script fails, you can now remove the worktree without running the script again. Halv still checks for uncommitted changes, pinned worktrees and open conversations.
     - The "Pro mode" switch is gone. Each conversation is now a text conversation or an agent terminal. If you had Pro mode on, a message from the composer now starts a text conversation. To work with an agent in a terminal, start it from the launcher or the "+" menu of the workspace, or choose "Continue in terminal" in the "•••" menu of a conversation. On macOS, Settings > Preferences > Agent terminal app selects Ghostty or the built-in terminal.
     - Command cards in the chat show the whole command and its output, each with a copy button. A running command shows how long it has run, and a failed one shows its exit code without opening the card.
     - The commands of each chat turn now stay in the conversation, also after a restart. An earlier turn shows a one-line summary that opens its command cards.
