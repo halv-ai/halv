@@ -98,6 +98,24 @@ test("Full access asks first and stands out", async ({ page }) => {
   await expect(accessChip(page)).toHaveAccessibleName("Agent access: Ask first");
 });
 
+test("the Full access question takes the focus and Escape closes it", async ({ page }) => {
+  await openHarness(page);
+  await conversationRow(page, "Audit agent refactor").click();
+  await accessChip(page).click();
+  await accessOption(page, "Full access").click();
+  const dialog = page.getByRole("dialog");
+  const confirm = dialog.getByRole("button", { name: "Confirm" });
+  await expect(confirm).toBeFocused();
+  // The composer does not take the focus back while the question is open.
+  await page.waitForTimeout(300);
+  await expect(confirm).toBeFocused();
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(accessChip(page)).toHaveAccessibleName("Agent access: Ask first");
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeFocused();
+});
+
 test("a read-only guided conversation shows its access locked", async ({ page }) => {
   await page.addInitScript(() => {
     (

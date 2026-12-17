@@ -14168,7 +14168,7 @@ function App() {
           onEditQueued={handleEditQueued}
           onRemoveQueued={handleRemoveQueued}
           onRunCommand={handleRunCommand}
-          onModeChange={(mode) => void handleChatModeChange(mode)}
+          onModeChange={handleChatModeChange}
           onWorkflowModeChange={handleWorkflowModeChange}
           onSend={handleSend}
           proxyDown={status.sidecar?.state === "error"}

@@ -177,12 +177,14 @@ function handleTreeKeyDown(
       return;
     case "Enter":
     case " ":
-      // A focused button of the row does its own action. A held key does not
-      // repeat it: the focus can come back to "+" while Enter is still down.
-      if (target.closest("button")) {
-        if (event.repeat) event.preventDefault();
+      // A held key does nothing: the focus can come back to the row or to its
+      // "+" while the Enter that closed a dialog is still down.
+      if (event.repeat) {
+        event.preventDefault();
         return;
       }
+      // A focused button of the row does its own action.
+      if (target.closest("button")) return;
       event.preventDefault();
       activateItem(item);
       return;
@@ -822,7 +824,12 @@ export function ProjectTree<T extends TreeTerminal>({
       y: anchor ? anchor.bottom + 2 : event.clientY,
       label,
       items,
-      onSelect,
+      onSelect: (id) => {
+        // A dialog gives the focus back to the element that has it when the
+        // dialog opens. The menu item goes away, so the row takes it first.
+        menuTriggerRef.current?.focus();
+        onSelect(id);
+      },
     });
   };
 
