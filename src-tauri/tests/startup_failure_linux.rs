@@ -99,20 +99,29 @@ fn the_notice_process_ends_without_a_usable_display() {
     assert!(stderr.contains("GTK cannot use the display"), "{stderr}");
 }
 
-/// Needs a working X server and `xdotool`, which CI does not have. Run it with
-/// `HALV_TEST_X_DIALOG=1` under Xvfb.
-#[test]
-fn the_notice_shows_and_closes_with_a_usable_display() {
-    if std::env::var_os("HALV_TEST_X_DIALOG").is_none() {
-        return;
+// Reap the dialog even when an assertion fails or xdotool cannot start.
+struct Notice(std::process::Child);
+
+impl Drop for Notice {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_halv"))
+}
+
+/// Run with an X server, a window manager such as Openbox and `xdotool`.
+/// The Linux CI job starts them on a private display for this test.
+#[test]
+#[ignore = "needs an X server, a window manager and xdotool"]
+fn the_notice_shows_and_closes_with_a_usable_display() {
+    let child = Command::new(env!("CARGO_BIN_EXE_halv"))
         .arg(halv_lib::startup_failure::DIALOG_ARGUMENT)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()
         .expect("Halv should run");
+    let mut notice = Notice(child);
+    let child = &mut notice.0;
+    let pid = child.id().to_string();
     child
         .stdin
         .take()
@@ -125,7 +134,10 @@ fn the_notice_shows_and_closes_with_a_usable_display() {
         let found = Command::new("xdotool")
             .args([
                 "search",
+                "--all",
                 "--onlyvisible",
+                "--pid",
+                &pid,
                 "--name",
                 "^Halv could not start$",
             ])
@@ -139,8 +151,7 @@ fn the_notice_shows_and_closes_with_a_usable_display() {
             break id;
         }
         if start.elapsed() > TIME_LIMIT || child.try_wait().expect("status should read").is_some() {
-            let _ = child.kill();
-            panic!("the notice did not show: {:?}", child.wait_with_output());
+            panic!("the notice did not show");
         }
         thread::sleep(Duration::from_millis(100));
     };
@@ -161,13 +172,12 @@ fn the_notice_shows_and_closes_with_a_usable_display() {
         .expect("xdotool should run");
     assert!(pressed.success());
     let start = Instant::now();
-    while child.try_wait().expect("status should read").is_none() {
-        if start.elapsed() > TIME_LIMIT {
-            let _ = child.kill();
-            panic!("the notice did not close: {:?}", child.wait_with_output());
+    loop {
+        if let Some(status) = child.try_wait().expect("status should read") {
+            assert!(status.success(), "{status}");
+            break;
         }
+        assert!(start.elapsed() < TIME_LIMIT, "the notice did not close");
         thread::sleep(Duration::from_millis(50));
     }
-    let output = child.wait_with_output().expect("output should read");
-    assert!(output.status.success(), "{output:?}");
 }
