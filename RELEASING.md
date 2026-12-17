@@ -560,6 +560,12 @@ partial-key fallback. A restored runtime is still smoke-tested and verified
 before packaging, then signed and notarized fresh so signing material is never
 stored in the cache. Changing any frozen-runtime input creates a new cache.
 
+Release builds also keep compiled Rust dependencies per target, for the app and
+the supervisor. Only release runs save these entries, on the default branch, so
+pull requests cannot write what a signed build restores. The halv crates and the
+supervisor are compiled again in every release, and the bundles are signed and
+notarized fresh; the cache drops them before saving.
+
 To update the fork coupled to Halv:
 
 1. Push the intended Headroom commit to `halv-ai/headroom`; release CI cannot
