@@ -2,20 +2,15 @@
 
 Halv uses Tauri v2 updater artifacts hosted on GitHub Releases. From 1.0.2,
 each release publishes to the Releases of `halv-ai/halv`. CI builds it from
-the public code of this repository. Since 1.0.1, the updater tries two
-endpoints in this order:
+the public code of this repository. The updater reads one endpoint:
 
 ```text
 https://github.com/halv-ai/halv/releases/latest/download/latest.json
-https://github.com/pedr0v/halv-releases/releases/latest/download/latest.json
 ```
 
-The updater skips an endpoint that returns an error status, such as 404, and
-tries the next one. Halv 1.0.0 and older know only the `pedr0v/halv-releases`
-endpoint. For each release, CI also puts `latest.json` into a release with the
-same tag in `pedr0v/halv-releases`. The URLs in that file point to the assets
-in `halv-ai/halv`, so old installs still find updates. Never delete or archive
-`pedr0v/halv-releases`.
+Halv 1.0.0 and older read `latest.json` from a legacy repository that is now
+private, so they cannot find updates. Users of those versions must
+download the current release from `halv-ai/halv` once.
 
 ## 1. Generate updater signing keys
 
@@ -37,8 +32,6 @@ A fork that publishes its own releases must do these steps:
 3. Point `plugins.updater.endpoints` to the `latest.json` file of its own releases repository.
 4. In `.github/workflows/build.yml`, change the `github.repository` and
    `github.actor_id` checks of the release jobs.
-5. Remove the step "Publish latest.json for Halv 1.0.0 and older". It writes
-   to `pedr0v/halv-releases`.
 
 If the key and the endpoint do not match signed release assets, the app cannot install updates.
 
@@ -50,9 +43,6 @@ Required for updater releases:
 
 - `TAURI_SIGNING_PRIVATE_KEY`
 - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the private key is encrypted
-- `RELEASE_REPO_TOKEN`, a fine-grained token with contents:write scoped only to
-  the public `pedr0v/halv-releases` repository. CI uses it only to put
-  `latest.json` there for Halv 1.0.0 and older.
 
 Required for the website refresh:
 
@@ -105,7 +95,7 @@ permissions that it needs:
 | Generate app SBOM | contents: read | none |
 | Build | contents: write | Tauri, Apple, and Azure signing |
 | Smoke-test signed macOS package | contents: read | none |
-| Verify and publish release | contents: write, id-token: write, attestations: write | `RELEASE_REPO_TOKEN`, `WEBSITE_REPO_TOKEN` |
+| Verify and publish release | contents: write, id-token: write, attestations: write | `WEBSITE_REPO_TOKEN` |
 
 The SBOM tool (syft, through `anchore/sbom-action`) gets no token. The workflow
 sets the `github-token` input of the action to an empty value. The tool runs
@@ -213,9 +203,7 @@ Do these checks before each release:
    of section 2 and no `HEADROOM_REPO_TOKEN`. To list them, run
    `gh secret list --env release -R halv-ai/halv`.
 4. Make sure that the deployed website reads its release metadata from
-   `halv-ai/halv`. From 1.0.2, a release in `pedr0v/halv-releases` holds only
-   `latest.json`. A website that reads only `pedr0v/halv-releases` keeps the
-   old version.
+   `halv-ai/halv` only.
 
 ### Steps
 
@@ -271,8 +259,7 @@ Do these checks before each release:
     of the run. See "Smoke test of the signed macOS package" below. The
     publish job needs each leg of this job. When a leg fails or GitHub skips
     it, GitHub skips the publish job: the release stays a draft, without
-    `latest.json`, and CI does not change `pedr0v/halv-releases` or the
-    website.
+    `latest.json`, and CI does not change the website.
 11. The publish job revalidates the protected tag. Then it does these steps on
     the draft:
     1. It makes `latest.json` from the release assets and the `.sig` files.
@@ -294,16 +281,14 @@ Do these checks before each release:
     8. It makes sure that GitHub marks the release as the latest one. The
        updater reads `/releases/latest`. CI does not take the mark from a newer
        release.
-12. CI puts the same `latest.json` into a release with the same tag in
-    `pedr0v/halv-releases`, and marks that release as the latest one. It
-    replaces the file only when the content changed. It uploads the new file
-    under a temporary name first, then renames it.
-13. Older releases stay public in both repositories. CI does not change them.
-14. CI dispatches `halv-release-published` to `WEBSITE_REPOSITORY`. The website
+    9. It downloads the published `latest.json` and checks that each URL in
+       it names an asset of the published release.
+12. Older releases stay public. CI does not change them.
+13. CI dispatches `halv-release-published` to `WEBSITE_REPOSITORY`. The website
     refreshes its checked-in fallback metadata and Cloudflare redeploys it,
     while the live page also reads the newest complete release directly from
     GitHub for immediate version, size, filename, and direct-installer links.
-15. Clients check the GitHub Releases `latest.json`, download the matching signed artifact, install it, and relaunch.
+14. Clients check the GitHub Releases `latest.json`, download the matching signed artifact, install it, and relaunch.
 
 ### Smoke test of the signed macOS package
 
@@ -398,10 +383,10 @@ If GitHub cancels a smoke leg because no runner took it ("The job was not
 acquired by Runner"), re-run only the failed jobs of the run
 (`gh run rerun <run-id> --failed`). The release stays a draft until then.
 
-If the publish job fails after publication, for example because
-`RELEASE_REPO_TOKEN` expired, fix the cause and re-run the failed job. For a
-published release, the job checks the latest mark, does the
-`pedr0v/halv-releases` step, and sends the website dispatch again. If the job
+If the publish job fails after publication, for example because GitHub did not
+mark the release as the latest one, fix the cause and re-run the failed job.
+For a published release, the job checks the latest mark and the published
+`latest.json`, and sends the website dispatch again. If the job
 fails before publication, a re-run replaces `latest.json`, the SBOMs, and
 `SHA256SUMS` on the draft. The SBOM workflow artifacts stay for 30 days. After
 that time, a re-run of only the publish job fails. Then re-run all jobs.

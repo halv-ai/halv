@@ -23,11 +23,8 @@ use tauri::{utils::config::BundleType, AppHandle, Emitter, Manager};
 pub(crate) const SNAPSHOT_EVENT: &str = "app_update://snapshot";
 pub(crate) const BEFORE_RESTART_EVENT: &str = "app_update://before-restart";
 
-/// Releases from 1.0.2 live in the public repository. Older releases stay in
-/// `pedr0v/halv-releases`.
+/// The release notes of each version live in the public repository.
 const RELEASE_URL_PREFIX: &str = "https://github.com/halv-ai/halv/releases/tag/v";
-const LEGACY_RELEASE_URL_PREFIX: &str = "https://github.com/pedr0v/halv-releases/releases/tag/v";
-const LAST_LEGACY_RELEASE: &str = "1.0.1";
 const UNSUPPORTED_MESSAGE: &str = "This build of Halv cannot install updates.";
 const NOT_READY_MESSAGE: &str = "No downloaded Halv update is ready to install.";
 const BUSY_MESSAGE: &str = "Halv is already downloading or installing an update.";
@@ -1193,12 +1190,7 @@ fn available_status(release: &ReleaseInfo) -> AppUpdateStatus {
 }
 
 fn release_url(version: &str) -> String {
-    let prefix = if version_is_newer(version, LAST_LEGACY_RELEASE) {
-        RELEASE_URL_PREFIX
-    } else {
-        LEGACY_RELEASE_URL_PREFIX
-    };
-    format!("{prefix}{version}")
+    format!("{RELEASE_URL_PREFIX}{version}")
 }
 
 // A restart request applies only to the staged update, so it ends here too.
@@ -1768,7 +1760,7 @@ mod tests {
             AppUpdateStatus::Ready {
                 version: "0.7.2".to_string(),
                 notes: Some("## What's new\n- Halv 0.7.2".to_string()),
-                release_url: "https://github.com/pedr0v/halv-releases/releases/tag/v0.7.2"
+                release_url: "https://github.com/halv-ai/halv/releases/tag/v0.7.2"
                     .to_string(),
             }
         );
@@ -2683,7 +2675,7 @@ mod tests {
                 from_version: "0.7.1".to_string(),
                 to_version: "0.7.2".to_string(),
                 reconnected_sessions: 11,
-                release_url: "https://github.com/pedr0v/halv-releases/releases/tag/v0.7.2"
+                release_url: "https://github.com/halv-ai/halv/releases/tag/v0.7.2"
                     .to_string(),
             })
         );
@@ -2702,11 +2694,7 @@ mod tests {
     }
 
     #[test]
-    fn release_notes_link_to_the_repository_that_holds_the_release() {
-        assert_eq!(
-            release_url("1.0.1"),
-            "https://github.com/pedr0v/halv-releases/releases/tag/v1.0.1"
-        );
+    fn release_notes_link_to_the_public_repository() {
         assert_eq!(
             release_url("1.0.2"),
             "https://github.com/halv-ai/halv/releases/tag/v1.0.2"
@@ -2751,7 +2739,7 @@ mod tests {
                     "fromVersion": "0.7.0",
                     "toVersion": "0.7.1",
                     "reconnectedSessions": 3,
-                    "releaseUrl": "https://github.com/pedr0v/halv-releases/releases/tag/v0.7.1",
+                    "releaseUrl": "https://github.com/halv-ai/halv/releases/tag/v0.7.1",
                 },
                 "lastCheckedAt": null,
                 "sessionsSurviveRestart": true,
