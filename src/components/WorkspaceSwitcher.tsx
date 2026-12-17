@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT, type Translate } from "../i18n/runtime";
 import type { LocalEnvironmentDescriptor, WorkspaceStatus } from "../types";
 
@@ -14,12 +14,15 @@ type WorkspaceSwitcherProps = {
   selectedEnvironmentConfigPath: string | null;
   onCreate: () => void;
   onConfigureEnvironments: () => void;
+  onOpenChange: (open: boolean) => void;
   onPin: (workspace: WorkspaceStatus, pinned: boolean) => void;
   onRemove: (workspace: WorkspaceStatus) => void;
   onSelect: (workspace: WorkspaceStatus) => void;
   onSelectBaseRef: (baseRef: string) => void;
   onSelectEnvironment: (configPath: string | null) => void;
 };
+
+const PANEL_MARGIN = 8;
 
 export function WorkspaceSwitcher({
   workspaces,
@@ -33,6 +36,7 @@ export function WorkspaceSwitcher({
   selectedEnvironmentConfigPath,
   onCreate,
   onConfigureEnvironments,
+  onOpenChange,
   onPin,
   onRemove,
   onSelect,
@@ -44,6 +48,9 @@ export function WorkspaceSwitcher({
   const [creationOptionsOpen, setCreationOptionsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
   const selected =
     workspaces.find((workspace) => workspace.id === selectedWorkspaceId) ??
     workspaces[0] ??
@@ -74,6 +81,35 @@ export function WorkspaceSwitcher({
       window.removeEventListener("pointerdown", close);
       window.removeEventListener("keydown", closeOnEscape);
     };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    onOpenChangeRef.current(true);
+    return () => onOpenChangeRef.current(false);
+  }, [open]);
+
+  // The trigger can be at either end of the header. The panel ends at the
+  // trigger, and moves only as far as it must to stay inside the header.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const root = rootRef.current;
+      const trigger = triggerRef.current;
+      const panel = panelRef.current;
+      if (!root || !trigger || !panel) return;
+      const header = root.closest("[data-app-header]")?.getBoundingClientRect();
+      const start = Math.max(header?.left ?? 0, 0) + PANEL_MARGIN;
+      const end =
+        Math.min(header?.right ?? window.innerWidth, window.innerWidth) - PANEL_MARGIN;
+      panel.style.maxWidth = `${end - start}px`;
+      const wanted = trigger.getBoundingClientRect().right - panel.offsetWidth;
+      const left = Math.max(start, Math.min(wanted, end - panel.offsetWidth));
+      panel.style.left = `${left - root.getBoundingClientRect().left}px`;
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
   }, [open]);
 
   function closeAndRestoreFocus() {
@@ -116,8 +152,9 @@ export function WorkspaceSwitcher({
       {open ? (
         <div
           aria-labelledby="halv-workspace-switcher-title"
-          className="absolute right-0 top-[calc(100%+0.5rem)] z-overlay w-[min(24rem,calc(100vw-1rem))] overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/25 backdrop-blur-xl"
+          className="absolute left-0 top-[calc(100%+0.5rem)] z-overlay w-[min(24rem,calc(100vw-1rem))] overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/25 backdrop-blur-xl"
           id="halv-workspace-switcher"
+          ref={panelRef}
           role="dialog"
         >
           <div className="flex items-center justify-between border-b border-surface-border/25 px-3 py-2">

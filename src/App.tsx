@@ -1378,7 +1378,13 @@ function App() {
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
-  const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
+  // The notice belongs to one workspace and shows only there.
+  const [workspaceNotice, setWorkspaceNotice] = useState<{
+    text: string;
+    workspaceId: string;
+  } | null>(null);
+  const [workspaceSwitcherOpen, setWorkspaceSwitcherOpen] = useState(false);
+  const localEnvironmentsRequestRef = useRef(0);
   const [worktreeScriptNotices, setWorktreeScriptNotices] = useState<
     WorktreeScriptNoticeState[]
   >([]);
@@ -6009,6 +6015,8 @@ function App() {
   }
 
   async function loadLocalEnvironments(projectId: number | null) {
+    // A slow answer must not replace the list of a later request.
+    const request = ++localEnvironmentsRequestRef.current;
     if (projectId == null) {
       setLocalEnvironments([]);
       setSelectedEnvironmentConfigPath(null);
@@ -6016,6 +6024,7 @@ function App() {
     }
     try {
       const rows = await ipc.local.environmentList({ projectId });
+      if (request !== localEnvironmentsRequestRef.current) return rows;
       setLocalEnvironments(rows);
       // Repository files can run scripts, so only a stored user choice selects one.
       setSelectedEnvironmentConfigPath(
@@ -6026,11 +6035,25 @@ function App() {
       );
       return rows;
     } catch (error) {
+      if (request !== localEnvironmentsRequestRef.current) return [];
       setLocalEnvironments([]);
       setSelectedEnvironmentConfigPath(null);
       setWorkspaceError(errorMessage(error));
       return [];
     }
+  }
+
+  // The files can change on disk at any time, so a picker reads them again
+  // when it opens.
+  function handleWorkspaceSwitcherOpenChange(open: boolean) {
+    setWorkspaceSwitcherOpen(open);
+    if (open) void loadLocalEnvironments(composerProject?.id ?? null);
+  }
+
+  async function openLocalEnvironments() {
+    // The panel copies the selected file into its form when it opens.
+    await loadLocalEnvironments(composerProject?.id ?? null);
+    setLocalEnvironmentsOpen(true);
   }
 
   async function loadWorkspaceBaseRefs(projectId: number | null) {
@@ -6934,6 +6957,19 @@ function App() {
     // The selection setters are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigationWorkspace, workspaceTabsSnapshot.facts, workspaces]);
+
+  // A workspace notice or error is about the workspace that was on screen.
+  const visibleWorkspaceId = tabsOn ? navigationWorkspace : selectedWorkspaceId;
+  const lastVisibleWorkspaceIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!visibleWorkspaceId) return;
+    const previous = lastVisibleWorkspaceIdRef.current;
+    lastVisibleWorkspaceIdRef.current = visibleWorkspaceId;
+    if (previous && previous !== visibleWorkspaceId) setWorkspaceError(null);
+    setWorkspaceNotice((notice) =>
+      notice?.workspaceId === visibleWorkspaceId ? notice : null,
+    );
+  }, [visibleWorkspaceId]);
 
   useEffect(() => {
     void loadLocalEnvironments(composerProject?.id ?? null);
@@ -11334,12 +11370,14 @@ function App() {
         loadConversations(),
         loadWorkspaces(composerProject.id, handedOffId),
       ]);
-      setWorkspaceNotice(
-        result.warning ??
+      setWorkspaceNotice({
+        text:
+          result.warning ??
           (target === "local"
             ? t("Handed off to Local.")
             : t("Handed off to Worktree.")),
-      );
+        workspaceId: result.workspace.id,
+      });
     } catch (error) {
       setWorkspaceError(errorMessage(error));
     } finally {
@@ -11375,7 +11413,10 @@ function App() {
       setWorkspaces((current) =>
         current.map((item) => (item.id === workspace.id ? workspace : item)),
       );
-      setWorkspaceNotice(t("Created branch {branch}.", { branch }));
+      setWorkspaceNotice({
+        text: t("Created branch {branch}.", { branch }),
+        workspaceId: selectedWorkspace.id,
+      });
       await loadBranchStatus(composerProject?.id ?? null, workspace.id);
     } catch (error) {
       setWorkspaceError(errorMessage(error));
@@ -12867,7 +12908,8 @@ function App() {
                     environments={localEnvironments}
                     error={workspaceError}
                     onCreate={() => void handleCreateWorktree()}
-                    onConfigureEnvironments={() => setLocalEnvironmentsOpen(true)}
+                    onConfigureEnvironments={() => void openLocalEnvironments()}
+                    onOpenChange={handleWorkspaceSwitcherOpenChange}
                     onPin={(workspace, pinned) =>
                       void handlePinWorkspace(workspace, pinned)
                     }
@@ -12942,7 +12984,7 @@ function App() {
                         <WorkspaceRunButton
                           actions={localEnvironmentActions}
                           busy={environmentActionBusy}
-                          onConfigure={() => setLocalEnvironmentsOpen(true)}
+                          onConfigure={() => void openLocalEnvironments()}
                           onRun={(index) => void runLocalEnvironmentAction(index)}
                         />
                       ) : null
@@ -12999,7 +13041,8 @@ function App() {
                     environments={localEnvironments}
                     error={workspaceError}
                     onCreate={() => void handleCreateWorktree()}
-                    onConfigureEnvironments={() => setLocalEnvironmentsOpen(true)}
+                    onConfigureEnvironments={() => void openLocalEnvironments()}
+                    onOpenChange={handleWorkspaceSwitcherOpenChange}
                     onPin={(workspace, pinned) =>
                       void handlePinWorkspace(workspace, pinned)
                     }
@@ -13066,7 +13109,8 @@ function App() {
                 environments={localEnvironments}
                 error={workspaceError}
                 onCreate={() => void handleCreateWorktree()}
-                onConfigureEnvironments={() => setLocalEnvironmentsOpen(true)}
+                onConfigureEnvironments={() => void openLocalEnvironments()}
+                onOpenChange={handleWorkspaceSwitcherOpenChange}
                 onPin={(workspace, pinned) =>
                   void handlePinWorkspace(workspace, pinned)
                 }
@@ -13160,7 +13204,8 @@ function App() {
                 environments={localEnvironments}
                 error={workspaceError}
                 onCreate={() => void handleCreateWorktree()}
-                onConfigureEnvironments={() => setLocalEnvironmentsOpen(true)}
+                onConfigureEnvironments={() => void openLocalEnvironments()}
+                onOpenChange={handleWorkspaceSwitcherOpenChange}
                 onPin={(workspace, pinned) =>
                   void handlePinWorkspace(workspace, pinned)
                 }
@@ -13267,7 +13312,7 @@ function App() {
                     className="block w-full rounded-lg px-3 py-2 text-left text-sm text-content-secondary hover:bg-surface-raised hover:text-content-primary"
                     onClick={(event) => {
                       closeParentDetails(event.currentTarget);
-                      setLocalEnvironmentsOpen(true);
+                      void openLocalEnvironments();
                     }}
                     type="button"
                   >
@@ -13374,7 +13419,7 @@ function App() {
                   disabled={!composerProject}
                   onClick={(event) => {
                     closeParentDetails(event.currentTarget);
-                    setLocalEnvironmentsOpen(true);
+                    void openLocalEnvironments();
                   }}
                   type="button"
                 >
@@ -13446,9 +13491,30 @@ function App() {
             </div>
           ) : null}
 
-          {workspaceNotice ? (
-            <div className="mt-3 rounded-md border border-accent/25 bg-accent/10 px-3 py-2 text-xs text-content-secondary">
-              {workspaceNotice}
+          {workspaceNotice && workspaceNotice.workspaceId === visibleWorkspaceId ? (
+            <div
+              className="mt-3 rounded-md border border-accent/25 bg-accent/10 px-3 py-2 text-xs text-content-secondary"
+              role="status"
+            >
+              {workspaceNotice.text}
+            </div>
+          ) : null}
+
+          {workspaceError && !workspaceSwitcherOpen ? (
+            // The open switcher shows the error itself.
+            <div
+              className="mt-3 flex items-start gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
+              role="alert"
+            >
+              <span className="min-w-0 flex-1 break-words">{workspaceError}</span>
+              <button
+                aria-label={t("Dismiss")}
+                className="shrink-0 rounded px-1 text-danger/80 hover:text-danger"
+                onClick={() => setWorkspaceError(null)}
+                type="button"
+              >
+                ×
+              </button>
             </div>
           ) : null}
 
