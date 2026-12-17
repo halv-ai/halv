@@ -1760,8 +1760,7 @@ mod tests {
             AppUpdateStatus::Ready {
                 version: "0.7.2".to_string(),
                 notes: Some("## What's new\n- Halv 0.7.2".to_string()),
-                release_url: "https://github.com/halv-ai/halv/releases/tag/v0.7.2"
-                    .to_string(),
+                release_url: "https://github.com/halv-ai/halv/releases/tag/v0.7.2".to_string(),
             }
         );
         assert!(ready.last_checked_at.is_some());
@@ -2675,8 +2674,7 @@ mod tests {
                 from_version: "0.7.1".to_string(),
                 to_version: "0.7.2".to_string(),
                 reconnected_sessions: 11,
-                release_url: "https://github.com/halv-ai/halv/releases/tag/v0.7.2"
-                    .to_string(),
+                release_url: "https://github.com/halv-ai/halv/releases/tag/v0.7.2".to_string(),
             })
         );
         let same = [boot_entry("0.7.2"), boot_entry("0.7.2")];
