@@ -84,7 +84,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
     modeForConversationSelection: () => "chat", modeForComposerDraft: () => "chat", draftAgentMode: false,
     textDraftRef: { current: "" }, agentBackendForModel: () => null,
     conversationAccountOverride: () => null, conversationAccountOverridesRef: { current: new Map() },
-    draftCredentialProfileId: null, draftFastMode: false, draftWorkflowMode: "build",
+    draftCredentialProfileId: null, draftFastMode: false, draftWorkflowMode: "build", draftApprovalPolicy: null,
     resolveInputRoute: () => ({ kind: "chat" }),
     featureFlagStore: { getSnapshot: () => flags }, autoContinueSetting: { getSnapshot: () => ({ enabled: true }) },
     walletStore: { getSnapshot: () => ({ state: null }) }, usageLimitMemory: { isLimited: () => true },

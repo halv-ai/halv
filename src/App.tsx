@@ -600,6 +600,9 @@ type SendMessageOptions = {
   attachments?: ImageAttachment[];
   pinnedProjectId?: number | null;
   pinnedWorkspaceId?: string | null;
+  /** The new-conversation modes saved with a queued message. */
+  pinnedApprovalPolicy?: ApprovalPolicy | null;
+  pinnedWorkflowMode?: WorkflowMode;
 };
 
 type WorkspaceBusyRetryRequest = {
@@ -7705,6 +7708,8 @@ function App() {
     /** The workspace of the new conversation, when there is no conversation yet. */
     workspaceId: string | null;
     permissionMode: ApprovalPolicy;
+    /** The explicit access mode of a new conversation, if any. */
+    draftApprovalPolicy: ApprovalPolicy | null;
     waitForDelivery?: boolean;
   }): Promise<"sent" | "failed" | "unavailable"> {
     const { chatErrorVisit } = input;
@@ -7757,11 +7762,11 @@ function App() {
             agentBackend: input.agentBackend,
             agentSessionModel: input.model,
           });
-        if (draftApprovalPolicy !== null) {
+        if (input.draftApprovalPolicy !== null) {
           // The chat pipeline persists the draft approval policy at
           // creation; without this, later resumes and splits fall back to
           // the default preset instead of the one the composer showed.
-          summary = await ipc.storage.setConversationApprovalPolicy({ conversationId: summary.id, policy: draftApprovalPolicy });
+          summary = await ipc.storage.setConversationApprovalPolicy({ conversationId: summary.id, policy: input.draftApprovalPolicy });
         }
         upsertConversationSummary(summary);
         conversationId = summary.id;
@@ -8080,8 +8085,15 @@ function App() {
     pinnedWorkspaceId?: string | null,
     referenceIds?: string[],
     editableText?: string,
+    draftModes?: { approvalPolicy: ApprovalPolicy | null; workflowMode: WorkflowMode },
   ) {
     const id = queuedMessageId();
+    // A new conversation takes its modes from the composer, which a project
+    // switch or New task resets before the message goes out.
+    const newConversation = conversationId === null || conversationId === NEW_THREAD;
+    const modes = newConversation && draftModes
+      ? { pinnedApprovalPolicy: draftModes.approvalPolicy, pinnedWorkflowMode: draftModes.workflowMode }
+      : {};
     replaceQueuedMessages([
       ...queuedRef.current,
       {
@@ -8094,6 +8106,7 @@ function App() {
         attachments: attachments.length > 0 ? attachments : undefined,
         pinnedProjectId,
         pinnedWorkspaceId,
+        ...modes,
         editableText,
       },
     ]);
@@ -8164,6 +8177,7 @@ function App() {
       referenceIds,
       // A turn review waits for its own delivery, and it keeps its own draft.
       waitForDelivery ? undefined : textWithoutReferences(trimmed, references),
+      { approvalPolicy: draftApprovalPolicy, workflowMode: draftWorkflowMode },
     );
     if (waitForDelivery) {
       return new Promise<boolean>((resolve) => queuedReviewResults.current.set(id, resolve));
@@ -8316,6 +8330,12 @@ function App() {
         attachments: queuedMessage.attachments,
         pinnedProjectId: queuedMessage.pinnedProjectId,
         pinnedWorkspaceId: queuedMessage.pinnedWorkspaceId,
+        ...("pinnedApprovalPolicy" in queuedMessage
+          ? { pinnedApprovalPolicy: queuedMessage.pinnedApprovalPolicy }
+          : {}),
+        ...(queuedMessage.pinnedWorkflowMode
+          ? { pinnedWorkflowMode: queuedMessage.pinnedWorkflowMode }
+          : {}),
         ...(settleReview ? { waitForDelivery: true } : {}),
       }, {
         isCurrent: () => queuedRef.current.includes(queuedMessage),
@@ -8381,6 +8401,12 @@ function App() {
       projectIdForQueuedTarget(startingConversationId),
       options.pinnedProjectId,
     );
+    // The modes a new conversation starts with: the ones saved with a queued
+    // message, else the composer's.
+    const requestDraftApprovalPolicy = options.pinnedApprovalPolicy !== undefined
+      ? options.pinnedApprovalPolicy
+      : draftApprovalPolicy;
+    const requestDraftWorkflowMode = options.pinnedWorkflowMode ?? draftWorkflowMode;
     if (chatSendIsPending(startingConversationId)) {
       if (options.queueIfPending && !queuedAdmission) {
         enqueueMessage(
@@ -8392,6 +8418,8 @@ function App() {
           inputProjectId,
           options.pinnedWorkspaceId ?? selectedWorkspaceIdRef.current,
           options.referenceIds,
+          undefined,
+          { approvalPolicy: requestDraftApprovalPolicy, workflowMode: requestDraftWorkflowMode },
         );
       }
       return;
@@ -8557,7 +8585,7 @@ function App() {
       startingConversationId === null ? draftCredentialProfileId : null;
     const requestWorkflowMode = startingConversation
       ? startingConversation.workflowMode
-      : draftWorkflowMode;
+      : requestDraftWorkflowMode;
     const inputRoute =
       requestWorkflowMode === "plan"
         ? ({ kind: "chat" } as const)
@@ -8636,11 +8664,12 @@ function App() {
         effort: requestAgentSessionEffort,
         projectId: requestProjectId,
         workspaceId: newConversationWorkspaceId,
+        draftApprovalPolicy: requestDraftApprovalPolicy,
         waitForDelivery: options.waitForDelivery,
         permissionMode: options.guidedTask ? "read_only" : effectivePolicy(
           (startingConversation
             ? startingConversation.approvalPolicyOverride
-            : draftApprovalPolicy) ??
+            : requestDraftApprovalPolicy) ??
             requestProject?.approvalPolicy ??
             null,
           conversationDefaultsRef.current.approvalPolicy,
@@ -8800,7 +8829,7 @@ function App() {
           projectId: requestProjectId, workspaceId: requestWorkspaceId,
           mode: requestConversationMode, agentMode: requestAgentMode, workflowMode: requestWorkflowMode,
           credentialProfileId: null, agentBackend: null, agentSessionModel: null,
-          approvalPolicy: draftApprovalPolicy, fastMode: requestFastMode,
+          approvalPolicy: requestDraftApprovalPolicy, fastMode: requestFastMode,
         });
       }
       if (handoffStop?.stopped) return;
@@ -8822,7 +8851,7 @@ function App() {
         approvalPolicy:
           options.guidedTask
             ? "read_only"
-            : startingConversationId === null ? draftApprovalPolicy : null,
+            : startingConversationId === null ? requestDraftApprovalPolicy : null,
         workflowMode: requestWorkflowMode,
         ...(requestCredentialProfileId
           ? { credentialProfileId: requestCredentialProfileId }
@@ -8850,7 +8879,7 @@ function App() {
             approvalPolicy:
               options.guidedTask
                 ? "read_only"
-                : startingConversationId === null ? draftApprovalPolicy : null,
+                : startingConversationId === null ? requestDraftApprovalPolicy : null,
             fastMode: requestFastMode,
           })
         : handoffStop ? handoffStop.dispatch(sendChat) : sendChat();

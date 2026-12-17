@@ -16,6 +16,8 @@ type Sent = {
   projectId: number | null;
   workspaceId: string | null;
   context: string | null;
+  approvalPolicy: string | null;
+  workflowMode: string | null;
 };
 
 const PNG =
@@ -45,7 +47,10 @@ async function chooseProject(page: Page, name: string) {
  * text. Text would save a draft first, and the draft already has a project.
  * The turn has no conversation id until `release`.
  */
-async function openRunningNewConversation(page: Page) {
+async function openRunningNewConversation(
+  page: Page,
+  prepare: (page: Page) => Promise<void> = async () => {},
+) {
   await page.addInitScript(() =>
     localStorage.setItem("halv.connectGateDismissed", "1"),
   );
@@ -60,6 +65,7 @@ async function openRunningNewConversation(page: Page) {
     .getByRole("button", { name: /^(New chat|New task)$/ })
     .click();
   await chooseProject(page, "Halv Desktop");
+  await prepare(page);
   const turn = await page.evaluateHandle(async () => {
     const path = "/src/ipc.ts";
     const { ipc } = (await import(path)) as typeof import("../../src/ipc");
@@ -75,6 +81,8 @@ async function openRunningNewConversation(page: Page) {
         projectId: request.projectId ?? null,
         workspaceId: request.workspaceId ?? null,
         context: request.conversationContext ?? null,
+        approvalPolicy: request.approvalPolicy ?? null,
+        workflowMode: request.workflowMode ?? null,
       });
       await gate;
       return send(request);
@@ -113,6 +121,71 @@ for (const reference of [true, false]) {
     await expect(page.getByText("Conversation is no longer available.")).toHaveCount(0);
   });
 }
+
+async function chooseAccess(page: Page, label: string) {
+  const agent = page.getByRole("radio", { name: "Agent", exact: true });
+  if ((await agent.getAttribute("aria-checked")) !== "true") await agent.click();
+  await page.getByRole("button", { name: /^Agent access: / }).click();
+  await page
+    .getByRole("listbox", { name: "Agent access" })
+    .getByRole("option", { name: new RegExp(`^${label}\\b`) })
+    .click();
+  await expect(page.getByRole("button", { name: /^Agent access: / })).toHaveAccessibleName(
+    `Agent access: ${label}`,
+  );
+}
+
+async function queueSecondImage(page: Page) {
+  await attachImage(page, "second.png");
+  await page
+    .getByRole("button", { name: "Queue message after the current response" })
+    .click();
+  await expect(page.getByRole("button", { name: "Remove second.png" })).toHaveCount(0);
+}
+
+async function queuedRequest(turn: Awaited<ReturnType<typeof openRunningNewConversation>>) {
+  await turn.evaluate((state) => state.release());
+  await expect.poll(() => turn.evaluate((state) => state.sent.length)).toBe(2);
+  return turn.evaluate((state) => state.sent);
+}
+
+test("a queued message keeps the access mode chosen for it after a project switch", async ({ page }) => {
+  const turn = await openRunningNewConversation(page, (page) => chooseAccess(page, "Ask first"));
+  await queueSecondImage(page);
+  await chooseProject(page, "Design System");
+
+  const [first, queued] = await queuedRequest(turn);
+  expect(first.approvalPolicy).toBe("ask");
+  expect(queued).toMatchObject({ projectId: 1, approvalPolicy: "ask" });
+});
+
+test("a queued message without a chosen access mode goes out without one after a project switch", async ({ page }) => {
+  const turn = await openRunningNewConversation(page);
+  await queueSecondImage(page);
+  await chooseProject(page, "Design System");
+  // The access of a new conversation cannot change while its turn starts, so
+  // the message keeps "no choice" and its own project decides.
+  await expect(page.getByRole("radio", { name: "Agent", exact: true })).toBeDisabled();
+
+  const [first, queued] = await queuedRequest(turn);
+  expect(queued).toMatchObject({ projectId: 1, approvalPolicy: first.approvalPolicy });
+});
+
+test("a queued message in Plan stays in Plan after New task", async ({ page }) => {
+  const turn = await openRunningNewConversation(page, async (page) => {
+    await composer(page).press("Shift+Tab");
+    await expect(page.getByText("Plan · read-only").first()).toBeVisible();
+  });
+  await queueSecondImage(page);
+  await page
+    .getByRole("complementary", { name: "Conversation navigation" })
+    .getByRole("button", { name: /^(New chat|New task)$/ })
+    .click();
+
+  const [first, queued] = await queuedRequest(turn);
+  expect(first.workflowMode).toBe("plan");
+  expect(queued.workflowMode).toBe("plan");
+});
 
 test("Enter sends a message that ends with a mention and a space", async ({ page }) => {
   const turn = await openRunningNewConversation(page);
