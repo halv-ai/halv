@@ -215,6 +215,7 @@ jobs:
             libgtk-3-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
+            xvfb xauth openbox xdotool wmctrl \
             patchelf \
             libfuse2
 
@@ -270,6 +271,23 @@ jobs:
       - name: Run Rust tests
         working-directory: src-tauri
         run: cargo test -- --skip live_
+
+      - name: Open and close the Linux startup notice
+        if: runner.os == 'Linux'
+        working-directory: src-tauri
+        timeout-minutes: 3
+        run: |
+          xvfb-run -a bash -eu <<'X11'
+          openbox --sm-disable &
+          wm=$!
+          trap 'kill "$wm" || true' EXIT
+          for attempt in {1..100}; do
+            if wmctrl -m >/dev/null 2>&1; then break; fi
+            sleep 0.1
+          done
+          wmctrl -m
+          cargo test --locked --test startup_failure_linux -- --ignored
+          X11
 
       - name: Check Rust formatting
         working-directory: src-tauri
