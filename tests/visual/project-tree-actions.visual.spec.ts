@@ -7,6 +7,7 @@ import { activeTab, strip } from "./workspaceTabsProbe";
 // project groups, per-pane rows and the History of a workspace.
 
 const ALL_FLAGS = "projectTree,workspaceTabs,shellTabs";
+const PRIMARY_ROOT = "/Users/auditor/Projects/halv";
 
 type ListedTerminal = { id: string; status: string; shellTabId?: string | null };
 
@@ -517,6 +518,98 @@ test("a failed creation keeps its row with the error until dismissed", async ({ 
   await expect(failed).toContainText("already exists");
   await failed.getByRole("button", { name: "Dismiss" }).click();
   await expect(failed).toHaveCount(0);
+});
+
+type ScriptFixtures = typeof window & {
+  __harnessSetupReport?: { succeeded: boolean; output: string };
+  __harnessEnvironmentError?: string;
+};
+
+// Halv uses an environment file only after a stored choice of the user.
+async function openTreeWithEnvironment(page: Page) {
+  await page.addInitScript((configPath) => {
+    window.localStorage.setItem("halv.localEnvironment.v2.1", configPath);
+  }, `${PRIMARY_ROOT}/.codex/environments/environment.toml`);
+  await openTree(page, { query: "environments=1" });
+}
+
+async function createWorktree(page: Page, branch: string) {
+  const dialog = await openNewWorktree(page);
+  await dialog.getByLabel("Branch name").fill(branch);
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+}
+
+function scriptNotice(page: Page, kind: string) {
+  return page.locator(`[data-worktree-script-notice="${kind}"]`);
+}
+
+test("New worktree asks for approval, runs setup, and the removal runs cleanup", async ({ page }) => {
+  await openTreeWithEnvironment(page);
+  await createWorktree(page, "feature/with-setup");
+  const approval = page.getByRole("dialog");
+  await expect(approval).toContainText("pnpm install");
+  await approval.getByRole("button", { name: "Approve and run" }).click();
+
+  const setup = scriptNotice(page, "setup");
+  await expect(setup).toContainText("Setup finished in");
+  // The output of a good run is one click away.
+  await expect(setup.getByText("setup done")).toBeHidden();
+  await setup.getByText("Output", { exact: true }).click();
+  await expect(setup.getByText("setup done")).toBeVisible();
+  await setup.getByRole("button", { name: "Dismiss" }).click();
+  await expect(setup).toHaveCount(0);
+
+  const worktree = page.locator('[role="treeitem"][data-tree-key^="workspace:"]', {
+    hasText: "feature/with-setup",
+  });
+  await expect(worktree).toHaveCount(1);
+  await rowMenu(page, (await worktree.getAttribute("data-tree-key"))!);
+  await treeMenu(page).getByRole("menuitem", { name: "Remove worktree…" }).click();
+  await page
+    .getByRole("dialog", { name: "Remove worktree" })
+    .getByRole("button", { name: "Remove worktree" })
+    .click();
+  await expect(worktree).toHaveCount(0);
+  await expect(scriptNotice(page, "cleanup")).toContainText("Cleanup finished for");
+});
+
+test("a declined approval creates no worktree and leaves no pending row", async ({ page }) => {
+  await openTreeWithEnvironment(page);
+  await createWorktree(page, "feature/declined");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(item(page, "project:1").locator(".project-tree-pending")).toHaveCount(0);
+  await expect(item(page, "project:1")).not.toContainText("feature/declined");
+});
+
+test("a failed setup keeps the new worktree and shows the output", async ({ page }) => {
+  await openTreeWithEnvironment(page);
+  await page.evaluate(() => {
+    (window as ScriptFixtures).__harnessSetupReport = {
+      succeeded: false,
+      output: "ERR_PNPM_FETCH_404",
+    };
+  });
+  await createWorktree(page, "feature/bad-setup");
+  await page.getByRole("dialog").getByRole("button", { name: "Approve and run" }).click();
+  const setup = scriptNotice(page, "setup");
+  await expect(setup).toHaveAttribute("role", "alert");
+  await expect(setup).toContainText("Setup failed in");
+  await expect(setup.getByText("ERR_PNPM_FETCH_404")).toBeVisible();
+  await expect(item(page, "project:1")).toContainText("feature/bad-setup");
+  await expect(item(page, "project:1").locator(".project-tree-failed")).toHaveCount(0);
+});
+
+test("a malformed environment file creates the worktree and says that setup did not run", async ({ page }) => {
+  await openTreeWithEnvironment(page);
+  await page.evaluate(() => {
+    (window as ScriptFixtures).__harnessEnvironmentError = "invalid Codex environment: expected `=`";
+  });
+  await createWorktree(page, "feature/bad-file");
+  const skipped = scriptNotice(page, "setupSkipped");
+  await expect(skipped).toContainText("Setup did not run in");
+  await expect(skipped.getByText("invalid Codex environment")).toBeVisible();
+  await expect(item(page, "project:1")).toContainText("feature/bad-file");
 });
 
 test("the project menu opens New worktree too", async ({ page }) => {
