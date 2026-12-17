@@ -146,6 +146,13 @@ fn append_bounded(path: &Path, record: &str) -> io::Result<()> {
     let full = fs::metadata(path).is_ok_and(|metadata| metadata.len() >= LOG_MAX_BYTES);
     let mut options = app_data::private_file_options();
     options.create(true);
+    // Other users can write to the temporary directory on Linux. A link there
+    // must not send the record to a different file.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
     if full {
         options.write(true).truncate(true);
     } else {
@@ -181,6 +188,7 @@ fn dialog_text(error: &str, app_data_dir: Option<&Path>, log: Option<&Path>) -> 
     text
 }
 
+#[cfg(any(target_os = "macos", windows))]
 fn dialog(text: &str) -> rfd::MessageDialog {
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
@@ -212,23 +220,66 @@ fn present(text: &str) {
     if !has_display {
         return;
     }
-    let shown = std::env::current_exe().and_then(|executable| {
-        std::process::Command::new(executable)
-            .arg(DIALOG_ARGUMENT)
-            .arg(text)
-            .status()
-    });
-    if let Err(error) = shown {
+    if let Err(error) = show_in_second_process(text) {
         eprintln!("failed to show the startup error: {error}");
     }
 }
 
-/// Shows the dialog in the process that `present` starts on Linux.
+/// Sends the text on standard input, because other users can read the
+/// arguments of a process.
 #[cfg(target_os = "linux")]
-pub fn show_dialog_from_args(mut args: impl Iterator<Item = std::ffi::OsString>) {
-    if let Some(text) = args.next() {
-        dialog(&text.to_string_lossy()).show();
+fn show_in_second_process(text: &str) -> io::Result<()> {
+    let mut process = std::process::Command::new(std::env::current_exe()?)
+        .arg(DIALOG_ARGUMENT)
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    // The end of this statement closes the pipe, so the process can read to
+    // the end of the text.
+    let sent = process
+        .stdin
+        .take()
+        .map_or(Ok(()), |mut stdin| stdin.write_all(text.as_bytes()));
+    process.wait()?;
+    sent
+}
+
+/// Shows the dialog in the process that `present` starts on Linux. The text
+/// comes from standard input.
+#[cfg(target_os = "linux")]
+pub fn show_dialog_from_stdin() {
+    let mut text = Vec::new();
+    if let Err(error) = io::Read::read_to_end(&mut io::stdin(), &mut text) {
+        eprintln!("failed to read the startup error: {error}");
+        return;
     }
+    show_gtk_dialog(&String::from_utf8_lossy(&text));
+}
+
+/// Shows the dialog with GTK on this thread, not with `rfd`. `rfd` runs GTK on
+/// a thread of its own and waits forever for it when GTK cannot start, for
+/// example when `DISPLAY` names an X server that does not answer. A GTK check
+/// before `rfd` would keep the main context on this thread, and the thread of
+/// `rfd` could then wait for it even with a working display.
+#[cfg(target_os = "linux")]
+fn show_gtk_dialog(text: &str) {
+    use gtk::prelude::{DialogExt, GtkWindowExt, WidgetExt};
+
+    if let Err(error) = gtk::init() {
+        eprintln!("failed to show the startup error: GTK cannot use the display: {error}");
+        return;
+    }
+    let dialog = gtk::MessageDialog::new(
+        None::<&gtk::Window>,
+        gtk::DialogFlags::MODAL,
+        gtk::MessageType::Error,
+        gtk::ButtonsType::Ok,
+        text,
+    );
+    dialog.set_title(DIALOG_TITLE);
+    dialog.set_keep_above(true);
+    dialog.run();
+    // The process ends right after this.
+    dialog.hide();
 }
 
 #[cfg(test)]
@@ -293,6 +344,21 @@ mod tests {
             .expect("log should read");
         assert_eq!(content.lines().count(), 2, "{content}");
         assert_eq!(write_log("no access", None, &blocker), None);
+        fs::remove_dir_all(root).expect("test directory should be removable");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_log_does_not_follow_a_link() {
+        let root = test_dir("link");
+        let target = root.join("target");
+        fs::write(&target, "mine").expect("target should exist");
+        std::os::unix::fs::symlink(&target, root.join(format!("halv-{LOG_FILE_NAME}")))
+            .expect("link should exist");
+
+        assert_eq!(write_log("no access", None, &root), None);
+        let content = fs::read_to_string(&target).expect("target should read");
+        assert_eq!(content, "mine");
         fs::remove_dir_all(root).expect("test directory should be removable");
     }
 

@@ -1794,6 +1794,7 @@ dependencies = [
  "chrono-tz",
  "flate2",
  "futures-util",
+ "gtk",
  "halv-remote",
  "halv-supervisor",
  "icu_normalizer",

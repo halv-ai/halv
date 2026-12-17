@@ -95,6 +95,11 @@ objc2 = "0.6"
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "~2.5.4", features = ["deep-link"] }
 
+# The dialog of a failed start (src/startup_failure.rs). Tauri already builds
+# it.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
