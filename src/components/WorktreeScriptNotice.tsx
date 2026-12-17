@@ -1,5 +1,6 @@
 import { useT } from "../i18n/runtime";
 import {
+  visibleOutput,
   worktreeScriptNoticeTitle,
   type WorktreeScriptNotice as Notice,
 } from "../localEnvironments";
@@ -32,7 +33,7 @@ export function WorktreeScriptNotice({
           <details className="mt-1" open={!notice.succeeded}>
             <summary className="cursor-pointer">{t("Output")}</summary>
             <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-meta text-content-secondary">
-              {notice.output}
+              {visibleOutput(notice.output)}
             </pre>
           </details>
         ) : null}

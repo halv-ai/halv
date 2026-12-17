@@ -7,6 +7,7 @@ import type { Translate } from "../src/i18n/runtime.tsx";
 import {
   LOCAL_ENVIRONMENT_APPROVAL_ERROR_TEXT,
   cleanupFailedDialog,
+  visibleOutput,
   isLocalEnvironmentApprovalError,
   localEnvironmentApprovalDialog,
   localEnvironmentStorageKey,
@@ -454,6 +455,14 @@ test("the dialog of a failed cleanup shows the output and a removal without it",
   assert.deepEqual(dialog.details, [{ label: "Output", text: "still in use" }]);
   assert.equal(dialog.confirmLabel, "Remove without cleanup");
   assert.equal(dialog.danger, true);
+});
+
+test("the output of a failed cleanup shows its hidden characters", () => {
+  const dialog = cleanupFailedDialog("a", "rm \u202Eefas\r\nnext\rlast\tend\u0000", translate);
+  assert.deepEqual(dialog.details, [
+    { label: "Output", text: "rm \\u{202E}efas\nnext\nlast\tend\\u{0}" },
+  ]);
+  assert.equal(visibleOutput("plain\n"), "plain\n");
 });
 
 test("a dropped file takes only its own notices with it", () => {

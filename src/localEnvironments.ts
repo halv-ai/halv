@@ -204,7 +204,7 @@ export function cleanupFailedDialog(
     message: t(
       "The worktree is still there. Fix the problem and remove it again, or remove it now without the cleanup. Anything that the script did not clean up stays on this computer.",
     ),
-    details: output.trim() ? [{ label: t("Output"), text: output }] : [],
+    details: output.trim() ? [{ label: t("Output"), text: visibleOutput(output) }] : [],
     confirmLabel: t("Remove without cleanup"),
     cancelLabel: t("Keep worktree"),
     danger: true,
@@ -300,6 +300,13 @@ function localEnvironmentScripts(
   ]
     .filter((script) => script.text.trim())
     .map((script) => ({ ...script, text: visibleText(script.text) }));
+}
+
+// The output of a script, with its hidden characters shown as escapes. A
+// script can print bidirectional controls that would reorder what the user
+// reads. Windows line ends stay line ends.
+export function visibleOutput(output: string) {
+  return visibleText(output.replace(/\r\n?/g, "\n"));
 }
 
 // Shows hidden characters, such as bidirectional controls, as escapes. The

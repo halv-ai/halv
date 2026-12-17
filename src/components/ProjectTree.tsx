@@ -800,6 +800,22 @@ export function ProjectTree<T extends TreeTerminal>({
     }
   };
 
+  // A dialog of an action, such as a failed cleanup, gives the focus back to
+  // the element that opened it. That element can be gone by then. The focus
+  // then goes to the row, if the row is still there. This runs after the
+  // dialog's own frame.
+  const focusRowIfLost = (key: string) => {
+    window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active.isConnected) return;
+      document
+        .querySelector<HTMLElement>(
+          `.project-tree-root [role="treeitem"][data-tree-key="${CSS.escape(key)}"]`,
+        )
+        ?.focus();
+    });
+  };
+
   const copy = async (text: string) => {
     if (!(await copyText(text))) throw new Error(t("Could not copy to the clipboard."));
   };
@@ -1748,7 +1764,10 @@ export function ProjectTree<T extends TreeTerminal>({
           onCancel={close}
           onConfirm={() => {
             close();
-            run(() => actions.removeWorktree(dialog.workspaceId));
+            run(async () => {
+              await actions.removeWorktree(dialog.workspaceId);
+              focusRowIfLost(`workspace:${dialog.workspaceId}`);
+            });
           }}
           openTerminalCount={actions.openTerminalCount({ workspaceId: dialog.workspaceId })}
           rootPath={dialog.rootPath}
