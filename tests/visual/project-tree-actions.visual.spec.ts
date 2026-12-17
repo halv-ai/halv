@@ -177,7 +177,7 @@ test("the conversation ellipsis opens its existing menu without selecting the ro
   const key = "conversation:audit-docs-sweep";
   const row = item(page, key).locator(":scope > .project-tree-row");
   const ellipsis = row.getByTitle("Conversation actions");
-  await expect(ellipsis).toBeHidden();
+  await expect(ellipsis).toHaveCSS("opacity", "0");
   await rowMenu(page, key);
   const expected = await menuIds(page);
   await page.keyboard.press("Escape");
@@ -526,6 +526,76 @@ test("the project menu opens New worktree too", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: "Create worktree" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Create worktree" })).toHaveCount(0);
+});
+
+for (const close of ["backdrop", "Escape", "Cancel"] as const) {
+  test(`Create worktree gives the focus back to New worktree on ${close}`, async ({ page }) => {
+    await openTree(page);
+    const dialog = await openNewWorktree(page);
+    const button = item(page, "project:1").getByTitle("New worktree in Halv Desktop");
+    await expect(dialog.getByLabel("Branch name")).toBeFocused();
+    if (close === "backdrop") await page.mouse.click(1270, 790);
+    else if (close === "Escape") {
+      // The pointer leaves the row, as it does on the way to a button.
+      await page.mouse.move(1270, 790);
+      await page.keyboard.press("Escape");
+    } else await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(button).toBeFocused();
+    const actions = button.locator("..");
+    if (close === "Escape") {
+      // With the keyboard the focused button shows, although the pointer is
+      // not on its row.
+      await expect(button).toHaveCSS("opacity", "1");
+      await expect(button).toBeInViewport();
+      await button.blur();
+    }
+    // Otherwise it hides and takes no room in the row.
+    await expect(button).toHaveCSS("opacity", "0");
+    await expect(actions).toHaveCSS("position", "absolute");
+  });
+}
+
+for (const key of ["Enter", "Space"] as const) {
+  test(`${key} on the refocused New worktree button opens the dialog again`, async ({ page }) => {
+    await openTree(page);
+    const login = item(page, "workspace:audit-wt-login");
+    await login.locator(":scope > .project-tree-row").click();
+    await expect(login).toHaveAttribute("aria-current", "page");
+    const dialog = await openNewWorktree(page);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(item(page, "project:1").getByTitle("New worktree in Halv Desktop")).toBeFocused();
+    await page.keyboard.press(key);
+    await expect(dialog).toBeVisible();
+    // The key does not also open the primary workspace.
+    await expect(login).toHaveAttribute("aria-current", "page");
+  });
+}
+
+test("a held Enter on Create makes one worktree and keeps the workspace", async ({ page }) => {
+  await openTree(page);
+  const login = item(page, "workspace:audit-wt-login");
+  await login.locator(":scope > .project-tree-row").click();
+  await expect(login).toHaveAttribute("aria-current", "page");
+  const dialog = await openNewWorktree(page);
+  await dialog.getByLabel("Branch name").fill("feature/held-enter");
+  await page.evaluate(() => {
+    (window as typeof window & { __harnessHoldWorktreeOps?: boolean }).__harnessHoldWorktreeOps = true;
+  });
+  await dialog.getByRole("button", { name: "Create", exact: true }).focus();
+  await page.keyboard.down("Enter");
+  const button = item(page, "project:1").getByTitle("New worktree in Halv Desktop");
+  await expect(button).toBeFocused();
+  // Each further down is a repeat of the held key.
+  for (let repeat = 0; repeat < 20; repeat += 1) {
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(30);
+  }
+  await page.keyboard.up("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(item(page, "project:1").locator(".project-tree-pending")).toHaveCount(1);
+  await expect(login).toHaveAttribute("aria-current", "page");
 });
 
 async function newGroupFromProject(page: Page, projectKey: string, name: string) {

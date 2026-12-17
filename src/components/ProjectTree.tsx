@@ -177,6 +177,12 @@ function handleTreeKeyDown(
       return;
     case "Enter":
     case " ":
+      // A focused button of the row does its own action. A held key does not
+      // repeat it: the focus can come back to "+" while Enter is still down.
+      if (target.closest("button")) {
+        if (event.repeat) event.preventDefault();
+        return;
+      }
       event.preventDefault();
       activateItem(item);
       return;
@@ -1551,6 +1557,9 @@ export function ProjectTree<T extends TreeTerminal>({
                     className="project-tree-row-button"
                     onClick={(event) => {
                       event.stopPropagation();
+                      // WebKit does not focus a clicked button. The dialog
+                      // gives the focus back to the element that has it now.
+                      event.currentTarget.focus();
                       openNewWorktree(project);
                     }}
                     tabIndex={-1}
