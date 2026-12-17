@@ -68,7 +68,12 @@ test("keeps the choice of the prepared tour and its draft together", () => {
 test("falls back to Chat for a project-free draft", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
 
-  assert.match(app, /modeForComposerDraft\(\s*guidedTaskPhase === "prepared",\s*draftAgentMode && hasProject,\s*\)/);
+  assert.match(
+    app,
+    /modeForComposerDraft\(\s*options\.guidedTask \?\? guidedTaskPhase === "prepared",\s*draftAgentMode && hasProject,\s*\)/,
+  );
+  // The first guided task creates its draft before the "prepared" phase renders.
+  assert.match(app, /setDraft\(prompt, \{ guidedTask: true \}\)/);
   assert.match(app, /agentMode: draftAgentMode && hasProject/);
   assert.match(
     app,

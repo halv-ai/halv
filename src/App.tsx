@@ -2184,14 +2184,17 @@ function App() {
     draftSaveTimersRef.current.set(conversationId, timer);
   }
 
-  function createConversationDraft(value: string) {
+  function createConversationDraft(
+    value: string,
+    options: { guidedTask?: boolean } = {},
+  ) {
     const conversationId = window.crypto.randomUUID();
     // A new attempt: clearing its text goes back to the launcher again.
     setDraftSaveFailed(false);
     const projectId = selectedProjectIdRef.current;
     const hasProject = projectId !== null;
     const mode = modeForComposerDraft(
-      guidedTaskPhase === "prepared",
+      options.guidedTask ?? guidedTaskPhase === "prepared",
       draftAgentMode && hasProject,
     );
     if (textDraftRef.current) textDraftConversationIdsRef.current.add(conversationId);
@@ -2322,7 +2325,12 @@ function App() {
     setDraftAttachmentsState(attachments);
   }
 
-  function setDraft(next: SetStateAction<string>) {
+  // `guidedTask` is for prepareGuidedFirstTask: it creates the draft in the
+  // same call that sets the "prepared" phase, before React renders it.
+  function setDraft(
+    next: SetStateAction<string>,
+    options: { guidedTask?: boolean } = {},
+  ) {
     const resolved =
       typeof next === "function" ? next(draftRef.current) : next;
     draftRef.current = resolved;
@@ -2334,7 +2342,7 @@ function App() {
         scheduleConversationDraftSave(conversationId, resolved);
       }
     } else if (resolved.trim()) {
-      createConversationDraft(resolved);
+      createConversationDraft(resolved, options);
     } else {
       // The text kept after a failed save was cleared: nothing is left to
       // save, so the composer goes back to the launcher (#855).
@@ -7547,8 +7555,10 @@ function App() {
   function prepareGuidedFirstTask(prompt = firstTaskPrompt(firstTaskGoal)) {
     firstRunProjectPickPendingRef.current = false;
     void recordAnalyticsEvent("project_selected");
-    setDraft(prompt);
     setGuidedTaskPhase("prepared");
+    // The draft of the first task takes the mode that its card shows: an
+    // agent terminal when new conversations start with tools.
+    setDraft(prompt, { guidedTask: true });
     setGuidedTaskRunMode(null);
     guidedTerminalConversationIdRef.current = null;
     guidedTerminalSessionIdRef.current = null;
