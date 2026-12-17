@@ -18,9 +18,11 @@ export type ManifestCheck =
   | { readonly ok: false; readonly problems: readonly string[] };
 
 /**
- * `published` is the manifest that the release holds now, or null when there
- * is none. The new manifest must have a higher revision, because the app
- * keeps the highest revision it saw. The same file again needs no upload.
+ * `published` is the manifest that the release holds now, or null when the
+ * release confirmed that there is none. The new manifest must have a higher
+ * revision, because the app keeps the highest revision it saw. A published
+ * file without a valid revision stops the publish. The same file again needs
+ * no upload.
  */
 export function checkManifest(text: string, published: string | null): ManifestCheck {
   const manifest = parseRemoteManifest(text);
@@ -37,14 +39,18 @@ export function checkManifest(text: string, published: string | null): ManifestC
   let publish = true;
   if (published !== null) {
     const current = parseRemoteManifest(published);
-    if (current.ok) {
-      if (published.trim() === text.trim()) {
-        publish = false;
-      } else if (manifest.revision <= current.revision) {
-        problems.push(
-          `revision ${manifest.revision} must be higher than the published revision ${current.revision}`,
-        );
-      }
+    if (!current.ok) {
+      // Without the published revision, a lower one could replace it.
+      problems.push(
+        `the published manifest is not valid (${current.reason}), so its revision is unknown. ` +
+          "Delete the asset from the feature-flags release by hand to publish again",
+      );
+    } else if (published.trim() === text.trim()) {
+      publish = false;
+    } else if (manifest.revision <= current.revision) {
+      problems.push(
+        `revision ${manifest.revision} must be higher than the published revision ${current.revision}`,
+      );
     }
   }
   if (problems.length > 0) return { ok: false, problems };

@@ -13,6 +13,7 @@ on:
     paths:
       - feature-flags.json
       - scripts/feature-flag-manifest.ts
+      - .github/scripts/feature-flag-release.sh
       - src/featureFlags.ts
       - src/remoteFeatureFlags.ts
       - .github/workflows/feature-flags.yml
@@ -22,6 +23,7 @@ on:
     paths:
       - feature-flags.json
       - scripts/feature-flag-manifest.ts
+      - .github/scripts/feature-flag-release.sh
       - .github/workflows/feature-flags.yml
   workflow_dispatch:
 
@@ -44,6 +46,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       publish: ${{ steps.check.outputs.publish }}
+      state: ${{ steps.baseline.outputs.state }}
+      sha256: ${{ steps.baseline.outputs.sha256 }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,22 +59,18 @@ jobs:
         with:
           node-version: 22
 
-      - name: Download the published manifest
+      - name: Read the published manifest
+        id: baseline
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-            --pattern "$MANIFEST" --output published.json 2> /dev/null; then
-            echo "The release holds a manifest."
-          else
-            rm -f published.json
-            echo "No manifest is published yet."
-          fi
+        run: .github/scripts/feature-flag-release.sh baseline published.json
 
       - name: Check the manifest
         id: check
+        env:
+          STATE: ${{ steps.baseline.outputs.state }}
         run: |
-          if [ -f published.json ]; then
+          if [ "$STATE" = present ]; then
             node --experimental-strip-types scripts/feature-flag-manifest.ts "$MANIFEST" published.json
           else
             node --experimental-strip-types scripts/feature-flag-manifest.ts "$MANIFEST"
@@ -96,14 +96,6 @@ jobs:
       - name: Publish the manifest
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            # While the asset is replaced, a download can fail. The app then
-            # keeps the last manifest that it read.
-            gh release upload "$RELEASE_TAG" "$MANIFEST" --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$RELEASE_TAG" "$MANIFEST" --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" --prerelease --latest=false \
-              --title "Feature flags" \
-              --notes "The remote feature flag manifest of Halv. The workflow .github/workflows/feature-flags.yml updates it. Do not edit this release by hand."
-          fi
+          STATE: ${{ needs.check.outputs.state }}
+          SHA256: ${{ needs.check.outputs.sha256 }}
+        run: .github/scripts/feature-flag-release.sh publish "$MANIFEST" "$STATE" "$SHA256"
