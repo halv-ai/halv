@@ -6076,7 +6076,9 @@ a.diff-rail-pull-request-title:hover {
   display: flex;
   min-height: 0;
   flex: 1 1 auto;
-  align-items: center;
+  /* safe: a launcher taller than the pane starts at the top instead of being
+     cut there, where scrolling cannot reach it. */
+  align-items: safe center;
   justify-content: center;
   overflow-y: auto;
   padding: 32px 16px;
