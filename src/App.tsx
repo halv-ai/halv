@@ -442,6 +442,9 @@ import {
   resolveLocalEnvironmentSelection,
   resolveWorktreeEnvironment,
   runWithLocalEnvironmentApproval,
+  withWorktreeScriptNotice,
+  withoutRemovedWorktree,
+  withoutUnusableFile,
   worktreeSetupNotice,
   type WorktreeScriptNotice as WorktreeScriptNoticeState,
   writeLocalEnvironmentSelection,
@@ -1376,8 +1379,9 @@ function App() {
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
-  const [worktreeScriptNotice, setWorktreeScriptNotice] =
-    useState<WorktreeScriptNoticeState | null>(null);
+  const [worktreeScriptNotices, setWorktreeScriptNotices] = useState<
+    WorktreeScriptNoticeState[]
+  >([]);
   const [localEnvironments, setLocalEnvironments] = useState<
     LocalEnvironmentDescriptor[]
   >([]);
@@ -11073,11 +11077,36 @@ function App() {
       }),
     );
     if (workspace) {
-      setWorktreeScriptNotice(
-        worktreeSetupNotice(workspace.name, workspace.setup, problem),
+      setWorktreeScriptNotices((notices) =>
+        withWorktreeScriptNotice(
+          notices,
+          worktreeSetupNotice(workspace, workspace.setup, problem),
+        ),
       );
     }
     return workspace;
+  }
+
+  // The choice of a deleted or broken file stays stored, but the pickers
+  // already show "Default (no setup)". So the notice drops the choice.
+  function stopUsingEnvironmentFile(file: {
+    projectId: number;
+    configPath: string;
+  }) {
+    const { projectId, configPath } = file;
+    // The user can have selected another file after this notice.
+    if (
+      readLocalEnvironmentSelection(projectId, window.localStorage) === configPath
+    ) {
+      writeLocalEnvironmentSelection(projectId, null, window.localStorage);
+    }
+    if (
+      projectId === composerProject?.id &&
+      selectedEnvironmentConfigPath === configPath
+    ) {
+      setSelectedEnvironmentConfigPath(null);
+    }
+    setWorktreeScriptNotices((notices) => withoutUnusableFile(notices, file));
   }
 
   function handleLocalEnvironmentsChanged(
@@ -11276,8 +11305,11 @@ function App() {
         target === "worktree" &&
         !workspaces.some((item) => item.id === result.workspace.id);
       if (createdWorktree) {
-        setWorktreeScriptNotice(
-          worktreeSetupNotice(result.workspace.name, result.setup, problem),
+        setWorktreeScriptNotices((notices) =>
+          withWorktreeScriptNotice(
+            notices,
+            worktreeSetupNotice(result.workspace, result.setup, problem),
+          ),
         );
       }
       selectedWorkspaceIdRef.current = result.workspace.id;
@@ -11411,13 +11443,20 @@ function App() {
       workspace.localEnvironmentConfigPath,
       async () => {
         const cleanup = await ipc.workspace.remove({ workspaceId: workspace.id });
-        if (cleanup) {
-          setWorktreeScriptNotice({
-            kind: "cleanup",
-            workspace: workspace.name,
-            ...cleanup,
-          });
-        }
+        setWorktreeScriptNotices((notices) =>
+          withoutRemovedWorktree(
+            notices,
+            workspace.id,
+            cleanup
+              ? {
+                  kind: "cleanup",
+                  workspaceId: workspace.id,
+                  workspace: workspace.name,
+                  ...cleanup,
+                }
+              : null,
+          ),
+        );
         return true;
       },
     );
@@ -13413,13 +13452,22 @@ function App() {
             </div>
           ) : null}
 
-          {worktreeScriptNotice ? (
-            <WorktreeScriptNotice
-              // A new result starts with its own open or closed output.
-              key={`${worktreeScriptNotice.kind}:${worktreeScriptNotice.workspace}`}
-              notice={worktreeScriptNotice}
-              onDismiss={() => setWorktreeScriptNotice(null)}
-            />
+          {worktreeScriptNotices.length > 0 ? (
+            // Several failures scroll here and leave room for the chat.
+            <div className="max-h-[40vh] shrink-0 overflow-y-auto">
+              {worktreeScriptNotices.map((notice) => (
+                <WorktreeScriptNotice
+                  key={`${notice.kind}:${notice.workspaceId}`}
+                  notice={notice}
+                  onDismiss={() =>
+                    setWorktreeScriptNotices((notices) =>
+                      notices.filter((item) => item !== notice),
+                    )
+                  }
+                  onStopUsingFile={stopUsingEnvironmentFile}
+                />
+              ))}
+            </div>
           ) : null}
 
           {tabCloseError ? (
