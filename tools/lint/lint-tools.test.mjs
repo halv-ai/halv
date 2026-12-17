@@ -4,7 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { addedEntries } from "./baseline-guard.mjs";
-import { collect, diffBaselines, lineHash } from "./lint.mjs";
+import { collect, diffBaselines, eslintOptions, lineHash } from "./lint.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -113,4 +113,56 @@ test("the guard command passes a shrinking baseline and fails a new entry", asyn
   const refused = spawnSync(process.execPath, [guard, base, swapped], { encoding: "utf8" });
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /adds 1 violation/);
+});
+
+// Lints a two-file project in its own process, like one CI run, with the options of `lint.mjs <argv>`.
+async function lintProject(dir, argv) {
+  const { execFileSync } = await import("node:child_process");
+  const script = `
+    import { ESLint } from "eslint";
+    import tseslint from "typescript-eslint";
+    import { eslintOptions } from "./lint.mjs";
+    const dir = process.env.PROJECT;
+    const eslint = new ESLint({
+      ...eslintOptions(JSON.parse(process.env.ARGV)),
+      cwd: dir,
+      cacheLocation: dir + "/.eslintcache",
+      overrideConfigFile: true,
+      overrideConfig: [{
+        files: ["**/*.ts"],
+        languageOptions: { parser: tseslint.parser, parserOptions: { project: "./tsconfig.json", tsconfigRootDir: dir } },
+        plugins: { "@typescript-eslint": tseslint.plugin },
+        rules: { "@typescript-eslint/no-floating-promises": "error" },
+      }],
+    });
+    const results = await eslint.lintFiles(["*.ts"]);
+    console.log(JSON.stringify(results.flatMap((r) => r.messages.map((m) => [r.filePath.slice(dir.length + 1), m.ruleId]))));
+  `;
+  const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd: here, encoding: "utf8", env: { ...process.env, PROJECT: dir, ARGV: JSON.stringify(argv) },
+  });
+  return JSON.parse(out);
+}
+
+test("a fresh lint finds the caller that a changed signature in another file breaks", async () => {
+  const { mkdtempSync, realpathSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "halv-lint-cache-")));
+  writeFileSync(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, module: "nodenext", target: "es2022" }, include: ["*.ts"] }));
+  writeFileSync(join(dir, "run.ts"), "export function run(): void {}\n");
+  writeFileSync(join(dir, "caller.ts"), "import { run } from \"./run.js\";\nrun();\n");
+  assert.deepEqual(await lintProject(dir, []), []);
+
+  // Only run.ts changes. caller.ts keeps its content, and so its cached result.
+  writeFileSync(join(dir, "run.ts"), "export async function run(): Promise<void> {}\n");
+  assert.deepEqual(await lintProject(dir, []), [], "the cache keeps the stale result of caller.ts");
+  assert.deepEqual(await lintProject(dir, ["--no-cache"]), [["caller.ts", "@typescript-eslint/no-floating-promises"]]);
+});
+
+test("CI lints every file again and keeps no lint results between runs", async () => {
+  const { readFileSync } = await import("node:fs");
+  const workflow = readFileSync(join(root, ".github/workflows/build.yml"), "utf8");
+  const job = workflow.slice(workflow.indexOf("\n  lint:\n"), workflow.indexOf("\n  lint-baseline:\n"));
+  assert.match(job, /run: node tools\/lint\/lint\.mjs --no-cache\n/);
+  assert.doesNotMatch(job, /pnpm lint\n|tools\/lint\/\.cache|actions\/cache/);
 });

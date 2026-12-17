@@ -8,6 +8,8 @@
 //                             that the code already breaks: CI still refuses any entry
 //                             that the base branch does not have.
 //   pnpm lint --no-cache      Lints every file again instead of reusing tools/lint/.cache.
+//                             CI always does: the cache keys each file by its own content,
+//                             so it keeps a result that a changed type in another file breaks.
 //
 // A baseline entry is a fingerprint: the file, the rule and a hash of the trimmed
 // source line. Editing a line that holds a recorded violation makes it a new
@@ -110,18 +112,28 @@ export function diffBaselines(recorded, current) {
   return { added, fixed };
 }
 
-async function main(argv) {
-  const record = argv.includes("--record");
-  const update = record || argv.includes("--update");
-  const useCache = !argv.includes("--no-cache");
-  const { ESLint } = await import("eslint");
-  const eslint = new ESLint({
+/**
+ * The ESLint options of a run.
+ * @param {string[]} argv
+ * @returns {import("eslint").ESLint.Options}
+ */
+export function eslintOptions(argv) {
+  return {
     cwd: root,
-    cache: useCache,
+    cache: !argv.includes("--no-cache"),
     cacheLocation: join(here, ".cache", "eslint"),
     cacheStrategy: "content",
     errorOnUnmatchedPattern: true,
-  });
+  };
+}
+
+async function main(argv) {
+  const record = argv.includes("--record");
+  const update = record || argv.includes("--update");
+  const options = eslintOptions(argv);
+  const useCache = options.cache === true;
+  const { ESLint } = await import("eslint");
+  const eslint = new ESLint(options);
   const started = Date.now();
   const results = await eslint.lintFiles(TARGETS);
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
