@@ -436,7 +436,6 @@ import {
   type FolderScanDeps,
 } from "./folderProjects";
 import { projectTreeStateStore, withProjectInGroup } from "./projectTreeState";
-import { readFeatureFlags } from "./featureFlags";
 import {
   readLocalEnvironmentSelection,
   resolveLocalEnvironmentSelection,
@@ -929,7 +928,7 @@ function browserStorage() {
 // With workspace tabs, the app starts on the workspace of the last session.
 // Its strip shows the right tab as soon as the tab facts load.
 function initialNavigation(): Navigation {
-  if (!readFeatureFlags().workspaceTabs) return INITIAL_NAVIGATION;
+  if (!featureFlagStore.getSnapshot().workspaceTabs) return INITIAL_NAVIGATION;
   return readStoredNavigation(browserStorage()) ?? INITIAL_NAVIGATION;
 }
 
