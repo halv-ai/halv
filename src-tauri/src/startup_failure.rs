@@ -188,6 +188,7 @@ fn dialog_text(error: &str, app_data_dir: Option<&Path>, log: Option<&Path>) -> 
     text
 }
 
+#[cfg(any(target_os = "macos", windows))]
 fn dialog(text: &str) -> rfd::MessageDialog {
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
@@ -251,24 +252,34 @@ pub fn show_dialog_from_stdin() {
         eprintln!("failed to read the startup error: {error}");
         return;
     }
-    if !gtk_can_start() {
-        eprintln!("failed to show the startup error: GTK cannot use the display");
-        return;
-    }
-    dialog(&String::from_utf8_lossy(&text)).show();
+    show_gtk_dialog(&String::from_utf8_lossy(&text));
 }
 
-/// `rfd` waits forever for its GTK thread when GTK cannot start, for example
-/// when `DISPLAY` names an X server that does not answer.
-///
-/// `gtk::init` is not an option here. It keeps the main context on this
-/// thread, and then the GTK thread of `rfd` cannot show the dialog.
+/// Shows the dialog with GTK on this thread, not with `rfd`. `rfd` runs GTK on
+/// a thread of its own and waits forever for it when GTK cannot start, for
+/// example when `DISPLAY` names an X server that does not answer. A GTK check
+/// before `rfd` would keep the main context on this thread, and the thread of
+/// `rfd` could then wait for it even with a working display.
 #[cfg(target_os = "linux")]
-fn gtk_can_start() -> bool {
-    // SAFETY: GTK accepts null for both arguments. This process has no other
-    // thread that uses GTK. The thread of `rfd` starts after this call, and
-    // this thread does not use GTK again.
-    unsafe { gtk_sys::gtk_init_check(std::ptr::null_mut(), std::ptr::null_mut()) != 0 }
+fn show_gtk_dialog(text: &str) {
+    use gtk::prelude::{DialogExt, GtkWindowExt, WidgetExt};
+
+    if let Err(error) = gtk::init() {
+        eprintln!("failed to show the startup error: GTK cannot use the display: {error}");
+        return;
+    }
+    let dialog = gtk::MessageDialog::new(
+        None::<&gtk::Window>,
+        gtk::DialogFlags::MODAL,
+        gtk::MessageType::Error,
+        gtk::ButtonsType::Ok,
+        text,
+    );
+    dialog.set_title(DIALOG_TITLE);
+    dialog.set_keep_above(true);
+    dialog.run();
+    // The process ends right after this.
+    dialog.hide();
 }
 
 #[cfg(test)]

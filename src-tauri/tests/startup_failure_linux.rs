@@ -98,3 +98,76 @@ fn the_notice_process_ends_without_a_usable_display() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("GTK cannot use the display"), "{stderr}");
 }
+
+/// Needs a working X server and `xdotool`, which CI does not have. Run it with
+/// `HALV_TEST_X_DIALOG=1` under Xvfb.
+#[test]
+fn the_notice_shows_and_closes_with_a_usable_display() {
+    if std::env::var_os("HALV_TEST_X_DIALOG").is_none() {
+        return;
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_halv"))
+        .arg(halv_lib::startup_failure::DIALOG_ARGUMENT)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("Halv should run");
+    child
+        .stdin
+        .take()
+        .expect("input should be open")
+        .write_all(b"simulated failure")
+        .expect("input should be written");
+
+    let start = Instant::now();
+    let window = loop {
+        let found = Command::new("xdotool")
+            .args([
+                "search",
+                "--onlyvisible",
+                "--name",
+                "^Halv could not start$",
+            ])
+            .output()
+            .expect("xdotool should run");
+        let id = String::from_utf8_lossy(&found.stdout)
+            .lines()
+            .next()
+            .map(str::to_owned);
+        if let Some(id) = id {
+            break id;
+        }
+        if start.elapsed() > TIME_LIMIT || child.try_wait().expect("status should read").is_some() {
+            let _ = child.kill();
+            panic!("the notice did not show: {:?}", child.wait_with_output());
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    // The process must still wait for the person.
+    thread::sleep(Duration::from_millis(500));
+    assert!(child.try_wait().expect("status should read").is_none());
+
+    let pressed = Command::new("xdotool")
+        .args([
+            "windowactivate",
+            "--sync",
+            &window,
+            "key",
+            "--clearmodifiers",
+            "Return",
+        ])
+        .status()
+        .expect("xdotool should run");
+    assert!(pressed.success());
+    let start = Instant::now();
+    while child.try_wait().expect("status should read").is_none() {
+        if start.elapsed() > TIME_LIMIT {
+            let _ = child.kill();
+            panic!("the notice did not close: {:?}", child.wait_with_output());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let output = child.wait_with_output().expect("output should read");
+    assert!(output.status.success(), "{output:?}");
+}
