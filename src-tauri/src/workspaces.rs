@@ -521,20 +521,25 @@ pub async fn workspace_remove(
     app: tauri::AppHandle,
     storage: tauri::State<'_, Storage>,
     workspace_id: String,
+    skip_cleanup: Option<bool>,
 ) -> WorkspaceResult<Option<LifecycleReport>> {
     remove_managed_workspace(
         &managed_worktrees_root(&app)?,
         storage.inner(),
         &workspace_id,
+        skip_cleanup.unwrap_or(false),
     )
 }
 
-// Returns the report of the cleanup script. A failed cleanup script keeps the
-// worktree, because the script can need its files for the next try.
+// Returns the report of the cleanup script. A report with `succeeded: false`
+// means that the worktree is still there, because the script can need its files
+// for the next try. The user can then choose `skip_cleanup`. It skips only the
+// script: every other check still applies.
 fn remove_managed_workspace(
     worktrees_root: &Path,
     storage: &Storage,
     workspace_id: &str,
+    skip_cleanup: bool,
 ) -> WorkspaceResult<Option<LifecycleReport>> {
     let workspace = storage
         .get_workspace(workspace_id)
@@ -567,7 +572,7 @@ fn remove_managed_workspace(
         if let Some(config_path) = workspace
             .local_environment_config_path
             .as_deref()
-            .filter(|path| Path::new(path).is_file())
+            .filter(|path| !skip_cleanup && Path::new(path).is_file())
         {
             let environment = local_environments::load_environment_for_project(
                 storage,
@@ -576,6 +581,9 @@ fn remove_managed_workspace(
                 config_path,
             )?;
             cleanup = local_environments::report_cleanup(&environment, &workspace_root)?;
+            if cleanup.as_ref().is_some_and(|report| !report.succeeded) {
+                return Ok(cleanup);
+            }
         }
         let output = managed_git(&project_root)?
             .args(["worktree", "remove"])
@@ -1724,7 +1732,14 @@ mod tests {
         }
 
         fn remove(&self, workspace_id: &str) -> WorkspaceResult<Option<LifecycleReport>> {
-            remove_managed_workspace(&self.worktrees, &self.storage, workspace_id)
+            remove_managed_workspace(&self.worktrees, &self.storage, workspace_id, false)
+        }
+
+        fn remove_without_cleanup(
+            &self,
+            workspace_id: &str,
+        ) -> WorkspaceResult<Option<LifecycleReport>> {
+            remove_managed_workspace(&self.worktrees, &self.storage, workspace_id, true)
         }
 
         fn worktree_count(&self) -> usize {
@@ -1800,11 +1815,99 @@ mod tests {
 
         let created = fixture.create().expect("worktree should create");
         assert_eq!(created.setup, None);
+        let report = fixture
+            .remove(&created.status.workspace.id)
+            .expect("a failed cleanup is a report")
+            .expect("the script should have a report");
+        assert!(!report.succeeded);
+        assert!(report.output.contains("still-in-use"), "{}", report.output);
+        assert!(Path::new(&created.status.workspace.root_path).is_dir());
+        assert_eq!(fixture.worktree_count(), 1);
+        fixture.finish();
+    }
+
+    // The script text is for a Unix shell.
+    #[cfg(unix)]
+    #[test]
+    fn a_worktree_can_go_without_its_failed_cleanup_script() {
+        let fixture = EnvironmentFixture::new(
+            "cleanup-skipped",
+            "",
+            r#"echo ran >> "$HALV_WORKTREE_PATH/../cleanup-runs"; exit 7"#,
+        );
+        let created = fixture.create().expect("worktree should create");
+        let workspace = &created.status.workspace;
+        let root = PathBuf::from(&workspace.root_path);
+        let runs = root.parent().unwrap().join("cleanup-runs");
+
+        let report = fixture.remove(&workspace.id).unwrap().unwrap();
+        assert!(!report.succeeded);
+        assert_eq!(fs::read_to_string(&runs).unwrap(), "ran\n");
+
+        assert_eq!(fixture.remove_without_cleanup(&workspace.id), Ok(None));
+        assert!(!root.exists());
+        assert_eq!(fixture.worktree_count(), 0);
+        // The script did not run a second time.
+        assert_eq!(fs::read_to_string(&runs).unwrap(), "ran\n");
+        fixture.finish();
+    }
+
+    #[test]
+    fn a_removal_without_cleanup_keeps_the_other_checks() {
+        let fixture = EnvironmentFixture::new("cleanup-skip-checks", "", "exit 7");
+        let created = fixture.create().expect("worktree should create");
+        let workspace = &created.status.workspace;
+        let root = Path::new(&workspace.root_path);
+        let refusal = || {
+            fixture
+                .remove_without_cleanup(&workspace.id)
+                .expect_err("the removal should refuse")
+        };
+
+        fs::write(root.join("left-by-cleanup.txt"), "partial").expect("file should write");
+        assert!(refusal().contains("uncommitted changes"));
+        fs::remove_file(root.join("left-by-cleanup.txt")).expect("file should remove");
+
+        fixture
+            .storage
+            .set_workspace_pinned(&workspace.id, true)
+            .expect("workspace should pin");
+        assert!(refusal().contains("unpin the workspace"));
+        fixture
+            .storage
+            .set_workspace_pinned(&workspace.id, false)
+            .expect("workspace should unpin");
+
+        fixture
+            .storage
+            .ensure_conversation_in_workspace(
+                None,
+                "Uses the worktree",
+                "test/model",
+                Some(fixture.project_id),
+                Some(&workspace.id),
+            )
+            .expect("conversation should create");
+        assert!(refusal().contains("attached to a conversation"));
+
+        assert!(root.is_dir());
+        assert_eq!(fixture.worktree_count(), 1);
+        fixture.finish();
+    }
+
+    #[test]
+    fn a_cleanup_script_without_approval_still_asks_for_it() {
+        let fixture = EnvironmentFixture::new("cleanup-approval", "", "echo cleanup-ran");
+        let created = fixture.create().expect("worktree should create");
+        let changed = fs::read_to_string(&fixture.config_path)
+            .unwrap()
+            .replace("cleanup-ran", "cleanup-changed");
+        fs::write(&fixture.config_path, changed).expect("file should write");
+
         let error = fixture
             .remove(&created.status.workspace.id)
-            .expect_err("a failed cleanup should stop the removal");
-        assert!(error.contains("still-in-use"), "{error}");
-        assert!(Path::new(&created.status.workspace.root_path).is_dir());
+            .expect_err("an unapproved script should not run");
+        assert!(error.contains("needs approval"), "{error}");
         assert_eq!(fixture.worktree_count(), 1);
         fixture.finish();
     }

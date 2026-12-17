@@ -443,6 +443,7 @@ import {
   resolveWorktreeEnvironment,
   runWithLocalEnvironmentApproval,
   withWorktreeScriptNotice,
+  cleanupFailedDialog,
   withoutRemovedWorktree,
   withoutUnusableFile,
   worktreeSetupNotice,
@@ -11430,37 +11431,37 @@ function App() {
   // Removes a managed worktree after the user confirmed. Rust refuses a
   // pinned or dirty worktree and a worktree that a conversation uses.
   // Removal runs the cleanup script of the environment that created the
-  // worktree, so Rust can ask for the environment approval first. The
-  // function returns false when the user declines.
+  // worktree, so Rust can ask for the environment approval first. When the
+  // script fails, the worktree stays, and the user can remove it without the
+  // script. The function returns false when the user declines.
   async function removeWorkspaceNow(workspace: {
     id: string;
     name: string;
     projectId: number;
     localEnvironmentConfigPath?: string | null;
   }) {
-    const removed = await withLocalEnvironmentApproval(
+    const result = await withLocalEnvironmentApproval(
       workspace.projectId,
       workspace.localEnvironmentConfigPath,
-      async () => {
-        const cleanup = await ipc.workspace.remove({ workspaceId: workspace.id });
-        setWorktreeScriptNotices((notices) =>
-          withoutRemovedWorktree(
-            notices,
-            workspace.id,
-            cleanup
-              ? {
-                  kind: "cleanup",
-                  workspaceId: workspace.id,
-                  workspace: workspace.name,
-                  ...cleanup,
-                }
-              : null,
-          ),
-        );
-        return true;
-      },
+      async () => ({ cleanup: await ipc.workspace.remove({ workspaceId: workspace.id }) }),
     );
-    if (!removed) return false;
+    if (!result) return false;
+    const notice: WorktreeScriptNoticeState | null = result.cleanup && {
+      kind: "cleanup",
+      workspaceId: workspace.id,
+      workspace: workspace.name,
+      ...result.cleanup,
+    };
+    if (notice && !notice.succeeded) {
+      if (!(await confirmDialog(cleanupFailedDialog(workspace.name, notice.output, t)))) {
+        setWorktreeScriptNotices((notices) => withWorktreeScriptNotice(notices, notice));
+        return false;
+      }
+      await ipc.workspace.remove({ workspaceId: workspace.id, skipCleanup: true });
+    }
+    setWorktreeScriptNotices((notices) =>
+      withoutRemovedWorktree(notices, workspace.id, notice?.succeeded ? notice : null),
+    );
     await loadWorkspaces(composerProject?.id ?? null, currentConversationIdRef.current);
     // The tree lists the workspaces of every project.
     await refreshWorkspaceOverview();

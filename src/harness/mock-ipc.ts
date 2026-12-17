@@ -2660,8 +2660,9 @@ export class FixtureTransport implements Transport {
       case "workspace_remove": {
         if (this.state.fixture.worktrees) {
           // The refusals of Rust `workspace_remove`, then the removal. A
-          // spec can hold the call (__harnessHoldWorktreeOps) or make it
-          // fail (__harnessWorkspaceRemoveError).
+          // spec can hold the call (__harnessHoldWorktreeOps), make it fail
+          // (__harnessWorkspaceRemoveError) or set the result of the cleanup
+          // script (__harnessCleanupReport).
           const workspaceId = stringArg(args, "workspaceId");
           const workspace = this.state.worktrees.find((item) => item.id === workspaceId);
           if (!workspace) throw new Error("the primary workspace cannot be removed");
@@ -2675,10 +2676,17 @@ export class FixtureTransport implements Transport {
           return harnessWorktreeGate().then(() => {
             const failure = (window as HarnessWorktreeWindow).__harnessWorkspaceRemoveError;
             if (failure) throw new Error(failure);
+            const cleanup =
+              workspace.localEnvironmentConfigPath && args.skipCleanup !== true
+                ? (window as HarnessWorktreeWindow).__harnessCleanupReport ?? {
+                    succeeded: true,
+                    output: "cleanup done",
+                  }
+                : null;
+            // Like Rust: a failed cleanup script keeps the worktree.
+            if (cleanup && !cleanup.succeeded) return cleanup;
             this.state.worktrees = this.state.worktrees.filter((item) => item.id !== workspaceId);
-            return workspace.localEnvironmentConfigPath
-              ? { succeeded: true, output: "cleanup done" }
-              : null;
+            return cleanup;
           });
         }
         return null;
@@ -5749,6 +5757,8 @@ type HarnessWorktreeWindow = typeof window & {
   __harnessWorktreeCreateError?: string;
   // The result of the setup script of the next worktree.
   __harnessSetupReport?: LocalEnvironmentScriptReport;
+  // The result of the cleanup script of the next removal.
+  __harnessCleanupReport?: LocalEnvironmentScriptReport;
   // Makes the ?environments=1 file malformed.
   __harnessEnvironmentError?: string;
 };
