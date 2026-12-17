@@ -25,6 +25,7 @@ import {
   nextTranscriptFollow,
   shrankToTranscriptEnd,
   showTranscriptJump,
+  TASK_FIND_MOVED_EVENT,
   TRANSCRIPT_END_SLACK_PX,
   type TranscriptGeometry,
 } from "../transcriptFollow";
@@ -230,6 +231,8 @@ export function MessageList({
   const turnLiveAt = useRef(Number.NEGATIVE_INFINITY);
   const wasStreaming = useRef(false);
   const pinnedToBottom = useRef(true);
+  // Where Find in task put the transcript, until the place changes.
+  const foundPlaceTop = useRef<number | null>(null);
   const persistFrameRef = useRef<number | null>(null);
   const scrollStateRef = useRef({ top: 0, pinnedToBottom: true });
   const geometryRef = useRef<TranscriptGeometry>({
@@ -434,15 +437,27 @@ export function MessageList({
     );
   }
 
-  // Find in task and the subagent strip scroll to a place for the reader.
+  // The subagent strip scrolls to a place for the reader.
   function readerWentToPlace() {
-    const content = contentRef.current;
     const focused = document.activeElement;
     return Boolean(
-      content?.querySelector("[data-task-find-current]") ||
-        (content?.contains(focused) &&
-          focused?.matches('[aria-label="Subagent activity"]')),
+      contentRef.current?.contains(focused) &&
+        focused?.matches('[aria-label="Subagent activity"]'),
     );
+  }
+
+  // Find in task put a match in view. End the follow now: a follow step that
+  // waits for its frame can run before the scroll event, and it would take the
+  // reader back to the end.
+  function holdFoundPlace() {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const current = readGeometry(scroller);
+    geometryRef.current = current;
+    foundPlaceTop.current = current.top;
+    pinnedToBottom.current = false;
+    scrollStateRef.current = { top: current.top, pinnedToBottom: false };
+    setShowJump(showTranscriptJump({ following: false, current }));
   }
 
   function updatePinnedState() {
@@ -451,15 +466,21 @@ export function MessageList({
       return;
     }
     const current = readGeometry(scroller);
+    // The scroll event of Find itself. A match near the end must not start the
+    // follow again, because the next update would move it out of view.
+    const atFoundPlace = current.top === foundPlaceTop.current;
+    if (!atFoundPlace) foundPlaceTop.current = null;
     const previous = geometryRef.current;
     const byReader = scrollIsByReader();
-    const nextPinned = nextTranscriptFollow({
-      following: pinnedToBottom.current,
-      previous,
-      current,
-      streaming,
-      byReader,
-    });
+    const nextPinned =
+      !atFoundPlace &&
+      nextTranscriptFollow({
+        following: pinnedToBottom.current,
+        previous,
+        current,
+        streaming,
+        byReader,
+      });
     geometryRef.current = current;
     // The page moved the place up on its own, such as at the end of a turn
     // after a press on Copy. The follow goes on, so go back to the end now:
@@ -513,6 +534,7 @@ export function MessageList({
       });
       // A scroll event of the previous conversation can come first.
       pinnedToBottom.current = following;
+      foundPlaceTop.current = null;
       readerActed.current = false;
       geometryRef.current = readGeometry(scroller);
       updatePinnedState();
@@ -607,11 +629,13 @@ export function MessageList({
       if (event.key === " " && on?.closest("button, summary, a")) return;
       noteReaderScrollInput();
     };
+    content.addEventListener(TASK_FIND_MOVED_EVENT, holdFoundPlace);
     window.addEventListener("keydown", noteScrollPress);
     window.addEventListener("pointerup", letGo);
     window.addEventListener("pointercancel", letGo);
     return () => {
       observer.disconnect();
+      content.removeEventListener(TASK_FIND_MOVED_EVENT, holdFoundPlace);
       window.removeEventListener("keydown", noteScrollPress);
       window.removeEventListener("pointerup", letGo);
       window.removeEventListener("pointercancel", letGo);
@@ -623,6 +647,7 @@ export function MessageList({
       return;
     }
     pinnedToBottom.current = true;
+    foundPlaceTop.current = null;
     setShowJump(false);
     window.requestAnimationFrame(() => scrollToBottom("smooth"));
   }, [scrollToBottomSignal]);
@@ -773,6 +798,7 @@ export function MessageList({
             className="pointer-events-auto shrink-0 rounded-full border border-surface-border/30 bg-surface-raised/95 px-3 py-2 text-sm text-content-primary shadow-lg shadow-[rgb(var(--shadow-color)/0.18)] backdrop-blur-xl transition-colors duration-150 hover:border-accent/60 hover:bg-surface-panel"
             onClick={() => {
               pinnedToBottom.current = true;
+              foundPlaceTop.current = null;
               readerActed.current = false;
               setShowJump(false);
               scrollToBottom();

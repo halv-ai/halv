@@ -4,6 +4,9 @@
 // Inside this distance the reader is at the end of the transcript.
 export const TRANSCRIPT_END_SLACK_PX = 96;
 
+// Find in task sends this from a match after it puts the match in view.
+export const TASK_FIND_MOVED_EVENT = "halv:task-find-moved";
+
 export type TranscriptGeometry = {
   top: number;
   scrollHeight: number;
