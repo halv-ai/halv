@@ -22,6 +22,15 @@ test("mentions search recent titles in this project and exclude current, archive
   assert.deepEqual(mentionCandidates(rows, null, null, ""), []);
 });
 
+test("a space after the term ends the search, and the next word continues it", () => {
+  const token = (draft: string) => mentionTokenAt(draft, draft.length);
+  assert.equal(token("ask @api")?.query, "api");
+  assert.equal(token("ask @api "), null);
+  assert.equal(token("@api  "), null);
+  assert.deepEqual(mentionCandidates([row], 1, null, token("@api d")!.query), [row]);
+  assert.deepEqual(mentionCandidates([row], 1, null, token("@api design")!.query), [row]);
+});
+
 const turns = [
   { role: "system", content: "hidden", error: false },
   { role: "user", content: "question", error: false },

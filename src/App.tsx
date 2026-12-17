@@ -320,7 +320,6 @@ import {
   writeCloudPitchShown,
 } from "./trialPrompt";
 import {
-  pinnedProjectIdForQueuedInput,
   requestProjectIdForInput,
   resolveInputRoute,
 } from "./shell";
@@ -7703,6 +7702,8 @@ function App() {
     model: string;
     effort?: string;
     projectId: number | null;
+    /** The workspace of the new conversation, when there is no conversation yet. */
+    workspaceId: string | null;
     permissionMode: ApprovalPolicy;
     waitForDelivery?: boolean;
   }): Promise<"sent" | "failed" | "unavailable"> {
@@ -7748,7 +7749,7 @@ function App() {
             goal: null,
             model: input.model,
             projectId: input.projectId,
-            workspaceId: selectedWorkspaceIdRef.current,
+            workspaceId: input.workspaceId,
           });
         summary = await ipc.storage.setConversationMode({ conversationId: summary.id, mode: "agent" });
         summary = await ipc.storage.setConversationAgentBackend({
@@ -8156,7 +8157,7 @@ function App() {
       "user",
       mentions,
       attachments,
-      pinnedProjectIdForQueuedInput(trimmed, inputProjectId),
+      inputProjectId,
       conversationTarget === null || queuedConversationId === NEW_THREAD
         ? selectedWorkspaceIdRef.current
         : null,
@@ -8375,6 +8376,11 @@ function App() {
       ? currentChatVisit() : undefined;
     const reportChatError = (message: string | null) => publishChatError(chatErrorVisit, message);
     const startingTurnKey = conversationTurnKey(startingConversationId);
+    const inputProjectId = requestProjectIdForInput(
+      startingConversationId !== null,
+      projectIdForQueuedTarget(startingConversationId),
+      options.pinnedProjectId,
+    );
     if (chatSendIsPending(startingConversationId)) {
       if (options.queueIfPending && !queuedAdmission) {
         enqueueMessage(
@@ -8383,7 +8389,7 @@ function App() {
           options.origin ?? "user",
           options.mentions,
           attachments,
-          options.pinnedProjectId,
+          inputProjectId,
           options.pinnedWorkspaceId ?? selectedWorkspaceIdRef.current,
           options.referenceIds,
         );
@@ -8396,7 +8402,7 @@ function App() {
       return;
     }
     let context: string | undefined;
-    const sourceProject = options.referenceIds?.length ? projectIdForQueuedTarget(startingConversationId) : null;
+    const sourceProject = options.referenceIds?.length ? inputProjectId : null;
     if (options.referenceIds?.length) {
       try {
         context = await loadReferenceContext(options.referenceIds, sourceProject, startingConversationId);
@@ -8600,6 +8606,10 @@ function App() {
       inputRoute.kind === "chat" &&
       isSessionBackend(requestAgentBackend) &&
       requestSessionMode !== "gui";
+    // A queued message can go out after the user moved to another project. The
+    // workspace on screen belongs to that project, so it is not used here.
+    const newConversationWorkspaceId = options.pinnedWorkspaceId ??
+      (requestProjectId === selectedProjectIdRef.current ? selectedWorkspaceIdRef.current : null);
     const requestAgentMode =
       !targetsProjectFreeDraft &&
       (options.guidedTask === true ||
@@ -8613,6 +8623,10 @@ function App() {
       requestWorkflowMode !== "plan" &&
       attachments.length === 0
     ) {
+      // The policy comes from the project of the message, not the one on screen.
+      const requestProject = requestProjectId === (composerProject?.id ?? null)
+        ? composerProject
+        : (projects.find((project) => project.id === requestProjectId) ?? null);
       const terminalDelivery = await sendIntoConversationTerminal({
         conversationId: startingConversationId,
         chatErrorVisit,
@@ -8621,15 +8635,16 @@ function App() {
         model: requestModel,
         effort: requestAgentSessionEffort,
         projectId: requestProjectId,
+        workspaceId: newConversationWorkspaceId,
         waitForDelivery: options.waitForDelivery,
         permissionMode: options.guidedTask ? "read_only" : effectivePolicy(
           (startingConversation
             ? startingConversation.approvalPolicyOverride
             : draftApprovalPolicy) ??
-            composerProject?.approvalPolicy ??
+            requestProject?.approvalPolicy ??
             null,
           conversationDefaultsRef.current.approvalPolicy,
-          composerProject?.trustLevel ?? null,
+          requestProject?.trustLevel ?? null,
         ),
       });
       if (terminalDelivery === "failed" && options.clearComposerDraft && options.referenceIds?.length) {
@@ -8776,7 +8791,7 @@ function App() {
     try {
       const requestWorkspaceId = startingConversationId
         ? await workspaceIdForConversation(startingConversationId)
-        : (options.pinnedWorkspaceId ?? selectedWorkspaceIdRef.current);
+        : newConversationWorkspaceId;
       if (firstSubscriptionId && startingConversationId === null) {
         // Reserve a durable ID before IPC can start a restricted turn. The
         // existing draft command also preserves the mode of a new conversation.

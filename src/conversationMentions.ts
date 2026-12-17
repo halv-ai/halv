@@ -11,7 +11,9 @@ export function mentionTokenAt(draft: string, position: number) {
   const start = prefix.lastIndexOf("@");
   if (start < 0 || (start > 0 && !/\s/.test(prefix[start - 1]))) return null;
   const query = prefix.slice(start + 1);
-  if (/^[{\s]|[\r\n]/.test(query)) return null;
+  // A space after the term ends the search, so that Enter sends the message.
+  // The next word opens it again for a title with more than one word.
+  if (/^[{\s]|[\r\n]|\s$/.test(query)) return null;
   return { start, end, query, key: start + ":" + query };
 }
 

@@ -3,7 +3,6 @@ import test from "node:test";
 
 import {
   exitShellModeDraft,
-  pinnedProjectIdForQueuedInput,
   requestProjectIdForInput,
   resolveInputRoute,
   shellCommandFromInput,
@@ -45,20 +44,18 @@ test("blocks empty shell commands and shell commands without projects", () => {
   });
 });
 
-test("pins queued shell commands to their enqueue-time project", () => {
-  const pinnedProjectId = pinnedProjectIdForQueuedInput("!pwd", 17);
-  const replayProjectId = requestProjectIdForInput(false, 99, pinnedProjectId);
+test("a queued input for a new conversation keeps its enqueue-time project", () => {
+  const replayProjectId = requestProjectIdForInput(false, 99, 17);
 
-  assert.equal(pinnedProjectId, 17);
   assert.equal(replayProjectId, 17);
   assert.deepEqual(resolveInputRoute("!pwd", replayProjectId), {
     kind: "shell",
     command: "pwd",
     projectId: 17,
   });
-  assert.equal(pinnedProjectIdForQueuedInput("hello", 17), undefined);
-  assert.equal(pinnedProjectIdForQueuedInput("!pwd", null), null);
-  assert.equal(requestProjectIdForInput(true, 23, pinnedProjectId), 23);
+  assert.equal(requestProjectIdForInput(false, 99, null), null);
+  assert.equal(requestProjectIdForInput(false, 99, undefined), 99);
+  assert.equal(requestProjectIdForInput(true, 23, 17), 23);
 });
 
 test("Escape exits shell mode without changing ordinary drafts", () => {

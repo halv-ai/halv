@@ -5,6 +5,7 @@ import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import { compileFunction } from "node:vm";
 import { conversationSendRoute } from "../src/conversationTurnRouting.ts";
+import { requestProjectIdForInput } from "../src/shell.ts";
 import type { QueuedMessage } from "../src/types.ts";
 
 const NEW_THREAD = "new-thread";
@@ -21,7 +22,7 @@ function queueItem(conversationId: string | null, id = `item:${conversationId}`)
 
 // Exercise the App's drain and send preflight together. The synthetic sink
 // replaces all turn execution (including terminal creation and chat IPC).
-function queueFixture(items: QueuedMessage[]) {
+function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
   const source = (name: string) => {
     const start = app.search(new RegExp(`\\n  (?:async )?function ${name}\\(`));
     assert.notEqual(start, -1, `App defines ${name}`);
@@ -37,6 +38,7 @@ function queueFixture(items: QueuedMessage[]) {
   const composer: unknown[] = [];
   const delivery = { result: undefined as Promise<boolean> | undefined };
   const notices: string[] = [];
+  const referenceProjects: (number | null)[] = [];
   const held = new Set<string | null>();
   const running = new Set<string>();
   const replaying = { current: new Set<string>() };
@@ -58,7 +60,11 @@ function queueFixture(items: QueuedMessage[]) {
     queuedReviewResults,
     setQueuedMessages: noOp,
     loadTurnIntoComposer: (message: unknown) => { composer.push(message); },
-    projectIdForQueuedTarget: () => 1, loadReferenceContext: async () => "",
+    projectIdForQueuedTarget: () => liveProjectId,
+    loadReferenceContext: async (_ids: string[], projectId: number | null) => {
+      referenceProjects.push(projectId);
+      return "Fixture context";
+    },
     conversationTurnKey: (id: string | null) => id ?? NEW_THREAD,
     conversationTurnStore: { getSnapshot: () => ({ runningConversationIds: running }) },
     conversationTurnState: (id: string | null) => ({ cancelAndRevertPending: reverting.has(id) }),
@@ -70,8 +76,8 @@ function queueFixture(items: QueuedMessage[]) {
     enqueueMessage: () => assert.fail("a queued item must not be enqueued again"),
     clearTurnStop: noOp, turnStopsRef: { current: new Map() }, navigationGenerationRef: { current: 0 },
     conversationsRef: { current: ["a", "b", "c"].map((id) => ({ id, projectId: 1, messageCount: 0, workflowMode: "build" })) },
-    currentConversationIdRef: { current: "a" }, selectedProjectId: 1,
-    requestProjectIdForInput: (_saved: boolean, live: number) => live,
+    currentConversationIdRef: { current: "a" }, selectedProjectId: liveProjectId,
+    requestProjectIdForInput,
     requestSettingsForConversation: () => ({ model: "fixture", agentBackend: "claude_session" }),
     selectedModelRef: { current: "fixture" }, selectedEffortRef: { current: "low" },
     modelsRef: { current: [] }, requestModelForChatModel: () => "fixture",
@@ -101,7 +107,7 @@ function queueFixture(items: QueuedMessage[]) {
     handleRemoveQueued: (id: string) => void;
     handleEditQueued: (id: string) => void;
   };
-  return { ...handlers, queuedRef, queuedReviewResults, composer, delivery, started, notices, held, running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags };
+  return { ...handlers, queuedRef, queuedReviewResults, composer, delivery, started, notices, referenceProjects, held, running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags };
 }
 
 for (const refusal of ["route hold", "flush failure", "running turn", "replay", "live handoff", "reattached handoff", "stop and revert"] as const) {
@@ -215,6 +221,17 @@ test("a new-thread drain ignores a busy draft and later admits only the new-thre
   await setImmediate();
   assert.deepEqual(queue.started.map(([id]) => id), [null]);
   assert.deepEqual(queue.queuedRef.current, [a]);
+});
+
+test("a queued new-thread message reads its references from the project it was queued in", async () => {
+  const fresh = { ...queueItem(NEW_THREAD), pinnedProjectId: 1, referenceIds: ["b"] };
+  const queue = queueFixture([fresh], 2);
+  assert.equal(queue.dispatchQueuedNewThreadMessage(), true);
+  await setImmediate();
+  assert.deepEqual(queue.referenceProjects, [1]);
+  assert.deepEqual(queue.notices, []);
+  assert.deepEqual(queue.started.map(([id]) => id), [null]);
+  assert.deepEqual(queue.queuedRef.current, []);
 });
 
 test("no eligible subscription still removes the rejected queued input and reports the existing notice", async () => {
