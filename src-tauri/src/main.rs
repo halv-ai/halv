@@ -18,7 +18,7 @@ fn main() {
             halv_lib::startup_failure::DIALOG_ARGUMENT,
         ))
     {
-        halv_lib::startup_failure::show_dialog_from_args(std::env::args_os().skip(2));
+        halv_lib::startup_failure::show_dialog_from_stdin();
         return;
     }
     halv_lib::run();
