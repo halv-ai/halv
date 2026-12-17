@@ -403,3 +403,52 @@ test("an aborted Pro task never counts as onboarding completion", async ({ page 
   await expect(page.getByRole("region", { name: "First task progress" }))
     .toContainText("Your first result. Your next move.");
 });
+
+// The signed macOS package smoke of 1.4.0 (#1422): on a new profile the card
+// showed "Agent terminal", but the draft was saved as a chat, so Run sent the
+// task to the chat path and no terminal opened.
+test("on a new profile the first task runs in the agent terminal that its card shows", async ({ page }) => {
+  await page.goto("/ux-audit.html?state=first-run-new-profile&ghostty=off");
+  await page.evaluate(async () => {
+    const { ipc } = await import("/src/ipc.ts");
+    const w = window as any;
+    w.__draftModes = [];
+    w.__chatSends = 0;
+    w.__terminalPrompts = [];
+    const createDraft = ipc.storage.createConversationDraft;
+    ipc.storage.createConversationDraft = async (args) => {
+      w.__draftModes.push(args.mode);
+      return createDraft(args);
+    };
+    const send = ipc.chat.send;
+    ipc.chat.send = async (args) => {
+      w.__chatSends += 1;
+      return send(args);
+    };
+    const terminalCreate = ipc.agent.terminalCreate;
+    ipc.agent.terminalCreate = async (args) => {
+      w.__terminalPrompts.push(args.initialPrompt ?? null);
+      return terminalCreate(args);
+    };
+  });
+  await prepareTask(page, "Find a quick win");
+  await expect(page.getByText(/Run in .* · change/)).toHaveText(
+    "Run in Agent terminal · change",
+  );
+  await page
+    .getByRole("textbox", { name: "Your first task", exact: true })
+    .fill("Halv smoke prompt 1422");
+  await page.getByRole("button", { name: "Run my first task" }).click();
+  await expect(page.locator(".terminal-pane:visible").first()).toBeVisible();
+  const calls = await page.evaluate(() => {
+    const w = window as any;
+    return {
+      draftModes: w.__draftModes,
+      chatSends: w.__chatSends,
+      terminalPrompts: w.__terminalPrompts,
+    };
+  });
+  expect(calls.draftModes).toEqual(["agent"]);
+  expect(calls.chatSends).toBe(0);
+  expect(calls.terminalPrompts).toEqual(["Halv smoke prompt 1422"]);
+});

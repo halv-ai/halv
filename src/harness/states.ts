@@ -76,6 +76,7 @@ export const FEATURE_STATE_NAMES = [
   "brief-sharing-prompt-dark",
   "brief-sharing-card-dark",
   "brief-sharing-settings-dark",
+  "first-run-new-profile",
 ] as const;
 
 export type FeatureStateName = (typeof FEATURE_STATE_NAMES)[number];
@@ -389,6 +390,23 @@ export const HARNESS_STATES = {
     onboarding: "available",
     bootstrap: "none",
     readyText: "Make this useful for you.",
+  },
+  // A new install: no saved value of the retired toggle, so a new
+  // conversation starts with tools (retiredProMode.ts). The signed macOS
+  // package smoke runs the first task from this start.
+  "first-run-new-profile": {
+    fixture: {
+      ...RUNNING_FIXTURE,
+      account: "signed-out",
+      credentials: "codex",
+      history: "empty",
+      sidecar: "off",
+      savings: "none",
+    },
+    onboarding: "available",
+    bootstrap: "none",
+    readyText: "Make this useful for you.",
+    retiredProMode: true,
   },
   "chat-not-connected": {
     fixture: {
