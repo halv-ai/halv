@@ -2195,7 +2195,8 @@ function App() {
         if (deletedConversationIdsRef.current.has(conversationId)) return null;
         draft = draftsByConversationRef.current.get(conversationId) ?? value;
       }
-      // Messages queued for a first send that failed need the conversation.
+      // Messages still queued for this conversation need it, while its first
+      // send runs or after that send failed.
       const keepConversation = !draft.trim() &&
         queuedRef.current.some((item) => item.conversationId === conversationId);
       return ipc.storage.setConversationDraft({

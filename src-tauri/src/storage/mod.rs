@@ -2614,6 +2614,23 @@ impl Storage {
         Ok(Some(summary))
     }
 
+    /// Deletes the empty draft conversations that `keep_conversation` kept for
+    /// a queue. The queue lives in memory, so after a restart nothing sends
+    /// its messages and nothing removes the row. Call it at startup only.
+    pub fn prune_orphan_draft_conversations(&self) -> StorageResult<usize> {
+        let connection = self.connection.lock().expect("storage lock poisoned");
+        Ok(connection.execute(
+            "DELETE FROM conversations
+             WHERE draft_only = 1
+               AND draft = ''
+               AND goal IS NULL
+               AND NOT EXISTS (
+                 SELECT 1 FROM messages WHERE messages.conversation_id = conversations.id
+               )",
+            [],
+        )?)
+    }
+
     pub fn consume_conversation_draft(
         &self,
         conversation_id: &str,
@@ -14071,6 +14088,78 @@ mod tests {
             .expect("empty draft should save")
             .is_none());
         assert!(storage.conversation_summary(&abandoned_id).is_err());
+
+        drop(storage);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn startup_prune_removes_only_empty_draft_conversations() {
+        let path = test_db_path("orphan-drafts");
+        let storage = Storage::open(&path).expect("storage should open");
+        let draft = |first_message: &str| {
+            let id = storage
+                .ensure_conversation(None, first_message, "gpt-5.6-sol", None)
+                .expect("conversation should insert");
+            storage
+                .set_conversation_draft(&id, first_message, true)
+                .expect("draft should save")
+                .expect("draft row should remain");
+            id
+        };
+        // The app quit while this row's queue held its messages.
+        let orphan = draft("first task");
+        storage
+            .save_conversation_draft(&orphan, "", false, true)
+            .expect("empty draft should save")
+            .expect("a draft with queued messages should remain");
+        let unsent = draft("still typing");
+        let sent = draft("sent task");
+        storage
+            .insert_message(NewMessage {
+                conversation_id: &sent,
+                role: "user",
+                content: "sent task",
+                model: Some("gpt-5.6-sol"),
+                input_tokens: None,
+                output_tokens: None,
+                error: false,
+                mentions: None,
+            })
+            .expect("message should insert");
+        let with_goal = draft("goal task");
+        storage
+            .set_conversation_goal(Some(with_goal.clone()), Some("Ship the fix"), None, None)
+            .expect("goal should save");
+        storage
+            .save_conversation_draft(&with_goal, "", false, true)
+            .expect("empty draft should save")
+            .expect("a conversation with a goal should remain");
+        drop(storage);
+
+        let storage = Storage::open(&path).expect("storage should reopen");
+        assert_eq!(
+            storage
+                .prune_orphan_draft_conversations()
+                .expect("prune should run"),
+            1
+        );
+        assert!(storage.conversation_summary(&orphan).is_err());
+        assert_eq!(
+            storage
+                .conversation_summary(&unsent)
+                .expect("a draft with text should remain")
+                .draft,
+            "still typing"
+        );
+        assert!(storage.conversation_summary(&sent).is_ok());
+        assert!(storage.conversation_summary(&with_goal).is_ok());
+        assert_eq!(
+            storage
+                .prune_orphan_draft_conversations()
+                .expect("prune should run again"),
+            0
+        );
 
         drop(storage);
         let _ = fs::remove_file(path);

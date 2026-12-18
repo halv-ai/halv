@@ -453,6 +453,9 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     boot_record::spawn_heartbeat(boot_record.clone());
     app.manage(boot_record);
     let storage = storage::Storage::open_app_data_dir(&app_data_dir)?;
+    if let Err(error) = storage.prune_orphan_draft_conversations() {
+        eprintln!("storage: startup prune of empty draft conversations failed: {error}");
+    }
     workspace_tabs::collect_garbage(&storage);
     let rtk_references = storage
         .list_agent_sessions_with_status("running")?
