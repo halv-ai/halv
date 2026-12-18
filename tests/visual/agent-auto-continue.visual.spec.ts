@@ -1677,9 +1677,12 @@ for (const routeSource of ["explicit selection", "current list proof"] as const)
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     // The account and restriction read the saved summary. The composer can
     // still show the accepted model even if a late acknowledgment replaced it.
+    // The failed first message waits at the head of the held queue, so Send
+    // retries it first, on the accepted route. The fixture refuses that send
+    // before transport, so the follow-up stays queued behind it.
     await expect.poll(() => fixture.evaluate((state) => state.requests.slice(1))).toMatchObject([{
       conversationId, agentBackend: "codex_session", model: byList ? FIRST_ROUTE_MODEL : OTHER_ROUTE_MODEL,
-      accountId: CODEX, subscriptionOnly: true, text: FOLLOW_UP,
+      accountId: CODEX, subscriptionOnly: true, text: PROMPT,
     }]);
     expect(await sends(page)).toEqual([]);
   });
