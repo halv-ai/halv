@@ -72,6 +72,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
     heldQueueConversationIdsRef,
     queuedReviewResults,
     setQueuedMessages: noOp,
+    saveHeldQueues: noOp,
     loadTurnIntoComposer: (message: unknown) => { composer.push(message); },
     projectIdForQueuedTarget: () => liveProjectId,
     loadReferenceContext: (_ids: string[], projectId: number | null) => {

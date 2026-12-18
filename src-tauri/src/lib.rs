@@ -378,6 +378,8 @@ pub fn run() {
             storage::storage_set_conversation_pinned,
             storage::storage_create_conversation_draft,
             storage::storage_set_conversation_draft,
+            storage::storage_set_held_queue,
+            storage::storage_list_held_queues,
             storage::storage_consume_conversation_draft,
             storage::storage_set_conversation_mode,
             storage::storage_set_conversation_archived,

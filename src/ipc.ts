@@ -588,6 +588,9 @@ export type StorageSetDraftArgs = ConversationIdArgs & {
   /** Keeps a draft conversation with an empty draft while its queue waits. */
   keepConversation?: boolean;
 };
+/** A held queue as JSON text, or `null` to remove the saved queue. */
+export type StorageSetHeldQueueArgs = ConversationIdArgs & { queue: string | null };
+export type HeldQueue = { conversationId: string; queue: string };
 export type StorageSetAgentBackendArgs = ConversationIdArgs & {
   agentBackend: AgentBackend | null;
   agentSessionModel: string | null;
@@ -944,6 +947,7 @@ export interface IpcContract {
   storage_list_agent_memories: { args: undefined; result: AgentMemory[] };
   storage_list_conversations: { args: undefined; result: ConversationSummary[] };
   storage_list_credential_profiles: { args: undefined; result: CredentialProfile[] };
+  storage_list_held_queues: { args: undefined; result: HeldQueue[] };
   storage_list_task_routes: { args: StorageListTaskRoutesArgs; result: TaskRoute[] };
   storage_list_usage_windows: { args: undefined; result: UsageWindow[] };
   storage_routing_savings: { args: StorageRoutingSavingsArgs; result: RoutingSavingsReport };
@@ -954,6 +958,7 @@ export interface IpcContract {
   storage_set_conversation_archived: { args: StorageSetArchivedArgs; result: ConversationSummary };
   storage_set_conversation_credential_profile: { args: StorageSetCredentialProfileArgs; result: ConversationSummary };
   storage_set_conversation_draft: { args: StorageSetDraftArgs; result: ConversationSummary | null };
+  storage_set_held_queue: { args: StorageSetHeldQueueArgs; result: void };
   storage_set_conversation_fast_mode: { args: StorageSetFastModeArgs; result: ConversationSummary };
   storage_set_conversation_goal: { args: StorageSetGoalArgs; result: ConversationSummary };
   storage_set_conversation_memories_mode: { args: StorageSetMemoriesModeArgs; result: ConversationSummary };
@@ -1304,6 +1309,7 @@ export const commandNames = [
   "storage_rebuild_agent_memories",
   "storage_list_conversations",
   "storage_list_credential_profiles",
+  "storage_list_held_queues",
   "storage_list_task_routes",
   "storage_list_usage_windows",
   "storage_routing_savings",
@@ -1314,6 +1320,7 @@ export const commandNames = [
   "storage_set_conversation_archived",
   "storage_set_conversation_credential_profile",
   "storage_set_conversation_draft",
+  "storage_set_held_queue",
   "storage_set_conversation_fast_mode",
   "storage_set_conversation_goal",
   "storage_set_conversation_memories_mode",

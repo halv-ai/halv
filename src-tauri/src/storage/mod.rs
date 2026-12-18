@@ -2615,8 +2615,8 @@ impl Storage {
     }
 
     /// Deletes the empty draft conversations that `keep_conversation` kept for
-    /// a queue. The queue lives in memory, so after a restart nothing sends
-    /// its messages and nothing removes the row. Call it at startup only.
+    /// a queue. A queue that the app saved with `set_held_queue` keeps its row,
+    /// because the app restores that queue at startup. Call it at startup only.
     pub fn prune_orphan_draft_conversations(&self) -> StorageResult<usize> {
         let connection = self.connection.lock().expect("storage lock poisoned");
         Ok(connection.execute(
@@ -2626,9 +2626,45 @@ impl Storage {
                AND goal IS NULL
                AND NOT EXISTS (
                  SELECT 1 FROM messages WHERE messages.conversation_id = conversations.id
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM held_queues WHERE held_queues.conversation_id = conversations.id
                )",
             [],
         )?)
+    }
+
+    /// Saves the held queue of a conversation as JSON, or removes it when
+    /// `queue` is `None`. The queue stays after a quit or a crash. A
+    /// conversation that does not exist keeps no queue.
+    pub fn set_held_queue(&self, conversation_id: &str, queue: Option<&str>) -> StorageResult<()> {
+        let connection = self.connection.lock().expect("storage lock poisoned");
+        match queue {
+            Some(queue) => {
+                connection.execute(
+                    "INSERT OR REPLACE INTO held_queues (conversation_id, queue)
+                     SELECT id, ?2 FROM conversations WHERE id = ?1",
+                    params![conversation_id, queue],
+                )?;
+            }
+            None => {
+                connection.execute(
+                    "DELETE FROM held_queues WHERE conversation_id = ?1",
+                    params![conversation_id],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The saved held queues as `(conversation id, JSON)` pairs.
+    pub fn list_held_queues(&self) -> StorageResult<Vec<(String, String)>> {
+        let connection = self.connection.lock().expect("storage lock poisoned");
+        let mut statement = connection.prepare("SELECT conversation_id, queue FROM held_queues")?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     pub fn consume_conversation_draft(
@@ -6309,6 +6345,41 @@ pub async fn storage_set_conversation_draft(
 }
 
 #[tauri::command]
+pub async fn storage_set_held_queue(
+    storage: tauri::State<'_, Storage>,
+    conversation_id: String,
+    queue: Option<String>,
+) -> Result<(), String> {
+    storage
+        .set_held_queue(&conversation_id, queue.as_deref())
+        .map_err(|error| error.to_string())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldQueue {
+    pub conversation_id: String,
+    pub queue: String,
+}
+
+#[tauri::command]
+pub async fn storage_list_held_queues(
+    storage: tauri::State<'_, Storage>,
+) -> Result<Vec<HeldQueue>, String> {
+    storage
+        .list_held_queues()
+        .map(|rows| {
+            rows.into_iter()
+                .map(|(conversation_id, queue)| HeldQueue {
+                    conversation_id,
+                    queue,
+                })
+                .collect()
+        })
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub async fn storage_consume_conversation_draft(
     storage: tauri::State<'_, Storage>,
     conversation_id: String,
@@ -6707,6 +6778,7 @@ pub(crate) fn run_migrations(connection: &Connection) -> StorageResult<()> {
         apply_first_launch_at_migration(connection)?;
         apply_conversation_pinned_migration(connection)?;
         apply_conversation_draft_migration(connection)?;
+        apply_held_queues_table(connection)?;
         apply_ponytail_mode_migration(connection)?;
         apply_agent_session_crux_savings_migration(connection)?;
         apply_savings_usd_pricing_migration(connection)?;
@@ -7103,6 +7175,19 @@ fn apply_conversation_draft_migration(connection: &Connection) -> StorageResult<
     connection.execute(
         "INSERT OR IGNORE INTO migrations (version, applied_at) VALUES (?1, ?2)",
         params![MIGRATION_CONVERSATION_DRAFT, now_string()],
+    )?;
+    Ok(())
+}
+
+/// The table is idempotent, so it needs no version row. Deleting a
+/// conversation deletes its queue.
+fn apply_held_queues_table(connection: &Connection) -> StorageResult<()> {
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS held_queues (
+            conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+            queue TEXT NOT NULL
+        )",
+        [],
     )?;
     Ok(())
 }
@@ -14169,6 +14254,68 @@ mod tests {
                 .expect("prune should run again"),
             0
         );
+
+        drop(storage);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn held_queue_survives_reopen_and_keeps_its_draft_row_at_startup() {
+        let path = test_db_path("held-queue");
+        let storage = Storage::open(&path).expect("storage should open");
+        let make = |text: &str| {
+            let id = storage
+                .ensure_conversation(None, text, "gpt-5.6-sol", None)
+                .expect("conversation should insert");
+            storage
+                .set_conversation_draft(&id, text, true)
+                .expect("draft should save")
+                .expect("draft row should remain");
+            storage
+                .save_conversation_draft(&id, "", false, true)
+                .expect("empty draft should save")
+                .expect("a draft with queued messages should remain");
+            id
+        };
+        let held = make("held task");
+        let orphan = make("orphan task");
+        storage
+            .set_held_queue(&held, Some("[{\"id\":\"a\"}]"))
+            .expect("queue should save");
+        storage
+            .set_held_queue("missing", Some("[]"))
+            .expect("a missing conversation keeps no queue");
+        drop(storage);
+
+        let storage = Storage::open(&path).expect("storage should reopen");
+        assert_eq!(
+            storage.list_held_queues().expect("queues should list"),
+            vec![(held.clone(), "[{\"id\":\"a\"}]".to_string())]
+        );
+        assert_eq!(
+            storage.prune_orphan_draft_conversations().expect("prune"),
+            1
+        );
+        assert!(storage.conversation_summary(&held).is_ok());
+        assert!(storage.conversation_summary(&orphan).is_err());
+
+        storage
+            .set_held_queue(&held, None)
+            .expect("queue should clear");
+        assert!(storage
+            .list_held_queues()
+            .expect("queues should list")
+            .is_empty());
+        storage
+            .set_held_queue(&held, Some("[]"))
+            .expect("queue should save");
+        storage
+            .delete_conversation(&held)
+            .expect("conversation should delete");
+        assert!(storage
+            .list_held_queues()
+            .expect("queues should list")
+            .is_empty());
 
         drop(storage);
         let _ = fs::remove_file(path);

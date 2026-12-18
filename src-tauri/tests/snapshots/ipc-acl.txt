@@ -346,6 +346,7 @@ main storage_get_messages
 main storage_list_agent_memories
 main storage_list_conversations
 main storage_list_credential_profiles
+main storage_list_held_queues
 main storage_list_profile_cooldowns
 main storage_list_task_routes
 main storage_list_usage_windows
@@ -364,6 +365,7 @@ main storage_set_conversation_memories_mode
 main storage_set_conversation_mode
 main storage_set_conversation_pinned
 main storage_set_conversation_title
+main storage_set_held_queue
 main storage_total_savings
 main storage_truncate_from
 main terminal_attach
