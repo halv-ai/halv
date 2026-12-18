@@ -14127,6 +14127,14 @@ mod tests {
                 mentions: None,
             })
             .expect("message should insert");
+        // Sending clears `draft_only`; set it again so only the message check keeps this row.
+        storage
+            .save_conversation_draft(&sent, "", true, true)
+            .expect("empty draft should save")
+            .expect("a conversation with messages should remain");
+        let not_draft = storage
+            .ensure_conversation(None, "never a draft", "gpt-5.6-sol", None)
+            .expect("conversation should insert");
         let with_goal = draft("goal task");
         storage
             .set_conversation_goal(Some(with_goal.clone()), Some("Ship the fix"), None, None)
@@ -14153,6 +14161,7 @@ mod tests {
             "still typing"
         );
         assert!(storage.conversation_summary(&sent).is_ok());
+        assert!(storage.conversation_summary(&not_draft).is_ok());
         assert!(storage.conversation_summary(&with_goal).is_ok());
         assert_eq!(
             storage
