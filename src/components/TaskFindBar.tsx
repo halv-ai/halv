@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/runtime";
 import { TASK_FIND_MOVED_EVENT } from "../transcriptFollow";
 import type { UiMessage } from "../types";
@@ -73,11 +73,14 @@ export function TaskFindBar({ open, messages, onClose }: TaskFindBarProps) {
 
   // Each update of a reply gives a new match list. Only a request of the reader
   // moves the transcript, so that an update does not take them back here.
-  useEffect(() => {
+  const revealSelected = useEffectEvent(() => {
     const selected = messageRow(selectedId);
     if (!selected) return;
     selected.scrollIntoView({ behavior: "auto", block: "center" });
     selected.dispatchEvent(new Event(TASK_FIND_MOVED_EVENT, { bubbles: true }));
+  });
+  useEffect(() => {
+    revealSelected();
   }, [goToMatch, open]);
 
   if (!open) return null;

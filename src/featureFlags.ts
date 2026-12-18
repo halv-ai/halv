@@ -210,7 +210,7 @@ export interface RemoteFlagState {
 
 export const NO_REMOTE_FLAGS: RemoteFlagState = Object.freeze({
   revision: 0,
-  off: Object.freeze([]) as readonly FeatureFlagName[],
+  off: Object.freeze([]),
   checkedAt: 0,
 });
 

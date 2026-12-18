@@ -172,7 +172,7 @@ export function createRemoteFlagChecker(options: RemoteFlagCheckerOptions) {
   };
 
   return {
-    check(force = false): Promise<void> {
+    check: (force = false): Promise<void> => {
       running ??= run(force).finally(() => {
         running = null;
       });

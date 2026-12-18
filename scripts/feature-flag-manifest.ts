@@ -78,7 +78,7 @@ function main(argv: readonly string[]) {
   console.log(`${file}: ${result.summary}${result.publish ? "" : " (already published)"}`);
   if (process.env.GITHUB_OUTPUT) {
     // The workflow skips the upload when the release already holds this file.
-    appendFileSync(process.env.GITHUB_OUTPUT, `publish=${result.publish}\n`);
+    appendFileSync(process.env.GITHUB_OUTPUT, `publish=${String(result.publish)}\n`);
   }
   return 0;
 }
