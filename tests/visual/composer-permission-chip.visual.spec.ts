@@ -98,6 +98,52 @@ test("Full access asks first and stands out", async ({ page }) => {
   await expect(accessChip(page)).toHaveAccessibleName("Agent access: Ask first");
 });
 
+test("the Full access question takes the focus and Escape closes it", async ({ page }) => {
+  await openHarness(page);
+  await conversationRow(page, "Audit agent refactor").click();
+  await accessChip(page).click();
+  await accessOption(page, "Full access").click();
+  const dialog = page.getByRole("dialog");
+  const confirm = dialog.getByRole("button", { name: "Confirm" });
+  await expect(confirm).toBeFocused();
+  // The composer does not take the focus back while the question is open.
+  await page.waitForTimeout(300);
+  await expect(confirm).toBeFocused();
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(accessChip(page)).toHaveAccessibleName("Agent access: Ask first");
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeFocused();
+});
+
+test("holding Enter on Full access does not answer its question", async ({ page }) => {
+  await openHarness(page);
+  await conversationRow(page, "Audit agent refactor").click();
+  await accessChip(page).click();
+  await accessOption(page, "Full access").focus();
+
+  // Playwright sends a second keydown of a key still down as a repeat, like
+  // the OS does while the key is held.
+  await page.keyboard.down("Enter");
+  const dialog = page.getByRole("dialog");
+  const confirm = dialog.getByRole("button", { name: "Confirm" });
+  await expect(confirm).toBeFocused();
+  for (let i = 0; i < 15; i++) {
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(30);
+  }
+  await page.keyboard.up("Enter");
+  await page.waitForTimeout(300);
+  await expect(dialog).toHaveCount(1);
+  await expect(confirm).toBeFocused();
+  await expect(accessChip(page)).toHaveAccessibleName("Agent access: Ask first");
+
+  // A new press still answers it.
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(accessChip(page)).toHaveAccessibleName("Agent access: Full access");
+});
+
 test("a read-only guided conversation shows its access locked", async ({ page }) => {
   await page.addInitScript(() => {
     (

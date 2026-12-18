@@ -150,7 +150,8 @@ type ChatComposerProps = {
   onOpenProjectSwitcher: () => void;
   onCommandPaletteOpen: () => void;
   onRunCommand: (command: CommandRegistryEntry, args: string) => Promise<void>;
-  onModeChange: (mode: Exclude<ChatMode, "legacy_restricted">) => void;
+  /** A promise settles after the change, or after the user declines it. */
+  onModeChange: (mode: Exclude<ChatMode, "legacy_restricted">) => void | Promise<unknown>;
   onWorkflowModeChange: (mode: WorkflowMode) => Promise<void>;
   onQueueMessage: (
     text: string,
@@ -1390,7 +1391,8 @@ export function ChatComposer({
       await onWorkflowModeChange(nextWorkflowMode);
     }
     if (nextChatMode && chatMode !== nextChatMode) {
-      onModeChange(nextChatMode);
+      // Full access asks first. The question keeps the focus until it closes.
+      await onModeChange(nextChatMode);
     }
     focusTextarea();
   }

@@ -112,6 +112,12 @@ function ActiveDialog({ dialog }: { dialog: AppDialogRequest }) {
       cancelActiveDialog();
       return;
     }
+    if (event.key === "Enter" && event.repeat) {
+      // The Enter that opened the dialog can still be down. Only a new press
+      // answers it.
+      event.preventDefault();
+      return;
+    }
     if (event.key !== "Tab") {
       return;
     }

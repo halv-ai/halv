@@ -48,6 +48,10 @@ function TreeDialog({
             event.preventDefault();
             event.stopPropagation();
             onCancel();
+          } else if (event.key === "Enter" && event.repeat) {
+            // The Enter that opened the dialog can still be down. Only a new
+            // press submits.
+            event.preventDefault();
           }
         }}
         onSubmit={submit}

@@ -750,14 +750,97 @@ test("the notice of a worktree goes away with its worktree", async ({ page }) =>
   await expect(scriptNotice(page, "setupSkipped")).toHaveCount(1);
 });
 
-test("the project menu opens New worktree too", async ({ page }) => {
-  await openTree(page);
-  await rowMenu(page, "project:1");
-  await treeMenu(page).getByRole("menuitem", { name: "New worktree…" }).click();
-  await expect(page.getByRole("dialog", { name: "Create worktree" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "Create worktree" })).toHaveCount(0);
-});
+async function closeDialog(page: Page, dialog: Locator, close: "backdrop" | "Escape" | "Cancel") {
+  // The closed menu looks at the focus in the next frame. A person has the
+  // dialog open for longer than that.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  if (close === "backdrop") await page.mouse.click(1270, 790);
+  else if (close === "Escape") await page.keyboard.press("Escape");
+  else await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+for (const close of ["backdrop", "Escape", "Cancel"] as const) {
+  test(`the project menu opens New worktree, and ${close} gives the focus back to the project`, async ({ page }) => {
+    await openTree(page);
+    await rowMenu(page, "project:1");
+    await treeMenu(page).getByRole("menuitem", { name: "New worktree…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Create worktree" });
+    await expect(dialog.getByLabel("Branch name")).toBeFocused();
+    await closeDialog(page, dialog, close);
+    await expect(item(page, "project:1")).toBeFocused();
+  });
+
+  test(`Remove worktree gives the focus back to the worktree on ${close}`, async ({ page }) => {
+    await openTree(page);
+    await rowMenu(page, "workspace:audit-wt-login");
+    await treeMenu(page).getByRole("menuitem", { name: "Remove worktree…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Remove worktree" });
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await closeDialog(page, dialog, close);
+    await expect(item(page, "workspace:audit-wt-login")).toBeFocused();
+  });
+}
+
+// Each further down of a key that is already down is a repeat.
+async function holdEnter(page: Page) {
+  for (let repeat = 0; repeat < 20; repeat += 1) {
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(30);
+  }
+}
+
+for (const from of ["button", "menu"] as const) {
+  test(`a held Enter that opens Create worktree from the ${from} does not submit it`, async ({ page }) => {
+    await openTree(page);
+    const terminals = (await listed(page)).length;
+    const rows = page.locator('[role="treeitem"][data-tree-key^="workspace:"]');
+    const before = await rows.count();
+    const dialog = page.getByRole("dialog", { name: "Create worktree" });
+    if (from === "button") {
+      await openNewWorktree(page);
+      await page.keyboard.press("Escape");
+      await expect(item(page, "project:1").getByTitle("New worktree in Halv Desktop")).toBeFocused();
+    } else {
+      await rowMenu(page, "project:1");
+      await treeMenu(page).getByRole("menuitem", { name: "New worktree…" }).focus();
+    }
+    await page.keyboard.down("Enter");
+    await holdEnter(page);
+    await page.keyboard.up("Enter");
+    await expect(dialog.getByLabel("Branch name")).toBeFocused();
+    await expect(rows).toHaveCount(before);
+    expect((await listed(page)).length).toBe(terminals);
+    // A new press still submits.
+    await dialog.getByLabel("Branch name").fill("feature/one-press");
+    await page.keyboard.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(worktreeRow(page, "feature/one-press")).toHaveCount(1);
+    await expect(rows).toHaveCount(before + 1);
+  });
+
+  test(`a held Enter on Create from the ${from} starts no agent in the new worktree`, async ({ page }) => {
+    await openTree(page);
+    const terminals = (await listed(page)).length;
+    const dialog = page.getByRole("dialog", { name: "Create worktree" });
+    if (from === "button") await openNewWorktree(page);
+    else {
+      await rowMenu(page, "project:1");
+      await treeMenu(page).getByRole("menuitem", { name: "New worktree…" }).click();
+    }
+    await dialog.getByLabel("Branch name").fill("feature/held-create");
+    await page.keyboard.down("Enter");
+    await holdEnter(page);
+    await page.keyboard.up("Enter");
+    const row = worktreeRow(page, "feature/held-create");
+    await expect(row).toHaveCount(1);
+    await expect(row).toHaveAttribute("aria-current", "page");
+    await expect(page.locator("[data-workspace-launcher]")).toBeVisible();
+    expect((await listed(page)).length).toBe(terminals);
+  });
+}
 
 for (const close of ["backdrop", "Escape", "Cancel"] as const) {
   test(`Create worktree gives the focus back to New worktree on ${close}`, async ({ page }) => {

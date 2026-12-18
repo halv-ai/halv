@@ -49,6 +49,12 @@ export function WorkspaceLauncher({
   }, [focusSignal]);
 
   function onListKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Enter" && event.repeat) {
+      // The focus can come here while the Enter that created or opened the
+      // workspace is still down. Only a new press starts something.
+      event.preventDefault();
+      return;
+    }
     if (event.altKey || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing) return;
     const buttons = [...(listRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
