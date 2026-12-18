@@ -1143,7 +1143,8 @@ for (const nextTurn of ["handoff", "ordinary response"] as const) {
     ]);
     if (nextTurn === "ordinary response") {
       // Stop gives B's message back to the composer. It must not send it again.
-      await expect(page.getByText("Chat request cancelled", { exact: true }).first()).toBeVisible();
+      await expect(page.getByText("Chat request cancelled", { exact: true })).toHaveCount(0);
+      await expect(page.getByText("This response ended with an error.")).toHaveCount(0);
       await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue(FOLLOW_UP);
       expect(await sends(page)).toMatchObject([{ conversationId, freshSession: false, text: FOLLOW_UP }]);
     }

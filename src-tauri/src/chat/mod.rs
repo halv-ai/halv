@@ -3565,6 +3565,8 @@ fn insert_assistant_message(
     }
 }
 
+const CHAT_CANCELLED_MESSAGE: &str = "Chat request cancelled";
+
 #[allow(clippy::too_many_arguments)]
 fn persist_error_before_terminal_delta(
     emitter: &impl ChatDeltaEmitter,
@@ -3576,6 +3578,35 @@ fn persist_error_before_terminal_delta(
     ponytail_mode: Option<PonytailMode>,
     savings: TurnSavings,
 ) -> Result<(), String> {
+    if error.message == CHAT_CANCELLED_MESSAGE {
+        // A Stop by the user ends the turn without an error. Keep what the
+        // reply had streamed, and add no row when it had nothing.
+        if !error.partial_text.is_empty() {
+            insert_assistant_message(
+                storage,
+                assistant_message_id,
+                NewMessage {
+                    conversation_id,
+                    role: "assistant",
+                    content: &error.partial_text,
+                    model: Some(model),
+                    input_tokens: None,
+                    output_tokens: None,
+                    error: false,
+                    mentions: None,
+                },
+                ponytail_mode,
+            )
+            .map_err(|storage_error| storage_error.to_string())?;
+        }
+        return emit_delta(
+            emitter,
+            ChatDeltaPayload {
+                text: Some(error.message.clone()),
+                ..ChatDeltaPayload::new(conversation_id, ChatDeltaKind::Error)
+            },
+        );
+    }
     let error_text = if error.partial_text.is_empty() {
         error.message.clone()
     } else {
@@ -15234,10 +15265,9 @@ mod tests {
         let messages = storage
             .get_messages(&conversation_id)
             .expect("messages should load");
-        assert_eq!(messages.len(), 2);
-        assert_eq!(messages[1].role, "assistant");
-        assert!(messages[1].error);
-        assert_eq!(messages[1].content, "Chat request cancelled");
+        // A Stop is not an error: it leaves no failed reply behind.
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].role, "user");
         let next = chat
             .try_register_request(&conversation_id, Some("next-turn"))
             .expect("cancelled direct shell turn must release the conversation");

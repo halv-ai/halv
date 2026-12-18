@@ -4927,16 +4927,17 @@ export class FixtureTransport implements Transport {
     if (revert) {
       this.state.turnDiffs[conversationId] = clone(task.snapshotTurnDiffs);
     }
-    (this.state.messages[conversationId] ??= []).push({
+    // A Stop keeps the streamed text and adds no failed reply, as the app does.
+    if (task.assistantText) (this.state.messages[conversationId] ??= []).push({
       id: `audit-cancelled-${Date.now()}`,
       conversationId,
       role: "assistant",
-      content: task.assistantText || "Chat request cancelled",
+      content: task.assistantText,
       createdAt: new Date().toISOString(),
       model: this.requireConversation(conversationId).model,
       inputTokens: null,
       outputTokens: null,
-      error: true,
+      error: false,
       mentions: null,
       tokensSaved: null,
       savingsUsd: null,
