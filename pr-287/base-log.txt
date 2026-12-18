@@ -1,0 +1,39 @@
+New task before: ⌘N
+New task <- F8: recorder="F8" error=false custom=1
+dialog closed after Escape; reopening
+New task <- Shift+F8: recorder="⇧F8" error=false custom=1
+New task <- Meta+F8: recorder="⌘F8" error=false custom=1
+Focus next region <- F8: recorder="F8" error=false custom=1
+Focus previous region <- Shift+F9: recorder="⇧F9" error=false custom=1
+[flags=paneKeyboardNav] seeded f8 -> panel New task shows "F8" custom=1
+[flags=paneKeyboardNav] sidebar kbd=["F8","⌘G"] titles=["New chat · F8","New project"]
+[flags=paneKeyboardNav] F8 changed view: false
+[flags=paneKeyboardNav] Meta+N (positive control) changed view: false
+[flags=] seeded f8 -> panel New task shows "F8" custom=1
+[flags=] sidebar kbd=["F8","⌘G"] titles=["New chat · F8","New project"]
+[flags=] F8 changed view: false
+[flags=] Meta+N (positive control) changed view: false
+seeded mod+f8 -> panel New task shows "⌘F8" custom=1
+[tabs] F6 visited ["tabs:Tab bar","main:Terminal","side:Task routing","side:Diff rail","sidebar:Conversation navigation","tabs:Tab bar","main:Terminal","side:Task routing"]
+[tabs] flag on after F6 cycle: {"marked":[],"stack":null,"regionsWithMinus1":[]}
+[tabs] focused container before off: task-board-edge-button
+[tabs] after flag off: {"marked":[],"stack":null,"regionsWithMinus1":[]}; vs fresh flag-off page: extra=[] missing=[]
+[tabs] flag-on page before F6 vs flag-off page: extra=[]
+[tabs] Tab after off -> DIV.project-tree-item
+[tabs] flag back on, F6 -> tabs
+[chat] F6 visited ["tabs:Tab bar","main:Conversation (region itself)","composer:Message composer","sidebar:Conversation navigation","tabs:Tab bar","main:Conversation (region itself)","composer:Message composer","sidebar:Conversation navigation"]
+[chat] flag on after F6 cycle: {"marked":[],"stack":"-1","regionsWithMinus1":["main"]}
+[chat] focused container before off: conversation-mode-stack
+[chat] after flag off: {"marked":[],"stack":"-1","regionsWithMinus1":[]}; vs fresh flag-off page: extra=["div.conversation-mode-stack[]=-1"] missing=[]
+[chat] flag-on page before F6 vs flag-off page: extra=[]
+[chat] Tab after off -> BUTTON.flex
+[chat] flag back on, F6 -> tabs
+[chat-active flags=paneKeyboardNav] synthetic F8 handled by app=true view changed=false
+[chat-active flags=paneKeyboardNav] synthetic Shift+F8 handled by app=false
+[chat-active flags=paneKeyboardNav] synthetic Meta+N handled by app=false view changed=false
+[chat-active flags=paneKeyboardNav] real F8 view changed=false; real Meta+N view changed=false
+[chat-active flags=] synthetic F8 handled by app=true view changed=false
+[chat-active flags=] synthetic Shift+F8 handled by app=false
+[chat-active flags=] synthetic Meta+N handled by app=false view changed=false
+[chat-active flags=] real F8 view changed=false; real Meta+N view changed=false
+next region = f8: F8 -> tabs, then F6 -> tabs
