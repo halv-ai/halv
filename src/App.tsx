@@ -1842,6 +1842,9 @@ function App() {
   // Draft conversations whose first message is on its way, until the send
   // settles.
   const firstSendsInFlightRef = useRef(new Map<string, Promise<void>>());
+  // Draft conversations whose first message failed. Their queue waits until
+  // the user sends again, so it never goes out before that message.
+  const heldQueueConversationIdsRef = useRef(new Set<string>());
   const draftAttachmentsRef = useRef<ImageAttachment[]>([]);
   const draftAttachmentsByConversationRef = useRef(
     new Map<string, ImageAttachment[]>(),
@@ -8372,6 +8375,7 @@ function App() {
       const target = queuedMessageTarget(item, turnConversationId);
       return !queuedAdmissionsRef.current.has(item) && !reservedTargets.has(target) &&
         !refusedTargets.has(target) && !chatRouteIsHeld(target) &&
+        !(target !== null && heldQueueConversationIdsRef.current.has(target)) &&
         !chatSendIsHandoffBlocked(target) && !chatSendIsPending(target);
     };
     if (newThreadOnly) {
@@ -8901,6 +8905,9 @@ function App() {
         resolveFirstSend();
       };
     }
+    if (startingConversationId && !queuedAdmission) {
+      heldQueueConversationIdsRef.current.delete(startingConversationId);
+    }
     try {
       const requestWorkspaceId = startingConversationId
         ? await workspaceIdForConversation(startingConversationId)
@@ -9024,6 +9031,9 @@ function App() {
     } catch (error) {
       if (handoffStop?.stopped && !handoffDispatched) return;
       turnFailed = true;
+      if (startingConversationId && startingConversation?.draftOnly) {
+        heldQueueConversationIdsRef.current.add(startingConversationId);
+      }
       const rejection = handoff?.automatic && handoffDispatched ? parsePreSubmitRejection(error) : null;
       if (handoff) {
         handoff.outcome.failed = true;
@@ -9124,21 +9134,16 @@ function App() {
         startingConversationId &&
         turnIsVisible(startingConversationId) &&
         // Do not restore the submitted draft over input composed while this
-        // restricted turn was pending. The queue is separate from that input.
-        !(firstSubscriptionId && (
-          draftsByConversationRef.current.get(startingConversationId) ||
-          draftAttachmentsByConversationRef.current.get(startingConversationId)?.length
-        ))
+        // turn was pending. The queue is separate from that input.
+        !draftsByConversationRef.current.get(startingConversationId) &&
+        !draftAttachmentsByConversationRef.current.get(startingConversationId)?.length
       ) {
         const savedDraft = conversationsRef.current.find(
           (conversation) => conversation.id === startingConversationId,
         )?.draft;
         // Text typed and queued while this send ran was saved as the draft.
-        // An empty composer gets the failed message back, not that text.
-        const composerEmpty =
-          !draftsByConversationRef.current.get(startingConversationId) &&
-          !draftAttachmentsByConversationRef.current.get(startingConversationId)?.length;
-        const restoredDraft = composerEmpty && submittedDraft.trim() ? submittedDraft : savedDraft;
+        // The composer gets the failed message back, not that text.
+        const restoredDraft = submittedDraft.trim() ? submittedDraft : savedDraft;
         if (restoredDraft) {
           if (options.referenceIds?.length) setReferenceIds(options.referenceIds);
           restoreComposerDraftLocally(

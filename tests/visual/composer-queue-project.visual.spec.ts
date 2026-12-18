@@ -250,7 +250,15 @@ test("a first message keeps its conversation and access mode when a project open
   await expect(page.getByText("Conversation was not found")).toHaveCount(0);
 });
 
-test("a failed first message comes back to the composer, and the queued message stays queued once", async ({ page }) => {
+/**
+ * Sends "first task" in a new "On failure" conversation, queues "second task"
+ * while that send is held, then fails the send. `beforeFailure` runs just
+ * before the failure. Later sends go through.
+ */
+async function failFirstSendWithQueue(
+  page: Page,
+  beforeFailure: (page: Page) => Promise<void> = async () => {},
+) {
   await page.addInitScript(() =>
     localStorage.setItem("halv.connectGateDismissed", "1"),
   );
@@ -265,12 +273,18 @@ test("a failed first message comes back to the composer, and the queued message 
     const path = "/src/ipc.ts";
     const { ipc } = (await import(path)) as typeof import("../../src/ipc");
     const send = ipc.chat.send;
+    const setConversationDraft = ipc.storage.setConversationDraft;
     const state = {
       sent: [] as Array<{ text: string; conversationId: string | null }>,
+      failed: false,
+      draftSavesAfterFailure: 0,
       fail: () => {},
     };
     const gate = new Promise<void>((_resolve, reject) => {
-      state.fail = () => reject(new Error("The connection dropped."));
+      state.fail = () => {
+        state.failed = true;
+        reject(new Error("The connection dropped."));
+      };
     });
     let first = true;
     ipc.chat.send = async (request) => {
@@ -280,6 +294,10 @@ test("a failed first message comes back to the composer, and the queued message 
         await gate;
       }
       return send(request);
+    };
+    ipc.storage.setConversationDraft = async (request) => {
+      if (state.failed) state.draftSavesAfterFailure += 1;
+      return setConversationDraft(request);
     };
     return state;
   });
@@ -292,8 +310,13 @@ test("a failed first message comes back to the composer, and the queued message 
   await page
     .getByRole("button", { name: "Queue message after the current response" })
     .click();
+  await beforeFailure(page);
   await page.waitForTimeout(600);
   await turn.evaluate((state) => state.fail());
+  // The empty draft save waits for the failed send to settle. Send then
+  // ignores clicks for 300 ms, meant for a click aimed at Stop.
+  await expect.poll(() => turn.evaluate((state) => state.draftSavesAfterFailure)).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
 
   const { conversationId } = await turn.evaluate((state) => state.sent[0]);
   const stored = () =>
@@ -306,6 +329,12 @@ test("a failed first message comes back to the composer, and the queued message 
         ? { draft: row.draft, title: row.title, approvalPolicyOverride: row.approvalPolicyOverride }
         : null;
     }, conversationId);
+  const sentTexts = () => turn.evaluate((state) => state.sent.map((sent) => sent.text));
+  return { stored, sentTexts };
+}
+
+test("a failed first message comes back to the composer, and the queued message stays queued once", async ({ page }) => {
+  const { stored, sentTexts } = await failFirstSendWithQueue(page);
   await expect(composer(page)).toHaveValue("first task");
   await expect.poll(stored).toEqual({
     draft: "first task",
@@ -317,8 +346,41 @@ test("a failed first message comes back to the composer, and the queued message 
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   // The queued message goes out after the reply to the resent first message.
   await expect
-    .poll(() => turn.evaluate((state) => state.sent.map((sent) => sent.text)), { timeout: 20_000 })
+    .poll(sentTexts, { timeout: 20_000 })
     .toEqual(["first task", "first task", "second task"]);
+});
+
+test("the queue of a failed first message waits for it when another conversation finishes a turn", async ({ page }) => {
+  const { stored, sentTexts } = await failFirstSendWithQueue(page);
+  await expect(composer(page)).toHaveValue("first task");
+  await expect.poll(stored).toMatchObject({ draft: "first task" });
+
+  // A turn that ends drains the queues it may. It must not take this one.
+  await page.getByRole("button", { name: /^(New chat|New task)$/ }).first().click();
+  await page.locator('[data-launcher-item="text"]').first().click();
+  await composer(page).pressSequentially("other task");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect.poll(sentTexts).toEqual(["first task", "other task"]);
+  await expect(page.getByRole("button", { name: "Stop response" })).toHaveCount(0, { timeout: 20_000 });
+  await page.waitForTimeout(2_000);
+  expect(await sentTexts()).toEqual(["first task", "other task"]);
+  await expect.poll(stored).toMatchObject({ draft: "first task" });
+});
+
+test("text typed after queuing stays in the composer when the first message fails, and nothing is sent twice", async ({ page }) => {
+  const { stored, sentTexts } = await failFirstSendWithQueue(page, async (page) => {
+    // The empty composer's save is waiting for the first send by now.
+    await page.waitForTimeout(600);
+    await composer(page).pressSequentially("still typing");
+  });
+  await expect(composer(page)).toHaveValue("still typing");
+  await expect.poll(stored).toMatchObject({ draft: "still typing" });
+  await expect(page.getByText("second task", { exact: true })).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect
+    .poll(sentTexts, { timeout: 20_000 })
+    .toEqual(["first task", "still typing", "second task"]);
 });
 
 test("Enter sends a message that ends with a mention and a space", async ({ page }) => {
