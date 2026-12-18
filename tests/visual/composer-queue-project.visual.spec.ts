@@ -187,6 +187,69 @@ test("a queued message in Plan stays in Plan after New task", async ({ page }) =
   expect(queued.workflowMode).toBe("plan");
 });
 
+test("a first message keeps its conversation and access mode when a project opens before it is sent", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("halv.connectGateDismissed", "1"),
+  );
+  await page.goto(
+    "/ux-audit.html?state=workspace-tabs-dark&flags=projectTree,workspaceTabs,shellTabs,agentChat&sidebar=projects&ghostty=off",
+  );
+  await page.locator('main[data-workspace-tabs="ready"]').waitFor({ timeout: 90_000 });
+  await page.getByRole("button", { name: /^(New chat|New task)$/ }).first().click();
+  await page.locator('[data-launcher-item="text"]').first().click();
+  await chooseAccess(page, "On failure");
+  const turn = await page.evaluateHandle(async () => {
+    const path = "/src/ipc.ts";
+    const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+    const send = ipc.chat.send;
+    const state = {
+      sent: [] as Array<{ text: string; conversationId: string | null }>,
+      release: () => {},
+    };
+    const gate = new Promise<void>((resolve) => {
+      state.release = resolve;
+    });
+    ipc.chat.send = async (request) => {
+      state.sent.push({ text: request.text, conversationId: request.conversationId ?? null });
+      await gate;
+      return send(request);
+    };
+    return state;
+  });
+  await composer(page).pressSequentially("first task");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect.poll(() => turn.evaluate((state) => state.sent.length)).toBe(1);
+  await composer(page).fill("second task");
+  await page
+    .getByRole("button", { name: "Queue message after the current response" })
+    .click();
+
+  await page.locator('[role="treeitem"][data-tree-key="project:2"]').first().click();
+  await turn.evaluate((state) => state.release());
+
+  const { conversationId } = await turn.evaluate((state) => state.sent[0]);
+  expect(conversationId).not.toBeNull();
+  const stored = () =>
+    page.evaluate(async (id) => {
+      const path = "/src/ipc.ts";
+      const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+      const conversations = await ipc.storage.listConversations();
+      const row = conversations.find((conversation) => conversation.id === id);
+      return row
+        ? { projectId: row.projectId, approvalPolicyOverride: row.approvalPolicyOverride }
+        : null;
+    }, conversationId);
+  // Emptying the composer for the queued message saved an empty draft, which
+  // deleted the draft row and the access mode chosen for it before it was sent.
+  await expect.poll(stored).toEqual({ projectId: 1, approvalPolicyOverride: "on_failure" });
+  await expect.poll(() => turn.evaluate((state) => state.sent.map((sent) => sent.text))).toEqual([
+    "first task",
+    "second task",
+  ]);
+  expect(await turn.evaluate((state) => state.sent[1].conversationId)).toBe(conversationId);
+  await expect(page.getByText("Conversation was not found")).toHaveCount(0);
+});
+
 test("Enter sends a message that ends with a mention and a space", async ({ page }) => {
   const turn = await openRunningNewConversation(page);
   await turn.evaluate((state) => state.release());

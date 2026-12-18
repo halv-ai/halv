@@ -1839,6 +1839,9 @@ function App() {
   const draftSavePromisesRef = useRef(
     new Map<string, Promise<ConversationSummary | null>>(),
   );
+  // Draft conversations whose first message is on its way, until the send
+  // settles.
+  const firstSendsInFlightRef = useRef(new Map<string, Promise<void>>());
   const draftAttachmentsRef = useRef<ImageAttachment[]>([]);
   const draftAttachmentsByConversationRef = useRef(
     new Map<string, ImageAttachment[]>(),
@@ -2168,12 +2171,21 @@ function App() {
     reportChatError = captureChatError(conversationId),
   ) {
     const previous = draftSavePromisesRef.current.get(conversationId);
-    const operation = (previous ?? Promise.resolve(null)).then(() =>
-      ipc.storage.setConversationDraft({
-        conversationId,
-        draft: value,
-      }),
-    );
+    // An empty draft deletes a draft conversation, and with it the modes its
+    // first message is about to use. Wait for that send, then save what the
+    // composer holds by then.
+    const firstSend = value.trim()
+      ? undefined
+      : firstSendsInFlightRef.current.get(conversationId);
+    const operation = (previous ?? Promise.resolve(null)).then(async () => {
+      let draft = value;
+      if (firstSend) {
+        await firstSend;
+        if (deletedConversationIdsRef.current.has(conversationId)) return null;
+        draft = draftsByConversationRef.current.get(conversationId) ?? value;
+      }
+      return ipc.storage.setConversationDraft({ conversationId, draft });
+    });
     return trackDraftSave(conversationId, operation, reportChatError);
   }
 
@@ -8875,6 +8887,17 @@ function App() {
       }
     }
 
+    let settleFirstSend = () => {};
+    if (startingConversationId && startingConversation?.draftOnly) {
+      const id = startingConversationId;
+      let resolveFirstSend = () => {};
+      const firstSend = new Promise<void>((resolve) => { resolveFirstSend = resolve; });
+      firstSendsInFlightRef.current.set(id, firstSend);
+      settleFirstSend = () => {
+        if (firstSendsInFlightRef.current.get(id) === firstSend) firstSendsInFlightRef.current.delete(id);
+        resolveFirstSend();
+      };
+    }
     try {
       const requestWorkspaceId = startingConversationId
         ? await workspaceIdForConversation(startingConversationId)
@@ -9119,6 +9142,7 @@ function App() {
       await refreshStatus().catch(() => undefined);
       await refreshSavingsTotals().catch(() => undefined);
     } finally {
+      settleFirstSend();
       const drainConversationId =
         responseConversationId ??
         pendingNewTurn?.conversationId ??
