@@ -40,6 +40,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
   const notices: string[] = [];
   const referenceProjects: (number | null)[] = [];
   const held = new Set<string | null>();
+  const heldQueueConversationIdsRef = { current: new Set<string>() };
   const running = new Set<string>();
   const replaying = { current: new Set<string>() };
   const reattachedHandoffs = { current: new Set<string>() };
@@ -57,6 +58,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
   const scope = {
     NEW_THREAD, queuedRef, sendMessageRef, held, replaying, reattachedHandoffs,
     queuedAdmissionsRef: { current: new Map() },
+    heldQueueConversationIdsRef,
     queuedReviewResults,
     setQueuedMessages: noOp,
     loadTurnIntoComposer: (message: unknown) => { composer.push(message); },
@@ -107,7 +109,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
     handleRemoveQueued: (id: string) => void;
     handleEditQueued: (id: string) => void;
   };
-  return { ...handlers, queuedRef, queuedReviewResults, composer, delivery, started, notices, referenceProjects, held, running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags };
+  return { ...handlers, queuedRef, queuedReviewResults, composer, delivery, started, notices, referenceProjects, held, heldQueues: heldQueueConversationIdsRef.current, running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags };
 }
 
 for (const refusal of ["route hold", "flush failure", "running turn", "replay", "live handoff", "reattached handoff", "stop and revert"] as const) {
@@ -207,6 +209,18 @@ test("one drain never repeats refused targets, even when they remain eligible", 
   assert.deepEqual(queue.flushes, ["a", "b", "c"]);
   assert.deepEqual(queue.started.map(([id]) => id), ["c"]);
   assert.deepEqual(queue.queuedRef.current, items.slice(0, 4));
+});
+
+test("another conversation's drain skips the queue of a failed first message", async () => {
+  const items = [queueItem("a"), queueItem("b")];
+  const queue = queueFixture(items);
+  queue.heldQueues.add("a");
+  assert.equal(queue.dispatchNextQueuedMessage("c"), true);
+  await setImmediate();
+  assert.deepEqual(queue.started.map(([id]) => id), ["b"]);
+  assert.deepEqual(queue.queuedRef.current, items.slice(0, 1));
+  assert.equal(queue.dispatchNextQueuedMessage("a"), false);
+  assert.deepEqual(queue.queuedRef.current, items.slice(0, 1));
 });
 
 test("a new-thread drain ignores a busy draft and later admits only the new-thread item", async () => {

@@ -1843,6 +1843,12 @@ function App() {
   const draftSavePromisesRef = useRef(
     new Map<string, Promise<ConversationSummary | null>>(),
   );
+  // Draft conversations whose first message is on its way, until the send
+  // settles.
+  const firstSendsInFlightRef = useRef(new Map<string, Promise<void>>());
+  // Draft conversations whose first message failed. Their queue waits until
+  // the user sends again, so it never goes out before that message.
+  const heldQueueConversationIdsRef = useRef(new Set<string>());
   const draftAttachmentsRef = useRef<ImageAttachment[]>([]);
   const draftAttachmentsByConversationRef = useRef(
     new Map<string, ImageAttachment[]>(),
@@ -2172,12 +2178,21 @@ function App() {
     reportChatError = captureChatError(conversationId),
   ) {
     const previous = draftSavePromisesRef.current.get(conversationId);
-    const operation = (previous ?? Promise.resolve(null)).then(() =>
-      ipc.storage.setConversationDraft({
-        conversationId,
-        draft: value,
-      }),
-    );
+    // An empty draft deletes a draft conversation, and with it the modes its
+    // first message is about to use. Wait for that send, then save what the
+    // composer holds by then.
+    const firstSend = value.trim()
+      ? undefined
+      : firstSendsInFlightRef.current.get(conversationId);
+    const operation = (previous ?? Promise.resolve(null)).then(async () => {
+      let draft = value;
+      if (firstSend) {
+        await firstSend;
+        if (deletedConversationIdsRef.current.has(conversationId)) return null;
+        draft = draftsByConversationRef.current.get(conversationId) ?? value;
+      }
+      return ipc.storage.setConversationDraft({ conversationId, draft });
+    });
     return trackDraftSave(conversationId, operation, reportChatError);
   }
 
@@ -8351,6 +8366,7 @@ function App() {
       const target = queuedMessageTarget(item, turnConversationId);
       return !queuedAdmissionsRef.current.has(item) && !reservedTargets.has(target) &&
         !refusedTargets.has(target) && !chatRouteIsHeld(target) &&
+        !(target !== null && heldQueueConversationIdsRef.current.has(target)) &&
         !chatSendIsHandoffBlocked(target) && !chatSendIsPending(target);
     };
     if (newThreadOnly) {
@@ -8667,6 +8683,9 @@ function App() {
       const attempt = new Promise<void>((resolve) => { finishFirstSubscriptionAttempt = resolve; });
       firstSubscriptionAttempts.current.set(firstSubscriptionId, attempt);
     }
+    const submittedDraft = options.clearComposerDraft && startingConversationId
+      ? draftsByConversationRef.current.get(startingConversationId) ?? ""
+      : "";
     if (options.clearComposerDraft) {
       clearComposerDraftLocally(startingConversationId);
       if (options.referenceIds?.length) setReferenceIds([]);
@@ -8866,6 +8885,20 @@ function App() {
       }
     }
 
+    let settleFirstSend = () => {};
+    if (startingConversationId && startingConversation?.draftOnly) {
+      const id = startingConversationId;
+      let resolveFirstSend = () => {};
+      const firstSend = new Promise<void>((resolve) => { resolveFirstSend = resolve; });
+      firstSendsInFlightRef.current.set(id, firstSend);
+      settleFirstSend = () => {
+        if (firstSendsInFlightRef.current.get(id) === firstSend) firstSendsInFlightRef.current.delete(id);
+        resolveFirstSend();
+      };
+    }
+    if (startingConversationId && !queuedAdmission) {
+      heldQueueConversationIdsRef.current.delete(startingConversationId);
+    }
     try {
       const requestWorkspaceId = startingConversationId
         ? await workspaceIdForConversation(startingConversationId)
@@ -8989,6 +9022,9 @@ function App() {
     } catch (error) {
       if (handoffStop?.stopped && !handoffDispatched) return;
       turnFailed = true;
+      if (startingConversationId && startingConversation?.draftOnly) {
+        heldQueueConversationIdsRef.current.add(startingConversationId);
+      }
       const rejection = handoff?.automatic && handoffDispatched ? parsePreSubmitRejection(error) : null;
       if (handoff) {
         handoff.outcome.failed = true;
@@ -9089,27 +9125,32 @@ function App() {
         startingConversationId &&
         turnIsVisible(startingConversationId) &&
         // Do not restore the submitted draft over input composed while this
-        // restricted turn was pending. The queue is separate from that input.
-        !(firstSubscriptionId && (
-          draftsByConversationRef.current.get(startingConversationId) ||
-          draftAttachmentsByConversationRef.current.get(startingConversationId)?.length
-        ))
+        // turn was pending. The queue is separate from that input.
+        !draftsByConversationRef.current.get(startingConversationId) &&
+        !draftAttachmentsByConversationRef.current.get(startingConversationId)?.length
       ) {
         const savedDraft = conversationsRef.current.find(
           (conversation) => conversation.id === startingConversationId,
         )?.draft;
-        if (savedDraft) {
+        // Text typed and queued while this send ran was saved as the draft.
+        // The composer gets the failed message back, not that text.
+        const restoredDraft = submittedDraft.trim() ? submittedDraft : savedDraft;
+        if (restoredDraft) {
           if (options.referenceIds?.length) setReferenceIds(options.referenceIds);
           restoreComposerDraftLocally(
             startingConversationId,
-            savedDraft,
+            restoredDraft,
             attachments,
           );
+          if (restoredDraft !== savedDraft) {
+            scheduleConversationDraftSave(startingConversationId, restoredDraft);
+          }
         }
       }
       await refreshStatus().catch(() => undefined);
       await refreshSavingsTotals().catch(() => undefined);
     } finally {
+      settleFirstSend();
       const drainConversationId =
         responseConversationId ??
         pendingNewTurn?.conversationId ??

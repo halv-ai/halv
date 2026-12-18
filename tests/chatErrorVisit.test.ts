@@ -159,6 +159,7 @@ for (const stopBeforeSend of [true, false]) {
       NEW_THREAD: "new", draftSaveTimersRef: { current: new Map() },
       draftSavePromisesRef: { current: new Map() }, conversationsRef: { current: [a] },
       turnStopsRef: { current: new Map() }, navigationGenerationRef: { current: 0 },
+      heldQueueConversationIdsRef: { current: new Set() },
       projectIdForQueuedTarget: () => 1,
       selectedProjectIdRef: { current: 1 }, selectedWorkspaceIdRef: { current: null },
       requestProjectIdForInput: () => 1,
