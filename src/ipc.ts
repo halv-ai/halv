@@ -583,7 +583,11 @@ export type StorageCreateDraftArgs = {
   approvalPolicy: ApprovalPolicy | null;
   fastMode: boolean;
 };
-export type StorageSetDraftArgs = ConversationIdArgs & { draft: string };
+export type StorageSetDraftArgs = ConversationIdArgs & {
+  draft: string;
+  /** Keeps a draft conversation with an empty draft while its queue waits. */
+  keepConversation?: boolean;
+};
 export type StorageSetAgentBackendArgs = ConversationIdArgs & {
   agentBackend: AgentBackend | null;
   agentSessionModel: string | null;

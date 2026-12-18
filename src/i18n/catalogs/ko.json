@@ -1924,6 +1924,7 @@
   "The entry points and files that matter.": "중요한 진입점과 파일.",
   "The failed conversation is no longer available.": "The failed conversation is no longer available.",
   "The failed message is no longer available to retry.": "The failed message is no longer available to retry.",
+  "The first message did not send. The queue waits until you send again.": "첫 메시지가 전송되지 않았습니다. 다시 보낼 때까지 대기열이 기다립니다.",
   "The folder of the new account is missing. The session stays on the old account.": "새 계정의 폴더가 없습니다. 세션은 이전 계정을 계속 사용합니다.",
   "The folder of the new sign-in is missing. This session stays as it is, on its old sign-in.": "새 로그인의 폴더가 없습니다. 이 세션은 이전 로그인 그대로 유지됩니다.",
   "The folder that holds the repositories of this group": "이 그룹의 저장소가 들어 있는 폴더",

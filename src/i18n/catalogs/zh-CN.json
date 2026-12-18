@@ -1924,6 +1924,7 @@
   "The entry points and files that matter.": "重要的入口和文件。",
   "The failed conversation is no longer available.": "The failed conversation is no longer available.",
   "The failed message is no longer available to retry.": "The failed message is no longer available to retry.",
+  "The first message did not send. The queue waits until you send again.": "第一条消息未发送。队列会等待你再次发送。",
   "The folder of the new account is missing. The session stays on the old account.": "找不到新账户的文件夹。会话仍在使用之前的账户。",
   "The folder of the new sign-in is missing. This session stays as it is, on its old sign-in.": "找不到新登录的文件夹。此会话保持原样，仍使用之前的登录。",
   "The folder that holds the repositories of this group": "包含此分组仓库的文件夹",

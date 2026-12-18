@@ -55,8 +55,19 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
   };
   const noOp = () => {};
   const flags = { agentChat: false };
+  const composerDrafts = new Map<string, string>([["a", "Typed text"]]);
+  const clearedComposers: (string | null)[] = [];
+  let queuedIds = 0;
   const scope = {
     NEW_THREAD, queuedRef, sendMessageRef, held, replaying, reattachedHandoffs,
+    draftsByConversationRef: { current: composerDrafts },
+    clearComposerDraftLocally: (id: string | null) => { clearedComposers.push(id); },
+    setReferenceIds: noOp,
+    queuedMessageId: () => `queued-${++queuedIds}`,
+    setQueueHeld: (id: string, next: boolean) => {
+      if (next) heldQueueConversationIdsRef.current.add(id);
+      else heldQueueConversationIdsRef.current.delete(id);
+    },
     queuedAdmissionsRef: { current: new Map() },
     heldQueueConversationIdsRef,
     queuedReviewResults,
@@ -102,14 +113,15 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
     "findQueuedMessage", "dispatchQueuedMessage", "dispatchQueuedNewThreadMessage", "dispatchNextQueuedMessage",
   ].map(source).concat(`${send.slice(0, execution)}    return submit(startingConversationId, trimmedText, options);\n  }`).join("\n"))}
     sendMessageRef.current = sendMessage;
-    return { dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
+    return { sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
   `, Object.keys(scope))(...Object.values(scope)) as {
+    sendMessage: (text: string, id: string | null, options?: object) => Promise<unknown>;
     dispatchNextQueuedMessage: (id: string | null) => boolean;
     dispatchQueuedNewThreadMessage: () => boolean;
     handleRemoveQueued: (id: string) => void;
     handleEditQueued: (id: string) => void;
   };
-  return { ...handlers, queuedRef, queuedReviewResults, composer, delivery, started, notices, referenceProjects, held, heldQueues: heldQueueConversationIdsRef.current, running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags };
+  return { ...handlers, clearedComposers, queuedRef, queuedReviewResults, composer, delivery, started, notices, referenceProjects, held, heldQueues: heldQueueConversationIdsRef.current, running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags };
 }
 
 for (const refusal of ["route hold", "flush failure", "running turn", "replay", "live handoff", "reattached handoff", "stop and revert"] as const) {
@@ -221,6 +233,33 @@ test("another conversation's drain skips the queue of a failed first message", a
   assert.deepEqual(queue.queuedRef.current, items.slice(0, 1));
   assert.equal(queue.dispatchNextQueuedMessage("a"), false);
   assert.deepEqual(queue.queuedRef.current, items.slice(0, 1));
+});
+
+test("a send after a failed first message sends that message first, then the composer text, then the queue", async () => {
+  const failed: QueuedMessage = { ...queueItem("a", "failed-first"), origin: "user", failedFirstSend: true, editableText: "First" };
+  const later = queueItem("a", "later");
+  const other = queueItem("b");
+  const queue = queueFixture([failed, later, other]);
+  queue.heldQueues.add("a");
+  await queue.sendMessage("  Typed text  ", "a", { clearComposerDraft: true, mentions: ["typed.ts"] });
+  await setImmediate();
+  assert.deepEqual(queue.clearedComposers, ["a"]);
+  assert.equal(queue.heldQueues.has("a"), false);
+  assert.deepEqual(queue.started.map(([id, text]) => [id, text]), [["a", failed.text.trim()]]);
+  assert.equal((queue.started[0][2] as { editableText?: string }).editableText, "First");
+  assert.deepEqual(queue.queuedRef.current, [{
+    id: "queued-1", text: "Typed text", conversationId: "a", origin: "user",
+    referenceIds: undefined, mentions: ["typed.ts"], attachments: undefined, editableText: "Typed text",
+  }, later, other]);
+});
+
+test("a send to a held conversation without a failed first message goes out directly", async () => {
+  const later = queueItem("a", "later");
+  const queue = queueFixture([later]);
+  queue.heldQueues.add("a");
+  await queue.sendMessage("Typed text", "a", { clearComposerDraft: true });
+  assert.deepEqual(queue.started.map(([id, text]) => [id, text]), [["a", "Typed text"]]);
+  assert.deepEqual(queue.queuedRef.current, [later]);
 });
 
 test("a new-thread drain ignores a busy draft and later admits only the new-thread item", async () => {

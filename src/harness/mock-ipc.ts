@@ -2125,6 +2125,7 @@ export class FixtureTransport implements Transport {
         const draft = stringArg(args, "draft");
         if (
           !draft.trim() &&
+          args.keepConversation !== true &&
           conversation.draftOnly &&
           conversation.messageCount === 0 &&
           conversation.goal == null

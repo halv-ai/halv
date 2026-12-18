@@ -604,6 +604,8 @@ type SendMessageOptions = {
   /** The new-conversation modes saved with a queued message. */
   pinnedApprovalPolicy?: ApprovalPolicy | null;
   pinnedWorkflowMode?: WorkflowMode;
+  /** The composer text of a queued message, for a failed first send to keep. */
+  editableText?: string;
 };
 
 type WorkspaceBusyRetryRequest = {
@@ -1583,6 +1585,8 @@ function App() {
   const conversationRewindsRef = useRef<ConversationRewinds>(conversationRewinds);
   const rewindSendsPendingRef = useRef(new Set<string>());
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
+  const [heldQueueConversationIds, setHeldQueueConversationIds] =
+    useState<ReadonlySet<string>>(() => new Set());
   // A visit ends when the user leaves the chat, even if they return to it
   // before an IPC call finishes. The transcript owns the persisted error.
   function chatViewKey(nav: Navigation, tabs: typeof workspaceTabsSnapshot) {
@@ -2191,7 +2195,14 @@ function App() {
         if (deletedConversationIdsRef.current.has(conversationId)) return null;
         draft = draftsByConversationRef.current.get(conversationId) ?? value;
       }
-      return ipc.storage.setConversationDraft({ conversationId, draft });
+      // Messages queued for a first send that failed need the conversation.
+      const keepConversation = !draft.trim() &&
+        queuedRef.current.some((item) => item.conversationId === conversationId);
+      return ipc.storage.setConversationDraft({
+        conversationId,
+        draft,
+        ...(keepConversation ? { keepConversation } : {}),
+      });
     });
     return trackDraftSave(conversationId, operation, reportChatError);
   }
@@ -8129,6 +8140,14 @@ function App() {
     );
   }
 
+  function setQueueHeld(conversationId: string, held: boolean) {
+    const ids = heldQueueConversationIdsRef.current;
+    if (ids.has(conversationId) === held) return;
+    if (held) ids.add(conversationId);
+    else ids.delete(conversationId);
+    setHeldQueueConversationIds(new Set(ids));
+  }
+
   function replaceQueuedMessages(next: QueuedMessage[]) {
     for (const [id, settle] of queuedReviewResults.current) {
       if (next.some((item) => item.id === id)) continue;
@@ -8296,6 +8315,20 @@ function App() {
     replaceQueuedMessages(queuedRef.current.filter((item) => item.id !== id));
   }
 
+  function handleDiscardQueued(id: string) {
+    const conversationId = queuedRef.current.find((item) => item.id === id)?.conversationId;
+    handleRemoveQueued(id);
+    if (
+      !conversationId ||
+      queuedRef.current.some((item) => item.conversationId === conversationId) ||
+      draftsByConversationRef.current.get(conversationId)?.trim() ||
+      conversationsRef.current.find((row) => row.id === conversationId)?.draftOnly !== true
+    ) return;
+    // The queue kept an empty draft conversation. With the queue gone, the
+    // empty draft removes it, as clearing the draft does.
+    scheduleConversationDraftSave(conversationId, "");
+  }
+
   /**
    * Moves a queued message back to the composer. A send that is already in its
    * checks stops, because it must find its item in the queue to continue.
@@ -8401,6 +8434,7 @@ function App() {
         ...(queuedMessage.pinnedWorkflowMode
           ? { pinnedWorkflowMode: queuedMessage.pinnedWorkflowMode }
           : {}),
+        ...(queuedMessage.editableText !== undefined ? { editableText: queuedMessage.editableText } : {}),
         ...(settleReview ? { waitForDelivery: true } : {}),
       }, {
         isCurrent: () => queuedRef.current.includes(queuedMessage),
@@ -8457,6 +8491,38 @@ function App() {
         ? targetConversationId
         : conversationTargetForNewInput();
     if (chatSendIsHandoffBlocked(startingConversationId, options.handoff)) return;
+    const failedFirstIndex =
+      startingConversationId && !queuedAdmission && !options.handoff && !options.waitForDelivery &&
+      options.origin !== "goal" && heldQueueConversationIdsRef.current.has(startingConversationId) &&
+      !chatSendIsPending(startingConversationId)
+        ? queuedRef.current.findIndex(
+            (item) => item.conversationId === startingConversationId && item.failedFirstSend,
+          )
+        : -1;
+    if (startingConversationId && failedFirstIndex !== -1) {
+      // The first message that did not send goes before this one.
+      const next = [...queuedRef.current];
+      next.splice(failedFirstIndex + 1, 0, {
+        id: queuedMessageId(),
+        text: trimmedText,
+        conversationId: startingConversationId,
+        origin: "user",
+        referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
+        mentions: options.mentions?.length ? options.mentions : undefined,
+        attachments: attachments.length > 0 ? attachments : undefined,
+        editableText: options.clearComposerDraft
+          ? draftsByConversationRef.current.get(startingConversationId) ?? trimmedText
+          : options.editableText,
+      });
+      replaceQueuedMessages(next);
+      if (options.clearComposerDraft) {
+        clearComposerDraftLocally(startingConversationId);
+        if (options.referenceIds?.length) setReferenceIds([]);
+      }
+      setQueueHeld(startingConversationId, false);
+      dispatchNextQueuedMessage(startingConversationId);
+      return;
+    }
     const chatErrorVisit = conversationTargetForNewInput() === startingConversationId
       ? currentChatVisit() : undefined;
     const reportChatError = (message: string | null) => publishChatError(chatErrorVisit, message);
@@ -8896,9 +8962,7 @@ function App() {
         resolveFirstSend();
       };
     }
-    if (startingConversationId && !queuedAdmission) {
-      heldQueueConversationIdsRef.current.delete(startingConversationId);
-    }
+    if (startingConversationId && !queuedAdmission) setQueueHeld(startingConversationId, false);
     try {
       const requestWorkspaceId = startingConversationId
         ? await workspaceIdForConversation(startingConversationId)
@@ -9022,9 +9086,8 @@ function App() {
     } catch (error) {
       if (handoffStop?.stopped && !handoffDispatched) return;
       turnFailed = true;
-      if (startingConversationId && startingConversation?.draftOnly) {
-        heldQueueConversationIdsRef.current.add(startingConversationId);
-      }
+      const firstSendFailed = Boolean(startingConversationId && startingConversation?.draftOnly);
+      if (startingConversationId && firstSendFailed) setQueueHeld(startingConversationId, true);
       const rejection = handoff?.automatic && handoffDispatched ? parsePreSubmitRejection(error) : null;
       if (handoff) {
         handoff.outcome.failed = true;
@@ -9120,8 +9183,9 @@ function App() {
       if (!conversationsReloaded) {
         await loadConversations().catch(() => undefined);
       }
+      let restoredToComposer = false;
       if (
-        options.clearComposerDraft &&
+        (options.clearComposerDraft || (firstSendFailed && options.editableText !== undefined)) &&
         startingConversationId &&
         turnIsVisible(startingConversationId) &&
         // Do not restore the submitted draft over input composed while this
@@ -9134,7 +9198,9 @@ function App() {
         )?.draft;
         // Text typed and queued while this send ran was saved as the draft.
         // The composer gets the failed message back, not that text.
-        const restoredDraft = submittedDraft.trim() ? submittedDraft : savedDraft;
+        const restoredDraft = submittedDraft.trim()
+          ? submittedDraft
+          : options.clearComposerDraft ? savedDraft : options.editableText;
         if (restoredDraft) {
           if (options.referenceIds?.length) setReferenceIds(options.referenceIds);
           restoreComposerDraftLocally(
@@ -9142,10 +9208,33 @@ function App() {
             restoredDraft,
             attachments,
           );
+          restoredToComposer = true;
           if (restoredDraft !== savedDraft) {
             scheduleConversationDraftSave(startingConversationId, restoredDraft);
           }
         }
+      }
+      if (
+        firstSendFailed && !restoredToComposer && startingConversationId &&
+        options.origin !== "goal" && !options.handoff &&
+        !deletedConversationIdsRef.current.has(startingConversationId)
+      ) {
+        // The composer holds newer input, or the user left: the failed first
+        // message waits at the head of the held queue instead of being lost.
+        replaceQueuedMessages([
+          {
+            id: queuedMessageId(),
+            text: trimmedText,
+            conversationId: startingConversationId,
+            origin: "user",
+            referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
+            mentions: options.mentions?.length ? options.mentions : undefined,
+            attachments: attachments.length > 0 ? attachments : undefined,
+            editableText: submittedDraft.trim() ? submittedDraft : options.editableText,
+            failedFirstSend: true,
+          },
+          ...queuedRef.current,
+        ]);
       }
       await refreshStatus().catch(() => undefined);
       await refreshSavingsTotals().catch(() => undefined);
@@ -14338,13 +14427,14 @@ function App() {
             setReferenceIds([]);
           }}
           onEditQueued={handleEditQueued}
-          onRemoveQueued={handleRemoveQueued}
+          onRemoveQueued={handleDiscardQueued}
           onRunCommand={handleRunCommand}
           onModeChange={handleChatModeChange}
           onWorkflowModeChange={handleWorkflowModeChange}
           onSend={handleSend}
           proxyDown={status.sidecar?.state === "error"}
           queuedMessages={visibleQueuedMessages}
+          queueHeld={currentConversationId !== null && heldQueueConversationIds.has(currentConversationId)}
               resolvedModel={resolvedAgentModel}
           selectedEffort={selectedEffort}
           selectedModel={selectedModel}

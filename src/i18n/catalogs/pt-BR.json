@@ -1924,6 +1924,7 @@
   "The entry points and files that matter.": "Os pontos de entrada e arquivos importantes.",
   "The failed conversation is no longer available.": "The failed conversation is no longer available.",
   "The failed message is no longer available to retry.": "The failed message is no longer available to retry.",
+  "The first message did not send. The queue waits until you send again.": "A primeira mensagem não foi enviada. A fila espera até você enviar de novo.",
   "The folder of the new account is missing. The session stays on the old account.": "A pasta da nova conta não existe. A sessão continua na conta anterior.",
   "The folder of the new sign-in is missing. This session stays as it is, on its old sign-in.": "A pasta do novo login não existe. Esta sessão continua como está, no login anterior.",
   "The folder that holds the repositories of this group": "A pasta que contém os repositórios deste grupo",
