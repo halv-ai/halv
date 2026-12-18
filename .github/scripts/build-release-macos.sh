@@ -16,26 +16,152 @@ if [[ "${#images[@]}" -ne 1 || ! -f "${images[0]}" || ! -s "${images[0]}" ]]; th
 fi
 dmg="${images[0]}"
 
+# notarytool writes to files. The log only gets {id, status} of a response and
+# a fixed description of a failure, never raw output that can echo the account.
+notary_dir="$(mktemp -d "$RUNNER_TEMP/halv-notary.XXXXXX")"
+trap 'rm -rf "$notary_dir"' EXIT
+notary_out="$notary_dir/out.json"
+notary_err="$notary_dir/err.txt"
+
+now() { date +%s; }
+
+# Runs notarytool for at most $1 seconds. SIGALRM stops a run that takes
+# longer, and it exits 142.
+notary() {
+  local limit=$1
+  shift
+  perl -e 'alarm shift; exec @ARGV or exit 127' "$limit" \
+    xcrun notarytool "$@" --output-format json \
+    --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" \
+    > "$notary_out" 2> "$notary_err"
+}
+
+# Prints {id, status} of the last response when it is one JSON object whose id
+# is a submission UUID. Anything else prints nothing.
+notary_summary() {
+  jq -esc 'if length == 1 then .[0] | objects
+    | select(.id | strings | test("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"))
+    | {id, status} else empty end' "$notary_out" 2>/dev/null || true
+}
+
+# Describes a failed run without repeating what notarytool wrote.
+notary_failure() {
+  if (( $1 == 142 )); then
+    echo "the time limit ran out"
+  elif grep -qiE 'offline|network|connection|timed out' "$notary_err"; then
+    echo "the connection to Apple failed"
+  elif grep -qiE 'unauthori[sz]ed|authenticat|401' "$notary_err"; then
+    echo "Apple refused the sign-in"
+  else
+    echo "notarytool reported an error"
+  fi
+}
+
+# Pauses before the next attempt only if time is left after the pause.
+pause_before_retry() {
+  if (( deadline - $(now) <= notary_pause )); then
+    return 1
+  fi
+  sleep "$notary_pause"
+}
+
 # Submit the final signed image, not the app or an updater archive.
+# The runner can lose its connection to Apple for a moment. A failed upload is
+# sent again, and a failed wait waits again for the same submission ID, so a
+# dropped connection does not rebuild and renotarize the whole app. One
+# 30-minute limit covers every upload, wait and pause. A finished submission is
+# never retried: Invalid or Rejected fails the build.
 echo "Notarizing DMG: ${dmg##*/}"
 codesign --verify --strict --verbose=2 "$dmg"
-submit_status=0
-submission="$(xcrun notarytool submit "$dmg" --wait --timeout 30m --output-format json \
-  --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")" || submit_status=$?
-# A failed wait can still return a submission ID. Do not print the raw response.
-summary="$(jq -esc 'if length == 1 then .[0] | objects | {id, status} else empty end' \
-  2>/dev/null <<< "$submission")" || summary=
-if [[ -n "$summary" ]]; then
-  printf '%s\n' "$summary"
+notary_attempts=3
+notary_pause="${HALV_NOTARY_RETRY_SECONDS:-30}"
+deadline=$(( $(now) + 30 * 60 ))
+out_of_time=
+
+submission_id=
+notary_status=0
+for (( attempt = 1; attempt <= notary_attempts; attempt++ )); do
+  remaining=$(( deadline - $(now) ))
+  if (( remaining <= 0 )); then
+    notary_status=142
+    break
+  fi
+  notary_status=0
+  notary "$remaining" submit "$dmg" --no-wait || notary_status=$?
+  summary="$(notary_summary)"
+  # A failed upload stays failed even if it printed an ID.
+  if (( notary_status == 0 )) && [[ -n "$summary" ]]; then
+    submission_id="$(jq -r .id <<< "$summary")"
+    printf '%s\n' "$summary"
+    break
+  fi
+  echo "::warning::DMG notarization upload failed (exit $notary_status, attempt $attempt/$notary_attempts): $(notary_failure "$notary_status")." >&2
+  if (( attempt == notary_attempts )); then
+    break
+  fi
+  if ! pause_before_retry; then
+    out_of_time=", and the 30-minute limit leaves no time to try again"
+    break
+  fi
+done
+if [[ -z "$submission_id" ]]; then
+  echo "::error::DMG notarization upload failed (exit $notary_status): $(notary_failure "$notary_status")$out_of_time." >&2
+  exit "$(( notary_status == 0 ? 1 : notary_status ))"
 fi
-if (( submit_status != 0 )); then
-  echo "::error::DMG notarization command failed (exit $submit_status)." >&2
-  exit "$submit_status"
+
+accepted=false
+notary_status=0
+for (( attempt = 1; attempt <= notary_attempts; attempt++ )); do
+  remaining=$(( deadline - $(now) ))
+  if (( remaining <= 0 )); then
+    notary_status=142
+    break
+  fi
+  notary_status=0
+  notary "$remaining" wait "$submission_id" --timeout "${remaining}s" || notary_status=$?
+  summary="$(notary_summary)"
+  status=
+  if [[ -n "$summary" ]]; then
+    printf '%s\n' "$summary"
+    if [[ "$(jq -r .id <<< "$summary")" != "$submission_id" ]]; then
+      echo "::error::notarytool answered for another submission than $submission_id." >&2
+      exit 1
+    fi
+    status="$(jq -r '.status | strings' <<< "$summary")"
+  fi
+  case "$status" in
+    Accepted)
+      if (( notary_status != 0 )); then
+        echo "::error::DMG notarization command failed (exit $notary_status)." >&2
+        exit "$notary_status"
+      fi
+      accepted=true
+      break
+      ;;
+    "" | "In Progress") ;;
+    *)
+      echo "::error::DMG notarization was not accepted: Apple reported $status for $submission_id." >&2
+      exit "$(( notary_status == 0 ? 1 : notary_status ))"
+      ;;
+  esac
+  echo "::warning::Waiting for DMG notarization $submission_id failed (exit $notary_status, attempt $attempt/$notary_attempts): $(notary_failure "$notary_status")." >&2
+  if (( attempt == notary_attempts )); then
+    break
+  fi
+  if ! pause_before_retry; then
+    out_of_time=", and the 30-minute limit leaves no time to try again"
+    break
+  fi
+done
+if [[ "$accepted" != true ]]; then
+  if (( notary_status == 0 )); then
+    notary_status=142
+  fi
+  echo "::error::DMG notarization command failed (exit $notary_status): $(notary_failure "$notary_status") before Apple finished $submission_id$out_of_time." >&2
+  exit "$notary_status"
 fi
-if ! jq -e '.status == "Accepted"' <<< "$summary" >/dev/null; then
-  echo "::error::DMG notarization was not accepted. Check the log for a submission ID." >&2
-  exit 1
-fi
+rm -rf "$notary_dir"
+trap - EXIT
 xcrun stapler staple "$dmg"
 
 echo "Validating stapled DMG: ${dmg##*/}"

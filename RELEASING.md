@@ -500,7 +500,16 @@ Local development builds do not use this release gate.
 2. Tauri puts the stapled app in the DMG and signs the DMG with Developer ID.
 3. The macOS `tauriScript` in `build.yml` submits that signed DMG with
    `notarytool`. It requires `Accepted` before it staples the DMG ticket.
-   The app ticket alone does not cover the outer container.
+   The app ticket alone does not cover the outer container. If the connection
+   to Apple drops, the script sends the upload again, or waits again for the
+   same submission ID, up to three times each, 30 seconds apart. One 30-minute
+   limit starts before the first upload and bounds every upload, wait and
+   pause. An upload that exits nonzero fails even if it printed an ID, and the
+   ID must be a UUID. The script staples only after a wait that exits zero with
+   `Accepted` for that same ID. A finished `Invalid` or `Rejected` submission
+   is not retried. The log gets only the submission ID, its status and a fixed
+   description of an error, never notarytool's own output. Without the
+   retries, `tauri-action` would rebuild and renotarize the whole app.
 4. The script checks the finished DMG and the app inside it separately. It
    mounts the image read-only and does not start the app. Each check must pass.
    If the detach fails, the script retries twice, then forces detach on its own
