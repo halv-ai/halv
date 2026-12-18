@@ -1,0 +1,13 @@
+[QA 1878 throttled 0] rate=6 sendsAdded=["QA 1878 throttled 0"] composer="QA 1878 throttled 0" stillRunning=0
+[QA 1878 throttled 1] rate=6 sendsAdded=["QA 1878 throttled 1"] composer="QA 1878 throttled 1" stillRunning=0
+[QA 1878 throttled 2] rate=6 sendsAdded=["QA 1878 throttled 2"] composer="QA 1878 throttled 2" stillRunning=0
+[QA 1878 throttled 3] rate=6 sendsAdded=["QA 1878 throttled 3"] composer="QA 1878 throttled 3" stillRunning=0
+[QA 1878 throttled 4] rate=6 sendsAdded=["QA 1878 throttled 4"] composer="QA 1878 throttled 4" stillRunning=0
+[QA 1878 throttled 5] rate=6 sendsAdded=["QA 1878 throttled 5"] composer="QA 1878 throttled 5" stillRunning=0
+[QA 1878 throttled 6] rate=6 sendsAdded=["QA 1878 throttled 6"] composer="QA 1878 throttled 6" stillRunning=0
+[QA 1878 throttled 7] rate=6 sendsAdded=["QA 1878 throttled 7"] composer="QA 1878 throttled 7" stillRunning=0
+[QA 1878 throttled 8] rate=6 sendsAdded=["QA 1878 throttled 8"] composer="QA 1878 throttled 8" stillRunning=0
+[QA 1878 throttled 9] rate=6 sendsAdded=["QA 1878 throttled 9"] composer="QA 1878 throttled 9" stillRunning=0
+[QA 1878 throttled 10] rate=6 sendsAdded=["QA 1878 throttled 10"] composer="QA 1878 throttled 10" stillRunning=0
+[QA 1878 throttled 11] rate=6 sendsAdded=["QA 1878 throttled 11"] composer="QA 1878 throttled 11" stillRunning=0
+duplicates=0/12

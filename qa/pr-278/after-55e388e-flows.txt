@@ -1,0 +1,21 @@
+[QA 1878 held 1] delay=0 stop=click sendVia=enter sendsAdded=["QA 1878 held 1"] userRows=1 composer="QA 1878 held 1" stopVisible=0
+[QA 1878 held 2] delay=0 stop=click sendVia=button sendsAdded=["QA 1878 held 2"] userRows=1 composer="QA 1878 held 2" stopVisible=0
+[QA 1878 held 3] delay=50 stop=click sendVia=enter sendsAdded=["QA 1878 held 3"] userRows=1 composer="QA 1878 held 3" stopVisible=0
+[QA 1878 held 4] delay=200 stop=click sendVia=button sendsAdded=["QA 1878 held 4"] userRows=1 composer="QA 1878 held 4" stopVisible=0
+[QA 1878 held 5] delay=800 stop=click sendVia=enter sendsAdded=["QA 1878 held 5"] userRows=1 composer="QA 1878 held 5" stopVisible=0
+[QA 1878 held 6] delay=2000 stop=click sendVia=button sendsAdded=["QA 1878 held 6"] userRows=1 composer="QA 1878 held 6" stopVisible=0
+[QA 1878 held 7] delay=0 stop=click sendVia=enter sendsAdded=["QA 1878 held 7"] userRows=1 composer="QA 1878 held 7" stopVisible=0
+[QA 1878 held 8] delay=0 stop=click sendVia=button sendsAdded=["QA 1878 held 8"] userRows=1 composer="QA 1878 held 8" stopVisible=0
+[QA 1878 keyboard stop 0] delay=0 stop=keyboard sendVia=enter sendsAdded=["QA 1878 keyboard stop 0"] userRows=1 composer="QA 1878 keyboard stop 0" stopVisible=0
+[QA 1878 keyboard stop 1] delay=100 stop=keyboard sendVia=enter sendsAdded=["QA 1878 keyboard stop 1"] userRows=1 composer="QA 1878 keyboard stop 1" stopVisible=0
+[QA 1878 keyboard stop 2] delay=200 stop=keyboard sendVia=enter sendsAdded=["QA 1878 keyboard stop 2"] userRows=1 composer="QA 1878 keyboard stop 2" stopVisible=0
+[QA 1878 stream 0] stream delay=0 sendsAdded=["QA 1878 stream 0"] composer="QA 1878 stream 0" userRows=1
+[QA 1878 stream 1] stream delay=0 sendsAdded=["QA 1878 stream 1"] composer="QA 1878 stream 1" userRows=1
+[QA 1878 stream 2] stream delay=100 sendsAdded=["QA 1878 stream 2"] composer="QA 1878 stream 2" userRows=1
+[QA 1878 stream 3] stream delay=300 sendsAdded=["QA 1878 stream 3"] composer="QA 1878 stream 3" userRows=1
+[QA 1878 after reload 0] delay=0 stop=click sendVia=enter sendsAdded=["QA 1878 after reload 0"] userRows=1 composer="QA 1878 after reload 0" stopVisible=0
+[QA 1878 after reload 1] delay=0 stop=click sendVia=enter sendsAdded=["QA 1878 after reload 1"] userRows=1 composer="QA 1878 after reload 1" stopVisible=0
+[QA 1878 after reload 2] delay=500 stop=click sendVia=enter sendsAdded=["QA 1878 after reload 2"] userRows=1 composer="QA 1878 after reload 2" stopVisible=0
+[Enter after Stop] sendsAdded=["QA 1878 after reload 2"] composer=""
+[queue] ipc sends=["QA 1878 queue first","QA 1878 queue second"] edits=0
+[stop with queue] sends=["QA 1878 stopq first","QA 1878 stopq second"] composer="QA 1878 stopq first" queued=0 stopVisible=0
