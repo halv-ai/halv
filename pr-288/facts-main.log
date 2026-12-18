@@ -1,0 +1,6 @@
+{"case":"off agent-status-light","termFg":"rgb(34, 32, 27)","termBg":"rgb(238, 235, 226)","body":"rgb(245, 243, 237)","theme":"light","custom":null}
+{"case":"off agent-status-light customThemesText","count":0}
+{"case":"off agent-status-dark","termFg":"rgb(240, 237, 228)","termBg":"rgb(11, 10, 7)","body":"rgb(15, 14, 10)","theme":"dark","custom":null}
+{"case":"off agent-status-dark customThemesText","count":0}
+{"case":"builtin agent-status-light","termFg":"rgb(34, 32, 27)","termBg":"rgb(238, 235, 226)","body":"rgb(245, 243, 237)","theme":"light","custom":null}
+{"case":"builtin agent-status-dark","termFg":"rgb(240, 237, 228)","termBg":"rgb(11, 10, 7)","body":"rgb(15, 14, 10)","theme":"dark","custom":null}

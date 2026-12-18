@@ -1,0 +1,30 @@
+{"case":"off agent-status-light","termFg":"rgb(34, 32, 27)","termBg":"rgb(238, 235, 226)","body":"rgb(245, 243, 237)","theme":"light","custom":null}
+{"case":"off agent-status-light customThemesText","count":0}
+{"case":"off agent-status-dark","termFg":"rgb(240, 237, 228)","termBg":"rgb(11, 10, 7)","body":"rgb(15, 14, 10)","theme":"dark","custom":null}
+{"case":"off agent-status-dark customThemesText","count":0}
+{"case":"builtin agent-status-light","termFg":"rgb(34, 32, 27)","termBg":"rgb(238, 235, 226)","body":"rgb(245, 243, 237)","theme":"light","custom":null}
+{"case":"builtin agent-status-dark","termFg":"rgb(240, 237, 228)","termBg":"rgb(11, 10, 7)","body":"rgb(15, 14, 10)","theme":"dark","custom":null}
+{"case":"ocean saved","storage":"{\"themes\":[{\"id\":\"06f9c254-9b3d-4090-9fa6-534683fc3da3\",\"name\":\"Ocean\",\"appearance\":\"dark\",\"canvas\":\"#102840\",\"accent\":\"#65e0cf\"}],\"activeId\":\"06f9c254-9b3d-4090-9fa6-534683fc3da3\"}"}
+{"case":"ocean app","termFg":"rgb(231, 234, 236)","termBg":"rgb(13, 32, 51)","body":"rgb(16, 40, 64)","theme":"dark","custom":"06f9c254-9b3d-4090-9fa6-534683fc3da3"}
+{"case":"ocean focus","label":"Workspace and application menu","outline":"solid 2px rgb(101, 224, 207)","boxShadow":"none","focusRingVar":"101 224 207"}
+{"case":"back light","termFg":"rgb(34, 32, 27)","termBg":"rgb(238, 235, 226)","body":"rgb(245, 243, 237)","theme":"light","custom":null,"storage":"{\"themes\":[{\"id\":\"06f9c254-9b3d-4090-9fa6-534683fc3da3\",\"name\":\"Ocean\",\"appearance\":\"dark\",\"canvas\":\"#102840\",\"accent\":\"#65e0cf\"}],\"activeId\":null}"}
+{"case":"reactivate ocean","termFg":"rgb(231, 234, 236)","termBg":"rgb(13, 32, 51)","body":"rgb(16, 40, 64)","theme":"dark","custom":"06f9c254-9b3d-4090-9fa6-534683fc3da3"}
+{"case":"back dark","termFg":"rgb(240, 237, 228)","termBg":"rgb(11, 10, 7)","body":"rgb(15, 14, 10)","theme":"dark","custom":null}
+{"case":"back dark after reload","termFg":"rgb(34, 32, 27)","termBg":"rgb(238, 235, 226)","body":"rgb(245, 243, 237)","theme":"light","custom":null}
+{"case":"ink import","alerts":0,"customBefore":null}
+{"case":"ink vars","vars":{"surface-base":"16 40 64","surface-panel":"26 49 72","surface-raised":"38 59 81","surface-sunken":"13 32 51","content-primary":"159 169 179","content-secondary":"171 180 188","content-muted":"154 164 174","accent":"101 224 207","accent-contrast":"40 90 83","focus-ring":"101 224 207","terminal-background":"13 32 51","terminal-foreground":"159 169 179"},"termFg":"rgb(159, 169, 179)","termBg":"rgb(13, 32, 51)","body":"rgb(16, 40, 64)","theme":"dark","custom":"5c552b16-9e9c-42c4-b005-6465514b9522"}
+{"case":"bad import","alert":"Some colors are below the WCAG AA contrast:\n\ncontent-primary on surface-sunken: 1.00:1, needs 4.5:1\ncontent-secondary on surface-sunken: 1.00:1, needs 4.5:1\ncontent-muted on surface-sunken: 1.00:1, needs 4.5:1\naccent-strong on surface-sunken: 1.00:1, needs 4.5:1\nfocus-ring on surface-sunken: 1.00:1, needs 3:1\n\nSave stays off until every pair passes.","saveDisabled":true}
+{"case":"bad after force save","storage":null,"listed":0,"custom":null}
+{"case":"invalid broken","messageShown":1,"editorOpen":0,"storage":null,"appAlive":1}
+{"case":"invalid url","messageShown":1,"editorOpen":0,"storage":null,"appAlive":1}
+{"case":"invalid url-override","messageShown":1,"editorOpen":0,"storage":null,"appAlive":1}
+{"case":"invalid array","messageShown":1,"editorOpen":0,"storage":null,"appAlive":1}
+{"case":"mid editor","fieldValue":"#777777","text":"Theme\n\nChoose a fixed palette or follow the system appearance.\n\nSystem\nLight\nDark\nCustom themes\nNew theme\nImport JSON\nTheme name\nAppearance\nLight\nDark\nCanvas\nAccent\nPreview\nAccent\nSave\nCancel"}
+{"case":"mid saved","storage":"{\"themes\":[{\"id\":\"2862a180-f995-49f8-a7e4-03f7d62ff7b5\",\"name\":\"Mid\",\"appearance\":\"dark\",\"canvas\":\"#777777\",\"accent\":\"#65e0cf\"}],\"activeId\":\"2862a180-f995-49f8-a7e4-03f7d62ff7b5\"}","termFg":"rgb(0, 0, 0)","termBg":"rgb(120, 120, 120)","body":"rgb(126, 126, 126)","theme":"dark","custom":"2862a180-f995-49f8-a7e4-03f7d62ff7b5","surfaceBase":"126 126 126"}
+{"case":"mid re-edit","fieldValue":"#777777"}
+{"case":"palette before","termFg":"rgb(231, 234, 236)","termBg":"rgb(13, 32, 51)","body":"rgb(16, 40, 64)","theme":"dark","custom":"test"}
+{"case":"palette after off","termFg":"rgb(34, 32, 27)","termBg":"rgb(238, 235, 226)","body":"rgb(245, 243, 237)","theme":"light","custom":null,"storage":"{\"activeId\":\"test\",\"themes\":[{\"id\":\"test\",\"name\":\"Test\",\"appearance\":\"dark\",\"canvas\":\"#102840\",\"accent\":\"#65e0cf\"}]}"}
+{"case":"palette after off prefs","customThemesText":0}
+{"case":"palette after on again","termFg":"rgb(231, 234, 236)","termBg":"rgb(13, 32, 51)","body":"rgb(16, 40, 64)","theme":"dark","custom":"test"}
+{"case":"bad import","alert":"Some colors are below the WCAG AA contrast:\n\ncontent-primary on surface-sunken: 1.00:1, needs 4.5:1\ncontent-secondary on surface-sunken: 1.00:1, needs 4.5:1\ncontent-muted on surface-sunken: 1.00:1, needs 4.5:1\naccent-strong on surface-sunken: 1.00:1, needs 4.5:1\nfocus-ring on surface-sunken: 1.00:1, needs 3:1\n\nSave stays off until every pair passes.","saveDisabled":true}
+{"case":"bad after force save","storage":null,"listed":0,"custom":null}
