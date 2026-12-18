@@ -2623,6 +2623,8 @@ export class FixtureTransport implements Transport {
         };
       }
       case "workspace_handoff": {
+        const failure = (window as HarnessWorktreeWindow).__harnessHandoffError;
+        if (failure) throw new Error(failure);
         const project = this.state.projects[0];
         const local = stringArg(args, "target") === "local";
         if (this.state.fixture.worktrees) {
@@ -4044,6 +4046,7 @@ export class FixtureTransport implements Transport {
     }
     const project = this.state.projects.find((item) => item.id === projectId);
     const root = project?.rootPath ?? "/tmp/project";
+    if ((window as HarnessWorktreeWindow).__harnessEnvironmentMissing) return [];
     const fileError = (window as HarnessWorktreeWindow).__harnessEnvironmentError;
     if (fileError) {
       return [
@@ -5761,6 +5764,9 @@ type HarnessWorktreeWindow = typeof window & {
   __harnessCleanupReport?: LocalEnvironmentScriptReport;
   // Makes the ?environments=1 file malformed.
   __harnessEnvironmentError?: string;
+  // Deletes the ?environments=1 file.
+  __harnessEnvironmentMissing?: boolean;
+  __harnessHandoffError?: string;
 };
 
 function harnessWorktreeGate(): Promise<void> {
