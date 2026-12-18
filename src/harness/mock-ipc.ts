@@ -704,6 +704,7 @@ export class FixtureTransport implements Transport {
   >();
   private readonly activeStreams = new Map<string, ActiveStream>();
   private readonly compactions = new Map<string, ConversationCompaction>();
+  private readonly heldQueues = new Map<string, string>();
   private credentialProfiles: CredentialProfile[];
   private readonly agentLogins = new Set<AgentKind>();
   // False until agent_cli_install in the "claude-missing" fixture.
@@ -2140,6 +2141,14 @@ export class FixtureTransport implements Transport {
         }
         return clone(conversation);
       }
+      case "storage_set_held_queue": {
+        const conversationId = stringArg(args, "conversationId");
+        if (typeof args.queue === "string") this.heldQueues.set(conversationId, args.queue);
+        else this.heldQueues.delete(conversationId);
+        return null;
+      }
+      case "storage_list_held_queues":
+        return [...this.heldQueues].map(([conversationId, queue]) => ({ conversationId, queue }));
       case "storage_consume_conversation_draft": {
         const conversation = this.state.conversations.find(
           (item) => item.id === stringArg(args, "conversationId"),
@@ -5606,6 +5615,8 @@ export const fixtureCommandHandlers: Record<
   storage_set_conversation_archived: routeFixtureCommand("storage_set_conversation_archived"),
   storage_set_conversation_credential_profile: routeFixtureCommand("storage_set_conversation_credential_profile"),
   storage_set_conversation_draft: routeFixtureCommand("storage_set_conversation_draft"),
+  storage_set_held_queue: routeFixtureCommand("storage_set_held_queue"),
+  storage_list_held_queues: routeFixtureCommand("storage_list_held_queues"),
   storage_set_conversation_fast_mode: routeFixtureCommand("storage_set_conversation_fast_mode"),
   storage_set_conversation_goal: routeFixtureCommand("storage_set_conversation_goal"),
   storage_set_conversation_memories_mode: routeFixtureCommand("storage_set_conversation_memories_mode"),

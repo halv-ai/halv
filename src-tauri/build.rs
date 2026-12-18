@@ -266,6 +266,8 @@ const APP_COMMANDS: &[&str] = &[
     "storage_set_conversation_pinned",
     "storage_create_conversation_draft",
     "storage_set_conversation_draft",
+    "storage_set_held_queue",
+    "storage_list_held_queues",
     "storage_consume_conversation_draft",
     "storage_set_conversation_mode",
     "storage_set_conversation_archived",

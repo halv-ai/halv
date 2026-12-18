@@ -474,6 +474,7 @@ import {
 } from "./i18n/runtime";
 import { mergeStatus } from "./statusState";
 import { applyUiFontSize, readUiFontSize } from "./uiFontSize";
+import { heldQueuesToSave, parseHeldQueue } from "./heldQueue";
 import { browserDraftStashStorage, draftStashScope, writeDraftStash } from "./draftStash";
 import {
   readAgentAccounts,
@@ -1853,6 +1854,10 @@ function App() {
   // Draft conversations whose first message failed. Their queue waits until
   // the user sends again, so it never goes out before that message.
   const heldQueueConversationIdsRef = useRef(new Set<string>());
+  // What storage holds for each held queue, and the chain that keeps its
+  // writes in order. A quit or a crash then keeps the queue.
+  const savedHeldQueuesRef = useRef(new Map<string, string>());
+  const heldQueueWritesRef = useRef<Promise<void>>(Promise.resolve());
   const draftAttachmentsRef = useRef<ImageAttachment[]>([]);
   const draftAttachmentsByConversationRef = useRef(
     new Map<string, ImageAttachment[]>(),
@@ -6540,6 +6545,13 @@ function App() {
         setShortcutOverrides(preferences?.keyboardShortcuts ?? {});
         setShowDotShortcut(dotShortcutVisible(preferences));
         setHeadroomEnabled(preferences?.headroomEnabled ?? false);
+        const savedHeldQueues = await ipc.storage.listHeldQueues().catch(() => []);
+        if (!cancelled) {
+          restoreHeldQueues(
+            savedHeldQueues,
+            new Set(conversationRows.map((conversation) => conversation.id)),
+          );
+        }
         const lastActiveConversationId = resolveLastActiveConversationId(
           readLastActiveConversationId(window.localStorage),
           conversationRows.map((conversation) => conversation.id),
@@ -8147,6 +8159,26 @@ function App() {
     if (held) ids.add(conversationId);
     else ids.delete(conversationId);
     setHeldQueueConversationIds(new Set(ids));
+    saveHeldQueues();
+  }
+
+  function saveHeldQueues() {
+    const wanted = heldQueuesToSave(queuedRef.current, heldQueueConversationIdsRef.current);
+    const saved = savedHeldQueuesRef.current;
+    const writes: Array<[string, string | null]> = [];
+    for (const [conversationId, queue] of wanted) {
+      if (saved.get(conversationId) !== queue) writes.push([conversationId, queue]);
+    }
+    for (const conversationId of saved.keys()) {
+      if (!wanted.has(conversationId)) writes.push([conversationId, null]);
+    }
+    for (const [conversationId, queue] of writes) {
+      if (queue === null) saved.delete(conversationId);
+      else saved.set(conversationId, queue);
+      heldQueueWritesRef.current = heldQueueWritesRef.current
+        .then(() => ipc.storage.setHeldQueue({ conversationId, queue }))
+        .catch(() => undefined);
+    }
   }
 
   function replaceQueuedMessages(next: QueuedMessage[]) {
@@ -8157,6 +8189,33 @@ function App() {
     }
     queuedRef.current = next;
     setQueuedMessages(next);
+    saveHeldQueues();
+  }
+
+  // After a restart, a held queue comes back as it was: held, so nothing
+  // sends it until the user sends again.
+  function restoreHeldQueues(
+    saved: Array<{ conversationId: string; queue: string }>,
+    conversationIds: ReadonlySet<string>,
+  ) {
+    const restored: QueuedMessage[] = [];
+    for (const { conversationId, queue } of saved) {
+      const items = conversationIds.has(conversationId)
+        ? parseHeldQueue(conversationId, queue)
+        : [];
+      if (items.length === 0) {
+        heldQueueWritesRef.current = heldQueueWritesRef.current
+          .then(() => ipc.storage.setHeldQueue({ conversationId, queue: null }))
+          .catch(() => undefined);
+        continue;
+      }
+      restored.push(...items);
+      heldQueueConversationIdsRef.current.add(conversationId);
+      savedHeldQueuesRef.current.set(conversationId, queue);
+    }
+    if (restored.length === 0) return;
+    setHeldQueueConversationIds(new Set(heldQueueConversationIdsRef.current));
+    replaceQueuedMessages([...restored, ...queuedRef.current]);
   }
 
   function enqueueMessage(
