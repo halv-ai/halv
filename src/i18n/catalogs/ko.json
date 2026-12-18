@@ -2687,5 +2687,6 @@
   "Tab bar": "탭 표시줄",
   "Turn F6 focus navigation between window regions on or off.": "F6으로 창 영역 사이를 이동하는 포커스 탐색을 켜거나 끕니다.",
   "Some colors are below the WCAG AA contrast:": "일부 색상이 WCAG AA 대비 기준보다 낮습니다:",
-  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{background} 위의 {color}: {ratio}:1, 필요 {minimum}:1"
+  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{background} 위의 {color}: {ratio}:1, 필요 {minimum}:1",
+  "Save stays off until every pair passes.": "모든 조합이 기준을 통과할 때까지 저장할 수 없습니다."
 }

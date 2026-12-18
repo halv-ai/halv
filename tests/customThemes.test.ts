@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { readTerminalPalette } from "../src/terminalSurface.ts";
 import {
-  applyPalette, CONTRAST_CHECKS, contrastIssues, CUSTOM_THEMES_KEY, deriveColors, exportTheme, hex,
+  applyPalette, contrast, CONTRAST_CHECKS, contrastIssues, CUSTOM_THEMES_KEY, deriveColors, exportTheme, hex,
   importTheme, NAME_LIMIT, readThemes, type CustomTheme,
 } from "../src/customThemes.ts";
 
@@ -73,13 +73,35 @@ test("every derived palette meets WCAG AA for text and focus, whatever the canva
   assert.equal(deriveColors(ocean)["surface-base"], "#102840");
 });
 
-test("hand-set colors are kept and their low contrast is reported", () => {
-  const theme = { ...ocean, colors: { "content-muted": "#1a3550", "surface-base": "#777777" } };
-  const palette = deriveColors(theme);
-  assert.equal(palette["content-muted"], "#1a3550");
+test("imported text, label, ink and focus colors are made legible on their own backgrounds", () => {
+  const invisible = importTheme(JSON.stringify({
+    id: "x", name: "X", appearance: "dark", canvas: "#102840", accent: "#65e0cf",
+    colors: {
+      "content-primary": "#102840", "content-secondary": "#102840", "content-muted": "#1a3550",
+      "accent-contrast": "#65e0cf", "terminal-foreground": "#0d2033", "focus-ring": "#102840",
+    },
+  }));
+  const palette = deriveColors(invisible);
+  assert.deepEqual(contrastIssues(palette), []);
+  assert.ok(contrast(palette["surface-base"], palette["content-primary"]) >= 4.5);
+  assert.ok(contrast(palette.accent, palette["accent-contrast"]) >= 4.5);
+  assert.ok(contrast(palette["terminal-background"], palette["terminal-foreground"]) >= 4.5);
+  assert.ok(contrast(palette["surface-base"], palette["focus-ring"]) >= 3);
+  // Tokens derived from the text follow the adjusted color.
+  assert.equal(palette["syntax-fg"], palette["content-primary"]);
+  for (const color of Object.values(palette)) assert.ok(hex(color));
+  // An override that already passes is kept as written.
+  const kept = deriveColors({ ...ocean, colors: { "content-muted": "#9fb4c8", "accent-contrast": "#000" } });
+  assert.equal(kept["content-muted"], "#9fb4c8");
+  assert.equal(kept["accent-contrast"], "#000");
+});
+
+test("hand-set surfaces that leave no legible text are reported", () => {
+  const colors = { "surface-base": "#777777", "surface-raised": "#ffffff", "surface-sunken": "#000000" };
+  const palette = deriveColors({ ...ocean, colors });
   assert.equal(palette["surface-base"], "#777777");
   const issues = contrastIssues(palette);
-  assert.ok(issues.some(issue => issue.color === "content-muted" && issue.background === "surface-base"));
+  assert.ok(issues.some(issue => issue.color === "content-primary"));
   for (const issue of issues) assert.ok(issue.ratio < issue.minimum);
 });
 

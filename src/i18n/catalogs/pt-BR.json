@@ -2687,5 +2687,6 @@
   "Tab bar": "Barra de abas",
   "Turn F6 focus navigation between window regions on or off.": "Liga ou desliga a navegação de foco com F6 entre as regiões da janela.",
   "Some colors are below the WCAG AA contrast:": "Algumas cores estão abaixo do contraste WCAG AA:",
-  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{color} sobre {background}: {ratio}:1, precisa de {minimum}:1"
+  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{color} sobre {background}: {ratio}:1, precisa de {minimum}:1",
+  "Save stays off until every pair passes.": "Salvar fica desativado até todos os pares passarem."
 }

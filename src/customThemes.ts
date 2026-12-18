@@ -164,8 +164,10 @@ export function contrastIssues(colors: Partial<Colors>): ContrastIssue[] {
 }
 
 // A mid-tone canvas leaves no text color with AA contrast on all surfaces.
-// Move it toward its nearest end until the derived palette passes; colors the
-// user set by hand are kept, and the editor reports their contrast.
+// Move it toward its nearest end until the derived palette passes. Text,
+// accent labels, terminal ink and the focus ring set by hand are then moved
+// just far enough to pass on their own backgrounds; only hand-set surfaces
+// that leave no readable color are reported by the editor.
 export function deriveColors(theme: CustomTheme): Colors {
   const set = theme.colors?.["surface-base"];
   let base = set ?? theme.canvas;
@@ -176,7 +178,22 @@ export function deriveColors(theme: CustomTheme): Colors {
       base = mix(theme.canvas, near, (step + 1) / 20);
     }
   }
-  return build(theme, base);
+  return legible(build(theme, base));
+}
+
+// Checks run in order, so content-inverse is fixed against the final
+// content-primary.
+function legible(palette: Colors): Colors {
+  const done = new Set<Token>();
+  for (const { color, minimum } of CONTRAST_CHECKS) {
+    if (done.has(color)) continue;
+    done.add(color);
+    const backgrounds = CONTRAST_CHECKS.filter(check => check.color === color).map(check => palette[check.background]);
+    if (backgrounds.some(background => contrast(background, palette[color]) < minimum)) {
+      palette[color] = readable(backgrounds, palette[color], minimum);
+    }
+  }
+  return palette;
 }
 
 function build(theme: CustomTheme, base: string): Colors {
@@ -192,12 +209,14 @@ function build(theme: CustomTheme, base: string): Colors {
   const surfaces = [base, panel, raised, sunken];
   // The tier ratio is for the canvas; every other surface only needs AA.
   const tier = (ratio: number) => readable(surfaces, readable(base, base, ratio));
-  const text = colors["content-primary"] ?? tier(12);
+  // Hand-set text and ink feed derived tokens (syntax, borders, selection), so
+  // they are made legible here as well as in legible().
+  const text = readable(surfaces, colors["content-primary"] ?? tier(12));
   const secondary = tier(7);
   const muted = tier(4.5);
   const strong = readable(surfaces, accent);
   const terminal = colors["terminal-background"] ?? sunken;
-  const ink = colors["terminal-foreground"] ?? readable(terminal, text);
+  const ink = readable(terminal, colors["terminal-foreground"] ?? text);
   const ansi = (color: string, bright = false) =>
     readable(terminal, mix(color, accent, 0.08), bright ? 7 : 4.5);
   const red = readable(base, "#dc2626");

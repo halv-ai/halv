@@ -156,10 +156,11 @@ export function CustomThemes({ library, appearance, onChange }: CustomThemesProp
                   </li>
                 ))}
               </ul>
+              <p className="mt-1">{t("Save stays off until every pair passes.")}</p>
             </div>
           )}
           <div className="col-span-2 flex gap-2">
-            <button type="button" disabled={!preview || !draft.name.trim()}
+            <button type="button" disabled={!preview || !draft.name.trim() || issues.length > 0}
               className="rounded-md bg-accent px-3 py-1 text-accent-contrast disabled:opacity-50"
               onClick={() => save({ ...draft, name: draft.name.trim() })}>{t("Save")}</button>
             <button type="button" className={button} onClick={() => edit(null)}>{t("Cancel")}</button>

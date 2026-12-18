@@ -2687,5 +2687,6 @@
   "Tab bar": "タブバー",
   "Turn F6 focus navigation between window regions on or off.": "F6 によるウィンドウ領域間のフォーカス移動をオンまたはオフにします。",
   "Some colors are below the WCAG AA contrast:": "一部の色が WCAG AA のコントラスト基準を下回っています:",
-  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{background} 上の {color}: {ratio}:1、必要 {minimum}:1"
+  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{background} 上の {color}: {ratio}:1、必要 {minimum}:1",
+  "Save stays off until every pair passes.": "すべての組み合わせが基準を満たすまで保存できません。"
 }

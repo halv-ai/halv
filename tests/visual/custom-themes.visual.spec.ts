@@ -57,20 +57,38 @@ test("save a dark palette and restore the built-in shell and terminal", async ({
   await expect(terminal).toHaveCSS("background-color", "rgb(238, 235, 226)");
 });
 
-test("an imported palette with hand-set low-contrast colors is flagged before saving", async ({ page }) => {
+test("an imported palette with unreadable hand-set surfaces is flagged and cannot be saved", async ({ page }) => {
   await openVisualState(page, "agent-status-light", "flags=customThemes");
   const section = await preferences(page);
   await section.getByText("Import JSON").click();
   await section.getByLabel("Theme JSON").fill(JSON.stringify({
     id: "dim", name: "Dim", appearance: "dark", canvas: "#102840", accent: "#65e0cf",
-    colors: { "content-muted": "#1a3550" },
+    colors: { "content-muted": "#1a3550", "surface-base": "#777777", "surface-raised": "#ffffff", "surface-sunken": "#000000" },
   }));
   await section.getByText("Import", { exact: true }).click();
   await expect(section.getByLabel("Theme name")).toHaveValue("Dim");
   const alert = section.getByRole("alert");
   await expect(alert).toContainText("Some colors are below the WCAG AA contrast:");
-  await expect(alert).toContainText("content-muted on surface-base");
-  await expect(alert).not.toContainText("content-primary");
+  await expect(alert).toContainText("content-primary on surface-sunken");
+  await expect(alert).toContainText("Save stays off until every pair passes.");
+  await expect(section.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await expect(section).toHaveScreenshot("custom-themes-contrast.png");
   await expect(section.getByRole("button", { name: "Dim" })).toHaveCount(0);
+});
+
+test("an imported palette with invisible text overrides opens legible and saves", async ({ page }) => {
+  await openVisualState(page, "agent-status-light", "flags=customThemes");
+  const section = await preferences(page);
+  await section.getByText("Import JSON").click();
+  await section.getByLabel("Theme JSON").fill(JSON.stringify({
+    id: "ink", name: "Ink", appearance: "dark", canvas: "#102840", accent: "#65e0cf",
+    colors: { "content-primary": "#102840", "accent-contrast": "#65e0cf" },
+  }));
+  await section.getByText("Import", { exact: true }).click();
+  await expect(section.getByRole("alert")).toHaveCount(0);
+  await section.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(section.getByRole("button", { name: "Ink" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("html")).toHaveAttribute("data-custom-theme", /.+/);
+  const primary = await page.locator("html").evaluate(root => getComputedStyle(root).getPropertyValue("--content-primary").trim());
+  expect(primary).not.toBe("16 40 64");
 });

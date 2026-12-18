@@ -2687,5 +2687,6 @@
   "Tab bar": "Tabbalk",
   "Turn F6 focus navigation between window regions on or off.": "F6-focusnavigatie tussen vensterdelen in- of uitschakelen.",
   "Some colors are below the WCAG AA contrast:": "Sommige kleuren halen het WCAG AA-contrast niet:",
-  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{color} op {background}: {ratio}:1, nodig {minimum}:1"
+  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{color} op {background}: {ratio}:1, nodig {minimum}:1",
+  "Save stays off until every pair passes.": "Opslaan blijft uit tot elk paar voldoet."
 }

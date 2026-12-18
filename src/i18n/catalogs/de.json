@@ -2687,5 +2687,6 @@
   "Tab bar": "Tableiste",
   "Turn F6 focus navigation between window regions on or off.": "F6-Fokusnavigation zwischen Fensterbereichen ein- oder ausschalten.",
   "Some colors are below the WCAG AA contrast:": "Einige Farben liegen unter dem WCAG-AA-Kontrast:",
-  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{color} auf {background}: {ratio}:1, benötigt {minimum}:1"
+  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{color} auf {background}: {ratio}:1, benötigt {minimum}:1",
+  "Save stays off until every pair passes.": "Speichern bleibt aus, bis jedes Paar besteht."
 }
