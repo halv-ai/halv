@@ -1028,6 +1028,15 @@ export type QueuedMessage = {
   pinnedProjectId?: number | null;
   pinnedWorkspaceId?: string | null;
   /**
+   * The access mode and workflow mode that the composer showed for a new
+   * conversation when the message was queued. Switching projects or starting a
+   * new task resets the composer, so the message keeps its own. `null` is "no
+   * explicit choice". Absent for a message to an existing conversation, which
+   * has its own.
+   */
+  pinnedApprovalPolicy?: ApprovalPolicy | null;
+  pinnedWorkflowMode?: WorkflowMode;
+  /**
    * The text that Edit puts back in the composer: `text` without the titles of
    * the referenced conversations. Absent when the user did not write this
    * message in the composer, so it cannot go back there.

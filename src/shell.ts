@@ -32,13 +32,10 @@ export function resolveInputRoute(
   return { kind: "shell", command, projectId };
 }
 
-export function pinnedProjectIdForQueuedInput(
-  input: string,
-  projectId: number | null,
-): number | null | undefined {
-  return shellCommandFromInput(input) === null ? undefined : projectId;
-}
-
+/**
+ * A queued input for a new conversation keeps the project that the user queued
+ * it in. A saved conversation always has its own project.
+ */
 export function requestProjectIdForInput(
   hasExistingConversation: boolean,
   liveProjectId: number | null,
