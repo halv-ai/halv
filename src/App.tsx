@@ -342,6 +342,7 @@ import {
   type TerminalOpeningEvent,
   type TerminalOpeningState,
 } from "./terminalOpening";
+import { CUSTOM_THEMES_KEY, readThemes, type ThemeLibrary } from "./customThemes";
 import { featureFlagStore } from "./featureFlags";
 import { startRemoteFlagChecks } from "./remoteFeatureFlags";
 import {
@@ -452,6 +453,7 @@ import {
   writeLocalEnvironmentSelection,
 } from "./localEnvironments";
 import {
+  applyDocumentTheme,
   readThemePreference,
   resolveThemePreference,
   THEME_STORAGE_KEY,
@@ -1013,16 +1015,6 @@ function emptyStateForStatus(
   };
 }
 
-function applyDocumentTheme(
-  preference: ThemePreference,
-  resolvedTheme: ResolvedTheme,
-) {
-  const root = document.documentElement;
-  root.classList.toggle("dark", resolvedTheme === "dark");
-  root.dataset.themePreference = preference;
-  root.dataset.theme = resolvedTheme;
-}
-
 function publishDiffRailPanes(panes: DiffRailPaneDescriptor[]) {
   diffRailStore.publishPanes(panes);
 }
@@ -1380,6 +1372,31 @@ function App() {
     featureFlagStore.subscribe,
     featureFlagStore.getSnapshot,
   );
+  const [themeLibrary, setThemeLibrary] = useState<ThemeLibrary>(() => readThemes(featureFlags.customThemes));
+  const activeTheme = featureFlags.customThemes
+    ? themeLibrary.themes.find(theme => theme.id === themeLibrary.activeId)
+    : undefined;
+
+  const themesEnabled = useRef(featureFlags.customThemes);
+  useLayoutEffect(() => {
+    if (featureFlags.customThemes && !themesEnabled.current) setThemeLibrary(readThemes(true));
+    themesEnabled.current = featureFlags.customThemes;
+  }, [featureFlags.customThemes]);
+
+  function updateThemes(next: ThemeLibrary) {
+    setThemeLibrary(next);
+    try {
+      window.localStorage.setItem(CUSTOM_THEMES_KEY, JSON.stringify(next));
+    } catch {
+      // Keep the palette for this session when storage is unavailable.
+    }
+  }
+
+  function chooseBuiltIn(preference: ThemePreference) {
+    if (activeTheme) updateThemes({ ...themeLibrary, activeId: null });
+    setThemePreferenceState(preference);
+  }
+
   // The remote off switch of the flags (src/remoteFeatureFlags.ts).
   useEffect(
     () => startRemoteFlagChecks(() => ipc.feature.flagManifestFetch(), featureFlagStore.applyRemote),
@@ -5701,12 +5718,12 @@ function App() {
     const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
     function syncTheme() {
-      const nextResolvedTheme = resolveThemePreference(
+      const nextResolvedTheme = activeTheme?.appearance ?? resolveThemePreference(
         themePreference,
         mediaQuery.matches,
       );
       setResolvedTheme(nextResolvedTheme);
-      applyDocumentTheme(themePreference, nextResolvedTheme);
+      applyDocumentTheme(themePreference, nextResolvedTheme, activeTheme);
     }
 
     try {
@@ -5717,13 +5734,13 @@ function App() {
 
     syncTheme();
 
-    if (themePreference !== "system") {
+    if (activeTheme || themePreference !== "system") {
       return undefined;
     }
 
     mediaQuery.addEventListener("change", syncTheme);
     return () => mediaQuery.removeEventListener("change", syncTheme);
-  }, [themePreference]);
+  }, [themePreference, activeTheme]);
 
   useEffect(() => {
     const resolved = resolveLanguagePreference(
@@ -12043,7 +12060,7 @@ function App() {
       setModel: handleModelChange,
       setEffort: handleEffortChange,
       setFastMode: (enabled) => handleFastModeChange(enabled),
-      setThemePreference: setThemePreferenceState,
+      setThemePreference: chooseBuiltIn,
       setLanguagePreference: setLanguagePreferenceState,
       setGoal: handleSetConversationGoal,
       setChatMode: async (mode) => {
@@ -14611,7 +14628,10 @@ function App() {
         onInstallHeadroom={handleInstallHeadroom}
         onRestartSidecar={handleRestartSidecar}
         onLanguageChange={setLanguagePreferenceState}
-        onThemeChange={setThemePreferenceState}
+        onThemeChange={chooseBuiltIn}
+        customThemes={featureFlags.customThemes ? {
+          library: themeLibrary, appearance: resolvedTheme, onChange: updateThemes,
+        } : undefined}
         onShowDotShortcutChange={(show) => {
           setShowDotShortcut(show);
           // Closing the panel unmounts DotPanel. Its cleanup hides the Dot webview.

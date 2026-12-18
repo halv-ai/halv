@@ -2,7 +2,7 @@
    The terminal owns its cursor, helper textarea and accessibility layer. */
 body :focus-visible:not(.project-tree-item, .xterm, .xterm *),
 .project-tree-item:focus-visible > .project-tree-row {
-  outline: 2px solid rgb(var(--accent));
+  outline: 2px solid rgb(var(--focus-ring, var(--accent)));
   outline-offset: 2px;
 }
 

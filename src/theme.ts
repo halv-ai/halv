@@ -1,3 +1,5 @@
+import { applyPalette, type CustomTheme } from "./customThemes.ts";
+
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
@@ -25,4 +27,16 @@ export function resolveThemePreference(
     return systemPrefersDark ? "dark" : "light";
   }
   return preference;
+}
+
+export function applyDocumentTheme(
+  preference: ThemePreference,
+  resolvedTheme: ResolvedTheme,
+  customTheme?: CustomTheme,
+) {
+  const root = document.documentElement;
+  applyPalette(root, customTheme);
+  root.classList.toggle("dark", resolvedTheme === "dark");
+  root.dataset.themePreference = preference;
+  root.dataset.theme = resolvedTheme;
 }

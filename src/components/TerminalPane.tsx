@@ -438,9 +438,12 @@ export function TerminalPane({
     const pane = paneRef.current;
     const toolbar = toolbarRef.current;
     if (!host || !pane || !toolbar) return;
-    const initialPalette = readTerminalPalette(
-      window.getComputedStyle(document.documentElement),
+    const root = document.documentElement;
+    const currentPalette = () => readTerminalPalette(
+      window.getComputedStyle(root),
+      root.hasAttribute("data-custom-theme"),
     );
+    const initialPalette = currentPalette();
     const terminal = new Terminal({
       allowProposedApi: false,
       // Enable alpha compositing so a translucent selection tints the cells
@@ -845,9 +848,7 @@ export function TerminalPane({
 
     const updateTheme = () => {
       try {
-        const palette = readTerminalPalette(
-          window.getComputedStyle(document.documentElement),
-        );
+        const palette = currentPalette();
         terminal.options.theme = palette;
         const minimumContrastRatio = resolveTerminalMinimumContrastRatio(
           palette.background,
@@ -863,7 +864,7 @@ export function TerminalPane({
     const themeObserver = new MutationObserver(updateTheme);
     themeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["class", "data-theme"],
+      attributeFilter: ["class", "data-theme", "data-custom-theme"],
     });
 
     if (restoredScrollback !== undefined) {
