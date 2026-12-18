@@ -1441,6 +1441,8 @@ export type ToolCallUi = {
   status: string;
   justification?: string;
   tail: string;
+  // Count complete lines that left the output window during this call.
+  droppedOutputLines?: number;
   // When this window first saw the call run. An approval wait comes before it.
   startedAt?: number;
   exitCode?: number;
