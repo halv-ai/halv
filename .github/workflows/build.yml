@@ -197,10 +197,27 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'repository_dispatch' }}
 
 jobs:
-  # Test, Frontend checks and Lint Rust run side by side. The ruleset of main
-  # requires the check named Test, so that name stays on the Rust tests.
-  test:
+  # Rust tests, Frontend checks and Lint Rust run side by side. The ruleset of
+  # main requires only the check named Test, so Test is a gate over all three.
+  # The Rust job keeps the id test: rust-cache puts the job id in its key.
+  required-test:
     name: Test
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'push' || github.actor_id == '34296734')
+    needs:
+      - test
+      - frontend-checks
+      - lint-rust
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Require every gated job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "Gated job results: $RESULTS"
+          echo "$RESULTS" | jq -e 'length == 3 and all(. == "success")' > /dev/null
+
+  test:
+    name: Rust tests
     if: github.event_name == 'pull_request' || github.event_name == 'push' || github.actor_id == '34296734'
     runs-on: ${{ github.event_name == 'repository_dispatch' && 'macos-latest' || 'ubuntu-22.04' }}
     steps:
@@ -1721,6 +1738,7 @@ jobs:
       - prepare-release
       - frontend-checks
       - lint-rust
+      - required-test
       - smoke-signed-macos
       - test
       - validate-release
