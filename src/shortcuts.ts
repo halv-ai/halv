@@ -348,11 +348,37 @@ export function effectiveShortcut(
   const definition = definitionById.get(id);
   const override = overrides[id];
   // An override that takes a terminal chord does not apply. The chord stays
-  // with the terminal.
-  if (override !== undefined && !isReservedTerminalShortcut(override, platform)) {
+  // with the terminal. Neither does a bare function key on an action that
+  // needs a modifier: F1 to F12 alone would otherwise reach the app from
+  // every text field and terminal (#1932).
+  if (
+    override !== undefined &&
+    !isReservedTerminalShortcut(override, platform) &&
+    (!isBareFunctionKeyBinding(override) ||
+      (definition !== undefined && acceptsBareFunctionKey(definition)))
+  ) {
     return override;
   }
   return definition ? defaultShortcut(definition, platform) : "disabled";
+}
+
+const BARE_FUNCTION_KEY_BINDING = /^(?:shift\+)?f(?:[1-9]|1[0-2])$/;
+
+/** True for F1 to F12 alone or with Shift only. */
+export function isBareFunctionKeyBinding(binding: string) {
+  return BARE_FUNCTION_KEY_BINDING.test(binding);
+}
+
+/** True when the action starts on a bare function key, like F6 for the
+ *  region actions. Only those actions take one as a custom shortcut. */
+export function acceptsBareFunctionKey(
+  definition: Pick<ShortcutDefinition, "defaultBinding" | "defaultBindingOther">,
+) {
+  return (
+    isBareFunctionKeyBinding(definition.defaultBinding) ||
+    (definition.defaultBindingOther !== undefined &&
+      isBareFunctionKeyBinding(definition.defaultBindingOther))
+  );
 }
 
 // The CLIs in the terminal use Ctrl with these keys: interrupt (C), end of

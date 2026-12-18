@@ -163,6 +163,18 @@ export function paneRegionLabel(region: HTMLElement) {
   return "";
 }
 
+/** Marks a region whose tabindex came from focusPaneRegion. */
+const PANE_TABINDEX_ATTRIBUTE = "data-pane-region-tabindex";
+
+/** Takes back the tabindex that focusPaneRegion gave to regions, so
+ *  turning the feature off leaves no focus stop behind (#1932). */
+export function clearPaneRegionTabIndexes(root: ParentNode = document) {
+  for (const region of root.querySelectorAll(`[${PANE_TABINDEX_ATTRIBUTE}]`)) {
+    region.removeAttribute("tabindex");
+    region.removeAttribute(PANE_TABINDEX_ATTRIBUTE);
+  }
+}
+
 /**
  * Moves focus to the next or previous visible region. Returns the region
  * that took focus, or null when the window has no visible region.
@@ -183,7 +195,10 @@ export function focusPaneRegion(
   if (index < 0) return null;
   const region = regions[index];
   const target = memory.targetFor(region);
-  if (target === region && !region.hasAttribute("tabindex")) region.tabIndex = -1;
+  if (target === region && !region.hasAttribute("tabindex")) {
+    region.tabIndex = -1;
+    region.setAttribute(PANE_TABINDEX_ATTRIBUTE, "");
+  }
   target.focus({ preventScroll: false });
   return region;
 }

@@ -1,6 +1,7 @@
 import { ipc } from "../ipc.ts";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
+  acceptsBareFunctionKey,
   defaultShortcut,
   effectiveShortcut,
   findShortcutConflict,
@@ -138,7 +139,12 @@ export function KeyboardShortcutsPanel({
       setRecordingId(null);
       return;
     }
-    const recorded = shortcutFromKeyboardEvent(event, undefined, { allowFunctionKeys });
+    const definition = definitions.find((item) => item.id === id);
+    // F1 to F12 alone only for the actions that start on one (#1932).
+    const recorded = shortcutFromKeyboardEvent(event, undefined, {
+      allowFunctionKeys:
+        allowFunctionKeys && definition !== undefined && acceptsBareFunctionKey(definition),
+    });
     if (!recorded) {
       setRecordingError(t("Use Command/Ctrl or Alt with another key."));
       return;
@@ -162,7 +168,6 @@ export function KeyboardShortcutsPanel({
       );
       return;
     }
-    const definition = definitions.find((item) => item.id === id);
     setDraft((current) => {
       const next = { ...current };
       if (definition && binding === defaultShortcut(definition)) delete next[id];
