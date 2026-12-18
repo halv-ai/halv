@@ -411,11 +411,17 @@ jobs:
     # Runs the Rust tests on Windows, so the cfg(windows) tests run somewhere.
     # This check is not required. It gets no secrets and never runs for
     # releases.
-    name: Test (Windows)
+    # Compiling the tests and running them take about two minutes each, so two
+    # jobs each compile them and run half of them.
+    name: Test (Windows, ${{ matrix.partition }}/2)
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     # Same runner image as the Windows release build.
     runs-on: windows-2025
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2]
     permissions:
       contents: read
     steps:
@@ -441,7 +447,8 @@ jobs:
             src-tauri -> target
             src-tauri/supervisor -> target
           cache-bin: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          # Both partitions build the same files; one of them saves them.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.partition == 1 }}
 
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -476,6 +483,8 @@ jobs:
       - name: Run Rust tests
         working-directory: src-tauri
         shell: pwsh
+        env:
+          PARTITION: ${{ matrix.partition }}
         run: |
           $known = @(Get-Content (Join-Path $env:GITHUB_WORKSPACE '.github/windows-known-test-failures.txt') |
             ForEach-Object { $_.Trim() } |
@@ -504,8 +513,9 @@ jobs:
             ForEach-Object { $_.LastWriteTimeUtc = $before }
           $skips = @($known | ForEach-Object { '--skip'; $_ })
           # nextest runs each test in its own process, on every core, and
-          # prints the slow ones. It takes the same --skip filters.
-          cargo nextest run --locked --lib --no-fail-fast -- --skip live_ @skips
+          # prints the slow ones. It takes the same --skip filters. Each test
+          # goes to one partition by the hash of its name.
+          cargo nextest run --locked --lib --no-fail-fast --partition "hash:$env:PARTITION/2" -- --skip live_ @skips
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   perf-budget:
