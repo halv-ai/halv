@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/runtime";
+import { TASK_FIND_MOVED_EVENT } from "../transcriptFollow";
 import type { UiMessage } from "../types";
 
 type TaskFindBarProps = {
@@ -8,10 +9,18 @@ type TaskFindBarProps = {
   onClose: () => void;
 };
 
+function messageRow(id: string | undefined) {
+  return id === undefined
+    ? null
+    : document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+}
+
 export function TaskFindBar({ open, messages, onClose }: TaskFindBarProps) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  // Counts the times the reader asked for a match: a search, next or previous.
+  const [goToMatch, setGoToMatch] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const normalizedQuery = query.trim().toLowerCase();
   const matchIds = useMemo(
@@ -37,6 +46,8 @@ export function TaskFindBar({ open, messages, onClose }: TaskFindBarProps) {
     );
   }, [matchIds.length]);
 
+  const selectedId = open ? matchIds[selectedIndex] : undefined;
+
   useEffect(() => {
     const nodes = document.querySelectorAll<HTMLElement>("[data-message-id]");
     nodes.forEach((node) => {
@@ -50,21 +61,24 @@ export function TaskFindBar({ open, messages, onClose }: TaskFindBarProps) {
       );
       if (node) node.dataset.taskFindMatch = "true";
     }
-    const selectedId = matchIds[selectedIndex];
-    const selected = document.querySelector<HTMLElement>(
-      `[data-message-id="${CSS.escape(selectedId)}"]`,
-    );
-    if (selected) {
-      selected.dataset.taskFindCurrent = "true";
-      selected.scrollIntoView({ behavior: "auto", block: "center" });
-    }
+    const selected = messageRow(selectedId);
+    if (selected) selected.dataset.taskFindCurrent = "true";
     return () => {
       nodes.forEach((node) => {
         delete node.dataset.taskFindMatch;
         delete node.dataset.taskFindCurrent;
       });
     };
-  }, [matchIds, open, selectedIndex]);
+  }, [matchIds, open, selectedId]);
+
+  // Each update of a reply gives a new match list. Only a request of the reader
+  // moves the transcript, so that an update does not take them back here.
+  useEffect(() => {
+    const selected = messageRow(selectedId);
+    if (!selected) return;
+    selected.scrollIntoView({ behavior: "auto", block: "center" });
+    selected.dispatchEvent(new Event(TASK_FIND_MOVED_EVENT, { bubbles: true }));
+  }, [goToMatch, open]);
 
   if (!open) return null;
 
@@ -73,6 +87,7 @@ export function TaskFindBar({ open, messages, onClose }: TaskFindBarProps) {
     setSelectedIndex(
       (current) => (current + delta + matchIds.length) % matchIds.length,
     );
+    setGoToMatch((count) => count + 1);
   }
 
   return (
@@ -92,6 +107,7 @@ export function TaskFindBar({ open, messages, onClose }: TaskFindBarProps) {
         onChange={(event) => {
           setQuery(event.target.value);
           setSelectedIndex(0);
+          setGoToMatch((count) => count + 1);
         }}
         onKeyDown={(event) => {
           if (event.key === "Escape") {

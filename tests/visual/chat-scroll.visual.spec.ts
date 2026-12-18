@@ -555,6 +555,99 @@ test("Find in task goes to its match during a reply", async ({ page }) => {
   await expect(jump).toBeVisible();
 });
 
+test("Find in task lets the reader go to another place during a reply", async ({ page }) => {
+  const { conversationId, target } = await runCommands(page);
+  await streamSmallDeltas(page, conversationId);
+  await page.keyboard.press("ControlOrMeta+f");
+  await page.getByRole("textbox", { name: "Find in task" }).fill("root HTML entry");
+  const match = page.locator("[data-task-find-current]");
+  await expect(match).toBeInViewport();
+
+  const box = await target.boundingBox();
+  if (!box) throw new Error("The transcript has no box.");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -1200);
+  // Two or more updates come before each time the place is read.
+  await page.waitForTimeout(300);
+  await expect(match).not.toBeInViewport({ timeout: 1 });
+  const held = await target.evaluate((node) => node.scrollTop);
+  await page.waitForTimeout(600);
+  expect(await target.evaluate((node) => node.scrollTop)).toBe(held);
+});
+
+// A follow step that waits for its frame can run before the scroll event.
+test("Find in task keeps its match when the follow runs before the scroll event", async ({ page }) => {
+  const { emit, jump, target } = await runCommands(page);
+  await page.keyboard.press("ControlOrMeta+f");
+  const find = page.getByRole("textbox", { name: "Find in task" });
+  await expect(find).toBeFocused();
+  await twoFrames(page);
+  // Hold the scroll events back until two more updates are on the page.
+  await target.evaluate((node) => {
+    const hold = (event: Event) => event.stopImmediatePropagation();
+    window.addEventListener("scroll", hold, true);
+    (window as typeof window & { __releaseScroll?: () => void }).__releaseScroll = () => {
+      window.removeEventListener("scroll", hold, true);
+      node.dispatchEvent(new Event("scroll"));
+    };
+  });
+  await find.fill("root HTML entry");
+  for (const text of ["first ", "second "]) {
+    await emit({ kind: "delta", text });
+    await twoFrames(page);
+  }
+  await page.evaluate(() =>
+    (window as typeof window & { __releaseScroll?: () => void }).__releaseScroll?.(),
+  );
+  await twoFrames(page);
+  await expect(page.locator("[data-task-find-current]")).toBeInViewport({ timeout: 1 });
+  await expect(jump).toBeVisible();
+});
+
+test("the next and previous buttons of Find go to their match during a reply", async ({ page }) => {
+  const { emit, target } = await runCommands(page);
+  await page.keyboard.press("ControlOrMeta+f");
+  await page.getByRole("textbox", { name: "Find in task" }).fill("root HTML");
+  const match = page.locator("[data-task-find-current]");
+  const id = () => match.getAttribute("data-message-id");
+  await expect(match).toBeInViewport();
+  const first = await id();
+  for (const name of ["Next match", "Previous match"]) {
+    // The reader is at another place when they ask for the match.
+    await target.evaluate((node) => node.scrollTo({ top: 0 }));
+    await twoFrames(page);
+    await page.getByRole("button", { name }).click();
+    for (const text of ["more ", "words "]) {
+      await emit({ kind: "delta", text });
+      await twoFrames(page);
+    }
+    await expect(match).toBeInViewport({ timeout: 1 });
+    if (name === "Next match") expect(await id()).not.toBe(first);
+  }
+  expect(await id()).toBe(first);
+});
+
+test("a match near the end stays in view while the reply grows", async ({ page }) => {
+  const { emit, jump } = await runCommands(page);
+  await page.keyboard.press("ControlOrMeta+f");
+  await page.getByRole("textbox", { name: "Find in task" }).fill("Run the checks");
+  const match = page.locator("[data-task-find-current]");
+  await expect(match).toBeInViewport();
+  for (let update = 0; update < 3; update += 1) {
+    await emit({ kind: "delta", text: PARAGRAPH.repeat(3) });
+    await twoFrames(page);
+  }
+  await expect(match).toBeInViewport({ timeout: 1 });
+  await expect(jump).toBeVisible();
+
+  // The button starts the follow again, also with Find open.
+  await jump.click();
+  await expect(jump).toBeHidden();
+  await emit({ kind: "delta", text: PARAGRAPH.repeat(3) });
+  await expect(match).not.toBeInViewport();
+  await expect(jump).toBeHidden();
+});
+
 // The browser can move the place up on its own right after an update. That is
 // not the reader, so it must not end the follow.
 test("a move up that the page makes after Copy keeps the follow", async ({ page }) => {
