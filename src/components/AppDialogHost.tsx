@@ -33,7 +33,7 @@ export function AppDialogHost() {
     dialogOpenRef.current = false;
     const previousFocus = previousFocusRef.current;
     previousFocusRef.current = null;
-    window.requestAnimationFrame(() => previousFocus?.focus());
+    restoreFocusAfterFrame(previousFocus);
   }, [dialog]);
 
   if (!dialog) {
@@ -41,6 +41,16 @@ export function AppDialogHost() {
   }
 
   return <ActiveDialog dialog={dialog} key={dialog.id} />;
+}
+
+// A closed dialog gives the focus back one frame later. The action it confirmed
+// can open the next dialog before that frame, such as a failed cleanup after
+// Remove worktree. That dialog keeps its focus.
+function restoreFocusAfterFrame(previousFocus: HTMLElement | null) {
+  window.requestAnimationFrame(() => {
+    if (document.activeElement?.closest('[role="dialog"][aria-modal="true"]')) return;
+    previousFocus?.focus();
+  });
 }
 
 export function AppDialogFrame({
@@ -65,9 +75,7 @@ export function AppDialogFrame({
       return;
     }
     const previousFocus = previousFocusRef.current;
-    return () => {
-      window.requestAnimationFrame(() => previousFocus?.focus());
-    };
+    return () => restoreFocusAfterFrame(previousFocus);
   }, [restoreFocus]);
 
   return (
