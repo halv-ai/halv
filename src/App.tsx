@@ -2195,7 +2195,14 @@ function App() {
         if (deletedConversationIdsRef.current.has(conversationId)) return null;
         draft = draftsByConversationRef.current.get(conversationId) ?? value;
       }
-      return ipc.storage.setConversationDraft({ conversationId, draft });
+      // Messages queued for a first send that failed need the conversation.
+      const keepConversation = !draft.trim() &&
+        queuedRef.current.some((item) => item.conversationId === conversationId);
+      return ipc.storage.setConversationDraft({
+        conversationId,
+        draft,
+        ...(keepConversation ? { keepConversation } : {}),
+      });
     });
     return trackDraftSave(conversationId, operation, reportChatError);
   }
@@ -8308,6 +8315,20 @@ function App() {
     replaceQueuedMessages(queuedRef.current.filter((item) => item.id !== id));
   }
 
+  function handleDiscardQueued(id: string) {
+    const conversationId = queuedRef.current.find((item) => item.id === id)?.conversationId;
+    handleRemoveQueued(id);
+    if (
+      !conversationId ||
+      queuedRef.current.some((item) => item.conversationId === conversationId) ||
+      draftsByConversationRef.current.get(conversationId)?.trim() ||
+      conversationsRef.current.find((row) => row.id === conversationId)?.draftOnly !== true
+    ) return;
+    // The queue kept an empty draft conversation. With the queue gone, the
+    // empty draft removes it, as clearing the draft does.
+    scheduleConversationDraftSave(conversationId, "");
+  }
+
   /**
    * Moves a queued message back to the composer. A send that is already in its
    * checks stops, because it must find its item in the queue to continue.
@@ -14406,7 +14427,7 @@ function App() {
             setReferenceIds([]);
           }}
           onEditQueued={handleEditQueued}
-          onRemoveQueued={handleRemoveQueued}
+          onRemoveQueued={handleDiscardQueued}
           onRunCommand={handleRunCommand}
           onModeChange={handleChatModeChange}
           onWorkflowModeChange={handleWorkflowModeChange}

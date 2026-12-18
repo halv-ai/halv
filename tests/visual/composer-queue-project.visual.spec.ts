@@ -394,6 +394,51 @@ test("text typed after queuing stays in the composer when the first message fail
   await expect(page.getByText(HELD_QUEUE_NOTE)).toHaveCount(0);
 });
 
+for (const clear of ["delete", "stash"] as const) {
+  test(`clearing the newer text by ${clear === "delete" ? "deleting it" : "stashing it"} keeps the held queue, and Edit sends the first message before it`, async ({ page }) => {
+    const { stored, sentTexts } = await failFirstSendWithQueue(page, async (page) => {
+      await page.waitForTimeout(600);
+      await composer(page).pressSequentially("still typing");
+    });
+    await expect(page.getByText(HELD_QUEUE_NOTE)).toBeVisible();
+    const editQueued = page.getByRole("button", { name: "Edit queued message", exact: true });
+    await expect(editQueued.first()).toBeDisabled();
+
+    if (clear === "delete") {
+      await composer(page).click();
+      await composer(page).press("ControlOrMeta+a");
+      await composer(page).press("Backspace");
+    } else {
+      await page.getByRole("button", { name: "Stash draft" }).click();
+    }
+    await expect(composer(page)).toHaveValue("");
+    // The empty draft is saved after 300 ms. It must not take the
+    // conversation, and its queue, with it.
+    await expect.poll(stored).toMatchObject({ draft: "", approvalPolicyOverride: "on_failure" });
+    await page.waitForTimeout(1_000);
+    expect(await stored()).toMatchObject({ draft: "" });
+    await expect(page.getByText("first task", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("second task", { exact: true })).toHaveCount(1);
+    await expect(page.getByText(HELD_QUEUE_NOTE)).toBeVisible();
+    expect(await sentTexts()).toEqual(["first task"]);
+
+    await expect(editQueued.first()).toBeEnabled();
+    await editQueued.first().click();
+    await expect(composer(page)).toHaveValue("first task");
+    await expect(editQueued).toHaveCount(1);
+    // Send ignores clicks for 300 ms after the composer changes.
+    await page.waitForTimeout(500);
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    await expect
+      .poll(sentTexts, { timeout: 30_000 })
+      .toEqual(["first task", "first task", "second task"]);
+    await expect(page.getByRole("button", { name: "Stop response" })).toHaveCount(0, { timeout: 20_000 });
+    await page.waitForTimeout(1_000);
+    expect(await sentTexts()).toEqual(["first task", "first task", "second task"]);
+    await expect(page.getByText(HELD_QUEUE_NOTE)).toHaveCount(0);
+  });
+}
+
 test("Enter sends a message that ends with a mention and a space", async ({ page }) => {
   const turn = await openRunningNewConversation(page);
   await turn.evaluate((state) => state.release());

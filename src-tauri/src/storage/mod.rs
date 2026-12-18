@@ -2551,6 +2551,18 @@ impl Storage {
         draft: &str,
         draft_only: bool,
     ) -> StorageResult<Option<ConversationSummary>> {
+        self.save_conversation_draft(conversation_id, draft, draft_only, false)
+    }
+
+    /// `keep_conversation` keeps a draft conversation whose draft is cleared
+    /// while messages still wait in its queue to be sent.
+    pub fn save_conversation_draft(
+        &self,
+        conversation_id: &str,
+        draft: &str,
+        draft_only: bool,
+        keep_conversation: bool,
+    ) -> StorageResult<Option<ConversationSummary>> {
         if draft.chars().count() > MAX_CONVERSATION_DRAFT_CHARS {
             return Err(StorageError::Validation(format!(
                 "conversation draft exceeds {MAX_CONVERSATION_DRAFT_CHARS} characters"
@@ -2570,7 +2582,12 @@ impl Storage {
                 params![conversation_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?;
-        if draft.is_empty() && stored_draft_only != 0 && message_count == 0 && goal.is_none() {
+        if draft.is_empty()
+            && !keep_conversation
+            && stored_draft_only != 0
+            && message_count == 0
+            && goal.is_none()
+        {
             transaction.execute(
                 "DELETE FROM conversations WHERE id = ?1",
                 params![conversation_id],
@@ -6262,9 +6279,15 @@ pub async fn storage_set_conversation_draft(
     storage: tauri::State<'_, Storage>,
     conversation_id: String,
     draft: String,
+    keep_conversation: Option<bool>,
 ) -> Result<Option<ConversationSummary>, String> {
     storage
-        .set_conversation_draft(&conversation_id, &draft, false)
+        .save_conversation_draft(
+            &conversation_id,
+            &draft,
+            false,
+            keep_conversation.unwrap_or(false),
+        )
         .map_err(|error| error.to_string())
 }
 
@@ -14036,6 +14059,13 @@ mod tests {
             .set_conversation_draft(&abandoned_id, "Temporary draft", true)
             .expect("abandoned draft should save")
             .expect("abandoned draft should remain");
+        let kept = storage
+            .save_conversation_draft(&abandoned_id, "", false, true)
+            .expect("empty draft should save")
+            .expect("a draft with queued messages should remain");
+        assert!(kept.draft.is_empty());
+        assert!(kept.draft_only);
+        assert_eq!(kept.title, "Temporary draft");
         assert!(storage
             .set_conversation_draft(&abandoned_id, "", false)
             .expect("empty draft should save")
