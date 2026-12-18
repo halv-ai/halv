@@ -1,0 +1,101 @@
+name: Feature flags
+
+# Publishes feature-flags.json as an asset of the feature-flags prerelease.
+# The app downloads it (src-tauri/src/feature_flags.rs) at start, on resume
+# and about every 2 minutes, so a flag that it turns off goes off in every
+# open app in less than 5 minutes. A release download sends no cache.
+#
+# A prerelease never becomes the latest release, so the updater and the
+# release workflow do not see it.
+
+on:
+  pull_request:
+    paths:
+      - feature-flags.json
+      - scripts/feature-flag-manifest.ts
+      - .github/scripts/feature-flag-release.sh
+      - src/featureFlags.ts
+      - src/remoteFeatureFlags.ts
+      - .github/workflows/feature-flags.yml
+  push:
+    branches:
+      - main
+    paths:
+      - feature-flags.json
+      - scripts/feature-flag-manifest.ts
+      - .github/scripts/feature-flag-release.sh
+      - .github/workflows/feature-flags.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publish at a time, in the order of the pushes.
+concurrency:
+  group: feature-flags-manifest-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: feature-flags
+  MANIFEST: feature-flags.json
+
+jobs:
+  check:
+    name: Check the flag manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+      state: ${{ steps.baseline.outputs.state }}
+      sha256: ${{ steps.baseline.outputs.sha256 }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Read the published manifest
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/feature-flag-release.sh baseline published.json
+
+      - name: Check the manifest
+        id: check
+        env:
+          STATE: ${{ steps.baseline.outputs.state }}
+        run: |
+          if [ "$STATE" = present ]; then
+            node --experimental-strip-types scripts/feature-flag-manifest.ts "$MANIFEST" published.json
+          else
+            node --experimental-strip-types scripts/feature-flag-manifest.ts "$MANIFEST"
+          fi
+
+  publish:
+    name: Publish the flag manifest
+    needs: check
+    if: >-
+      needs.check.outputs.publish == 'true' &&
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Publish the manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ needs.check.outputs.state }}
+          SHA256: ${{ needs.check.outputs.sha256 }}
+        run: .github/scripts/feature-flag-release.sh publish "$MANIFEST" "$STATE" "$SHA256"
