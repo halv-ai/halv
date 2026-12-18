@@ -1,3 +1,5 @@
+import type { FeatureFlagName } from "./featureFlags";
+
 export type ShortcutCategory = "General" | "Task" | "Input" | "Workspace";
 
 export type ShortcutDefinition = {
@@ -9,6 +11,8 @@ export type ShortcutDefinition = {
   defaultBinding: string;
   /** The Windows and Linux default, when it differs from macOS. */
   defaultBindingOther?: string;
+  /** The action exists only while this flag is on. */
+  featureFlag?: FeatureFlagName;
 };
 
 export const shortcutDefinitions: ShortcutDefinition[] = [
@@ -210,6 +214,22 @@ export const shortcutDefinitions: ShortcutDefinition[] = [
     defaultBindingOther: "mod+shift+arrowdown",
   },
   {
+    id: "workspace.focus_next_region",
+    label: "Focus next region",
+    description: "Move focus to the next region of the window.",
+    category: "Workspace",
+    defaultBinding: "f6",
+    featureFlag: "paneKeyboardNav",
+  },
+  {
+    id: "workspace.focus_previous_region",
+    label: "Focus previous region",
+    description: "Move focus to the previous region of the window.",
+    category: "Workspace",
+    defaultBinding: "shift+f6",
+    featureFlag: "paneKeyboardNav",
+  },
+  {
     id: "task.quick_chat",
     label: "Quick Chat",
     description: "Start a new chat without a project.",
@@ -289,6 +309,15 @@ export const shortcutDefinitions: ShortcutDefinition[] = [
 ];
 
 export type KeyboardShortcutOverrides = Record<string, string>;
+
+/** The actions of the features whose flag is on. */
+export function shortcutDefinitionsForFlags(
+  flags: Readonly<Partial<Record<FeatureFlagName, boolean>>>,
+) {
+  return shortcutDefinitions.filter(
+    (definition) => !definition.featureFlag || flags[definition.featureFlag] === true,
+  );
+}
 
 const definitionById = new Map(
   shortcutDefinitions.map((definition) => [definition.id, definition]),
@@ -447,9 +476,12 @@ function eventShortcutKey(event: KeyboardEventLike, mac: boolean) {
   return normalizeShortcutKey(event.key, event.code, usesPhysicalKey(event, mac));
 }
 
+const FUNCTION_KEY = /^f(?:[1-9]|1[0-2])$/;
+
 export function shortcutFromKeyboardEvent(
   event: KeyboardEventLike,
   platform?: string,
+  options: { allowFunctionKeys?: boolean } = {},
 ) {
   const mac = isMacPlatform(platform);
   const key = eventShortcutKey(event, mac);
@@ -460,7 +492,13 @@ export function shortcutFromKeyboardEvent(
   if (mac && event.ctrlKey) modifiers.push("ctrl");
   if (event.altKey) modifiers.push("alt");
   if (event.shiftKey && key !== "plus") modifiers.push("shift");
-  if (modifiers.length === 0 || (modifiers.length === 1 && modifiers[0] === "shift")) {
+  // F1 to F12 alone or with Shift only for actions that start on a function
+  // key, so other actions keep needing a modifier.
+  const bareAllowed = options.allowFunctionKeys === true && FUNCTION_KEY.test(key);
+  if (
+    !bareAllowed &&
+    (modifiers.length === 0 || (modifiers.length === 1 && modifiers[0] === "shift"))
+  ) {
     return null;
   }
   return [...modifiers, key].join("+");
@@ -537,10 +575,11 @@ export function shortcutConflict(
   binding: string,
   overrides: KeyboardShortcutOverrides,
   platform?: string,
+  definitions: readonly ShortcutDefinition[] = shortcutDefinitions,
 ) {
   if (binding === "disabled") return null;
   return (
-    shortcutDefinitions.find(
+    definitions.find(
       (definition) =>
         definition.id !== id &&
         !shortcutsMayShareChord(id, definition.id) &&
@@ -554,10 +593,11 @@ export function shortcutConflict(
 export function findShortcutConflict(
   overrides: KeyboardShortcutOverrides,
   platform?: string,
+  definitions: readonly ShortcutDefinition[] = shortcutDefinitions,
 ) {
-  for (const [index, definition] of shortcutDefinitions.entries()) {
+  for (const [index, definition] of definitions.entries()) {
     const binding = effectiveShortcut(definition.id, overrides, platform);
-    const other = shortcutDefinitions
+    const other = definitions
       .slice(index + 1)
       .find(
         (candidate) =>

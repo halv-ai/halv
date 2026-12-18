@@ -48,6 +48,7 @@ test("the shipped project tree and tabs are on by default, but agent chat is off
     mobileRemote: false,
     agentChat: false,
     codexTerminalLimit: false,
+    paneKeyboardNav: false,
   });
   assert.deepEqual(readFeatureFlags(null), DEFAULT_FEATURE_FLAGS);
 });
@@ -77,6 +78,7 @@ test("corrupt or wrongly typed values give the defaults", () => {
       mobileRemote: false,
       agentChat: false,
       codexTerminalLimit: false,
+      paneKeyboardNav: false,
     },
   );
 });
@@ -128,6 +130,7 @@ test("a flag list from the harness URL enables the named flags only", () => {
     mobileRemote: false,
     agentChat: false,
     codexTerminalLimit: false,
+    paneKeyboardNav: false,
   });
   assert.deepEqual(featureFlagsFromList("projectTree, shellTabs,bogus,"), {
     projectTree: true,
@@ -136,6 +139,7 @@ test("a flag list from the harness URL enables the named flags only", () => {
     mobileRemote: false,
     agentChat: false,
     codexTerminalLimit: false,
+    paneKeyboardNav: false,
   });
   assert.equal(featureFlagsFromList("mobileRemote").mobileRemote, true);
   assert.equal(featureFlagsFromList("agentChat").agentChat, true);
@@ -195,6 +199,7 @@ test("the registry holds every flag, in the order of the Labs commands", () => {
     "mobileRemote",
     "agentChat",
     "codexTerminalLimit",
+    "paneKeyboardNav",
   ]);
   assert.deepEqual(Object.keys(FEATURE_FLAG_REGISTRY), [...FEATURE_FLAG_NAMES]);
 });

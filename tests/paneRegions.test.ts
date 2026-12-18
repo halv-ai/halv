@@ -1,0 +1,188 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import {
+  PANE_REGION_ORDER,
+  isPaneRegionKind,
+  nextPaneRegionIndex,
+  orderPaneRegions,
+  type PaneRegionKind,
+} from "../src/paneRegions.ts";
+import {
+  formatShortcut,
+  findShortcutConflict,
+  shortcutConflict,
+  shortcutDefinitions,
+  shortcutDefinitionsForFlags,
+  shortcutForAction,
+  shortcutFromKeyboardEvent,
+  shortcutMatchesEvent,
+} from "../src/shortcuts.ts";
+
+const NEXT = "workspace.focus_next_region";
+const PREVIOUS = "workspace.focus_previous_region";
+
+function functionKey(key: string, modifiers: Partial<Record<"shiftKey" | "metaKey" | "ctrlKey" | "altKey", boolean>> = {}) {
+  return {
+    key,
+    code: key,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    ...modifiers,
+  };
+}
+
+test("regions cycle in the order of the window, then in document order", () => {
+  const regions: Array<{ id: string; kind: PaneRegionKind }> = [
+    { id: "composer", kind: "composer" },
+    { id: "rail", kind: "side" },
+    { id: "chat", kind: "main" },
+    { id: "board", kind: "side" },
+    { id: "strip", kind: "tabs" },
+    { id: "tree", kind: "sidebar" },
+    { id: "dock", kind: "terminal" },
+  ];
+  assert.deepEqual(
+    orderPaneRegions(regions, (region) => region.kind).map((region) => region.id),
+    ["tree", "strip", "chat", "dock", "composer", "rail", "board"],
+  );
+  assert.deepEqual([...PANE_REGION_ORDER], [
+    "sidebar",
+    "tabs",
+    "main",
+    "terminal",
+    "composer",
+    "side",
+  ]);
+});
+
+test("the cycle wraps both ways and starts at an end outside every region", () => {
+  assert.equal(nextPaneRegionIndex(4, 0, 1), 1);
+  assert.equal(nextPaneRegionIndex(4, 3, 1), 0);
+  assert.equal(nextPaneRegionIndex(4, 0, -1), 3);
+  assert.equal(nextPaneRegionIndex(4, 2, -1), 1);
+  assert.equal(nextPaneRegionIndex(4, -1, 1), 0);
+  assert.equal(nextPaneRegionIndex(4, -1, -1), 3);
+  // A single region keeps focus where it is.
+  assert.equal(nextPaneRegionIndex(1, 0, 1), 0);
+  assert.equal(nextPaneRegionIndex(0, -1, 1), -1);
+});
+
+test("only the known region kinds count", () => {
+  assert.equal(isPaneRegionKind("composer"), true);
+  assert.equal(isPaneRegionKind("footer"), false);
+  assert.equal(isPaneRegionKind(null), false);
+});
+
+test("F6 and Shift+F6 are the default chords of the region commands", () => {
+  assert.equal(shortcutForAction(NEXT, {}, "MacIntel"), "f6");
+  assert.equal(shortcutForAction(PREVIOUS, {}, "MacIntel"), "shift+f6");
+  assert.equal(shortcutForAction(NEXT, {}, "Win32"), "f6");
+  assert.equal(shortcutForAction(PREVIOUS, {}, "Linux x86_64"), "shift+f6");
+  assert.equal(formatShortcut("f6", "MacIntel"), "F6");
+  assert.equal(formatShortcut("shift+f6", "MacIntel"), "⇧F6");
+  assert.equal(formatShortcut("shift+f6", "Win32"), "Shift+F6");
+
+  assert.equal(shortcutMatchesEvent(functionKey("F6"), "f6", "MacIntel"), true);
+  assert.equal(shortcutMatchesEvent(functionKey("F6", { shiftKey: true }), "f6", "MacIntel"), false);
+  assert.equal(
+    shortcutMatchesEvent(functionKey("F6", { shiftKey: true }), "shift+f6", "MacIntel"),
+    true,
+  );
+  assert.equal(shortcutMatchesEvent(functionKey("F7"), "f6", "MacIntel"), false);
+});
+
+test("a rebound region command follows its override", () => {
+  const overrides = { [NEXT]: "mod+alt+period" };
+  assert.equal(shortcutForAction(NEXT, overrides, "MacIntel"), "mod+alt+period");
+  assert.equal(
+    shortcutMatchesEvent(
+      { ...functionKey("."), code: "Period", metaKey: true, altKey: true },
+      shortcutForAction(NEXT, overrides, "MacIntel"),
+      "MacIntel",
+    ),
+    true,
+  );
+  assert.equal(shortcutForAction(NEXT, { [NEXT]: "disabled" }, "MacIntel"), "disabled");
+});
+
+test("a bare function key is recorded only when the caller allows it", () => {
+  assert.equal(shortcutFromKeyboardEvent(functionKey("F6"), "MacIntel"), null);
+  assert.equal(shortcutFromKeyboardEvent(functionKey("F6", { shiftKey: true }), "MacIntel"), null);
+  const allow = { allowFunctionKeys: true };
+  assert.equal(shortcutFromKeyboardEvent(functionKey("F6"), "MacIntel", allow), "f6");
+  assert.equal(
+    shortcutFromKeyboardEvent(functionKey("F6", { shiftKey: true }), "MacIntel", allow),
+    "shift+f6",
+  );
+  assert.equal(shortcutFromKeyboardEvent(functionKey("F12"), "Win32", allow), "f12");
+  // Other keys still need a modifier.
+  assert.equal(shortcutFromKeyboardEvent(functionKey("a"), "MacIntel", allow), null);
+  assert.equal(shortcutFromKeyboardEvent(functionKey("F13"), "MacIntel", allow), null);
+  // A modifier chord with a function key works without the option, as before.
+  assert.equal(
+    shortcutFromKeyboardEvent(functionKey("F6", { metaKey: true }), "MacIntel"),
+    "mod+f6",
+  );
+});
+
+test("the region actions exist only while paneKeyboardNav is on", () => {
+  const ids = (flags: Record<string, boolean>) =>
+    shortcutDefinitionsForFlags(flags).map((definition) => definition.id);
+  const off = ids({ paneKeyboardNav: false });
+  assert.equal(off.includes(NEXT), false);
+  assert.equal(off.includes(PREVIOUS), false);
+  // With the flag off, the panel lists exactly the actions of main.
+  assert.deepEqual(
+    off,
+    shortcutDefinitions.filter((definition) => !definition.featureFlag).map((definition) => definition.id),
+  );
+  const on = ids({ paneKeyboardNav: true });
+  assert.equal(on.includes(NEXT), true);
+  assert.equal(on.includes(PREVIOUS), true);
+  assert.equal(on.length, shortcutDefinitions.length);
+});
+
+test("F6 conflicts are reported against the visible actions only", () => {
+  const visible = shortcutDefinitionsForFlags({ paneKeyboardNav: true });
+  assert.equal(shortcutConflict("task.new", "f6", {}, "MacIntel", visible)?.id, NEXT);
+  assert.equal(
+    shortcutConflict("task.new", "f6", {}, "MacIntel", shortcutDefinitionsForFlags({})),
+    null,
+  );
+  assert.equal(findShortcutConflict({}, "MacIntel", visible), null);
+  assert.equal(findShortcutConflict({}, "Win32", visible), null);
+  const swapped = findShortcutConflict({ [PREVIOUS]: "f6" }, "MacIntel", visible);
+  assert.deepEqual([swapped?.first.id, swapped?.second.id], [NEXT, PREVIOUS]);
+});
+
+test("the region commands are in the palette registry behind the flag", () => {
+  const source = readFileSync(new URL("../src/commands.ts", import.meta.url), "utf8");
+  for (const [id, offset] of [
+    [NEXT, "1"],
+    [PREVIOUS, "-1"],
+  ] as const) {
+    const entry = source.match(
+      new RegExp(`\\{\\s*id:\\s*"${id.replace(".", "\\.")}"[\\s\\S]*?\\n {2}\\},`),
+    )?.[0];
+    assert.ok(entry, `${id} must be a command`);
+    assert.match(entry, /category:\s*"Workspace"/);
+    assert.match(entry, /featureFlag:\s*"paneKeyboardNav"/);
+    // The palette shows the effective chord of the action, so a rebind shows.
+    assert.match(entry, new RegExp(`shortcutActionId:\\s*"${id.replace(".", "\\.")}"`));
+    assert.match(entry, new RegExp(`focusPaneRegion\\(${offset}\\)`));
+  }
+  assert.match(
+    source,
+    /id:\s*"labs\.pane_keyboard_nav"[\s\S]*?featureFlagStore\.toggle\("paneKeyboardNav"\)/,
+  );
+  assert.match(
+    source,
+    /export function commandsForFlags[\s\S]*?!command\.featureFlag \|\| flags\[command\.featureFlag\]/,
+  );
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /commandsForFlags\(commandRegistryWithCustomPrompts\(customPrompts\), featureFlags\)/);
+});

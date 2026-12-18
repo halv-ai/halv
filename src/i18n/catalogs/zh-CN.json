@@ -2661,5 +2661,12 @@
   "Copy command": "复制命令",
   "Copy output": "复制输出",
   "Earlier output is not shown.": "较早的输出未显示。",
-  "{minutes}m {seconds}s": "{minutes}分{seconds}秒"
+  "{minutes}m {seconds}s": "{minutes}分{seconds}秒",
+  "Focus next region": "聚焦下一个区域",
+  "Focus previous region": "聚焦上一个区域",
+  "Message composer": "消息输入框",
+  "Move focus to the next region of the window.": "将焦点移到窗口的下一个区域。",
+  "Move focus to the previous region of the window.": "将焦点移到窗口的上一个区域。",
+  "Tab bar": "标签栏",
+  "Turn F6 focus navigation between window regions on or off.": "开启或关闭在窗口区域之间用 F6 移动焦点。"
 }

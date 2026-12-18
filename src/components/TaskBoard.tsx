@@ -50,6 +50,8 @@ const STATUS_DOT_CLASS: Record<TaskRouteStatus, string> = {
 };
 
 type TaskBoardProps = {
+  /** Marks the root as a region of F6 focus navigation (#283). */
+  paneRegion?: boolean;
   conversationId: string | null;
   refreshSignal?: number;
   /**
@@ -75,6 +77,7 @@ type DismissalSnapshot = {
 
 /** Lists every route Halv made for the current conversation. */
 export function TaskBoard({
+  paneRegion = false,
   conversationId,
   refreshSignal,
   routingSavings: routingSavingsOverride,
@@ -169,7 +172,11 @@ export function TaskBoard({
     !cloudCardDismissed &&
     onSignIn &&
     onAccountStatusChange ? (
-      <aside aria-label={t("Halv Cloud")} className="task-board task-board-open p-3">
+      <aside
+        aria-label={t("Halv Cloud")}
+        className="task-board task-board-open p-3"
+        data-pane-region={paneRegion ? "side" : undefined}
+      >
         <HalvCloudCard
           access={access}
           account={account}
@@ -218,7 +225,11 @@ export function TaskBoard({
 
   if (!open) {
     return (
-      <aside aria-label={t("Task routing")} className="task-board task-board-collapsed">
+      <aside
+        aria-label={t("Task routing")}
+        className="task-board task-board-collapsed"
+        data-pane-region={paneRegion ? "side" : undefined}
+      >
         <button
           aria-expanded="false"
           aria-label={collapsedAriaLabel}
@@ -238,7 +249,11 @@ export function TaskBoard({
   }
 
   return (
-    <aside aria-label={t("Task routing")} className="task-board task-board-open">
+    <aside
+      aria-label={t("Task routing")}
+      className="task-board task-board-open"
+      data-pane-region={paneRegion ? "side" : undefined}
+    >
       <header className="task-board-header">
         <h4>
           {t("Task routing · {count} tasks · {saved}", {

@@ -2661,5 +2661,12 @@
   "Copy command": "複製命令",
   "Copy output": "複製輸出",
   "Earlier output is not shown.": "較早的輸出未顯示。",
-  "{minutes}m {seconds}s": "{minutes}分{seconds}秒"
+  "{minutes}m {seconds}s": "{minutes}分{seconds}秒",
+  "Focus next region": "聚焦下一個區域",
+  "Focus previous region": "聚焦上一個區域",
+  "Message composer": "訊息輸入框",
+  "Move focus to the next region of the window.": "將焦點移到視窗的下一個區域。",
+  "Move focus to the previous region of the window.": "將焦點移到視窗的上一個區域。",
+  "Tab bar": "分頁列",
+  "Turn F6 focus navigation between window regions on or off.": "開啟或關閉在視窗區域之間用 F6 移動焦點。"
 }

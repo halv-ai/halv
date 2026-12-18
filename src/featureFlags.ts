@@ -90,6 +90,14 @@ export const FEATURE_FLAG_REGISTRY = Object.freeze({
     owner: "pedr0v",
     removeBy: "2027-06-30",
   },
+  // F6 / Shift+F6 move focus between the regions of the window (#283).
+  paneKeyboardNav: {
+    stage: "labs",
+    defaultValue: false,
+    reason: "visible-feature",
+    owner: "pedr0v",
+    removeBy: "2027-06-30",
+  },
 } as const satisfies Record<string, FeatureFlagDefinition>);
 
 export type FeatureFlagName = keyof typeof FEATURE_FLAG_REGISTRY;

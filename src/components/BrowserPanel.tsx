@@ -11,6 +11,8 @@ import type {
 } from "../types";
 
 type BrowserPanelProps = {
+  /** Marks the root as a region of F6 focus navigation (#283). */
+  paneRegion?: boolean;
   open: boolean;
   openSettings: boolean;
   onClose: () => void;
@@ -149,6 +151,7 @@ function rawStyleSummary(style: BrowserStylePreview) {
 }
 
 export function BrowserPanel({
+  paneRegion = false,
   open,
   openSettings,
   onClose,
@@ -436,6 +439,7 @@ export function BrowserPanel({
       aria-label={t("Shared browser")}
       aria-busy={navigationInFlight}
       className="flex min-h-0 flex-1 flex-col bg-surface-sunken"
+      data-pane-region={paneRegion ? "main" : undefined}
     >
       <div className="flex min-h-10 items-center gap-1 overflow-x-auto border-b border-surface-border/30 bg-surface-panel/70 px-2 py-1">
         {state?.tabs.map((tab) => (
