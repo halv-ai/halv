@@ -246,6 +246,7 @@ import {
   commandDescriptionLabel,
   commandErrorLabel,
   commandRegistryWithCustomPrompts,
+  commandsForFlags,
   commandUnavailableReasonLabel,
   type CommandHandlerContext,
   type CommandRegistryEntry,
@@ -329,6 +330,7 @@ import {
   shortcutMatchesEvent,
   type KeyboardShortcutOverrides,
 } from "./shortcuts";
+import { usePaneKeyboardNav } from "./usePaneKeyboardNav";
 import {
   IDLE_TERMINAL_OPENING,
   moveTerminalOpeningState,
@@ -5400,11 +5402,13 @@ function App() {
 
   const activeCommandRegistry = useMemo(
     () =>
-      commandRegistryWithCustomPrompts(customPrompts).map((command) => ({
-        ...command,
-        description: commandDescriptionLabel(command, t),
-      })),
-    [customPrompts, t],
+      commandsForFlags(commandRegistryWithCustomPrompts(customPrompts), featureFlags).map(
+        (command) => ({
+          ...command,
+          description: commandDescriptionLabel(command, t),
+        }),
+      ),
+    [customPrompts, featureFlags, t],
   );
   const selectedWorkspace = workspaces.find(
     (workspace) => workspace.id === selectedWorkspaceId,
@@ -7281,6 +7285,16 @@ function App() {
     toggleDiffRail,
     trustPrompt,
   ]);
+
+  const paneKeyboardNav = featureFlags.paneKeyboardNav;
+  const { announcement: paneAnnouncement, requestFocusRegion } = usePaneKeyboardNav({
+    enabled: paneKeyboardNav,
+    overrides: shortcutOverrides,
+    suspended:
+      keyboardShortcutsOpen || commandPaletteOpen || settingsOpen ||
+      projectModal !== null || trustPrompt !== null,
+    paletteOpen: commandPaletteOpen,
+  });
 
   useEffect(() => {
     function cyclePinned(event: KeyboardEvent) {
@@ -11985,6 +11999,7 @@ function App() {
       switchProjectByFragment: handleSwitchProjectByFragment,
       openSettings: () => setSettingsOpen(true),
       openKeyboardShortcuts: () => setKeyboardShortcutsOpen(true),
+      focusPaneRegion: requestFocusRegion,
       openExtensions: () => setExtensionsOpen(true),
       openAutomations: () => setAutomationsOpen(true),
       openImportSessions: () => openImportSessions(),
@@ -12888,6 +12903,7 @@ function App() {
           />
         ) : null}
         <ThreadSidebar
+          paneRegion={paneKeyboardNav}
           projectTree={sidebarProjectTree}
           workspaceMode={!denseChat && (showProTerminalSurface || navigation.kind === "workspace")}
           dotOpen={dotOpen}
@@ -13074,8 +13090,11 @@ function App() {
         <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {dotOpen && <DotPanel suspended={settingsOpen || commandPaletteOpen || savingsDrawerOpen || keyboardShortcutsOpen || extensionsOpen || localEnvironmentsOpen || automationsOpen || projectSwitcherOpen || projectModal !== null || trustPrompt !== null || accountFlowOpen !== null} />}
         <header
+          aria-label={paneKeyboardNav ? t("Tab bar") : undefined}
           className="z-local-actions flex-none border-b border-surface-border/20 bg-surface-glass/90 px-3 py-2.5 backdrop-blur-xl"
           data-app-header
+          data-pane-region={paneKeyboardNav ? "tabs" : undefined}
+          role={paneKeyboardNav ? "region" : undefined}
           data-chat-console={denseChat ? "" : undefined}
         >
           <div className="flex min-h-9 items-center gap-1.5">
@@ -13813,6 +13832,7 @@ function App() {
 
         {workspaceView === "browser" ? (
           <BrowserPanel
+            paneRegion={paneKeyboardNav}
             onSettingsOpened={() => setBrowserSettingsRequested(false)}
             onClose={() => setWorkspaceView("chat")}
             onSendAnnotations={async (message) => {
@@ -13827,7 +13847,16 @@ function App() {
             openSettings={browserSettingsRequested}
           />
         ) : (
-          <div className="conversation-mode-stack">
+          <div
+            aria-label={
+              paneKeyboardNav
+                ? showProTerminalSurface ? t("Terminal") : t("Conversation")
+                : undefined
+            }
+            className="conversation-mode-stack"
+            data-pane-region={paneKeyboardNav ? "main" : undefined}
+            role={paneKeyboardNav ? "region" : undefined}
+          >
             {tabBodyConversations.map((conversation) => {
               const entry = agentSessionForConversationMode(
                 agentSessionsState.entries,
@@ -13976,12 +14005,14 @@ function App() {
                         {active ? (
                           <>
                             <TaskBoard
+                              paneRegion={paneKeyboardNav}
                               conversationId={conversation.id}
                               onAccountStatusChange={handleAccountStatusChange}
                               onSignIn={() => setAccountFlowOpen("account")}
                             />
                             <DiffRailErrorBoundary>
                               <DiffRail
+                                paneRegion={paneKeyboardNav}
                                 closeShortcut={chordHint("workspace.toggle_review")}
                                 conversationId={conversation.id}
                                 focusSignal={diffRailFocusSignal}
@@ -14298,7 +14329,13 @@ function App() {
         )}
 
         {!showProTerminalSurface ? (
-          <div className="terminal-diff-surface" data-open={terminalOpen}>
+          <div
+            aria-label={paneKeyboardNav ? t("Terminal panel") : undefined}
+            className="terminal-diff-surface"
+            data-open={terminalOpen}
+            data-pane-region={paneKeyboardNav ? "terminal" : undefined}
+            role={paneKeyboardNav ? "region" : undefined}
+          >
             <TerminalPanel
               claimScope={featureFlags.workspaceTabs}
               projects={projects}
@@ -14327,6 +14364,7 @@ function App() {
             {terminalOpen ? (
               <DiffRailErrorBoundary>
                 <DiffRail
+                  paneRegion={paneKeyboardNav}
                   closeShortcut={chordHint("workspace.toggle_review")}
                   conversationId={currentConversationId}
                   focusSignal={diffRailFocusSignal}
@@ -14360,6 +14398,7 @@ function App() {
         launcherShown ||
         projectLauncherShown ? null : (
           <ChatComposer
+          paneRegion={paneKeyboardNav}
           attachments={draftAttachments}
           agentBackend={currentConversation?.agentBackend ?? null}
           agentMode={activeAgentMode}
@@ -14692,6 +14731,11 @@ function App() {
       <MobileRemoteHost />
       <BriefSharingPrompt />
       <AppDialogHost />
+      {paneKeyboardNav ? (
+        <div aria-live="polite" className="sr-only" data-pane-announcer role="status">
+          {paneAnnouncement}
+        </div>
+      ) : null}
     </main>
   );
 }

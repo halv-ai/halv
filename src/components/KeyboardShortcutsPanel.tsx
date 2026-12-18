@@ -1,5 +1,5 @@
 import { ipc } from "../ipc.ts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   defaultShortcut,
   effectiveShortcut,
@@ -8,13 +8,14 @@ import {
   isReservedTerminalShortcut,
   recordedShortcutBinding,
   shortcutConflict,
-  shortcutDefinitions,
+  shortcutDefinitionsForFlags,
   shortcutFromKeyboardEvent,
   shortcutSearchText,
   type ShortcutDefinition,
   type KeyboardShortcutOverrides,
 } from "../shortcuts";
 import { useT, type Translate } from "../i18n/runtime";
+import { featureFlagStore } from "../featureFlags";
 import type { AppPreferences } from "../types";
 
 type KeyboardShortcutsPanelProps = {
@@ -47,6 +48,17 @@ export function KeyboardShortcutsPanel({
   const [recordingError, setRecordingError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const featureFlags = useSyncExternalStore(
+    featureFlagStore.subscribe,
+    featureFlagStore.getSnapshot,
+  );
+  // The actions of a feature behind a flag show only while the flag is on.
+  const definitions = useMemo(
+    () => shortcutDefinitionsForFlags(featureFlags),
+    [featureFlags],
+  );
+  // F6 alone is a valid chord only while focus navigation is on (#283).
+  const allowFunctionKeys = featureFlags.paneKeyboardNav;
 
   useEffect(() => {
     if (!open) return;
@@ -73,7 +85,7 @@ export function KeyboardShortcutsPanel({
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    return shortcutDefinitions.filter((definition) => {
+    return definitions.filter((definition) => {
       if (keystrokeSearch && searchedBinding) {
         return effectiveShortcut(definition.id, draft) === searchedBinding;
       }
@@ -87,7 +99,7 @@ export function KeyboardShortcutsPanel({
         .toLowerCase();
       return !normalized || translatedSearchText.includes(normalized);
     });
-  }, [draft, keystrokeSearch, query, searchedBinding, t]);
+  }, [definitions, draft, keystrokeSearch, query, searchedBinding, t]);
 
   // A click does not focus a <button> in the macOS WKWebView, so the
   // recording reads keys from the window, not from the focused button (#1065).
@@ -126,7 +138,7 @@ export function KeyboardShortcutsPanel({
       setRecordingId(null);
       return;
     }
-    const recorded = shortcutFromKeyboardEvent(event);
+    const recorded = shortcutFromKeyboardEvent(event, undefined, { allowFunctionKeys });
     if (!recorded) {
       setRecordingError(t("Use Command/Ctrl or Alt with another key."));
       return;
@@ -140,7 +152,7 @@ export function KeyboardShortcutsPanel({
       );
       return;
     }
-    const conflict = shortcutConflict(id, binding, draft);
+    const conflict = shortcutConflict(id, binding, draft, undefined, definitions);
     if (conflict) {
       setRecordingError(
         t("{binding} is already assigned to {command}.", {
@@ -150,7 +162,7 @@ export function KeyboardShortcutsPanel({
       );
       return;
     }
-    const definition = shortcutDefinitions.find((item) => item.id === id);
+    const definition = definitions.find((item) => item.id === id);
     setDraft((current) => {
       const next = { ...current };
       if (definition && binding === defaultShortcut(definition)) delete next[id];
@@ -171,14 +183,16 @@ export function KeyboardShortcutsPanel({
       setQuery("");
       return;
     }
-    const binding = shortcutFromKeyboardEvent(event.nativeEvent);
+    const binding = shortcutFromKeyboardEvent(event.nativeEvent, undefined, {
+      allowFunctionKeys,
+    });
     if (!binding) return;
     setSearchedBinding(binding);
     setQuery(formatShortcut(binding));
   }
 
   async function save() {
-    const conflict = findShortcutConflict(draft);
+    const conflict = findShortcutConflict(draft, undefined, definitions);
     if (conflict) {
       setNotice(null);
       setError(
@@ -455,6 +469,10 @@ function shortcutLabel(definition: ShortcutDefinition, t: Translate) {
       return t("Previous workspace");
     case "workspace.next_workspace":
       return t("Next workspace");
+    case "workspace.focus_next_region":
+      return t("Focus next region");
+    case "workspace.focus_previous_region":
+      return t("Focus previous region");
     case "task.quick_chat":
       return t("Quick Chat");
     case "task.new":
@@ -535,6 +553,10 @@ function shortcutDescription(definition: ShortcutDefinition, t: Translate) {
       return t("Show the workspace above in the sidebar.");
     case "workspace.next_workspace":
       return t("Show the workspace below in the sidebar.");
+    case "workspace.focus_next_region":
+      return t("Move focus to the next region of the window.");
+    case "workspace.focus_previous_region":
+      return t("Move focus to the previous region of the window.");
     case "task.quick_chat":
       return t("Start a new chat without a project.");
     case "task.new":

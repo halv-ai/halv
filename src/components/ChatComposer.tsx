@@ -77,6 +77,8 @@ import type {
 import "./ChatComposer.css";
 
 type ChatComposerProps = {
+  /** Marks the root as a region of F6 focus navigation (#283). */
+  paneRegion?: boolean;
   conversations: ConversationSummary[];
   references: ConversationSummary[];
   onReferencesChange: (ids: string[]) => void;
@@ -435,6 +437,7 @@ function credentialProfilePinNoticeLabel(
 }
 
 export function ChatComposer({
+  paneRegion = false,
   conversations,
   references,
   onReferencesChange,
@@ -1836,7 +1839,9 @@ export function ChatComposer({
 
   return (
     <form
+      aria-label={paneRegion ? t("Message composer") : undefined}
       className="chat-composer"
+      data-pane-region={paneRegion ? "composer" : undefined}
       onSubmit={handleSubmit}
     >
       {/* The update card moves above this box, and it hides under the

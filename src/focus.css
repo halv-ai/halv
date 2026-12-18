@@ -29,3 +29,15 @@ body :focus-visible:is(
 .project-tree-item:focus-visible > .project-tree-row {
   outline-offset: -2px;
 }
+
+/* F6 moved focus into a terminal (#283). xterm draws no focus ring, so its
+   region shows one until the next click or focus change. */
+[data-pane-region][data-pane-keyboard-focus] {
+  outline: 2px solid rgb(var(--accent));
+  outline-offset: -2px;
+}
+
+/* A region that takes focus itself (the chat) keeps its outline inside. */
+body [data-pane-region]:focus-visible {
+  outline-offset: -2px;
+}

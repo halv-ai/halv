@@ -105,6 +105,8 @@ export type ThreadSidebarShortcutHints = {
 };
 
 type ThreadSidebarProps = {
+  /** Marks the root as a region of F6 focus navigation (#283). */
+  paneRegion?: boolean;
   projectTree?: ThreadSidebarProjectTree | null;
   workspaceMode?: boolean;
   /** The attention queue ("Needs you"). It is the first section of the
@@ -152,6 +154,7 @@ type ThreadSidebarProps = {
 };
 
 export function ThreadSidebar({
+  paneRegion = false,
   projectTree = null,
   workspaceMode = false,
   queueDock = null,
@@ -411,6 +414,7 @@ export function ThreadSidebar({
     return (
       <aside
         aria-label={t("Conversation navigation")}
+        data-pane-region={paneRegion ? "sidebar" : undefined}
         className="hidden h-full w-14 shrink-0 flex-col items-center overflow-hidden border-r border-surface-border/20 bg-surface-panel md:flex"
       >
         <div className="flex flex-none flex-col items-center gap-2 px-2 py-3">
@@ -511,6 +515,7 @@ export function ThreadSidebar({
   return (
     <aside
       aria-label={t("Conversation navigation")}
+      data-pane-region={paneRegion ? "sidebar" : undefined}
       className="absolute inset-y-0 left-0 z-panel flex h-full w-[min(20rem,calc(100vw-3.5rem))] shrink-0 flex-col overflow-hidden border-r border-surface-border/25 bg-surface-panel shadow-2xl shadow-black/25 md:relative md:w-[calc(260rem/14)] md:shadow-none"
     >
       {/* Issue #128, direction A: a neutral "New chat" with its chord, then

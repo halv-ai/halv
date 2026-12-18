@@ -16,7 +16,7 @@ import type {
   WorkflowMode,
 } from "./types";
 import { isThemePreference, type ThemePreference } from "./theme";
-import { featureFlagStore } from "./featureFlags";
+import { featureFlagStore, type FeatureFlagName } from "./featureFlags";
 import { mobileConnectStore } from "./mobileConnect";
 
 export type CommandCategory =
@@ -95,6 +95,8 @@ export type CommandHandlerContext = {
   insertMention: (path: string) => void;
   sendPrompt: (prompt: string) => Promise<void>;
   focusConversationSearch: () => void;
+  /** Moves focus to the next (1) or previous (-1) region of the window. */
+  focusPaneRegion: (offset: 1 | -1) => void;
   openCommandPalette: () => void;
   logout: () => Promise<void>;
   quit: () => Promise<void>;
@@ -111,6 +113,8 @@ export type CommandRegistryEntry = {
   shortcut?: string;
   shortcutActionId?: string;
   customPrompt?: Pick<CustomPrompt, "name" | "scope">;
+  /** The command exists only while this flag is on. */
+  featureFlag?: FeatureFlagName;
   unavailableReason?: (context: CommandHandlerContext) => string | null;
   handler: (context: CommandHandlerContext) => void | Promise<void>;
 };
@@ -696,6 +700,32 @@ export const commandRegistry: CommandRegistryEntry[] = [
     },
   },
   {
+    id: "workspace.focus_next_region",
+    name: "focus-next-region",
+    argsHint: "",
+    description: "Move focus to the next region of the window.",
+    category: "Workspace",
+    keywords: ["focus", "pane", "region", "keyboard", "navigate", "f6"],
+    featureFlag: "paneKeyboardNav",
+    shortcutActionId: "workspace.focus_next_region",
+    handler({ focusPaneRegion }) {
+      focusPaneRegion(1);
+    },
+  },
+  {
+    id: "workspace.focus_previous_region",
+    name: "focus-previous-region",
+    argsHint: "",
+    description: "Move focus to the previous region of the window.",
+    category: "Workspace",
+    keywords: ["focus", "pane", "region", "keyboard", "navigate", "f6"],
+    featureFlag: "paneKeyboardNav",
+    shortcutActionId: "workspace.focus_previous_region",
+    handler({ focusPaneRegion }) {
+      focusPaneRegion(-1);
+    },
+  },
+  {
     id: "workspace.pull-request",
     name: "pr",
     argsHint: "",
@@ -918,6 +948,17 @@ export const commandRegistry: CommandRegistryEntry[] = [
       featureFlagStore.toggle("codexTerminalLimit");
     },
   },
+  {
+    id: "labs.pane_keyboard_nav",
+    name: "labs-pane-nav",
+    argsHint: "",
+    description: "Turn F6 focus navigation between window regions on or off.",
+    category: "Labs",
+    keywords: ["labs", "experimental", "keyboard", "focus", "pane", "region", "f6"],
+    handler() {
+      featureFlagStore.toggle("paneKeyboardNav");
+    },
+  },
 ];
 
 export function commandDescriptionLabel(
@@ -987,6 +1028,10 @@ export function commandDescriptionLabel(
       return t("Review working-tree changes and leave inline feedback.");
     case "Open the shared browser for preview, interaction, and annotations.":
       return t("Open the shared browser for preview, interaction, and annotations.");
+    case "Move focus to the next region of the window.":
+      return t("Move focus to the next region of the window.");
+    case "Move focus to the previous region of the window.":
+      return t("Move focus to the previous region of the window.");
     case "Create a draft pull request for the current project.":
       return t("Create a draft pull request for the current project.");
     case "Restart the proxy.":
@@ -1021,6 +1066,8 @@ export function commandDescriptionLabel(
       return t("Show or hide Codex terminal usage limit notices.");
     case "Open a Halv chat from New agent here, with a manual continue after a usage limit.":
       return t("Open a Halv chat from New agent here, with a manual continue after a usage limit.");
+    case "Turn F6 focus navigation between window regions on or off.":
+      return t("Turn F6 focus navigation between window regions on or off.");
     case "Show the QR code that connects your phone.":
       return t("Show the QR code that connects your phone.");
     default:
@@ -1042,6 +1089,14 @@ export function commandDescriptionLabel(
           });
       }
   }
+}
+
+/** The commands of the features whose flag is on. */
+export function commandsForFlags(
+  commands: CommandRegistryEntry[],
+  flags: Readonly<Record<FeatureFlagName, boolean>>,
+) {
+  return commands.filter((command) => !command.featureFlag || flags[command.featureFlag]);
 }
 
 export function commandRegistryWithCustomPrompts(

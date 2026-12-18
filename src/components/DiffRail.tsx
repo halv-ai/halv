@@ -83,6 +83,8 @@ type ReviewAction = "stage" | "unstage" | "revert";
 let shipStatusInFlight: Promise<ProjectShipStatus | null> | null = null;
 
 type DiffRailProps = {
+  /** Marks the root as a region of F6 focus navigation (#283). */
+  paneRegion?: boolean;
   /** The label of the shortcut that toggles the rail, for example "⌘⌥B". */
   closeShortcut?: string | null;
   conversationId?: string | null;
@@ -176,6 +178,7 @@ function selectedGroup(
 }
 
 export function DiffRail({
+  paneRegion = false,
   closeShortcut = null,
   conversationId = null,
   focusSignal,
@@ -901,7 +904,11 @@ export function DiffRail({
 
   if (!state.ui.open) {
     return (
-      <aside className="diff-rail diff-rail-collapsed" aria-label="Diff rail">
+      <aside
+        className="diff-rail diff-rail-collapsed"
+        aria-label="Diff rail"
+        data-pane-region={paneRegion ? "side" : undefined}
+      >
         <button
           aria-label="Open diff rail"
           className="diff-rail-edge-button"
@@ -920,6 +927,7 @@ export function DiffRail({
     <aside
       aria-label="Diff rail"
       className="diff-rail diff-rail-open"
+      data-pane-region={paneRegion ? "side" : undefined}
       ref={railRef}
       style={style}
       tabIndex={-1}

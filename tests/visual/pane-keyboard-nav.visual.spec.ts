@@ -1,0 +1,207 @@
+import { expect, test, type Page } from "@playwright/test";
+import { openVisualState } from "./capture";
+
+type HarnessWindow = Window & {
+  __harnessTerminalWrites?: Array<{ sessionId: string; data: string }>;
+};
+
+const TABS_QUERY = "sidebar=projects&ghostty=off";
+const F6_SEQUENCE = "\u001b[17~";
+
+async function openTabs(page: Page, flags: string) {
+  await openVisualState(page, "workspace-tabs-dark", `flags=${flags}&${TABS_QUERY}`);
+  await page.locator('main[data-workspace-tabs="ready"]').waitFor();
+}
+
+async function openWithNav(page: Page) {
+  await openTabs(page, "projectTree,workspaceTabs,shellTabs,paneKeyboardNav");
+}
+
+/** The region that holds focus, as "kind:label". */
+function focusedRegion(page: Page) {
+  return page.evaluate(() => {
+    const region = document.activeElement?.closest<HTMLElement>("[data-pane-region]");
+    return region ? `${region.dataset.paneRegion ?? ""}:${region.getAttribute("aria-label") ?? ""}` : "none";
+  });
+}
+
+function announcement(page: Page) {
+  return page.locator("[data-pane-announcer]");
+}
+
+async function focusSidebar(page: Page) {
+  await page.locator('[data-pane-region="sidebar"] [role="treeitem"][tabindex="0"]').first().focus();
+  await expect.poll(() => focusedRegion(page)).toBe("sidebar:Conversation navigation");
+}
+
+async function terminalWrites(page: Page) {
+  return page.evaluate(() =>
+    ((window as HarnessWindow).__harnessTerminalWrites ?? []).map((write) => write.data).join(""),
+  );
+}
+
+test("F6 cycles the visible regions, announces each one and wraps", async ({ page }) => {
+  await openWithNav(page);
+  await focusSidebar(page);
+
+  const expected = [
+    "tabs:Tab bar",
+    "main:Terminal",
+    "side:Task routing",
+    "side:Diff rail",
+    "sidebar:Conversation navigation",
+  ];
+  for (const [step, region] of expected.entries()) {
+    await page.keyboard.press("F6");
+    await expect.poll(() => focusedRegion(page)).toBe(region);
+    await expect(announcement(page)).toHaveText(region.split(":")[1]);
+    if (step < 3) {
+      await page.screenshot({ path: test.info().outputPath(`cycle-${step + 1}-${region.split(":")[0]}.png`) });
+    }
+  }
+});
+
+test("Shift+F6 walks the regions backwards", async ({ page }) => {
+  await openWithNav(page);
+  await focusSidebar(page);
+
+  await page.keyboard.press("Shift+F6");
+  await expect.poll(() => focusedRegion(page)).toBe("side:Diff rail");
+  await page.keyboard.press("Shift+F6");
+  await expect.poll(() => focusedRegion(page)).toBe("side:Task routing");
+  await page.keyboard.press("Shift+F6");
+  await expect.poll(() => focusedRegion(page)).toBe("main:Terminal");
+});
+
+test("a region gets back the element that last had focus", async ({ page }) => {
+  await openWithNav(page);
+  await focusSidebar(page);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  const picked = await page.evaluate(() => document.activeElement?.textContent ?? "");
+  expect(picked).not.toBe("");
+
+  await page.keyboard.press("F6");
+  await expect.poll(() => focusedRegion(page)).toBe("tabs:Tab bar");
+  await page.keyboard.press("Shift+F6");
+  await expect.poll(() => focusedRegion(page)).toBe("sidebar:Conversation navigation");
+  expect(await page.evaluate(() => document.activeElement?.textContent ?? "")).toBe(picked);
+});
+
+test("F6 leaves the terminal without writing to it, and other keys still reach it", async ({ page }) => {
+  await openWithNav(page);
+  const terminal = page.locator('[data-pane-region="main"] .xterm-helper-textarea').first();
+  await terminal.focus();
+  await page.evaluate(() => { (window as HarnessWindow).__harnessTerminalWrites = []; });
+
+  await page.keyboard.type("ls");
+  await expect.poll(() => terminalWrites(page)).toBe("ls");
+  await page.keyboard.press("F6");
+  await expect.poll(() => focusedRegion(page)).toBe("side:Task routing");
+  expect(await terminalWrites(page)).toBe("ls");
+
+  // Shift+F6 returns to the terminal, which shows the keyboard ring.
+  await page.keyboard.press("Shift+F6");
+  await expect(terminal).toBeFocused();
+  const region = page.locator('[data-pane-region="main"]');
+  await expect(region).toHaveAttribute("data-pane-keyboard-focus", "");
+  await expect(region).toHaveCSS("outline-style", "solid");
+  await page.screenshot({ path: test.info().outputPath("terminal-ring.png") });
+
+  // A click hides the ring again.
+  await region.click({ position: { x: 200, y: 200 } });
+  await expect(region).not.toHaveAttribute("data-pane-keyboard-focus", "");
+});
+
+test("with the flag off, nothing is marked and F6 still goes to the terminal", async ({ page }) => {
+  await openTabs(page, "projectTree,workspaceTabs,shellTabs");
+  await expect(page.locator("[data-pane-region]")).toHaveCount(0);
+  await expect(announcement(page)).toHaveCount(0);
+
+  const terminal = page.locator(".conversation-mode-stack .xterm-helper-textarea").first();
+  await terminal.focus();
+  await page.evaluate(() => { (window as HarnessWindow).__harnessTerminalWrites = []; });
+  await page.keyboard.press("F6");
+  await expect.poll(() => terminalWrites(page)).toBe(F6_SEQUENCE);
+  await expect(terminal).toBeFocused();
+});
+
+test("the composer is a region in a chat", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("halv.connectGateDismissed", "1"));
+  await openVisualState(page, "chat-chatgpt-only", "flags=paneKeyboardNav");
+  await page.getByRole("searchbox", { name: "Search conversations" }).focus();
+
+  const seen: string[] = [];
+  for (let step = 0; step < 4; step++) {
+    await page.keyboard.press("F6");
+    await expect.poll(() => focusedRegion(page)).not.toBe(seen.at(-1) ?? "");
+    seen.push(await focusedRegion(page));
+  }
+  expect(seen).toContain("composer:Message composer");
+  await expect(page.getByRole("form", { name: "Message composer" })).toBeVisible();
+
+  while ((await focusedRegion(page)) !== "composer:Message composer") await page.keyboard.press("F6");
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeFocused();
+  await page.screenshot({ path: test.info().outputPath("composer.png") });
+});
+
+test("the palette lists the region commands with their shortcut only when the flag is on", async ({ page }) => {
+  await openWithNav(page);
+  await focusSidebar(page);
+  await page.keyboard.press("Meta+k");
+  const search = page.getByRole("combobox", { name: "Search commands" });
+  await search.fill("region");
+  const next = page.locator("#halv-command-option-workspace\\.focus_next_region");
+  const previous = page.locator("#halv-command-option-workspace\\.focus_previous_region");
+  await expect(next).toContainText("focus-next-region");
+  await expect(next).toContainText("F6");
+  await expect(previous).toContainText(/(⇧|Shift\+)F6/);
+  await page.screenshot({ path: test.info().outputPath("palette.png") });
+
+  // Running the command from the palette moves focus once it closes.
+  await search.fill("focus-next-region");
+  await next.click();
+  await expect(search).toBeHidden();
+  await expect.poll(() => focusedRegion(page)).toBe("tabs:Tab bar");
+
+  await openTabs(page, "projectTree,workspaceTabs,shellTabs");
+  await page.locator('[role="treeitem"][tabindex="0"]').first().focus();
+  await page.keyboard.press("Meta+k");
+  await search.fill("region");
+  await expect(page.locator("#halv-command-option-workspace\\.focus_next_region")).toHaveCount(0);
+});
+
+async function openShortcuts(page: Page, flags: string) {
+  await page.goto(`/ux-audit.html?state=marketing-app-dark&flags=${flags}`);
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await settings.getByRole("button", { name: /^Preferences/ }).click();
+  await settings.getByRole("button", { name: "Open keyboard shortcuts", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+test("the shortcuts panel lists the region shortcuts and records a bare function key", async ({ page }) => {
+  const dialog = await openShortcuts(page, "paneKeyboardNav");
+  const row = dialog
+    .locator("div.rounded-lg")
+    .filter({ has: page.getByText("Focus next region", { exact: true }) });
+  const recorder = row.locator("[data-shortcut-recorder]");
+  await expect(recorder).toHaveText("F6");
+  await expect(dialog.getByText("Focus previous region", { exact: true })).toBeVisible();
+
+  await recorder.click();
+  await expect(recorder).toHaveText("Press keys…");
+  await page.keyboard.press("F7");
+  await expect(recorder).toHaveText("F7");
+  await expect(row.getByText("custom", { exact: true })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("shortcuts-panel.png") });
+});
+
+test("the shortcuts panel hides the region shortcuts with the flag off", async ({ page }) => {
+  const dialog = await openShortcuts(page, "");
+  await expect(dialog.getByText("Toggle sidebar", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Focus next region", { exact: true })).toHaveCount(0);
+});
