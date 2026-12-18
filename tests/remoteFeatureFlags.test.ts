@@ -38,7 +38,7 @@ function manifest(revision: number, flags: Record<string, unknown>) {
 }
 
 function fetched(body: string) {
-  return async () => ({ kind: "fetched" as const, body });
+  return () => Promise.resolve({ kind: "fetched" as const, body });
 }
 
 function deferred<T>() {
@@ -132,7 +132,7 @@ test("the remote off wins over a Labs opt-in, and the opt-in comes back after it
   });
   let body = manifest(1, { agentChat: false });
   const checker = createRemoteFlagChecker({
-    fetchManifest: async () => ({ kind: "fetched", body }),
+    fetchManifest: () => Promise.resolve({ kind: "fetched" as const, body }),
     storage: () => storage,
     onChange: store.applyRemote,
     now: () => 10_000,
@@ -173,7 +173,7 @@ for (const [failure, make] of [
     () => {
       const storage = memoryStorage();
       return {
-        getItem: storage.getItem,
+        getItem: (key: string) => storage.getItem(key),
         setItem() {
           throw new Error("QuotaExceededError");
         },
@@ -189,7 +189,7 @@ for (const [failure, make] of [
     let body = manifest(2, { workspaceTabs: false });
     let now = 10_000;
     const checker = createRemoteFlagChecker({
-      fetchManifest: async () => ({ kind: "fetched", body }),
+      fetchManifest: () => Promise.resolve({ kind: "fetched" as const, body }),
       storage: () => storage,
       onChange: store.applyRemote,
       now: () => now,
@@ -206,9 +206,9 @@ for (const [failure, make] of [
     // The newest state also counts as the last check, so the window waits.
     let fetches = 0;
     const counted = createRemoteFlagChecker({
-      fetchManifest: async () => {
+      fetchManifest: () => {
         fetches += 1;
-        return { kind: "fetched", body };
+        return Promise.resolve({ kind: "fetched" as const, body });
       },
       storage: () => storage,
       onChange: store.applyRemote,
@@ -227,7 +227,7 @@ for (const [failure, make] of [
   });
 }
 
-test("a newer stored revision replaces the one that the window downloaded", async () => {
+test("a newer stored revision replaces the one that the window downloaded", () => {
   const storage = memoryStorage();
   const store = createFeatureFlagStore(() => storage);
   store.applyRemote({ revision: 2, off: ["workspaceTabs"], checkedAt: 1_000 });
@@ -266,7 +266,7 @@ test("a write that lands between another window's read and write heals on the ne
   });
   let bodyB = manifest(3, {});
   const windowB = createRemoteFlagChecker({
-    fetchManifest: async () => ({ kind: "fetched", body: bodyB }),
+    fetchManifest: () => Promise.resolve({ kind: "fetched" as const, body: bodyB }),
     storage: () => shared,
     onChange: storeB.applyRemote,
   });
@@ -314,10 +314,8 @@ test("offline, an invalid manifest or a failed fetch keeps the last valid state"
     assert.deepEqual(saved.off, ["agentChat"]);
 
     for (const next of [
-      async () => ({ kind: "unavailable" as const, reason: "offline" }),
-      async () => {
-        throw new Error("network down");
-      },
+      () => Promise.resolve({ kind: "unavailable" as const, reason: "offline" }),
+      () => Promise.reject(new Error("network down")),
       fetched("{\"schema\":1,\"revision\":9,\"flags\":{\"agentChat\":\"no\"}}"),
       fetched("<html>rate limited</html>"),
     ]) {
@@ -431,9 +429,9 @@ test("a window skips the check that another window made less than a minute ago",
   let fetches = 0;
   const make = () =>
     createRemoteFlagChecker({
-      fetchManifest: async () => {
+      fetchManifest: () => {
         fetches += 1;
-        return { kind: "fetched", body: manifest(1, {}) };
+        return Promise.resolve({ kind: "fetched" as const, body: manifest(1, {}) });
       },
       storage: () => storage,
       onChange: () => {},
@@ -461,8 +459,9 @@ test("the schedule checks at start, on resume and every two minutes, and stops",
     const documentTarget = eventTarget();
     let visible: DocumentVisibilityState = "visible";
     const stop = scheduleRemoteFlagChecks({
-      check: async (force = false) => {
+      check: (force = false) => {
         calls.push(force);
+        return Promise.resolve();
       },
       random: () => 0,
       windowTarget,
@@ -496,7 +495,7 @@ test("a remote off reaches an open window in less than 300 seconds", async () =>
     store.set("agentChat", true);
     let published = manifest(1, {});
     const checker = createRemoteFlagChecker({
-      fetchManifest: async () => ({ kind: "fetched", body: published }),
+      fetchManifest: () => Promise.resolve({ kind: "fetched" as const, body: published }),
       storage: () => storage,
       onChange: store.applyRemote,
     });

@@ -172,7 +172,7 @@ test("a pending handoff cannot report its failure in another workspace", async (
   await treeRow(page, "conversation:audit-proxy").click();
   await expect(activeTab(page)).toHaveText(/Proxy restart/);
   await page.evaluate(async (message) => {
-    const { ipc } = await import("/src/ipc.ts");
+    const { ipc } = (await import("/src/ipc.ts")) as typeof import("../../src/ipc");
     const pending: Array<() => void> = [];
     (window as PendingWindow).pendingResponses = pending;
     ipc.workspace.handoff = () => new Promise((_, reject) => {
@@ -205,14 +205,16 @@ async function holdEnvironmentReads(page: Page) {
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
   await page.evaluate(async () => {
-    const { ipc } = await import("/src/ipc.ts");
+    const { ipc } = (await import("/src/ipc.ts")) as typeof import("../../src/ipc");
     const list = ipc.local.environmentList;
     const pending: Array<() => void> = [];
     (window as PendingWindow).pendingResponses = pending;
     ipc.local.environmentList = async (args) => {
       const rows = await list(args);
       if (args.projectId !== 1) return rows;
-      rows[0].config.setup.script = "pnpm install --frozen-lockfile";
+      const config = rows[0].config;
+      if (!config) throw new Error("The fixture environment has no config.");
+      config.setup.script = "pnpm install --frozen-lockfile";
       await new Promise<void>((resolve) => pending.push(resolve));
       return rows;
     };

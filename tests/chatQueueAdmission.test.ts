@@ -61,9 +61,9 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
     setQueuedMessages: noOp,
     loadTurnIntoComposer: (message: unknown) => { composer.push(message); },
     projectIdForQueuedTarget: () => liveProjectId,
-    loadReferenceContext: async (_ids: string[], projectId: number | null) => {
+    loadReferenceContext: (_ids: string[], projectId: number | null) => {
       referenceProjects.push(projectId);
-      return "Fixture context";
+      return Promise.resolve("Fixture context");
     },
     conversationTurnKey: (id: string | null) => id ?? NEW_THREAD,
     conversationTurnStore: { getSnapshot: () => ({ runningConversationIds: running }) },

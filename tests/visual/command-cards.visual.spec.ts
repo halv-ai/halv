@@ -167,7 +167,7 @@ test("a reader keeps the same line when the output loses its first lines", async
       node.scrollTop = position;
     }), top);
   const lineTop = () => output.evaluate((node) => {
-    const index = node.textContent!.indexOf("line 0800");
+    const index = node.textContent.indexOf("line 0800");
     const range = document.createRange();
     range.setStart(node.firstChild!, index);
     range.setEnd(node.firstChild!, index + 9);

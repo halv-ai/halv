@@ -97,7 +97,7 @@ function prune({ readOnly = [] as string[], extra = [] as string[], stubRm = fal
     const result = spawnSync("bash", [script, app, supervisor, join(root, "missing", "target")], {
       cwd: root,
       encoding: "utf8",
-      env: { PATH: `${bin}:${process.env.PATH}`, HOME: root },
+      env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: root },
     });
     assert.ifError(result.error);
     return { result, appFiles: files(app), supervisorFiles: files(supervisor) };

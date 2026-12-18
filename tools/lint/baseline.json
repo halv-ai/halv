@@ -374,11 +374,6 @@
         "e3fe0f8c2ea9a422": 1
       }
     },
-    "src/conversationTurnStore.ts": {
-      "@typescript-eslint/restrict-template-expressions": {
-        "9a145f40af4824a9": 1
-      }
-    },
     "src/credentialProfiles.ts": {
       "@typescript-eslint/no-redundant-type-constituents": {
         "f3baab079704c8ad": 2
@@ -851,9 +846,6 @@
       "@typescript-eslint/no-unsafe-return": {
         "66b502a3230a0307": 1,
         "832acdf84c0b7591": 1
-      },
-      "@typescript-eslint/require-await": {
-        "f2b4621758f35d88": 1
       },
       "@typescript-eslint/restrict-template-expressions": {
         "337ab9e462619668": 1,

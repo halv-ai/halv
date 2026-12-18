@@ -60,7 +60,7 @@ function run(
       cwd: root,
       encoding: "utf8",
       env: {
-        PATH: `${bin}:${process.env.PATH}`,
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
         LOG: log,
         GITHUB_OUTPUT: output,
         GITHUB_REPOSITORY: "halv-ai/halv",
