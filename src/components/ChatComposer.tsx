@@ -1699,6 +1699,14 @@ export function ChatComposer({
     setFileMentions([]);
   }
 
+  // The browser picks the click's default action after the handlers run. If
+  // Stop ends the turn inside this click, the button is already Send
+  // (type="submit") and the click would send the restored draft again.
+  function handleStopClick(event: React.MouseEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    onCancel();
+  }
+
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     // A click aimed at Stop can land after the stream ends and the button
@@ -2713,7 +2721,7 @@ export function ChatComposer({
                       : "border-transparent bg-accent text-accent-contrast hover:bg-accent-strong"
                   }`}
                   disabled={primaryDisabledReason !== null}
-                  onClick={primaryAction.kind === "stop" ? onCancel : undefined}
+                  onClick={primaryAction.kind === "stop" ? handleStopClick : undefined}
                   title={
                     primaryAction.kind === "stop" && !currentConversationId
                       ? t("Stopping as soon as the conversation id is available")
