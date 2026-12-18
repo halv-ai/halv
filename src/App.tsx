@@ -8688,6 +8688,9 @@ function App() {
       const attempt = new Promise<void>((resolve) => { finishFirstSubscriptionAttempt = resolve; });
       firstSubscriptionAttempts.current.set(firstSubscriptionId, attempt);
     }
+    const submittedDraft = options.clearComposerDraft && startingConversationId
+      ? draftsByConversationRef.current.get(startingConversationId) ?? ""
+      : "";
     if (options.clearComposerDraft) {
       clearComposerDraftLocally(startingConversationId);
       if (options.referenceIds?.length) setReferenceIds([]);
@@ -9130,13 +9133,22 @@ function App() {
         const savedDraft = conversationsRef.current.find(
           (conversation) => conversation.id === startingConversationId,
         )?.draft;
-        if (savedDraft) {
+        // Text typed and queued while this send ran was saved as the draft.
+        // An empty composer gets the failed message back, not that text.
+        const composerEmpty =
+          !draftsByConversationRef.current.get(startingConversationId) &&
+          !draftAttachmentsByConversationRef.current.get(startingConversationId)?.length;
+        const restoredDraft = composerEmpty && submittedDraft.trim() ? submittedDraft : savedDraft;
+        if (restoredDraft) {
           if (options.referenceIds?.length) setReferenceIds(options.referenceIds);
           restoreComposerDraftLocally(
             startingConversationId,
-            savedDraft,
+            restoredDraft,
             attachments,
           );
+          if (restoredDraft !== savedDraft) {
+            scheduleConversationDraftSave(startingConversationId, restoredDraft);
+          }
         }
       }
       await refreshStatus().catch(() => undefined);

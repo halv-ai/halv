@@ -250,6 +250,77 @@ test("a first message keeps its conversation and access mode when a project open
   await expect(page.getByText("Conversation was not found")).toHaveCount(0);
 });
 
+test("a failed first message comes back to the composer, and the queued message stays queued once", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("halv.connectGateDismissed", "1"),
+  );
+  await page.goto(
+    "/ux-audit.html?state=workspace-tabs-dark&flags=projectTree,workspaceTabs,shellTabs,agentChat&sidebar=projects&ghostty=off",
+  );
+  await page.locator('main[data-workspace-tabs="ready"]').waitFor({ timeout: 90_000 });
+  await page.getByRole("button", { name: /^(New chat|New task)$/ }).first().click();
+  await page.locator('[data-launcher-item="text"]').first().click();
+  await chooseAccess(page, "On failure");
+  const turn = await page.evaluateHandle(async () => {
+    const path = "/src/ipc.ts";
+    const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+    const send = ipc.chat.send;
+    const state = {
+      sent: [] as Array<{ text: string; conversationId: string | null }>,
+      fail: () => {},
+    };
+    const gate = new Promise<void>((_resolve, reject) => {
+      state.fail = () => reject(new Error("The connection dropped."));
+    });
+    let first = true;
+    ipc.chat.send = async (request) => {
+      state.sent.push({ text: request.text, conversationId: request.conversationId ?? null });
+      if (first) {
+        first = false;
+        await gate;
+      }
+      return send(request);
+    };
+    return state;
+  });
+  await composer(page).pressSequentially("first task");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect.poll(() => turn.evaluate((state) => state.sent.length)).toBe(1);
+  await composer(page).fill("second task");
+  // Let the typed text be saved as the draft before it is queued.
+  await page.waitForTimeout(600);
+  await page
+    .getByRole("button", { name: "Queue message after the current response" })
+    .click();
+  await page.waitForTimeout(600);
+  await turn.evaluate((state) => state.fail());
+
+  const { conversationId } = await turn.evaluate((state) => state.sent[0]);
+  const stored = () =>
+    page.evaluate(async (id) => {
+      const path = "/src/ipc.ts";
+      const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+      const conversations = await ipc.storage.listConversations();
+      const row = conversations.find((conversation) => conversation.id === id);
+      return row
+        ? { draft: row.draft, title: row.title, approvalPolicyOverride: row.approvalPolicyOverride }
+        : null;
+    }, conversationId);
+  await expect(composer(page)).toHaveValue("first task");
+  await expect.poll(stored).toEqual({
+    draft: "first task",
+    title: "first task",
+    approvalPolicyOverride: "on_failure",
+  });
+  await expect(page.getByText("second task", { exact: true })).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  // The queued message goes out after the reply to the resent first message.
+  await expect
+    .poll(() => turn.evaluate((state) => state.sent.map((sent) => sent.text)), { timeout: 20_000 })
+    .toEqual(["first task", "first task", "second task"]);
+});
+
 test("Enter sends a message that ends with a mention and a space", async ({ page }) => {
   const turn = await openRunningNewConversation(page);
   await turn.evaluate((state) => state.release());
