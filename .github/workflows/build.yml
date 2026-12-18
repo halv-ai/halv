@@ -466,11 +466,6 @@ jobs:
       - name: Build the halv-supervisor sidecar
         run: node scripts/build-supervisor.mjs
 
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
-        with:
-          tool: cargo-nextest@0.9.154
-
       # tauri-build 2.8 embeds the app manifest, including Common Controls 6,
       # in the lib test binary. Do not embed a second manifest: the linker
       # rejects the duplicate resource (CVT1100).
@@ -512,10 +507,17 @@ jobs:
           @(Get-Item permissions -Force) + @(Get-ChildItem permissions -Recurse -Force) |
             ForEach-Object { $_.LastWriteTimeUtc = $before }
           $skips = @($known | ForEach-Object { '--skip'; $_ })
-          # nextest runs each test in its own process, on every core, and
-          # prints the slow ones. It takes the same --skip filters. Each test
-          # goes to one partition by the hash of its name.
-          cargo nextest run --locked --lib --no-fail-fast --partition "hash:$env:PARTITION/2" -- --skip live_ @skips
+          # Partition 1 runs the tests whose names contain one of these
+          # module paths, and partition 2 skips the same names, so together
+          # they run every test once. The modules hold about half of the test
+          # time on Windows.
+          $first = @('checkpoints::', 'projects::', 'agent_sessions::', 'savings_mcp::', 'local_environments::')
+          if ($env:PARTITION -eq '1') {
+            $partition = $first
+          } else {
+            $partition = @($first | ForEach-Object { '--skip'; $_ })
+          }
+          cargo test --locked --lib -- --skip live_ @skips @partition
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   perf-budget:
