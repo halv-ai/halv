@@ -2685,5 +2685,7 @@
   "Move focus to the next region of the window.": "将焦点移到窗口的下一个区域。",
   "Move focus to the previous region of the window.": "将焦点移到窗口的上一个区域。",
   "Tab bar": "标签栏",
-  "Turn F6 focus navigation between window regions on or off.": "开启或关闭在窗口区域之间用 F6 移动焦点。"
+  "Turn F6 focus navigation between window regions on or off.": "开启或关闭在窗口区域之间用 F6 移动焦点。",
+  "Some colors are below the WCAG AA contrast:": "部分颜色低于 WCAG AA 对比度：",
+  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{background} 上的 {color}：{ratio}:1，需要 {minimum}:1"
 }

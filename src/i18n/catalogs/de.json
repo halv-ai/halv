@@ -2685,5 +2685,7 @@
   "Move focus to the next region of the window.": "Den Fokus in den nächsten Bereich des Fensters verschieben.",
   "Move focus to the previous region of the window.": "Den Fokus in den vorherigen Bereich des Fensters verschieben.",
   "Tab bar": "Tableiste",
-  "Turn F6 focus navigation between window regions on or off.": "F6-Fokusnavigation zwischen Fensterbereichen ein- oder ausschalten."
+  "Turn F6 focus navigation between window regions on or off.": "F6-Fokusnavigation zwischen Fensterbereichen ein- oder ausschalten.",
+  "Some colors are below the WCAG AA contrast:": "Einige Farben liegen unter dem WCAG-AA-Kontrast:",
+  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{color} auf {background}: {ratio}:1, benötigt {minimum}:1"
 }

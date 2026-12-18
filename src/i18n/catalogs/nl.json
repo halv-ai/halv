@@ -2685,5 +2685,7 @@
   "Move focus to the next region of the window.": "Verplaatst de focus naar het volgende gebied van het venster.",
   "Move focus to the previous region of the window.": "Verplaatst de focus naar het vorige gebied van het venster.",
   "Tab bar": "Tabbalk",
-  "Turn F6 focus navigation between window regions on or off.": "F6-focusnavigatie tussen vensterdelen in- of uitschakelen."
+  "Turn F6 focus navigation between window regions on or off.": "F6-focusnavigatie tussen vensterdelen in- of uitschakelen.",
+  "Some colors are below the WCAG AA contrast:": "Sommige kleuren halen het WCAG AA-contrast niet:",
+  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{color} op {background}: {ratio}:1, nodig {minimum}:1"
 }

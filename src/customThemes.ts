@@ -120,26 +120,82 @@ export function contrast(a: string, b: string) {
   return Math.max(x, y) / Math.min(x, y);
 }
 
-function readable(background: string, color: string, ratio = 4.5) {
-  const end = contrast(background, "#fff") > contrast(background, "#000") ? "#fff" : "#000";
+function farthest(color: string) {
+  return contrast(color, "#fff") > contrast(color, "#000") ? "#fff" : "#000";
+}
+
+// The ratio must hold on every background, so a step toward the far end is
+// only kept once the least contrasted background passes.
+function readable(background: string | string[], color: string, ratio = 4.5) {
+  const backgrounds = typeof background === "string" ? [background] : background;
+  const end = farthest(backgrounds[0]);
   for (let i = 0; i < 20; i++) {
     const candidate = mix(color, end, i / 20);
-    if (contrast(background, candidate) >= ratio) return candidate;
+    if (backgrounds.every(item => contrast(item, candidate) >= ratio)) return candidate;
   }
   return end;
 }
 
+// WCAG 2.2 AA: 4.5:1 for text (1.4.3), 3:1 for the focus ring (1.4.11).
+const TEXT_TOKENS = ["content-primary", "content-secondary", "content-muted", "accent-strong"] as const;
+const SURFACE_TOKENS = ["surface-base", "surface-panel", "surface-raised", "surface-sunken"] as const;
+export const CONTRAST_CHECKS: readonly { color: Token; background: Token; minimum: number }[] = [
+  ...TEXT_TOKENS.flatMap(color => SURFACE_TOKENS.map(background => ({ color, background, minimum: 4.5 }))),
+  { color: "accent-contrast", background: "accent", minimum: 4.5 },
+  { color: "content-inverse", background: "content-primary", minimum: 4.5 },
+  { color: "terminal-foreground", background: "terminal-background", minimum: 4.5 },
+  ...SURFACE_TOKENS.map(background => ({ color: "focus-ring" as const, background, minimum: 3 })),
+];
+
+export interface ContrastIssue {
+  color: Token;
+  background: Token;
+  ratio: number;
+  minimum: number;
+}
+
+/** A palette without `focus-ring` uses the accent, as src/focus.css does. */
+export function contrastIssues(colors: Partial<Colors>): ContrastIssue[] {
+  const palette: Partial<Colors> = { "focus-ring": colors.accent, ...colors };
+  return CONTRAST_CHECKS.flatMap(({ color, background, minimum }) => {
+    const ratio = contrast(palette[color]!, palette[background]!);
+    return ratio < minimum ? [{ color, background, ratio, minimum }] : [];
+  });
+}
+
+// A mid-tone canvas leaves no text color with AA contrast on all surfaces.
+// Move it toward its nearest end until the derived palette passes; colors the
+// user set by hand are kept, and the editor reports their contrast.
 export function deriveColors(theme: CustomTheme): Colors {
+  const set = theme.colors?.["surface-base"];
+  let base = set ?? theme.canvas;
+  if (!set) {
+    const derived = { ...theme, colors: undefined };
+    const near = farthest(base) === "#fff" ? "#000" : "#fff";
+    for (let step = 0; step < 20 && contrastIssues(build(derived, base)).length; step++) {
+      base = mix(theme.canvas, near, (step + 1) / 20);
+    }
+  }
+  return build(theme, base);
+}
+
+function build(theme: CustomTheme, base: string): Colors {
   const { colors = {} } = theme;
-  const base = colors["surface-base"] ?? theme.canvas;
   const accent = colors.accent ?? theme.accent;
-  const dark = theme.appearance === "dark";
+  // Elevation follows the canvas, not the appearance: a dark canvas in the
+  // light appearance would otherwise get near-white raised surfaces under
+  // light text.
+  const dark = farthest(base) === "#fff";
   const panel = colors["surface-panel"] ?? mix(base, "#fff", dark ? 0.04 : 0.3);
   const sunken = colors["surface-sunken"] ?? mix(base, "#000", dark ? 0.2 : 0.05);
-  const text = colors["content-primary"] ?? readable(base, base, 12);
-  const secondary = readable(base, base, 7);
-  const muted = readable(base, base);
-  const strong = readable(base, accent);
+  const raised = colors["surface-raised"] ?? mix(base, "#fff", dark ? 0.09 : 0.75);
+  const surfaces = [base, panel, raised, sunken];
+  // The tier ratio is for the canvas; every other surface only needs AA.
+  const tier = (ratio: number) => readable(surfaces, readable(base, base, ratio));
+  const text = colors["content-primary"] ?? tier(12);
+  const secondary = tier(7);
+  const muted = tier(4.5);
+  const strong = readable(surfaces, accent);
   const terminal = colors["terminal-background"] ?? sunken;
   const ink = colors["terminal-foreground"] ?? readable(terminal, text);
   const ansi = (color: string, bright = false) =>
@@ -149,12 +205,12 @@ export function deriveColors(theme: CustomTheme): Colors {
   const amber = readable(base, "#d97706");
   return {
     "surface-base": base, "surface-panel": panel, "surface-glass": panel,
-    "surface-raised": mix(base, "#fff", dark ? 0.09 : 0.75), "surface-sunken": sunken,
+    "surface-raised": raised, "surface-sunken": sunken,
     "surface-border": mix(base, text, 0.55), "line-strong": mix(base, text, 0.65),
     "content-primary": text, "content-secondary": secondary, "content-muted": muted,
     "content-inverse": readable(text, base), accent, "accent-strong": strong,
     "accent-muted": mix(base, accent, 0.2), "accent-contrast": readable(accent, accent, 12),
-    "focus-ring": readable(base, accent, 3),
+    "focus-ring": readable(surfaces, accent, 3),
     danger: red, "danger-surface": mix(base, red, 0.12), warning: amber,
     "warning-surface": mix(base, amber, 0.12), add: green, "add-bg": mix(base, green, 0.12),
     del: red, "del-bg": mix(base, red, 0.12),

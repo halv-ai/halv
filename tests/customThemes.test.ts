@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { readTerminalPalette } from "../src/terminalSurface.ts";
 import {
-  applyPalette, contrast, CUSTOM_THEMES_KEY, deriveColors, exportTheme, hex,
+  applyPalette, CONTRAST_CHECKS, contrastIssues, CUSTOM_THEMES_KEY, deriveColors, exportTheme, hex,
   importTheme, NAME_LIMIT, readThemes, type CustomTheme,
 } from "../src/customThemes.ts";
 
@@ -35,18 +36,51 @@ test("export keeps only the source colors and recognized overrides", () => {
   assert.equal(palette["terminal-foreground"], "#ffffff");
 });
 
-test("text, accent labels, focus and terminal ink stay legible across luminances", () => {
-  for (const canvas of ["#fff", "#000", "#777", "#757575", "#00ff00", "#102840"]) {
-    for (const appearance of ["dark", "light"] as const) {
-      const palette = deriveColors({ ...ocean, canvas, appearance, accent: canvas });
-      for (const color of Object.values(palette)) assert.ok(hex(color));
-      for (const key of ["content-primary", "content-secondary", "content-muted", "accent-contrast"] as const) {
-        assert.ok(contrast(canvas, palette[key]) >= 4.5);
+// The built-in palettes, read from the stylesheet as the app paints them.
+function builtInPalette(selector: string) {
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  const start = css.indexOf(`\n${selector} {`);
+  assert.notEqual(start, -1, selector);
+  const body = css.slice(start, css.indexOf("\n}", start));
+  return Object.fromEntries([...body.matchAll(/--([a-z0-9-]+):\s*(\d+) (\d+) (\d+);/g)].map(
+    ([, name, ...rgb]) => [name, "#" + rgb.map(c => Number(c).toString(16).padStart(2, "0")).join("")],
+  ));
+}
+
+test("the built-in light and dark palettes meet WCAG AA for text and focus", () => {
+  const light = builtInPalette(":root");
+  const dark = { ...light, ...builtInPalette(".dark") };
+  for (const palette of [light, dark]) {
+    for (const { color, background } of CONTRAST_CHECKS) {
+      assert.ok(palette[color] && palette[background] || color === "focus-ring", `${color}/${background}`);
+    }
+    assert.deepEqual(contrastIssues(palette), []);
+  }
+});
+
+test("every derived palette meets WCAG AA for text and focus, whatever the canvas and accent", () => {
+  const levels = ["00", "40", "77", "80", "bf", "ff"];
+  for (const appearance of ["dark", "light"] as const) {
+    for (const r of levels) for (const g of levels) for (const b of levels) {
+      for (const accent of ["#ff0000", "#00ff00", "#757575", "#ffffff"]) {
+        const canvas = `#${r}${g}${b}`;
+        const palette = deriveColors({ ...ocean, appearance, canvas, accent });
+        for (const color of Object.values(palette)) assert.ok(hex(color));
+        assert.deepEqual(contrastIssues(palette), [], `${appearance} ${canvas} ${accent}`);
       }
-      assert.ok(contrast(canvas, palette["focus-ring"]) >= 3);
-      assert.ok(contrast(palette["terminal-background"], palette["terminal-foreground"]) >= 4.5);
     }
   }
+  assert.equal(deriveColors(ocean)["surface-base"], "#102840");
+});
+
+test("hand-set colors are kept and their low contrast is reported", () => {
+  const theme = { ...ocean, colors: { "content-muted": "#1a3550", "surface-base": "#777777" } };
+  const palette = deriveColors(theme);
+  assert.equal(palette["content-muted"], "#1a3550");
+  assert.equal(palette["surface-base"], "#777777");
+  const issues = contrastIssues(palette);
+  assert.ok(issues.some(issue => issue.color === "content-muted" && issue.background === "surface-base"));
+  for (const issue of issues) assert.ok(issue.ratio < issue.minimum);
 });
 
 test("disabled themes never read storage and corrupt storage restores built-ins", () => {

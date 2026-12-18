@@ -2685,5 +2685,7 @@
   "Move focus to the next region of the window.": "Move o foco para a próxima região da janela.",
   "Move focus to the previous region of the window.": "Move o foco para a região anterior da janela.",
   "Tab bar": "Barra de abas",
-  "Turn F6 focus navigation between window regions on or off.": "Liga ou desliga a navegação de foco com F6 entre as regiões da janela."
+  "Turn F6 focus navigation between window regions on or off.": "Liga ou desliga a navegação de foco com F6 entre as regiões da janela.",
+  "Some colors are below the WCAG AA contrast:": "Algumas cores estão abaixo do contraste WCAG AA:",
+  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{color} sobre {background}: {ratio}:1, precisa de {minimum}:1"
 }

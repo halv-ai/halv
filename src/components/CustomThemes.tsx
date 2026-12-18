@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { copyText } from "../clipboard";
 import {
-  deriveColors, exportTheme, hex, importTheme, NAME_LIMIT,
+  contrastIssues, deriveColors, exportTheme, hex, importTheme, NAME_LIMIT,
   type CustomTheme, type ThemeLibrary,
 } from "../customThemes";
 import { confirmDialog } from "../dialogs";
@@ -24,6 +24,7 @@ export function CustomThemes({ library, appearance, onChange }: CustomThemesProp
   const [message, setMessage] = useState("");
   const valid = draft && hex(draft.canvas) && hex(draft.accent);
   const preview = valid && draft ? deriveColors(draft) : null;
+  const issues = preview ? contrastIssues(preview) : [];
 
   function edit(theme: CustomTheme | null) {
     setMessage("");
@@ -54,7 +55,7 @@ export function CustomThemes({ library, appearance, onChange }: CustomThemesProp
   function paste() {
     try {
       const theme = importTheme(json ?? "");
-      save({ ...theme, id: crypto.randomUUID() });
+      edit({ ...theme, id: crypto.randomUUID() });
     } catch {
       setMessage(t("Invalid theme JSON. Check the ID, name, appearance and hex colors."));
     }
@@ -142,6 +143,21 @@ export function CustomThemes({ library, appearance, onChange }: CustomThemesProp
               <span className="rounded px-2 py-1" style={{ background: preview.accent, color: preview["accent-contrast"] }}>{t("Accent")}</span>
             </div>
           ) : <p className="col-span-2">{t("Use #RGB or #RRGGBB.")}</p>}
+          {issues.length > 0 && (
+            <div role="alert" className="col-span-2 rounded-md border border-warning/40 bg-warning-surface px-3 py-2 text-content-primary">
+              <p>{t("Some colors are below the WCAG AA contrast:")}</p>
+              <ul className="mt-1 list-disc pl-5 font-mono text-xs">
+                {issues.map(issue => (
+                  <li key={issue.color + issue.background}>
+                    {t("{color} on {background}: {ratio}:1, needs {minimum}:1", {
+                      color: issue.color, background: issue.background,
+                      ratio: issue.ratio.toFixed(2), minimum: issue.minimum,
+                    })}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="col-span-2 flex gap-2">
             <button type="button" disabled={!preview || !draft.name.trim()}
               className="rounded-md bg-accent px-3 py-1 text-accent-contrast disabled:opacity-50"

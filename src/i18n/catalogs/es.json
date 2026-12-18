@@ -2685,5 +2685,7 @@
   "Move focus to the next region of the window.": "Mueve el foco a la región siguiente de la ventana.",
   "Move focus to the previous region of the window.": "Mueve el foco a la región anterior de la ventana.",
   "Tab bar": "Barra de pestañas",
-  "Turn F6 focus navigation between window regions on or off.": "Activa o desactiva la navegación del foco con F6 entre las regiones de la ventana."
+  "Turn F6 focus navigation between window regions on or off.": "Activa o desactiva la navegación del foco con F6 entre las regiones de la ventana.",
+  "Some colors are below the WCAG AA contrast:": "Algunos colores están por debajo del contraste WCAG AA:",
+  "{color} on {background}: {ratio}:1, needs {minimum}:1": "{color} sobre {background}: {ratio}:1, necesita {minimum}:1"
 }

@@ -56,3 +56,21 @@ test("save a dark palette and restore the built-in shell and terminal", async ({
   await expect(rows).toHaveCSS("color", "rgb(34, 32, 27)");
   await expect(terminal).toHaveCSS("background-color", "rgb(238, 235, 226)");
 });
+
+test("an imported palette with hand-set low-contrast colors is flagged before saving", async ({ page }) => {
+  await openVisualState(page, "agent-status-light", "flags=customThemes");
+  const section = await preferences(page);
+  await section.getByText("Import JSON").click();
+  await section.getByLabel("Theme JSON").fill(JSON.stringify({
+    id: "dim", name: "Dim", appearance: "dark", canvas: "#102840", accent: "#65e0cf",
+    colors: { "content-muted": "#1a3550" },
+  }));
+  await section.getByText("Import", { exact: true }).click();
+  await expect(section.getByLabel("Theme name")).toHaveValue("Dim");
+  const alert = section.getByRole("alert");
+  await expect(alert).toContainText("Some colors are below the WCAG AA contrast:");
+  await expect(alert).toContainText("content-muted on surface-base");
+  await expect(alert).not.toContainText("content-primary");
+  await expect(section).toHaveScreenshot("custom-themes-contrast.png");
+  await expect(section.getByRole("button", { name: "Dim" })).toHaveCount(0);
+});
