@@ -667,6 +667,22 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
 
+      # Only release runs (repository_dispatch from the owner, on the default
+      # branch) read or write these entries, so a pull request cannot seed
+      # what goes into a signed build. The last step of this job leaves only
+      # compiled dependencies before the save: the Halv crates and the bundles
+      # are rebuilt and signed every time.
+      - name: Restore Rust release dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust-release
+          key: ${{ matrix.target }}
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: ${{ github.event_name == 'repository_dispatch' }}
+
       - name: Setup uv for frozen Headroom
         if: steps.headroom-runtime-cache.outputs.cache-hit != 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -1314,6 +1330,14 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 30
+
+      # Keep this step last. rust-cache saves both target trees after the job
+      # succeeds, and its own pruning ignores a failed deletion. This step
+      # leaves only compiled dependencies and fails the job, so nothing is
+      # saved, if a bundle, a Halv binary or an updater file is still there.
+      - name: Keep only compiled dependencies for the Rust cache
+        shell: bash
+        run: .github/scripts/prune-release-rust-cache.sh src-tauri/target src-tauri/supervisor/target
 
   smoke-signed-macos:
     # Installs the signed DMG of this run like a user and makes the first
