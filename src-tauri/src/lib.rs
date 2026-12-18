@@ -18,6 +18,7 @@ mod dot_webview;
 pub mod exec;
 mod extensions;
 mod external;
+mod feature_flags;
 pub mod host_env;
 mod local_environments;
 mod locale;
@@ -228,6 +229,7 @@ pub fn run() {
             diagnostics::diagnostics_snapshot,
             diagnostics::diagnostics_boot_history,
             diagnostics::diagnostics_export_support_report,
+            feature_flags::feature_flag_manifest_fetch,
             preferences::preferences_get,
             preferences::preferences_set_keyboard_shortcuts,
             preferences::preferences_set_notifications,

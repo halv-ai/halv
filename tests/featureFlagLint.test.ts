@@ -129,6 +129,29 @@ test("the registry and the harness can use the raw accessors", () => {
   assert.deepEqual(lintFeatureFlags({ files, registry, today: "2027-01-01" }), []);
 });
 
+test("only the remote off switch writes the remote state", () => {
+  const remote = {
+    path: "src/remoteFeatureFlags.ts",
+    text: "storage.setItem(REMOTE_FLAGS_STORAGE_KEY, x);\nreadRemoteFlagState(storage);\n",
+  };
+  assert.deepEqual(lintFeatureFlags({ files: [reader, remote], registry, today: "2027-01-01" }), []);
+  const elsewhere = {
+    path: "src/Other.tsx",
+    text: "readRemoteFlagState();\napplyRemoteOff(flags, NO_REMOTE_FLAGS);\nREMOTE_FLAGS_STORAGE_KEY;\n",
+  };
+  const diagnostics = lintFeatureFlags({ files: [reader, elsewhere], registry, today: "2027-01-01" });
+  assert.deepEqual(rules(diagnostics), ["direct-read", "direct-read", "direct-read", "direct-read"]);
+  assert.deepEqual(diagnostics.map((diagnostic) => diagnostic.line), [1, 2, 2, 3]);
+  const remoteOff = {
+    path: "src/remoteFeatureFlags.ts",
+    text: "applyRemoteOff(flags, remote);\n",
+  };
+  assert.deepEqual(
+    rules(lintFeatureFlags({ files: [reader, remoteOff], registry, today: "2027-01-01" })),
+    ["direct-read"],
+  );
+});
+
 test("a comment that names an accessor is not a read", () => {
   const text = "// readFeatureFlags() is internal.\n/* FEATURE_FLAGS_STORAGE_KEY\n halv.feature-flags.v1 */\nconst url = \"https://example.com//path\";\n";
   assert.deepEqual(

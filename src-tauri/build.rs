@@ -118,6 +118,7 @@ const APP_COMMANDS: &[&str] = &[
     "diagnostics_boot_history",
     "diagnostics_resource_usage",
     "diagnostics_export_support_report",
+    "feature_flag_manifest_fetch",
     "preferences_get",
     "preferences_set_keyboard_shortcuts",
     "preferences_set_notifications",
