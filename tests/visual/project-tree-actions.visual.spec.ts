@@ -630,21 +630,22 @@ async function removeWorktree(page: Page, branch: string) {
 }
 
 // A worktree whose setup and cleanup scripts both fail.
-async function openFailedCleanup(page: Page, branch: string) {
+async function openFailedCleanup(
+  page: Page,
+  branch: string,
+  cleanupOutput = "docker: container is still running",
+) {
   await openTreeWithEnvironment(page);
   await setSetupReport(page, { succeeded: false, output: "ERR_PNPM_FETCH_404" });
-  await page.evaluate(() => {
-    (window as ScriptFixtures).__harnessCleanupReport = {
-      succeeded: false,
-      output: "docker: container is still running",
-    };
-  });
+  await page.evaluate((output) => {
+    (window as ScriptFixtures).__harnessCleanupReport = { succeeded: false, output };
+  }, cleanupOutput);
   await createWorktree(page, branch);
   await page.getByRole("dialog").getByRole("button", { name: "Approve and run" }).click();
   await expect(scriptNotice(page, "setup")).toContainText("Setup failed in");
   await confirmRemoval(page, branch);
   const dialog = page.getByRole("dialog", { name: /^The cleanup script failed for / });
-  await expect(dialog.getByText("docker: container is still running")).toBeVisible();
+  await expect(dialog).toBeVisible();
   return dialog;
 }
 
@@ -663,10 +664,13 @@ test("a failed cleanup shows its output and the worktree can go without it", asy
 
 test("a kept worktree shows the failed cleanup until dismissed, next to its failed setup", async ({ page }) => {
   const dialog = await openFailedCleanup(page, "feature/kept");
+  await expect(dialog.getByText("docker: container is still running")).toBeVisible();
   await dialog.getByRole("button", { name: "Keep worktree" }).click();
   await expect(dialog).toHaveCount(0);
   const row = worktreeRow(page, "feature/kept");
   await expect(row).toHaveCount(1);
+  // The button that opened the dialog is gone. The focus goes to the row.
+  await expect(row).toBeFocused();
   await expect(row).not.toHaveClass(/project-tree-removing/);
   const cleanup = scriptNotice(page, "cleanup");
   await expect(cleanup).toHaveAttribute("role", "alert");
@@ -693,7 +697,22 @@ test("a removal without cleanup still stops on the other rules", async ({ page }
   await dialog.getByRole("button", { name: "Remove without cleanup" }).click();
   await expect(sidebar(page)).toContainText("Remove failed");
   await expect(sidebar(page)).toContainText("uncommitted changes");
-  await expect(worktreeRow(page, "feature/dirty-after")).toHaveCount(1);
+  const row = worktreeRow(page, "feature/dirty-after");
+  await expect(row).toHaveCount(1);
+  // The worktree stays, and so does the output of its failed cleanup.
+  const cleanup = scriptNotice(page, "cleanup");
+  await expect(cleanup).toContainText("The cleanup script failed for");
+  await expect(cleanup.getByText("docker: container is still running")).toBeVisible();
+  await expect(row).toBeFocused();
+});
+
+test("the output of a failed cleanup shows its hidden characters", async ({ page }) => {
+  // A right-to-left override would show "rm -rf safe" for these characters.
+  const dialog = await openFailedCleanup(page, "feature/hidden", "rm -rf \u202Eefas\r\ndone\u0007");
+  const shown = "rm -rf \\u{202E}efas\ndone\\u{7}";
+  await expect(dialog.locator("pre")).toHaveText(shown);
+  await dialog.getByRole("button", { name: "Keep worktree" }).click();
+  await expect(scriptNotice(page, "cleanup").locator("pre")).toHaveText(shown);
 });
 
 test("a failed setup stays on screen when another creation finishes", async ({ page }) => {

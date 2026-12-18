@@ -11520,7 +11520,14 @@ function App() {
         setWorktreeScriptNotices((notices) => withWorktreeScriptNotice(notices, notice));
         return false;
       }
-      await ipc.workspace.remove({ workspaceId: workspace.id, skipCleanup: true });
+      try {
+        await ipc.workspace.remove({ workspaceId: workspace.id, skipCleanup: true });
+      } catch (error) {
+        // Rust can still refuse the removal, for example for new changes.
+        // The worktree stays, so the output of its failed cleanup stays too.
+        setWorktreeScriptNotices((notices) => withWorktreeScriptNotice(notices, notice));
+        throw error;
+      }
     }
     setWorktreeScriptNotices((notices) =>
       withoutRemovedWorktree(notices, workspace.id, notice?.succeeded ? notice : null),
