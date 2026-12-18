@@ -421,8 +421,11 @@ jobs:
     name: Validate release
     # Only the public repository publishes releases, so each release comes
     # from public code.
+    # The draft, the builds and the smoke test do not wait for the Test job:
+    # the tag points to a main commit whose Test check already passed, and
+    # Test runs again in this run at the same time. The publish job needs
+    # Test, so a failed Test leaves the release a draft.
     if: github.event_name == 'repository_dispatch' && github.actor_id == '34296734' && github.repository == 'halv-ai/halv'
-    needs: test
     runs-on: ubuntu-22.04
     permissions:
       contents: read
@@ -430,7 +433,7 @@ jobs:
       release_sha: ${{ steps.release.outputs.release_sha }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
-      - name: Checkout tested default-branch commit
+      - name: Checkout default-branch commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -465,7 +468,7 @@ jobs:
             exit 1
           fi
           if [[ "$tag_sha" != "$release_sha" ]]; then
-            echo "Tag $TAG_NAME does not point to tested commit $release_sha."
+            echo "Tag $TAG_NAME does not point to commit $release_sha of this run."
             exit 1
           fi
 
@@ -1453,6 +1456,7 @@ jobs:
       - build-artifacts
       - prepare-release
       - smoke-signed-macos
+      - test
       - validate-release
     environment: release
     permissions:

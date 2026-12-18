@@ -236,7 +236,9 @@ Do these checks before each release:
    stable release-operator account ID and tests the captured `main` commit. It
    verifies that all three source versions and the protected tag point to that
    exact SHA. Then it creates or safely reuses one draft release in
-   `halv-ai/halv`.
+   `halv-ai/halv`. The draft, the builds, and the smoke test start without
+   waiting for the Test job of the run, which runs at the same time. The
+   publish job needs Test: when it fails, the release stays a draft.
 6. GitHub Actions checks out the exact Headroom fork commit from the public
    `halv-ai/headroom` repository, as `scripts/headroom-runtime.lock.json`
    records it. It freezes the fork natively. Then it builds macOS arm64, macOS
