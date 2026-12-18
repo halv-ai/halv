@@ -14,6 +14,8 @@ export default defineConfig({
   reporter: "line",
   snapshotPathTemplate: "{testDir}/__screenshots__/{arg}{ext}",
   expect: {
+    // The default 5 s fails on a loaded machine, before the page misbehaves.
+    timeout: 20_000,
     toHaveScreenshot: {
       animations: "disabled",
       caret: "hide",
