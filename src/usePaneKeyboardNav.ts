@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  clearPaneRegionTabIndexes,
   createPaneFocusMemory,
   focusPaneRegion,
   paneRegionLabel,
@@ -95,6 +96,7 @@ export function usePaneKeyboardNav({
       document.removeEventListener("focusin", onFocusIn, true);
       document.removeEventListener("pointerdown", clearMark, true);
       clearMark();
+      clearPaneRegionTabIndexes();
     };
   }, [clearMark, enabled]);
 

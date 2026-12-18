@@ -4,12 +4,14 @@ import test from "node:test";
 
 import {
   PANE_REGION_ORDER,
+  clearPaneRegionTabIndexes,
   isPaneRegionKind,
   nextPaneRegionIndex,
   orderPaneRegions,
   type PaneRegionKind,
 } from "../src/paneRegions.ts";
 import {
+  acceptsBareFunctionKey,
   formatShortcut,
   findShortcutConflict,
   shortcutConflict,
@@ -185,4 +187,47 @@ test("the region commands are in the palette registry behind the flag", () => {
   );
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   assert.match(app, /commandsForFlags\(commandRegistryWithCustomPrompts\(customPrompts\), featureFlags\)/);
+});
+
+test("only the actions that start on a bare function key take one (#1932)", () => {
+  const byId = (id: string) => shortcutDefinitions.find((definition) => definition.id === id)!;
+  assert.equal(acceptsBareFunctionKey(byId(NEXT)), true);
+  assert.equal(acceptsBareFunctionKey(byId(PREVIOUS)), true);
+  assert.equal(acceptsBareFunctionKey(byId("task.new")), false);
+  assert.deepEqual(
+    shortcutDefinitions.filter(acceptsBareFunctionKey).map((definition) => definition.id),
+    [NEXT, PREVIOUS],
+  );
+  // A bare F key saved for another action does not apply, so it neither
+  // fires nor shows in the sidebar once the flag is off.
+  for (const binding of ["f8", "shift+f8", "f1", "f12"]) {
+    assert.equal(shortcutForAction("task.new", { "task.new": binding }, "MacIntel"), "mod+n");
+  }
+  assert.equal(
+    shortcutForAction("task.new", { "task.new": "mod+f8" }, "MacIntel"),
+    "mod+f8",
+  );
+  assert.equal(shortcutForAction(NEXT, { [NEXT]: "f8" }, "MacIntel"), "f8");
+  assert.equal(shortcutForAction(PREVIOUS, { [PREVIOUS]: "shift+f8" }, "Win32"), "shift+f8");
+});
+
+test("turning the feature off takes back the tabindex it gave to regions (#1932)", () => {
+  const element = (attributes: Record<string, string>) => {
+    const values = new Map(Object.entries(attributes));
+    return {
+      values,
+      removeAttribute: (name: string) => values.delete(name),
+    };
+  };
+  const given = element({ tabindex: "-1", "data-pane-region-tabindex": "" });
+  const own = element({ tabindex: "-1" });
+  const root = {
+    querySelectorAll: (selector: string) => {
+      assert.equal(selector, "[data-pane-region-tabindex]");
+      return [given, own].filter((item) => item.values.has("data-pane-region-tabindex"));
+    },
+  };
+  clearPaneRegionTabIndexes(root as unknown as ParentNode);
+  assert.equal(given.values.size, 0);
+  assert.equal(own.values.get("tabindex"), "-1");
 });
