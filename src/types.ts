@@ -1042,6 +1042,11 @@ export type QueuedMessage = {
    * message in the composer, so it cannot go back there.
    */
   editableText?: string;
+  /**
+   * The first message of a new conversation, kept here after its send failed
+   * while the composer held newer input. The next send puts it first.
+   */
+  failedFirstSend?: boolean;
 };
 
 export type StoredMessage = {

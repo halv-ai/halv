@@ -118,6 +118,8 @@ type ChatComposerProps = {
   stopAndRevertAvailable: boolean;
   stopRequested: boolean;
   queuedMessages: QueuedMessage[];
+  /** The queue waits for the user to send again after a failed first send. */
+  queueHeld?: boolean;
   focusSignal: number;
   dictationSignal: number;
   dictationShortcut: string;
@@ -464,6 +466,7 @@ export function ChatComposer({
   stopAndRevertAvailable,
   stopRequested,
   queuedMessages,
+  queueHeld = false,
   focusSignal,
   dictationSignal,
   dictationShortcut,
@@ -1916,9 +1919,11 @@ export function ChatComposer({
               ))}
             </div>
             <div className="px-1 text-meta text-content-muted">
-              {t(
-                "Sends after the current response. Press Esc to stop and continue with the next item.",
-              )}
+              {queueHeld
+                ? t("The first message did not send. The queue waits until you send again.")
+                : t(
+                    "Sends after the current response. Press Esc to stop and continue with the next item.",
+                  )}
             </div>
           </div>
         ) : null}

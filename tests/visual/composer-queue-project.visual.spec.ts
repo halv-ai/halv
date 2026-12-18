@@ -20,6 +20,9 @@ type Sent = {
   workflowMode: string | null;
 };
 
+const HELD_QUEUE_NOTE = "The first message did not send. The queue waits until you send again.";
+const RUNNING_QUEUE_NOTE = /^Sends after the current response/;
+
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
@@ -342,8 +345,11 @@ test("a failed first message comes back to the composer, and the queued message 
     approvalPolicyOverride: "on_failure",
   });
   await expect(page.getByText("second task", { exact: true })).toHaveCount(1);
+  await expect(page.getByText(HELD_QUEUE_NOTE)).toBeVisible();
+  await expect(page.getByText(RUNNING_QUEUE_NOTE)).toHaveCount(0);
 
   await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(page.getByText(HELD_QUEUE_NOTE)).toHaveCount(0);
   // The queued message goes out after the reply to the resent first message.
   await expect
     .poll(sentTexts, { timeout: 20_000 })
@@ -375,12 +381,17 @@ test("text typed after queuing stays in the composer when the first message fail
   });
   await expect(composer(page)).toHaveValue("still typing");
   await expect.poll(stored).toMatchObject({ draft: "still typing" });
+  // The first message waits at the head of the queue instead of being lost.
+  await expect(page.getByText("first task", { exact: true })).toHaveCount(1);
   await expect(page.getByText("second task", { exact: true })).toHaveCount(1);
+  await expect(page.getByText(HELD_QUEUE_NOTE)).toBeVisible();
 
   await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(composer(page)).toHaveValue("");
   await expect
-    .poll(sentTexts, { timeout: 20_000 })
-    .toEqual(["first task", "still typing", "second task"]);
+    .poll(sentTexts, { timeout: 30_000 })
+    .toEqual(["first task", "first task", "still typing", "second task"]);
+  await expect(page.getByText(HELD_QUEUE_NOTE)).toHaveCount(0);
 });
 
 test("Enter sends a message that ends with a mention and a space", async ({ page }) => {
