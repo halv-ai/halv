@@ -37,7 +37,7 @@ export function ReceiptShareDialog({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (canvas) {
-      drawReceiptCard(canvas, receipt, receiptThemeFromDocument());
+      drawReceiptCard(canvas, receipt, receiptThemeFromDocument(canvas));
     }
   }, [receipt]);
 
@@ -151,7 +151,7 @@ export function ReceiptShareDialog({
           <div className="overflow-hidden rounded-lg border border-surface-border/30 bg-surface-base">
             <canvas
               aria-label={t("Savings receipt preview")}
-              className="block h-auto max-w-full"
+              className="receipt-palette block h-auto max-w-full"
               ref={canvasRef}
               role="img"
             />
@@ -202,8 +202,8 @@ export function ReceiptShareDialog({
   );
 }
 
-export function receiptThemeFromDocument(): ReceiptTheme {
-  const styles = window.getComputedStyle(document.documentElement);
+export function receiptThemeFromDocument(canvas: HTMLCanvasElement): ReceiptTheme {
+  const styles = window.getComputedStyle(canvas);
   const dark = document.documentElement.classList.contains("dark");
   return {
     accent: cssRgb(styles.getPropertyValue("--accent")),

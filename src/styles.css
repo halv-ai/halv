@@ -32,6 +32,7 @@
   .settings-chat-connection { align-items: flex-start; flex-direction: column; gap: 12px; }
 }
 
+[data-custom-theme] canvas.receipt-palette,
 :root {
 
   /* Type sizes use the 14 px design grid and scale with the root. */
@@ -147,6 +148,7 @@
   --terminal-ansi-bright-white: 255 255 255;
 }
 
+.dark[data-custom-theme] canvas.receipt-palette,
 .dark {
   color-scheme: dark;
   --surface-base: 15 14 10;

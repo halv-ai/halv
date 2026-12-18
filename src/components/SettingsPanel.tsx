@@ -58,6 +58,7 @@ import {
   type TierAgentAssignment,
 } from "../taskRouting";
 import { cloudAccess } from "../halvCloud.ts";
+import { CustomThemes, type CustomThemesProps } from "./CustomThemes";
 import { themePreferences, type ThemePreference } from "../theme";
 import { localeDefinitions } from "../i18n/config";
 import type { LanguagePreference } from "../i18n/language";
@@ -122,6 +123,7 @@ type SettingsPanelProps = {
   savingsTotals: SavingsTotals | null;
   todaySavings: SavingsToday | null;
   languagePreference: LanguagePreference;
+  customThemes?: CustomThemesProps;
   themePreference: ThemePreference;
   onClose: () => void;
   onLanguageChange: (language: LanguagePreference) => void;
@@ -161,6 +163,7 @@ export function SettingsPanel({
   todaySavings,
   languagePreference,
   themePreference,
+  customThemes,
   onClose,
   onLanguageChange,
   onThemeChange,
@@ -2682,9 +2685,9 @@ export function SettingsPanel({
             <div className="inline-flex rounded-md border border-surface-border/30 bg-surface-raised/65 p-1">
               {themePreferences.map((theme) => (
                 <button
-                  aria-pressed={themePreference === theme}
+                  aria-pressed={!customThemes?.library.activeId && themePreference === theme}
                   className={`rounded px-3 py-1.5 text-sm capitalize transition-colors duration-150 ${
-                    themePreference === theme
+                    !customThemes?.library.activeId && themePreference === theme
                       ? "bg-accent text-accent-contrast"
                       : "text-content-secondary hover:bg-surface-panel hover:text-content-primary"
                   }`}
@@ -2696,6 +2699,7 @@ export function SettingsPanel({
                 </button>
               ))}
             </div>
+            {customThemes && <CustomThemes {...customThemes} />}
           </section>
 
           <section

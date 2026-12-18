@@ -1,6 +1,9 @@
 import "./freshStateBoot";
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { applyDocumentTheme, readThemePreference } from "./theme";
+import { readThemes } from "./customThemes";
+import { featureFlagStore } from "./featureFlags";
 import App from "./App";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import {
@@ -26,6 +29,12 @@ if (onboardingReplayEnabled()) {
   } catch {
     // Development replay still works in memory when storage is unavailable.
   }
+}
+
+const library = readThemes(featureFlagStore.getSnapshot().customThemes);
+const activeTheme = library.themes.find(theme => theme.id === library.activeId);
+if (activeTheme) {
+  applyDocumentTheme(readThemePreference(), activeTheme.appearance, activeTheme);
 }
 
 // Size the root before the first paint, so rem text does not jump.

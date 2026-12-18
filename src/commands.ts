@@ -959,6 +959,17 @@ export const commandRegistry: CommandRegistryEntry[] = [
       featureFlagStore.toggle("paneKeyboardNav");
     },
   },
+  {
+    id: "labs.custom_themes",
+    name: "labs-custom-themes",
+    argsHint: "",
+    description: "Turn custom themes on or off.",
+    category: "Labs",
+    keywords: ["labs", "experimental", "themes", "colors", "palette"],
+    handler() {
+      featureFlagStore.toggle("customThemes");
+    },
+  },
 ];
 
 export function commandDescriptionLabel(
@@ -1062,6 +1073,8 @@ export function commandDescriptionLabel(
       return t("Turn shell tabs on or off.");
     case "Turn the phone remote on or off.":
       return t("Turn the phone remote on or off.");
+    case "Turn custom themes on or off.":
+      return t("Turn custom themes on or off.");
     case "Show or hide Codex terminal usage limit notices.":
       return t("Show or hide Codex terminal usage limit notices.");
     case "Open a Halv chat from New agent here, with a manual continue after a usage limit.":

@@ -1,0 +1,199 @@
+export const CUSTOM_THEMES_KEY = "halv.custom-themes.v1";
+export const NAME_LIMIT = 48;
+
+const tokens = [
+  "surface-base", "surface-panel", "surface-raised", "surface-sunken", "surface-glass",
+  "surface-border", "line-strong", "content-primary", "content-secondary", "content-muted",
+  "content-inverse", "accent", "accent-strong", "accent-muted", "accent-contrast", "focus-ring",
+  "danger", "danger-surface", "warning", "warning-surface", "add", "add-bg", "del", "del-bg",
+  "code-bg", "code-header", "preview-canvas", "syntax-fg", "syntax-comment", "syntax-keyword",
+  "syntax-string", "syntax-number", "syntax-title", "syntax-params", "syntax-meta", "shadow-color",
+  "terminal-background", "terminal-foreground", "terminal-cursor", "terminal-selection",
+  "terminal-selection-foreground", "agent-question", "agent-working", "agent-done",
+  "terminal-ansi-black", "terminal-ansi-red", "terminal-ansi-green", "terminal-ansi-yellow",
+  "terminal-ansi-blue", "terminal-ansi-magenta", "terminal-ansi-cyan", "terminal-ansi-white",
+  "terminal-ansi-bright-black", "terminal-ansi-bright-red", "terminal-ansi-bright-green",
+  "terminal-ansi-bright-yellow", "terminal-ansi-bright-blue", "terminal-ansi-bright-magenta",
+  "terminal-ansi-bright-cyan", "terminal-ansi-bright-white",
+  "agent-unverifiable", "agent-failed", "agent-idle",
+] as const;
+type Token = typeof tokens[number];
+type Colors = Record<Token, string>;
+
+export interface CustomTheme {
+  id: string;
+  name: string;
+  appearance: "light" | "dark";
+  canvas: string;
+  accent: string;
+  colors?: Partial<Colors>;
+}
+
+export interface ThemeLibrary {
+  themes: CustomTheme[];
+  activeId: string | null;
+}
+
+function object(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+export function hex(value: unknown): string | null {
+  if (typeof value !== "string" || !/^#[\da-f]{3}([\da-f]{3})?$/i.test(value)) return null;
+  return value.length === 4 ? value.replace(/[\da-f]/gi, digit => digit + digit) : value;
+}
+
+function validate(value: unknown): CustomTheme | null {
+  if (!object(value)) return null;
+  const { id, name, appearance, canvas, accent, colors } = value;
+  if (typeof id !== "string" || !/^[a-z0-9_-]{1,80}$/i.test(id) ||
+      typeof name !== "string" || !name.trim() || name.length > NAME_LIMIT ||
+      (appearance !== "light" && appearance !== "dark") ||
+      typeof canvas !== "string" || !hex(canvas) || typeof accent !== "string" || !hex(accent)) return null;
+  const theme: CustomTheme = { id, name: name.trim(), appearance, canvas, accent };
+  if (colors !== undefined) {
+    if (!object(colors)) return null;
+    for (const token of tokens) {
+      const color = colors[token];
+      if (color === undefined) continue;
+      if (typeof color !== "string" || !hex(color)) return null;
+      (theme.colors ??= {})[token] = color;
+    }
+  }
+  return theme;
+}
+
+export function importTheme(json: string): CustomTheme {
+  const theme = validate(JSON.parse(json));
+  if (!theme) throw new Error("Invalid theme name, appearance, ID or hex color.");
+  return theme;
+}
+
+export function exportTheme(theme: CustomTheme): string {
+  return JSON.stringify(validate(theme), null, 2);
+}
+
+export function readThemes(enabled: boolean, storage?: Pick<Storage, "getItem">): ThemeLibrary {
+  const empty = { themes: [], activeId: null };
+  if (!enabled) return empty;
+  try {
+    const data: unknown = JSON.parse((storage ?? window.localStorage).getItem(CUSTOM_THEMES_KEY) ?? "null");
+    if (!object(data) || !Array.isArray(data.themes)) return empty;
+    const themes: CustomTheme[] = [];
+    const ids = new Set<string>();
+    for (const item of data.themes) {
+      const theme = validate(item);
+      if (!theme || ids.has(theme.id)) return empty;
+      themes.push(theme);
+      ids.add(theme.id);
+    }
+    const activeId = typeof data.activeId === "string" && ids.has(data.activeId) ? data.activeId : null;
+    return { themes, activeId };
+  } catch {
+    return empty;
+  }
+}
+
+function channels(color: string) {
+  const full = hex(color)!;
+  return [1, 3, 5].map(i => parseInt(full.slice(i, i + 2), 16));
+}
+
+function mix(base: string, target: string, weight: number) {
+  const end = channels(target);
+  return "#" + channels(base).map((start, i) =>
+    Math.round(start + (end[i] - start) * weight).toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+function luminance(color: string) {
+  const [r, g, b] = channels(color).map(c => {
+    const v = c / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export function contrast(a: string, b: string) {
+  const x = luminance(a) + 0.05;
+  const y = luminance(b) + 0.05;
+  return Math.max(x, y) / Math.min(x, y);
+}
+
+function readable(background: string, color: string, ratio = 4.5) {
+  const end = contrast(background, "#fff") > contrast(background, "#000") ? "#fff" : "#000";
+  for (let i = 0; i < 20; i++) {
+    const candidate = mix(color, end, i / 20);
+    if (contrast(background, candidate) >= ratio) return candidate;
+  }
+  return end;
+}
+
+export function deriveColors(theme: CustomTheme): Colors {
+  const { colors = {} } = theme;
+  const base = colors["surface-base"] ?? theme.canvas;
+  const accent = colors.accent ?? theme.accent;
+  const dark = theme.appearance === "dark";
+  const panel = colors["surface-panel"] ?? mix(base, "#fff", dark ? 0.04 : 0.3);
+  const sunken = colors["surface-sunken"] ?? mix(base, "#000", dark ? 0.2 : 0.05);
+  const text = colors["content-primary"] ?? readable(base, base, 12);
+  const secondary = readable(base, base, 7);
+  const muted = readable(base, base);
+  const strong = readable(base, accent);
+  const terminal = colors["terminal-background"] ?? sunken;
+  const ink = colors["terminal-foreground"] ?? readable(terminal, text);
+  const ansi = (color: string, bright = false) =>
+    readable(terminal, mix(color, accent, 0.08), bright ? 7 : 4.5);
+  const red = readable(base, "#dc2626");
+  const green = readable(base, "#059669");
+  const amber = readable(base, "#d97706");
+  return {
+    "surface-base": base, "surface-panel": panel, "surface-glass": panel,
+    "surface-raised": mix(base, "#fff", dark ? 0.09 : 0.75), "surface-sunken": sunken,
+    "surface-border": mix(base, text, 0.55), "line-strong": mix(base, text, 0.65),
+    "content-primary": text, "content-secondary": secondary, "content-muted": muted,
+    "content-inverse": readable(text, base), accent, "accent-strong": strong,
+    "accent-muted": mix(base, accent, 0.2), "accent-contrast": readable(accent, accent, 12),
+    "focus-ring": readable(base, accent, 3),
+    danger: red, "danger-surface": mix(base, red, 0.12), warning: amber,
+    "warning-surface": mix(base, amber, 0.12), add: green, "add-bg": mix(base, green, 0.12),
+    del: red, "del-bg": mix(base, red, 0.12),
+    "code-bg": sunken, "code-header": panel, "preview-canvas": sunken,
+    "syntax-fg": text, "syntax-comment": muted, "syntax-keyword": strong,
+    "syntax-string": green, "syntax-number": amber, "syntax-title": text,
+    "syntax-params": secondary, "syntax-meta": muted, "shadow-color": mix(base, "#000", 0.8),
+    "terminal-background": terminal, "terminal-foreground": ink,
+    "terminal-cursor": readable(terminal, accent, 3), "terminal-selection": accent,
+    "terminal-selection-foreground": readable(mix(terminal, colors["terminal-selection"] ?? accent, 0.4), ink),
+    "terminal-ansi-black": mix(terminal, "#000", 0.8),
+    "terminal-ansi-red": ansi("#dc2626"),
+    "terminal-ansi-green": ansi("#059669"),
+    "terminal-ansi-yellow": ansi("#d97706"),
+    "terminal-ansi-blue": ansi("#2563eb"),
+    "terminal-ansi-magenta": ansi("#c026d3"),
+    "terminal-ansi-cyan": ansi("#0891b2"),
+    "terminal-ansi-white": mix(terminal, "#fff", 0.8),
+    "terminal-ansi-bright-black": mix(terminal, ink, 0.55),
+    "terminal-ansi-bright-red": ansi("#fb7185", true),
+    "terminal-ansi-bright-green": ansi("#34d399", true),
+    "terminal-ansi-bright-yellow": ansi("#fbbf24", true),
+    "terminal-ansi-bright-blue": ansi("#60a5fa", true),
+    "terminal-ansi-bright-magenta": ansi("#e879f9", true),
+    "terminal-ansi-bright-cyan": ansi("#22d3ee", true),
+    "terminal-ansi-bright-white": mix(terminal, "#fff", 0.97),
+    "agent-question": readable(base, "#ea580c", 3), "agent-working": amber,
+    "agent-done": green, "agent-unverifiable": amber, "agent-failed": red, "agent-idle": muted,
+    ...colors,
+  };
+}
+
+export function applyPalette(root: HTMLElement, theme?: CustomTheme) {
+  if (!theme && !root.hasAttribute("data-custom-theme")) return;
+  const colors = theme && deriveColors(theme);
+  for (const token of tokens) {
+    if (colors) root.style.setProperty("--" + token, channels(colors[token]).join(" "));
+    else root.style.removeProperty("--" + token);
+  }
+  if (theme) root.dataset.customTheme = theme.id;
+  else delete root.dataset.customTheme;
+}

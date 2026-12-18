@@ -140,6 +140,7 @@ export function deriveTerminalPalette(tokens: TerminalCssTokens): TerminalPalett
 
 export function readTerminalPalette(
   style: Pick<CSSStyleDeclaration, "getPropertyValue">,
+  customTheme = false,
 ) {
   const tokens = Object.fromEntries(
     Object.entries(TERMINAL_CSS_TOKEN_NAMES).map(([name, cssName]) => [
@@ -147,7 +148,11 @@ export function readTerminalPalette(
       style.getPropertyValue(cssName),
     ]),
   ) as TerminalCssTokens;
-  return deriveTerminalPalette(tokens);
+  const palette = deriveTerminalPalette(tokens);
+  if (customTheme) {
+    palette.selectionForeground = `rgb(${normalizedRgbToken(tokens.selectionForeground, "selectionForeground")})`;
+  }
+  return palette;
 }
 
 export function eventsAfterTerminalSnapshot<T extends { sequence: number }>(
