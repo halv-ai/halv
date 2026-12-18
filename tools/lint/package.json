@@ -1,0 +1,12 @@
+{
+  "name": "halv-lint",
+  "private": true,
+  "type": "module",
+  "description": "Type-aware ESLint for the Halv frontend. It has its own TypeScript 6 because typescript-eslint cannot read TypeScript 7 yet; the app still builds with TypeScript 7.",
+  "devDependencies": {
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0"
+  }
+}

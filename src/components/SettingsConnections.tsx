@@ -156,7 +156,6 @@ export function SettingsConnections(props: Props) {
     onWalletAddRequestHandled?.();
     void walletSignIn.start(walletAddRequest.provider, walletAddRequest.target);
     // The request starts once the probe is ready.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, probe, walletAddRequest, walletSignIn.busy]);
 
   async function connect(agent: ConnectableAgent) {

@@ -927,7 +927,6 @@ export function TerminalPanel({
     onPanesChange(open ? publishedPanes : []);
     // Session refreshes can replace descriptors without changing their content.
     // Publishing those copies would notify this panel's store subscription again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onPanesChange, open, publishedPanesKey]);
   useEffect(() => () => onPanesChange([]), [onPanesChange]);
   useEffect(() => {
@@ -986,7 +985,6 @@ export function TerminalPanel({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boundConversationId, conversationSavingsKey]);
 
   // The JEV routing dollars of the conversation, else of the session.
@@ -1333,7 +1331,6 @@ export function TerminalPanel({
       if (session) onShellOpenedOnMountRef.current?.(session);
     });
     // openTerminal reads refs and the current props.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [claimed, firstShellPending, open, refreshedKey, restoreReadyKey, storageKey]);
 
   // Reopening the app must come back to the previous live state, so saved
@@ -3549,7 +3546,6 @@ export function TerminalPanel({
     });
     return () => terminalPanelRegistry.setHandle(storageKey, claimToken, null);
     // closeFacts reads refs only.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [claimScope, claimToken, claimed, storageKey]);
 
   if (!open) return null;

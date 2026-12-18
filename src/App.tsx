@@ -1554,7 +1554,6 @@ function App() {
       void publishAgentAccounts(ticket, readAgentAccounts());
     }
     // Only a new wallet version should trigger the read.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [walletAccounts, walletVersion]);
   const [draftCredentialProfileId, setDraftCredentialProfileId] = useState<
     string | null
@@ -4270,7 +4269,6 @@ function App() {
     );
     return () => window.clearTimeout(timer);
     // The opening helpers read the latest state through their setters.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentSessionsState.entries, terminalOpeningByConversation, terminalOpeningClock]);
   const openDiffRail = useCallback((focus = false) => {
     setTerminalOpen(true);
@@ -4962,7 +4960,6 @@ function App() {
       ];
     });
     // shellTabDisplayTitle reads shellLiveTitles and t.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     closingTabKeys,
     conversations,
@@ -5046,7 +5043,6 @@ function App() {
         },
       }),
     // canReopenClosedTab reads the store, which workspaceTabsSnapshot follows.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       closedTabs,
       defaultAgentKind,
@@ -5092,7 +5088,6 @@ function App() {
       return conversation ? [conversation] : [];
     });
     // tabBodyKind reads the same inputs as the dependencies below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     closingTabKeys,
     conversations,
@@ -5413,7 +5408,6 @@ function App() {
       cancelled = true;
     };
     // The offer follows the workspace on screen only.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [importFirstUseWorkspaceId]);
 
   // With workspace tabs, the tree rows of a workspace are its open tabs in
@@ -5979,7 +5973,6 @@ function App() {
       .catch(() => undefined)
       .finally(() => setFolderScanSettled(true));
     // loadProjects reads only setters and refs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [featureFlags.projectTree, projects, projectsLoaded]);
 
   async function loadWorkspaces(
@@ -6772,7 +6765,6 @@ function App() {
   useEffect(() => {
     if (tabsOn) syncTabFacts();
     // syncTabFacts reads the refs that these lists update.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabsOn, conversations, workspaceOverview]);
   useEffect(() => {
     const nav = navigationRef.current;
@@ -6782,7 +6774,6 @@ function App() {
       tabsRestoredRef.current = false;
     }
     // navigate is stable in behavior; the flag alone drives this.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabsOn]);
 
   // The first start with the flag seeds the strips once. Then the app
@@ -6816,7 +6807,6 @@ function App() {
       setTabsReady(true);
     })();
     // The restore runs once, when the facts are complete.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     agentSessionsState.loading,
     tabsOn,
@@ -6858,7 +6848,6 @@ function App() {
   useEffect(() => {
     if (adoptionReady && !adoptionPaused) void runTerminalAdoption();
     // runTerminalAdoption reads adoptionInputRef, which follows these.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     adoptionPaused,
     adoptionReady,
@@ -6926,7 +6915,6 @@ function App() {
     }
     void openConversation(pending, { load: messagesConversationIdRef.current !== pending });
     // openConversation reads refs; the facts drive this.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabsOn, workspaceTabsSnapshot.facts]);
 
   // The visible tab can change without an open: a close, a cascade, the
@@ -6940,7 +6928,6 @@ function App() {
       navigationGeneration: beginNavigation(),
     });
     // The current conversation alone drives this.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentConversationId, tabsOn]);
 
   // The workspace on screen is the composer workspace: its project and its
@@ -6972,7 +6959,6 @@ function App() {
       };
     }
     // The selection setters are stable.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigationWorkspace, workspaceTabsSnapshot.facts, workspaces]);
 
   // A workspace notice or error is about the workspace that was on screen.

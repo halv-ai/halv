@@ -457,6 +457,98 @@ jobs:
           path: test-results/perf/**/results.json
           if-no-files-found: warn
 
+  lint:
+    name: Lint
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      # The type-aware lint holds the whole frontend program in memory.
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            tools/lint/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install lint dependencies
+        run: pnpm lint:install
+
+      - name: Test the lint tools
+        run: pnpm test:lint-tools
+
+      # Every run lints all files. ESLint's cache keys a result by the file's own
+      # content, so it would keep a caller's result after a type in another file
+      # changed, and the type-aware rules would miss the new violation.
+      - name: Lint the frontend
+        run: node tools/lint/lint.mjs --no-cache
+
+  # Judges the lint baseline of a pull request before any code of the change
+  # runs: it checks out only files, runs the guard of the base commit and reads
+  # the change's baseline as data.
+  lint-baseline:
+    name: Lint baseline
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout the lint tools of the base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+          sparse-checkout: tools/lint
+          sparse-checkout-cone-mode: true
+
+      - name: Checkout the lint baseline of this change
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: head
+          persist-credentials: false
+          sparse-checkout: |
+            tools/lint/baseline.json
+            tools/lint/baseline-guard.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      # Only the change that adds the lint tools may run without a base guard.
+      - name: Refuse new lint baseline entries
+        run: |
+          if [ -f base/tools/lint/baseline-guard.mjs ]; then
+            node base/tools/lint/baseline-guard.mjs base/tools/lint/baseline.json head/tools/lint/baseline.json
+          elif [ -e base/tools/lint ]; then
+            echo "::error::The base commit has tools/lint but no baseline guard. Restore tools/lint/baseline-guard.mjs on the base branch first."
+            exit 1
+          else
+            echo "The base commit has no lint tools yet, so this change sets them up. Checking that its baseline is well formed."
+            node head/tools/lint/baseline-guard.mjs head/tools/lint/baseline.json head/tools/lint/baseline.json
+          fi
+
   validate-release:
     name: Validate release
     # Only the public repository publishes releases, so each release comes
