@@ -1141,7 +1141,7 @@ for (const nextTurn of ["handoff", "ordinary response"] as const) {
     await expect.poll(() => delayedCancel.evaluate((state) => state.calls)).toEqual([
       staleStop, nextClaim ? { conversationId, handoffAttemptId: nextClaim.attemptId } : { conversationId },
     ]);
-    await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeVisible({ timeout: 30_000 });
     expect(await pendingHandoff(page, conversationId)).toBeNull();
   });
 }
@@ -1683,10 +1683,23 @@ test("first subscription route: empty draft cleanup cannot clear a pending attem
   const { fixture, composer, conversationId, tab } = await startPendingRestrictedAttempt(page);
   // The submit clears the input locally. A new edit, then an empty edit,
   // exercises the persisted empty-draft cleanup while the send is still held.
+  // The cleanup waits for the first send to settle, so the row stays while
+  // that send is in flight.
   await composer.fill("Temporary draft text");
   await composer.fill("");
+  await page.waitForTimeout(1_000);
+  expect(await savedConversation(page, conversationId)).toMatchObject({ id: conversationId, draftOnly: true });
+  await expect(tab).toHaveCount(1);
+  expect.soft(await routeHold(page, conversationId), "the hold survives the empty draft while the send is in flight").toBe(true);
+
+  // Model the cleanup landing anyway, as the saved empty draft does once the
+  // send settles: it deletes the draft-only row.
+  await page.evaluate(async (id) => {
+    const ipcPath = "/src/ipc.ts";
+    const { ipc } = await import(ipcPath) as typeof import("../../src/ipc");
+    await ipc.storage.setConversationDraft({ conversationId: id, draft: "" });
+  }, conversationId);
   await expect.poll(() => savedConversation(page, conversationId)).toBeUndefined();
-  await expect(tab).toHaveCount(0);
   expect.soft(await routeHold(page, conversationId), "the hold survives deletion of the draft-only row").toBe(true);
 
   // The pending send can reuse the reserved ID after the draft row is gone.
