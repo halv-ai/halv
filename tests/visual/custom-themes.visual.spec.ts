@@ -92,3 +92,56 @@ test("an imported palette with invisible text overrides opens legible and saves"
   const primary = await page.locator("html").evaluate(root => getComputedStyle(root).getPropertyValue("--content-primary").trim());
   expect(primary).not.toBe("16 40 64");
 });
+
+test("the canvas note matches the adjusted preview and clears for an unchanged color", async ({ page }) => {
+  await openVisualState(page, "agent-status-light", "flags=customThemes");
+  const section = await preferences(page);
+  await section.getByText("New theme").click();
+  await section.getByLabel("Appearance").selectOption("dark");
+  const canvas = section.getByLabel("Canvas", { exact: true });
+  await canvas.fill("#777777");
+  const note = section.getByText("Applied as #7e7e7e to keep text readable.");
+  await expect(note).toBeVisible();
+  await expect(canvas).toHaveValue("#777777");
+  await expect(section.getByText(/^Preview/)).toHaveCSS("background-color", "rgb(126, 126, 126)");
+  await canvas.fill("#102840");
+  await expect(note).toHaveCount(0);
+});
+
+test("a full library refuses additions but still allows edits", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("halv.custom-themes.v1", JSON.stringify({
+    activeId: null,
+    themes: Array.from({ length: 50 }, (_, i) => ({
+      id: String(i), name: "Theme " + i, appearance: "dark", canvas: "#102840", accent: "#65e0cf",
+    })),
+  })));
+  await openVisualState(page, "agent-status-light", "flags=customThemes");
+  const section = await preferences(page);
+  for (const name of ["New theme", "Duplicate", "Import JSON"]) {
+    await section.getByRole("button", { name, exact: true }).first().click();
+    await expect(section.getByRole("status")).toContainText("You can save up to 50 themes.");
+    await expect(section.getByLabel("Theme name")).toHaveCount(0);
+    await expect(section.getByLabel("Theme JSON")).toHaveCount(0);
+  }
+  await section.getByRole("button", { name: "Edit", exact: true }).first().click();
+  await expect(section.getByLabel("Theme name")).toHaveValue("Theme 0");
+});
+
+test("a failed write leaves the palette active with a restart warning", async ({ page }) => {
+  await openVisualState(page, "agent-status-light", "flags=customThemes");
+  const section = await preferences(page);
+  await page.evaluate(() => {
+    const write = localStorage.setItem.bind(localStorage);
+    Object.defineProperty(localStorage, "setItem", {
+      value(key: string, value: string) {
+        if (key === "halv.custom-themes.v1") throw new DOMException("Full", "QuotaExceededError");
+        write(key, value);
+      },
+    });
+  });
+  await section.getByText("New theme").click();
+  await section.getByLabel("Theme name").fill("Temporary");
+  await section.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(section.getByRole("button", { name: "Temporary" })).toHaveAttribute("aria-pressed", "true");
+  await expect(section.getByRole("status")).toHaveText("The palette could not be saved and will be lost on restart.");
+});

@@ -2688,5 +2688,8 @@
   "Turn F6 focus navigation between window regions on or off.": "开启或关闭在窗口区域之间用 F6 移动焦点。",
   "Some colors are below the WCAG AA contrast:": "部分颜色低于 WCAG AA 对比度：",
   "{color} on {background}: {ratio}:1, needs {minimum}:1": "{background} 上的 {color}：{ratio}:1，需要 {minimum}:1",
-  "Save stays off until every pair passes.": "所有配对达标前无法保存。"
+  "Save stays off until every pair passes.": "所有配对达标前无法保存。",
+  "You can save up to {limit} themes. Delete one to add another.": "最多可保存 {limit} 个主题。请先删除一个再添加新主题。",
+  "Applied as {color} to keep text readable.": "已调整为 {color}，以确保文字清晰易读。",
+  "The palette could not be saved and will be lost on restart.": "无法保存调色板，重启后将丢失。"
 }

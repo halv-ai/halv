@@ -2688,5 +2688,8 @@
   "Turn F6 focus navigation between window regions on or off.": "Activa o desactiva la navegación del foco con F6 entre las regiones de la ventana.",
   "Some colors are below the WCAG AA contrast:": "Algunos colores están por debajo del contraste WCAG AA:",
   "{color} on {background}: {ratio}:1, needs {minimum}:1": "{color} sobre {background}: {ratio}:1, necesita {minimum}:1",
-  "Save stays off until every pair passes.": "Guardar sigue desactivado hasta que todos los pares cumplan."
+  "Save stays off until every pair passes.": "Guardar sigue desactivado hasta que todos los pares cumplan.",
+  "You can save up to {limit} themes. Delete one to add another.": "Puedes guardar hasta {limit} temas. Elimina uno para añadir otro.",
+  "Applied as {color} to keep text readable.": "Se aplicó {color} para que el texto siga siendo legible.",
+  "The palette could not be saved and will be lost on restart.": "No se pudo guardar la paleta y se perderá al reiniciar."
 }

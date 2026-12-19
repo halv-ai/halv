@@ -2688,5 +2688,8 @@
   "Turn F6 focus navigation between window regions on or off.": "F6으로 창 영역 사이를 이동하는 포커스 탐색을 켜거나 끕니다.",
   "Some colors are below the WCAG AA contrast:": "일부 색상이 WCAG AA 대비 기준보다 낮습니다:",
   "{color} on {background}: {ratio}:1, needs {minimum}:1": "{background} 위의 {color}: {ratio}:1, 필요 {minimum}:1",
-  "Save stays off until every pair passes.": "모든 조합이 기준을 통과할 때까지 저장할 수 없습니다."
+  "Save stays off until every pair passes.": "모든 조합이 기준을 통과할 때까지 저장할 수 없습니다.",
+  "You can save up to {limit} themes. Delete one to add another.": "테마는 최대 {limit}개까지 저장할 수 있습니다. 새 테마를 추가하려면 기존 테마를 하나 삭제하세요.",
+  "Applied as {color} to keep text readable.": "텍스트가 잘 보이도록 {color} 색상을 적용했습니다.",
+  "The palette could not be saved and will be lost on restart.": "팔레트를 저장하지 못했습니다. 다시 시작하면 팔레트가 사라집니다."
 }

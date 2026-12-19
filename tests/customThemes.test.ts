@@ -3,8 +3,8 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { readTerminalPalette } from "../src/terminalSurface.ts";
 import {
-  applyPalette, contrast, CONTRAST_CHECKS, contrastIssues, CUSTOM_THEMES_KEY, deriveColors, exportTheme, hex,
-  importTheme, NAME_LIMIT, readThemes, type CustomTheme,
+  adjustedCanvas, applyPalette, canAddTheme, contrast, CONTRAST_CHECKS, contrastIssues, CUSTOM_THEMES_KEY, deriveColors, exportTheme, hex,
+  IMPORT_LIMIT, importTheme, NAME_LIMIT, readThemes, THEME_LIMIT, writeThemes, type CustomTheme,
 } from "../src/customThemes.ts";
 
 const ocean: CustomTheme = {
@@ -22,6 +22,55 @@ test("import accepts only named themes and plain RGB hex colors", () => {
     assert.throws(() => importTheme(JSON.stringify({ ...ocean, ...patch })));
   }
   assert.throws(() => importTheme("{"));
+});
+
+test("import rejects oversized JSON before parsing", () => {
+  const json = JSON.stringify(ocean).padEnd(IMPORT_LIMIT);
+  assert.deepEqual(importTheme(json), ocean);
+  assert.throws(() => importTheme(json + " "), /Invalid theme/);
+  assert.throws(() => importTheme(json + "{"), /Invalid theme/);
+});
+
+test("only an automatically adjusted canvas needs a contrast note", () => {
+  const mid = { ...ocean, canvas: "#777777" };
+  assert.equal(adjustedCanvas(mid), "#7e7e7e");
+  assert.equal(adjustedCanvas(ocean), null);
+  assert.equal(adjustedCanvas({ ...mid, colors: { "surface-base": "#123" } }), null);
+});
+
+test("storage recovery keeps the first valid copy and later valid themes", () => {
+  const other = { ...ocean, id: "other" };
+  const themes = [null, ocean, { ...ocean, name: "Duplicate" }, { id: "broken" }, other];
+  for (const activeId of ["other", "broken"]) {
+    const library = readThemes(true, { getItem: () => JSON.stringify({ themes, activeId }) });
+    assert.deepEqual(library.themes, [ocean, other]);
+    assert.equal(library.activeId, activeId === "broken" ? null : activeId);
+  }
+});
+
+test("unreadable stored themes remain editable but are inactive on startup", () => {
+  const colors = { "surface-base": "#777", "surface-raised": "#fff", "surface-sunken": "#000" };
+  const themes = [{ ...ocean, colors }];
+  const library = readThemes(true, { getItem: () => JSON.stringify({ themes, activeId: ocean.id }) });
+  assert.deepEqual(library, { themes, activeId: null });
+});
+
+test("the library accepts the fiftieth theme and refuses the next one", () => {
+  assert.equal(THEME_LIMIT, 50);
+  const themes = Array.from({ length: 51 }, (_, i) => ({ ...ocean, id: String(i) }));
+  assert.equal(canAddTheme(themes.slice(0, 49)), true);
+  assert.equal(canAddTheme(themes.slice(0, 50)), false);
+  const library = readThemes(true, { getItem: () => JSON.stringify({ themes, activeId: "50" }) });
+  assert.deepEqual(library, { themes: themes.slice(0, 50), activeId: null });
+});
+
+test("a quota failure is reported and the session library can be saved again", () => {
+  const library = { themes: [ocean], activeId: ocean.id };
+  assert.equal(writeThemes(library, { setItem() { throw new Error("quota"); } }), false);
+  assert.equal(writeThemes(library, { setItem(key, value) {
+    assert.equal(key, CUSTOM_THEMES_KEY);
+    assert.deepEqual(JSON.parse(value), { themes: [ocean], activeId: ocean.id });
+  } }), true);
 });
 
 test("export keeps only the source colors and recognized overrides", () => {
@@ -112,7 +161,7 @@ test("disabled themes never read storage and corrupt storage restores built-ins"
   assert.deepEqual(readThemes(false, storage), empty);
   assert.equal(reads, 0);
   assert.deepEqual(readThemes(true, storage), empty);
-  for (const raw of [null, "{", "[]", '{"themes":[null]}', JSON.stringify({ themes: [ocean, ocean] })]) {
+  for (const raw of [null, "{", "[]", '{"themes":[null]}']) {
     assert.deepEqual(readThemes(true, { getItem: () => raw }), empty);
   }
   const library = { themes: [ocean], activeId: ocean.id };
