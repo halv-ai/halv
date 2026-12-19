@@ -668,6 +668,11 @@ jobs:
       - name: Install Chromium
         run: pnpm exec playwright install chromium
 
+      # Some specs also check the WebKit engine that the macOS app runs on.
+      - name: Install WebKit
+        if: github.event_name == 'push'
+        run: pnpm exec playwright install webkit
+
       # A pull request runs the agent auto-continue visual specs. The whole
       # suite runs on main. Both are split across two runners to stay inside
       # the pull request CI budget.
