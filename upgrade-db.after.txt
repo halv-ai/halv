@@ -1,0 +1,12 @@
+id|name|root_path|trust_level
+1|proj|/tmp/hq2086/proj|trusted
+id|title|pinned|draft|mode|agent_mode|project_id|title_source
+qa2086-conv-1|QA 2086 upgrade check|1|unsent draft from 1.5.0 — rascunho|chat|0|1|manual
+qa2086-conv-2|QA 2086 agent conv|0||agent|1|1|manual
+id|conversation_id|role|content|model|output_tokens|error
+qa2086-m1|qa2086-conv-1|user|Hello from the 1.5.0 profile — olá|claude-code||0
+qa2086-m2|qa2086-conv-1|assistant|Reply saved by 1.5.0 — ação ✓ zebrafish2086|claude-code|12|0
+'migrations'|count(*)
+migrations|64
+'fts'|count(*)
+fts|1

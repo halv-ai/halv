@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "runs": [
+    {
+      "bootId": "a2ccabd3980504b58133459f0ef0e15e",
+      "appVersion": "1.5.0",
+      "startedAt": "2026-12-19T12:13:17.181Z",
+      "lastAliveAt": "2026-12-19T12:13:17.181Z",
+      "shutdownAt": "2026-12-19T12:13:17.181Z",
+      "shutdownKind": "unclean",
+      "maxRssBytes": 94896128
+    },
+    {
+      "bootId": "c34e108d5f04d9241ffd3fe3b7d373b4",
+      "appVersion": "1.5.0",
+      "startedAt": "2026-12-19T12:14:04.845Z",
+      "lastAliveAt": "2026-12-19T12:14:04.845Z",
+      "shutdownAt": "2026-12-19T12:14:04.845Z",
+      "shutdownKind": "unclean",
+      "maxRssBytes": 94781440
+    },
+    {
+      "bootId": "33440ee20e7a5d9534c2212eece60142",
+      "appVersion": "1.6.1",
+      "startedAt": "2026-12-19T12:15:03.897Z",
+      "lastAliveAt": "2026-12-19T12:30:04.005Z",
+      "shutdownAt": null,
+      "shutdownKind": "running",
+      "maxRssBytes": 131317760
+    }
+  ]
+}

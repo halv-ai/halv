@@ -1,0 +1,25 @@
+09:26:18 argv=["--version"]
+09:26:18 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+09:26:18 control_request initialize
+09:26:18 argv=["auth", "status", "--text"]
+09:26:18 argv=["auth", "status", "--text"]
+09:26:25 argv=["auth", "status", "--text"]
+09:26:25 argv=["auth", "status", "--text"]
+09:26:33 argv=["auth", "status", "--text"]
+09:26:44 argv=["--version"]
+09:26:44 argv=["auth", "status", "--text"]
+09:26:44 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/hq2086n/Library/Application Support/ai.halv.qa2086/halv.sqlite3\",\"--session\",
+09:26:44 prompt QA 2086 smoke: reply with numbered blocks
+09:26:50 control_request interrupt
+09:26:50 turn stopped at block 4
+09:27:06 argv=["--version"]
+09:27:06 argv=["auth", "status", "--text"]
+09:27:06 prompt QA 2086 agent session smoke
+09:27:06 control_request interrupt
+09:27:06 turn stopped at block 1
+09:27:47 argv=["--version"]
+09:27:47 argv=["auth", "status", "--text"]
+09:27:48 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/hq2086n/Library/Application Support/ai.halv.qa2086/halv.sqlite3\",\"--session\",
+09:27:48 prompt QA 2086 agent session smoke 2
+09:28:19 control_request interrupt
+09:28:19 turn stopped at block 20

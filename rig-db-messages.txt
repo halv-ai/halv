@@ -1,0 +1,6 @@
+conversation_id|role|c|len|error|created_at
+66b00b18-425a-43c3-9163-e38edd837c05|user|QA 2086 smoke: reply with numbered block|41|0|2026-12-19T12:26:44.434679+00:00
+66b00b18-425a-43c3-9163-e38edd837c05|assistant|Block 1 of the QA reply. Block 2 of the |75|0|2026-12-19T12:26:50.319115+00:00
+66b00b18-425a-43c3-9163-e38edd837c05|user|QA 2086 agent session smoke|27|0|2026-12-19T12:27:06.472543+00:00
+c1281579-e297-4db7-9e2f-758c8467ae42|user|QA 2086 agent session smoke 2|29|0|2026-12-19T12:27:47.825673+00:00
+c1281579-e297-4db7-9e2f-758c8467ae42|assistant|Block 1 of the QA reply. Block 2 of the |485|0|2026-12-19T12:28:19.327320+00:00

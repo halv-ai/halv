@@ -1,0 +1,36 @@
+2026-12-19T12:11:32Z
+.agentes/run-1797682292126.sh: line 3: spctl: command not found
+Processing: /Users/villaca/agentes/hermes/qa-halv-753d64dc/qa-artifacts/2086-dmg/dl/Halv_1.6.1_aarch64.dmg
+The validate action worked!
+hdiutil: verify: checksum of "dl/Halv_1.6.1_aarch64.dmg" is VALID
+hdiutil: WARNING: 'hdiutil attach -nobrowse -readonly -mountpoint ...' is deprecated. Please use 'diskutil image attach --mountOptions nobrowse --readOnly --mountPoint ...' instead.
+Applications
+Halv.app
+hdiutil: WARNING: 'hdiutil detach ...' is deprecated. Please use 'diskutil eject ...' instead.
+--prepared:/Users/villaca/agentes/hermes/qa-halv-753d64dc/qa-artifacts/2086-dmg/inst/Halv.app/Contents/MacOS/halv-supervisor
+--validated:/Users/villaca/agentes/hermes/qa-halv-753d64dc/qa-artifacts/2086-dmg/inst/Halv.app/Contents/MacOS/halv-supervisor
+--prepared:/Users/villaca/agentes/hermes/qa-halv-753d64dc/qa-artifacts/2086-dmg/inst/Halv.app/Contents/MacOS/crux
+--validated:/Users/villaca/agentes/hermes/qa-halv-753d64dc/qa-artifacts/2086-dmg/inst/Halv.app/Contents/MacOS/crux
+--prepared:/Users/villaca/agentes/hermes/qa-halv-753d64dc/qa-artifacts/2086-dmg/inst/Halv.app/Contents/MacOS/rtk
+--validated:/Users/villaca/agentes/hermes/qa-halv-753d64dc/qa-artifacts/2086-dmg/inst/Halv.app/Contents/MacOS/rtk
+inst/Halv.app: valid on disk
+inst/Halv.app: satisfies its Designated Requirement
+Identifier=ai.halv.app
+CodeDirectory v=20500 size=362327 flags=0x10000(runtime) hashes=11312+7 location=embedded
+Authority=Developer ID Application: Pedro Villaca (5M27ARB5C9)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+Timestamp=19 Dec 2026 at 08:37:04
+TeamIdentifier=5M27ARB5C9
+.agentes/run-1797682292126.sh: line 10: spctl: command not found
+Processing: /Users/villaca/agentes/hermes/qa-halv-753d64dc/qa-artifacts/2086-dmg/inst/Halv.app
+The validate action worked!
+1.6.1
+ai.halv.app
+tar.gz app == dmg app
+dl/Halv_1.6.1_aarch64.dmg: accepted
+source=Notarized Developer ID
+origin=Developer ID Application: Pedro Villaca (5M27ARB5C9)
+qcheck/Halv.app: accepted
+source=Notarized Developer ID
+origin=Developer ID Application: Pedro Villaca (5M27ARB5C9)
