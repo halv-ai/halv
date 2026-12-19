@@ -126,6 +126,43 @@ test("with the flag off, nothing is marked and F6 still goes to the terminal", a
   await expect(terminal).toBeFocused();
 });
 
+test("a new profile moves between regions with F6 without turning anything on in Labs", async ({ page }) => {
+  await openTabs(page, "defaults");
+  await focusSidebar(page);
+  await page.keyboard.press("F6");
+  await expect.poll(() => focusedRegion(page)).toBe("tabs:Tab bar");
+  await expect(announcement(page)).toHaveText("Tab bar");
+  await page.keyboard.press("Shift+F6");
+  await expect.poll(() => focusedRegion(page)).toBe("sidebar:Conversation navigation");
+
+  const terminal = page.locator('[data-pane-region="main"] .xterm-helper-textarea').first();
+  await terminal.focus();
+  await page.evaluate(() => { (window as HarnessWindow).__harnessTerminalWrites = []; });
+  await page.keyboard.press("F6");
+  await expect.poll(() => focusedRegion(page)).not.toBe("main:Terminal");
+  expect(await terminalWrites(page)).toBe("");
+  await page.screenshot({ path: test.info().outputPath("defaults-f6.png") });
+});
+
+test("turning region navigation off in Labs gives F6 back to the terminal", async ({ page }) => {
+  await openTabs(page, "defaults");
+  await focusSidebar(page);
+  await page.keyboard.press("Meta+k");
+  const search = page.getByRole("combobox", { name: "Search commands" });
+  await search.fill("labs-pane-nav");
+  await page.locator("#halv-command-option-labs\\.pane_keyboard_nav").click();
+  await expect(search).toBeHidden();
+  await expect(page.locator("[data-pane-region]")).toHaveCount(0);
+  await expect(announcement(page)).toHaveCount(0);
+
+  const terminal = page.locator(".conversation-mode-stack .xterm-helper-textarea").first();
+  await terminal.focus();
+  await page.evaluate(() => { (window as HarnessWindow).__harnessTerminalWrites = []; });
+  await page.keyboard.press("F6");
+  await expect.poll(() => terminalWrites(page)).toBe(F6_SEQUENCE);
+  await expect(terminal).toBeFocused();
+});
+
 test("the composer is a region in a chat", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("halv.connectGateDismissed", "1"));
   await openVisualState(page, "chat-chatgpt-only", "flags=paneKeyboardNav");

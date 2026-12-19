@@ -40,7 +40,7 @@ const throwingStorage = {
   },
 };
 
-test("the shipped project tree and tabs are on by default, but agent chat is off", () => {
+test("the shipped project tree, tabs and region navigation are on by default, but agent chat is off", () => {
   assert.deepEqual(readFeatureFlags(memoryStorage()), {
     projectTree: true,
     workspaceTabs: true,
@@ -48,7 +48,7 @@ test("the shipped project tree and tabs are on by default, but agent chat is off
     mobileRemote: false,
     agentChat: false,
     codexTerminalLimit: false,
-    paneKeyboardNav: false,
+    paneKeyboardNav: true,
     customThemes: false,
   });
   assert.deepEqual(readFeatureFlags(null), DEFAULT_FEATURE_FLAGS);
@@ -79,7 +79,7 @@ test("corrupt or wrongly typed values give the defaults", () => {
       mobileRemote: false,
       agentChat: false,
       codexTerminalLimit: false,
-      paneKeyboardNav: false,
+      paneKeyboardNav: true,
       customThemes: false,
     },
   );
@@ -236,17 +236,33 @@ test("a Labs flag is off in a release, and only a shipped flag is on by default"
   }
 });
 
-test("a shipped flag names a release that already exists", () => {
+function nextMinorVersion(version: string) {
+  const [major, minor] = version.split(".").map(Number);
+  return `${major}.${minor + 1}.0`;
+}
+
+// The flag turns on in main before the release PR bumps the app version, so
+// the next minor release is allowed too.
+test("a shipped flag names a release that exists or is the next one", () => {
+  const latest = nextMinorVersion(appVersion);
   for (const name of FEATURE_FLAG_NAMES) {
     const flag = featureFlagDefinition(name);
     if (flag.stage !== "shipped") continue;
     assert.match(flag.shippedIn, /^\d+\.\d+\.\d+$/, name);
     assert.ok(
-      compareVersions(flag.shippedIn, appVersion) <= 0,
-      `${name}: shippedIn ${flag.shippedIn} is newer than the app version ${appVersion}. ` +
-        "A new flag starts in the labs stage, off by default.",
+      compareVersions(flag.shippedIn, latest) <= 0,
+      `${name}: shippedIn ${flag.shippedIn} is newer than the next release ${latest} ` +
+        `of the app version ${appVersion}. A new flag starts in the labs stage, off by default.`,
     );
   }
+});
+
+test("region navigation ships in 1.6.0", () => {
+  const flag = featureFlagDefinition("paneKeyboardNav");
+  assert.equal(flag.stage, "shipped");
+  assert.equal(flag.defaultValue, true);
+  assert.equal(flag.stage === "shipped" ? flag.shippedIn : null, "1.6.0");
+  assert.equal(defaultFeatureFlags(false).paneKeyboardNav, true);
 });
 
 test("the phone remote is on only in development builds", () => {
