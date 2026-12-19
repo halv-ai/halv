@@ -1,0 +1,46 @@
+# Reuse the measured Intel binaries. This experiment must not merge.
+name: Release timing experiment
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release-timing-experiment.yml
+
+permissions:
+  actions: read
+
+jobs:
+  run-cross-on-intel:
+    name: Run cross-built binaries on Intel
+    timeout-minutes: 5
+    runs-on: macos-15-intel
+    steps:
+      - name: Download the cross-built binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50137157015
+          name: x86_64-cross
+          path: out
+
+      - name: Execute them natively
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=out/halv
+          sup=out/halv-supervisor-x86_64-apple-darwin
+          chmod +x "$app" "$sup"
+          [[ "$(uname -m)" == x86_64 ]]
+          for file in "$app" "$sup"; do
+            [[ "$(lipo -archs "$file")" == x86_64 ]]
+          done
+          # Each binary must reject its missing input with its own diagnostic.
+          app_status=0
+          sup_status=0
+          HALV_APPLY_PATCH_HELPER=1 "$app" < /dev/null > app.out 2>&1 || app_status=$?
+          "$sup" > sup.out 2>&1 || sup_status=$?
+          cat app.out sup.out
+          echo "app exit $app_status, supervisor exit $sup_status"
+          [[ $app_status == 1 && $sup_status == 1 ]]
+          grep -Fq 'invalid apply_patch helper request' app.out
+          grep -Fq -- '--socket is required' sup.out
