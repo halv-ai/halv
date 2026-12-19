@@ -1,26 +1,7 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { openVisualState } from "./capture";
-
-async function expectHeldKeysIgnored(button: Locator) {
-  await expect(button).toBeFocused();
-  for (const key of ["Enter", " "]) {
-    // Synthetic keydowns don't click a button, so check cancellation directly.
-    const canceled = await button.evaluate((element, key) => {
-      for (let repeat = 0; repeat < 20; repeat += 1) {
-        const event = new KeyboardEvent("keydown", {
-          key,
-          repeat: true,
-          bubbles: true,
-          cancelable: true,
-        });
-        if (element.dispatchEvent(event)) return false;
-      }
-      return true;
-    }, key);
-    expect(canceled).toBe(true);
-    await expect(button).toBeFocused();
-  }
-}
+import { expectHeldKeysIgnored } from "./heldKeys";
+import { openWorkspaceTabs, treeRow } from "./workspaceTabsProbe";
 
 test("held Enter and Space leave the savings receipt open", async ({ page }) => {
   await openVisualState(page, "chat-active");
@@ -157,3 +138,33 @@ for (const answer of ["Deny pairing", "Allow pairing"]) {
     await expect(remote).toHaveAttribute("aria-checked", "true");
   });
 }
+
+// These panels close on Escape from a document or window listener, so the
+// guard has to hold there too, whatever control has the focus.
+test("held Enter and Space leave Agent sessions open", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("halv.connectGateDismissed", "1"));
+  await openVisualState(page, "chat-chatgpt-only");
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Agent sessions", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Agent sessions", exact: true });
+  const close = dialog.getByRole("button", { name: "Close agent sessions" });
+  await close.focus();
+  await expectHeldKeysIgnored(close);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});
+
+test("held Enter and Space leave Local environments open", async ({ page }) => {
+  await openWorkspaceTabs(page, "dark", "environments=1");
+  await treeRow(page, "conversation:audit-proxy").click();
+  await page.getByLabel("Workspace and application menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Local environments", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Local environments" });
+  const close = dialog.getByRole("button", { name: "Close local environments" });
+  await close.focus();
+  await expectHeldKeysIgnored(close);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});

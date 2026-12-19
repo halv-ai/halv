@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { handleDialogKey } from "../keyboardGuards";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   agentSessionStore,
@@ -171,11 +172,7 @@ export function AgentSessionsPanel({
     if (!open) {
       return;
     }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
+    const handleKeyDown = (event: KeyboardEvent) => handleDialogKey(event, onClose);
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [onClose, open]);

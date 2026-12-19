@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openVisualState } from "./capture";
+import { expectHeldKeysIgnored } from "./heldKeys";
 import { strip } from "./workspaceTabsProbe";
 
 // Import sessions (#834): the Claude Code and Codex sessions that the
@@ -220,4 +221,14 @@ test("a history that cannot be read shows the reason and a retry", async ({ page
   await expect(dialog(page).getByRole("alert")).toContainText("Permission denied (os error 13)");
   await dialog(page).getByRole("button", { name: "Try again" }).click();
   await expect(dialog(page)).toContainText("No Claude Code or Codex sessions found for this project.");
+});
+
+test("held Enter and Space leave the offer open", async ({ page }) => {
+  await openWorkspace(page);
+  const close = dialog(page).getByRole("button", { name: "Close import sessions", exact: true });
+  await close.focus();
+  await expectHeldKeysIgnored(close);
+  await expect(dialog(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
 });

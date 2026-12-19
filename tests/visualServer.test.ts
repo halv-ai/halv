@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { test } from "node:test";
-import { ownsVisualServer, visualPort } from "./visual/server.ts";
+import { probeVisualServer, visualPort, visualServerHint } from "./visual/server.ts";
 
 test("local visual ports are stable and depend on the worktree", () => {
   const port = visualPort("/repo/a", {});
@@ -26,14 +26,26 @@ test("only a successful response from this worktree allows reuse", async (t) => 
     if (request.url === "/broken") response.statusCode = 500;
     response.end();
   });
-  t.after(() => server.close());
+  t.after(() => server.listening && server.close());
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
   assert.ok(address && typeof address === "object");
   const url = `http://127.0.0.1:${address.port}`;
-  assert.equal(await ownsVisualServer(url, "/repo/a"), true);
-  assert.equal(await ownsVisualServer(url, "/repo/b"), false);
-  assert.equal(await ownsVisualServer(`${url}/unmarked`, "/repo/a"), false);
-  assert.equal(await ownsVisualServer(`${url}/broken`, "/repo/a"), false);
+  assert.equal(await probeVisualServer(url, "/repo/a"), "ours");
+  assert.equal(await probeVisualServer(url, "/repo/b"), "other-root");
+  assert.equal(await probeVisualServer(`${url}/unmarked`, "/repo/a"), "foreign");
+  assert.equal(await probeVisualServer(`${url}/broken`, "/repo/a"), "foreign");
+  server.close();
+  await once(server, "close");
+  assert.equal(await probeVisualServer(url, "/repo/a"), "free");
+});
+
+test("a refused port names HALV_VISUAL_PORT, and a refused reuse names the root", () => {
+  assert.equal(visualServerHint("free", 1420, "/repo/a"), null);
+  assert.equal(visualServerHint("ours", 1420, "/repo/a"), null);
+  const foreign = visualServerHint("foreign", 31234, "/repo/a");
+  assert.match(foreign ?? "", /Port 31234 .*HALV_VISUAL_PORT=<port>/);
+  const otherRoot = visualServerHint("other-root", 31234, "/repo/a");
+  assert.match(otherRoot ?? "", /root is not \/repo\/a.*--root.*symlinked.*start Vite from \/repo\/a.*HALV_VISUAL_PORT=<port>/);
 });
