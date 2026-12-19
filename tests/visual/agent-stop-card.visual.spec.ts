@@ -244,6 +244,34 @@ async function sendPrompt(page: Page, text = PROMPT) {
 
 const card = (page: Page) => page.locator("[data-agent-stop-card]");
 
+const TITLE_GAP_PX = 8;
+
+// The transcript is the nearest ancestor of the card that scrolls, found by
+// its computed overflow, as the app lays it out, not by a class name.
+function readTranscript(page: Page) {
+  return card(page).evaluate((node) => {
+    let scroller = node.parentElement;
+    while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
+      scroller = scroller.parentElement;
+    }
+    if (!scroller) return null;
+    const view = scroller.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    return {
+      // Whole pixels outward, as a locator screenshot of the transcript takes.
+      clip: {
+        x: Math.floor(view.left),
+        y: Math.floor(view.top),
+        width: Math.ceil(view.right) - Math.floor(view.left),
+        height: Math.ceil(view.bottom) - Math.floor(view.top),
+      },
+      fromEnd: Math.round(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight),
+      cardFromTop: Math.round(box.top - view.top),
+      cardFits: box.height <= scroller.clientHeight,
+    };
+  });
+}
+
 test.beforeEach(async ({ context, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   await context.route("**/*", (route) =>
@@ -300,30 +328,29 @@ for (const theme of ["dark", "light"] as const) {
       // The transcript follows the turn with a smooth scroll. At 640 px the
       // card is taller than the transcript, so a scroll from the test would
       // stop that motion halfway and crop the card at a random row.
-      await expect
-        .poll(() =>
-          card(page).evaluate((node) => {
-            let scroller = node.parentElement;
-            while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
-              scroller = scroller.parentElement;
-            }
-            if (!scroller) return null;
-            return Math.round(
-              scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
-            );
-          }),
-        )
-        .toBe(0);
+      await expect.poll(async () => (await readTranscript(page))?.fromEnd).toBe(0);
+      const end = (await readTranscript(page))!;
+      if (end.cardFits) {
+        await expect(card(page)).toHaveScreenshot(`agent-stop-card-${theme}-${width}x${height}.png`);
+        return;
+      }
       // A locator screenshot first scrolls its element into view. A card
       // taller than the transcript is never fully in view, so that scroll
       // moves the transcript up, and the follow either takes it back to the
-      // end or keeps it, by how long ago the page last changed. The
-      // transcript itself is always in view: its screenshot moves nothing.
-      const shot =
-        height < 800
-          ? card(page).locator("xpath=ancestor::div[contains(@class, 'overflow-y-auto')][1]")
-          : card(page);
-      await expect(shot).toHaveScreenshot(`agent-stop-card-${theme}-${width}x${height}.png`);
+      // end or keeps it, by how long ago the page last changed. A page
+      // screenshot clipped to the transcript moves nothing.
+      await expect(page).toHaveScreenshot(`agent-stop-card-${theme}-${width}x${height}.png`, {
+        clip: end.clip,
+      });
+      // The title, the line a narrow window wraps first, is above the view at
+      // the end. A wheel is a reader move, so it ends the follow and nothing
+      // takes the transcript back.
+      await page.mouse.move(end.clip.x + 2, end.clip.y + 2);
+      await page.mouse.wheel(0, end.cardFromTop - TITLE_GAP_PX);
+      await expect.poll(async () => (await readTranscript(page))?.cardFromTop).toBe(TITLE_GAP_PX);
+      await expect(page).toHaveScreenshot(`agent-stop-card-${theme}-${width}x${height}-title.png`, {
+        clip: end.clip,
+      });
     });
   }
 }
