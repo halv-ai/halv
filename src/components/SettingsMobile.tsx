@@ -313,6 +313,7 @@ export function SettingsMobile() {
               enabled ? "bg-accent" : "bg-surface-border/50"
             }`}
             disabled={busy !== null}
+            id="mobile-remote-switch"
             onClick={() => void toggle()}
             role="switch"
             type="button"
@@ -718,14 +719,27 @@ function ApprovalDialog({
   const titleId = useId();
   const descriptionId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  // Capture the trigger before React applies autoFocus to Deny.
+  const previousFocusRef = useRef(document.activeElement);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const previousFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousFocus = previousFocusRef.current;
     return () => {
-      window.requestAnimationFrame(() => previousFocus?.focus());
+      // Wait for the pairing offer controls to disappear with the status update.
+      window.requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return;
+        if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+          previousFocus.focus();
+        }
+        if (document.activeElement === document.body) {
+          const fallback =
+            document.getElementById("mobile-remote-switch") ??
+            document.querySelector<HTMLElement>('[role="dialog"][tabindex="-1"]');
+          fallback?.focus();
+        }
+      });
     };
   }, []);
 

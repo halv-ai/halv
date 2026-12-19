@@ -125,7 +125,21 @@ export function ReceiptShareDialog({
       <section
         className="w-full max-w-4xl overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/30"
         onKeyDown={(event) => {
-          handleDialogKey(event, onClose);
+          if (handleDialogKey(event, onClose)) return;
+          if (event.key !== "Tab") return;
+          const focusable = event.currentTarget.querySelectorAll<HTMLElement>(
+            "button:not([disabled])",
+          );
+          if (focusable.length === 0) return;
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
         }}
       >
         <header className="flex items-center justify-between gap-3 border-b border-surface-border/25 px-5 py-4">
