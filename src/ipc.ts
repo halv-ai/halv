@@ -506,6 +506,7 @@ export type RemoteStatus = {
   pendingApproval: RemotePairingRequest | null;
 };
 export type RemoteSetActiveArgs = { active: boolean };
+export type RemoteSetAttentionArgs = { enabled: boolean };
 export type RemoteSetEnabledArgs = { enabled: boolean };
 export type RemoteSetRelayUrlArgs = { relayUrl: string | null };
 export type RemotePairingRespondArgs = { requestId: string; allow: boolean };
@@ -920,6 +921,7 @@ export interface IpcContract {
   remote_pairing_respond: { args: RemotePairingRespondArgs; result: RemoteStatus };
   remote_pairing_start: { args: undefined; result: RemotePairing };
   remote_set_active: { args: RemoteSetActiveArgs; result: RemoteStatus };
+  remote_set_attention: { args: RemoteSetAttentionArgs; result: void };
   remote_set_enabled: { args: RemoteSetEnabledArgs; result: RemoteStatus };
   remote_set_relay_url: { args: RemoteSetRelayUrlArgs; result: RemoteStatus };
   remote_status: { args: undefined; result: RemoteStatus };
@@ -1283,6 +1285,7 @@ export const commandNames = [
   "remote_pairing_respond",
   "remote_pairing_start",
   "remote_set_active",
+  "remote_set_attention",
   "remote_set_enabled",
   "remote_set_relay_url",
   "remote_status",

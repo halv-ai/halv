@@ -27,8 +27,8 @@ const BANNERS_AFTER_TRIM: usize = MAX_WAITING_NOTIFICATIONS - 4;
 /// library sees a removed banner within 0.5 s.
 #[cfg(target_os = "macos")]
 const SLOT_WAIT: std::time::Duration = std::time::Duration::from_millis(1_500);
-const MAX_TITLE_CHARS: usize = 120;
-const MAX_BODY_CHARS: usize = 360;
+pub(crate) const MAX_TITLE_CHARS: usize = 120;
+pub(crate) const MAX_BODY_CHARS: usize = 360;
 
 #[cfg_attr(not(desktop), allow(dead_code))]
 static WAITERS: WaiterSlots = WaiterSlots::new(MAX_WAITING_NOTIFICATIONS);
@@ -84,7 +84,7 @@ impl Drop for WaiterSlot<'_> {
     }
 }
 
-fn clip(text: &str, limit: usize) -> String {
+pub(crate) fn clip(text: &str, limit: usize) -> String {
     let text = text.trim();
     if text.chars().count() <= limit {
         return text.to_string();

@@ -52,6 +52,13 @@ function useMobileRemoteFlag() {
  */
 export function MobileRemoteHost() {
   const enabled = useMobileRemoteFlag();
+  const attention = useSyncExternalStore(
+    featureFlagStore.subscribe,
+    () => featureFlagStore.getSnapshot().mobileAttention,
+  );
+  useEffect(() => {
+    if (enabled) void remoteStore.setAttention(attention).catch(() => undefined);
+  }, [enabled, attention]);
   const activated = useRef(false);
   useEffect(() => {
     if (enabled) {

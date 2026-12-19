@@ -28,8 +28,8 @@ use crate::net::ConnectError;
 use crate::noise::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
 use crate::relay_wire::{IDLE_TIMEOUT_MS, PING_INTERVAL_MS};
 use crate::rpc::{
-    caps, HelloResult, PaneList, Platform, RpcError, ACK_INTERVAL_MS, PAIR_REQUEST_TIMEOUT_MS,
-    REQUEST_TIMEOUT_MS,
+    caps, AttentionRequested, HelloResult, PaneList, Platform, RpcError, ACK_INTERVAL_MS,
+    PAIR_REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS,
 };
 use crate::secret::SecretText;
 
@@ -381,6 +381,8 @@ pub enum ClientEvent {
     Status(ClientStatus),
     /// The pane list changed (`panes.changed`, or a new list after a reconnect).
     PanesChanged(PaneList),
+    /// An agent requested attention on a subscribed pane.
+    AttentionRequested(AttentionRequested),
 }
 
 /// An update of a terminal subscription (section 8.8).

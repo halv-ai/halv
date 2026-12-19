@@ -1839,6 +1839,9 @@ export class FixtureTransport implements Transport {
       // The fixture gateway is always active: it makes no relay connection.
       case "remote_set_active":
         return clone(this.remote);
+      case "remote_set_attention":
+        booleanArg(args, "enabled");
+        return null;
       case "remote_set_enabled": {
         const enabled = booleanArg(args, "enabled");
         if (enabled && !this.remote.hostId) {
@@ -5579,6 +5582,7 @@ export const fixtureCommandHandlers: Record<
   remote_pairing_respond: routeFixtureCommand("remote_pairing_respond"),
   remote_pairing_start: routeFixtureCommand("remote_pairing_start"),
   remote_set_active: routeFixtureCommand("remote_set_active"),
+  remote_set_attention: routeFixtureCommand("remote_set_attention"),
   remote_set_enabled: routeFixtureCommand("remote_set_enabled"),
   remote_set_relay_url: routeFixtureCommand("remote_set_relay_url"),
   remote_status: routeFixtureCommand("remote_status"),

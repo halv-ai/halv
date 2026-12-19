@@ -27,30 +27,12 @@ impl AgentStatusSource for DesktopAgentStatus {
         self.app.try_state::<AgentStatusStore>().is_some()
     }
 
-    fn status(&self, session_id: &str) -> Option<AgentStatus> {
+    fn snapshot(&self) -> Vec<AgentStatusEntry> {
         agent_status::snapshot(&self.app)
-            .iter()
-            .find(|entry| entry.session_id == session_id)
-            .map(remote_status)
     }
 
-    fn subscribe(&self) -> Option<broadcast::Receiver<()>> {
-        let mut entries = agent_status::subscribe(&self.app)?;
-        let (changed, receiver) = broadcast::channel(16);
-        tauri::async_runtime::spawn(async move {
-            loop {
-                match entries.recv().await {
-                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                        // The send fails only when no receiver is left.
-                        if changed.send(()).is_err() {
-                            return;
-                        }
-                    }
-                    Err(broadcast::error::RecvError::Closed) => return,
-                }
-            }
-        });
-        Some(receiver)
+    fn subscribe(&self) -> Option<broadcast::Receiver<AgentStatusEntry>> {
+        agent_status::subscribe(&self.app)
     }
 }
 

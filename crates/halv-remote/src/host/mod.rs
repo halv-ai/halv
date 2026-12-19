@@ -45,7 +45,7 @@ use crate::net::ConnectError;
 use crate::noise::{ConfirmationCode, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
 use crate::pairing::{is_valid_relay_url, OFFER_LIFETIME_MS};
 use crate::relay_wire::{IDLE_TIMEOUT_MS, PAIRING_CLOSE_DELAY_MS, PING_INTERVAL_MS};
-use crate::rpc::{HostInfo, Pane, Platform, APPROVAL_TIMEOUT_MS};
+use crate::rpc::{AttentionRequested, HostInfo, Pane, Platform, APPROVAL_TIMEOUT_MS};
 
 pub use paste::encode_paste;
 
@@ -221,6 +221,16 @@ pub trait HostBackend: Send + Sync + 'static {
     /// The host then adds the capability `agent-status.v1`.
     fn agent_status(&self) -> bool {
         false
+    }
+
+    /// Whether the host currently allows attention notifications.
+    fn attention_enabled(&self) -> bool {
+        false
+    }
+
+    /// Subscribes to new attention notifications.
+    fn attention(&self) -> Option<broadcast::Receiver<AttentionRequested>> {
+        None
     }
 
     /// Returns the panes.

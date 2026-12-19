@@ -16,6 +16,7 @@
 //! - Events never hold the pairing offer, because every webview can read events.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
 
@@ -159,6 +160,7 @@ struct Lifecycle {
 
 /// The desktop remote gateway.
 pub(crate) struct Gateway {
+    attention: Arc<AtomicBool>,
     shared: Arc<Shared>,
     lifecycle: tokio::sync::Mutex<Lifecycle>,
 }
@@ -360,6 +362,7 @@ fn pairing_error(error: HostError) -> String {
 impl Gateway {
     pub(crate) fn new(deps: GatewayDeps) -> Gateway {
         Gateway {
+            attention: Arc::new(AtomicBool::new(false)),
             shared: Arc::new(Shared {
                 deps,
                 host_name: OnceLock::new(),
@@ -367,6 +370,10 @@ impl Gateway {
             }),
             lifecycle: tokio::sync::Mutex::new(Lifecycle::default()),
         }
+    }
+
+    pub(crate) fn set_attention(&self, enabled: bool) {
+        self.attention.store(enabled, Ordering::Relaxed);
     }
 
     /// Returns the status.
@@ -699,6 +706,7 @@ impl Gateway {
         let backend = GatewayBackend::new(
             self.shared.deps.terminals.clone(),
             self.shared.deps.agent_status.clone(),
+            self.attention.clone(),
             self.shared.deps.conversations.clone(),
             HostInfo {
                 name: host_name,

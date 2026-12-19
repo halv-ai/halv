@@ -1225,6 +1225,11 @@ impl Engine {
             Err(error) => return Err(End::Protocol(error.to_string())),
         };
         match event {
+            HostEvent::AttentionRequested(request) => {
+                let _ = self
+                    .events
+                    .try_send(ClientEvent::AttentionRequested(request));
+            }
             HostEvent::PanesChanged(list) => {
                 if self.panes_subscribed {
                     let _ = self.events.try_send(ClientEvent::PanesChanged(list));

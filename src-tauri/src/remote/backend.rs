@@ -12,13 +12,17 @@
 //! The tap runs on terminal reader threads, so it only sends to channels and never waits.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use halv_remote::host::{Chunk, HostBackend, OutputEvent, Replay, Snapshot, WriteError};
-use halv_remote::rpc::{AgentStatus, HostInfo, Pane, PaneKind, PaneState};
-use tokio::sync::broadcast;
+use halv_remote::rpc::{AgentStatus, AttentionRequested, HostInfo, Pane, PaneKind, PaneState};
+use tokio::sync::{broadcast, mpsc};
 
+use super::agent_bridge::remote_status;
+use super::attention::{notification, Attention};
+use crate::agent_status::AgentStatusEntry;
 use crate::terminal::{
     RemoteRing, TerminalManager, TerminalSession, TerminalTap, TerminalTapEvent,
 };
@@ -91,10 +95,10 @@ pub(crate) trait ConversationActivity: Send + Sync + 'static {
 pub(crate) trait AgentStatusSource: Send + Sync + 'static {
     /// Returns true when the source reports statuses. The host then adds `agent-status.v1`.
     fn available(&self) -> bool;
-    /// Returns the status of a pane.
-    fn status(&self, session_id: &str) -> Option<AgentStatus>;
+    /// Returns the current statuses keyed by terminal session id.
+    fn snapshot(&self) -> Vec<AgentStatusEntry>;
     /// Returns a receiver that gets a value after each status change.
-    fn subscribe(&self) -> Option<broadcast::Receiver<()>>;
+    fn subscribe(&self) -> Option<broadcast::Receiver<AgentStatusEntry>>;
 }
 
 /// An agent status source that reports nothing. Tests use it.
@@ -107,11 +111,11 @@ impl AgentStatusSource for NoAgentStatus {
         false
     }
 
-    fn status(&self, _session_id: &str) -> Option<AgentStatus> {
-        None
+    fn snapshot(&self) -> Vec<AgentStatusEntry> {
+        Vec::new()
     }
 
-    fn subscribe(&self) -> Option<broadcast::Receiver<()>> {
+    fn subscribe(&self) -> Option<broadcast::Receiver<AgentStatusEntry>> {
         None
     }
 }
@@ -213,6 +217,9 @@ struct Activity {
 pub(crate) struct GatewayBackend {
     terminals: Arc<dyn TerminalSource>,
     agent_status: Arc<dyn AgentStatusSource>,
+    attention_enabled: Arc<AtomicBool>,
+    attention: broadcast::Sender<AttentionRequested>,
+    removed: mpsc::UnboundedSender<String>,
     conversations: Arc<dyn ConversationActivity>,
     host_info: HostInfo,
     output: broadcast::Sender<OutputEvent>,
@@ -226,12 +233,17 @@ impl GatewayBackend {
     pub(crate) fn new(
         terminals: Arc<dyn TerminalSource>,
         agent_status: Arc<dyn AgentStatusSource>,
+        attention_enabled: Arc<AtomicBool>,
         conversations: Arc<dyn ConversationActivity>,
         host_info: HostInfo,
     ) -> Arc<GatewayBackend> {
         let (output, _) = broadcast::channel(OUTPUT_CHANNEL_CAPACITY);
         let (pane_changes, _) = broadcast::channel(PANE_CHANGE_CAPACITY);
+        let (removed, removals) = mpsc::unbounded_channel();
         let backend = Arc::new(GatewayBackend {
+            attention_enabled,
+            attention: broadcast::channel(64).0,
+            removed,
             terminals,
             agent_status,
             conversations,
@@ -242,9 +254,27 @@ impl GatewayBackend {
             conversation_touches: Mutex::new(HashMap::new()),
         });
         if let Some(changes) = backend.agent_status.subscribe() {
-            forward_agent_status_changes(Arc::downgrade(&backend), changes);
+            forward_agent_status_changes(Arc::downgrade(&backend), changes, removals);
         }
         backend
+    }
+
+    fn send_due_attention(&self, attention: &mut Attention) {
+        let entries = self.agent_status.snapshot();
+        for entry in attention.due(Instant::now(), &entries) {
+            if !self.attention_enabled() || self.attention.receiver_count() == 0 {
+                continue;
+            }
+            if let Some(pane) = self.terminals.find_session(&entry.session_id) {
+                let request = notification(
+                    entry,
+                    pane.agent_kind.as_deref().unwrap_or_default(),
+                    &pane_title(&pane),
+                    halv_remote::unix_time_ms(),
+                );
+                let _ = self.attention.send(request);
+            }
+        }
     }
 
     /// Returns a tap that forwards terminal events to this backend.
@@ -311,6 +341,7 @@ impl GatewayBackend {
                 self.notify_panes();
             }
             TerminalTapEvent::Removed { session_id } => {
+                let _ = self.removed.send(session_id.to_owned());
                 self.activity().remove(session_id);
                 let _ = self.output.send(OutputEvent::Closed {
                     session: session_id.to_string(),
@@ -371,16 +402,40 @@ impl GatewayBackend {
 
 fn forward_agent_status_changes(
     backend: Weak<GatewayBackend>,
-    mut changes: broadcast::Receiver<()>,
+    mut changes: broadcast::Receiver<AgentStatusEntry>,
+    mut removals: mpsc::UnboundedReceiver<String>,
 ) {
     tokio::spawn(async move {
+        let mut attention = Attention::default();
         loop {
-            match changes.recv().await {
-                Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => match backend.upgrade() {
-                    Some(backend) => backend.notify_panes(),
+            let deadline = attention.next_deadline();
+            tokio::select! {
+                removed = removals.recv() => match removed {
+                    Some(id) => attention.forget(&id),
                     None => return,
                 },
-                Err(broadcast::error::RecvError::Closed) => return,
+                change = changes.recv() => {
+                    let Some(backend) = backend.upgrade() else { return };
+                    backend.notify_panes();
+                    match change {
+                        Ok(entry) => attention.update(&entry, Instant::now()),
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            for entry in backend.agent_status.snapshot() {
+                                attention.update(&entry, Instant::now());
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    }
+                }
+                () = async {
+                    match deadline {
+                        Some(at) => tokio::time::sleep_until(at.into()).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let Some(backend) = backend.upgrade() else { return };
+                    backend.send_due_attention(&mut attention);
+                }
             }
         }
     });
@@ -395,9 +450,17 @@ impl HostBackend for GatewayBackend {
         self.agent_status.available()
     }
 
+    fn attention_enabled(&self) -> bool {
+        self.attention_enabled.load(Ordering::Relaxed)
+    }
+
+    fn attention(&self) -> Option<broadcast::Receiver<AttentionRequested>> {
+        Some(self.attention.subscribe())
+    }
+
     fn panes(&self) -> Vec<Pane> {
         let sessions = self.terminals.sessions();
-        let with_status = self.agent_status.available();
+        let entries = self.agent_status.snapshot();
         let output_times: HashMap<String, u64> = self
             .activity()
             .iter()
@@ -407,11 +470,10 @@ impl HostBackend for GatewayBackend {
             .iter()
             .map(|session| {
                 let last_output_at = output_times.get(&session.id).copied();
-                let status = if with_status {
-                    self.agent_status.status(&session.id)
-                } else {
-                    None
-                };
+                let status = entries
+                    .iter()
+                    .find(|entry| entry.session_id == session.id)
+                    .map(remote_status);
                 pane_from_session(session, last_output_at, status)
             })
             .collect()
@@ -637,6 +699,7 @@ pub(crate) mod tests {
         let backend = GatewayBackend::new(
             terminals.clone(),
             Arc::new(NoAgentStatus),
+            Arc::new(AtomicBool::new(false)),
             activity.clone(),
             host_info(),
         );

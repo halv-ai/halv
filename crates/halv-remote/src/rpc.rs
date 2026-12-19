@@ -105,6 +105,8 @@ pub mod method {
 
 /// The event names (section 8.5).
 pub mod event {
+    /// `attention.requested`, host to device.
+    pub const ATTENTION_REQUESTED: &str = "attention.requested";
     /// `panes.changed`, host to device.
     pub const PANES_CHANGED: &str = "panes.changed";
     /// `terminal.snapshot`, host to device.
@@ -135,6 +137,9 @@ pub mod caps {
     pub const DEVICE_UNPAIR_V1: &str = "device.unpair.v1";
     /// `agent-status.v1`: the host sends it when `Pane.status` is available.
     pub const AGENT_STATUS_V1: &str = "agent-status.v1";
+
+    /// `attention.v1` enables agent notifications.
+    pub const ATTENTION_V1: &str = "attention.v1";
 
     /// The capabilities of every version 1 host.
     pub const HOST_V1: [&str; 4] = [PANES_V1, TERMINAL_V1, TERMINAL_PASTE_V1, DEVICE_UNPAIR_V1];
@@ -1007,6 +1012,36 @@ pub struct Pane {
     pub status: Option<AgentStatus>,
 }
 
+open_text_enum!(
+    /// The reason for a mobile notification.
+    AttentionKind {
+        /// A permission request.
+        Approval = "approval",
+        /// A request for input.
+        Question = "question",
+        /// A completed turn.
+        TurnDone = "turnDone",
+        /// A failed turn.
+        Failed = "failed",
+    }
+);
+
+/// A delayed notification for one pane (section 8.6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionRequested {
+    /// The terminal session id.
+    pub session: String,
+    /// The reason for the notification.
+    pub kind: AttentionKind,
+    /// The notification heading.
+    pub title: String,
+    /// The pane title and optional prompt detail.
+    pub body: String,
+    /// Emission time in epoch milliseconds.
+    pub at: u64,
+}
+
 /// The status of an agent (section 8.6). The contract marks it as provisional.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1327,6 +1362,8 @@ impl SessionRequest {
 pub enum HostEvent {
     /// `panes.changed`.
     PanesChanged(PaneList),
+    /// `attention.requested`.
+    AttentionRequested(AttentionRequested),
     /// `terminal.snapshot`.
     TerminalSnapshot(TerminalSnapshot),
     /// `terminal.data`.
@@ -1347,6 +1384,7 @@ impl HostEvent {
     /// A known event with a payload that does not decode fails.
     pub fn parse(event: &Event) -> Result<Option<HostEvent>> {
         let parsed = match event.name.as_str() {
+            event::ATTENTION_REQUESTED => HostEvent::AttentionRequested(event.payload()?),
             event::PANES_CHANGED => HostEvent::PanesChanged(event.payload()?),
             event::TERMINAL_SNAPSHOT => HostEvent::TerminalSnapshot(event.payload()?),
             event::TERMINAL_DATA => HostEvent::TerminalData(event.payload()?),
@@ -1364,6 +1402,7 @@ impl HostEvent {
     /// Returns the event name.
     pub fn name(&self) -> &'static str {
         match self {
+            HostEvent::AttentionRequested(_) => event::ATTENTION_REQUESTED,
             HostEvent::PanesChanged(_) => event::PANES_CHANGED,
             HostEvent::TerminalSnapshot(_) => event::TERMINAL_SNAPSHOT,
             HostEvent::TerminalData(_) => event::TERMINAL_DATA,
@@ -1378,6 +1417,7 @@ impl HostEvent {
     pub fn encode(&self) -> Result<Vec<u8>> {
         let name = self.name();
         match self {
+            HostEvent::AttentionRequested(payload) => encode_event(name, payload),
             HostEvent::PanesChanged(payload) => encode_event(name, payload),
             HostEvent::TerminalSnapshot(payload) => encode_event(name, payload),
             HostEvent::TerminalData(payload) => encode_event(name, payload),
@@ -2122,6 +2162,24 @@ mod tests {
         // A value of the wrong shape is a protocol error.
         let response = decode_response(&encode_response(id(6), &"text").unwrap());
         assert!(response.decode_result::<Hello>().is_err());
+    }
+
+    #[test]
+    fn attention_round_trips_known_and_future_kinds() {
+        for text in ["approval", "question", "turnDone", "failed", "future"] {
+            let kind = AttentionKind::from(text);
+            assert_eq!(matches!(kind, AttentionKind::Other(_)), text == "future");
+            let event = HostEvent::AttentionRequested(AttentionRequested {
+                session: "pane".into(),
+                kind,
+                title: "Title".into(),
+                body: "Pane · detail".into(),
+                at: u64::MAX,
+            });
+            let decoded = decode_event(&event.encode().unwrap());
+            assert_eq!(decoded.name, "attention.requested");
+            assert_eq!(HostEvent::parse(&decoded).unwrap(), Some(event));
+        }
     }
 
     #[test]

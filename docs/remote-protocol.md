@@ -457,6 +457,7 @@ event     { "t": "e", "m": text, "p": map }
 - `hello` exchanges capability lists. Each side ignores unknown capabilities.
 - Version 1 host capabilities: `panes.v1`, `terminal.v1`, `terminal.paste.v1`, `device.unpair.v1`.
   The host adds `agent-status.v1` when `Pane.status` is available.
+  It adds `attention.v1` only while `mobileAttention` is on.
 - An unknown method gets the error `unknown_method`.
 - A receiver ignores an unknown event.
 
@@ -495,6 +496,7 @@ Host to device:
 | Event | Payload |
 | --- | --- |
 | `panes.changed` | `panes: [Pane]`, `rev: u64` |
+| `attention.requested` | `AttentionRequested` |
 | `terminal.snapshot` | `sub`, `seq`, `cols`, `rows`, `data: bytes` |
 | `terminal.data` | `sub`, `seq`, `data: bytes` |
 | `terminal.resized` | `sub`, `cols`, `rows` |
@@ -525,6 +527,14 @@ Pane {
   status:       AgentStatus?    present with the capability agent-status.v1
 }
 
+AttentionRequested {
+  session: text                 terminal session id
+  kind:    "approval" | "question" | "turnDone" | "failed" | text
+  title:   text
+  body:    text
+  at:      u64                  epoch milliseconds at emission
+}
+
 AgentStatus {                   provisional, follows the desktop agent_status module
   state:     "working" | "done" | "needsInput" | "needsApproval" | "idle" | "exited" | "failed" | "interrupted" | text
              a receiver shows an unknown value as a neutral state
@@ -536,6 +546,12 @@ AgentStatus {                   provisional, follows the desktop agent_status mo
            | null
 }
 ```
+
+The host sends `attention.requested` only when both peers listed `attention.v1` in `hello`, the device has an active `panes.subscribe`, and the flag is still on.
+It sends once per pane transition, ignoring heuristic signals.
+After 1000 ms the same wait must still need approval (`approval`) or input (`question`).
+After 1500 ms the same turn must still be unread and done (`turnDone`) or failed (`failed`).
+A new transition replaces the pending event. Removing a pane clears its notification history.
 
 ### 8.7 Error codes
 

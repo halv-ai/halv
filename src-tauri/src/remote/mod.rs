@@ -13,6 +13,7 @@
 //! Never log tokens, secrets, keys, or pairing URIs (section 11).
 
 mod agent_bridge;
+mod attention;
 mod backend;
 mod gateway;
 mod host_name;
@@ -284,6 +285,17 @@ pub(crate) async fn remote_set_active(
         remote.gateway.set_active(active).await,
         &webview,
     ))
+}
+
+#[tauri::command]
+pub(crate) fn remote_set_attention(
+    webview: Webview,
+    remote: State<'_, RemoteManager>,
+    enabled: bool,
+) -> Result<(), String> {
+    require_main(&webview)?;
+    remote.gateway.set_attention(enabled);
+    Ok(())
 }
 
 #[tauri::command]

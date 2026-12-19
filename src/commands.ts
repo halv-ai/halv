@@ -927,6 +927,17 @@ export const commandRegistry: CommandRegistryEntry[] = [
     },
   },
   {
+    id: "labs.mobile_attention",
+    name: "labs-mobile-attention",
+    argsHint: "",
+    description: "Turn agent notifications on your phone on or off.",
+    category: "Labs",
+    keywords: ["labs", "experimental", "phone", "mobile", "notifications"],
+    handler() {
+      featureFlagStore.toggle("mobileAttention");
+    },
+  },
+  {
     id: "labs.agent_chat",
     name: "labs-agent-chat",
     argsHint: "",
@@ -1082,6 +1093,8 @@ export function commandDescriptionLabel(
       return t("Turn workspace tabs on or off.");
     case "Turn shell tabs on or off.":
       return t("Turn shell tabs on or off.");
+    case "Turn agent notifications on your phone on or off.":
+      return t("Turn agent notifications on your phone on or off.");
     case "Turn the phone remote on or off.":
       return t("Turn the phone remote on or off.");
     case "Turn HTML previews in assistant replies on or off.":

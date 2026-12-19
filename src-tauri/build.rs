@@ -211,6 +211,7 @@ const APP_COMMANDS: &[&str] = &[
     "app_hide_main_window",
     "remote_status",
     "remote_set_active",
+    "remote_set_attention",
     "remote_set_enabled",
     "remote_set_relay_url",
     "remote_pairing_start",

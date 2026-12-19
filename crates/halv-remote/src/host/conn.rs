@@ -113,6 +113,8 @@ struct Session {
     device: StoredDevice,
     hello_done: bool,
     panes_subscribed: bool,
+    attention_negotiated: bool,
+    attention: Option<tokio::sync::broadcast::Receiver<rpc::AttentionRequested>>,
     panes_rev: u64,
     subs: BTreeMap<u32, Subscription>,
     next_sub: u32,
@@ -537,6 +539,8 @@ impl ConnTask {
             device,
             hello_done: false,
             panes_subscribed: false,
+            attention_negotiated: false,
+            attention: None,
             panes_rev: 0,
             subs: BTreeMap::new(),
             next_sub: 0,
@@ -578,6 +582,21 @@ impl ConnTask {
                 message = self.inbox.recv() => match message {
                     Some(bytes) => self.on_noise(s, &bytes).await,
                     None => Err(Ending::DeviceLeft),
+                },
+                result = async {
+                    match &mut s.attention {
+                        Some(receiver) => receiver.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => match result {
+                    Ok(request) if self.shared.backend.attention_enabled() => {
+                        self.send_event(&mut s.transport, &HostEvent::AttentionRequested(request)).await
+                    }
+                    Err(RecvError::Closed) => {
+                        s.attention = None;
+                        Ok(())
+                    }
+                    Ok(_) | Err(RecvError::Lagged(_)) => Ok(()),
                 },
                 event = output.recv(), if output_open => match event {
                     Err(RecvError::Closed) => {
@@ -635,11 +654,15 @@ impl ConnTask {
             }
             SessionRequest::PanesSubscribe => {
                 let list = self.shared.refresh_panes().await;
+                if s.attention_negotiated && !s.panes_subscribed {
+                    s.attention = self.shared.backend.attention();
+                }
                 s.panes_subscribed = true;
                 s.panes_rev = list.rev;
                 self.respond(&mut s.transport, id, &*list).await
             }
             SessionRequest::PanesUnsubscribe => {
+                s.attention = None;
                 s.panes_subscribed = false;
                 self.respond(&mut s.transport, id, &Empty {}).await
             }
@@ -660,7 +683,7 @@ impl ConnTask {
         }
     }
 
-    async fn hello(&mut self, s: &mut Session, id: RequestId, _params: HelloParams) -> Step {
+    async fn hello(&mut self, s: &mut Session, id: RequestId, params: HelloParams) -> Step {
         if !s.hello_done {
             self.start_session(s).await?;
         }
@@ -669,6 +692,16 @@ impl ConnTask {
         if self.shared.backend.agent_status() {
             host_caps.push(caps::AGENT_STATUS_V1.to_owned());
         }
+        let enabled = self.shared.backend.attention_enabled();
+        if enabled {
+            host_caps.push(caps::ATTENTION_V1.to_owned());
+        }
+        s.attention_negotiated = enabled && caps::has(&params.caps, caps::ATTENTION_V1);
+        s.attention = if s.attention_negotiated && s.panes_subscribed {
+            self.shared.backend.attention()
+        } else {
+            None
+        };
         let result = HelloResult {
             host: self.shared.backend.host_info(),
             device: s.device.id.clone(),
