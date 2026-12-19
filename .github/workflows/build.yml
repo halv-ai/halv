@@ -1947,9 +1947,23 @@ jobs:
 
   publish-release:
     name: Verify and publish release
-    # No always(): when a needed job fails or is skipped, this job is skipped
-    # and the release stays a draft.
-    if: github.event_name == 'repository_dispatch'
+    # Each direct need must succeed, or this job is skipped and the release
+    # stays a draft. The check is explicit because a bare if would also skip
+    # this job when a job above its needs is skipped, such as the lint jobs
+    # under Test, which do not run on a release dispatch.
+    # tests/releasePublishGate.test.ts runs this graph.
+    if: >-
+      !cancelled()
+      && github.event_name == 'repository_dispatch'
+      && needs.app-sbom.result == 'success'
+      && needs.build-artifacts.result == 'success'
+      && needs.prepare-release.result == 'success'
+      && needs.frontend-checks.result == 'success'
+      && needs.lint-rust.result == 'success'
+      && needs.required-test.result == 'success'
+      && needs.smoke-signed-macos.result == 'success'
+      && needs.test.result == 'success'
+      && needs.validate-release.result == 'success'
     runs-on: ubuntu-22.04
     needs:
       - app-sbom
