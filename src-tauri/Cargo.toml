@@ -1,6 +1,6 @@
 [package]
 name = "halv"
-version = "1.4.1"
+version = "1.5.0"
 description = "Halv desktop app"
 authors = ["Halv"]
 edition = "2021"
