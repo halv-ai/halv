@@ -9393,6 +9393,24 @@ function App() {
       if (stoppedBeforeSend && optimisticConversationVisible) {
         setMessages((current) => current.filter((message) => message.id !== optimisticMessageId));
       }
+      // Typing created the draft row before Send. Nothing reached the CLI, so
+      // the draft goes back to how it was before Send.
+      if (chatDispatch?.stopped && startingConversationId && startingConversation?.draftOnly &&
+          startingConversation.messageCount === 0 &&
+          !deletedConversationIdsRef.current.has(startingConversationId)) {
+        if (firstSubscriptionId) writeChatRouteHold(browserStorage(), startingConversationId, false);
+        if (options.clearComposerDraft &&
+            !draftsByConversationRef.current.get(startingConversationId) &&
+            !draftAttachmentsByConversationRef.current.get(startingConversationId)?.length) {
+          const restored = submittedDraft || trimmedText;
+          restoreComposerDraftLocally(startingConversationId, restored, attachments);
+          void persistConversationDraft(startingConversationId, restored);
+          if (currentConversationIdRef.current === startingConversationId) {
+            if (options.referenceIds?.length) setReferenceIds(options.referenceIds);
+            setComposerFocusSignal((current) => current + 1);
+          }
+        }
+      }
       if (handoff) {
         handoff.outcome.cancelled = handoffStop?.stopped || wasCancelRequested || wasCancelAndRevert;
         if (handoff.outcome.preSubmitRejection && drainConversationId) {
