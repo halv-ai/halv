@@ -16,6 +16,7 @@ import { featureFlagStore } from "../featureFlags";
 import { getLocaleDefinition } from "../i18n/config";
 import { useLocale, useT } from "../i18n/runtime";
 import type { RemoteDevice } from "../ipc";
+import { handleDialogKey } from "../keyboardGuards";
 import { mobileConnectStore } from "../mobileConnect";
 import {
   formatCountdown,
@@ -308,12 +309,7 @@ function ConnectDialog({ onClose }: { onClose: () => void }) {
   }, []);
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-      return;
-    }
+    if (handleDialogKey(event, onClose)) return;
     if (event.key !== "Tab") return;
     const focusable = Array.from(
       panelRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [],

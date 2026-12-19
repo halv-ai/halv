@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { copyText } from "../clipboard";
 import { useT } from "../i18n/runtime";
 import { ipc, type AccountPublishReceiptResult } from "../ipc.ts";
+import { handleDialogKey } from "../keyboardGuards";
 import {
   drawReceiptCard,
   type ReceiptData,
@@ -124,10 +125,7 @@ export function ReceiptShareDialog({
       <section
         className="w-full max-w-4xl overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/30"
         onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.stopPropagation();
-            onClose();
-          }
+          handleDialogKey(event, onClose);
         }}
       >
         <header className="flex items-center justify-between gap-3 border-b border-surface-border/25 px-5 py-4">

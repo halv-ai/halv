@@ -77,4 +77,71 @@ const heldActivationKey = {
   },
 };
 
-export default { rules: { "held-activation-key": heldActivationKey } };
+const CONTROLS = new Set(["a", "button", "input", "option", "select", "summary", "textarea"]);
+
+function hasDialogRole(opening) {
+  return opening.attributes.some((attr) => {
+    if (attr.type !== "JSXAttribute" || attr.name.name !== "role") return false;
+    const role = attr.value?.type === "JSXExpressionContainer" ? attr.value.expression : attr.value;
+    return role?.type === "Literal" && (role.value === "dialog" || role.value === "alertdialog");
+  });
+}
+
+function isDialogPanel(opening) {
+  if (hasDialogRole(opening)) return true;
+  const parent = opening.parent.parent;
+  if (parent?.type !== "JSXElement") return false;
+  if (parent.openingElement.name.name === "AppDialogFrame") return true;
+  // A hand-built dialog puts the role on the backdrop and the keys on its
+  // panel; a control's own key handler inside it is not the panel's.
+  const name = opening.name;
+  return hasDialogRole(parent.openingElement) && name.type === "JSXIdentifier" && /^[a-z]/.test(name.name) && !CONTROLS.has(name.name);
+}
+
+const isGuardCall = (node) =>
+  node?.type === "CallExpression" && node.callee.type === "Identifier" && node.callee.name === "handleDialogKey";
+
+const isBareReturn = (node) =>
+  node.type === "ReturnStatement" || (node.type === "BlockStatement" && node.body.length === 1 && node.body[0].type === "ReturnStatement");
+
+// The guard is the whole handler, or `if (handleDialogKey(...)) return;` opens it.
+function startsWithGuard(handler) {
+  if (!handler || !["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"].includes(handler.type)) return false;
+  if (handler.body.type !== "BlockStatement") return isGuardCall(handler.body);
+  const [first, ...rest] = handler.body.body;
+  if (first?.type === "ExpressionStatement") return rest.length === 0 && isGuardCall(first.expression);
+  return first?.type === "IfStatement" && !first.alternate && isGuardCall(first.test) && isBareReturn(first.consequent);
+}
+
+function resolveHandler(sourceCode, expression) {
+  if (expression.type !== "Identifier") return expression;
+  for (let scope = sourceCode.getScope(expression); scope; scope = scope.upper) {
+    const binding = scope.set.get(expression.name);
+    if (!binding) continue;
+    const definition = binding.defs[0]?.node;
+    return definition?.type === "VariableDeclarator" ? definition.init : definition;
+  }
+}
+
+// A focused button can activate even when the panel only checks Escape or Tab.
+const dialogKeyGuard = {
+  meta: {
+    type: "problem",
+    schema: [],
+    messages: {
+      unguarded: "Call `handleDialogKey(event, onCancel)` from src/keyboardGuards.ts first in the dialog's onKeyDown handler.",
+    },
+  },
+  create(context) {
+    return {
+      JSXAttribute(node) {
+        if (node.name.name !== "onKeyDown" || node.value?.type !== "JSXExpressionContainer") return;
+        if (!isDialogPanel(node.parent)) return;
+        const handler = resolveHandler(context.sourceCode, node.value.expression);
+        if (!startsWithGuard(handler)) context.report({ node, messageId: "unguarded" });
+      },
+    };
+  },
+};
+
+export default { rules: { "held-activation-key": heldActivationKey, "dialog-key-guard": dialogKeyGuard } };
