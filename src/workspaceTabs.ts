@@ -275,7 +275,8 @@ export function shellTabTitle(
   const custom = row.customTitle?.trim();
   if (custom) return { title: custom };
   const live = liveTitle?.trim();
-  if (live) return { title: live };
+  // Restore seeds live titles with "Terminal" for unnamed shell panes.
+  if (live && live !== "Terminal") return { title: live };
   const match = /^Terminal (\d+)$/.exec(row.defaultTitle ?? "");
   if (match) return { terminalNumber: Number(match[1]) };
   return row.defaultTitle?.trim() ? { title: row.defaultTitle.trim() } : { terminalNumber: 1 };
