@@ -199,7 +199,7 @@ impl Connection {
                             turn.completion
                                 .unwrap()
                                 .send(Ok(ConversationAgentTurnResult {
-                                    assistant_message: String::new(),
+                                    assistant_message: turn.assistant_message,
                                     usage,
                                 }))
                                 .unwrap();

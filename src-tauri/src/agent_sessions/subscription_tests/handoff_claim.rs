@@ -525,24 +525,24 @@ fn late_stop_cannot_cancel_a_replacement_with_the_same_prompt_and_request_id() {
     assert_eq!(b.text, a.text);
     assert_ne!(b.attempt_id, a.attempt_id);
 
-    chat::chat_cancel_inner(&chat, &manager, conversation, Some(a.attempt_id));
+    chat::chat_cancel_inner(&chat, &manager, conversation, Some(a.attempt_id), None);
     assert!(
         !second.cancel_requested(),
         "late Stop reached the replacement"
     );
-    chat::chat_cancel_inner(&chat, &manager, conversation, Some(request_id));
+    chat::chat_cancel_inner(&chat, &manager, conversation, Some(request_id), None);
     assert!(
         !second.cancel_requested(),
         "request ID acted as a Stop target"
     );
-    chat::chat_cancel_inner(&chat, &manager, conversation, None);
+    chat::chat_cancel_inner(&chat, &manager, conversation, None, None);
     assert!(
         !second.cancel_requested(),
         "ordinary Stop reached the handoff"
     );
     assert_eq!(manager.pending_handoff(conversation).unwrap(), b);
 
-    chat::chat_cancel_inner(&chat, &manager, conversation, Some(b.attempt_id));
+    chat::chat_cancel_inner(&chat, &manager, conversation, Some(b.attempt_id), None);
     assert!(
         second.cancel_requested(),
         "matched Stop did not reach the handoff"

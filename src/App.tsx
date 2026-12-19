@@ -234,7 +234,7 @@ import {
   type ConversationAccountOverrides,
   type TurnStop,
 } from "./agentHandoff";
-import { createChatDispatch } from "./chatDispatch";
+import { createChatDispatch, recoverStoppedDraft } from "./chatDispatch";
 import { createHandoffReleaseWatcher, createHandoffStop } from "./handoffRelease";
 import { automaticTargets, autoContinueSetting, connectTerminalAutoContinue, mayOffer, mayReplay, nextAutomaticStop, parsePreSubmitRejection, routeKey, subscriptionStop, targetProvider, usageLimitMemory, type HandoffOutcome } from "./agentAutoContinue";
 import { AgentStopCard, type AgentStopTarget } from "./components/AgentStopCard";
@@ -3855,6 +3855,7 @@ function App() {
   async function requestChatCancel(
     conversationId: string,
     pendingNewTurn: PendingNewTurn | null,
+    dispatchId = conversationTurnState(conversationId)?.chatDispatch?.id,
   ) {
     const reportChatError = captureChatError(conversationId);
     const cancelNavigationGeneration =
@@ -3866,7 +3867,7 @@ function App() {
       pendingNewTurn.cancelDispatched = true;
     }
     try {
-      await ipc.chat.cancel({ conversationId });
+      await ipc.chat.cancel({ conversationId, dispatchId });
     } catch (error) {
       updateConversationTurnState(conversationId, {
         cancelRequested: false,
@@ -8852,8 +8853,10 @@ function App() {
       const attempt = new Promise<void>((resolve) => { finishFirstSubscriptionAttempt = resolve; });
       firstSubscriptionAttempts.current.set(firstSubscriptionId, attempt);
     }
-    const submittedDraft = options.clearComposerDraft && startingConversationId
-      ? draftsByConversationRef.current.get(startingConversationId) ?? ""
+    const submittedDraft = options.clearComposerDraft
+      ? startingConversationId
+        ? draftsByConversationRef.current.get(startingConversationId) ?? ""
+        : draftRef.current
       : "";
     if (options.clearComposerDraft) {
       clearComposerDraftLocally(startingConversationId);
@@ -8959,7 +8962,9 @@ function App() {
         (startingConversationId === null &&
           currentConversationIdRef.current === null));
     const requestStartedAt = Date.now();
-    const chatDispatch = !handoff && inputRoute.kind === "chat" ? createChatDispatch() : undefined;
+    const chatDispatch = !handoff && inputRoute.kind === "chat"
+      ? createChatDispatch(firstSubscriptionId ?? startingConversationId)
+      : undefined;
     conversationTurnStore.setConversationTurnState(startingTurnKey, {
       chatDispatch,
       startedAt: requestStartedAt,
@@ -9084,6 +9089,25 @@ function App() {
           approvalPolicy: requestDraftApprovalPolicy, fastMode: requestFastMode,
         });
         await (chatDispatch ? chatDispatch.prepare(draft) : draft);
+        if (chatDispatch?.stopped) {
+          void recoverStoppedDraft(draft, submittedDraft || trimmedText, {
+            restore(value) {
+              if (!turnIsVisible(firstSubscriptionId) || draftRef.current || draftAttachmentsRef.current.length) return;
+              // setDraft would immediately create another conversation.
+              draftRef.current = value;
+              setDraftState(value);
+              setDraftAttachments(attachments);
+              if (options.referenceIds?.length) setReferenceIds(options.referenceIds);
+              setComposerFocusSignal((current) => current + 1);
+            },
+            clearDraft: ipc.storage.setConversationDraft,
+            remove(id) {
+              writeChatRouteHold(browserStorage(), id, false);
+              removeDraftConversation(id);
+            },
+          }).catch((error) => reportChatError(errorMessage(error)));
+          return;
+        }
       }
       if (handoffStop?.stopped || chatDispatch?.stopped) return;
       if (opensTerminalForSend) updateTerminalOpening(startingTurnKey, { type: "start" });
@@ -9094,6 +9118,7 @@ function App() {
       }
       const sendChat = () => ipc.chat.send({
         conversationId: firstSubscriptionId ?? startingConversationId,
+        ...(chatDispatch ? { dispatchId: chatDispatch.id } : {}),
         text: trimmedText,
         model: requestModel,
         effort: requestEffort,
@@ -9988,7 +10013,7 @@ function App() {
     });
     if (!cancelRemote) return;
     const conversationId =
-      pendingNewTurn?.conversationId ??
+      pendingNewTurn?.conversationId ?? viewedTurnState.chatDispatch?.conversationId ??
       (pendingNewTurn ? null : turnConversationId);
     if (!conversationId) {
       if (!pendingNewTurn) {
@@ -9999,7 +10024,11 @@ function App() {
       }
       return;
     }
-    await requestChatCancel(conversationId, viewedTurnState.cancelRequested ? null : pendingNewTurn);
+    await requestChatCancel(
+      conversationId,
+      viewedTurnState.cancelRequested ? null : pendingNewTurn,
+      viewedTurnState.chatDispatch?.id,
+    );
   }
 
   async function handleCancelAndRevert() {

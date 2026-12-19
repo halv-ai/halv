@@ -352,6 +352,7 @@ fn insert_turn_savings_snapshot(
 
 #[derive(Debug)]
 struct InFlightRequest {
+    dispatch_id: Option<Uuid>,
     cancel: Arc<AtomicBool>,
     turn_id: Mutex<Option<String>>,
     /// The user message that the turn answers. Turn diffs keep it so the UI
@@ -381,8 +382,13 @@ impl ToolOutputTail {
 }
 
 impl InFlightRequest {
-    fn new(turn_id: Option<&str>, workspace_key: Option<String>) -> Self {
+    fn new(
+        turn_id: Option<&str>,
+        workspace_key: Option<String>,
+        dispatch_id: Option<Uuid>,
+    ) -> Self {
         Self {
+            dispatch_id,
             cancel: Arc::new(AtomicBool::new(false)),
             turn_id: Mutex::new(turn_id.map(ToString::to_string)),
             turn_anchor_message_id: Mutex::new(None),
@@ -459,7 +465,7 @@ impl ChatManager {
         conversation_id: &str,
         turn_id: Option<&str>,
     ) -> Result<Arc<InFlightRequest>, String> {
-        self.try_register_request_for_workspace(conversation_id, turn_id, None)
+        self.try_register_request_for_workspace(conversation_id, turn_id, None, None)
     }
 
     fn try_register_request_for_workspace(
@@ -467,6 +473,7 @@ impl ChatManager {
         conversation_id: &str,
         turn_id: Option<&str>,
         workspace_root: Option<&str>,
+        dispatch_id: Option<Uuid>,
     ) -> Result<Arc<InFlightRequest>, String> {
         let truncating = self
             .truncating_conversations
@@ -492,7 +499,7 @@ impl ChatManager {
             }
             workspaces.insert(workspace_key.clone(), conversation_id.to_string());
         }
-        let request = Arc::new(InFlightRequest::new(turn_id, workspace_key));
+        let request = Arc::new(InFlightRequest::new(turn_id, workspace_key, dispatch_id));
         in_flight.insert(conversation_id.to_string(), request.clone());
         drop(truncating);
         Ok(request)
@@ -514,17 +521,22 @@ impl ChatManager {
         if in_flight.contains_key(conversation_id) {
             return Err("A turn is still running — stop it before reverting".to_string());
         }
-        let request = Arc::new(InFlightRequest::new(None, None));
+        let request = Arc::new(InFlightRequest::new(None, None, None));
         in_flight.insert(conversation_id.to_string(), request.clone());
         Ok(request)
     }
 
-    fn cancel(&self, conversation_id: &str) -> Option<Arc<InFlightRequest>> {
+    fn cancel(
+        &self,
+        conversation_id: &str,
+        dispatch_id: Option<Uuid>,
+    ) -> Option<Arc<InFlightRequest>> {
         let request = self
             .in_flight
             .lock()
             .expect("chat lock poisoned")
             .get(conversation_id)
+            .filter(|request| dispatch_id.is_none() || request.dispatch_id == dispatch_id)
             .cloned();
         if let Some(request) = request.as_ref() {
             request.cancel.store(true, Ordering::SeqCst);
@@ -2020,6 +2032,7 @@ pub async fn chat_send(
     automatic_continuation: Option<bool>,
     subscription_only: Option<bool>,
     handoff_request_id: Option<Uuid>,
+    dispatch_id: Option<Uuid>,
 ) -> Result<ChatSendResponse, ChatSendError> {
     // Keep the IPC field for compatibility. Sends no longer use a local counter.
     let _ = user_initiated;
@@ -2036,6 +2049,7 @@ pub async fn chat_send(
         automatic_continuation: automatic_continuation.unwrap_or(false),
         subscription_only: subscription_only.unwrap_or(false),
         handoff_request_id,
+        dispatch_id,
     };
     launch.validate_request(conversation_id.is_some())?;
     let text = text.trim().to_string();
@@ -2271,6 +2285,7 @@ pub async fn chat_send(
             .project
             .as_ref()
             .map(|project| project.root_path.as_str()),
+        dispatch_id,
     )?;
     let prior_messages = match storage.get_messages(&conversation_id) {
         Ok(messages) => messages,
@@ -2743,7 +2758,8 @@ fn register_direct_shell_request_in_workspace(
     model: &str,
     workspace_root: Option<&str>,
 ) -> Result<(String, Arc<InFlightRequest>), String> {
-    let request = chat.try_register_request_for_workspace(conversation_id, None, workspace_root)?;
+    let request =
+        chat.try_register_request_for_workspace(conversation_id, None, workspace_root, None)?;
     let user_message = match storage.insert_message(NewMessage {
         conversation_id,
         role: "user",
@@ -3171,7 +3187,8 @@ fn begin_native_regenerate(
     conversation_id: &str,
     workspace_root: Option<&str>,
 ) -> Result<(Arc<InFlightRequest>, NativeRegenerateTurn), String> {
-    let request = chat.try_register_request_for_workspace(conversation_id, None, workspace_root)?;
+    let request =
+        chat.try_register_request_for_workspace(conversation_id, None, workspace_root, None)?;
     let fail = |error: String| {
         chat.clear_request(conversation_id, &request);
         Err(error)
@@ -4711,12 +4728,14 @@ pub async fn chat_cancel(
     agent_sessions: tauri::State<'_, AgentSessionManager>,
     conversation_id: String,
     handoff_attempt_id: Option<Uuid>,
+    dispatch_id: Option<Uuid>,
 ) -> Result<(), String> {
     chat_cancel_inner(
         chat.inner(),
         agent_sessions.inner(),
         &conversation_id,
         handoff_attempt_id,
+        dispatch_id,
     );
     Ok(())
 }
@@ -4726,11 +4745,12 @@ pub(crate) fn chat_cancel_inner(
     agent_sessions: &AgentSessionManager,
     conversation_id: &str,
     handoff_attempt_id: Option<Uuid>,
+    dispatch_id: Option<Uuid>,
 ) {
     if let Some(attempt_id) = handoff_attempt_id {
         let _ = agent_sessions.cancel_handoff(conversation_id, attempt_id);
-    } else if chat.cancel(conversation_id).is_none() {
-        agent_sessions.stop_conversation_message(conversation_id);
+    } else if chat.cancel(conversation_id, dispatch_id).is_none() {
+        agent_sessions.stop_conversation_message(conversation_id, dispatch_id);
     }
 }
 
@@ -15026,7 +15046,7 @@ mod tests {
                 .lock()
                 .expect("tool decision lock should not be poisoned")
                 .is_empty());
-            assert!(chat.cancel(&conversation_id).is_some());
+            assert!(chat.cancel(&conversation_id, None).is_some());
         };
         let (result, ()) = tokio::join!(turn, cancel);
 
@@ -15271,7 +15291,7 @@ mod tests {
         );
         let cancel = async {
             tokio::time::sleep(Duration::from_millis(100)).await;
-            assert!(chat.cancel(&conversation_id).is_some());
+            assert!(chat.cancel(&conversation_id, None).is_some());
         };
         let (result, ()) = tokio::join!(turn, cancel);
 
@@ -19035,6 +19055,20 @@ mod tests {
     }
 
     #[test]
+    fn late_stop_cannot_cancel_a_new_native_request() {
+        let chat = ChatManager::default();
+        let manager = AgentSessionManager::default();
+        let target = Some(Uuid::new_v4());
+        let request = chat
+            .try_register_request_for_workspace("conversation", None, None, target)
+            .unwrap();
+        chat_cancel_inner(&chat, &manager, "conversation", None, Some(Uuid::new_v4()));
+        assert!(!request.cancel.load(Ordering::SeqCst));
+        chat_cancel_inner(&chat, &manager, "conversation", None, target);
+        assert!(request.cancel.load(Ordering::SeqCst));
+    }
+
+    #[test]
     fn a_handoff_stop_does_not_fall_back_to_an_ordinary_chat_request() {
         let chat = ChatManager::new();
         let agent_sessions = AgentSessionManager::default();
@@ -19046,9 +19080,10 @@ mod tests {
             &agent_sessions,
             conversation,
             Some(Uuid::from_u128(1)),
+            None,
         );
         assert!(!request.cancel.load(Ordering::SeqCst));
-        chat_cancel_inner(&chat, &agent_sessions, conversation, None);
+        chat_cancel_inner(&chat, &agent_sessions, conversation, None, None);
         assert!(request.cancel.load(Ordering::SeqCst));
     }
 
@@ -20511,21 +20546,41 @@ mod tests {
     fn workspace_lease_allows_parallel_worktrees_but_serializes_one_root() {
         let manager = ChatManager::new();
         let first = manager
-            .try_register_request_for_workspace("conversation-a", None, Some("/tmp/worktree-a"))
+            .try_register_request_for_workspace(
+                "conversation-a",
+                None,
+                Some("/tmp/worktree-a"),
+                None,
+            )
             .expect("first workspace lease should register");
         let busy = manager
-            .try_register_request_for_workspace("conversation-b", None, Some("/tmp/worktree-a"))
+            .try_register_request_for_workspace(
+                "conversation-b",
+                None,
+                Some("/tmp/worktree-a"),
+                None,
+            )
             .expect_err("same workspace should serialize turns");
         assert!(busy.contains("Workspace is busy"));
 
         let parallel = manager
-            .try_register_request_for_workspace("conversation-b", None, Some("/tmp/worktree-b"))
+            .try_register_request_for_workspace(
+                "conversation-b",
+                None,
+                Some("/tmp/worktree-b"),
+                None,
+            )
             .expect("separate worktree should run in parallel");
         manager.clear_request("conversation-a", &first);
         manager.clear_request("conversation-b", &parallel);
 
         let after_release = manager
-            .try_register_request_for_workspace("conversation-c", None, Some("/tmp/worktree-a"))
+            .try_register_request_for_workspace(
+                "conversation-c",
+                None,
+                Some("/tmp/worktree-a"),
+                None,
+            )
             .expect("workspace lease should release with the request");
         manager.clear_request("conversation-c", &after_release);
     }
