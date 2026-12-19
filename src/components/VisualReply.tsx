@@ -1,10 +1,17 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n/runtime";
 import { staticMarkup, visualDocument, VISUAL_SANDBOX } from "../visualReply";
+
+const MIN_HEIGHT = 48;
 
 export function VisualReply({ html, children }: { html: string; children: ReactNode }) {
   const t = useT();
   const [source, setSource] = useState(false);
+  const observer = useRef<ResizeObserver | null>(null);
+  const disconnect = useCallback(() => {
+    observer.current?.disconnect();
+    observer.current = null;
+  }, []);
   const srcDoc = useMemo(() => {
     const markup = staticMarkup(html);
     return markup === null ? null : visualDocument(markup);
@@ -31,7 +38,29 @@ export function VisualReply({ html, children }: { html: string; children: ReactN
       </div>
       {source ? children : (
         <iframe
-          className="block h-[40vh] max-h-[480px] w-full border-0 bg-white"
+          className="block h-12 max-h-[min(40vh,480px)] w-full border-0 bg-white"
+          key={srcDoc}
+          ref={disconnect}
+          onLoad={({ currentTarget: frame }) => {
+            disconnect();
+            const doc = frame.contentDocument;
+            if (!doc?.body) return;
+            const resize = () => {
+              // scrollHeight includes the viewport, so measure at the minimum
+              // height to let reflow shrink the frame too. The margin keeps the
+              // transcript as tall meanwhile: a shorter one would clamp its
+              // scroll position, and that move ends the follow of its end.
+              frame.style.marginBottom = `${Math.max(0, frame.offsetHeight - MIN_HEIGHT)}px`;
+              frame.style.height = `${MIN_HEIGHT}px`;
+              const height = Math.max(MIN_HEIGHT, doc.documentElement.scrollHeight, doc.body.scrollHeight);
+              frame.style.height = `${height}px`;
+              frame.style.marginBottom = "";
+            };
+            resize();
+            observer.current = new ResizeObserver(resize);
+            observer.current.observe(doc.documentElement);
+            observer.current.observe(doc.body);
+          }}
           sandbox={VISUAL_SANDBOX}
           srcDoc={srcDoc}
           title={t("HTML preview")}

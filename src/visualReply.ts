@@ -1,7 +1,9 @@
-export const VISUAL_SANDBOX = "allow-scripts";
+// The parent needs DOM access for sizing. Never pair this with allow-scripts:
+// same-origin script could access the app and remove the sandbox.
+export const VISUAL_SANDBOX = "allow-same-origin";
 
-// srcdoc inherits the app CSP. Keep previews static in development too, since
-// even an opaque frame can navigate itself with a script.
+// srcdoc inherits the app CSP. Keep previews static in development too, with
+// a separate policy that also restricts resources and form submissions.
 const POLICY = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'none'; base-uri 'none'; form-action 'none'";
 
 export function visualDocument(markup: string) {
@@ -37,6 +39,21 @@ function strip(doc: Document) {
   return changed;
 }
 
+const VISUAL_ELEMENTS = new Set([
+  "img", "svg", "hr", "input", "button", "select", "textarea", "meter", "progress", "video",
+]);
+
+// A detached document has no layout. Count text and potentially painted boxes
+// after discarding non-visual subtrees from the disposable second parse.
+function hasVisualContent(body: HTMLElement) {
+  for (const node of body.querySelectorAll("style, title, [hidden], input[type=hidden]")) node.remove();
+  if (body.textContent?.trim()) return true;
+  for (const node of body.querySelectorAll("*")) {
+    if (VISUAL_ELEMENTS.has(node.localName) || node.hasAttribute("style")) return true;
+  }
+  return false;
+}
+
 // CSP fetch directives do not cover link navigation, refresh or DNS hints.
 // Serialized markup can parse into a different tree (mXSS), so the result must
 // survive the frame's own parse unchanged; otherwise there is no preview.
@@ -47,7 +64,7 @@ export function staticMarkup(html: string): string | null {
   const markup = first.body.innerHTML;
   const second = parseBody(markup);
   if (second.body.localName !== "body" || second.head.childNodes.length || strip(second)) return null;
-  return second.body.innerHTML === markup ? markup : null;
+  return second.body.innerHTML === markup && hasVisualContent(second.body) ? markup : null;
 }
 
 // Markdown also produces a code node for a fence that is still streaming.
