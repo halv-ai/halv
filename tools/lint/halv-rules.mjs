@@ -123,22 +123,77 @@ function resolveHandler(sourceCode, expression) {
   }
 }
 
+const FUNCTIONS = new Set(["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"]);
+
+const isEscapeCheck = (node) =>
+  (node.type === "BinaryExpression" &&
+    ["===", "!==", "==", "!="].includes(node.operator) &&
+    ((isKeyMember(node.left) && node.right.type === "Literal" && node.right.value === "Escape") ||
+      (isKeyMember(node.right) && node.left.type === "Literal" && node.left.value === "Escape"))) ||
+  (node.type === "SwitchCase" && node.test?.type === "Literal" && node.test.value === "Escape" && isKeyMember(node.parent.discriminant));
+
+const isKeydownListener = (node) =>
+  node.callee.type === "MemberExpression" &&
+  !node.callee.computed &&
+  node.callee.property.name === "addEventListener" &&
+  node.arguments[0]?.type === "Literal" &&
+  node.arguments[0].value === "keydown" &&
+  node.arguments[1] !== undefined;
+
+// The component is the dialog: what it returns is the dialog, or a backdrop
+// around it. A menu or popover elsewhere in a component is not.
+function returnsDialog(node) {
+  const root = node.argument;
+  if (root?.type !== "JSXElement") return false;
+  if (hasDialogRole(root.openingElement) || root.openingElement.name.name === "AppDialogFrame") return true;
+  return root.children.some((child) => child.type === "JSXElement" && hasDialogRole(child.openingElement));
+}
+
 // A focused button can activate even when the panel only checks Escape or Tab.
+// A dialog that closes on Escape from a document or window listener has the
+// same gap, so its listener takes the same guard.
 const dialogKeyGuard = {
   meta: {
     type: "problem",
     schema: [],
     messages: {
       unguarded: "Call `handleDialogKey(event, onCancel)` from src/keyboardGuards.ts first in the dialog's onKeyDown handler.",
+      unguardedListener:
+        "This keydown listener closes a dialog on Escape, but a held Enter or Space still reaches its focused button. Open the listener with `handleDialogKey(event, onCancel)` from src/keyboardGuards.ts (put a condition such as a busy state inside onCancel).",
     },
   },
   create(context) {
+    const dialogComponents = new Set();
+    const listeners = [];
+    const escapeHandlers = new Set();
+    const enclosing = (node) => context.sourceCode.getAncestors(node).filter((ancestor) => FUNCTIONS.has(ancestor.type));
     return {
+      ReturnStatement(node) {
+        const component = enclosing(node).at(-1);
+        if (component && returnsDialog(node)) dialogComponents.add(component);
+      },
       JSXAttribute(node) {
         if (node.name.name !== "onKeyDown" || node.value?.type !== "JSXExpressionContainer") return;
         if (!isDialogPanel(node.parent)) return;
         const handler = resolveHandler(context.sourceCode, node.value.expression);
         if (!startsWithGuard(handler)) context.report({ node, messageId: "unguarded" });
+      },
+      CallExpression(node) {
+        if (isKeydownListener(node)) listeners.push(node);
+      },
+      "BinaryExpression, SwitchCase"(node) {
+        if (!isEscapeCheck(node)) return;
+        const handler = enclosing(node).at(-1);
+        if (handler) escapeHandlers.add(handler);
+      },
+      "Program:exit"() {
+        for (const node of listeners) {
+          if (!enclosing(node).some((fn) => dialogComponents.has(fn))) continue;
+          const handler = resolveHandler(context.sourceCode, node.arguments[1]);
+          if (escapeHandlers.has(handler) && !startsWithGuard(handler)) {
+            context.report({ node: node.arguments[1], messageId: "unguardedListener" });
+          }
+        }
       },
     };
   },

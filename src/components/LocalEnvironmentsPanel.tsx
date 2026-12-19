@@ -1,5 +1,6 @@
 import { ipc } from "../ipc.ts";
 import { useEffect, useMemo, useState } from "react";
+import { handleDialogKey } from "../keyboardGuards";
 import { confirmDialog } from "../dialogs";
 import { useT, type Translate } from "../i18n/runtime";
 import type {
@@ -96,7 +97,9 @@ export function LocalEnvironmentsPanel({
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onClose();
+      handleDialogKey(event, () => {
+        if (!busy) onClose();
+      });
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);

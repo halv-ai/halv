@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { handleDialogKey } from "../keyboardGuards";
 import { ipc, type ImportableSession, type ImportableSessionList } from "../ipc.ts";
 import { formatDateTime, useT } from "../i18n/runtime";
 import {
@@ -102,12 +103,7 @@ export function ImportSessionsDialog({
     if (!open) return;
     // Capture phase: the first-use offer can open over a focused terminal,
     // and Escape must close the dialog instead of reaching the PTY.
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
+    const handleKeyDown = (event: KeyboardEvent) => handleDialogKey(event, onClose);
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [onClose, open]);

@@ -1,11 +1,15 @@
 import { sep } from "node:path";
 import { defineConfig } from "@playwright/test";
-import { ownsVisualServer, visualPort } from "./tests/visual/server.ts";
+import { probeVisualServer, visualPort, visualServerHint } from "./tests/visual/server.ts";
 
 const root = import.meta.dirname.split(sep).join("/");
 const port = visualPort(root, process.env);
 const baseURL = `http://127.0.0.1:${port}`;
 const url = `${baseURL}/ux-audit.html`;
+const server = await probeVisualServer(url, root);
+// Playwright's own error only says the port is in use.
+const hint = visualServerHint(server, port, root);
+if (hint) console.error(hint);
 
 export default defineConfig({
   testDir: "./tests/visual",
@@ -42,7 +46,7 @@ export default defineConfig({
   webServer: {
     command: `node_modules/.bin/vite --host 127.0.0.1 --port ${port} --strictPort`,
     url,
-    reuseExistingServer: !process.env.CI && (await ownsVisualServer(url, root)),
+    reuseExistingServer: !process.env.CI && server === "ours",
     timeout: 120_000,
   },
 });

@@ -1,5 +1,6 @@
 import { ipc } from "../ipc.ts";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { handleDialogKey } from "../keyboardGuards";
 import {
   acceptsBareFunctionKey,
   defaultShortcut,
@@ -74,14 +75,14 @@ export function KeyboardShortcutsPanel({
 
   useEffect(() => {
     if (!open) return;
-    function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape" && recordingId === null) {
-        event.preventDefault();
-        onClose();
-      }
+    // The recorder takes Escape first while a binding is recording.
+    function handleKeyDown(event: KeyboardEvent) {
+      handleDialogKey(event, () => {
+        if (recordingId === null) onClose();
+      });
     }
-    document.addEventListener("keydown", closeOnEscape);
-    return () => document.removeEventListener("keydown", closeOnEscape);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
   }, [onClose, open, recordingId]);
 
   const filtered = useMemo(() => {

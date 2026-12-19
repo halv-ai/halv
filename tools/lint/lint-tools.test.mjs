@@ -416,3 +416,68 @@ test("dialog-key-guard accepts guarded panels and leaves nested controls alone",
     assert.deepEqual(await ruleMessages(code, "dialog-key-guard"), [], code);
   }
 });
+
+test("dialog-key-guard requires the guard in a dialog's Escape listener", async () => {
+  for (const code of [
+    // KeyboardShortcutsPanel's shape before the guard.
+    `function Panel() {
+      useEffect(() => {
+        function closeOnEscape(event) { if (event.key === "Escape" && idle) { event.preventDefault(); onClose(); } }
+        document.addEventListener("keydown", closeOnEscape);
+      });
+      return <div className="backdrop"><section role="dialog" /></div>;
+    }`,
+    `function Panel() {
+      useEffect(() => window.addEventListener("keydown", (event) => { if (event.key !== "Escape") return; onClose(); }, true));
+      return <section role="dialog" />;
+    }`,
+    `function Panel() {
+      const onKey = (event) => { switch (event.key) { case "Escape": onClose(); } };
+      useEffect(() => document.addEventListener("keydown", onKey));
+      return <AppDialogFrame><div /></AppDialogFrame>;
+    }`,
+    `function Panel() {
+      const onKey = (event) => { if (event.key === "Escape") onClose(); handleDialogKey(event, onClose); };
+      useEffect(() => document.addEventListener("keydown", onKey));
+      return <div role="alertdialog" />;
+    }`,
+  ]) {
+    const messages = await ruleMessages(code, "dialog-key-guard");
+    assert.equal(messages.length, 1, code);
+    assert.match(messages[0], /held Enter or Space.*handleDialogKey\(event, onCancel\).*src\/keyboardGuards\.ts/);
+  }
+});
+
+test("dialog-key-guard accepts guarded listeners and Escape listeners outside dialogs", async () => {
+  for (const code of [
+    `function Panel() {
+      useEffect(() => document.addEventListener("keydown", (event) => handleDialogKey(event, onClose)));
+      return <section role="dialog" />;
+    }`,
+    `function Panel() {
+      function onKey(event) { if (handleDialogKey(event, () => { if (!busy) onClose(); })) return; }
+      useEffect(() => window.addEventListener("keydown", onKey));
+      return <section role="dialog" />;
+    }`,
+    // A recorder reads every key, Escape included, but closes nothing.
+    `function Panel() {
+      useEffect(() => window.addEventListener("keydown", (event) => record(event), true));
+      return <section role="dialog" />;
+    }`,
+    `function Menu() {
+      useEffect(() => document.addEventListener("keydown", (event) => { if (event.key === "Escape") close(); }));
+      return <div role="menu" />;
+    }`,
+    // A popover's listener in a component that also holds a dialog further down.
+    `function Composer() {
+      useEffect(() => document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMenus(); }));
+      return <form><div><div role="dialog" /></div></form>;
+    }`,
+    `function Panel() {
+      useEffect(() => document.addEventListener("pointerdown", (event) => { if (event.key === "Escape") close(); }));
+      return <section role="dialog" />;
+    }`,
+  ]) {
+    assert.deepEqual(await ruleMessages(code, "dialog-key-guard"), [], code);
+  }
+});

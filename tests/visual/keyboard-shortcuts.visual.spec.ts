@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { expectHeldKeysIgnored } from "./heldKeys";
 
 async function openShortcuts(page: Page) {
   await page.goto("/ux-audit.html?state=marketing-app-dark");
@@ -120,4 +121,14 @@ test("a recording message goes away when the recording ends", async ({ page }) =
   await dialog.getByRole("heading", { name: "Keyboard shortcuts", exact: true }).click();
   await expect(terminal).not.toHaveText("Press keys…");
   await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
+
+test("held Enter and Space leave the shortcuts open, and Escape closes them", async ({ page }) => {
+  const dialog = await openShortcuts(page);
+  const close = dialog.getByRole("button", { name: "Close keyboard shortcuts", exact: true });
+  await close.focus();
+  await expectHeldKeysIgnored(close);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
 });
