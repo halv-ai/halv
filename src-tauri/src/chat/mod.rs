@@ -169,15 +169,12 @@ struct ChatError {
     message: String,
     partial_text: String,
     retryable: bool,
+    cancelled: bool,
 }
 
 impl ChatError {
     fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            partial_text: String::new(),
-            retryable: false,
-        }
+        Self::with_partial(message, String::new())
     }
 
     fn with_partial(message: impl Into<String>, partial_text: String) -> Self {
@@ -185,22 +182,25 @@ impl ChatError {
             message: message.into(),
             partial_text,
             retryable: false,
+            cancelled: false,
+        }
+    }
+
+    fn cancelled(partial_text: String) -> Self {
+        Self {
+            cancelled: true,
+            ..Self::with_partial(CHAT_CANCELLED_MESSAGE, partial_text)
         }
     }
 
     fn transient(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            partial_text: String::new(),
-            retryable: true,
-        }
+        Self::transient_with_partial(message, String::new())
     }
 
     fn transient_with_partial(message: impl Into<String>, partial_text: String) -> Self {
         Self {
-            message: message.into(),
-            partial_text,
             retryable: true,
+            ..Self::with_partial(message, partial_text)
         }
     }
 }
@@ -3578,7 +3578,7 @@ fn persist_error_before_terminal_delta(
     ponytail_mode: Option<PonytailMode>,
     savings: TurnSavings,
 ) -> Result<(), String> {
-    if error.message == CHAT_CANCELLED_MESSAGE {
+    if error.cancelled {
         // A Stop by the user ends the turn without an error. Keep what the
         // reply had streamed, and add no row when it had nothing.
         if !error.partial_text.is_empty() {
@@ -5440,10 +5440,7 @@ async fn stream_chat_response(
         let mut retry_index = 0;
         let turn = loop {
             if cancel.load(Ordering::SeqCst) {
-                return Err(ChatError::with_partial(
-                    "Chat request cancelled",
-                    assistant_text.clone(),
-                ));
+                return Err(ChatError::cancelled(assistant_text.clone()));
             }
 
             let history_len = history.len();
@@ -5916,7 +5913,7 @@ async fn stream_single_claude_response(
                 Ok(result) => result.map_err(|error| ChatError::transient(format!("Failed to connect to Claude through the proxy: {error}")))?,
                 Err(_) => return Err(ChatError::transient("Timed out waiting for Claude response headers")),
             },
-            _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::new("Chat request cancelled")),
+            _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::cancelled(String::new())),
         };
         let status = response.status();
         let captured_at = Utc::now();
@@ -5985,7 +5982,7 @@ async fn read_claude_sse_response(
                 Ok(result) => result.map_err(|error| ChatError::transient_with_partial(format!("Claude SSE stream failed: {error}"), assistant_text.clone()))?,
                 Err(_) => return Err(ChatError::transient_with_partial("Claude SSE stream timed out", assistant_text.clone())),
             },
-            _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::with_partial("Chat request cancelled", assistant_text.clone())),
+            _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::cancelled(assistant_text.clone())),
         };
         let Some(chunk) = chunk else { break };
         budget
@@ -6791,11 +6788,11 @@ fn stream_retry_delay(
 
 async fn wait_for_stream_retry_backoff(delay: Duration, cancel: Arc<AtomicBool>) -> ChatResult<()> {
     if cancel.load(Ordering::SeqCst) {
-        return Err(ChatError::new("Chat request cancelled"));
+        return Err(ChatError::cancelled(String::new()));
     }
     tokio::select! {
         biased;
-        _ = wait_for_cancel(cancel) => Err(ChatError::new("Chat request cancelled")),
+        _ = wait_for_cancel(cancel) => Err(ChatError::cancelled(String::new())),
         _ = tokio::time::sleep(delay) => Ok(()),
     }
 }
@@ -6807,15 +6804,15 @@ async fn prepare_stream_retry(
 ) -> ChatResult<()> {
     wait_for_stream_retry_backoff(delay, cancel.clone()).await?;
     if cancel.load(Ordering::SeqCst) {
-        return Err(ChatError::new("Chat request cancelled"));
+        return Err(ChatError::cancelled(String::new()));
     }
     tokio::select! {
         biased;
-        _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::new("Chat request cancelled")),
+        _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::cancelled(String::new())),
         _ = sidecar.ensure_ready() => {}
     }
     if cancel.load(Ordering::SeqCst) {
-        return Err(ChatError::new("Chat request cancelled"));
+        return Err(ChatError::cancelled(String::new()));
     }
     Ok(())
 }
@@ -6911,7 +6908,7 @@ async fn stream_single_response(
     insert_headroom_project_header(&mut headers, headroom_project)?;
     let port = tokio::select! {
         biased;
-        _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::new("Chat request cancelled")),
+        _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::cancelled(String::new())),
         result = proxy_port(sidecar) => result?,
     };
     let url = format!("http://127.0.0.1:{port}/v1/responses");
@@ -6923,7 +6920,7 @@ async fn stream_single_response(
             Ok(result) => result.map_err(|error| ChatError::transient(format!("Failed to connect to the proxy: {error}")))?,
             Err(_) => return Err(ChatError::transient("Timed out waiting for proxy response headers")),
         },
-        _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::new("Chat request cancelled")),
+        _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::cancelled(String::new())),
     };
 
     let status = response.status();
@@ -6997,7 +6994,7 @@ async fn read_responses_sse_response(
                 )),
             },
             _ = wait_for_cancel(cancel.clone()) => {
-                return Err(ChatError::with_partial("Chat request cancelled", assistant_text.clone()));
+                return Err(ChatError::cancelled(assistant_text.clone()));
             }
         };
 
@@ -7018,10 +7015,7 @@ async fn read_responses_sse_response(
 
         for event in events {
             if cancel.load(Ordering::SeqCst) {
-                return Err(ChatError::with_partial(
-                    "Chat request cancelled",
-                    assistant_text.clone(),
-                ));
+                return Err(ChatError::cancelled(assistant_text.clone()));
             }
             match event {
                 ParsedSseEvent::Delta(delta) => {
@@ -7245,7 +7239,10 @@ async fn read_bounded_error_body(
                 Err(_) => return Err(ChatError::new("Timed out reading proxy error body")),
             },
             _ = wait_for_cancel(cancel.clone()) => {
-                return Err(ChatError::new("Chat request cancelled while reading proxy error body"));
+                return Err(ChatError {
+                    message: "Chat request cancelled while reading proxy error body".into(),
+                    ..ChatError::cancelled(String::new())
+                });
             }
         };
         let Some(chunk) = chunk else {
@@ -8844,7 +8841,7 @@ impl SubagentRegistry {
             }
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_millis(50)) => {},
-                _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::new("Chat request cancelled")),
+                _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::cancelled(String::new())),
             }
         }
     }
@@ -8870,7 +8867,7 @@ impl SubagentRegistry {
             }
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_millis(50)) => {},
-                _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::new("Chat request cancelled")),
+                _ = wait_for_cancel(cancel.clone()) => return Err(ChatError::cancelled(String::new())),
             }
         }
     }
@@ -9394,7 +9391,7 @@ async fn execute_browser_tool_call(
     tokio::pin!(execution);
     let result = tokio::select! {
         result = &mut execution => result,
-        _ = wait_for_cancel(cancel) => return Err(ChatError::new("Chat request cancelled")),
+        _ = wait_for_cancel(cancel) => return Err(ChatError::cancelled(String::new())),
     };
     match result {
         Ok(output) => {
@@ -9568,7 +9565,7 @@ async fn execute_mcp_tool_call(
                 ).await?;
             }
             _ = wait_for_cancel(cancel.clone()) => {
-                return Err(ChatError::new("Chat request cancelled"));
+                return Err(ChatError::cancelled(String::new()));
             },
         }
     };
@@ -10128,7 +10125,7 @@ where
                 false,
             )
             .map_err(ChatError::new)?;
-            Err(ChatError::new("Chat request cancelled"))
+            Err(ChatError::cancelled(String::new()))
         }
         ShellExecutionOutcome::Failed(error) => {
             let output = format!("Tool execution failed: {error}");
@@ -10773,7 +10770,7 @@ async fn wait_for_tool_decision(
         }
         _ = wait_for_cancel(cancel) => {
             chat.clear_tool_decision(call_id);
-            return Err(ChatError::new("Chat request cancelled"));
+            return Err(ChatError::cancelled(String::new()));
         }
     };
     Ok(decision)
@@ -15175,6 +15172,49 @@ mod tests {
 
         drop(storage);
         let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_file(db_path);
+    }
+
+    #[test]
+    fn stop_persists_only_streamed_text_as_a_normal_reply() {
+        let db_path =
+            std::env::temp_dir().join(format!("halv-stop-{}.sqlite", storage::new_uuid_v4()));
+        let storage = Storage::open(&db_path).unwrap();
+        let emitter = RecordingEmitter::default();
+        for (error, expected) in [
+            (ChatError::cancelled(String::new()), None),
+            (
+                ChatError::cancelled("Partial reply".into()),
+                Some(("Partial reply", false)),
+            ),
+            (
+                ChatError::new(CHAT_CANCELLED_MESSAGE),
+                Some((CHAT_CANCELLED_MESSAGE, true)),
+            ),
+        ] {
+            let conversation_id = storage
+                .ensure_conversation(None, "Stop", DEFAULT_MODEL, None)
+                .unwrap();
+            persist_error_before_terminal_delta(
+                &emitter,
+                &storage,
+                &conversation_id,
+                None,
+                DEFAULT_MODEL,
+                &error,
+                None,
+                TurnSavings::default(),
+            )
+            .unwrap();
+            let messages = storage.get_messages(&conversation_id).unwrap();
+            assert_eq!(messages.len(), usize::from(expected.is_some()));
+            if let Some((content, failed)) = expected {
+                assert_eq!(messages[0].role, "assistant");
+                assert_eq!(messages[0].content, content);
+                assert_eq!(messages[0].error, failed);
+            }
+        }
+        drop(storage);
         let _ = std::fs::remove_file(db_path);
     }
 

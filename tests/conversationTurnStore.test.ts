@@ -415,6 +415,30 @@ test("reduces every chat delta kind", async (t) => {
     ]);
   });
 
+  await t.test("Stop finishes streaming without publishing an error on the same visit", () => {
+    const state = emptyConversationTurnStoreState();
+    state.conversationTurnStates.set(conversationId, {
+      startedAt: 1,
+      pendingNewTurn: null,
+      cancelRequested: true,
+      normalCancelRequested: true,
+      cancelAndRevertRequested: false,
+      cancelAndRevertDispatched: false,
+      cancelAndRevertPending: false,
+      cancelAndRevertTurn: false,
+      cancelAndRevertDrain: false,
+      stopAndRevertAvailable: true,
+      chatErrorVisit: 1,
+    });
+    const result = reduceChatDelta(
+      state,
+      { conversationId, kind: "error", text: "Chat request cancelled" },
+      { ...context(), chatErrorVisit: 1 },
+    );
+    assert.ok(result.effects.some((effect) => effect.type === "finishStreamingAssistant"));
+    assert.ok(!result.effects.some((effect) => effect.type === "setChatError"));
+  });
+
   await t.test("an error from an earlier visit does not publish a banner", () => {
     const state = emptyConversationTurnStoreState();
     state.conversationTurnStates.set(conversationId, {
