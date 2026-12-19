@@ -74,3 +74,86 @@ test("held Enter and Space leave the brief sharing question unanswered", async (
   await page.keyboard.press("Escape");
   await expect(prompt).toHaveCount(0);
 });
+
+test("receipt sharing wraps Tab in both directions", async ({ page }) => {
+  await openVisualState(page, "chat-active");
+  await page
+    .getByRole("region", { name: "Status bar" })
+    .getByRole("button", { name: /saved/ })
+    .click();
+  await page.locator("#savings-drawer").getByRole("button", { name: "Share" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Share savings" });
+  const close = dialog.getByRole("button", { name: "Close", exact: true });
+  const save = dialog.getByRole("button", { name: /Save image/ });
+  const link = dialog.getByRole("button", { name: /Copy link|Sign in to get a link/ });
+  await expect(close.first()).toBeFocused();
+  for (const target of [save, link, close.last(), close.first()]) {
+    await page.keyboard.press("Tab");
+    await expect(target).toBeFocused();
+  }
+  await page.keyboard.press("Shift+Tab");
+  await expect(close.last()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+for (const { action, removed } of [
+  { action: "Escape", removed: false },
+  { action: "Deny pairing", removed: false },
+  { action: "Allow pairing", removed: false },
+  { action: "Allow pairing", removed: true },
+]) {
+  const target = removed ? "the Mobile switch" : "the previous control";
+  test(`pairing returns focus to ${target} after ${action}`, async ({ page }) => {
+    await openVisualState(page, "savings-dashboard", "flags=mobileRemote&remote=connected");
+    const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+    const mobile = settings.getByRole("button", { name: /^Mobile/ });
+    await mobile.click();
+    await settings.getByRole("button", { name: "Pair a phone", exact: true }).click();
+
+    // The fixture phone scans the offer after a delay. Cancel disappears on approval.
+    const cancel = settings.getByRole("button", { name: "Cancel pairing" });
+    await expect(cancel).toBeEnabled();
+    const previous = removed ? cancel : mobile;
+    await previous.focus();
+    await expect(previous).toBeFocused();
+    const approval = page.getByRole("alertdialog", { name: "Pair this phone?" });
+    await expect(approval.getByRole("button", { name: "Deny pairing" })).toBeFocused();
+    if (action === "Escape") {
+      await page.keyboard.press("Escape");
+    } else {
+      await approval.getByRole("button", { name: action }).click();
+    }
+    await expect(approval).toBeHidden();
+    const restored = removed ? settings.getByRole("switch", { name: "Mobile remote" }) : mobile;
+    await expect(restored).toBeFocused();
+  });
+}
+
+for (const answer of ["Deny pairing", "Allow pairing"]) {
+  test(`held Enter on ${answer} leaves Mobile remote on`, async ({ page }) => {
+    await openVisualState(page, "savings-dashboard", "flags=mobileRemote&remote=connected");
+    const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+    await settings.getByRole("button", { name: /^Mobile/ }).click();
+    await settings.getByRole("button", { name: "Pair a phone", exact: true }).click();
+    const cancel = settings.getByRole("button", { name: "Cancel pairing" });
+    await expect(cancel).toBeEnabled();
+    await cancel.focus();
+    const approval = page.getByRole("alertdialog", { name: "Pair this phone?" });
+    await expect(approval.getByRole("button", { name: "Deny pairing" })).toBeFocused();
+    await approval.getByRole("button", { name: answer }).focus();
+
+    // Cancel pairing is gone after the answer, so the focus lands on the switch.
+    const remote = settings.getByRole("switch", { name: "Mobile remote" });
+    await page.keyboard.down("Enter");
+    await expect(approval).toBeHidden();
+    await expect(remote).toBeFocused();
+    for (let repeat = 0; repeat < 5; repeat += 1) {
+      await page.keyboard.down("Enter");
+    }
+    await page.keyboard.up("Enter");
+    await expect(remote).toBeFocused();
+    await expect(remote).toHaveAttribute("aria-checked", "true");
+  });
+}
