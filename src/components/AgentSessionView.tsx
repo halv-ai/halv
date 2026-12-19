@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ignoreHeldActivation } from "../keyboardGuards";
 import {
   agentSessionAgentLabel,
   agentSessionAgentSubtitle,
@@ -210,6 +211,7 @@ export function AgentSessionView({
               disabled={composerDisabled}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
+                if (ignoreHeldActivation(event)) return;
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
                   void send();

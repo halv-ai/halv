@@ -166,3 +166,54 @@ test("CI lints every file again and keeps no lint results between runs", async (
   assert.match(job, /run: node tools\/lint\/lint\.mjs --no-cache\n/);
   assert.doesNotMatch(job, /pnpm lint\n|tools\/lint\/\.cache|actions\/cache/);
 });
+
+// Runs the local `halv/held-activation-key` rule on one snippet.
+async function heldActivationMessages(code) {
+  const { Linter } = await import("eslint");
+  const { default: halvRules } = await import("./halv-rules.mjs");
+  const linter = new Linter();
+  const messages = linter.verify(code, [{
+    files: ["**/*.js"],
+    plugins: { halv: halvRules },
+    rules: { "halv/held-activation-key": "error" },
+    languageOptions: { ecmaVersion: 2022, sourceType: "module" },
+  }], "handler.js");
+  return messages.map((m) => m.message);
+}
+
+test("held-activation-key flags an Enter or Space handler that ignores a held key", async () => {
+  for (const code of [
+    `const onKey = (event) => { if (event.key === "Enter") submit(); };`,
+    `function onKey(event) { if (event.key === " ") press(); }`,
+    `function onKey(event) { if ("Enter" === event.key) go(); }`,
+    `function onKey(event) { switch (event.key) { case "Enter": go(); break; } }`,
+  ]) {
+    const messages = await heldActivationMessages(code);
+    assert.equal(messages.length, 1, code);
+    assert.match(messages[0], /ignoreHeldActivation/, "the message names the API to use");
+    assert.match(messages[0], /src\/keyboardGuards\.ts/);
+  }
+});
+
+test("held-activation-key accepts the guard, a repeat check and other keys", async () => {
+  for (const code of [
+    `const onKey = (event) => { if (ignoreHeldActivation(event)) return; if (event.key === "Enter") submit(); };`,
+    `const onKey = (event) => { if (handleDialogKey(event, close)) return; if (event.key === "Enter") submit(); };`,
+    `function onKey(event) { if (event.repeat) return; if (event.key === "Enter") submit(); }`,
+    `function onKey(event) { if (event.key === "Escape") close(); if (event.key === "ArrowDown") next(); }`,
+    `function pick(key) { return key === "Enter"; }`,
+  ]) {
+    assert.deepEqual(await heldActivationMessages(code), [], code);
+  }
+});
+
+test("held-activation-key judges each function on its own", async () => {
+  const code = `
+    function outer(event) {
+      if (event.repeat) return;
+      const inner = (other) => { if (other.key === "Enter") go(); };
+      inner(event);
+    }
+  `;
+  assert.equal((await heldActivationMessages(code)).length, 1);
+});

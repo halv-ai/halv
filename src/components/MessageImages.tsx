@@ -67,7 +67,7 @@ function EnlargedImage({
   useEffect(() => closeRef.current?.focus(), []);
 
   return createPortal(
-    <AppDialogFrame labelledBy={titleId} onDismiss={onClose}>
+    <AppDialogFrame labelledBy={titleId} onDismiss={onClose} restoreFocus>
       <div
         className="flex max-h-full max-w-full flex-col overflow-hidden rounded-xl border border-surface-border/35 bg-surface-panel shadow-2xl shadow-black/30"
         onKeyDown={(event) => {

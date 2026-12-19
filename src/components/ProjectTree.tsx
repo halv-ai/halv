@@ -13,6 +13,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { ignoreHeldActivation } from "../keyboardGuards";
 import { copyText } from "../clipboard";
 import {
   agentPaneNeedsUser,
@@ -177,12 +178,9 @@ function handleTreeKeyDown(
       return;
     case "Enter":
     case " ":
-      // A held key does nothing: the focus can come back to the row or to its
-      // "+" while the Enter that closed a dialog is still down.
-      if (event.repeat) {
-        event.preventDefault();
-        return;
-      }
+      // The focus can come back to the row or to its "+" while the Enter
+      // that closed a dialog is still down.
+      if (ignoreHeldActivation(event)) return;
       // A focused button of the row does its own action.
       if (target.closest("button")) return;
       event.preventDefault();
@@ -474,6 +472,7 @@ function AgentRowItem<T extends TreeTerminal>({
               onClick={(event) => event.stopPropagation()}
               onFocus={(event) => event.currentTarget.select()}
               onKeyDown={(event) => {
+                if (ignoreHeldActivation(event)) return;
                 if (event.key === "Enter") {
                   event.preventDefault();
                   onRename?.({ commit: true });

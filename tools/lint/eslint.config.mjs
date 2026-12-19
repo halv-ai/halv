@@ -2,6 +2,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
+import halvRules from "./halv-rules.mjs";
 
 // Type-aware lint for the Halv frontend. Run it with `pnpm lint`.
 // - Every rule is an error. A warning fails the run too.
@@ -59,8 +60,9 @@ export default tseslint.config(
   },
   {
     files: ["src/**/*.tsx", "src/**/*.ts"],
-    plugins: { "react-hooks": reactHooks },
+    plugins: { "react-hooks": reactHooks, halv: halvRules },
     rules: {
+      "halv/held-activation-key": "error",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
     },

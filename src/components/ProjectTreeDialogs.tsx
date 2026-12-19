@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { createPortal } from "react-dom";
 import { useT } from "../i18n/runtime";
 import type { WorkspaceStatus } from "../types";
+import { handleDialogKey } from "../keyboardGuards";
 import { AppDialogFrame } from "./AppDialogHost";
 
 // The confirmation dialogs of the Projects tree (ADR 0010, stage S7). They
@@ -44,15 +45,7 @@ function TreeDialog({
       <form
         className="w-full max-w-md overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/30"
         onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            onCancel();
-          } else if (event.key === "Enter" && event.repeat) {
-            // The Enter that opened the dialog can still be down. Only a new
-            // press submits.
-            event.preventDefault();
-          }
+          handleDialogKey(event, onCancel);
         }}
         onSubmit={submit}
         ref={formRef}

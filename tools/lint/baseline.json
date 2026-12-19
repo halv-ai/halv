@@ -225,6 +225,9 @@
       "@typescript-eslint/unbound-method": {
         "0b8adeb310b43f29": 1
       },
+      "halv/held-activation-key": {
+        "71aed5cb9c57ee1c": 1
+      },
       "react-hooks/exhaustive-deps": {
         "17c582fa73db9563": 1,
         "27c7e19d1e112eea": 1,
@@ -304,6 +307,11 @@
     "src/components/TaskBoard.tsx": {
       "@typescript-eslint/unbound-method": {
         "85d600c6b192d8d6": 1
+      }
+    },
+    "src/components/TaskFindBar.tsx": {
+      "halv/held-activation-key": {
+        "4fba27e747233a07": 1
       }
     },
     "src/components/TerminalLimitCard.tsx": {

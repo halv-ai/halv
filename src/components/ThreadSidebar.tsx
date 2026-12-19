@@ -1,4 +1,5 @@
 import { terminalActivityStore } from "../terminalActivityStore";
+import { ignoreHeldActivation } from "../keyboardGuards";
 import { ipc } from "../ipc.ts";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { formatRelativeTime } from "../format";
@@ -745,6 +746,7 @@ export function ThreadSidebar({
                               )
                             }
                             onKeyDown={(event) => {
+                              if (ignoreHeldActivation(event)) return;
                               if (event.key === "Enter") {
                                 event.preventDefault();
                                 commitInlineRename();
@@ -921,6 +923,7 @@ export function ThreadSidebar({
                               )
                             }
                             onKeyDown={(event) => {
+                              if (ignoreHeldActivation(event)) return;
                               if (event.key === "Enter") {
                                 event.preventDefault();
                                 commitInlineRename();
