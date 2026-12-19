@@ -18,6 +18,13 @@ env:
   RELEASE_REPOSITORY: ${{ github.repository }}
   RELEASE_NOTES: |
     ## What's new
+    - F6 and Shift+F6 now move the keyboard focus between the window regions for everyone, with nothing to turn on in Labs: the Projects tree, the tabs, the main panel, the bottom terminal, the composer and the side panels. Each region remembers where its focus was. Both keys can be changed in the keyboard shortcuts panel.
+    - Terminal apps that use F6 or Shift+F6, such as mc or htop: Halv now takes these keys before the terminal, so those apps no longer get them. To give them back to the terminal, unassign or change "Focus next region" and "Focus previous region" in the keyboard shortcuts panel, or run /labs-pane-nav to turn region navigation off.
+    - When you press Stop in a Claude Code or Codex conversation before your message reaches the CLI, the turn now ends at once instead of after 5 seconds, and the stopped message is not sent later.
+    - An open Halv now checks for Labs features turned off remotely every 2 minutes also while its window is hidden or covered, so a turn-off reaches it within 5 minutes.
+    - Holding Enter no longer runs a command palette entry more than once, sends again from the Agent sessions composer, or confirms a tab or conversation rename, the Diff reference field or the account rotation fields again. Closing an enlarged image gives the keyboard focus back to the image.
+
+    ## 1.5.0
     - When you stop a reply with Stop, the turn now ends quietly: no red "Chat request cancelled" banner, no duplicate message and no Retry. The text that came in before you stopped stays as a normal reply. A real failure still shows the error and Retry.
     - Stop in the composer no longer sends your draft again when the cancel finishes during the same click.
     - If the first message of a new conversation fails to send, it is no longer lost. When the composer already holds newer text, or you left the conversation, the message waits at the top of the queue with its Edit button. The next Send sends it first, then your new text, then the rest of the queue, each once. The queue note now reads "The first message did not send. The queue waits until you send again."
