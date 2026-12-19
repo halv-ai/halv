@@ -9,10 +9,12 @@ import {
   restoreTerminalPanels,
   resumeLaneForTerminalPane,
   supervisorReplayNotice,
+  terminalPaneResolvedTitle,
   terminalPaneStateInput,
   terminalPaneTitleState,
   type TerminalPaneState,
 } from "../src/terminalRestore.ts";
+import { shellTabTitle } from "../src/workspaceTabs.ts";
 import type { AgentSessionLaneOptions } from "../src/agentSessions.ts";
 
 const pane: TerminalPaneState = {
@@ -118,6 +120,27 @@ test("a protocol mismatch says the old agents still run and does not promise a r
   assert.equal(
     supervisorReplayNotice([{ ...pane, agentKind: null }], mismatch),
     null,
+  );
+});
+
+test("a restored shell keeps its tab number unless the pane has a specific title", () => {
+  const shell = {
+    ...pane,
+    conversationId: null,
+    agentKind: null,
+    laneKind: null,
+    cliSessionId: null,
+    customTitle: null,
+  };
+  const row = { customTitle: null, defaultTitle: "Terminal 3" };
+  assert.deepEqual(shellTabTitle(row, terminalPaneResolvedTitle(shell)), { terminalNumber: 3 });
+  assert.deepEqual(
+    shellTabTitle(row, terminalPaneResolvedTitle({ ...shell, agentKind: "codex" })),
+    { title: "Codex" },
+  );
+  assert.deepEqual(
+    shellTabTitle({ ...row, customTitle: "Terminal" }, terminalPaneResolvedTitle(shell)),
+    { title: "Terminal" },
   );
 });
 
