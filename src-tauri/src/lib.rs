@@ -544,6 +544,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         },
     ));
     pricing::refresh::spawn(app.handle().clone());
+    feature_flags::spawn_manifest_poll(app.handle().clone());
     // The Headroom proxy never pauses for the plan of the account
     // (ADR 0021), so startup does not read the cached entitlements.
     // With the Halv Engine off, the launch starts no engine, unless

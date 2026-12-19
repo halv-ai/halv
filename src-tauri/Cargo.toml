@@ -75,6 +75,8 @@ zeroize = "1.8.2"
 
 [dev-dependencies]
 halv-remote = { path = "../crates/halv-remote", features = ["host", "testing"] }
+# Simulated time for the tests of the feature flag poll.
+tokio = { version = "1", features = ["test-util"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
