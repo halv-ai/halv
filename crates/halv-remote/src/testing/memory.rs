@@ -10,7 +10,7 @@ use crate::host::{
     PairingApprover, Replay, Snapshot, StoreError, StoredDevice, WriteError,
 };
 use crate::ids::DeviceId;
-use crate::rpc::{HostInfo, Pane, PaneKind, PaneState};
+use crate::rpc::{AttentionRequested, HostInfo, Pane, PaneKind, PaneState};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
@@ -40,6 +40,7 @@ struct BackendState {
     writes: Vec<(String, Vec<u8>)>,
     replays: Vec<(String, u64)>,
     agent_status: bool,
+    attention_enabled: bool,
     bracketed_paste: BTreeMap<String, bool>,
 }
 
@@ -52,6 +53,7 @@ pub struct MemoryBackend {
     info: HostInfo,
     state: Mutex<BackendState>,
     output: broadcast::Sender<OutputEvent>,
+    attention: broadcast::Sender<AttentionRequested>,
     changes: broadcast::Sender<()>,
 }
 
@@ -80,11 +82,23 @@ impl MemoryBackend {
                 writes: Vec::new(),
                 replays: Vec::new(),
                 agent_status: false,
+                attention_enabled: false,
                 bracketed_paste: BTreeMap::new(),
             }),
             output,
             changes,
+            attention: broadcast::channel(64).0,
         })
+    }
+
+    /// Changes the live notification flag.
+    pub fn set_attention_enabled(&self, enabled: bool) {
+        lock(&self.state).attention_enabled = enabled;
+    }
+
+    /// Publishes an event even if the host should filter it out.
+    pub fn push_attention(&self, request: AttentionRequested) {
+        let _ = self.attention.send(request);
     }
 
     /// Adds a running shell pane.
@@ -216,6 +230,14 @@ impl HostBackend for MemoryBackend {
 
     fn agent_status(&self) -> bool {
         lock(&self.state).agent_status
+    }
+
+    fn attention_enabled(&self) -> bool {
+        lock(&self.state).attention_enabled
+    }
+
+    fn attention(&self) -> Option<broadcast::Receiver<AttentionRequested>> {
+        Some(self.attention.subscribe())
     }
 
     fn panes(&self) -> Vec<Pane> {

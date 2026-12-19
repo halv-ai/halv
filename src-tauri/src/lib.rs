@@ -323,6 +323,7 @@ pub fn run() {
             main_window::app_hide_main_window,
             remote::remote_status,
             remote::remote_set_active,
+            remote::remote_set_attention,
             remote::remote_set_enabled,
             remote::remote_set_relay_url,
             remote::remote_pairing_start,

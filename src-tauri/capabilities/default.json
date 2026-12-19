@@ -219,6 +219,7 @@
     "allow-app-hide-main-window",
     "allow-remote-status",
     "allow-remote-set-active",
+    "allow-remote-set-attention",
     "allow-remote-set-enabled",
     "allow-remote-set-relay-url",
     "allow-remote-pairing-start",

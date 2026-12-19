@@ -36,7 +36,7 @@ pub(crate) const SIGNAL_STALE_AFTER_MS: u64 = 30 * 60 * 1_000;
 pub(crate) const PROMPT_RACE_MS: u64 = 500;
 
 /// The public status of an agent pane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentStatus {
     Working,
@@ -52,7 +52,7 @@ pub enum AgentStatus {
 }
 
 /// The signal that set the current status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StatusSource {
     /// No agent signal exists yet. The UI uses its own fallback.

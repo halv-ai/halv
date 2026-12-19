@@ -208,3 +208,18 @@ test("a command result replaces the status and a failed load keeps the error", a
   await store.startPairing();
   assert.equal(store.getSnapshot().status?.pairing?.expiresAt, 5);
 });
+
+test("setAttention forwards both flag values to the gateway", async () => {
+  const calls: unknown[] = [];
+  installTransport((name, args) => {
+    calls.push([name, args]);
+    return Promise.resolve(null);
+  });
+  const store = new RemoteStore();
+  await store.setAttention(true);
+  await store.setAttention(false);
+  assert.deepEqual(calls, [
+    ["remote_set_attention", { enabled: true }],
+    ["remote_set_attention", { enabled: false }],
+  ]);
+});

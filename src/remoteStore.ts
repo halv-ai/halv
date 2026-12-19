@@ -120,6 +120,10 @@ export class RemoteStore {
     return this.mutate(() => ipc.remote.setActive({ active }));
   }
 
+  setAttention(enabled: boolean) {
+    return ipc.remote.setAttention({ enabled });
+  }
+
   setEnabled(enabled: boolean) {
     return this.mutate(() => ipc.remote.setEnabled({ enabled }));
   }

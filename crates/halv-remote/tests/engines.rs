@@ -1826,3 +1826,61 @@ async fn reconnect_now_probes_an_open_session() {
     assert!(handle.panes_list().await.is_ok());
     handle.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attention_requires_negotiation_subscription_and_live_flag() {
+    use halv_remote::rpc::{caps, AttentionKind, AttentionRequested};
+    let harness = Harness::start().await;
+    for (enabled, capable, subscribed, live) in [
+        (false, true, true, false),
+        (true, false, true, true),
+        (true, true, false, true),
+        (true, true, true, false),
+        (true, true, true, true),
+    ] {
+        harness.backend.set_attention_enabled(enabled);
+        let mut config = client_config();
+        if capable {
+            config.caps.push(caps::ATTENTION_V1.to_owned());
+        }
+        let (handle, mut events) = ClientSession::connect(harness.pair("Phone").await, config);
+        wait_connected(&handle).await;
+        assert_eq!(
+            caps::has(&handle.hello().unwrap().caps, caps::ATTENTION_V1),
+            enabled
+        );
+        if subscribed {
+            handle.subscribe_panes().await.unwrap();
+        }
+        harness.backend.set_attention_enabled(live);
+        let event = AttentionRequested {
+            session: "term-1".into(),
+            kind: AttentionKind::Approval,
+            title: "Claude Code needs your approval".into(),
+            body: "Tests · cargo test".into(),
+            at: 123,
+        };
+        harness.backend.push_attention(event.clone());
+        let received = tokio::time::timeout(
+            if capable && subscribed && live {
+                WAIT
+            } else {
+                Duration::from_millis(200)
+            },
+            async {
+                while let Some(message) = events.recv().await {
+                    if let ClientEvent::AttentionRequested(request) = message {
+                        return request;
+                    }
+                }
+                panic!("session closed");
+            },
+        )
+        .await;
+        assert_eq!(
+            received.ok(),
+            (capable && subscribed && live).then_some(event)
+        );
+        handle.close().await;
+    }
+}

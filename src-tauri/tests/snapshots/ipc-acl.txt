@@ -319,6 +319,7 @@ main remote_pairing_cancel
 main remote_pairing_respond
 main remote_pairing_start
 main remote_set_active
+main remote_set_attention
 main remote_set_enabled
 main remote_set_relay_url
 main remote_status
