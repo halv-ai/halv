@@ -190,10 +190,16 @@ impl Connection {
                                 .unwrap();
                         }
                     }
-                    ConversationEventMapping::Error(message)
-                        if !session.finish_codex_pre_submit_rejection() =>
-                    {
-                        session.cancel_conversation_turn(&message);
+                    ConversationEventMapping::Delta(text) => {
+                        session.append_conversation_delta(&text);
+                    }
+                    ConversationEventMapping::Error(message) => {
+                        session.finish_conversation_error_through(
+                            None,
+                            &message,
+                            turn_stop::StopCause::ProviderError,
+                            |_| {},
+                        );
                     }
                     _ => {}
                 }
@@ -639,6 +645,7 @@ fn consecutive_codex_chat_turns_target_the_same_thread() {
 }
 
 mod claude_restart_retry;
+mod conversation_stop;
 mod handoff_cancel;
 mod handoff_claim;
 mod pre_submit_rejection;
