@@ -1,4 +1,5 @@
 import { mentionCandidates, mentionTokenAt } from "../conversationMentions";
+import { ignoreHeldActivation } from "../keyboardGuards.ts";
 import { ipc } from "../ipc.ts";
 import { useEffect, useId, useMemo, useRef, useState, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
@@ -1809,9 +1810,9 @@ export function ChatComposer({
       event.keyCode !== 229
     ) {
       event.preventDefault();
-      // A held key is not a new press. It can start on a control that moves
-      // the focus here, such as Edit on a queued message.
-      if (event.repeat) {
+      // It can start on a control that moves the focus here, such as Edit on
+      // a queued message.
+      if (ignoreHeldActivation(event)) {
         return;
       }
       if (mentionActive) {

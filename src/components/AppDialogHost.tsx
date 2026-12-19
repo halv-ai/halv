@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { useT } from "../i18n/runtime";
+import { handleDialogKey } from "../keyboardGuards";
 import {
   acceptActiveDialog,
   cancelActiveDialog,
@@ -57,12 +58,14 @@ export function AppDialogFrame({
   children,
   labelledBy,
   onDismiss,
-  restoreFocus = false,
+  restoreFocus,
 }: {
   children: ReactNode;
   labelledBy: string;
   onDismiss: () => void;
-  restoreFocus?: boolean;
+  /** Required: a dialog either gives the focus back to its trigger or says
+   *  that its host does. */
+  restoreFocus: boolean;
 }) {
   const previousFocusRef = useRef<HTMLElement | null>(
     document.activeElement instanceof HTMLElement
@@ -114,16 +117,7 @@ function ActiveDialog({ dialog }: { dialog: AppDialogRequest }) {
   const reviewDetails = details.length > 0;
 
   function handleKeyDown(event: KeyboardEvent<HTMLFormElement>) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      cancelActiveDialog();
-      return;
-    }
-    if (event.key === "Enter" && event.repeat) {
-      // The Enter that opened the dialog can still be down. Only a new press
-      // answers it.
-      event.preventDefault();
+    if (handleDialogKey(event, cancelActiveDialog)) {
       return;
     }
     if (event.key !== "Tab") {
@@ -152,6 +146,7 @@ function ActiveDialog({ dialog }: { dialog: AppDialogRequest }) {
     <AppDialogFrame
       labelledBy="halv-app-dialog-title"
       onDismiss={cancelActiveDialog}
+      restoreFocus={false}
     >
       <form
         className={`w-full ${reviewDetails ? "max-w-2xl" : "max-w-md"} overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/30`}

@@ -1,4 +1,5 @@
 import { ipc } from "../ipc";
+import { ignoreHeldActivation } from "../keyboardGuards";
 import type { KeyboardShortcutOverrides } from "../shortcuts";
 import type { AccountAuthStatus } from "../types";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -322,6 +323,7 @@ function RotationPercentField({ field, label, min, value }: { field: "startPerce
           onBlur={commit}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
+            if (ignoreHeldActivation(event)) return;
             if (event.key !== "Enter") return;
             event.preventDefault();
             commit();

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ignoreHeldActivation } from "../keyboardGuards";
 import { matchCommands } from "../commandPalette";
 import {
   commandCategoryLabel,
@@ -176,6 +177,7 @@ export function CommandPaletteDialog({
       return;
     }
     if (event.key === "Enter") {
+      if (ignoreHeldActivation(event)) return;
       event.preventDefault();
       const selected = matches[activeIndex]?.command;
       if (selected) {

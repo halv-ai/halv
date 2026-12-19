@@ -1,4 +1,5 @@
 import { ipc } from "../ipc.ts";
+import { ignoreHeldActivation } from "../keyboardGuards";
 import {
   memo,
   useCallback,
@@ -1076,6 +1077,7 @@ export function DiffRail({
                 className="diff-rail-field"
                 onChange={(event) => setReferenceDraft(event.target.value)}
                 onKeyDown={(event) => {
+                  if (ignoreHeldActivation(event)) return;
                   if (event.key === "Enter") loadReference();
                 }}
                 placeholder={scope === "branch" ? "main or origin/main" : "HEAD~1 or SHA"}

@@ -10,6 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { ignoreHeldActivation } from "../keyboardGuards";
 import { createPortal } from "react-dom";
 import type { AgentPaneGlyph } from "../agentPaneStatus.ts";
 import { useT } from "../i18n/runtime";
@@ -516,6 +517,7 @@ export function WorkspaceTabStrip({
 
   function onTabKeyDown(event: ReactKeyboardEvent<HTMLElement>, key: string) {
     if (event.nativeEvent.isComposing) return;
+    if (ignoreHeldActivation(event)) return;
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       event.preventDefault();
       moveFocus(key, event.key === "ArrowLeft" ? -1 : 1);
@@ -1137,6 +1139,7 @@ function TabRenameInput({
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.nativeEvent.isComposing) return;
+        if (ignoreHeldActivation(event)) return;
         if (event.key === "Enter") {
           event.preventDefault();
           finish(true);
