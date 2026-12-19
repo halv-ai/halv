@@ -1,0 +1,4 @@
+Port 1420 has a Halv Vite server whose root is not /Volumes/SSD/qa-halv-2090/wt2197b: another worktree's, or one started with another --root or through a symlinked path. The visual tests reuse a server only when Vite runs from this worktree's root. Stop it, start Vite from /Volumes/SSD/qa-halv-2090/wt2197b, or pick another port with HALV_VISUAL_PORT=<port>.
+Error: http://127.0.0.1:1420/ux-audit.html is already used, make sure that nothing is running on the port/url or set reuseExistingServer:true in config.webServer.
+
+rc=1

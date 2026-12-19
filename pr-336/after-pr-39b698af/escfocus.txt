@@ -1,0 +1,16 @@
+== 2197 Agent sessions
+  opener: {"error":"","result":{"opener":{"inDialog":false,"active":"Agent sessions"},"menu":"Workspace and application menu | ••• | Workspace a"}}
+  open:   {"error":"","result":{"dialogs":["Agent sessions"],"inDialog":false,"active":"BODY"}}
+  esc:    {"error":"","result":{"dialogs":[],"inDialog":false,"active":"BODY"}}
+== 2197 Local environments
+  opener: {"error":"","result":{"opener":{"inDialog":false,"active":"Local environments"},"menu":"Workspace and application menu | ••• | Workspace a"}}
+  open:   {"error":"","result":{"dialogs":["Local environments"],"inDialog":false,"active":"BODY"}}
+  esc:    {"error":"","result":{"dialogs":[],"inDialog":false,"active":"BODY"}}
+== 2197 Import sessions…
+  opener: {"error":"","result":{"opener":{"inDialog":false,"active":"Import sessions…"},"menu":"Workspace and application menu | ••• | Workspace a"}}
+  open:   {"error":"","result":{"dialogs":["Import sessions"],"inDialog":true,"active":"Search sessions | Search sessions"}}
+  esc:    {"error":"","result":{"dialogs":[],"inDialog":false,"active":"BODY"}}
+== 2197 Keyboard shortcuts
+  opener: {"error":"","result":{"opener":{"inDialog":true,"active":"Search commands | Type a command or action…"},"option":"shortcuts APPLICATION Find, customize, o"}}
+  open:   {"error":"","result":{"dialogs":["Keyboard shortcuts"],"inDialog":false,"active":"Commands | Commands ⌘K | Open command palette · ⌘K"}}
+  esc:    {"error":"","result":{"dialogs":[],"inDialog":false,"active":"Commands | Commands ⌘K | Open command palette · ⌘K"}}

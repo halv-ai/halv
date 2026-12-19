@@ -1,0 +1,10 @@
+[WebServer] error when starting dev server:
+[WebServer] Error: Port 1420 is already in use
+[WebServer]     at Server.onError$1 (file:///Volumes/SSD/qa-halv-2090/pkg2197/node_modules/.pnpm/vite@7.3.8_@types+node@22.20.8_jiti@1.21.7/node_modules/vite/dist/node/chunks/config.js:15174:28)
+[WebServer]     at Server.emit (node:events:514:20)
+[WebServer]     at emitErrorNT (node:net:2478:8)
+[WebServer]     at process.processTicksAndRejections (node:internal/process/task_queues:90:21)
+
+Error: Process from config.webServer was not able to start. Exit code: 1
+
+rc=1

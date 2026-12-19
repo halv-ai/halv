@@ -1,0 +1,37 @@
+
+Running 1 test using 1 worker
+
+[1/1] tests/visual/visual-replies.visual.spec.ts:31:1 › HTML remains source by default
+  1) tests/visual/visual-replies.visual.spec.ts:31:1 › HTML remains source by default ──────────────
+
+    Test timeout of 30000ms exceeded.
+
+    Error: page.waitForFunction: Test timeout of 30000ms exceeded.
+
+       at capture.ts:28
+
+      26 |     waitUntil: "domcontentloaded",
+      27 |   });
+    > 28 |   await page.waitForFunction(
+         |              ^
+      29 |     (expectedState) => {
+      30 |       const root = document.documentElement;
+      31 |       return (
+        at openVisualState (/Volumes/SSD/qa-halv-2090/wt2197b/tests/visual/capture.ts:28:14)
+        at openReply (/Volumes/SSD/qa-halv-2090/wt2197b/tests/visual/visual-replies.visual.spec.ts:28:3)
+        at /Volumes/SSD/qa-halv-2090/wt2197b/tests/visual/visual-replies.visual.spec.ts:32:3
+
+    Error Context: test-results/playwright/visual-replies.visual-HTML-remains-source-by-default/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/playwright/visual-replies.visual-HTML-remains-source-by-default/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/playwright/visual-replies.visual-HTML-remains-source-by-default/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+  1 failed
+    tests/visual/visual-replies.visual.spec.ts:31:1 › HTML remains source by default ───────────────
+rc=1

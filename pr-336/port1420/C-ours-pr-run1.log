@@ -1,0 +1,6 @@
+
+Running 1 test using 1 worker
+
+[1/1] tests/visual/visual-replies.visual.spec.ts:31:1 › HTML remains source by default
+  1 passed (33.5s)
+rc=0

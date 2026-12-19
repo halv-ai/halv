@@ -1,0 +1,8 @@
+
+Running 1 test using 1 worker
+
+[1/1] tests/visual/visual-replies.visual.spec.ts:31:1 › HTML remains source by default
+[WebServer] [BABEL] Note: The code generator has deoptimised the styling of /Volumes/SSD/qa-halv-2090/wt2197b/src/App.tsx as it exceeds the max of 500KB.
+
+  1 passed (44.3s)
+rc=0

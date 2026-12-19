@@ -1,0 +1,3 @@
+{"error":"","result":{"dialogs":["Local environments"],"textareas":["Default script","macOS override","Linux override","Windows override"]}}
+  2197 held Return: {"error":"","result":{"dialogs":["Local environments"],"newlines":1,"active":"echo qa","spaces":0,"value":"\"echo qa\\n\""}}
+  2197 held Space: {"error":"","result":{"dialogs":["Local environments"],"newlines":0,"active":"echo qa","spaces":1,"value":"\"echo qa \""}}
