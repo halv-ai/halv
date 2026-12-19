@@ -124,12 +124,19 @@ test("--shard reads i/n and refuses a part outside 1 to n", () => {
   }
 });
 
-test("the shards lint every file exactly once", () => {
-  const files = ["src/c.ts", "src/a.ts", "tests/x.ts", "src/b.tsx", "scripts/y.mjs", "eslint.config.mjs", "src/d.ts"];
+test("the shards lint every file exactly once, with about the same bytes each", () => {
+  const files = [
+    { file: "src/App.tsx", size: 900 }, { file: "src/a.ts", size: 300 }, { file: "tests/x.ts", size: 300 },
+    { file: "src/b.tsx", size: 200 }, { file: "scripts/y.mjs", size: 100 }, { file: "eslint.config.mjs", size: 100 },
+    { file: "src/d.ts", size: 50 },
+  ];
   for (const count of [1, 2, 3, 4, 9]) {
     const parts = Array.from({ length: count }, (_, i) => shardFiles(files, { index: i + 1, count }));
-    assert.deepEqual(parts.flat().sort(), [...files].sort());
+    assert.deepEqual(parts.flat().sort(), files.map((f) => f.file).sort());
   }
+  assert.deepEqual(shardFiles(files, { index: 1, count: 2 }), ["scripts/y.mjs", "src/App.tsx"]);
+  assert.deepEqual(shardFiles(files, { index: 2, count: 2 }), ["eslint.config.mjs", "src/a.ts", "src/b.tsx", "src/d.ts", "tests/x.ts"]);
+  assert.deepEqual(shardFiles([...files].reverse(), { index: 2, count: 2 }), shardFiles(files, { index: 2, count: 2 }));
 });
 
 test("a shard answers for the entries of its own files, and shard 1 for files that are gone", () => {

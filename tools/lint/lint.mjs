@@ -135,12 +135,24 @@ export function parseShard(argv) {
 }
 
 /**
- * The files of one shard. Every file goes to exactly one shard, by its place in the sorted list.
- * @param {string[]} files
+ * The files of one shard. Every file goes to exactly one shard. The largest files
+ * go first, each to the shard with the fewest bytes so far, so the shards take
+ * about the same time. Ties go by path, so every shard computes the same split.
+ * @param {{ file: string, size: number }[]} files
  * @param {{ index: number, count: number }} shard
  */
 export function shardFiles(files, shard) {
-  return [...files].sort().filter((_, i) => i % shard.count === shard.index - 1);
+  const sizes = Array.from({ length: shard.count }, () => 0);
+  /** @type {string[]} */
+  const mine = [];
+  const order = [...files].sort((a, b) => b.size - a.size || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+  for (const { file, size } of order) {
+    let target = 0;
+    for (let i = 1; i < sizes.length; i++) if (sizes[i] < sizes[target]) target = i;
+    sizes[target] += size;
+    if (target === shard.index - 1) mine.push(file);
+  }
+  return mine.sort();
 }
 
 /**
@@ -214,7 +226,7 @@ async function main(argv) {
   let results;
   if (shard) {
     const all = await listTargets(eslint);
-    const mine = shardFiles(all, shard);
+    const mine = shardFiles(all.map((file) => ({ file, size: statSync(join(root, file)).size })), shard);
     results = await eslint.lintFiles(mine.map((file) => join(root, file)));
     recorded = baselineOfShard(recorded, new Set(mine), new Set(all), shard);
     console.log(`Shard ${shard.index}/${shard.count}: ${mine.length} of ${all.length} files.`);
