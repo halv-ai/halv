@@ -243,15 +243,17 @@ test("publish-release runs on direct needs alone and still requires every one to
   const condition = /\n    if: (.+)\n/.exec(header)?.[1] ?? "";
   // Without a status function GitHub adds success(), which also fails on skipped ancestors.
   assert.match(condition, /!cancelled\(\)/);
-  for (const result of ["failure", "skipped", "cancelled"]) {
-    assert.ok(condition.includes(`!contains(needs.*.result, '${result}')`), `the gate rejects ${result}`);
-  }
+  // contains(needs.*.result, 'skipped') is true even when every direct need succeeded.
+  assert.doesNotMatch(condition, /needs\.\*/);
   assert.ok(condition.includes("github.event_name == 'repository_dispatch'"));
   const needs = header.slice(header.indexOf("needs:")).match(/^      - (\S+)$/gm).map((l) => l.slice(8));
   assert.deepEqual(needs.sort(), [
     "app-sbom", "build-artifacts", "frontend-checks", "lint-rust", "prepare-release",
     "required-test", "smoke-signed-macos", "test", "validate-release",
   ]);
+  for (const need of needs) {
+    assert.ok(condition.includes(`needs.${need}.result == 'success'`), `the gate requires ${need} to succeed`);
+  }
 });
 
 // Runs the local `halv/held-activation-key` rule on one snippet.
