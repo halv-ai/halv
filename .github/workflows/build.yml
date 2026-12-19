@@ -235,8 +235,8 @@ jobs:
   # Lint Rust must succeed. On a pull request the lint jobs must succeed too,
   # since all of them run there. On other events they may be skipped by their
   # own condition, such as Lint baseline on a push.
-  # A path filter on the workflow leaves Test unreported and blocks the PR; on a
-  # job it counts as skipped, which only passes outside a pull request.
+  # A workflow path filter leaves Test unreported and blocks the PR. A skipped
+  # lint job can pass only when the runner identifies a non-PR event.
   # The Rust job keeps the id test: rust-cache puts the job id in its key.
   required-test:
     name: Test
@@ -255,15 +255,16 @@ jobs:
       - name: Require every gated job to pass
         env:
           NEEDS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$NEEDS" | jq -e '
             . as $needs |
+            $ENV.GITHUB_EVENT_NAME as $event |
             def must_succeed: ["test", "frontend-checks", "lint-rust"];
             def may_skip: ["lint", "lint-tools", "knip", "deps", "lint-baseline"];
-            def passed: . == "success" or (. == "skipped" and $ENV.EVENT != "pull_request");
-            (keys | sort) == ((must_succeed + may_skip) | sort)
+            def passed: . == "success" or (. == "skipped" and $event != "pull_request");
+            ($event | length) > 0
+            and (keys | sort) == ((must_succeed + may_skip) | sort)
             and all(must_succeed[]; $needs[.].result == "success")
             and all(may_skip[]; $needs[.].result | passed)
           ' > /dev/null
