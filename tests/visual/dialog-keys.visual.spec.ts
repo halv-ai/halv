@@ -1,0 +1,132 @@
+import { expect, test, type Locator } from "@playwright/test";
+import { openVisualState } from "./capture";
+
+async function expectHeldKeysIgnored(button: Locator) {
+  await expect(button).toBeFocused();
+  for (const key of ["Enter", " "]) {
+    // Synthetic keydowns don't click a button, so check cancellation directly.
+    const canceled = await button.evaluate((element, key) => {
+      for (let repeat = 0; repeat < 20; repeat += 1) {
+        const event = new KeyboardEvent("keydown", {
+          key,
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        if (element.dispatchEvent(event)) return false;
+      }
+      return true;
+    }, key);
+    expect(canceled).toBe(true);
+    await expect(button).toBeFocused();
+  }
+}
+
+test("held Enter and Space leave the savings receipt open", async ({ page }) => {
+  await openVisualState(page, "chat-active");
+  const bar = page.getByRole("region", { name: "Status bar", exact: true });
+  await bar.getByRole("button", { name: /saved/ }).click();
+  await page.locator("#savings-drawer").getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Share savings" });
+  await expectHeldKeysIgnored(dialog.getByRole("button", { name: "Close", exact: true }).first());
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});
+
+test("held Enter and Space leave the command palette open", async ({ page }) => {
+  await openVisualState(page, "chat-active");
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  // The search box takes the focus once the palette opens.
+  await expect(palette.getByRole("combobox", { name: "Search commands" })).toBeFocused();
+  const close = palette.getByRole("button", { name: "Close command palette" });
+  await close.focus();
+  await expectHeldKeysIgnored(close);
+  await expect(palette).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(close).not.toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+});
+
+test("held Enter and Space leave the brief sharing question unanswered", async ({ page }) => {
+  // The prompt state's bootstrap often ends on the card, so ask again once the
+  // card has settled.
+  await openVisualState(page, "brief-sharing-card-dark");
+  await page.evaluate(async () => {
+    const { briefSharingGate } = (await import(
+      // @ts-expect-error The dev server serves the source module.
+      "/src/briefSharingGate.ts"
+    )) as typeof import("../../src/briefSharingGate.ts");
+    briefSharingGate.noteUserInput();
+    void briefSharingGate.beforeLaunch("agent_terminal_create", { agentKind: "claude" });
+  });
+  const prompt = page.getByTestId("brief-sharing-prompt");
+  await expect(prompt).toBeVisible();
+  const allow = prompt.getByRole("button", { name: "Allow" });
+  await expectHeldKeysIgnored(allow);
+  await expect(prompt).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(prompt.getByRole("link", { name: "Learn more" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(allow).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(prompt).toHaveCount(0);
+});
+
+test("receipt sharing wraps Tab in both directions", async ({ page }) => {
+  await openVisualState(page, "chat-active");
+  await page
+    .getByRole("region", { name: "Status bar" })
+    .getByRole("button", { name: /saved/ })
+    .click();
+  await page.locator("#savings-drawer").getByRole("button", { name: "Share" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Share savings" });
+  const close = dialog.getByRole("button", { name: "Close", exact: true });
+  const save = dialog.getByRole("button", { name: /Save image/ });
+  const link = dialog.getByRole("button", { name: /Copy link|Sign in to get a link/ });
+  await expect(close.first()).toBeFocused();
+  for (const target of [save, link, close.last(), close.first()]) {
+    await page.keyboard.press("Tab");
+    await expect(target).toBeFocused();
+  }
+  await page.keyboard.press("Shift+Tab");
+  await expect(close.last()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+for (const { action, removed } of [
+  { action: "Escape", removed: false },
+  { action: "Deny pairing", removed: false },
+  { action: "Allow pairing", removed: false },
+  { action: "Allow pairing", removed: true },
+]) {
+  const target = removed ? "the Mobile switch" : "the previous control";
+  test(`pairing returns focus to ${target} after ${action}`, async ({ page }) => {
+    await openVisualState(page, "savings-dashboard", "flags=mobileRemote&remote=connected");
+    const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+    const mobile = settings.getByRole("button", { name: /^Mobile/ });
+    await mobile.click();
+    await settings.getByRole("button", { name: "Pair a phone", exact: true }).click();
+
+    // The fixture phone scans the offer after a delay. Cancel disappears on approval.
+    const cancel = settings.getByRole("button", { name: "Cancel pairing" });
+    await expect(cancel).toBeEnabled();
+    const previous = removed ? cancel : mobile;
+    await previous.focus();
+    await expect(previous).toBeFocused();
+    const approval = page.getByRole("alertdialog", { name: "Pair this phone?" });
+    await expect(approval.getByRole("button", { name: "Deny pairing" })).toBeFocused();
+    if (action === "Escape") {
+      await page.keyboard.press("Escape");
+    } else {
+      await approval.getByRole("button", { name: action }).click();
+    }
+    await expect(approval).toBeHidden();
+    const restored = removed ? settings.getByRole("switch", { name: "Mobile remote" }) : mobile;
+    await expect(restored).toBeFocused();
+  });
+}

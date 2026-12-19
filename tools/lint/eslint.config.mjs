@@ -62,6 +62,7 @@ export default tseslint.config(
     files: ["src/**/*.tsx", "src/**/*.ts"],
     plugins: { "react-hooks": reactHooks, halv: halvRules },
     rules: {
+      "halv/dialog-key-guard": "error",
       "halv/held-activation-key": "error",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
