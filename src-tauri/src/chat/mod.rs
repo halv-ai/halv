@@ -4731,6 +4731,7 @@ pub(crate) fn chat_cancel_inner(
         let _ = agent_sessions.cancel_handoff(conversation_id, attempt_id);
     } else {
         let _ = chat.cancel(conversation_id);
+        agent_sessions.stop_conversation_message(conversation_id);
     }
 }
 

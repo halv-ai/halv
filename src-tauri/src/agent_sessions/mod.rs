@@ -2146,6 +2146,11 @@ impl ConversationTransport<'_> {
             "kind": "error",
             "text": HANDOFF_CANCELLED,
         });
+        self.emit_delta(payload);
+        ConversationSendError::Cancelled
+    }
+
+    fn emit_delta(&self, payload: serde_json::Value) {
         match self {
             Self::Desktop { app, .. } => {
                 let _ = app.emit("chat_delta", payload);
@@ -2153,7 +2158,38 @@ impl ConversationTransport<'_> {
             #[cfg(test)]
             Self::InMemory(fixture) => fixture.events.lock().unwrap().push(payload),
         }
-        ConversationSendError::Cancelled
+    }
+
+    fn finish_user_stop(
+        &self,
+        storage: &Storage,
+        conversation_id: &str,
+        model: &str,
+        ponytail_mode: PonytailMode,
+        assistant_message: String,
+    ) -> TurnOutcome {
+        if !assistant_message.is_empty() {
+            storage
+                .insert_message_with_ponytail(
+                    NewMessage {
+                        conversation_id,
+                        role: "assistant",
+                        content: &assistant_message,
+                        model: Some(model),
+                        input_tokens: None,
+                        output_tokens: None,
+                        error: false,
+                        mentions: None,
+                    },
+                    Some(ponytail_mode),
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        self.emit_delta(serde_json::json!({"conversationId": conversation_id, "kind": "done"}));
+        Ok(ConversationAgentTurnResult {
+            assistant_message,
+            usage: TurnUsage::default(),
+        })
     }
 
     /// Waits for a stopped turn to end, up to `HANDOFF_CANCEL_GRACE`.
@@ -2325,6 +2361,8 @@ struct ConversationTurnBridge {
     /// A Stop of this handoff turn. From then on the turn writes nothing:
     /// no delta, reply, error row or typed stop. See `take_live_turn`.
     cancelled: bool,
+    // The send owns persistence after Stop, even if the CLI never answers.
+    user_stop: tokio::sync::watch::Sender<Option<String>>,
     completion: Option<oneshot::Sender<Result<ConversationAgentTurnResult, ConversationSendError>>>,
 }
 
@@ -2894,7 +2932,8 @@ impl ManagedAgentSession {
             pinned: self.account_pinned,
             account_id: snapshot.account_id.as_deref(),
             live,
-            same_launch: !self.handoff_stop_won.load(Ordering::SeqCst)
+            same_launch: !self.closing.load(Ordering::SeqCst)
+                && !self.handoff_stop_won.load(Ordering::SeqCst)
                 && matches!(
                     *self.handoff_native_id.lock().unwrap(),
                     HandoffNativeId::NotPending
@@ -2968,9 +3007,7 @@ impl ManagedAgentSession {
         preview_only: bool,
         handoff: Option<PendingHandoff>,
         automatic_source: Option<turn_stop::TurnStop>,
-    ) -> AgentSessionResult<
-        oneshot::Receiver<Result<ConversationAgentTurnResult, ConversationSendError>>,
-    > {
+    ) -> AgentSessionResult<(TurnCompletion, tokio::sync::watch::Receiver<Option<String>>)> {
         let mut bridge = self
             .conversation_turn
             .lock()
@@ -2982,6 +3019,7 @@ impl ManagedAgentSession {
             ));
         }
         let (completion, receiver) = oneshot::channel();
+        let (user_stop, stopped) = tokio::sync::watch::channel(None);
         *bridge = Some(ConversationTurnBridge {
             conversation_id: conversation_id.to_string(),
             model: model.to_string(),
@@ -2992,9 +3030,10 @@ impl ManagedAgentSession {
             activity: turn_stop::TurnActivity::default(),
             automatic_source,
             cancelled: false,
+            user_stop,
             completion: Some(completion),
         });
-        Ok(receiver)
+        Ok((receiver, stopped))
     }
 
     fn has_active_conversation_turn(&self, conversation_id: &str) -> bool {
@@ -3005,17 +3044,18 @@ impl ManagedAgentSession {
             .is_some_and(|turn| turn.conversation_id == conversation_id)
     }
 
-    /// Takes the active turn so that its end can be written. A stopped
-    /// (cancelled) turn ends here instead: it gets the cancel result and
-    /// nothing of it is written. Every path that persists a turn end takes
-    /// the turn through here, under the same lock that `mark_turn_cancelled`
-    /// uses, so a Stop and a reply cannot both win.
+    /// Taking the bridge and marking Stop share a lock so only one can commit.
+    /// For a user Stop, dropping the completion sender ends the grace period.
+    /// The waiting send owns the partial reply. A cancelled handoff writes nothing.
     fn take_live_turn(&self) -> Option<ConversationTurnBridge> {
         let mut bridge = self
             .conversation_turn
             .lock()
             .expect("conversation turn lock poisoned");
         let mut turn = bridge.take()?;
+        if turn.user_stop.borrow().is_some() {
+            return None;
+        }
         if !turn.cancelled {
             return Some(turn);
         }
@@ -3072,6 +3112,19 @@ impl ManagedAgentSession {
         }
     }
 
+    fn append_conversation_delta(&self, text: &str) -> Option<String> {
+        let mut bridge = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned");
+        let turn = bridge.as_mut()?;
+        if turn.cancelled || turn.user_stop.borrow().is_some() {
+            return None;
+        }
+        turn.assistant_message.push_str(text);
+        Some(turn.conversation_id.clone())
+    }
+
     fn handle_conversation_event(
         &self,
         app: &AppHandle,
@@ -3082,19 +3135,8 @@ impl ManagedAgentSession {
     ) -> bool {
         match self.match_conversation_event(event, provider_turn_id) {
             ConversationEventMapping::Delta(text) => {
-                let conversation_id = {
-                    let mut bridge = self
-                        .conversation_turn
-                        .lock()
-                        .expect("conversation turn lock poisoned");
-                    let Some(turn) = bridge.as_mut() else {
-                        return false;
-                    };
-                    if turn.cancelled {
-                        return false;
-                    }
-                    turn.assistant_message.push_str(&text);
-                    turn.conversation_id.clone()
+                let Some(conversation_id) = self.append_conversation_delta(&text) else {
+                    return false;
                 };
                 let _ = app.emit(
                     "chat_delta",
@@ -4105,11 +4147,16 @@ impl ManagedAgentSession {
     // Both direct dispatch and the Codex startup queue race against Stop
     // under the bridge lock. The protocol queue has a bounded enqueue.
     fn write_turn_start_line(&self, line: &str) -> AgentSessionResult<bool> {
-        let _bridge = self
+        let bridge = self
             .conversation_turn
             .lock()
             .expect("conversation turn lock poisoned");
-        if self.handoff_stop_won.load(Ordering::SeqCst) {
+        if self.handoff_stop_won.load(Ordering::SeqCst)
+            || self.closing.load(Ordering::SeqCst)
+            || bridge
+                .as_ref()
+                .is_some_and(|turn| turn.user_stop.borrow().is_some())
+        {
             return Ok(false);
         }
         self.write_protocol_line(line)?;
@@ -5450,7 +5497,7 @@ impl AgentSessionManager {
             },
             prompt: text.to_string(),
         });
-        let mut completion = managed.begin_conversation_turn(
+        let (mut completion, mut user_stop) = managed.begin_conversation_turn(
             conversation_id,
             model,
             preview_only || launch.restricts_billing(),
@@ -5463,6 +5510,11 @@ impl AgentSessionManager {
         if reuse_live && agent_kind == AgentKind::Codex && launch.restricts_billing() {
             tokio::select! {
                 biased;
+                Ok(()) = user_stop.changed() => {
+                    // Verification precedes dispatch, so there is no running prompt to drain.
+                    managed.take_live_turn();
+                    return transport.finish_user_stop(storage, conversation_id, model, ponytail_mode, String::new());
+                }
                 result = &mut completion => return result.map_err(|_| "Codex turn ended without a result".to_string())?,
                 verified = transport.verify_codex(&managed, launch.account_id.as_deref()) => {
                     if let Err(error) = verified {
@@ -5491,11 +5543,13 @@ impl AgentSessionManager {
             return Err(transport.report_cancelled(conversation_id));
         }
         if !managed.finish_codex_pre_submit_rejection() {
+            let mut before_submit = user_stop.clone();
             let submitted = tokio::select! {
                 biased;
                 () = &mut stop => {
                     return stop_handoff_turn(&transport, &managed, conversation_id, !reuse_live, completion).await;
                 }
+                Ok(()) = before_submit.changed() => Ok(()),
                 result = managed.send_user_message(app, &cli_text) => result,
             };
             if let Err(error) = submitted {
@@ -5504,6 +5558,49 @@ impl AgentSessionManager {
                     managed.cancel_conversation_turn(&message);
                 }
             }
+        }
+        if handoff_backend.is_none() {
+            let answer = tokio::select! {
+                biased;
+                result = &mut completion => Some(result),
+                Ok(()) = user_stop.changed() => transport.cancel_grace(&mut completion).await,
+            };
+            let partial = user_stop.borrow().clone();
+            if let Some(assistant_message) = partial {
+                if answer.is_none() {
+                    // Claude has no turn IDs to separate late output from the next prompt.
+                    let timed_out = {
+                        let mut bridge = managed
+                            .conversation_turn
+                            .lock()
+                            .expect("conversation turn lock poisoned");
+                        let expired = bridge
+                            .take_if(|turn| user_stop.same_channel(&turn.user_stop.subscribe()))
+                            .is_some();
+                        if expired {
+                            managed.closing.store(true, Ordering::SeqCst);
+                        }
+                        expired
+                    };
+                    if timed_out {
+                        if let Err(error) = transport.close(&managed) {
+                            eprintln!("Cannot close unresponsive agent session: {error}");
+                        }
+                    }
+                }
+                return transport.finish_user_stop(
+                    storage,
+                    conversation_id,
+                    model,
+                    ponytail_mode,
+                    assistant_message,
+                );
+            }
+            return answer
+                .expect("only Stop waits for a grace period")
+                .map_err(|_| {
+                    format!("{} turn ended without a result", agent_kind.display_name())
+                })?;
         }
         let ended = |result: Result<TurnOutcome, oneshot::error::RecvError>| -> TurnOutcome {
             result
@@ -5535,15 +5632,8 @@ impl AgentSessionManager {
         .await
     }
 
-    pub(crate) fn steer_conversation_message(
-        &self,
-        conversation_id: &str,
-        text: &str,
-    ) -> AgentSessionResult<()> {
-        // A steer would dispatch and store another prompt outside the handoff commit.
-        self.ensure_no_active_handoff(conversation_id)?;
-        let session = self
-            .sessions
+    fn active_gui_turn(&self, conversation_id: &str) -> Option<Arc<ManagedAgentSession>> {
+        self.sessions
             .lock()
             .expect("agent sessions lock poisoned")
             .values()
@@ -5555,6 +5645,41 @@ impl AgentSessionManager {
             })
             .max_by_key(|session| session.snapshot().created_at)
             .cloned()
+    }
+
+    pub(crate) fn stop_conversation_message(&self, conversation_id: &str) {
+        let Some(session) = self.active_gui_turn(conversation_id) else {
+            return;
+        };
+        let mut bridge = session
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned");
+        let Some(turn) = bridge
+            .as_mut()
+            .filter(|turn| turn.conversation_id == conversation_id && turn.handoff.is_none())
+        else {
+            return;
+        };
+        if turn.user_stop.borrow().is_some() {
+            return;
+        }
+        turn.user_stop
+            .send_replace(Some(std::mem::take(&mut turn.assistant_message)));
+        if let Some(line) = session.interrupt_line(turn.provider_turn_id.as_deref()) {
+            let _ = session.write_protocol_line(&line);
+        }
+    }
+
+    pub(crate) fn steer_conversation_message(
+        &self,
+        conversation_id: &str,
+        text: &str,
+    ) -> AgentSessionResult<()> {
+        // A steer would dispatch and store another prompt outside the handoff commit.
+        self.ensure_no_active_handoff(conversation_id)?;
+        let session = self
+            .active_gui_turn(conversation_id)
             .ok_or_else(|| "the conversation has no active steerable turn".to_string())?;
         session.steer_conversation_message(conversation_id, text)
     }
