@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use halv_remote::rpc::{AttentionKind, AttentionRequested};
@@ -9,10 +9,17 @@ use crate::agent_status::{AgentStatus, AgentStatusEntry, PromptDetail, StatusSou
 const WAIT_DELAY: Duration = Duration::from_millis(1_000);
 const COMPLETION_DELAY: Duration = Duration::from_millis(1_500);
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Key {
-    Wait(StatusSource, u64),
-    Turn(StatusSource, u64, AgentStatus),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Wait,
+    Turn,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Key {
+    kind: Kind,
+    seq: u64,
+    variant: u32,
 }
 
 fn key(entry: &AgentStatusEntry) -> Option<Key> {
@@ -20,21 +27,44 @@ fn key(entry: &AgentStatusEntry) -> Option<Key> {
     if entry.source == StatusSource::None {
         return None;
     }
-    match entry.status {
-        AgentStatus::NeedsApproval | AgentStatus::NeedsInput => {
-            Some(Key::Wait(entry.source, entry.wait_seq))
+    let (kind, seq) = match entry.status {
+        AgentStatus::NeedsApproval | AgentStatus::NeedsInput => (Kind::Wait, entry.wait_seq),
+        AgentStatus::Done | AgentStatus::Failed if entry.unread => (Kind::Turn, entry.turn_seq),
+        _ => return None,
+    };
+    // A source can report both done and failed for the same turn, then repeat either.
+    let bit = 2 * entry.source as u32 + u32::from(entry.status == AgentStatus::Failed);
+    Some(Key {
+        kind,
+        seq,
+        variant: 1 << bit,
+    })
+}
+
+#[derive(Default)]
+struct Handled {
+    seq: u64,
+    variants: u32,
+}
+
+impl Handled {
+    fn contains(&self, key: Key) -> bool {
+        key.seq < self.seq || (key.seq == self.seq && self.variants & key.variant != 0)
+    }
+
+    fn record(&mut self, key: Key) {
+        if self.seq != key.seq {
+            self.seq = key.seq;
+            self.variants = 0;
         }
-        AgentStatus::Done | AgentStatus::Failed if entry.unread => {
-            Some(Key::Turn(entry.source, entry.turn_seq, entry.status))
-        }
-        _ => None,
+        self.variants |= key.variant;
     }
 }
 
 #[derive(Default)]
 struct Pane {
     pending: Option<(Key, Instant)>,
-    handled: HashSet<Key>,
+    handled: [Handled; 2],
 }
 
 #[derive(Default)]
@@ -43,6 +73,16 @@ pub(super) struct Attention {
 }
 
 impl Attention {
+    #[cfg(test)]
+    fn handled_count(&self, session: &str) -> usize {
+        self.panes.get(session).map_or(0, |pane| {
+            pane.handled
+                .iter()
+                .filter(|slot| slot.variants != 0)
+                .count()
+        })
+    }
+
     pub(super) fn update(&mut self, entry: &AgentStatusEntry, now: Instant) {
         let Some(next) = key(entry) else {
             if let Some(pane) = self.panes.get_mut(&entry.session_id) {
@@ -54,11 +94,12 @@ impl Attention {
         if pane.pending.is_some_and(|(current, _)| current == next) {
             return;
         }
-        let delay = match next {
-            Key::Wait(..) => WAIT_DELAY,
-            Key::Turn(..) => COMPLETION_DELAY,
+        let delay = match next.kind {
+            Kind::Wait => WAIT_DELAY,
+            Kind::Turn => COMPLETION_DELAY,
         };
-        pane.pending = (!pane.handled.contains(&next)).then_some((next, now + delay));
+        pane.pending =
+            (!pane.handled[next.kind as usize].contains(next)).then_some((next, now + delay));
     }
 
     pub(super) fn forget(&mut self, session: &str) {
@@ -90,7 +131,7 @@ impl Attention {
                 .iter()
                 .find(|entry| entry.session_id == *id && key(entry) == Some(expected))
             {
-                pane.handled.insert(expected);
+                pane.handled[expected.kind as usize].record(expected);
                 due.push(entry);
             }
         }
@@ -215,6 +256,38 @@ mod tests {
             state.update(&entry(status), deadline);
             assert_eq!(state.next_deadline(), None);
         }
+    }
+
+    #[test]
+    fn handled_history_is_bounded_per_pane() {
+        let mut state = Attention::default();
+        let mut now = Instant::now();
+        let mut current = entry(NeedsInput);
+        for seq in 1..=100 {
+            current.wait_seq = seq;
+            current.turn_seq = seq;
+            for status in [NeedsInput, Done] {
+                current.status = status;
+                state.update(&current, now);
+                now += COMPLETION_DELAY;
+                assert_eq!(state.due(now, std::slice::from_ref(&current)), [&current]);
+                state.update(&current, now);
+                assert_eq!(state.next_deadline(), None);
+            }
+        }
+        assert_eq!(state.handled_count("pane"), 2);
+        current.status = Failed;
+        state.update(&current, now);
+        now += COMPLETION_DELAY;
+        assert_eq!(state.due(now, std::slice::from_ref(&current)), [&current]);
+        for status in [Failed, Done, NeedsInput] {
+            current.status = status;
+            state.update(&current, now);
+            assert_eq!(state.next_deadline(), None);
+        }
+        assert_eq!(state.handled_count("pane"), 2);
+        state.forget("pane");
+        assert_eq!(state.handled_count("pane"), 0);
     }
 
     #[test]
