@@ -11,7 +11,7 @@ import { confirmDialog } from "../dialogs";
 import { getLocaleDefinition } from "../i18n/config";
 import { formatDateTime, useLocale, useT, type Translate } from "../i18n/runtime";
 import type { RemoteDevice, RemotePairingRequest, RemoteStatus } from "../ipc";
-import { handleDialogKey, ignoreHeldActivationAfterFocusMove } from "../keyboardGuards";
+import { handleDialogKey, ignoreHeldActivationAfterFocusMove, wrapDialogTab } from "../keyboardGuards";
 import {
   formatConfirmationCode,
   formatCountdown,
@@ -718,7 +718,6 @@ function ApprovalDialog({
   const t = useT();
   const titleId = useId();
   const descriptionId = useId();
-  const panelRef = useRef<HTMLDivElement>(null);
   // Capture the trigger before React applies autoFocus to Deny.
   const previousFocusRef = useRef(document.activeElement);
   const [pending, setPending] = useState(false);
@@ -734,10 +733,10 @@ function ApprovalDialog({
           previousFocus.focus();
         }
         if (document.activeElement === document.body) {
-          const fallback =
-            document.getElementById("mobile-remote-switch") ??
-            document.querySelector<HTMLElement>('[role="dialog"][tabindex="-1"]');
-          fallback?.focus();
+          document.getElementById("mobile-remote-switch")?.focus();
+        }
+        if (document.activeElement === document.body) {
+          document.querySelector<HTMLElement>('[aria-labelledby="settings-title"]')?.focus();
         }
         // The Enter that answered can still be down. Its repeat must not
         // click the restored control, such as the Mobile remote switch.
@@ -764,20 +763,7 @@ function ApprovalDialog({
   // Escape answers "deny", the safe answer. Tab stays inside the dialog.
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (handleDialogKey(event, () => void respond(false))) return;
-    if (event.key !== "Tab") return;
-    const focusable = Array.from(
-      panelRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [],
-    );
-    if (focusable.length === 0) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    wrapDialogTab(event, event.currentTarget);
   }
 
   return (
@@ -788,7 +774,6 @@ function ApprovalDialog({
         aria-modal="true"
         className="w-full max-w-sm overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/30"
         onKeyDown={handleKeyDown}
-        ref={panelRef}
         role="alertdialog"
       >
         <div className="space-y-4 px-5 py-5">

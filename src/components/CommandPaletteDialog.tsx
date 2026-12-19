@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { handleDialogKey, ignoreHeldActivation } from "../keyboardGuards";
+import { handleDialogKey, ignoreHeldActivation, wrapDialogTab } from "../keyboardGuards";
 import { matchCommands } from "../commandPalette";
 import {
   commandCategoryLabel,
@@ -37,7 +37,6 @@ export function CommandPaletteDialog({
   const [runningId, setRunningId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const paletteCommands = useMemo<CommandRegistryEntry[]>(
     () =>
@@ -188,26 +187,7 @@ export function CommandPaletteDialog({
 
   function handleDialogKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (handleDialogKey(event, onClose)) return;
-    if (event.key !== "Tab") {
-      return;
-    }
-    const focusable = Array.from(
-      panelRef.current?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ) ?? [],
-    ).filter((element) => !element.hasAttribute("aria-hidden"));
-    if (focusable.length === 0) {
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    wrapDialogTab(event, event.currentTarget);
   }
 
   return (
@@ -227,7 +207,6 @@ export function CommandPaletteDialog({
       <div
         className="flex max-h-[calc(100vh-1.5rem)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/30 sm:max-h-[76vh]"
         onKeyDown={handleDialogKeyDown}
-        ref={panelRef}
       >
         <div className="flex items-center justify-between border-b border-surface-border/25 px-4 py-2.5">
           <div>

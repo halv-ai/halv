@@ -1732,6 +1732,7 @@ export function SettingsPanel({
         aria-modal="true"
         className="settings-dialog flex w-full max-w-5xl flex-col overflow-hidden border-0 bg-surface-panel shadow-2xl shadow-[rgb(var(--shadow-color)/0.24)] sm:rounded-lg sm:border sm:border-surface-border/30"
         role="dialog"
+        tabIndex={-1}
       >
         <div className="flex items-center justify-between border-b border-surface-border/25 px-5 py-4">
           <div>

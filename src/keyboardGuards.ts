@@ -38,6 +38,31 @@ export function handleDialogKey(event: DialogKeyEvent, onCancel: () => void): bo
   return ignoreHeldActivation(event);
 }
 
+const dialogControls =
+  ':is(a[href], button, input, select, textarea, [tabindex]):not(:disabled, [hidden], [type="hidden"], [tabindex="-1"])';
+
+export function wrapDialogTab(
+  event: Pick<KeyboardEvent, "key" | "shiftKey" | "preventDefault">,
+  container: HTMLElement,
+): boolean {
+  if (event.key !== "Tab") return false;
+  const { activeElement, defaultView } = container.ownerDocument;
+  const controls = Array.from(container.querySelectorAll<HTMLElement>(dialogControls)).filter(
+    (control) =>
+      !control.closest('[inert], [aria-hidden="true"]') &&
+      control.getClientRects().length > 0 &&
+      defaultView?.getComputedStyle(control).visibility === "visible",
+  );
+  const first = controls[0];
+  const last = controls[controls.length - 1];
+  if (!first || activeElement !== (event.shiftKey ? first : last)) {
+    return false;
+  }
+  event.preventDefault();
+  (event.shiftKey ? last : first).focus();
+  return true;
+}
+
 /**
  * Call right after code moves the focus to a control. The Enter or Space that
  * caused the move can still be down, and its repeats would activate that

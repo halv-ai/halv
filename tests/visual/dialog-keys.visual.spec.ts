@@ -98,6 +98,62 @@ test("receipt sharing wraps Tab in both directions", async ({ page }) => {
   await expect(dialog).toBeHidden();
 });
 
+test("Tab stays in the receipt while publishing disables the focused action", async ({ page }) => {
+  await openVisualState(page, "chat-active");
+  await page.evaluate(async () => {
+    const { ipc } = (await import(
+      // @ts-expect-error The dev server serves the source module.
+      "/src/ipc.ts"
+    )) as typeof import("../../src/ipc.ts");
+    ipc.account.publishReceipt = () => new Promise(() => {});
+  });
+  await page.getByRole("region", { name: "Status bar" }).getByRole("button", { name: /saved/ }).click();
+  await page.locator("#savings-drawer").getByRole("button", { name: "Share" }).click();
+  const dialog = page.getByRole("dialog", { name: "Share savings" });
+  const copy = dialog.getByRole("button", { name: "Copy link" });
+  await copy.focus();
+  await expect(copy).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: /Publishing/ })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: /Save image/ })).toBeDisabled();
+  const close = dialog.getByRole("button", { name: "Close", exact: true });
+  await expect(close.last()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(close.first()).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(close.last()).toBeFocused();
+});
+
+test("pairing restores focus to Settings when the Mobile switch is busy", async ({ page }) => {
+  await openVisualState(page, "savings-dashboard", "flags=mobileRemote&remote=connected");
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await settings.getByRole("button", { name: /^Mobile/ }).click();
+  await settings.getByRole("button", { name: "Pair a phone", exact: true }).click();
+  const cancel = settings.getByRole("button", { name: "Cancel pairing" });
+  await expect(cancel).toBeEnabled();
+  await cancel.focus();
+  await expect(cancel).toBeFocused();
+  const approval = page.getByRole("alertdialog", { name: "Pair this phone?" });
+  await expect(approval.getByRole("button", { name: "Deny pairing" })).toBeFocused();
+
+  // Hold the toggle request open without moving focus away from the approval.
+  await page.evaluate(async () => {
+    const { ipc } = (await import(
+      // @ts-expect-error The dev server serves the source module.
+      "/src/ipc.ts"
+    )) as typeof import("../../src/ipc.ts");
+    ipc.remote.setEnabled = () => new Promise(() => {});
+    document.getElementById("mobile-remote-switch")!.click();
+  });
+  const remote = settings.getByRole("switch", { name: "Mobile remote" });
+  await expect(remote).toBeDisabled();
+  await approval.getByRole("button", { name: "Allow pairing" }).click();
+  await expect(approval).toBeHidden();
+  await expect(cancel).toHaveCount(0);
+  await expect(settings).toBeFocused();
+  await expect(remote).toBeDisabled();
+});
+
 for (const { action, removed } of [
   { action: "Escape", removed: false },
   { action: "Deny pairing", removed: false },
