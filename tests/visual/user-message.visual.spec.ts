@@ -150,6 +150,27 @@ test("an attached image opens in a large view and gives the focus back", async (
   await expect(open).toBeFocused();
 });
 
+test("a held Enter opens the large image and keeps it open", async ({ page }) => {
+  await openConversation(page);
+  await attachImage(page);
+  await send(page, "Look at this screen");
+  const open = page.getByRole("button", { name: "Enlarge screen.png" });
+  const dialog = page.getByRole("dialog", { name: "screen.png" });
+  const close = dialog.getByRole("button", { name: "Close" });
+
+  await open.focus();
+  await page.keyboard.down("Enter");
+  await expect(close).toBeFocused();
+  for (let repeat = 0; repeat < 20; repeat += 1) {
+    await page.keyboard.down("Enter");
+    await expect(close).toBeFocused();
+  }
+  await page.keyboard.up("Enter");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toBeFocused();
+});
+
 // A turn is running and a force push awaits approval. The message has an
 // attached image.
 async function awaitApprovalWithImage(page: Page) {

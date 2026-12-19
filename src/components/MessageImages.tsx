@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { imageAttachmentDataUrl } from "../attachments";
 import { useT } from "../i18n/runtime";
+import { handleDialogKey } from "../keyboardGuards";
 import type { ImageAttachment } from "../types";
 import { AppDialogFrame } from "./AppDialogHost";
 
@@ -73,12 +74,8 @@ function EnlargedImage({
       <div
         className="flex max-h-full max-w-full flex-col overflow-hidden rounded-xl border border-surface-border/35 bg-surface-panel shadow-2xl shadow-black/30"
         onKeyDown={(event) => {
-          // Escape must not reach the app behind the dialog.
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            onClose();
-          } else if (event.key === "Tab") {
+          if (handleDialogKey(event, onClose)) return;
+          if (event.key === "Tab") {
             // Close is the only control of the dialog.
             event.preventDefault();
           }
