@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -20,7 +21,20 @@ export function tauriBuildOptions(env: Record<string, string | undefined>) {
 }
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: "halv-visual-worktree",
+      apply: "serve",
+      configureServer(server) {
+        const marker = createHash("sha256").update(server.config.root).digest("hex");
+        server.middlewares.use("/ux-audit.html", (_request, response, next) => {
+          response.setHeader("X-Halv-Worktree", marker);
+          next();
+        });
+      },
+    },
+  ],
   clearScreen: false,
   server: {
     host: "127.0.0.1",
