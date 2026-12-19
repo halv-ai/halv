@@ -4,7 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { addedEntries } from "./baseline-guard.mjs";
-import { collect, diffBaselines, eslintOptions, lineHash } from "./lint.mjs";
+import { baselineOfShard, collect, diffBaselines, eslintOptions, lineHash, listTargets, parseShard, shardFiles } from "./lint.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -115,8 +115,71 @@ test("the guard command passes a shrinking baseline and fails a new entry", asyn
   assert.match(refused.stderr, /adds 1 violation/);
 });
 
+test("--shard reads i/n and refuses a part outside 1 to n", () => {
+  assert.equal(parseShard(["--no-cache"]), null);
+  assert.deepEqual(parseShard(["--no-cache", "--shard", "2/3"]), { index: 2, count: 3 });
+  assert.deepEqual(parseShard(["--shard=1/1"]), { index: 1, count: 1 });
+  for (const bad of [["--shard", "0/3"], ["--shard", "4/3"], ["--shard=1/0"], ["--shard"], ["--shard", "a/b"]]) {
+    assert.throws(() => parseShard(bad), /--shard needs a value like 1\/3/);
+  }
+});
+
+test("the shards lint every file exactly once, with about the same bytes each", () => {
+  const files = [
+    { file: "src/App.tsx", size: 900 }, { file: "src/a.ts", size: 300 }, { file: "tests/x.ts", size: 300 },
+    { file: "src/b.tsx", size: 200 }, { file: "scripts/y.mjs", size: 100 }, { file: "eslint.config.mjs", size: 100 },
+    { file: "src/d.ts", size: 50 },
+  ];
+  for (const count of [1, 2, 3, 4, 9]) {
+    const parts = Array.from({ length: count }, (_, i) => shardFiles(files, { index: i + 1, count }));
+    assert.deepEqual(parts.flat().sort(), files.map((f) => f.file).sort());
+  }
+  assert.deepEqual(shardFiles(files, { index: 1, count: 2 }), ["scripts/y.mjs", "src/App.tsx"]);
+  assert.deepEqual(shardFiles(files, { index: 2, count: 2 }), ["eslint.config.mjs", "src/a.ts", "src/b.tsx", "src/d.ts", "tests/x.ts"]);
+  assert.deepEqual(shardFiles([...files].reverse(), { index: 2, count: 2 }), shardFiles(files, { index: 2, count: 2 }));
+});
+
+test("a shard answers for the entries of its own files, and shard 1 for files that are gone", () => {
+  const recorded = baseline({ "src/a.ts": { r1: { [A]: 1 } }, "src/b.ts": { r1: { [B]: 1 } }, "src/gone.ts": { r1: { [A]: 1 } } });
+  const all = new Set(["src/a.ts", "src/b.ts"]);
+  assert.deepEqual(baselineOfShard(recorded, new Set(["src/a.ts"]), all, { index: 1, count: 2 }).entries,
+    { "src/a.ts": { r1: { [A]: 1 } }, "src/gone.ts": { r1: { [A]: 1 } } });
+  assert.deepEqual(baselineOfShard(recorded, new Set(["src/b.ts"]), all, { index: 2, count: 2 }).entries,
+    { "src/b.ts": { r1: { [B]: 1 } } });
+});
+
+test("the shard file list holds the files that the full lint finds", async () => {
+  const { ESLint } = await import("eslint");
+  const files = await listTargets(new ESLint({ cwd: root }));
+  for (const file of ["eslint.config.mjs", "tools/lint/lint.mjs", "tools/lint/lint-tools.test.mjs"]) assert.ok(files.includes(file), file);
+  assert.ok(files.some((f) => f.startsWith("src/") && f.endsWith(".tsx")));
+  assert.ok(files.some((f) => f.startsWith("tests/")));
+  assert.ok(files.some((f) => f.startsWith("scripts/")));
+  assert.ok(!files.some((f) => f.includes("node_modules/") || f.startsWith("src-tauri/") || f.endsWith(".json")));
+});
+
+test("the shard file list matches the full lint on dotfiles, dot-folders and symlinks", async () => {
+  const { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { ESLint } = await import("eslint");
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "halv-lint-targets-")));
+  for (const folder of ["src/.dotdir", "src/nested/.git", "src/node_modules/pkg", "outside", ".git"]) mkdirSync(join(dir, folder), { recursive: true });
+  const files = ["src/a.ts", "src/.dot.ts", "src/.dotdir/b.ts", "src/nested/.git/c.ts", "src/node_modules/pkg/d.ts",
+    "outside/e.ts", "outside/f.ts", ".git/g.ts", "x.config.ts", ".y.config.ts", "z.config.js"];
+  for (const file of files) writeFileSync(join(dir, file), "export const a = 1;\n");
+  symlinkSync(join(dir, "outside/e.ts"), join(dir, "src/link.ts"));
+  symlinkSync(join(dir, "outside"), join(dir, "src/linkdir"));
+  const eslint = new ESLint({ cwd: dir, overrideConfigFile: true, overrideConfig: [{ files: ["**/*.ts"] }] });
+  const targets = ["src", "*.config.ts"];
+  const listed = await listTargets(eslint, { cwd: dir, targets });
+  const linted = (await eslint.lintFiles(targets)).map((r) => r.filePath.slice(dir.length + 1).split("\\").join("/")).sort();
+  assert.deepEqual(listed, linted);
+  for (const file of ["src/.dot.ts", "src/.dotdir/b.ts", "src/link.ts", ".y.config.ts"]) assert.ok(listed.includes(file), file);
+});
+
 // Lints a two-file project in its own process, like one CI run, with the options of `lint.mjs <argv>`.
-async function lintProject(dir, argv) {
+// `files` limits the run to some files, like one shard.
+async function lintProject(dir, argv, files = ["*.ts"]) {
   const { execFileSync } = await import("node:child_process");
   const script = `
     import { ESLint } from "eslint";
@@ -135,11 +198,11 @@ async function lintProject(dir, argv) {
         rules: { "@typescript-eslint/no-floating-promises": "error" },
       }],
     });
-    const results = await eslint.lintFiles(["*.ts"]);
+    const results = await eslint.lintFiles(JSON.parse(process.env.FILES));
     console.log(JSON.stringify(results.flatMap((r) => r.messages.map((m) => [r.filePath.slice(dir.length + 1), m.ruleId]))));
   `;
   const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
-    cwd: here, encoding: "utf8", env: { ...process.env, PROJECT: dir, ARGV: JSON.stringify(argv) },
+    cwd: here, encoding: "utf8", env: { ...process.env, PROJECT: dir, ARGV: JSON.stringify(argv), FILES: JSON.stringify(files) },
   });
   return JSON.parse(out);
 }
@@ -157,12 +220,17 @@ test("a fresh lint finds the caller that a changed signature in another file bre
   writeFileSync(join(dir, "run.ts"), "export async function run(): Promise<void> {}\n");
   assert.deepEqual(await lintProject(dir, []), [], "the cache keeps the stale result of caller.ts");
   assert.deepEqual(await lintProject(dir, ["--no-cache"]), [["caller.ts", "@typescript-eslint/no-floating-promises"]]);
+  // A shard that holds only caller.ts still reads the new type of run.ts.
+  assert.deepEqual(await lintProject(dir, ["--no-cache"], ["caller.ts"]), [["caller.ts", "@typescript-eslint/no-floating-promises"]]);
 });
 
-test("CI lints every file again and keeps no lint results between runs", async () => {
+test("CI lints every file again in all shards and keeps no lint results between runs", async () => {
   const { readFileSync } = await import("node:fs");
   const workflow = readFileSync(join(root, ".github/workflows/build.yml"), "utf8");
   const job = workflow.slice(workflow.indexOf("\n  lint:\n"), workflow.indexOf("\n  lint-baseline:\n"));
-  assert.match(job, /run: node tools\/lint\/lint\.mjs --no-cache\n/);
+  const shards = /shard: \[([\d, ]+)\]/.exec(job)?.[1].split(",").map(Number) ?? [];
+  assert.deepEqual(shards, Array.from({ length: shards.length }, (_, i) => i + 1));
+  assert.ok(shards.length > 1, "the matrix lists the shards 1 to n");
+  assert.ok(job.includes(`run: node tools/lint/lint.mjs --no-cache --shard \${{ matrix.shard }}/${shards.length}\n`));
   assert.doesNotMatch(job, /pnpm lint\n|tools\/lint\/\.cache|actions\/cache/);
 });
