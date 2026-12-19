@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { useT } from "../i18n/runtime";
-import { handleDialogKey } from "../keyboardGuards";
+import { handleDialogKey, wrapDialogTab } from "../keyboardGuards";
 import {
   acceptActiveDialog,
   cancelActiveDialog,
@@ -106,7 +106,6 @@ function ActiveDialog({ dialog }: { dialog: AppDialogRequest }) {
   const [promptValue, setPromptValue] = useState(
     dialog.kind === "prompt" ? (dialog.defaultValue ?? "") : "",
   );
-  const panelRef = useRef<HTMLFormElement>(null);
   const heading =
     dialog.title ??
     dialog.message ??
@@ -120,26 +119,7 @@ function ActiveDialog({ dialog }: { dialog: AppDialogRequest }) {
     if (handleDialogKey(event, cancelActiveDialog)) {
       return;
     }
-    if (event.key !== "Tab") {
-      return;
-    }
-    const focusable = Array.from(
-      panelRef.current?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ) ?? [],
-    );
-    if (focusable.length === 0) {
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    wrapDialogTab(event, event.currentTarget);
   }
 
   return (
@@ -157,7 +137,6 @@ function ActiveDialog({ dialog }: { dialog: AppDialogRequest }) {
             dialog.kind === "prompt" ? promptValue : undefined,
           );
         }}
-        ref={panelRef}
       >
         <div className="space-y-2 px-5 py-4">
           <h2

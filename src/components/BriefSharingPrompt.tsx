@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useRef,
   useSyncExternalStore,
   type KeyboardEvent,
 } from "react";
@@ -8,7 +7,7 @@ import { BRIEF_SHARING_LEARN_MORE_URL } from "../briefSharing.ts";
 import { briefSharingGate } from "../briefSharingGate.ts";
 import { openExternalLink } from "../externalLinks.ts";
 import { useT, type Translate } from "../i18n/runtime";
-import { handleDialogKey } from "../keyboardGuards";
+import { handleDialogKey, wrapDialogTab } from "../keyboardGuards";
 import { AppDialogFrame } from "./AppDialogHost";
 
 // ADR 0023: the task brief question. The prompt holds a launch that the user
@@ -112,28 +111,12 @@ function BriefSharingDialog({
   error: string | null;
 }) {
   const t = useT();
-  const panelRef = useRef<HTMLDivElement>(null);
 
   // Escape closes the question without an answer. The launch then starts
   // without routing.
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (handleDialogKey(event, () => briefSharingGate.dismiss())) return;
-    if (event.key !== "Tab") return;
-    const focusable = Array.from(
-      panelRef.current?.querySelectorAll<HTMLElement>(
-        "a[href], button:not([disabled])",
-      ) ?? [],
-    );
-    if (focusable.length === 0) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    wrapDialogTab(event, event.currentTarget);
   }
 
   return (
@@ -146,7 +129,6 @@ function BriefSharingDialog({
         className="w-full max-w-md overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/30"
         data-testid="brief-sharing-prompt"
         onKeyDown={handleKeyDown}
-        ref={panelRef}
       >
         <div className="space-y-3 px-5 py-4">
           <h2

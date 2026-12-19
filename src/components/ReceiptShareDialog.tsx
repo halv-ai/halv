@@ -1,9 +1,9 @@
 import { save } from "@tauri-apps/plugin-dialog";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { copyText } from "../clipboard";
 import { useT } from "../i18n/runtime";
 import { ipc, type AccountPublishReceiptResult } from "../ipc.ts";
-import { handleDialogKey } from "../keyboardGuards";
+import { handleDialogKey, wrapDialogTab } from "../keyboardGuards";
 import {
   drawReceiptCard,
   type ReceiptData,
@@ -26,6 +26,7 @@ export function ReceiptShareDialog({
   onSignIn,
 }: ReceiptShareDialogProps) {
   const t = useT();
+  const closeRef = useRef<HTMLButtonElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const copiedTimerRef = useRef<number | null>(null);
   const [receipt, setReceipt] = useState(data);
@@ -34,6 +35,14 @@ export function ReceiptShareDialog({
   const [pending, setPending] = useState<"save" | "publish" | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useLayoutEffect(() => {
+    // Disabling the active action can leave focus on the body before Tab reaches the dialog.
+    const active = document.activeElement;
+    if (pending && (active === document.body || active?.matches(":disabled"))) {
+      closeRef.current?.focus();
+    }
+  }, [pending]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -126,20 +135,7 @@ export function ReceiptShareDialog({
         className="w-full max-w-4xl overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/30"
         onKeyDown={(event) => {
           if (handleDialogKey(event, onClose)) return;
-          if (event.key !== "Tab") return;
-          const focusable = event.currentTarget.querySelectorAll<HTMLElement>(
-            "button:not([disabled])",
-          );
-          if (focusable.length === 0) return;
-          const first = focusable[0];
-          const last = focusable[focusable.length - 1];
-          if (event.shiftKey && document.activeElement === first) {
-            event.preventDefault();
-            last.focus();
-          } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault();
-            first.focus();
-          }
+          wrapDialogTab(event, event.currentTarget);
         }}
       >
         <header className="flex items-center justify-between gap-3 border-b border-surface-border/25 px-5 py-4">
@@ -204,6 +200,7 @@ export function ReceiptShareDialog({
           <button
             className="rounded-md border border-surface-border/35 px-3 py-2 text-sm text-content-secondary transition-colors hover:bg-surface-raised hover:text-content-primary"
             onClick={onClose}
+            ref={closeRef}
             type="button"
           >
             {t("Close")}

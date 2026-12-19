@@ -60,7 +60,7 @@ test("command palette exposes and contains keyboard focus", () => {
   assert.match(paletteSource, /selectableIndexes/);
   assert.match(paletteSource, /aria-labelledby="halv-command-palette-title"/);
   assert.match(paletteSource, /Close command palette/);
-  assert.match(paletteSource, /event\.key !== "Tab"/);
+  assert.match(paletteSource, /wrapDialogTab\(event, event\.currentTarget\)/);
   assert.match(paletteSource, /role="status"/);
 });
 

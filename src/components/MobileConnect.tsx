@@ -16,7 +16,7 @@ import { featureFlagStore } from "../featureFlags";
 import { getLocaleDefinition } from "../i18n/config";
 import { useLocale, useT } from "../i18n/runtime";
 import type { RemoteDevice } from "../ipc";
-import { handleDialogKey } from "../keyboardGuards";
+import { handleDialogKey, wrapDialogTab } from "../keyboardGuards";
 import { mobileConnectStore } from "../mobileConnect";
 import {
   formatCountdown,
@@ -310,20 +310,7 @@ function ConnectDialog({ onClose }: { onClose: () => void }) {
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (handleDialogKey(event, onClose)) return;
-    if (event.key !== "Tab") return;
-    const focusable = Array.from(
-      panelRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [],
-    );
-    if (focusable.length === 0) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    wrapDialogTab(event, event.currentTarget);
   }
 
   async function copyPairingCode() {
