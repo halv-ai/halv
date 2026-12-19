@@ -18,6 +18,23 @@ env:
   RELEASE_REPOSITORY: ${{ github.repository }}
   RELEASE_NOTES: |
     ## What's new
+    - When you stop a reply with Stop, the turn now ends quietly: no red "Chat request cancelled" banner, no duplicate message and no Retry. The text that came in before you stopped stays as a normal reply. A real failure still shows the error and Retry.
+    - Stop in the composer no longer sends your draft again when the cancel finishes during the same click.
+    - If the first message of a new conversation fails to send, it is no longer lost. When the composer already holds newer text, or you left the conversation, the message waits at the top of the queue with its Edit button. The next Send sends it first, then your new text, then the rest of the queue, each once. The queue note now reads "The first message did not send. The queue waits until you send again."
+    - That held queue is saved, so it comes back after you quit Halv or it crashes. Nothing in it is sent until you send again. Empty draft conversations that a held queue left behind are removed at startup.
+    - A new conversation keeps the access mode you chose for it, such as On failure, when you queue a message before its first message is sent.
+    - A queued message now goes to the project where you queued it, also when you open another project before it is sent.
+    - In the @ mention list of the composer, a space after the search term closes the list, so Enter sends the message instead of picking a conversation.
+    - Find in task no longer pulls you back to the match while a reply comes in. The transcript moves only when you search or press Next or Previous.
+    - A command card keeps the line you are reading in place when the command drops its earliest output.
+    - Escape now closes the Full access question. Closing a dialog opened from a menu of the Projects tree, such as Create worktree or Remove worktree, gives the keyboard focus back to its row. Holding Enter no longer opens and submits New worktree, or starts an agent in the new worktree.
+    - When a handoff to another workspace fails, the error now shows in the header also with the sidebar open, with a Dismiss button. The handoff and "Created branch" notices show only in their own workspace. With the sidebar collapsed, the workspaces menu stays inside the window. The environment pickers read the environment files again each time they open.
+    - When Git refuses to remove a worktree after "Remove without cleanup", the cleanup script output stays on screen and the focus goes back to the worktree row.
+    - Halv can now turn off a Labs feature in every open app within 5 minutes, without an update or a restart, if that feature causes problems.
+    - Labs: custom themes. Run /labs-custom-themes, then open Settings > Preferences > Theme > Custom themes to create, edit with a live preview, duplicate, delete, import and export color palettes as JSON. A palette has a name, light or dark, a canvas color and an accent color, with optional hex overrides. The active palette colors the whole app and the terminal. Text and focus colors are checked for WCAG AA contrast, and a palette that fails is not saved or applied. You can keep up to 50 palettes.
+    - Labs: keyboard navigation between window regions. Run /labs-pane-nav, then press F6 and Shift+F6 to move the focus between the Projects tree, the tabs, the main panel, the bottom terminal, the composer and the side panels. Each region remembers where its focus was. Both keys can be changed in the keyboard shortcuts panel.
+
+    ## 1.4.1
     - On a new installation, the first guided task now opens in the agent terminal when the task card shows "Run in Agent terminal".
     - If a cleanup script fails, you can now remove the worktree without running the script again. Halv still checks for uncommitted changes, pinned worktrees and open conversations.
     - The "Pro mode" switch is gone. Each conversation is now a text conversation or an agent terminal. If you had Pro mode on, a message from the composer now starts a text conversation. To work with an agent in a terminal, start it from the launcher or the "+" menu of the workspace, or choose "Continue in terminal" in the "•••" menu of a conversation. On macOS, Settings > Preferences > Agent terminal app selects Ghostty or the built-in terminal.
