@@ -2691,5 +2691,9 @@
   "Save stays off until every pair passes.": "모든 조합이 기준을 통과할 때까지 저장할 수 없습니다.",
   "You can save up to {limit} themes. Delete one to add another.": "테마는 최대 {limit}개까지 저장할 수 있습니다. 새 테마를 추가하려면 기존 테마를 하나 삭제하세요.",
   "Applied as {color} to keep text readable.": "텍스트가 잘 보이도록 {color} 색상을 적용했습니다.",
-  "The palette could not be saved and will be lost on restart.": "팔레트를 저장하지 못했습니다. 다시 시작하면 팔레트가 사라집니다."
+  "The palette could not be saved and will be lost on restart.": "팔레트를 저장하지 못했습니다. 다시 시작하면 팔레트가 사라집니다.",
+  "HTML preview": "HTML 미리보기",
+  "Visual": "미리보기",
+  "Source": "소스 코드",
+  "Turn HTML previews in assistant replies on or off.": "어시스턴트 답변에서 HTML 미리보기를 켜거나 끕니다."
 }

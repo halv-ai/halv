@@ -106,6 +106,13 @@ export const FEATURE_FLAG_REGISTRY = Object.freeze({
     owner: "pedr0v",
     removeBy: "2027-06-30",
   },
+  visualReplies: {
+    stage: "labs",
+    defaultValue: false,
+    reason: "visible-feature",
+    owner: "pedr0v",
+    removeBy: "2027-03-31",
+  },
 } as const satisfies Record<string, FeatureFlagDefinition>);
 
 export type FeatureFlagName = keyof typeof FEATURE_FLAG_REGISTRY;

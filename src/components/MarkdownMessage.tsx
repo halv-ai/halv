@@ -1,7 +1,10 @@
 import { externalLinkUrl, handleMarkdownLinkClick } from "../externalLinks.ts";
 import { splitMarkdownBlocks } from "../markdownBlocks.ts";
 import { remarkLineBreaks } from "../markdownLineBreaks.ts";
-import { Fragment, lazy, memo, Suspense } from "react";
+import { featureFlagStore } from "../featureFlags";
+import { closedHtmlFence } from "../visualReply";
+import { VisualReply } from "./VisualReply";
+import { createContext, Fragment, lazy, memo, Suspense, useContext, useSyncExternalStore } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -12,6 +15,7 @@ const CodeBlock = lazy(() =>
 type MarkdownMessageProps = {
   content: string;
   className?: string;
+  assistant?: boolean;
   /** Shows the line breaks of the text, which Markdown joins. */
   lineBreaks?: boolean;
 };
@@ -54,6 +58,26 @@ const components: Components = {
   },
 };
 
+const VisualSource = createContext("");
+const visualComponents: Components = {
+  ...components,
+  pre: function VisualPre({ node, children }) {
+    const content = useContext(VisualSource);
+    const code = node?.children[0];
+    const start = node?.position?.start.offset;
+    const end = node?.position?.end.offset;
+    if (
+      code?.type === "element" && code.tagName === "code" &&
+      code.children[0]?.type === "text" &&
+      start !== undefined && end !== undefined &&
+      closedHtmlFence(content.slice(start, end))
+    ) {
+      return <VisualReply html={code.children[0].value}>{children}</VisualReply>;
+    }
+    return <pre>{children}</pre>;
+  },
+};
+
 const remarkPlugins = [remarkGfm];
 const lineBreakPlugins = [remarkGfm, remarkLineBreaks];
 
@@ -61,31 +85,40 @@ const lineBreakPlugins = [remarkGfm, remarkLineBreaks];
 const MarkdownBlock = memo(function MarkdownBlock({
   content,
   lineBreaks,
+  visuals,
 }: {
+  visuals: boolean;
   content: string;
   lineBreaks: boolean;
 }) {
-  return (
+  const markdown = (
     <ReactMarkdown
-      components={components}
+      components={visuals ? visualComponents : components}
       remarkPlugins={lineBreaks ? lineBreakPlugins : remarkPlugins}
     >
       {content}
     </ReactMarkdown>
   );
+  return visuals ? <VisualSource.Provider value={content}>{markdown}</VisualSource.Provider> : markdown;
 });
 
 export const MarkdownMessage = memo(function MarkdownMessage({
+  assistant = false,
   className = "",
   content,
   lineBreaks = false,
 }: MarkdownMessageProps) {
+  const visuals = useSyncExternalStore(
+    featureFlagStore.subscribe,
+    () => assistant && featureFlagStore.getSnapshot().visualReplies,
+    () => false,
+  );
   return (
     <div className={`markdown-body ${className}`}>
       {splitMarkdownBlocks(content).map((block, index) => (
         <Fragment key={index}>
           {index > 0 ? "\n" : null}
-          <MarkdownBlock content={block} lineBreaks={lineBreaks} />
+          <MarkdownBlock content={block} lineBreaks={lineBreaks} visuals={visuals} />
         </Fragment>
       ))}
     </div>

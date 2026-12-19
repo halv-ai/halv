@@ -2691,5 +2691,9 @@
   "Save stays off until every pair passes.": "所有配对达标前无法保存。",
   "You can save up to {limit} themes. Delete one to add another.": "最多可保存 {limit} 个主题。请先删除一个再添加新主题。",
   "Applied as {color} to keep text readable.": "已调整为 {color}，以确保文字清晰易读。",
-  "The palette could not be saved and will be lost on restart.": "无法保存调色板，重启后将丢失。"
+  "The palette could not be saved and will be lost on restart.": "无法保存调色板，重启后将丢失。",
+  "HTML preview": "HTML 预览",
+  "Visual": "预览",
+  "Source": "源代码",
+  "Turn HTML previews in assistant replies on or off.": "开启或关闭助手回复中的 HTML 预览。"
 }

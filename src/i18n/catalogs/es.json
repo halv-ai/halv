@@ -2691,5 +2691,9 @@
   "Save stays off until every pair passes.": "Guardar sigue desactivado hasta que todos los pares cumplan.",
   "You can save up to {limit} themes. Delete one to add another.": "Puedes guardar hasta {limit} temas. Elimina uno para añadir otro.",
   "Applied as {color} to keep text readable.": "Se aplicó {color} para que el texto siga siendo legible.",
-  "The palette could not be saved and will be lost on restart.": "No se pudo guardar la paleta y se perderá al reiniciar."
+  "The palette could not be saved and will be lost on restart.": "No se pudo guardar la paleta y se perderá al reiniciar.",
+  "HTML preview": "Vista previa de HTML",
+  "Visual": "Vista previa",
+  "Source": "Código fuente",
+  "Turn HTML previews in assistant replies on or off.": "Activar o desactivar las vistas previas de HTML en las respuestas del asistente."
 }

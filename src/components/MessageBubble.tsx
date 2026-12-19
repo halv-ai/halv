@@ -288,7 +288,7 @@ export const MessageBubble = memo(function MessageBubble({
       /> : null}
 
       <div className={showTurnGutter ? "chat-turn-body relative" : "relative"} ref={bodyRef}>
-        <MarkdownMessage content={message.content} />
+        <MarkdownMessage assistant={isAssistant} content={message.content} />
         {message.streaming ? <span className="streaming-caret" /> : null}
       </div>
 

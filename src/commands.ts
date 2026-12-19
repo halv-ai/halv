@@ -970,6 +970,17 @@ export const commandRegistry: CommandRegistryEntry[] = [
       featureFlagStore.toggle("customThemes");
     },
   },
+  {
+    id: "labs.visual_replies",
+    name: "labs-visual-replies",
+    argsHint: "",
+    description: "Turn HTML previews in assistant replies on or off.",
+    category: "Labs",
+    keywords: ["labs", "experimental", "html", "visual", "preview"],
+    handler() {
+      featureFlagStore.toggle("visualReplies");
+    },
+  },
 ];
 
 export function commandDescriptionLabel(
@@ -1073,6 +1084,8 @@ export function commandDescriptionLabel(
       return t("Turn shell tabs on or off.");
     case "Turn the phone remote on or off.":
       return t("Turn the phone remote on or off.");
+    case "Turn HTML previews in assistant replies on or off.":
+      return t("Turn HTML previews in assistant replies on or off.");
     case "Turn custom themes on or off.":
       return t("Turn custom themes on or off.");
     case "Show or hide Codex terminal usage limit notices.":
