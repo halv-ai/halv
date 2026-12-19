@@ -17,7 +17,7 @@ env:
   # GITHUB_TOKEN.
   RELEASE_REPOSITORY: ${{ github.repository }}
   RELEASE_NOTES: |
-    ## What's new
+    ## 1.6.2
     - F6 and Shift+F6 now move the keyboard focus between the window regions for everyone, with nothing to turn on in Labs: the Projects tree, the tabs, the main panel, the bottom terminal, the composer and the side panels. Each region remembers where its focus was. Both keys can be changed in the keyboard shortcuts panel.
     - Terminal apps that use F6 or Shift+F6, such as mc or htop: Halv now takes these keys before the terminal, so those apps no longer get them. To give them back to the terminal, unassign or change "Focus next region" and "Focus previous region" in the keyboard shortcuts panel, or run /labs-pane-nav to turn region navigation off.
     - When you press Stop in a Claude Code or Codex conversation while the CLI is still starting or Halv is still preparing your message for it, the turn now ends at once instead of after 5 seconds, and the stopped message is not sent later. A Stop pressed in the first moment after Send, before the turn has started, is still missed and the reply comes in full; a later update fixes this.
