@@ -34,6 +34,38 @@ test("HTML remains source by default", async ({ page }) => {
   await expect(page.locator(".markdown-body code").filter({ hasText: "Weekly activity" })).toBeVisible();
 });
 
+test("a script-only HTML fence stays visible as code with previews enabled", async ({ page }) => {
+  const script = '<script type="module" src="/src/harness/entry.ts"></script>';
+  await openReply(page, script);
+  await expect(page.locator(".markdown-body iframe")).toHaveCount(0);
+  await expect(page.locator(".markdown-body code").filter({ hasText: script })).toBeVisible();
+});
+
+test("a short preview fits its paragraph without scrolling", async ({ page }) => {
+  await openReply(page, "<p>Hello</p>");
+  const frame = page.locator(".markdown-body iframe");
+  const paragraph = frame.contentFrame().locator("p");
+  await expect(paragraph).toHaveText("Hello");
+  const cap = await page.evaluate(() => Math.min(innerHeight * 0.4, 480));
+  await expect.poll(() => frame.evaluate((el) => el.clientHeight)).toBeLessThan(cap / 2);
+  await expect.poll(() => paragraph.evaluate(() =>
+    document.scrollingElement!.scrollHeight <= innerHeight,
+  )).toBe(true);
+});
+
+test("a preview that grows after it loads keeps the transcript at its end", async ({ page }) => {
+  await openReply(page, preview);
+  const frame = page.locator(".markdown-body iframe");
+  const cap = await page.evaluate(() => Math.round(Math.min(innerHeight * 0.4, 480)));
+  await expect.poll(() => frame.evaluate((el) => el.clientHeight)).toBe(cap);
+  await expect.poll(() => frame.evaluate((el) => {
+    let scroller = el.parentElement;
+    while (scroller && getComputedStyle(scroller).overflowY !== "auto") scroller = scroller.parentElement;
+    return scroller ? scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop : -1;
+  })).toBeLessThanOrEqual(1);
+  await expect(page.getByRole("button", { name: "Scroll to bottom" })).toHaveCount(0);
+});
+
 test("only finished assistant HTML has a keyboard accessible preview", async ({ page }) => {
   await openReply(page, preview);
   const frame = page.locator(".markdown-body iframe");
@@ -41,8 +73,14 @@ test("only finished assistant HTML has a keyboard accessible preview", async ({ 
   await expect(frame).toHaveAttribute("title", "HTML preview");
   const main = frame.contentFrame().locator("main");
   await expect(main).toHaveCSS("color", "rgb(25, 72, 62)");
-  expect(await frame.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(480);
-  expect(await main.evaluate(() => document.documentElement.scrollHeight > innerHeight)).toBe(true);
+  const cap = await page.evaluate(() => Math.round(Math.min(innerHeight * 0.4, 480)));
+  await expect.poll(() => frame.evaluate((el) => el.clientHeight)).toBe(cap);
+  expect(await main.evaluate(() => {
+    window.scrollTo(0, 100);
+    const scrolled = window.scrollY > 0;
+    window.scrollTo(0, 0);
+    return scrolled;
+  })).toBe(true);
   for (const text of ["<b>User</b>", "<other/>", "<p>unfinished"]) {
     await expect(page.locator(".markdown-body code").filter({ hasText: text })).toBeVisible();
   }
@@ -63,12 +101,9 @@ async function probe() {
     __TAURI_INTERNALS__?: { invoke: (command: string) => Promise<unknown> };
   } = window;
   const attempts = {
-    parent: () => parent.document.title,
     top: () => { if (window.top) window.top.location.href = "https://blocked.invalid/top"; },
     popup: () => window.open("https://blocked.invalid/popup"),
     fetch: () => fetch("https://blocked.invalid/fetch"),
-    cookie: () => document.cookie,
-    storage: () => localStorage.getItem("halv"),
     ipc: () => fetch("ipc://localhost/probe"),
     invoke: () => {
       if (!globals.__TAURI_INTERNALS__) throw new Error("No IPC bridge");
@@ -98,14 +133,15 @@ test("hostile HTML cannot reach Halv, open a window or send requests", async ({ 
     <a href="https://blocked.invalid/link">Link</a>
     <script>document.body.id='ran'; (${probe.toString()})();</script>`);
   const frame = page.locator(".markdown-body iframe");
-  await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+  await expect(frame).toHaveAttribute("sandbox", "allow-same-origin");
   const body = frame.contentFrame().locator("body");
   await expect(body.locator("a")).toHaveText("Link");
   await expect(body.locator("a")).not.toHaveAttribute("href");
   await expect(body).not.toHaveAttribute("id", "ran");
-  // Run the same attempts independently of the script ban inside the preview.
+  // Playwright bypasses the script ban. Same-origin injected code would have
+  // DOM and storage access, so only probe the independent restrictions here.
   expect(await body.evaluate(probe)).toEqual({
-    blocked: ["parent", "top", "popup", "fetch", "cookie", "storage", "ipc", "invoke"],
+    blocked: ["top", "popup", "fetch", "ipc", "invoke"],
     tauri: false,
   });
   expect(requests).toEqual([]);
@@ -128,7 +164,8 @@ test("markup that changes when the preview parses it stays as source", async ({ 
   });
   await openReply(page, preview);
   const results = await page.evaluate(async (vectors) => {
-    const { staticMarkup } = await import("/src/visualReply.ts") as typeof import("../../src/visualReply.ts");
+    const modulePath = "/src/visualReply.ts";
+    const { staticMarkup } = await import(modulePath) as typeof import("../../src/visualReply.ts");
     return vectors.map((html) => staticMarkup(html));
   }, mutations);
   expect(results).toEqual([null, null]);
