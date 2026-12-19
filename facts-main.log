@@ -1,0 +1,10 @@
+{"case":"off agent-status-light","theme":"light","custom":null,"body":"rgb(245, 243, 237)","termBg":"rgb(238, 235, 226)","surfaceBase":"245 243 237"}
+{"case":"off agent-status-light section","customThemes":0,"statuses":0}
+{"case":"off agent-status-light storage untouched after built-in switches","same":true}
+{"case":"off agent-status-dark","theme":"dark","custom":null,"body":"rgb(15, 14, 10)","termBg":"rgb(11, 10, 7)","surfaceBase":"15 14 10"}
+{"case":"off agent-status-dark section","customThemes":0,"statuses":0}
+{"case":"off agent-status-dark storage untouched after built-in switches","same":true}
+{"case":"startup bad active","theme":"dark","custom":"bad","body":"rgb(119, 119, 119)","termBg":"rgb(0, 0, 0)","surfaceBase":"119 119 119"}
+{"case":"startup bad active list","listed":["Ocean:false","Unreadable:true"],"storage":"{\"activeId\":\"bad\",\"themes\":[{\"id\":\"ocean\",\"name\":\"Ocean\",\"appearance\":\"dark\",\"canvas\":\"#102840\",\"accent\":\"#65e0cf\"},{\"id\":\"bad\",\"name\":\"Unreadable\",\"appearance\":\"dark\",\"canvas\":\"#102840\",\"accent\":\"#65e0cf\",\"colors\":{\"surface-base\":\"#777777\",\"surface-raised\":\"#ffffff\",\"surface-sunken\":\"#000000\"}}]}"}
+{"case":"startup invalid entries","theme":"light","custom":null,"body":"rgb(245, 243, 237)","termBg":"rgb(238, 235, 226)","surfaceBase":"245 243 237"}
+{"case":"startup invalid entries list","listed":[]}

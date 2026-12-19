@@ -1,0 +1,54 @@
+{"case":"off agent-status-light","theme":"light","custom":null,"body":"rgb(245, 243, 237)","termBg":"rgb(238, 235, 226)","surfaceBase":"245 243 237"}
+{"case":"off agent-status-light section","customThemes":0,"statuses":0}
+{"case":"off agent-status-light storage untouched after built-in switches","same":true}
+{"case":"off agent-status-dark","theme":"dark","custom":null,"body":"rgb(15, 14, 10)","termBg":"rgb(11, 10, 7)","surfaceBase":"15 14 10"}
+{"case":"off agent-status-dark section","customThemes":0,"statuses":0}
+{"case":"off agent-status-dark storage untouched after built-in switches","same":true}
+{"case":"startup bad active","theme":"light","custom":null,"body":"rgb(245, 243, 237)","termBg":"rgb(238, 235, 226)","surfaceBase":"245 243 237"}
+{"case":"startup bad active list","listed":["Ocean:false","Unreadable:false"],"storage":"{\"activeId\":\"bad\",\"themes\":[{\"id\":\"ocean\",\"name\":\"Ocean\",\"appearance\":\"dark\",\"canvas\":\"#102840\",\"accent\":\"#65e0cf\"},{\"id\":\"bad\",\"name\":\"Unreadable\",\"appearance\":\"dark\",\"canvas\":\"#102840\",\"accent\":\"#65e0cf\",\"colors\":{\"surface-base\":\"#777777\",\"surface-raised\":\"#ffffff\",\"surface-sunken\":\"#000000\"}}]}"}
+{"case":"startup bad: manual click","theme":"dark","custom":"bad","body":"rgb(119, 119, 119)","termBg":"rgb(0, 0, 0)","surfaceBase":"119 119 119","storage":"{\"themes\":[{\"id\":\"ocean\",\"name\":\"Ocean\",\"appearance\":\"dark\",\"canvas\":\"#102840\",\"accent\":\"#65e0cf\"},{\"id\":\"bad\",\"name\":\"Unreadable\",\"appearance\":\"dark\",\"canvas\":\"#102840\",\"accent\":\"#65e0cf\",\"colors\":{\"surface-base\":\"#777777\",\"surface-raised\":\"#ffffff\",\"surface-sunken\":\"#000000\"}}],\"activeId\":\"bad\"}"}
+{"case":"startup invalid entries","theme":"dark","custom":"c","body":"rgb(31, 58, 32)","termBg":"rgb(25, 46, 26)","surfaceBase":"31 58 32"}
+{"case":"startup invalid entries list","listed":["Alpha:false","Gamma:true"]}
+{"case":"note dark #777777","field":"#777777","note":["Applied as #7e7e7e to keep text readable."],"preview":"rgb(126, 126, 126)"}
+{"case":"note dark #102840","field":"#102840","note":[],"preview":"rgb(16, 40, 64)"}
+{"case":"note dark #7E7E7E","field":"#7E7E7E","note":[],"preview":"rgb(126, 126, 126)"}
+{"case":"note dark #7e7e7e","field":"#7e7e7e","note":[],"preview":"rgb(126, 126, 126)"}
+{"case":"note dark #777","field":"#777","note":["Applied as #7e7e7e to keep text readable."],"preview":"rgb(126, 126, 126)"}
+{"case":"note dark #FFFFFF","field":"#FFFFFF","note":[],"preview":"rgb(255, 255, 255)"}
+{"case":"note dark #000000","field":"#000000","note":[],"preview":"rgb(0, 0, 0)"}
+{"case":"note light #777777","field":"#777777","note":["Applied as #7e7e7e to keep text readable."],"preview":"rgb(126, 126, 126)"}
+{"case":"note light #888888","field":"#888888","note":[],"preview":"rgb(136, 136, 136)"}
+{"case":"note light #f5f3ed","field":"#f5f3ed","note":[],"preview":"rgb(245, 243, 237)"}
+{"case":"note light #102840","field":"#102840","note":[],"preview":"rgb(16, 40, 64)"}
+{"case":"note saved","theme":"dark","custom":"4878e930-b10f-442f-947d-367616ae667a","body":"rgb(126, 126, 126)","termBg":"rgb(120, 120, 120)","surfaceBase":"126 126 126","storage":"{\"themes\":[{\"id\":\"4878e930-b10f-442f-947d-367616ae667a\",\"name\":\"Mid\",\"appearance\":\"dark\",\"canvas\":\"#777777\",\"accent\":\"#a8482f\"}],\"activeId\":\"4878e930-b10f-442f-947d-367616ae667a\"}"}
+{"case":"note reopen saved #777777","field":"#777777","note":["Applied as #7e7e7e to keep text readable."],"preview":"rgb(126, 126, 126)"}
+{"case":"note with override","note":0}
+{"case":"limit listed","groups":50}
+{"case":"limit New theme","status":["You can save up to 50 themes. Delete one to add another."],"editor":0,"json":0}
+{"case":"limit Duplicate","status":["You can save up to 50 themes. Delete one to add another."],"editor":0,"json":0}
+{"case":"limit Import JSON","status":["You can save up to 50 themes. Delete one to add another."],"editor":0,"json":0}
+{"case":"55 stored","groups":50,"theme":"light","custom":null,"body":"rgb(245, 243, 237)","termBg":"rgb(238, 235, 226)","surfaceBase":"245 243 237"}
+{"case":"import 65536 chars","editor":1,"invalid":0}
+{"case":"import 65537 chars","editor":0,"invalid":1}
+{"case":"import 200000 chars","editor":0,"invalid":1}
+{"case":"storage after imports","storage":null}
+{"case":"fail save","status":["The palette could not be saved and will be lost on restart."],"pressed":"true","storage":null,"theme":"dark","custom":"f530d335-6368-4310-8a5b-f82ae317d6c5","body":"rgb(16, 40, 64)","termBg":"rgb(13, 32, 51)","surfaceBase":"16 40 64"}
+{"case":"fail reopen settings","status":["The palette could not be saved and will be lost on restart."]}
+{"case":"fail choose light","status":["The palette could not be saved and will be lost on restart."],"theme":"light","custom":null,"body":"rgb(245, 243, 237)","termBg":"rgb(238, 235, 226)","surfaceBase":"245 243 237"}
+{"case":"write recovered","status":[],"storage":"{\"themes\":[{\"id\":\"f530d335-6368-4310-8a5b-f82ae317d6c5\",\"name\":\"Temporary\",\"appearance\":\"dark\",\"canvas\":\"#102840\",\"accent\":\"#a8482f\"}],\"activeId\":\"f530d335-6368-4310-8a5b-f82ae317d6c5\"}","theme":"dark","custom":"f530d335-6368-4310-8a5b-f82ae317d6c5","body":"rgb(16, 40, 64)","termBg":"rgb(13, 32, 51)","surfaceBase":"16 40 64"}
+{"case":"after reload","theme":"dark","custom":"f530d335-6368-4310-8a5b-f82ae317d6c5","body":"rgb(16, 40, 64)","termBg":"rgb(13, 32, 51)","surfaceBase":"16 40 64","storage":"{\"themes\":[{\"id\":\"f530d335-6368-4310-8a5b-f82ae317d6c5\",\"name\":\"Temporary\",\"appearance\":\"dark\",\"canvas\":\"#102840\",\"accent\":\"#a8482f\"}],\"activeId\":\"f530d335-6368-4310-8a5b-f82ae317d6c5\"}"}
+{"case":"proto fail save","status":["The palette could not be saved and will be lost on restart."]}
+{"case":"proto fail after reload","groups":0,"custom":null}
+{"case":"pt limit","status":["Você pode salvar até 50 temas. Exclua um para adicionar outro."]}
+{"case":"pt note","note":["Cor ajustada para #7e7e7e para manter o texto legível."]}
+{"case":"pt write fail","status":["Não foi possível salvar a paleta. Ela será perdida ao reiniciar."]}
+{"case":"pt import at limit","status":["Não foi possível salvar a paleta. Ela será perdida ao reiniciar.","Você pode salvar até 50 temas. Exclua um para adicionar outro."]}
+{"case":"limit listed","groups":50}
+{"case":"limit New theme","status":["You can save up to 50 themes. Delete one to add another."],"editor":0,"json":0}
+{"case":"limit Duplicate","status":["You can save up to 50 themes. Delete one to add another."],"editor":0,"json":0}
+{"case":"limit Import JSON","status":["You can save up to 50 themes. Delete one to add another."],"editor":0,"json":0}
+{"case":"limit edit saved","count":50,"activeId":"3","t3":{"id":"3","name":"Theme 3 edited","appearance":"dark","canvas":"#203010","accent":"#65e0cf"},"status":[],"theme":"dark","custom":"3","body":"rgb(32, 48, 16)","termBg":"rgb(26, 38, 13)","surfaceBase":"32 48 16"}
+{"case":"after delete new","editor":1,"status":[],"count":49}
+{"case":"after delete saved","count":50}
+{"case":"full again new","status":["You can save up to 50 themes. Delete one to add another."],"editor":0}
+{"case":"duplicate first row feedback","statusTop":2131,"statusBottom":2148,"viewportH":800,"scrollerTop":96,"scrollerBottom":775,"inView":false}
