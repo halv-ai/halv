@@ -294,19 +294,20 @@ test("the Test gate takes a skipped lint job only outside a pull request", async
   assert.equal(await testGatePasses("push", missingLint), false, "a need left out of the list fails the gate");
 });
 
-// Runs the local `halv/held-activation-key` rule on one snippet.
-async function heldActivationMessages(code) {
+async function ruleMessages(code, rule) {
   const { Linter } = await import("eslint");
   const { default: halvRules } = await import("./halv-rules.mjs");
   const linter = new Linter();
   const messages = linter.verify(code, [{
     files: ["**/*.js"],
     plugins: { halv: halvRules },
-    rules: { "halv/held-activation-key": "error" },
-    languageOptions: { ecmaVersion: 2022, sourceType: "module" },
+    rules: { [`halv/${rule}`]: "error" },
+    languageOptions: { ecmaVersion: 2022, sourceType: "module", parserOptions: { ecmaFeatures: { jsx: true } } },
   }], "handler.js");
   return messages.map((m) => m.message);
 }
+
+const heldActivationMessages = (code) => ruleMessages(code, "held-activation-key");
 
 test("held-activation-key flags an Enter or Space handler that ignores a held key", async () => {
   for (const code of [
@@ -346,4 +347,52 @@ test("held-activation-key judges each function on its own", async () => {
     }
   `;
   assert.equal((await heldActivationMessages(code)).length, 1);
+});
+
+test("dialog-key-guard requires the dialog API even without an activation key check", async () => {
+  for (const code of [
+    `<div role="dialog" onKeyDown={e => { if (e.key === "Escape") close(); }} />;`,
+    `const key = e => ignoreHeldActivation(e); <section role="alertdialog" onKeyDown={key} />;`,
+    `<AppDialogFrame><section onKeyDown={e => close()} /></AppDialogFrame>;`,
+    `function Prompt() {
+      function key(e) { if (e.key === "Tab") trap(); }
+      return <AppDialogFrame><div onKeyDown={key} /></AppDialogFrame>;
+    }`,
+    `<div role="dialog" onKeyDown={e => { const inner = () => handleDialogKey(e, close); }} />;`,
+    // The command palette's shape: the backdrop has the role, the panel the keys.
+    `function Palette() {
+      function key(e) {
+        if (e.key === "Escape") { close(); return; }
+        if (e.key === "Tab") trap(e);
+      }
+      return <div role="dialog" aria-modal="true"><div onKeyDown={key} ref={panel} /></div>;
+    }`,
+    `<div role="alertdialog"><form onKeyDown={e => close()} /></div>;`,
+    `<div role="dialog" onKeyDown={e => { if (e.key === "Enter") confirm(); handleDialogKey(e, close); }} />;`,
+    `<div role="dialog" onKeyDown={e => { if (e.key === "Tab") handleDialogKey(e, close); else if (e.key === "Enter") confirm(); }} />;`,
+    `<div role="dialog" onKeyDown={e => { handleDialogKey(e, close); if (e.key === "Enter") confirm(); }} />;`,
+  ]) {
+    const messages = await ruleMessages(code, "dialog-key-guard");
+    assert.equal(messages.length, 1, code);
+    assert.match(messages[0], /handleDialogKey\(event, onCancel\).*src\/keyboardGuards\.ts first/);
+  }
+});
+
+test("dialog-key-guard accepts guarded panels and leaves nested controls alone", async () => {
+  for (const code of [
+    `<div role="dialog" onKeyDown={e => handleDialogKey(e, close)} />;`,
+    `const key = e => handleDialogKey(e, close); <div role={"alertdialog"} onKeyDown={key} />;`,
+    `<AppDialogFrame><form onKeyDown={e => handleDialogKey(e, close)} /></AppDialogFrame>;`,
+    `function Prompt() {
+      return <AppDialogFrame><div onKeyDown={key} /></AppDialogFrame>;
+      function key(e) { if (handleDialogKey(e, close)) return; trap(e); }
+    }`,
+    `<AppDialogFrame><div><input onKeyDown={search} /></div></AppDialogFrame>;`,
+    `<div role="dialog"><button onKeyDown={press} /></div>;`,
+    `<div role="dialog"><input onKeyDown={search} /></div>;`,
+    `<div role="dialog"><div onKeyDown={e => { if (handleDialogKey(e, close)) return; trap(e); }} /></div>;`,
+    `<div role="dialog" onKeyDown={e => { handleDialogKey(e, close); }} />;`,
+  ]) {
+    assert.deepEqual(await ruleMessages(code, "dialog-key-guard"), [], code);
+  }
 });
