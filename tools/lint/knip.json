@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["scripts/*.mjs", "eslint.config.mjs", "src/harness/tray-preview.tsx"],
+  "project": ["src/**/*.{ts,tsx}", "tests/**/*.{ts,tsx,mjs}", "scripts/**/*.{ts,mjs,js}", "*.{ts,js,mjs}"],
+  "ignore": ["tools/**", "scripts/headroom-runtime/**", "scripts/smoke-signed-macos/**", "scripts/license-texts/**"]
+}
