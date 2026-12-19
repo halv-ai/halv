@@ -12,7 +12,6 @@ import {
 // @ts-expect-error Node's test runner needs the source extension.
 import {
   REMOTE_FLAGS_MAX_BYTES,
-  REMOTE_FLAGS_POLL_MS,
   REMOTE_FLAGS_SHARED_CHECK_MS,
   createRemoteFlagChecker,
   nextRemoteFlagState,
@@ -451,10 +450,44 @@ test("a window skips the check that another window made less than a minute ago",
   assert.equal(fetches, 4);
 });
 
-test("the schedule checks at start, on resume and every two minutes, and stops", () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
+function manifestEvents() {
+  const handlers = new Set<(result: unknown) => void>();
+  let unlistens = 0;
+  const pending: Array<() => void> = [];
+  return {
+    handlers,
+    get unlistens() {
+      return unlistens;
+    },
+    /** Resolves the listen calls that wait. */
+    release() {
+      for (const resolve of pending.splice(0)) resolve();
+    },
+    listen(handler: (result: unknown) => void, wait = false) {
+      return new Promise<() => void>((resolve) => {
+        const done = () => {
+          handlers.add(handler);
+          resolve(() => {
+            unlistens += 1;
+            handlers.delete(handler);
+          });
+        };
+        if (wait) pending.push(done);
+        else done();
+      });
+    },
+    emit(result: unknown) {
+      for (const handler of handlers) handler(result);
+    },
+  };
+}
+
+test("the schedule checks at start and on resume, sets no page timer, and stops", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   try {
     const calls: boolean[] = [];
+    const applied: unknown[] = [];
+    const events = manifestEvents();
     const windowTarget = eventTarget();
     const documentTarget = eventTarget();
     let visible: DocumentVisibilityState = "visible";
@@ -463,12 +496,15 @@ test("the schedule checks at start, on resume and every two minutes, and stops",
         calls.push(force);
         return Promise.resolve();
       },
-      random: () => 0,
+      apply: (result) => applied.push(result),
+      listenManifest: (handler) => events.listen(handler as (result: unknown) => void),
       windowTarget,
       documentTarget,
       visibility: () => visible,
     });
+    await Promise.resolve();
     assert.deepEqual(calls, [true]);
+    assert.equal(events.handlers.size, 1);
     windowTarget.dispatch("focus");
     windowTarget.dispatch("online");
     documentTarget.dispatch("visibilitychange");
@@ -476,54 +512,80 @@ test("the schedule checks at start, on resume and every two minutes, and stops",
     visible = "hidden";
     documentTarget.dispatch("visibilitychange");
     assert.equal(calls.length, 4);
-    mock.timers.tick(REMOTE_FLAGS_POLL_MS);
-    assert.deepEqual(calls.slice(4), [false]);
+    // The periodic check is in Rust: a page timer does nothing.
+    mock.timers.tick(60 * 60 * 1_000);
+    assert.equal(calls.length, 4);
+    events.emit({ kind: "fetched", body: manifest(2, {}) });
+    assert.deepEqual(applied, [{ kind: "fetched", body: manifest(2, {}) }]);
     stop();
     assert.equal(windowTarget.count() + documentTarget.count(), 0);
-    mock.timers.tick(10 * REMOTE_FLAGS_POLL_MS);
-    assert.equal(calls.length, 5);
+    assert.equal(events.handlers.size, 0);
+    assert.equal(events.unlistens, 1);
   } finally {
     mock.timers.reset();
   }
 });
 
-test("a remote off reaches an open window in less than 300 seconds", async () => {
-  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
-  try {
-    const storage = memoryStorage();
-    const store = createFeatureFlagStore(() => storage);
-    store.set("agentChat", true);
-    let published = manifest(1, {});
-    const checker = createRemoteFlagChecker({
-      fetchManifest: () => Promise.resolve({ kind: "fetched" as const, body: published }),
-      storage: () => storage,
-      onChange: store.applyRemote,
-    });
-    // The longest wait: the last check ran just before the change, and the
-    // jitter made the next timer as long as it can be.
-    const stop = scheduleRemoteFlagChecks({
-      check: checker.check,
-      random: () => 0,
-      windowTarget: eventTarget(),
-      documentTarget: eventTarget(),
-      visibility: () => "visible",
-    });
-    await checker.check(true);
-    assert.equal(store.getSnapshot().agentChat, true);
+test("a stop before the listen is ready still removes the listener", async () => {
+  const events = manifestEvents();
+  const stop = scheduleRemoteFlagChecks({
+    check: () => Promise.resolve(),
+    apply: () => {},
+    listenManifest: (handler) => events.listen(handler as (result: unknown) => void, true),
+    windowTarget: eventTarget(),
+    documentTarget: eventTarget(),
+    visibility: () => "hidden",
+  });
+  stop();
+  events.release();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(events.handlers.size, 0);
+  assert.equal(events.unlistens, 1);
+});
 
-    published = manifest(2, { agentChat: false });
-    const changedAt = Date.now();
-    let seconds = 0;
-    while (store.getSnapshot().agentChat && seconds < 300) {
-      mock.timers.tick(1_000);
-      seconds += 1;
-      for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
-    }
-    stop();
-    assert.equal(store.getSnapshot().agentChat, false);
-    const elapsed = (Date.now() - changedAt) / 1_000;
-    assert.ok(elapsed <= REMOTE_FLAGS_POLL_MS / 1_000, `took ${elapsed} s`);
-  } finally {
-    mock.timers.reset();
+test("a manifest event from Rust turns the flag off in a window that does not check", async () => {
+  const storage = memoryStorage();
+  const store = createFeatureFlagStore(() => storage);
+  store.set("agentChat", true);
+  let fetches = 0;
+  const checker = createRemoteFlagChecker({
+    fetchManifest: () => {
+      fetches += 1;
+      return Promise.resolve({ kind: "fetched" as const, body: manifest(1, {}) });
+    },
+    storage: () => storage,
+    onChange: store.applyRemote,
+    now: () => 5_000,
+  });
+  await checker.check(true);
+  assert.equal(store.getSnapshot().agentChat, true);
+
+  checker.apply({ kind: "fetched", body: manifest(2, { agentChat: false }) });
+  assert.equal(fetches, 1);
+  assert.equal(store.getSnapshot().agentChat, false);
+  const state = readRemoteFlagState(storage);
+  assert.equal(state.revision, 2);
+  assert.deepEqual(state.off, ["agentChat"]);
+  assert.equal(state.checkedAt, 5_000);
+  // The Labs choice of the person stays, so it comes back after the off.
+  assert.match(storage.values.get(FEATURE_FLAGS_STORAGE_KEY) ?? "", /"agentChat":true/);
+
+  // An older revision, a failed download, an invalid manifest or a payload of
+  // an unknown shape never replaces the newer state.
+  for (const payload of [
+    { kind: "fetched", body: manifest(1, {}) },
+    { kind: "unavailable", reason: "offline" },
+    { kind: "fetched", body: "not json" },
+    { kind: "fetched", body: 7 },
+    null,
+    "fetched",
+  ]) {
+    checker.apply(payload as never);
   }
+  assert.equal(readRemoteFlagState(storage).revision, 2);
+  assert.equal(store.getSnapshot().agentChat, false);
+
+  checker.apply({ kind: "fetched", body: manifest(3, {}) });
+  assert.equal(store.getSnapshot().agentChat, true);
 });

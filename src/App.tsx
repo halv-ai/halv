@@ -344,7 +344,11 @@ import {
 } from "./terminalOpening";
 import { readThemes, writeThemes, type ThemeLibrary } from "./customThemes";
 import { featureFlagStore } from "./featureFlags";
-import { startRemoteFlagChecks } from "./remoteFeatureFlags";
+import {
+  REMOTE_FLAGS_MANIFEST_EVENT,
+  startRemoteFlagChecks,
+  type RemoteManifestFetch,
+} from "./remoteFeatureFlags";
 import {
   agentLaunchCwd,
   effectiveWorkspaceId,
@@ -1399,7 +1403,12 @@ function App() {
 
   // The remote off switch of the flags (src/remoteFeatureFlags.ts).
   useEffect(
-    () => startRemoteFlagChecks(() => ipc.feature.flagManifestFetch(), featureFlagStore.applyRemote),
+    () =>
+      startRemoteFlagChecks(
+        () => ipc.feature.flagManifestFetch(),
+        (handler) => ipc.events.listen<RemoteManifestFetch>(REMOTE_FLAGS_MANIFEST_EVENT, handler),
+        featureFlagStore.applyRemote,
+      ),
     [],
   );
   const [workspaceOverview, setWorkspaceOverview] = useState<WorkspaceOverview[]>([]);

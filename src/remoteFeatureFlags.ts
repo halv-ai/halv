@@ -1,7 +1,9 @@
 // The remote off switch of the feature flags. An installed desktop app cannot
 // go back to an earlier version, so a manifest in the halv-ai/halv releases can
 // turn a flag off for everyone. Rust downloads it over HTTPS
-// (src-tauri/src/feature_flags.rs) and this module validates it.
+// (src-tauri/src/feature_flags.rs) and this module validates it. Rust also
+// checks it about every 2 minutes and sends a changed revision as an event,
+// because WebKit slows or stops the timers of a hidden or covered page.
 //
 // The manifest can only turn a flag off. It never turns on a flag that the
 // viewer did not turn on in Labs. The last valid manifest stays in
@@ -20,10 +22,8 @@ import {
 
 export const REMOTE_FLAGS_SCHEMA = 1;
 export const REMOTE_FLAGS_MAX_BYTES = 16 * 1024;
-// With a check every 2 minutes and a 10 second download limit, a change
-// reaches every open app in less than 5 minutes.
-export const REMOTE_FLAGS_POLL_MS = 120_000;
-export const REMOTE_FLAGS_POLL_JITTER_MS = 15_000;
+// The event of the periodic check in Rust (FEATURE_FLAG_MANIFEST_EVENT).
+export const REMOTE_FLAGS_MANIFEST_EVENT = "halv://feature-flags/manifest";
 // Another window that checked less than this long ago makes a check
 // unnecessary.
 export const REMOTE_FLAGS_SHARED_CHECK_MS = 60_000;
@@ -120,6 +120,12 @@ export type RemoteManifestFetch =
   | { readonly kind: "fetched"; readonly body: string }
   | { readonly kind: "unavailable"; readonly reason: string };
 
+function isFetchedManifest(
+  value: unknown,
+): value is Extract<RemoteManifestFetch, { kind: "fetched" }> {
+  return isPlainObject(value) && value.kind === "fetched" && typeof value.body === "string";
+}
+
 export interface RemoteFlagCheckerOptions {
   readonly fetchManifest: () => Promise<RemoteManifestFetch>;
   readonly storage: () => RemoteStorage | null;
@@ -145,17 +151,9 @@ export function createRemoteFlagChecker(options: RemoteFlagCheckerOptions) {
   const known = (storage: RemoteStorage | null) =>
     newerRemoteFlagState(latest, readRemoteFlagState(storage));
 
-  const run = async (force: boolean) => {
-    const before = known(options.storage());
-    const age = now() - before.checkedAt;
-    if (!force && age >= 0 && age < REMOTE_FLAGS_SHARED_CHECK_MS) return;
-    let result: RemoteManifestFetch;
-    try {
-      result = await options.fetchManifest();
-    } catch (error) {
-      result = { kind: "unavailable", reason: String(error) };
-    }
-    if (result.kind !== "fetched") return;
+  const apply = (result: RemoteManifestFetch) => {
+    // An event payload comes from outside this module, so check its shape.
+    if (!isFetchedManifest(result)) return;
     const manifest = parseRemoteManifest(result.body);
     if (!manifest.ok) {
       console.warn(`Halv ignored the remote feature flags: ${manifest.reason}.`);
@@ -171,6 +169,19 @@ export function createRemoteFlagChecker(options: RemoteFlagCheckerOptions) {
     }
   };
 
+  const run = async (force: boolean) => {
+    const before = known(options.storage());
+    const age = now() - before.checkedAt;
+    if (!force && age >= 0 && age < REMOTE_FLAGS_SHARED_CHECK_MS) return;
+    let result: RemoteManifestFetch;
+    try {
+      result = await options.fetchManifest();
+    } catch (error) {
+      result = { kind: "unavailable", reason: String(error) };
+    }
+    apply(result);
+  };
+
   return {
     check: (force = false): Promise<void> => {
       running ??= run(force).finally(() => {
@@ -178,49 +189,63 @@ export function createRemoteFlagChecker(options: RemoteFlagCheckerOptions) {
       });
       return running;
     },
+    /**
+     * Applies a manifest that Rust downloaded by itself. It merges with the
+     * stored state in the same way as a check.
+     */
+    apply,
   };
 }
 
+export type RemoteManifestListen = (
+  handler: (result: RemoteManifestFetch) => void,
+) => Promise<() => void>;
+
 export interface RemoteFlagScheduleOptions {
   readonly check: (force?: boolean) => Promise<void>;
-  readonly random?: () => number;
+  readonly apply: (result: RemoteManifestFetch) => void;
+  /** Listens to the manifests of the periodic check in Rust. */
+  readonly listenManifest: RemoteManifestListen;
   readonly windowTarget?: Pick<Window, "addEventListener" | "removeEventListener">;
   readonly documentTarget?: Pick<Document, "addEventListener" | "removeEventListener">;
   readonly visibility?: () => DocumentVisibilityState;
 }
 
 /**
- * Checks at start, when the app comes back to the front or online, and about
- * every 2 minutes. A window skips a check that another window made less than
- * a minute ago. Returns a function that stops the checks.
+ * Checks at start and when the app comes back to the front or online. A
+ * window skips a check that another window made less than a minute ago. The
+ * periodic check runs in Rust and arrives through `listenManifest`, so it does
+ * not need a page timer. Returns a function that stops the checks.
  */
 export function scheduleRemoteFlagChecks(options: RemoteFlagScheduleOptions) {
-  const random = options.random ?? Math.random;
   const windowTarget = options.windowTarget ?? window;
   const documentTarget = options.documentTarget ?? document;
   const visibility = options.visibility ?? (() => document.visibilityState);
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let stopListening: (() => void) | null = null;
   let stopped = false;
 
-  const arm = () => {
-    if (stopped) return;
-    timer = setTimeout(() => {
-      void options.check().finally(arm);
-    }, REMOTE_FLAGS_POLL_MS - Math.floor(random() * REMOTE_FLAGS_POLL_JITTER_MS));
-  };
   const onResume = () => {
     if (visibility() === "visible") void options.check();
   };
 
   void options.check(true);
-  arm();
+  options.listenManifest(options.apply).then(
+    (unlisten) => {
+      if (stopped) unlisten();
+      else stopListening = unlisten;
+    },
+    (error: unknown) => {
+      console.warn(`Halv cannot listen to the remote feature flags: ${String(error)}.`);
+    },
+  );
   windowTarget.addEventListener("focus", onResume);
   windowTarget.addEventListener("online", onResume);
   documentTarget.addEventListener("visibilitychange", onResume);
 
   return () => {
     stopped = true;
-    if (timer !== null) clearTimeout(timer);
+    stopListening?.();
+    stopListening = null;
     windowTarget.removeEventListener("focus", onResume);
     windowTarget.removeEventListener("online", onResume);
     documentTarget.removeEventListener("visibilitychange", onResume);
@@ -241,6 +266,7 @@ function browserRemoteStorage(): RemoteStorage | null {
  */
 export function startRemoteFlagChecks(
   fetchManifest: () => Promise<RemoteManifestFetch>,
+  listenManifest: RemoteManifestListen,
   onChange: (state: RemoteFlagState) => void,
 ) {
   const checker = createRemoteFlagChecker({
@@ -248,5 +274,9 @@ export function startRemoteFlagChecks(
     storage: browserRemoteStorage,
     onChange,
   });
-  return scheduleRemoteFlagChecks({ check: checker.check });
+  return scheduleRemoteFlagChecks({
+    check: checker.check,
+    apply: checker.apply,
+    listenManifest,
+  });
 }
