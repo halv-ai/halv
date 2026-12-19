@@ -715,6 +715,72 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn due_attention_checks_the_live_flag_before_broadcast() {
+        use crate::agent_status::{AgentStatus, StatusSource};
+
+        struct Status(Mutex<AgentStatusEntry>);
+
+        impl AgentStatusSource for Status {
+            fn available(&self) -> bool {
+                true
+            }
+
+            fn snapshot(&self) -> Vec<AgentStatusEntry> {
+                vec![self.0.lock().unwrap().clone()]
+            }
+
+            fn subscribe(&self) -> Option<broadcast::Receiver<AgentStatusEntry>> {
+                None
+            }
+        }
+
+        let terminals = Arc::new(FakeTerminals::default());
+        terminals.add(session("pane", Some("codex")));
+        let status = Arc::new(Status(Mutex::new(AgentStatusEntry {
+            session_id: "pane".into(),
+            status: AgentStatus::NeedsApproval,
+            reason: None,
+            updated_at: 0,
+            unread: true,
+            wait_seq: 1,
+            turn_seq: 1,
+            source: StatusSource::Hook,
+            prompt: None,
+            stop_failure: None,
+        })));
+        let enabled = Arc::new(AtomicBool::new(false));
+        let backend = GatewayBackend::new(
+            terminals,
+            status.clone(),
+            enabled.clone(),
+            Arc::new(RecordingActivity::default()),
+            host_info(),
+        );
+        let mut receiver = backend.attention().unwrap();
+        let mut attention = Attention::default();
+        let mut send_due = || {
+            attention.update(
+                &status.snapshot()[0],
+                Instant::now() - Duration::from_secs(2),
+            );
+            assert!(attention.next_deadline().unwrap() <= Instant::now());
+            backend.send_due_attention(&mut attention);
+        };
+
+        assert!(!backend.attention_enabled());
+        send_due();
+        assert_eq!(
+            receiver.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        );
+
+        enabled.store(true, Ordering::Relaxed);
+        status.0.lock().unwrap().wait_seq += 1;
+        send_due();
+        assert_eq!(receiver.try_recv().unwrap().session, "pane");
+    }
+
+    #[test]
     fn agent_kinds_map_to_the_contract_strings() {
         let cases = [
             (None, "shell"),

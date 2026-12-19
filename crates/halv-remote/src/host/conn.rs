@@ -107,13 +107,34 @@ pub(crate) async fn run(mut task: ConnTask) {
     }
 }
 
+fn hello_result(
+    backend: &dyn super::HostBackend,
+    device: DeviceId,
+    device_caps: &[String],
+) -> (HelloResult, bool) {
+    let mut host_caps: Vec<String> = caps::HOST_V1.iter().map(|cap| (*cap).to_owned()).collect();
+    if backend.agent_status() {
+        host_caps.push(caps::AGENT_STATUS_V1.to_owned());
+    }
+    if backend.attention_enabled() {
+        host_caps.push(caps::ATTENTION_V1.to_owned());
+    }
+    let result = HelloResult {
+        host: backend.host_info(),
+        device,
+        caps: host_caps,
+        time: unix_time_ms(),
+    };
+    (result, caps::has(device_caps, caps::ATTENTION_V1))
+}
+
 /// The state of an open session.
 struct Session {
     transport: Transport,
     device: StoredDevice,
     hello_done: bool,
     panes_subscribed: bool,
-    attention_negotiated: bool,
+    device_supports_attention: bool,
     attention: Option<tokio::sync::broadcast::Receiver<rpc::AttentionRequested>>,
     panes_rev: u64,
     subs: BTreeMap<u32, Subscription>,
@@ -539,7 +560,7 @@ impl ConnTask {
             device,
             hello_done: false,
             panes_subscribed: false,
-            attention_negotiated: false,
+            device_supports_attention: false,
             attention: None,
             panes_rev: 0,
             subs: BTreeMap::new(),
@@ -654,7 +675,7 @@ impl ConnTask {
             }
             SessionRequest::PanesSubscribe => {
                 let list = self.shared.refresh_panes().await;
-                if s.attention_negotiated && !s.panes_subscribed {
+                if s.device_supports_attention && !s.panes_subscribed {
                     s.attention = self.shared.backend.attention();
                 }
                 s.panes_subscribed = true;
@@ -687,26 +708,16 @@ impl ConnTask {
         if !s.hello_done {
             self.start_session(s).await?;
         }
-        let mut host_caps: Vec<String> =
-            caps::HOST_V1.iter().map(|cap| (*cap).to_owned()).collect();
-        if self.shared.backend.agent_status() {
-            host_caps.push(caps::AGENT_STATUS_V1.to_owned());
-        }
-        let enabled = self.shared.backend.attention_enabled();
-        if enabled {
-            host_caps.push(caps::ATTENTION_V1.to_owned());
-        }
-        s.attention_negotiated = enabled && caps::has(&params.caps, caps::ATTENTION_V1);
-        s.attention = if s.attention_negotiated && s.panes_subscribed {
+        let (result, device_supports_attention) = hello_result(
+            self.shared.backend.as_ref(),
+            s.device.id.clone(),
+            &params.caps,
+        );
+        s.device_supports_attention = device_supports_attention;
+        s.attention = if s.device_supports_attention && s.panes_subscribed {
             self.shared.backend.attention()
         } else {
             None
-        };
-        let result = HelloResult {
-            host: self.shared.backend.host_info(),
-            device: s.device.id.clone(),
-            caps: host_caps,
-            time: unix_time_ms(),
         };
         s.hello_done = true;
         self.respond(&mut s.transport, id, &result).await
@@ -1166,5 +1177,26 @@ fn open_message(transport: &mut Transport, bytes: &[u8]) -> Result<Option<Messag
             .map_err(|_| Ending::Close(CloseCode::BadFrame)),
         Ok(None) => Ok(None),
         Err(_) => Err(Ending::Close(CloseCode::BadFrame)),
+    }
+}
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+    use super::*;
+    use crate::testing::MemoryBackend;
+
+    #[test]
+    fn hello_keeps_device_attention_support_separate_from_host_setting() {
+        let backend = MemoryBackend::new("Studio Mac");
+        let device = DeviceId::generate().unwrap();
+        let (result, supported) =
+            hello_result(&*backend, device.clone(), &[caps::ATTENTION_V1.to_owned()]);
+        assert!(!caps::has(&result.caps, caps::ATTENTION_V1));
+        assert!(supported);
+
+        backend.set_attention_enabled(true);
+        let (result, supported) = hello_result(&*backend, device, &[]);
+        assert!(caps::has(&result.caps, caps::ATTENTION_V1));
+        assert!(!supported);
     }
 }

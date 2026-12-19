@@ -457,7 +457,7 @@ event     { "t": "e", "m": text, "p": map }
 - `hello` exchanges capability lists. Each side ignores unknown capabilities.
 - Version 1 host capabilities: `panes.v1`, `terminal.v1`, `terminal.paste.v1`, `device.unpair.v1`.
   The host adds `agent-status.v1` when `Pane.status` is available.
-  It adds `attention.v1` only while `mobileAttention` is on.
+  The `hello` result lists `attention.v1` only if `mobileAttention` is on at that time.
 - An unknown method gets the error `unknown_method`.
 - A receiver ignores an unknown event.
 
@@ -547,7 +547,7 @@ AgentStatus {                   provisional, follows the desktop agent_status mo
 }
 ```
 
-The host sends `attention.requested` only when both peers listed `attention.v1` in `hello`, the device has an active `panes.subscribe`, and the flag is still on.
+For a device that listed `attention.v1` in `hello` and has an active `panes.subscribe`, the host starts or stops sending `attention.requested` as `mobileAttention` changes, even if the `hello` result omitted `attention.v1`.
 It sends once per pane transition, ignoring heuristic signals.
 After 1000 ms the same wait must still need approval (`approval`) or input (`question`).
 After 1500 ms the same turn must still be unread and done (`turnDone`) or failed (`failed`).

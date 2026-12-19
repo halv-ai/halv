@@ -1828,15 +1828,14 @@ async fn reconnect_now_probes_an_open_session() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn attention_requires_negotiation_subscription_and_live_flag() {
+async fn attention_follows_live_flag_for_subscribed_capable_devices() {
     use halv_remote::rpc::{caps, AttentionKind, AttentionRequested};
     let harness = Harness::start().await;
-    for (enabled, capable, subscribed, live) in [
-        (false, true, true, false),
-        (true, false, true, true),
-        (true, true, false, true),
-        (true, true, true, false),
-        (true, true, true, true),
+    for (enabled, capable, subscribed) in [
+        (false, true, true),
+        (false, false, true),
+        (true, true, false),
+        (true, true, true),
     ] {
         harness.backend.set_attention_enabled(enabled);
         let mut config = client_config();
@@ -1852,35 +1851,38 @@ async fn attention_requires_negotiation_subscription_and_live_flag() {
         if subscribed {
             handle.subscribe_panes().await.unwrap();
         }
-        harness.backend.set_attention_enabled(live);
-        let event = AttentionRequested {
-            session: "term-1".into(),
-            kind: AttentionKind::Approval,
-            title: "Claude Code needs your approval".into(),
-            body: "Tests · cargo test".into(),
-            at: 123,
-        };
-        harness.backend.push_attention(event.clone());
-        let received = tokio::time::timeout(
-            if capable && subscribed && live {
-                WAIT
-            } else {
-                Duration::from_millis(200)
-            },
-            async {
-                while let Some(message) = events.recv().await {
-                    if let ClientEvent::AttentionRequested(request) = message {
-                        return request;
+        for (at, live) in [(1, enabled), (2, !enabled), (3, enabled)] {
+            harness.backend.set_attention_enabled(live);
+            let event = AttentionRequested {
+                session: "term-1".into(),
+                kind: AttentionKind::Approval,
+                title: "Claude Code needs your approval".into(),
+                body: "Tests · cargo test".into(),
+                at,
+            };
+            harness.backend.push_attention(event.clone());
+            let received = tokio::time::timeout(
+                if capable && subscribed && live {
+                    WAIT
+                } else {
+                    Duration::from_millis(200)
+                },
+                async {
+                    while let Some(message) = events.recv().await {
+                        if let ClientEvent::AttentionRequested(request) = message {
+                            return request;
+                        }
                     }
-                }
-                panic!("session closed");
-            },
-        )
-        .await;
-        assert_eq!(
-            received.ok(),
-            (capable && subscribed && live).then_some(event)
-        );
+                    panic!("session closed");
+                },
+            )
+            .await;
+            assert_eq!(
+                received.ok(),
+                (capable && subscribed && live).then_some(event),
+                "hello enabled={enabled}, capable={capable}, subscribed={subscribed}, live={live}"
+            );
+        }
         handle.close().await;
     }
 }
