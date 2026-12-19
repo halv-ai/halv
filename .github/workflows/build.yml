@@ -214,8 +214,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'repository_dispatch' }}
 
 jobs:
-  # Rust tests, Frontend checks and Lint Rust run side by side. The ruleset of
-  # main requires only the check named Test, so Test is a gate over all three.
+  # The ruleset of main requires only the check named Test, so Test is a gate
+  # over the jobs below, which run side by side. Rust tests, Frontend checks and
+  # Lint Rust must succeed. The lint jobs must succeed or be skipped: they skip
+  # by their own condition on events where they do not run, such as Lint
+  # baseline on a push.
   # The Rust job keeps the id test: rust-cache puts the job id in its key.
   required-test:
     name: Test
@@ -224,14 +227,26 @@ jobs:
       - test
       - frontend-checks
       - lint-rust
+      - lint
+      - lint-tools
+      - knip
+      - deps
+      - lint-baseline
     runs-on: ubuntu-22.04
     steps:
-      - name: Require every gated job to succeed
+      - name: Require every gated job to pass
         env:
-          RESULTS: ${{ toJSON(needs.*.result) }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "Gated job results: $RESULTS"
-          echo "$RESULTS" | jq -e 'length == 3 and all(. == "success")' > /dev/null
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e '
+            . as $needs |
+            def must_succeed: ["test", "frontend-checks", "lint-rust"];
+            def may_skip: ["lint", "lint-tools", "knip", "deps", "lint-baseline"];
+            (keys | sort) == ((must_succeed + may_skip) | sort)
+            and all(must_succeed[]; $needs[.].result == "success")
+            and all(may_skip[]; $needs[.].result == "success" or $needs[.].result == "skipped")
+          ' > /dev/null
 
   test:
     name: Rust tests
