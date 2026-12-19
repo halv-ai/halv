@@ -8,6 +8,13 @@
 //!
 //! The main window from tauri.conf.json has no new-window handler. Wry then
 //! denies every new-window request from it on macOS, Windows and Linux.
+//!
+//! On macOS and Linux, wry calls the guard for subframe navigations too and
+//! passes only the URL, not the frame. Visual replies render in an iframe with
+//! srcdoc, which loads as about:srcdoc, so the guard accepts exactly that URL
+//! there. A top-level about:srcdoc is an empty document that cannot load any
+//! content, so this does not let the main frame leave the app. On Windows,
+//! wry calls the guard only for the main frame, so about:srcdoc stays denied.
 
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Manager, Runtime};
@@ -44,16 +51,38 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 /// This is the same rule as tauri_protocol_url() in Tauri.
 const HTTP_APP_ORIGIN: bool = cfg!(windows) || cfg!(target_os = "android");
 
-/// Returns true only for the app origin of this platform, or for the dev URL
-/// when the caller gives one. Debug builds give the dev URL; release builds
-/// give none.
+/// True on the platforms where wry calls the navigation handler for subframes
+/// as well as the main frame (WKWebView and WebKitGTK). WebView2 reports
+/// subframe navigations through another event that wry does not hook.
+const HANDLER_SEES_SUBFRAMES: bool = !cfg!(windows);
+
+/// Returns true only for the app origin of this platform, for the dev URL
+/// when the caller gives one, and for the about:srcdoc subframes on the
+/// platforms whose handler sees them. Debug builds give the dev URL; release
+/// builds give none.
 pub(crate) fn main_navigation_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
-    is_app_origin(url, HTTP_APP_ORIGIN)
+    navigation_allowed(url, dev_url, HTTP_APP_ORIGIN, HANDLER_SEES_SUBFRAMES)
+}
+
+fn navigation_allowed(
+    url: &Url,
+    dev_url: Option<&Url>,
+    http_app_origin: bool,
+    handler_sees_subframes: bool,
+) -> bool {
+    is_app_origin(url, http_app_origin)
+        || (handler_sees_subframes && is_srcdoc(url))
         || dev_url.is_some_and(|dev_url| {
             url.scheme() == dev_url.scheme()
                 && url.host_str() == dev_url.host_str()
                 && url.port_or_known_default() == dev_url.port_or_known_default()
         })
+}
+
+/// Returns true for the URL of an iframe with srcdoc. Its content comes from
+/// the parent document, never from the network.
+fn is_srcdoc(url: &Url) -> bool {
+    url.scheme() == "about" && url.path() == "srcdoc" && url.query().is_none()
 }
 
 /// Returns true when the URL is on the app origin. Set `http_app_origin` to
@@ -73,7 +102,7 @@ fn is_app_origin(url: &Url, http_app_origin: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_app_origin, main_navigation_allowed};
+    use super::{is_app_origin, main_navigation_allowed, navigation_allowed};
     use url::Url;
 
     const TAURI_ORIGIN: &[&str] = &[
@@ -173,5 +202,47 @@ mod tests {
                 "{denied}"
             );
         }
+    }
+
+    #[test]
+    fn srcdoc_subframes_load_where_the_handler_sees_subframes() {
+        for http_app_origin in [false, true] {
+            for allowed in ["about:srcdoc", "about:srcdoc#section-2"] {
+                assert!(
+                    navigation_allowed(&url(allowed), None, http_app_origin, true),
+                    "{allowed}"
+                );
+                // WebView2 calls the handler only for the main frame, which
+                // must never load about:srcdoc.
+                assert!(
+                    !navigation_allowed(&url(allowed), None, http_app_origin, false),
+                    "{allowed}"
+                );
+            }
+            for denied in [
+                "about:blank",
+                "about:srcdoc?x=1",
+                "about:SRCDOC",
+                "about:srcdoc/x",
+                "about://srcdoc",
+                "about:",
+                "data:text/html,about:srcdoc",
+                "https://attacker.example/about:srcdoc",
+                "https://srcdoc/",
+            ] {
+                assert!(
+                    !navigation_allowed(&url(denied), None, http_app_origin, true),
+                    "{denied}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn this_platform_allows_srcdoc_only_where_subframes_reach_the_guard() {
+        assert_eq!(
+            main_navigation_allowed(&url("about:srcdoc"), None),
+            !cfg!(windows)
+        );
     }
 }
