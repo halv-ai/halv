@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "entries": {
+    "src/accountWallet.ts": {
+      "deps/no-cycle": {
+        "src/ipc.ts": 1
+      }
+    },
+    "src/agentAutoContinue.ts": {
+      "deps/no-cycle": {
+        "src/accountWallet.ts": 1,
+        "src/agentHandoff.ts": 1
+      }
+    },
+    "src/agentHandoff.ts": {
+      "deps/no-cycle": {
+        "src/accountWallet.ts": 1,
+        "src/agentSessions.ts": 1
+      }
+    },
+    "src/agentPaneStatus.ts": {
+      "deps/no-cycle": {
+        "src/terminalActivity.ts": 1
+      }
+    },
+    "src/agentSessions.ts": {
+      "deps/no-cycle": {
+        "src/ipc.ts": 1,
+        "src/terminalLimitContinue.ts": 1
+      }
+    },
+    "src/analytics.ts": {
+      "deps/no-cycle": {
+        "src/connectGate.ts": 1,
+        "src/ipc.ts": 1
+      }
+    },
+    "src/components/AgentSessionsPanel.tsx": {
+      "deps/ui-not-to-tauri": {
+        "@tauri-apps/plugin-dialog": 1
+      }
+    },
+    "src/components/ChatComposer.tsx": {
+      "deps/ui-not-to-tauri": {
+        "@tauri-apps/api": 1
+      }
+    },
+    "src/components/ExtensionsPanel.tsx": {
+      "deps/ui-not-to-tauri": {
+        "@tauri-apps/plugin-dialog": 1
+      }
+    },
+    "src/components/ReceiptShareDialog.tsx": {
+      "deps/ui-not-to-tauri": {
+        "@tauri-apps/plugin-dialog": 1
+      }
+    },
+    "src/components/SettingsPanel.tsx": {
+      "deps/ui-not-to-tauri": {
+        "@tauri-apps/api": 1
+      }
+    },
+    "src/connectGate.ts": {
+      "deps/no-cycle": {
+        "src/agentSessions.ts": 1
+      }
+    },
+    "src/ipc.ts": {
+      "deps/no-cycle": {
+        "src/accountWallet.ts": 1,
+        "src/agentPaneStatus.ts": 1,
+        "src/agentSessions.ts": 1,
+        "src/analytics.ts": 2,
+        "src/providerPlanWindows.ts": 1,
+        "src/terminalRestore.ts": 1,
+        "src/useAgentCliInstall.ts": 1
+      }
+    },
+    "src/providerPlanWindows.ts": {
+      "deps/no-cycle": {
+        "src/connectGate.ts": 1
+      }
+    },
+    "src/terminalActivity.ts": {
+      "deps/no-cycle": {
+        "src/agentSessions.ts": 1
+      }
+    },
+    "src/terminalLimitContinue.ts": {
+      "deps/no-cycle": {
+        "src/accountWallet.ts": 1,
+        "src/agentAutoContinue.ts": 1,
+        "src/agentHandoff.ts": 1,
+        "src/agentPaneStatus.ts": 1,
+        "src/agentSessions.ts": 1
+      }
+    },
+    "src/terminalRestore.ts": {
+      "deps/no-cycle": {
+        "src/agentSessions.ts": 1
+      }
+    },
+    "src/useAgentCliInstall.ts": {
+      "deps/no-cycle": {
+        "src/ipc.ts": 1
+      }
+    }
+  }
+}
