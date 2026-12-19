@@ -95,6 +95,54 @@ test("only finished assistant HTML has a keyboard accessible preview", async ({ 
   await expect(main).toBeVisible();
 });
 
+const reflow = "<style>body { margin: 0; font: 16px/24px system-ui } p { margin: 8px 12px }</style><p>" +
+  "Reflowing words wrap with the window width. ".repeat(14) + "</p>";
+
+async function followsContentWidth(page: Page) {
+  await openReply(page, reflow);
+  const frame = page.locator(".markdown-body iframe");
+  await expect(frame.contentFrame().locator("p")).toBeVisible();
+  const heights = () => frame.evaluate((el: HTMLIFrameElement) => ({
+    frame: el.getBoundingClientRect().height,
+    content: el.contentDocument!.documentElement.getBoundingClientRect().height,
+  }));
+  const fits = async () => {
+    await expect.poll(async () => {
+      const { frame, content } = await heights();
+      return Math.abs(frame - content);
+    }).toBeLessThanOrEqual(1);
+    return (await heights()).frame;
+  };
+  const wide = await fits();
+  await page.setViewportSize({ width: 900, height: 800 });
+  const narrow = await fits();
+  expect(narrow).toBeGreaterThan(wide);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect(await fits()).toBe(wide);
+}
+
+test("a preview follows its content as the window narrows and widens", async ({ page }) => {
+  await followsContentWidth(page);
+});
+
+// The app runs in WKWebView, which keeps the old frame viewport while the
+// frame is measured. The suite runs in Chromium, so open WebKit here.
+test("a preview follows its content width in WebKit too", async ({ playwright, baseURL }) => {
+  const browser = await playwright.webkit.launch();
+  try {
+    const page = await browser.newPage({
+      baseURL,
+      viewport: { width: 1280, height: 800 },
+      colorScheme: "dark",
+      locale: "en-US",
+      reducedMotion: "reduce",
+    });
+    await followsContentWidth(page);
+  } finally {
+    await browser.close();
+  }
+});
+
 async function probe() {
   const blocked: string[] = [];
   const globals: Window & {

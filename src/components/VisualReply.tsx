@@ -46,13 +46,21 @@ export function VisualReply({ html, children }: { html: string; children: ReactN
             const doc = frame.contentDocument;
             if (!doc?.body) return;
             const resize = () => {
-              // scrollHeight includes the viewport, so measure at the minimum
+              // Viewport units follow the frame, so measure at the minimum
               // height to let reflow shrink the frame too. The margin keeps the
               // transcript as tall meanwhile: a shorter one would clamp its
               // scroll position, and that move ends the follow of its end.
               frame.style.marginBottom = `${Math.max(0, frame.offsetHeight - MIN_HEIGHT)}px`;
               frame.style.height = `${MIN_HEIGHT}px`;
-              const height = Math.max(MIN_HEIGHT, doc.documentElement.scrollHeight, doc.body.scrollHeight);
+              // Root scrollHeight includes the viewport, and WebKit keeps the
+              // old viewport height until the next rendering update. Measure
+              // the content boxes instead.
+              const view = doc.defaultView!;
+              const root = doc.documentElement;
+              const { marginTop, marginBottom } = view.getComputedStyle(root);
+              const rootBox = root.getBoundingClientRect().height + parseFloat(marginTop) + parseFloat(marginBottom);
+              const bodyBox = doc.body.getBoundingClientRect().top + view.scrollY + doc.body.scrollHeight;
+              const height = Math.max(MIN_HEIGHT, Math.ceil(rootBox), Math.ceil(bodyBox));
               frame.style.height = `${height}px`;
               frame.style.marginBottom = "";
             };
