@@ -158,6 +158,25 @@ test("the shard file list holds the files that the full lint finds", async () =>
   assert.ok(!files.some((f) => f.includes("node_modules/") || f.startsWith("src-tauri/") || f.endsWith(".json")));
 });
 
+test("the shard file list matches the full lint on dotfiles, dot-folders and symlinks", async () => {
+  const { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { ESLint } = await import("eslint");
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "halv-lint-targets-")));
+  for (const folder of ["src/.dotdir", "src/nested/.git", "src/node_modules/pkg", "outside", ".git"]) mkdirSync(join(dir, folder), { recursive: true });
+  const files = ["src/a.ts", "src/.dot.ts", "src/.dotdir/b.ts", "src/nested/.git/c.ts", "src/node_modules/pkg/d.ts",
+    "outside/e.ts", "outside/f.ts", ".git/g.ts", "x.config.ts", ".y.config.ts", "z.config.js"];
+  for (const file of files) writeFileSync(join(dir, file), "export const a = 1;\n");
+  symlinkSync(join(dir, "outside/e.ts"), join(dir, "src/link.ts"));
+  symlinkSync(join(dir, "outside"), join(dir, "src/linkdir"));
+  const eslint = new ESLint({ cwd: dir, overrideConfigFile: true, overrideConfig: [{ files: ["**/*.ts"] }] });
+  const targets = ["src", "*.config.ts"];
+  const listed = await listTargets(eslint, { cwd: dir, targets });
+  const linted = (await eslint.lintFiles(targets)).map((r) => r.filePath.slice(dir.length + 1).split("\\").join("/")).sort();
+  assert.deepEqual(listed, linted);
+  for (const file of ["src/.dot.ts", "src/.dotdir/b.ts", "src/link.ts", ".y.config.ts"]) assert.ok(listed.includes(file), file);
+});
+
 // Lints a two-file project in its own process, like one CI run, with the options of `lint.mjs <argv>`.
 // `files` limits the run to some files, like one shard.
 async function lintProject(dir, argv, files = ["*.ts"]) {

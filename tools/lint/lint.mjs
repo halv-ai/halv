@@ -20,7 +20,7 @@
 // violation, so fix it while you are there.
 
 import { createHash } from "node:crypto";
-import { globSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -173,23 +173,46 @@ export function baselineOfShard(recorded, mine, all, shard) {
 }
 
 /**
- * The files that `eslint.lintFiles(TARGETS)` lints, relative to the root, sorted.
+ * The files that `eslint.lintFiles(targets)` lints, relative to `cwd`, sorted.
+ * It walks the tree the way ESLint does: dotfiles and dot-folders count, a symlink to a file
+ * counts under its own path, a symlinked folder is not entered, and only `node_modules` and
+ * the top-level `.git` are skipped before the ignore patterns of the config apply.
  * @param {import("eslint").ESLint} eslint
+ * @param {{ cwd?: string, targets?: string[] }} [options]
  */
-export async function listTargets(eslint) {
-  const skip = (/** @type {{ name: string }} */ d) => d.name === "node_modules" || d.name === ".git";
+export async function listTargets(eslint, { cwd = root, targets = TARGETS } = {}) {
+  /** @type {string[]} */
+  const candidates = [];
+  const walk = (/** @type {string} */ dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === "node_modules" || (entry.name === ".git" && dir === cwd)) continue;
+        walk(path);
+      } else if (entry.isFile() || (entry.isSymbolicLink() && statSync(path, { throwIfNoEntry: false })?.isDirectory() !== true)) {
+        // A broken link stays in the list, so its shard fails as the full run does.
+        candidates.push(path);
+      }
+    }
+  };
+  for (const target of targets) {
+    const path = join(cwd, target);
+    const stats = statSync(path, { throwIfNoEntry: false });
+    if (stats?.isDirectory()) walk(path);
+    else if (stats) candidates.push(path);
+    else {
+      const name = new RegExp(`^${target.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")}$`);
+      for (const entry of readdirSync(cwd, { withFileTypes: true })) {
+        if (!entry.isDirectory() && name.test(entry.name)) candidates.push(join(cwd, entry.name));
+      }
+    }
+  }
   /** @type {Set<string>} */
   const found = new Set();
-  for (const target of TARGETS) {
-    const isDirectory = statSync(join(root, target), { throwIfNoEntry: false })?.isDirectory() === true;
-    const pattern = isDirectory ? `${target}/**/*` : target;
-    for (const entry of globSync(pattern, { cwd: root, withFileTypes: true, exclude: skip })) {
-      if (!entry.isFile()) continue;
-      const path = join(entry.parentPath, entry.name);
-      if (await eslint.isPathIgnored(path)) continue;
-      if ((await eslint.calculateConfigForFile(path)) === undefined) continue;
-      found.add(relative(root, path).split(sep).join("/"));
-    }
+  for (const path of candidates) {
+    if (await eslint.isPathIgnored(path)) continue;
+    if ((await eslint.calculateConfigForFile(path)) === undefined) continue;
+    found.add(relative(cwd, path).split(sep).join("/"));
   }
   return [...found].sort();
 }
