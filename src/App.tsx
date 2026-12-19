@@ -342,7 +342,7 @@ import {
   type TerminalOpeningEvent,
   type TerminalOpeningState,
 } from "./terminalOpening";
-import { CUSTOM_THEMES_KEY, readThemes, type ThemeLibrary } from "./customThemes";
+import { readThemes, writeThemes, type ThemeLibrary } from "./customThemes";
 import { featureFlagStore } from "./featureFlags";
 import { startRemoteFlagChecks } from "./remoteFeatureFlags";
 import {
@@ -1373,23 +1373,23 @@ function App() {
     featureFlagStore.getSnapshot,
   );
   const [themeLibrary, setThemeLibrary] = useState<ThemeLibrary>(() => readThemes(featureFlags.customThemes));
+  const [themeSaveFailed, setThemeSaveFailed] = useState(false);
   const activeTheme = featureFlags.customThemes
     ? themeLibrary.themes.find(theme => theme.id === themeLibrary.activeId)
     : undefined;
 
   const themesEnabled = useRef(featureFlags.customThemes);
   useLayoutEffect(() => {
-    if (featureFlags.customThemes && !themesEnabled.current) setThemeLibrary(readThemes(true));
+    if (featureFlags.customThemes && !themesEnabled.current) {
+      setThemeLibrary(readThemes(true));
+      setThemeSaveFailed(false);
+    }
     themesEnabled.current = featureFlags.customThemes;
   }, [featureFlags.customThemes]);
 
   function updateThemes(next: ThemeLibrary) {
     setThemeLibrary(next);
-    try {
-      window.localStorage.setItem(CUSTOM_THEMES_KEY, JSON.stringify(next));
-    } catch {
-      // Keep the palette for this session when storage is unavailable.
-    }
+    setThemeSaveFailed(!writeThemes(next));
   }
 
   function chooseBuiltIn(preference: ThemePreference) {
@@ -14631,7 +14631,7 @@ function App() {
         onLanguageChange={setLanguagePreferenceState}
         onThemeChange={chooseBuiltIn}
         customThemes={featureFlags.customThemes ? {
-          library: themeLibrary, appearance: resolvedTheme, onChange: updateThemes,
+          library: themeLibrary, saveFailed: themeSaveFailed, appearance: resolvedTheme, onChange: updateThemes,
         } : undefined}
         onShowDotShortcutChange={(show) => {
           setShowDotShortcut(show);

@@ -1,4 +1,6 @@
 export const CUSTOM_THEMES_KEY = "halv.custom-themes.v1";
+export const THEME_LIMIT = 50;
+export const IMPORT_LIMIT = 64 * 1024;
 export const NAME_LIMIT = 48;
 
 const tokens = [
@@ -64,7 +66,7 @@ function validate(value: unknown): CustomTheme | null {
 }
 
 export function importTheme(json: string): CustomTheme {
-  const theme = validate(JSON.parse(json));
+  const theme = json.length <= IMPORT_LIMIT ? validate(JSON.parse(json)) : null;
   if (!theme) throw new Error("Invalid theme name, appearance, ID or hex color.");
   return theme;
 }
@@ -83,15 +85,35 @@ export function readThemes(enabled: boolean, storage?: Pick<Storage, "getItem">)
     const ids = new Set<string>();
     for (const item of data.themes) {
       const theme = validate(item);
-      if (!theme || ids.has(theme.id)) return empty;
+      if (!theme || ids.has(theme.id)) continue;
       themes.push(theme);
       ids.add(theme.id);
+      if (themes.length === THEME_LIMIT) break;
     }
-    const activeId = typeof data.activeId === "string" && ids.has(data.activeId) ? data.activeId : null;
+    const active = themes.find(theme => theme.id === data.activeId);
+    const activeId = active && !contrastIssues(deriveColors(active)).length ? active.id : null;
     return { themes, activeId };
   } catch {
     return empty;
   }
+}
+
+export function canAddTheme(themes: CustomTheme[]) {
+  return themes.length < THEME_LIMIT;
+}
+
+export function writeThemes(library: ThemeLibrary, storage?: Pick<Storage, "setItem">): boolean {
+  try {
+    (storage ?? window.localStorage).setItem(CUSTOM_THEMES_KEY, JSON.stringify(library));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function adjustedCanvas(theme: CustomTheme, preview = deriveColors(theme)): string | null {
+  const base = preview["surface-base"];
+  return !theme.colors?.["surface-base"] && base !== theme.canvas ? base : null;
 }
 
 function channels(color: string) {

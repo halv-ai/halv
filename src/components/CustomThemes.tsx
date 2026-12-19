@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { copyText } from "../clipboard";
 import {
-  contrastIssues, deriveColors, exportTheme, hex, importTheme, NAME_LIMIT,
+  adjustedCanvas, canAddTheme, contrastIssues, deriveColors, exportTheme, hex, importTheme, NAME_LIMIT, THEME_LIMIT,
   type CustomTheme, type ThemeLibrary,
 } from "../customThemes";
 import { confirmDialog } from "../dialogs";
@@ -9,6 +9,7 @@ import { useT } from "../i18n/runtime";
 
 export interface CustomThemesProps {
   library: ThemeLibrary;
+  saveFailed: boolean;
   appearance: CustomTheme["appearance"];
   onChange: (library: ThemeLibrary) => void;
 }
@@ -16,7 +17,7 @@ export interface CustomThemesProps {
 const button = "rounded-md border border-surface-border/30 px-2 py-1 hover:bg-surface-raised";
 const field = "min-w-0 rounded-md border border-surface-border/40 bg-surface-base px-2 py-1";
 
-export function CustomThemes({ library, appearance, onChange }: CustomThemesProps) {
+export function CustomThemes({ library, saveFailed, appearance, onChange }: CustomThemesProps) {
   const t = useT();
   const { themes, activeId } = library;
   const [draft, setDraft] = useState<CustomTheme | null>(null);
@@ -24,16 +25,26 @@ export function CustomThemes({ library, appearance, onChange }: CustomThemesProp
   const [message, setMessage] = useState("");
   const valid = draft && hex(draft.canvas) && hex(draft.accent);
   const preview = valid && draft ? deriveColors(draft) : null;
+  const adjusted = draft && preview && adjustedCanvas(draft, preview);
   const issues = preview ? contrastIssues(preview) : [];
 
+  function atLimit() {
+    if (canAddTheme(themes)) return false;
+    setMessage(t("You can save up to {limit} themes. Delete one to add another.", { limit: THEME_LIMIT }));
+    return true;
+  }
+
   function edit(theme: CustomTheme | null) {
+    if (theme && !themes.some(item => item.id === theme.id) && atLimit()) return;
     setMessage("");
     setJson(null);
     setDraft(theme);
   }
 
   function save(theme: CustomTheme) {
-    const next = themes.some(item => item.id === theme.id)
+    const existing = themes.some(item => item.id === theme.id);
+    if (!existing && atLimit()) return;
+    const next = existing
       ? themes.map(item => item.id === theme.id ? theme : item)
       : [...themes, theme];
     onChange({ themes: next, activeId: theme.id });
@@ -89,7 +100,7 @@ export function CustomThemes({ library, appearance, onChange }: CustomThemesProp
           canvas: appearance === "dark" ? "#0f0e0a" : "#f5f3ed",
           accent: appearance === "dark" ? "#dc7257" : "#a8482f",
         })}>{t("New theme")}</button>
-        <button type="button" className={button} onClick={() => { edit(null); setJson(""); }}>{t("Import JSON")}</button>
+        <button type="button" className={button} onClick={() => { if (!atLimit()) { edit(null); setJson(""); } }}>{t("Import JSON")}</button>
       </div>
       {json !== null && (
         <div className="space-y-2">
@@ -136,6 +147,11 @@ export function CustomThemes({ library, appearance, onChange }: CustomThemesProp
               </div>
             );
           })}
+          {adjusted && (
+            <p className="col-span-2 text-xs text-content-secondary">
+              {t("Applied as {color} to keep text readable.", { color: adjusted })}
+            </p>
+          )}
           {preview ? (
             <div className="col-span-2 flex items-center justify-between rounded-md px-3 py-2"
               style={{ background: preview["surface-base"], color: preview["content-primary"] }}>
@@ -167,6 +183,7 @@ export function CustomThemes({ library, appearance, onChange }: CustomThemesProp
           </div>
         </div>
       )}
+      {saveFailed && <p role="status">{t("The palette could not be saved and will be lost on restart.")}</p>}
       {message && <p role="status">{message}</p>}
     </div>
   );
