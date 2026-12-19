@@ -360,6 +360,10 @@ test("the strip fits a 375 px window without a horizontal page scroll", async ({
   const tabBox = (await activeTab(page).boundingBox())!;
   const listBox = (await strip(page).locator(".workspace-tab-scroll").boundingBox())!;
   expect(tabBox.x + tabBox.width).toBeLessThanOrEqual(listBox.x + listBox.width + 1);
+  // The memory total polls every 5 s, so the shot could show the total from
+  // before the new agent started. A visibility event polls at once.
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("button", { name: "Memory 1.7 GB, 6 terminals" })).toBeVisible();
   await expect(page).toHaveScreenshot("workspace-strip-narrow.png");
 });
 

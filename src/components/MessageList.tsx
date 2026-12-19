@@ -216,6 +216,8 @@ export function MessageList({
   // The content height at the click. A reply delta can be on the page and not
   // followed yet, so only growth after the click can come from the reader.
   const heightAtReaderAction = useRef(0);
+  // The command card of that click, if it still runs.
+  const runningCardAtReaderAction = useRef<HTMLDetailsElement | null>(null);
   // The content height that the follow has already handled.
   const contentHeight = useRef(0);
   // The visible height of the transcript that the follow has already handled.
@@ -364,7 +366,21 @@ export function MessageList({
       readerActed.current = true;
       readerActionOpen.current = true;
       heightAtReaderAction.current = contentRef.current?.offsetHeight ?? 0;
+      runningCardAtReaderAction.current = event.target.closest<HTMLDetailsElement>(
+        "details[data-tool-running]",
+      );
     }
+  }
+
+  // The reader opened the command that runs at the end of the transcript. Its
+  // output comes in that card, so the follow keeps the card in view.
+  function readerOpenedRunningCardAtEnd() {
+    const card = runningCardAtReaderAction.current;
+    const content = contentRef.current;
+    if (!card?.open || !card.isConnected || !content) return false;
+    const below =
+      content.getBoundingClientRect().bottom - card.getBoundingClientRect().bottom;
+    return below < TRANSCRIPT_END_SLACK_PX;
   }
 
   // Whether the click opened something that pushed the end out of reach. A
@@ -379,7 +395,7 @@ export function MessageList({
   function releaseFollowAfterReaderAction() {
     const scroller = scrollerRef.current;
     if (!scroller || !pinnedToBottom.current || !readerActed.current) return;
-    if (!readerPushedEnd()) return;
+    if (!readerPushedEnd() || readerOpenedRunningCardAtEnd()) return;
     const current = readGeometry(scroller);
     if (!showTranscriptJump({ following: false, current })) return;
     geometryRef.current = current;
@@ -1941,7 +1957,10 @@ function ToolCallCard({
   const status = toolCall.status.toLowerCase();
   const running = isOpenToolCallStatus(status);
   return (
-    <details className="group/tool overflow-hidden rounded-lg border border-surface-border/20 bg-surface-panel/35 text-sm">
+    <details
+      className="group/tool overflow-hidden rounded-lg border border-surface-border/20 bg-surface-panel/35 text-sm"
+      data-tool-running={running ? "" : undefined}
+    >
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-content-secondary transition-colors hover:bg-surface-raised/55">
         <span
           className={`w-4 shrink-0 text-center font-mono text-sm ${

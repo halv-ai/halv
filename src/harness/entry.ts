@@ -324,7 +324,7 @@ async function bootstrapState(
             "[ux-audit] Marketing app opening terminal is missing",
           );
         }
-        await clickTerminalRow(openingTitle);
+        await waitForActiveSurfaceOrClickTerminalRow(openingTitle);
       }
       await waitForMarketingAppPanes();
       return;
@@ -375,7 +375,7 @@ async function bootstrapState(
         if (!openingTitle) {
           throw new Error("[ux-audit] Agent status opening terminal is missing");
         }
-        await clickTerminalRow(openingTitle);
+        await waitForActiveSurfaceOrClickTerminalRow(openingTitle);
       }
       await waitForAgentStatusPanes();
       return;
@@ -429,25 +429,34 @@ async function bootstrapState(
 async function marketingActiveSurfaceAppearsWithinGracePeriod() {
   const startedAt = performance.now();
   while (performance.now() - startedAt < MARKETING_ACTIVE_SURFACE_GRACE_MS) {
-    const surface = document.querySelector<HTMLElement>(
-      '.conversation-agent-mode-surface[data-active="true"]',
-    );
-    if (surface && isVisible(surface)) return true;
+    if (visibleActiveSurface()) return true;
     await new Promise<void>((done) => window.setTimeout(done, 20));
   }
   return false;
 }
 
-async function clickTerminalRow(title: string) {
-  const row = await waitFor(() =>
-    [...document.querySelectorAll<HTMLButtonElement>("button[title]")].find(
-      (element) =>
-        isVisible(element) &&
-        normalizedText(element.getAttribute("title")) ===
-          `Open terminal: ${title}`,
-    ),
+function visibleActiveSurface() {
+  const surface = document.querySelector<HTMLElement>(
+    '.conversation-agent-mode-surface[data-active="true"]',
   );
-  row.click();
+  return surface && isVisible(surface) ? surface : undefined;
+}
+
+// On a cold dev server the app can open the active surface by itself well
+// after the grace period, and the terminal row may never exist. Either one
+// ends the wait.
+async function waitForActiveSurfaceOrClickTerminalRow(title: string) {
+  const found = await waitFor(
+    () =>
+      visibleActiveSurface() ??
+      [...document.querySelectorAll<HTMLButtonElement>("button[title]")].find(
+        (element) =>
+          isVisible(element) &&
+          normalizedText(element.getAttribute("title")) ===
+            `Open terminal: ${title}`,
+      ),
+  );
+  if (found instanceof HTMLButtonElement) found.click();
 }
 
 export function terminalSceneCompletionIsReady(

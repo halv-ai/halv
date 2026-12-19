@@ -28,7 +28,10 @@ async function send(page: Page, text: string) {
   const composer = page.getByRole("textbox", { name: "Message" });
   await composer.fill(text);
   await page.getByRole("button", { name: "Send message" }).first().click();
-  await expect(composer).toHaveValue("");
+  // The sent message shows that the submit went through. The composer is
+  // empty only until a failed send gives the draft back, which can come
+  // before the first check.
+  await expect(messagesWith(page, text)).toHaveCount(1);
 }
 
 async function failNextStreams(page: Page, failure: unknown) {
@@ -115,8 +118,17 @@ test("an error before any delta shows the error and reopens as one reply", async
   await sidebarConversation(page, CONVERSATION).click();
   await failNextStreams(page, { deltas: [], error: ERROR_TEXT });
 
-  await send(page, "Diga olá");
+  // With no delta the stream fails at once, and the failed send gives its
+  // text back to the composer. On a loaded runner that can happen before an
+  // empty composer is ever seen, so check the end state instead.
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.fill("Diga olá");
+  await page.getByRole("button", { name: "Send message" }).first().click();
   await expect(page.getByText(ERROR_TEXT).first()).toBeVisible();
+  await expect(messagesWith(page, "Diga olá")).toHaveCount(1);
+  await expect(composer).toHaveValue("Diga olá");
+  // The failed message comes back to the composer.
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("Diga olá");
 
   await sidebarConversation(page, OTHER_CONVERSATION).click();
   await sidebarConversation(page, CONVERSATION).click();
