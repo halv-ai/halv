@@ -4729,8 +4729,7 @@ pub(crate) fn chat_cancel_inner(
 ) {
     if let Some(attempt_id) = handoff_attempt_id {
         let _ = agent_sessions.cancel_handoff(conversation_id, attempt_id);
-    } else {
-        let _ = chat.cancel(conversation_id);
+    } else if chat.cancel(conversation_id).is_none() {
         agent_sessions.stop_conversation_message(conversation_id);
     }
 }

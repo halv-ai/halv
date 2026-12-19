@@ -234,6 +234,7 @@ import {
   type ConversationAccountOverrides,
   type TurnStop,
 } from "./agentHandoff";
+import { createChatDispatch } from "./chatDispatch";
 import { createHandoffReleaseWatcher, createHandoffStop } from "./handoffRelease";
 import { automaticTargets, autoContinueSetting, connectTerminalAutoContinue, mayOffer, mayReplay, nextAutomaticStop, parsePreSubmitRejection, routeKey, subscriptionStop, targetProvider, usageLimitMemory, type HandoffOutcome } from "./agentAutoContinue";
 import { AgentStopCard, type AgentStopTarget } from "./components/AgentStopCard";
@@ -8956,7 +8957,9 @@ function App() {
         (startingConversationId === null &&
           currentConversationIdRef.current === null));
     const requestStartedAt = Date.now();
+    const chatDispatch = !handoff && inputRoute.kind === "chat" ? createChatDispatch() : undefined;
     conversationTurnStore.setConversationTurnState(startingTurnKey, {
+      chatDispatch,
       startedAt: requestStartedAt,
       chatErrorVisit,
       pendingNewTurn,
@@ -8996,9 +8999,6 @@ function App() {
       });
     };
     setConversationRunning(startingConversationId, true);
-    if (opensTerminalForSend) {
-      updateTerminalOpening(startingTurnKey, { type: "start" });
-    }
     const prepareTranscript = () => {
       if (turnIsVisible(startingConversationId)) reportChatError(null);
       if (!startingConversationId) return;
@@ -9064,21 +9064,27 @@ function App() {
     }
     if (startingConversationId && !queuedAdmission) setQueueHeld(startingConversationId, false);
     try {
-      const requestWorkspaceId = startingConversationId
-        ? await workspaceIdForConversation(startingConversationId)
-        : newConversationWorkspaceId;
+      let requestWorkspaceId = newConversationWorkspaceId;
+      if (startingConversationId) {
+        const workspace = workspaceIdForConversation(startingConversationId);
+        const resolved = await (chatDispatch ? chatDispatch.prepare(workspace) : workspace);
+        if (resolved === undefined) return;
+        requestWorkspaceId = resolved;
+      }
       if (firstSubscriptionId && startingConversationId === null) {
         // Reserve a durable ID before IPC can start a restricted turn. The
         // existing draft command also preserves the mode of a new conversation.
-        await ipc.storage.createConversationDraft({
+        const draft = ipc.storage.createConversationDraft({
           conversationId: firstSubscriptionId, draft: trimmedText, model: requestModelSelection,
           projectId: requestProjectId, workspaceId: requestWorkspaceId,
           mode: requestConversationMode, agentMode: requestAgentMode, workflowMode: requestWorkflowMode,
           credentialProfileId: null, agentBackend: null, agentSessionModel: null,
           approvalPolicy: requestDraftApprovalPolicy, fastMode: requestFastMode,
         });
+        await (chatDispatch ? chatDispatch.prepare(draft) : draft);
       }
-      if (handoffStop?.stopped) return;
+      if (handoffStop?.stopped || chatDispatch?.stopped) return;
+      if (opensTerminalForSend) updateTerminalOpening(startingTurnKey, { type: "start" });
       if (handoffStop) prepareTranscript();
       if (handoff) {
         handoffDispatched = true;
@@ -9128,7 +9134,8 @@ function App() {
                 : startingConversationId === null ? requestDraftApprovalPolicy : null,
             fastMode: requestFastMode,
           })
-        : handoffStop ? handoffStop.dispatch(sendChat) : sendChat();
+        : handoffStop ? handoffStop.dispatch(sendChat) : chatDispatch?.dispatch(sendChat);
+      if (!transport) return;
       const response = await (firstSubscriptionId ? transport.then(
         (result) => {
           recordSubscriptionSettlement(result.conversationId);
@@ -9355,7 +9362,7 @@ function App() {
       if (handoffStop && liveHandoffStops.current.get(handoffStopKey) === handoffStop) {
         liveHandoffStops.current.delete(handoffStopKey);
       }
-      const stoppedBeforeSend = handoffStop?.stopped === true && !handoffDispatched;
+      const stoppedBeforeSend = chatDispatch?.stopped || (handoffStop?.stopped === true && !handoffDispatched);
       if (stoppedBeforeSend && optimisticConversationVisible) {
         setMessages((current) => current.filter((message) => message.id !== optimisticMessageId));
       }
@@ -9972,10 +9979,12 @@ function App() {
       updateConversationTurnState(turnConversationId, { normalCancelRequested: true });
       return;
     }
+    const cancelRemote = viewedTurnState.chatDispatch?.stop() ?? true;
     updateConversationTurnState(turnConversationId, {
       cancelRequested: true,
       normalCancelRequested: true,
     });
+    if (!cancelRemote) return;
     const conversationId =
       pendingNewTurn?.conversationId ??
       (pendingNewTurn ? null : turnConversationId);
@@ -9988,7 +9997,7 @@ function App() {
       }
       return;
     }
-    await requestChatCancel(conversationId, pendingNewTurn);
+    await requestChatCancel(conversationId, viewedTurnState.cancelRequested ? null : pendingNewTurn);
   }
 
   async function handleCancelAndRevert() {
@@ -14570,6 +14579,7 @@ function App() {
           stopAndRevertAvailable={
             selectedIsForegroundTurn && stopAndRevertAvailable
           }
+          canRepeatStop={Boolean(selectedTurnState?.chatDispatch && normalCancelRequested)}
           stopRequested={
             (selectedIsForegroundTurn && (normalCancelRequested || liveHandoffStopFor(currentConversationId)?.settled)) ||
             Boolean(reattachedHere && (reattachedHere.stopRequested || reattachedHere.refreshing || !reattachedHere.pending))

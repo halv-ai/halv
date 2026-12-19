@@ -120,6 +120,7 @@ type ChatComposerProps = {
   cancelAndRevertPending: boolean;
   stopAndRevertAvailable: boolean;
   stopRequested: boolean;
+  canRepeatStop?: boolean;
   queuedMessages: QueuedMessage[];
   /** The queue waits for the user to send again after a failed first send. */
   queueHeld?: boolean;
@@ -469,6 +470,7 @@ export function ChatComposer({
   cancelAndRevertPending,
   stopAndRevertAvailable,
   stopRequested,
+  canRepeatStop,
   queuedMessages,
   queueHeld = false,
   focusSignal,
@@ -2698,7 +2700,7 @@ export function ChatComposer({
               {sendPending && primaryAction.kind !== "stop" ? (
                 <button
                   className="chat-composer__control border-danger/35 font-semibold text-danger hover:bg-danger/10"
-                  disabled={cancelAndRevertPending || stopRequested}
+                  disabled={cancelAndRevertPending || (stopRequested && !canRepeatStop)}
                   onClick={onCancel}
                   type="button"
                 >
@@ -2731,7 +2733,7 @@ export function ChatComposer({
                       ? "border-danger/35 bg-danger/10 text-danger hover:bg-danger/15"
                       : "border-transparent bg-accent text-accent-contrast hover:bg-accent-strong"
                   }`}
-                  disabled={primaryDisabledReason !== null}
+                  disabled={primaryDisabledReason !== null && !(primaryAction.kind === "stop" && canRepeatStop && !steerPending)}
                   onClick={primaryAction.kind === "stop" ? handleStopClick : undefined}
                   title={
                     primaryAction.kind === "stop" && !currentConversationId
