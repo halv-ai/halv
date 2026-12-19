@@ -1,0 +1,23 @@
+Start: focus in bottom terminal (xterm textarea), shell running `cat -v`.
+F6 -> composer | F6 -> side (diff rail) | F6 -> sidebar (project tree) | F6 -> tabs | F6 -> main (conversation) | F6 -> terminal | F6 -> composer
+Shift+F6 -> terminal | Shift+F6 -> main | Shift+F6 -> tabs
+F6 pressed from terminal with `cat -v` running: focus moved to composer, PTY printed nothing (no ^[[17~).
+Shortcuts panel (palette > shortcuts): rows "Focus next region F6" and "Focus previous region ⇧F6" by default.
+Unassign "Focus next region" + Save -> IPC preferences_set_keyboard_shortcuts {"workspace.focus_next_region":"disabled"}.
+Then F6 in terminal: focus stays in terminal; `cat -v` prints ^[[17~ (F6 reaches the PTY). Shift+F6 still moves focus (terminal -> main).
+Reset + Save -> {"shortcuts":{}}; F6 from terminal moves focus to composer again.
+/labs-pane-nav via palette (held Enter, 13 keydowns): flags {"paneKeyboardNav":false} (toggled once); data-pane-region gone; F6 in terminal -> cat -v prints ^[[17~.
+/labs-pane-nav again (held Enter, 12 keydowns): flags {} (toggled once, back to default); regions back. No chat_send during either hold (composer got focus after palette closed).
+
+HELD ENTER (#300), native NSEvent keydown + N autorepeat keydowns + keyup:
+- Main composer "QA 2030 held Enter composer", Enter x11: 1 chat_send (09:59:40.505Z), fixture got 1 prompt, 1 user message shown.
+- Palette /labs-pane-nav x13 then x12: flag toggled exactly once each time; no chat_send leaked into the composer.
+- Tab rename (double-click tab) "QA 2030 renamed tab", Enter x11: 1 storage_set_conversation_title, field closed. (Focus lands on BODY after the rename commits.)
+
+ENLARGED IMAGE (#309) - user message with seeded PNG attachment (Agent-session conversations refuse image attachments in the composer, so the attachment row was inserted into the disposable QA DB):
+- Open (click "Enlarge qa-2030.png"): dialog open, focus on Close.
+- Esc (native): closes, focus on opener immediately and after 300 ms; moving focus to composer right after close is not stolen back (2 frames + 300 ms).
+- Click outside (mousedown on backdrop): closes, focus on opener at once; not stolen back.
+- Close button: same.
+- Esc then Enter right away: Enter lands on the focused opener (reopens image), no app IPC.
+- Held Enter (x11) on Close: closes once, stays closed, focus on opener.
