@@ -77,4 +77,56 @@ const heldActivationKey = {
   },
 };
 
-export default { rules: { "held-activation-key": heldActivationKey } };
+function isDialogPanel(opening) {
+  const parent = opening.parent.parent;
+  if (parent.type === "JSXElement" && parent.openingElement.name.name === "AppDialogFrame") return true;
+  return opening.attributes.some((attr) => {
+    if (attr.type !== "JSXAttribute" || attr.name.name !== "role") return false;
+    const role = attr.value?.type === "JSXExpressionContainer" ? attr.value.expression : attr.value;
+    return role?.type === "Literal" && (role.value === "dialog" || role.value === "alertdialog");
+  });
+}
+
+function resolveHandler(sourceCode, expression) {
+  if (expression.type !== "Identifier") return expression;
+  for (let scope = sourceCode.getScope(expression); scope; scope = scope.upper) {
+    const binding = scope.set.get(expression.name);
+    if (!binding) continue;
+    const definition = binding.defs[0]?.node;
+    return definition?.type === "VariableDeclarator" ? definition.init : definition;
+  }
+}
+
+// A focused button can activate even when the panel only checks Escape or Tab.
+const dialogKeyGuard = {
+  meta: {
+    type: "problem",
+    schema: [],
+    messages: {
+      unguarded: "Call `handleDialogKey(event, onCancel)` from src/keyboardGuards.ts first in the dialog's onKeyDown handler.",
+    },
+  },
+  create(context) {
+    const guarded = new Set();
+    const handlers = [];
+    return {
+      JSXAttribute(node) {
+        if (node.name.name !== "onKeyDown" || node.value?.type !== "JSXExpressionContainer") return;
+        if (isDialogPanel(node.parent)) handlers.push(node);
+      },
+      CallExpression(node) {
+        if (node.callee.type === "Identifier" && node.callee.name === "handleDialogKey") {
+          guarded.add(context.sourceCode.getScope(node).variableScope.block);
+        }
+      },
+      "Program:exit"() {
+        for (const node of handlers) {
+          const handler = resolveHandler(context.sourceCode, node.value.expression);
+          if (!guarded.has(handler)) context.report({ node, messageId: "unguarded" });
+        }
+      },
+    };
+  },
+};
+
+export default { rules: { "held-activation-key": heldActivationKey, "dialog-key-guard": dialogKeyGuard } };

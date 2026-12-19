@@ -8,6 +8,7 @@ import { BRIEF_SHARING_LEARN_MORE_URL } from "../briefSharing.ts";
 import { briefSharingGate } from "../briefSharingGate.ts";
 import { openExternalLink } from "../externalLinks.ts";
 import { useT, type Translate } from "../i18n/runtime";
+import { handleDialogKey } from "../keyboardGuards";
 import { AppDialogFrame } from "./AppDialogHost";
 
 // ADR 0023: the task brief question. The prompt holds a launch that the user
@@ -116,12 +117,7 @@ function BriefSharingDialog({
   // Escape closes the question without an answer. The launch then starts
   // without routing.
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      briefSharingGate.dismiss();
-      return;
-    }
+    if (handleDialogKey(event, () => briefSharingGate.dismiss())) return;
     if (event.key !== "Tab") return;
     const focusable = Array.from(
       panelRef.current?.querySelectorAll<HTMLElement>(

@@ -11,6 +11,7 @@ import { confirmDialog } from "../dialogs";
 import { getLocaleDefinition } from "../i18n/config";
 import { formatDateTime, useLocale, useT, type Translate } from "../i18n/runtime";
 import type { RemoteDevice, RemotePairingRequest, RemoteStatus } from "../ipc";
+import { handleDialogKey } from "../keyboardGuards";
 import {
   formatConfirmationCode,
   formatCountdown,
@@ -745,12 +746,7 @@ function ApprovalDialog({
 
   // Escape answers "deny", the safe answer. Tab stays inside the dialog.
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      void respond(false);
-      return;
-    }
+    if (handleDialogKey(event, () => void respond(false))) return;
     if (event.key !== "Tab") return;
     const focusable = Array.from(
       panelRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [],
