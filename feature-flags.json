@@ -1,7 +1,5 @@
 {
   "schema": 1,
-  "revision": 6,
-  "flags": {
-    "customThemes": false
-  }
+  "revision": 7,
+  "flags": {}
 }
