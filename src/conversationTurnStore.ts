@@ -739,7 +739,8 @@ export function reduceChatDelta(
   if (delta.kind === "error") {
     effects.push({ type: "finishStreamingAssistant" });
     const turn = nextState.conversationTurnStates.get(delta.conversationId);
-    if (!turn?.cancelAndRevertTurn && turn?.chatErrorVisit === context.chatErrorVisit) {
+    // A Stop by the user ends the turn without an error.
+    if (!turn?.cancelAndRevertTurn && !turn?.cancelRequested && turn?.chatErrorVisit === context.chatErrorVisit) {
       effects.push({
         type: "setChatError",
         message: delta.text ?? context.chatRequestFailedText,

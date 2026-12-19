@@ -9251,6 +9251,7 @@ function App() {
       if (
         chatErrorVisit === currentChatVisit() &&
         !failedTurnState?.cancelAndRevertTurn &&
+        !failedTurnState?.cancelRequested &&
         turnIsVisible(requestConversationId) &&
         (!requestConversationId ||
           !deletedConversationIdsRef.current.has(requestConversationId))
