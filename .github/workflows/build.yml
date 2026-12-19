@@ -1947,12 +1947,11 @@ jobs:
 
   publish-release:
     name: Verify and publish release
-    # The implicit success() would also skip this job when an ancestor further
-    # up is skipped (the lint jobs behind required-test are skipped on a
-    # repository_dispatch). always-style status checks are used so that only
-    # the direct needs decide: any needed job that is not a success keeps the
-    # release a draft.
-    if: ${{ !cancelled() && github.event_name == 'repository_dispatch' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'cancelled') }}
+    # Each direct need is checked by name. contains(needs.*.result, 'skipped')
+    # is true here even when every direct need succeeded (reproduced on a
+    # branch), so it cannot be used. !cancelled() replaces the implicit
+    # success(), which would skip on skipped ancestors of required-test.
+    if: ${{ !cancelled() && github.event_name == 'repository_dispatch' && needs.app-sbom.result == 'success' && needs.build-artifacts.result == 'success' && needs.prepare-release.result == 'success' && needs.frontend-checks.result == 'success' && needs.lint-rust.result == 'success' && needs.required-test.result == 'success' && needs.smoke-signed-macos.result == 'success' && needs.test.result == 'success' && needs.validate-release.result == 'success' }}
     runs-on: ubuntu-22.04
     needs:
       - app-sbom
