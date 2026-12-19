@@ -2361,6 +2361,9 @@ struct ConversationTurnBridge {
     /// A Stop of this handoff turn. From then on the turn writes nothing:
     /// no delta, reply, error row or typed stop. See `take_live_turn`.
     cancelled: bool,
+    /// The CLI has the prompt. Before that, Stop has nothing to interrupt
+    /// and no reply to wait for. See `take_turn_stopped_before_prompt`.
+    prompt_written: bool,
     // The send owns persistence after Stop, even if the CLI never answers.
     user_stop: tokio::sync::watch::Sender<Option<String>>,
     completion: Option<oneshot::Sender<Result<ConversationAgentTurnResult, ConversationSendError>>>,
@@ -3030,6 +3033,7 @@ impl ManagedAgentSession {
             activity: turn_stop::TurnActivity::default(),
             automatic_source,
             cancelled: false,
+            prompt_written: false,
             user_stop,
             completion: Some(completion),
         });
@@ -4064,7 +4068,16 @@ impl ManagedAgentSession {
             .encode_user_message(&mut state, text, turn)?
             .ok_or_else(|| "the agent adapter did not encode the steer message".to_string())?;
         drop(state);
-        self.write_protocol_line(&line)
+        // A steer that reaches the CLI first starts the turn there too.
+        let mut bridge = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned");
+        self.write_protocol_line(&line)?;
+        if let Some(turn) = bridge.as_mut() {
+            turn.prompt_written = true;
+        }
+        Ok(())
     }
 
     async fn send_per_turn_user_message(
@@ -4120,6 +4133,14 @@ impl ManagedAgentSession {
             }
             *process = Some(child);
         }
+        if let Some(turn) = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned")
+            .as_mut()
+        {
+            turn.prompt_written = true;
+        }
         {
             let mut record = self
                 .record
@@ -4147,7 +4168,7 @@ impl ManagedAgentSession {
     // Both direct dispatch and the Codex startup queue race against Stop
     // under the bridge lock. The protocol queue has a bounded enqueue.
     fn write_turn_start_line(&self, line: &str) -> AgentSessionResult<bool> {
-        let bridge = self
+        let mut bridge = self
             .conversation_turn
             .lock()
             .expect("conversation turn lock poisoned");
@@ -4160,7 +4181,32 @@ impl ManagedAgentSession {
             return Ok(false);
         }
         self.write_protocol_line(line)?;
+        if let Some(turn) = bridge.as_mut() {
+            turn.prompt_written = true;
+        }
         Ok(true)
+    }
+
+    /// Ends a stopped turn whose prompt never reached the CLI, so the send
+    /// does not wait `HANDOFF_CANCEL_GRACE` for a reply that cannot come.
+    /// `Some(true)` asks to close the session: a prompt still in the Codex
+    /// startup queue would otherwise be written once the bridge is gone.
+    fn take_turn_stopped_before_prompt(
+        &self,
+        user_stop: &tokio::sync::watch::Receiver<Option<String>>,
+        maybe_queued: bool,
+    ) -> Option<bool> {
+        let mut bridge = self
+            .conversation_turn
+            .lock()
+            .expect("conversation turn lock poisoned");
+        bridge.take_if(|turn| {
+            !turn.prompt_written && user_stop.same_channel(&turn.user_stop.subscribe())
+        })?;
+        if maybe_queued {
+            self.closing.store(true, Ordering::SeqCst);
+        }
+        Some(maybe_queued)
     }
 
     fn write_protocol_line(&self, line: &str) -> AgentSessionResult<()> {
@@ -5542,6 +5588,8 @@ impl AgentSessionManager {
             }
             return Err(transport.report_cancelled(conversation_id));
         }
+        // The send returned, so Codex may hold the prompt in its startup queue.
+        let mut dispatched = false;
         if !managed.finish_codex_pre_submit_rejection() {
             let mut before_submit = user_stop.clone();
             let submitted = tokio::select! {
@@ -5550,7 +5598,10 @@ impl AgentSessionManager {
                     return stop_handoff_turn(&transport, &managed, conversation_id, !reuse_live, completion).await;
                 }
                 Ok(()) = before_submit.changed() => Ok(()),
-                result = managed.send_user_message(app, &cli_text) => result,
+                result = managed.send_user_message(app, &cli_text) => {
+                    dispatched = true;
+                    result
+                }
             };
             if let Err(error) = submitted {
                 if !managed.finish_codex_pre_submit_rejection() {
@@ -5563,7 +5614,25 @@ impl AgentSessionManager {
             let answer = tokio::select! {
                 biased;
                 result = &mut completion => Some(result),
-                Ok(()) = user_stop.changed() => transport.cancel_grace(&mut completion).await,
+                Ok(()) = user_stop.changed() => {
+                    let queued = dispatched && agent_kind == AgentKind::Codex;
+                    if let Some(close) = managed.take_turn_stopped_before_prompt(&user_stop, queued) {
+                        if close {
+                            if let Err(error) = transport.close(&managed) {
+                                eprintln!("Cannot close the stopped agent session: {error}");
+                            }
+                        }
+                        let partial = user_stop.borrow().clone().unwrap_or_default();
+                        return transport.finish_user_stop(
+                            storage,
+                            conversation_id,
+                            model,
+                            ponytail_mode,
+                            partial,
+                        );
+                    }
+                    transport.cancel_grace(&mut completion).await
+                }
             };
             let partial = user_stop.borrow().clone();
             if let Some(assistant_message) = partial {
@@ -5666,6 +5735,10 @@ impl AgentSessionManager {
         }
         turn.user_stop
             .send_replace(Some(std::mem::take(&mut turn.assistant_message)));
+        // Before the prompt is written, the send ends the turn without the CLI.
+        if !turn.prompt_written {
+            return;
+        }
         if let Some(line) = session.interrupt_line(turn.provider_turn_id.as_deref()) {
             let _ = session.write_protocol_line(&line);
         }

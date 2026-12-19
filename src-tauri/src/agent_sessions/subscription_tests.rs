@@ -13,6 +13,9 @@ pub(super) struct FakeTransport {
     pub(super) cancel_grace: tokio::sync::Notify,
     /// The `chat_delta` events that the manager emitted itself.
     pub(super) events: Mutex<Vec<Value>>,
+    /// The savings meter of new sessions. A held sidecar keeps the send
+    /// before its prompt reaches the CLI.
+    pub(super) savings: Mutex<Option<crate::sidecar::SidecarManager>>,
 }
 
 impl Default for FakeTransport {
@@ -22,6 +25,7 @@ impl Default for FakeTransport {
             claude_token: Mutex::new(Some("fixture-token")),
             cancel_grace: tokio::sync::Notify::new(),
             events: Mutex::new(Vec::new()),
+            savings: Mutex::new(None),
         }
     }
 }
@@ -106,6 +110,17 @@ impl FakeTransport {
         managed.credentials_rehydrated = false;
         managed.permission_mode = permission_mode.to_string();
         managed.terminal_savings = None;
+        managed.savings_meter =
+            self.savings
+                .lock()
+                .unwrap()
+                .clone()
+                .map(|sidecar| SessionSavingsMeter {
+                    sidecar,
+                    project: "fixture".to_string(),
+                    before: Mutex::new(None),
+                    shutdown_on_exit: false,
+                });
         let state = managed.adapter_state.get_mut().unwrap();
         *state = managed.adapter.new_state(
             resume_id.is_some(),

@@ -1032,6 +1032,15 @@ impl Drop for AutoHealInFlightReset {
 }
 
 impl SidecarManager {
+    /// Keeps every sidecar call waiting until the guard drops.
+    #[cfg(test)]
+    pub(crate) fn hold_operations(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner
+            .op_lock
+            .try_lock()
+            .expect("sidecar operations are idle")
+    }
+
     pub fn new(port: u16) -> Self {
         Self::new_with_upstream(port, None)
     }
