@@ -739,6 +739,44 @@ jobs:
       - name: Check import cycles and folder boundaries
         run: pnpm deps
 
+  # knip finds files, exports, types and dependencies that nothing uses.
+  # tools/lint/knip-baseline.json holds the findings that existed before.
+  knip:
+    name: Knip
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            tools/lint/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install lint dependencies
+        run: pnpm lint:install
+
+      - name: Find unused files, exports and dependencies
+        run: pnpm knip
+
   # Judges the lint baseline of a pull request before any code of the change
   # runs: it checks out only files, runs the guard of the base commit and reads
   # the change's baseline as data.
@@ -766,6 +804,7 @@ jobs:
           sparse-checkout: |
             tools/lint/baseline.json
             tools/lint/deps-baseline.json
+            tools/lint/knip-baseline.json
             tools/lint/baseline-guard.mjs
           sparse-checkout-cone-mode: false
 
@@ -780,6 +819,7 @@ jobs:
           if [ -f base/tools/lint/baseline-guard.mjs ]; then
             node base/tools/lint/baseline-guard.mjs base/tools/lint/baseline.json head/tools/lint/baseline.json
             node base/tools/lint/baseline-guard.mjs base/tools/lint/deps-baseline.json head/tools/lint/deps-baseline.json
+            node base/tools/lint/baseline-guard.mjs base/tools/lint/knip-baseline.json head/tools/lint/knip-baseline.json
           elif [ -e base/tools/lint ]; then
             echo "::error::The base commit has tools/lint but no baseline guard. Restore tools/lint/baseline-guard.mjs on the base branch first."
             exit 1
