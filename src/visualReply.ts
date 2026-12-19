@@ -8,27 +8,46 @@ export function visualDocument(markup: string) {
   return `<meta http-equiv="Content-Security-Policy" content="${POLICY}"><meta name="referrer" content="no-referrer"><body>${markup}`;
 }
 
-// CSP fetch directives do not cover link navigation, refresh or DNS hints.
-// Parse in an inert template so resources cannot load in the app document.
-export function staticMarkup(html: string) {
-  const template = document.createElement("template");
-  template.innerHTML = html;
-  for (const element of template.content.querySelectorAll(
-    "meta, link, base, script, noscript, iframe, object, embed, template, animate, set, animateTransform, animateMotion",
-  )) {
+const BLOCKED =
+  "meta, link, base, script, noscript, iframe, frame, frameset, portal, object, embed, template, animate, set, animateTransform, animateMotion";
+
+// Same parse as the frame's srcdoc, in a document with no browsing context, so
+// nothing loads in the app.
+function parseBody(markup: string) {
+  return new DOMParser().parseFromString(`<body>${markup}`, "text/html");
+}
+
+function strip(doc: Document) {
+  let changed = false;
+  for (const element of doc.querySelectorAll(BLOCKED)) {
     element.remove();
+    changed = true;
   }
-  for (const element of template.content.querySelectorAll("*")) {
-    element.removeAttribute("autofocus");
-    element.removeAttribute("ping");
+  for (const element of doc.body.querySelectorAll("*")) {
     for (const attribute of Array.from(element.attributes)) {
-      if (attribute.localName !== "href") continue;
-      if (element.localName === "a" || element.localName === "area" || !attribute.value.startsWith("#")) {
+      const name = attribute.localName;
+      const navigates = name === "href" &&
+        (element.localName === "a" || element.localName === "area" || !attribute.value.startsWith("#"));
+      if (name === "autofocus" || name === "ping" || navigates) {
         element.removeAttributeNode(attribute);
+        changed = true;
       }
     }
   }
-  return template.innerHTML;
+  return changed;
+}
+
+// CSP fetch directives do not cover link navigation, refresh or DNS hints.
+// Serialized markup can parse into a different tree (mXSS), so the result must
+// survive the frame's own parse unchanged; otherwise there is no preview.
+export function staticMarkup(html: string): string | null {
+  const first = parseBody(html);
+  if (first.body.localName !== "body") return null;
+  strip(first);
+  const markup = first.body.innerHTML;
+  const second = parseBody(markup);
+  if (second.body.localName !== "body" || second.head.childNodes.length || strip(second)) return null;
+  return second.body.innerHTML === markup ? markup : null;
 }
 
 // Markdown also produces a code node for a fence that is still streaming.

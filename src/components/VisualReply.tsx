@@ -5,7 +5,11 @@ import { staticMarkup, visualDocument, VISUAL_SANDBOX } from "../visualReply";
 export function VisualReply({ html, children }: { html: string; children: ReactNode }) {
   const t = useT();
   const [source, setSource] = useState(false);
-  const srcDoc = useMemo(() => visualDocument(staticMarkup(html)), [html]);
+  const srcDoc = useMemo(() => {
+    const markup = staticMarkup(html);
+    return markup === null ? null : visualDocument(markup);
+  }, [html]);
+  if (srcDoc === null) return <>{children}</>;
   return (
     <div className="my-3 overflow-hidden rounded-md border border-surface-border/30 bg-code-bg">
       <div
