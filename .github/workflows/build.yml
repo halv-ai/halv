@@ -1947,12 +1947,12 @@ jobs:
 
   publish-release:
     name: Verify and publish release
-    # The implicit success() would also skip this job when an ancestor further
-    # up is skipped (the lint jobs behind required-test are skipped on a
-    # repository_dispatch). always-style status checks are used so that only
-    # the direct needs decide: any needed job that is not a success keeps the
-    # release a draft.
-    if: ${{ !cancelled() && github.event_name == 'repository_dispatch' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'cancelled') }}
+    # No status function: the implicit success() keeps the release a draft
+    # when any job above this one fails, is cancelled or is skipped. That is
+    # why required-test is not a need: its lint needs are skipped on a
+    # repository_dispatch and would skip this job. test, frontend-checks and
+    # lint-rust, the jobs it gates on a dispatch, are direct needs instead.
+    if: github.event_name == 'repository_dispatch'
     runs-on: ubuntu-22.04
     needs:
       - app-sbom
@@ -1960,7 +1960,6 @@ jobs:
       - prepare-release
       - frontend-checks
       - lint-rust
-      - required-test
       - smoke-signed-macos
       - test
       - validate-release

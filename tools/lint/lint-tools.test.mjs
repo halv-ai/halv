@@ -235,22 +235,19 @@ test("CI lints every file again in all shards and keeps no lint results between 
   assert.doesNotMatch(job, /pnpm lint\n|tools\/lint\/\.cache|actions\/cache/);
 });
 
-test("publish-release runs on direct needs alone and still requires every one to succeed", async () => {
+test("publish-release has no skipped job above it and keeps the implicit success()", async () => {
   const { readFileSync } = await import("node:fs");
   const workflow = readFileSync(join(root, ".github/workflows/build.yml"), "utf8");
   const job = workflow.slice(workflow.indexOf("\n  publish-release:\n"));
   const header = job.slice(0, job.indexOf("\n    steps:\n"));
   const condition = /\n    if: (.+)\n/.exec(header)?.[1] ?? "";
-  // Without a status function GitHub adds success(), which also fails on skipped ancestors.
-  assert.match(condition, /!cancelled\(\)/);
-  for (const result of ["failure", "skipped", "cancelled"]) {
-    assert.ok(condition.includes(`!contains(needs.*.result, '${result}')`), `the gate rejects ${result}`);
-  }
-  assert.ok(condition.includes("github.event_name == 'repository_dispatch'"));
+  // The implicit success() fails the job when any need or ancestor did not succeed.
+  assert.equal(condition, "github.event_name == 'repository_dispatch'");
   const needs = header.slice(header.indexOf("needs:")).match(/^      - (\S+)$/gm).map((l) => l.slice(8));
+  // required-test needs the lint jobs, which are skipped on a repository_dispatch.
   assert.deepEqual(needs.sort(), [
     "app-sbom", "build-artifacts", "frontend-checks", "lint-rust", "prepare-release",
-    "required-test", "smoke-signed-macos", "test", "validate-release",
+    "smoke-signed-macos", "test", "validate-release",
   ]);
 });
 
