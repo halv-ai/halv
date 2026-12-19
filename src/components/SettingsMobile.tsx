@@ -11,7 +11,7 @@ import { confirmDialog } from "../dialogs";
 import { getLocaleDefinition } from "../i18n/config";
 import { formatDateTime, useLocale, useT, type Translate } from "../i18n/runtime";
 import type { RemoteDevice, RemotePairingRequest, RemoteStatus } from "../ipc";
-import { handleDialogKey } from "../keyboardGuards";
+import { handleDialogKey, ignoreHeldActivationAfterFocusMove } from "../keyboardGuards";
 import {
   formatConfirmationCode,
   formatCountdown,
@@ -739,6 +739,9 @@ function ApprovalDialog({
             document.querySelector<HTMLElement>('[role="dialog"][tabindex="-1"]');
           fallback?.focus();
         }
+        // The Enter that answered can still be down. Its repeat must not
+        // click the restored control, such as the Mobile remote switch.
+        ignoreHeldActivationAfterFocusMove();
       });
     };
   }, []);

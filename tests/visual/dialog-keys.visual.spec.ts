@@ -130,3 +130,30 @@ for (const { action, removed } of [
     await expect(restored).toBeFocused();
   });
 }
+
+for (const answer of ["Deny pairing", "Allow pairing"]) {
+  test(`held Enter on ${answer} leaves Mobile remote on`, async ({ page }) => {
+    await openVisualState(page, "savings-dashboard", "flags=mobileRemote&remote=connected");
+    const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+    await settings.getByRole("button", { name: /^Mobile/ }).click();
+    await settings.getByRole("button", { name: "Pair a phone", exact: true }).click();
+    const cancel = settings.getByRole("button", { name: "Cancel pairing" });
+    await expect(cancel).toBeEnabled();
+    await cancel.focus();
+    const approval = page.getByRole("alertdialog", { name: "Pair this phone?" });
+    await expect(approval.getByRole("button", { name: "Deny pairing" })).toBeFocused();
+    await approval.getByRole("button", { name: answer }).focus();
+
+    // Cancel pairing is gone after the answer, so the focus lands on the switch.
+    const remote = settings.getByRole("switch", { name: "Mobile remote" });
+    await page.keyboard.down("Enter");
+    await expect(approval).toBeHidden();
+    await expect(remote).toBeFocused();
+    for (let repeat = 0; repeat < 5; repeat += 1) {
+      await page.keyboard.down("Enter");
+    }
+    await page.keyboard.up("Enter");
+    await expect(remote).toBeFocused();
+    await expect(remote).toHaveAttribute("aria-checked", "true");
+  });
+}

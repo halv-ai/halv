@@ -37,3 +37,24 @@ export function handleDialogKey(event: DialogKeyEvent, onCancel: () => void): bo
   }
   return ignoreHeldActivation(event);
 }
+
+/**
+ * Call right after code moves the focus to a control. The Enter or Space that
+ * caused the move can still be down, and its repeats would activate that
+ * control. Drops them until the key comes up or a new key goes down.
+ */
+export function ignoreHeldActivationAfterFocusMove(): void {
+  const stop = () => {
+    document.removeEventListener("keydown", onKeyDown, true);
+    document.removeEventListener("keyup", stop, true);
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (ignoreHeldActivation(event)) {
+      event.stopPropagation();
+    } else if (!event.repeat) {
+      stop();
+    }
+  };
+  document.addEventListener("keydown", onKeyDown, true);
+  document.addEventListener("keyup", stop, true);
+}
