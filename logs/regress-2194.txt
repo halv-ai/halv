@@ -1,0 +1,30 @@
+== 2194 palette
+opened: Search commands | Type a command or acti | inDialog=true | dialogs=["Savings","Command palette"] | ipc=[]
+Shift+Tab from first: Close command palette | × | inDialog=true | dialogs=["Savings","Command palette"] | ipc=[]
+Tab from last: Search commands | Type a command or acti | inDialog=true | dialogs=["Savings","Command palette"] | ipc=[]
+Shift+Tab again: Close command palette | × | inDialog=true | dialogs=["Savings","Command palette"] | ipc=[]
+Tab 1: Search commands | Type a command or acti | inDialog=true | dialogs=["Savings","Command palette"] | ipc=[]
+Tab 2: New worktree WORKSPACE Create a separate | inDialog=true | dialogs=["Savings","Command palette"] | ipc=[]
+Tab 3: goal CONVERSATION Set or clear the stand | inDialog=true | dialogs=["Savings","Command palette"] | ipc=[]
+Shift+Tab 1: New worktree WORKSPACE Create a separate | inDialog=true | dialogs=["Savings","Command palette"] | ipc=[]
+Shift+Tab 2: Search commands | Type a command or acti | inDialog=true | dialogs=["Savings","Command palette"] | ipc=[]
+Shift+Tab 3: Close command palette | × | inDialog=true | dialogs=["Savings","Command palette"] | ipc=[]
+Tab held: extensions APPLICATION Manage skills, pl | inDialog=true | dialogs=["Savings","Command palette"] | ipc=[]
+Traceback (most recent call last):
+  File "/Users/villaca/agentes/hermes/qa-halv-753d64dc/qa-artifacts/2194-ee555d5/scripts/native.py", line 19, in <module>
+    req=out/'request.json';assert not req.exists();temp=out/'request.tmp';temp.write_text(json.dumps(job));temp.rename(req);result=out/(name+'.json');
+AssertionError
+after Escape: extensions APPLICATION Manage skills, pl | inDialog=true | dialogs=["Savings","Command palette"] | ipc=[]
+== 2194 confirm (Reset identity)
+opened: Reset identity | inDialog=true | dialogs=["Savings","Settings","Command palette","Reset remote identity?"] | ipc=[]
+Tab 1: Cancel | inDialog=true | dialogs=["Savings","Settings","Command palette","Reset remote identity?"] | ipc=[]
+Tab 2: Reset identity | inDialog=true | dialogs=["Savings","Settings","Command palette","Reset remote identity?"] | ipc=[]
+Tab 3: Cancel | inDialog=true | dialogs=["Savings","Settings","Command palette","Reset remote identity?"] | ipc=[]
+Tab 4: Reset identity | inDialog=true | dialogs=["Savings","Settings","Command palette","Reset remote identity?"] | ipc=[]
+Shift+Tab 1: Cancel | inDialog=true | dialogs=["Savings","Settings","Command palette","Reset remote identity?"] | ipc=[]
+Shift+Tab 2: Reset identity | inDialog=true | dialogs=["Savings","Settings","Command palette","Reset remote identity?"] | ipc=[]
+Shift+Tab 3: Cancel | inDialog=true | dialogs=["Savings","Settings","Command palette","Reset remote identity?"] | ipc=[]
+Shift+Tab 4: Reset identity | inDialog=true | dialogs=["Savings","Settings","Command palette","Reset remote identity?"] | ipc=[]
+Shift+Tab held: Cancel | inDialog=true | dialogs=["Savings","Settings","Command palette","Reset remote identity?"] | ipc=[]
+after Escape: Reset remote identity | Reset identity | inDialog=true | dialogs=["Savings","Settings","Command palette"] | ipc=[]
+{"error":"","result":"Commands | ⌘K | Open command palette · ⌘K | dialogs=[\"Savings\"]"}

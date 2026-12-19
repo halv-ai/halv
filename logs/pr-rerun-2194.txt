@@ -1,0 +1,21 @@
+== 2194 receipt publish-held
+Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[]
+focused: Copy link
+during Publishing (0.35 s): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after keys (still pending?): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+key log: {"down Enter@Copy link":1,"down click@Copy link":1,"repeat Enter@Close":30}
+after publish failed: Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after Escape: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=["account_publish_receipt"]
+== 2194 busy-allow
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+switch busy: focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true:disabled | offer=true | ipc=[]
+on Allow: focus=Allow pairing | inApproval=true | approval=true | settingsOpen=true | switch=true:disabled | offer=true | ipc=[]
+answered: focus=SETTINGS-DIALOG ring=none/3px/rgb(240, 237, 228) fv=false | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(allow)"]
+busy ring check:
+  focus=SETTINGS-DIALOG ring=none/3px/rgb(240, 237, 228) fv=false | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(allow)"]
+== 2194 palette
+opened: Search commands | Type a command or acti | inDialog=true | dialogs=["Savings","Command palette"] | ipc=[]
+after Escape: Commands | ⌘K | Open command palette · ⌘ | inDialog=false | dialogs=["Savings"] | ipc=[]
+== 2194 confirm (Reset identity)
+opened: Reset identity | inDialog=true | dialogs=["Savings","Settings","Reset remote identity?"] | ipc=[]
+after Escape: Reset remote identity | Reset identity | inDialog=true | dialogs=["Savings","Settings"] | ipc=[]

@@ -1,0 +1,95 @@
+== 2194m receipt wrap
+opened: Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Sign in to get a link,Close] | ipc=[]
+Tab 1: Save image… | inReceipt=true | receiptOpen=true | footer=[Save image…,Sign in to get a link,Close] | ipc=[]
+Tab 2: Sign in to get a link | inReceipt=true | receiptOpen=true | footer=[Save image…,Sign in to get a link,Close] | ipc=[]
+Tab 3: Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Sign in to get a link,Close] | ipc=[]
+Tab 4: Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Sign in to get a link,Close] | ipc=[]
+Tab 5: Save image… | inReceipt=true | receiptOpen=true | footer=[Save image…,Sign in to get a link,Close] | ipc=[]
+Shift+Tab 1: Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Sign in to get a link,Close] | ipc=[]
+Shift+Tab 2: Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Sign in to get a link,Close] | ipc=[]
+Shift+Tab 3: Sign in to get a link | inReceipt=true | receiptOpen=true | footer=[Save image…,Sign in to get a link,Close] | ipc=[]
+Shift+Tab 4: Save image… | inReceipt=true | receiptOpen=true | footer=[Save image…,Sign in to get a link,Close] | ipc=[]
+Shift+Tab 5: Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Sign in to get a link,Close] | ipc=[]
+after Escape: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=[]
+== 2194m receipt publish
+Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[]
+focused: Copy link
+during Publishing (0.35 s): Publishing…:disabled | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Tab (pending): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Tab (pending): Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Tab (pending): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Shift+Tab (pending): Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Shift+Tab (pending): Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+Shift+Tab (pending): Copy link | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+after keys (still pending?): Copy link | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+key log: {"down Enter@Copy link":1,"down click@Copy link":1,"down Tab@BODY":1,"down Tab@Close":3,"down Tab@Close | ×":2}
+after publish failed: Copy link | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+after Escape: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=["account_publish_receipt"]
+== 2194m receipt publish-held
+Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[]
+focused: Copy link
+during Publishing (0.35 s): BODY | inReceipt=false | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after keys (still pending?): BODY | inReceipt=false | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+key log: {"down Enter@Copy link":1,"down click@Copy link":1,"repeat Enter@BODY":30}
+after publish failed: BODY | inReceipt=false | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after Escape: BODY | inReceipt=false | receiptOpen=false | footer=[] | ipc=["account_publish_receipt"]
+== 2194m tabwrap
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+Tab 1: focus=Allow pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+Tab 2: focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+Tab 3: focus=Allow pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+Tab 4: focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+Shift+Tab 1: focus=Allow pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+Shift+Tab 2: focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+Shift+Tab 3: focus=Allow pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+Shift+Tab 4: focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+Tab held: focus=Allow pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+answered: focus=Mobile Pair a phone and follow your term | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_pairing_respond(deny)"]
+== 2194m allow
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+on Allow: focus=Allow pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+answered: focus=Mobile Pair a phone and follow your term | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_pairing_respond(allow)"]
+== 2194m busy-allow
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+switch busy: focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true:disabled | offer=true | ipc=[]
+on Allow: focus=Allow pairing | inApproval=true | approval=true | settingsOpen=true | switch=true:disabled | offer=true | ipc=[]
+answered: focus=BODY | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(allow)"]
+busy ring check:
+  focus=BODY | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(allow)"]
+== 2194m busy-deny
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+switch busy: focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true:disabled | offer=true | ipc=[]
+answered: focus=BODY | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(deny)"]
+busy ring check:
+  focus=BODY | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(deny)"]
+== 2194m busy-hold-deny
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+switch busy: focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true:disabled | offer=true | ipc=[]
+answered: focus=BODY | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(deny)"]
+busy ring check:
+  focus=BODY | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(deny)"]
+== 2194m palette
+opened: Search commands | Type a command or acti | inDialog=true | dialogs=["Command palette"] | ipc=[]
+Shift+Tab from first: Close command palette | × | inDialog=true | dialogs=["Command palette"] | ipc=[]
+Tab from last: Search commands | Type a command or acti | inDialog=true | dialogs=["Command palette"] | ipc=[]
+Shift+Tab again: Close command palette | × | inDialog=true | dialogs=["Command palette"] | ipc=[]
+Tab 1: Search commands | Type a command or acti | inDialog=true | dialogs=["Command palette"] | ipc=[]
+Tab 2: New worktree WORKSPACE Create a separate | inDialog=true | dialogs=["Command palette"] | ipc=[]
+Tab 3: goal CONVERSATION Set or clear the stand | inDialog=true | dialogs=["Command palette"] | ipc=[]
+Shift+Tab 1: New worktree WORKSPACE Create a separate | inDialog=true | dialogs=["Command palette"] | ipc=[]
+Shift+Tab 2: Search commands | Type a command or acti | inDialog=true | dialogs=["Command palette"] | ipc=[]
+Shift+Tab 3: Close command palette | × | inDialog=true | dialogs=["Command palette"] | ipc=[]
+Tab held: extensions APPLICATION Manage skills, pl | inDialog=true | dialogs=["Command palette"] | ipc=[]
+after Escape: Commands | ⌘K | Open command palette · ⌘ | inDialog=false | dialogs=[] | ipc=[]
+== 2194m confirm (Reset identity)
+opened: Reset identity | inDialog=true | dialogs=["Settings","Reset remote identity?"] | ipc=[]
+Tab 1: Cancel | inDialog=true | dialogs=["Settings","Reset remote identity?"] | ipc=[]
+Tab 2: Reset identity | inDialog=true | dialogs=["Settings","Reset remote identity?"] | ipc=[]
+Tab 3: Cancel | inDialog=true | dialogs=["Settings","Reset remote identity?"] | ipc=[]
+Tab 4: Reset identity | inDialog=true | dialogs=["Settings","Reset remote identity?"] | ipc=[]
+Shift+Tab 1: Cancel | inDialog=true | dialogs=["Settings","Reset remote identity?"] | ipc=[]
+Shift+Tab 2: Reset identity | inDialog=true | dialogs=["Settings","Reset remote identity?"] | ipc=[]
+Shift+Tab 3: Cancel | inDialog=true | dialogs=["Settings","Reset remote identity?"] | ipc=[]
+Shift+Tab 4: Reset identity | inDialog=true | dialogs=["Settings","Reset remote identity?"] | ipc=[]
+Shift+Tab held: Cancel | inDialog=true | dialogs=["Settings","Reset remote identity?"] | ipc=[]
+after Escape: Reset remote identity | Reset identity | inDialog=true | dialogs=["Settings"] | ipc=[]

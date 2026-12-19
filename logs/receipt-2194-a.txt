@@ -1,0 +1,22 @@
+== 2194 receipt open-held
+after Enter held on Share: Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Sign in to get a link,Close] | ipc=[]
+after Space held on Close ×: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=[]
+after Escape: BODY | inReceipt=false | receiptOpen=false | footer=[] | ipc=[]
+after Space held on Share: Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Sign in to get a link,Close] | ipc=[]
+after Escape: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=[]
+== 2194 receipt save-held
+focused: Save image…
+during Saving (0.35 s): Close | inReceipt=true | receiptOpen=true | footer=[Saving…:disabled,Copy link:disabled,Close] | ipc=["plugin:dialog|save"]
+after save returned: Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["plugin:dialog|save"]
+after Escape: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=["plugin:dialog|save"]
+== 2194 receipt publish
+Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[]
+focused: Copy link
+during Publishing (0.35 s): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Tab: Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Shift+Tab: Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+Shift+Tab 2: Copy link | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+Tab 2: Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+after keys (still pending?): Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+after publish failed: Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+after Escape: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=["account_publish_receipt"]

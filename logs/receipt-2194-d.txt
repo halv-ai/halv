@@ -1,0 +1,8 @@
+== 2194 receipt publish-held
+Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[]
+focused: Copy link
+during Publishing (0.35 s): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after keys (still pending?): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+key log: {"down Enter@Copy link":1,"down click@Copy link":1,"repeat Enter@Close":30}
+after publish failed: Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after Escape: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=["account_publish_receipt"]

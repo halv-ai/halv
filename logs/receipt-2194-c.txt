@@ -1,0 +1,30 @@
+{"error":"","result":"pre: receiptOpen=false"}
+== 2194 receipt publish
+Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[]
+focused: Copy link
+during Publishing (0.35 s): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Tab (pending): Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Tab (pending): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Tab (pending): Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Shift+Tab (pending): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Shift+Tab (pending): Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+Shift+Tab (pending): Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+after keys (still pending?): Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+after publish failed: Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+after Escape: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=["account_publish_receipt"]
+{"error":"","result":"pre: receiptOpen=false"}
+== 2194 receipt publish-held
+Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[]
+focused: Copy link
+during Publishing (0.35 s): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after keys (still pending?): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after publish failed: Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after Escape: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=["account_publish_receipt"]
+{"error":"","result":"pre: receiptOpen=false"}
+== 2194 receipt publish-space-held
+Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[]
+focused: Copy link
+during Publishing (0.35 s): Copy link | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[]
+after keys (still pending?): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after publish failed: Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after Escape: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=["account_publish_receipt"]

@@ -1,0 +1,40 @@
+== 2194 receipt publish
+Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[]
+focused: Copy link
+during Publishing (0.35 s): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Tab (pending): Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Tab (pending): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Tab (pending): Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Shift+Tab (pending): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+Shift+Tab (pending): Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+Shift+Tab (pending): Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+after keys (still pending?): Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+after publish failed: Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+Traceback (most recent call last):
+  File "/Users/villaca/agentes/hermes/qa-halv-753d64dc/qa-artifacts/2194-ee555d5/scripts/native.py", line 19, in <module>
+    req=out/'request.json';assert not req.exists();temp=out/'request.tmp';temp.write_text(json.dumps(job));temp.rename(req);result=out/(name+'.json');
+AssertionError
+after Escape: Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"] | error=QA fixture: publish failed
+== 2194 receipt publish-held
+Share | inReceipt=false | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[] | error=QA fixture: publish failed
+focused: Copy link
+during Publishing (0.35 s): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after keys (still pending?): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after publish failed: Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after Escape: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=["account_publish_receipt"]
+== 2194 receipt publish-space-held
+Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[]
+focused: Copy link
+during Publishing (0.35 s): Copy link | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[]
+after keys (still pending?): Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after publish failed: Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after Escape: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=["account_publish_receipt"]
+== 2194 receipt publish-ok
+Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=[]
+focused: Copy link
+during Publishing: Close | inReceipt=true | receiptOpen=true | footer=[Save image…:disabled,Publishing…:disabled,Close] | ipc=["account_publish_receipt"]
+after success: Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"]
+clipboard: {"api":true,"calls":["api:https://halv.invalid/r/qa-receipt"]}
+Tab: Close | × | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"]
+Shift+Tab: Close | inReceipt=true | receiptOpen=true | footer=[Save image…,Copy link,Close] | ipc=["account_publish_receipt"]
+after Escape: Share | inReceipt=false | receiptOpen=false | footer=[] | ipc=["account_publish_receipt"]

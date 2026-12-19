@@ -1,0 +1,60 @@
+== 2194 esc
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+answered: focus=Mobile Pair a phone and follow your term | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_pairing_respond(deny)"]
+== 2194 deny
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+answered: focus=Mobile Pair a phone and follow your term | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_pairing_respond(deny)"]
+== 2194 allow
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+on Allow: focus=Allow pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+answered: focus=Mobile Pair a phone and follow your term | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_pairing_respond(allow)"]
+== 2194 hold-deny
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+answered: focus=Mobile remote | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_pairing_respond(deny)"]
+new Enter on focus: focus=Mobile remote | inApproval=false | approval=false | settingsOpen=true | switch=false | offer=false | ipc=["remote_set_enabled(off)"]
+2nd new Enter:     focus=Mobile remote | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_set_enabled(off)","remote_set_enabled(on)"]
+== 2194 hold-allow
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+on Allow: focus=Allow pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+answered: focus=Mobile remote | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_pairing_respond(allow)"]
+new Enter on focus: focus=Mobile remote | inApproval=false | approval=false | settingsOpen=true | switch=false | offer=false | ipc=["remote_set_enabled(off)"]
+2nd new Enter:     focus=Mobile remote | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_set_enabled(off)","remote_set_enabled(on)"]
+== 2194 hold-space-deny
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+answered: focus=Mobile remote | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_pairing_respond(deny)"]
+new Enter on focus: focus=Mobile remote | inApproval=false | approval=false | settingsOpen=true | switch=false | offer=false | ipc=["remote_set_enabled(off)"]
+2nd new Enter:     focus=Mobile remote | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_set_enabled(off)","remote_set_enabled(on)"]
+== 2194 hold-space-allow
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+on Allow: focus=Allow pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+answered: focus=Mobile remote | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_pairing_respond(allow)"]
+new Enter on focus: focus=Mobile remote | inApproval=false | approval=false | settingsOpen=true | switch=false | offer=false | ipc=["remote_set_enabled(off)"]
+2nd new Enter:     focus=Mobile remote | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_set_enabled(off)","remote_set_enabled(on)"]
+== 2194 hold-esc
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=false | ipc=[]
+answered: focus=Mobile Pair a phone and follow your term | inApproval=false | approval=false | settingsOpen=true | switch=true | offer=false | ipc=["remote_pairing_respond(deny)"]
+== 2194 busy-allow
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+switch busy: focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true:disabled | offer=true | ipc=[]
+on Allow: focus=Allow pairing | inApproval=true | approval=true | settingsOpen=true | switch=true:disabled | offer=true | ipc=[]
+answered: focus=SETTINGS-DIALOG ring=none/3px/rgb(240, 237, 228) fv=false | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(allow)"]
+busy ring check:
+  focus=SETTINGS-DIALOG ring=none/3px/rgb(240, 237, 228) fv=false | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(allow)"]
+== 2194 busy-deny
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+switch busy: focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true:disabled | offer=true | ipc=[]
+answered: focus=SETTINGS-DIALOG ring=none/3px/rgb(240, 237, 228) fv=false | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(deny)"]
+busy ring check:
+  focus=SETTINGS-DIALOG ring=none/3px/rgb(240, 237, 228) fv=false | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(deny)"]
+== 2194 busy-hold-deny
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+switch busy: focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true:disabled | offer=true | ipc=[]
+answered: focus=SETTINGS-DIALOG ring=none/3px/rgb(240, 237, 228) fv=false | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(deny)"]
+busy ring check:
+  focus=SETTINGS-DIALOG ring=none/3px/rgb(240, 237, 228) fv=false | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(deny)"]
+== 2194 busy-esc
+opened:   focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true | offer=true | ipc=[]
+switch busy: focus=Deny pairing | inApproval=true | approval=true | settingsOpen=true | switch=true:disabled | offer=true | ipc=[]
+answered: focus=SETTINGS-DIALOG ring=none/3px/rgb(240, 237, 228) fv=false | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(deny)"]
+busy ring check:
+  focus=SETTINGS-DIALOG ring=none/3px/rgb(240, 237, 228) fv=false | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(deny)"]

@@ -1,0 +1,9 @@
+answered: focus=SETTINGS-DIALOG ring=none/3px/rgb(240, 237, 228) fv=false | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(allow)"]
+busy ring check:
+  focus=SETTINGS-DIALOG ring=none/3px/rgb(240, 237, 228) fv=false | inApproval=false | approval=false | settingsOpen=true | switch=true:disabled | offer=false | ipc=["remote_pairing_respond(allow)"]
+before Tab: SETTINGS-DIALOG fv=false outline=none | inSettings=true | settingsOpen=true
+Tab: {"error":"","result":"Close | inSettings=true"}
+Tab: {"error":"","result":"Account & plan Your Halv account, subscr | inSettings=true"}
+Shift+Tab: {"error":"","result":"Close | inSettings=true"}
+Shift+Tab: {"error":"","result":"Memory —, 0 terminals | — · 0 terminals  | inSettings=false"}
+Shift+Tab: {"error":"","result":"Phone connected | Connect your phone | inSettings=false"}
