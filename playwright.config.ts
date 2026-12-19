@@ -1,7 +1,11 @@
+import { sep } from "node:path";
 import { defineConfig } from "@playwright/test";
+import { ownsVisualServer, visualPort } from "./tests/visual/server.ts";
 
-const port = Number(process.env.HALV_VISUAL_PORT ?? 1420);
+const root = import.meta.dirname.split(sep).join("/");
+const port = visualPort(root, process.env);
 const baseURL = `http://127.0.0.1:${port}`;
+const url = `${baseURL}/ux-audit.html`;
 
 export default defineConfig({
   testDir: "./tests/visual",
@@ -36,9 +40,9 @@ export default defineConfig({
     video: "off",
   },
   webServer: {
-    command: `pnpm dev --port ${port} --strictPort`,
-    url: `${baseURL}/ux-audit.html`,
-    reuseExistingServer: !process.env.CI,
+    command: `node_modules/.bin/vite --host 127.0.0.1 --port ${port} --strictPort`,
+    url,
+    reuseExistingServer: !process.env.CI && (await ownsVisualServer(url, root)),
     timeout: 120_000,
   },
 });
