@@ -1,0 +1,26 @@
+-- reflow 1200x800: {"error":"","result":{"content":"{1200, 800}","web":"{1200, 800}","occlusionVisible":0,"visible":true}}
+{"error":"","result":{"expect":208,"frameH":208,"inner":[208,208],"styleH":"208px","need":208,"frameW":650,"ok":true,"vw":[1200,800],"whiteBelow":0}}
+-- reflow 900x800: {"error":"","result":{"content":"{900, 800}","web":"{900, 800}","occlusionVisible":0,"visible":true}}
+{"error":"","result":{"need":304,"expect":304,"frameH":304,"inner":[304,304],"ok":true,"frameW":464,"styleH":"304px","vw":[900,800],"whiteBelow":0}}
+-- reflow 1200x800: {"error":"","result":{"content":"{1200, 800}","web":"{1200, 800}","occlusionVisible":0,"visible":true}}
+{"error":"","result":{"styleH":"208px","frameW":650,"inner":[304,304],"ok":true,"frameH":208,"expect":208,"need":208,"vw":[1200,800],"whiteBelow":0}}
+Traceback (most recent call last):
+  File "<stdin>", line 4, in <module>
+AssertionError
+-- reflow 1600x800: 
+{"error":"","result":{"frameH":208,"frameW":650,"styleH":"208px","need":208,"ok":true,"inner":[208,208],"expect":208,"vw":[1200,800],"whiteBelow":0}}
+-- reflow 700x800: {"error":"","result":{"content":"{700, 800}","web":"{700, 800}","occlusionVisible":0,"visible":true}}
+{"error":"","result":{"styleH":"256px","frameW":524,"need":256,"expect":256,"ok":true,"inner":[256,256],"frameH":256,"vw":[700,800],"whiteBelow":0}}
+-- reflow 1600x800: {"error":"","result":{"content":"{1600, 800}","web":"{1600, 800}","occlusionVisible":1,"visible":true}}
+{"error":"","result":{"ok":true,"styleH":"208px","inner":[208,208],"frameW":650,"frameH":208,"expect":208,"need":208,"vw":[1600,800],"whiteBelow":0}}
+Traceback (most recent call last):
+  File "<stdin>", line 4, in <module>
+AssertionError
+-- reflow 900x640: 
+{"error":"","result":{"ok":true,"frameW":650,"inner":[208,208],"need":208,"frameH":208,"styleH":"208px","expect":208,"vw":[1600,800],"whiteBelow":0}}
+-- reflow 1200x800: {"error":"","result":{"content":"{1200, 800}","web":"{1200, 800}","occlusionVisible":0,"visible":true}}
+{"error":"","result":{"frameH":208,"need":208,"styleH":"208px","expect":208,"frameW":650,"ok":true,"inner":[208,208],"vw":[1200,800],"whiteBelow":0}}
+-- reflow 1200x500: {"error":"","result":{"content":"{1200, 500}","web":"{1200, 500}","occlusionVisible":0,"visible":true}}
+{"error":"","result":{"ok":true,"styleH":"208px","frameW":650,"frameH":200,"need":208,"expect":200,"inner":[208,200],"vw":[1200,500],"whiteBelow":-8}}
+-- reflow 1200x800: {"error":"","result":{"content":"{1200, 800}","web":"{1200, 800}","occlusionVisible":0,"visible":true}}
+{"error":"","result":{"styleH":"208px","expect":208,"frameH":208,"frameW":650,"need":208,"ok":true,"inner":[208,208],"vw":[1200,800],"whiteBelow":0}}

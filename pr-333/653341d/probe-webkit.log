@@ -1,0 +1,10 @@
+
+Running 1 test using 1 worker
+
+[1/1] tests/visual/qa2186-probe.visual.spec.ts:9:1 › QA #2186 probe: frame follows content with width and height changes
+[WebServer] [BABEL] Note: The code generator has deoptimised the styling of /Volumes/SSD/qa-halv-2090/pkg/src/App.tsx as it exceeds the max of 500KB.
+
+tests/visual/qa2186-probe.visual.spec.ts:9:1 › QA #2186 probe: frame follows content with width and height changes
+QA2186 webkit {"a0-1280x800":{"w":650,"h":208,"style":"208px","content":208,"cap":320},"a1-900x640":{"w":464,"h":256,"style":"304px","content":304,"cap":256},"a2-1280x800":{"w":650,"h":208,"style":"208px","content":208,"cap":320},"b1-900x800":{"w":464,"h":304,"style":"304px","content":304,"cap":320},"b2-900x640":{"w":464,"h":256,"style":"304px","content":304,"cap":256},"b3-1280x800":{"w":650,"h":208,"style":"208px","content":208,"cap":320},"c1-1280x500":{"w":650,"h":200,"style":"208px","content":208,"cap":200},"c2-1280x800":{"w":650,"h":208,"style":"208px","content":208,"cap":320}}
+
+  1 passed (21.7s)
