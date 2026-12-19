@@ -112,6 +112,9 @@ main chat_set_agent_mode
 main chat_set_workflow_mode
 main chat_steer
 main chat_tool_decision
+main cli_install
+main cli_install_status
+main cli_set_enabled
 main compact_conversation
 main composer_read_dropped_image
 main credential_profile_add

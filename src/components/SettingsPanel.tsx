@@ -9,7 +9,7 @@ import { agentTerminalAppStore } from "../agentTerminalApp";
 import { isMacPlatform } from "../shortcuts.ts";
 import { featureFlagStore } from "../featureFlags";
 import { canManageBilling } from "../billingAvailability";
-import { ipc, type UnlistenFn } from "../ipc.ts";
+import { ipc, type CliInstallStatus, type UnlistenFn } from "../ipc.ts";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { appUpdateCommandErrorLabel } from "../appUpdater";
@@ -236,6 +236,10 @@ export function SettingsPanel({
   // opens (agentTerminalMode), so the choice shows only on a Mac.
   const agentTerminalChoice = isMacPlatform();
   // Mobile shows only while the mobileRemote feature flag is on (ADR 0009).
+  const halvCli = useSyncExternalStore(
+    featureFlagStore.subscribe,
+    () => featureFlagStore.getSnapshot().halvCli,
+  );
   const mobileRemote = useSyncExternalStore(
     featureFlagStore.subscribe,
     () => featureFlagStore.getSnapshot().mobileRemote,
@@ -3516,6 +3520,8 @@ export function SettingsPanel({
             ) : null}
           </section>
 
+          {halvCli && activeCategory === "system" ? <CommandLineSettings /> : null}
+
           <section
             className="space-y-3 border-t border-surface-border/25 pt-5"
             hidden={activeCategory !== "system"}
@@ -3873,6 +3879,58 @@ export function SettingsPanel({
         </div>
       </section>
     </div>
+  );
+}
+
+function CommandLineSettings() {
+  const t = useT();
+  const [status, setStatus] = useState<CliInstallStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  useEffect(() => {
+    void ipc.cli.installStatus().then(setStatus, (cause) => setError(String(cause)));
+  }, []);
+  if (status && !status.supported) return null;
+  if (!status && !error) return null;
+
+  async function install() {
+    setPending(true);
+    setError(null);
+    try {
+      setStatus(await ipc.cli.install());
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="space-y-3 border-t border-surface-border/25 pt-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h4 className="text-sm font-medium text-content-primary">{t("Command line")}</h4>
+          <p className="mt-1 text-sm text-content-secondary">
+            {t("Read panes, threads and status from a terminal with the halv command.")}
+          </p>
+        </div>
+        {status ? (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => void install()}
+            className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {status.installed ? t("Reinstall halv command") : t("Install halv command")}
+          </button>
+        ) : null}
+      </div>
+      {status ? <code className="break-all font-mono text-xs text-content-muted">{status.path}</code> : null}
+      {status && !status.onPath ? (
+        <p className="text-xs text-content-secondary">{t("Add ~/.local/bin to your PATH to run halv.")}</p>
+      ) : null}
+      {error ? <p role="alert" className="text-xs text-danger">{t("Last error: {error}", { error })}</p> : null}
+    </section>
   );
 }
 

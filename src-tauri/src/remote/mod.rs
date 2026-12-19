@@ -12,6 +12,7 @@
 //! When it is off, the app makes no connection to the relay.
 //! Never log tokens, secrets, keys, or pairing URIs (section 11).
 
+pub(crate) use backend::pane_from_session;
 mod agent_bridge;
 mod attention;
 mod backend;

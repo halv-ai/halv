@@ -938,6 +938,17 @@ export const commandRegistry: CommandRegistryEntry[] = [
     },
   },
   {
+    id: "labs.halv_cli",
+    name: "labs-halv-cli",
+    argsHint: "",
+    description: "Turn the read-only halv command line on or off.",
+    category: "Labs",
+    keywords: ["labs", "experimental", "terminal", "cli", "scripting"],
+    handler() {
+      featureFlagStore.toggle("halvCli");
+    },
+  },
+  {
     id: "labs.agent_chat",
     name: "labs-agent-chat",
     argsHint: "",

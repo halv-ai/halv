@@ -81,6 +81,13 @@ export const FEATURE_FLAG_REGISTRY = Object.freeze({
     owner: "pedr0v",
     removeBy: "2027-02-17",
   },
+  halvCli: {
+    stage: "labs",
+    defaultValue: false,
+    reason: "visible-feature",
+    owner: "pedr0v",
+    removeBy: "2027-02-17",
+  },
   // New Agent Here opens the official CLI by default. Agent chat and its
   // stop card are Labs opt-ins (#126). Automatic continuation is separate.
   agentChat: {

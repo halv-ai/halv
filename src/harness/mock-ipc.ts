@@ -854,6 +854,7 @@ export class FixtureTransport implements Transport {
     pairing: null,
     pendingApproval: null,
   };
+  private cliInstalled = false;
   private remoteHostCount = 0;
   private readonly state: HarnessFixtureState;
   private appUpdate: AppUpdateSnapshot;
@@ -1839,6 +1840,11 @@ export class FixtureTransport implements Transport {
       // The fixture gateway is always active: it makes no relay connection.
       case "remote_set_active":
         return clone(this.remote);
+      case "cli_install":
+      case "cli_install_status":
+        if (command === "cli_install") this.cliInstalled = true;
+        return { supported: true, installed: this.cliInstalled, path: "/home/halv/.local/bin/halv", onPath: false };
+      case "cli_set_enabled":
       case "remote_set_attention":
         booleanArg(args, "enabled");
         return null;
@@ -5582,6 +5588,9 @@ export const fixtureCommandHandlers: Record<
   remote_pairing_respond: routeFixtureCommand("remote_pairing_respond"),
   remote_pairing_start: routeFixtureCommand("remote_pairing_start"),
   remote_set_active: routeFixtureCommand("remote_set_active"),
+  cli_install: routeFixtureCommand("cli_install"),
+  cli_install_status: routeFixtureCommand("cli_install_status"),
+  cli_set_enabled: routeFixtureCommand("cli_set_enabled"),
   remote_set_attention: routeFixtureCommand("remote_set_attention"),
   remote_set_enabled: routeFixtureCommand("remote_set_enabled"),
   remote_set_relay_url: routeFixtureCommand("remote_set_relay_url"),
