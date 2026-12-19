@@ -34,6 +34,22 @@ test("held Enter and Space leave the savings receipt open", async ({ page }) => 
   await expect(dialog).toHaveCount(0);
 });
 
+test("held Enter and Space leave the command palette open", async ({ page }) => {
+  await openVisualState(page, "chat-active");
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  // The search box takes the focus once the palette opens.
+  await expect(palette.getByRole("combobox", { name: "Search commands" })).toBeFocused();
+  const close = palette.getByRole("button", { name: "Close command palette" });
+  await close.focus();
+  await expectHeldKeysIgnored(close);
+  await expect(palette).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(close).not.toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+});
+
 test("held Enter and Space leave the brief sharing question unanswered", async ({ page }) => {
   // The prompt state's bootstrap often ends on the card, so ask again once the
   // card has settled.

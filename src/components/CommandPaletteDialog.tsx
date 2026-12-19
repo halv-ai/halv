@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ignoreHeldActivation } from "../keyboardGuards";
+import { handleDialogKey, ignoreHeldActivation } from "../keyboardGuards";
 import { matchCommands } from "../commandPalette";
 import {
   commandCategoryLabel,
@@ -187,12 +187,7 @@ export function CommandPaletteDialog({
   }
 
   function handleDialogKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-      return;
-    }
+    if (handleDialogKey(event, onClose)) return;
     if (event.key !== "Tab") {
       return;
     }

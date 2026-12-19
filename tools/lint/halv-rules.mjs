@@ -77,14 +77,40 @@ const heldActivationKey = {
   },
 };
 
-function isDialogPanel(opening) {
-  const parent = opening.parent.parent;
-  if (parent.type === "JSXElement" && parent.openingElement.name.name === "AppDialogFrame") return true;
+const CONTROLS = new Set(["a", "button", "input", "option", "select", "summary", "textarea"]);
+
+function hasDialogRole(opening) {
   return opening.attributes.some((attr) => {
     if (attr.type !== "JSXAttribute" || attr.name.name !== "role") return false;
     const role = attr.value?.type === "JSXExpressionContainer" ? attr.value.expression : attr.value;
     return role?.type === "Literal" && (role.value === "dialog" || role.value === "alertdialog");
   });
+}
+
+function isDialogPanel(opening) {
+  if (hasDialogRole(opening)) return true;
+  const parent = opening.parent.parent;
+  if (parent?.type !== "JSXElement") return false;
+  if (parent.openingElement.name.name === "AppDialogFrame") return true;
+  // A hand-built dialog puts the role on the backdrop and the keys on its
+  // panel; a control's own key handler inside it is not the panel's.
+  const name = opening.name;
+  return hasDialogRole(parent.openingElement) && name.type === "JSXIdentifier" && /^[a-z]/.test(name.name) && !CONTROLS.has(name.name);
+}
+
+const isGuardCall = (node) =>
+  node?.type === "CallExpression" && node.callee.type === "Identifier" && node.callee.name === "handleDialogKey";
+
+const isBareReturn = (node) =>
+  node.type === "ReturnStatement" || (node.type === "BlockStatement" && node.body.length === 1 && node.body[0].type === "ReturnStatement");
+
+// The guard is the whole handler, or `if (handleDialogKey(...)) return;` opens it.
+function startsWithGuard(handler) {
+  if (!handler || !["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"].includes(handler.type)) return false;
+  if (handler.body.type !== "BlockStatement") return isGuardCall(handler.body);
+  const [first, ...rest] = handler.body.body;
+  if (first?.type === "ExpressionStatement") return rest.length === 0 && isGuardCall(first.expression);
+  return first?.type === "IfStatement" && !first.alternate && isGuardCall(first.test) && isBareReturn(first.consequent);
 }
 
 function resolveHandler(sourceCode, expression) {
@@ -107,23 +133,12 @@ const dialogKeyGuard = {
     },
   },
   create(context) {
-    const guarded = new Set();
-    const handlers = [];
     return {
       JSXAttribute(node) {
         if (node.name.name !== "onKeyDown" || node.value?.type !== "JSXExpressionContainer") return;
-        if (isDialogPanel(node.parent)) handlers.push(node);
-      },
-      CallExpression(node) {
-        if (node.callee.type === "Identifier" && node.callee.name === "handleDialogKey") {
-          guarded.add(context.sourceCode.getScope(node).variableScope.block);
-        }
-      },
-      "Program:exit"() {
-        for (const node of handlers) {
-          const handler = resolveHandler(context.sourceCode, node.value.expression);
-          if (!guarded.has(handler)) context.report({ node, messageId: "unguarded" });
-        }
+        if (!isDialogPanel(node.parent)) return;
+        const handler = resolveHandler(context.sourceCode, node.value.expression);
+        if (!startsWithGuard(handler)) context.report({ node, messageId: "unguarded" });
       },
     };
   },

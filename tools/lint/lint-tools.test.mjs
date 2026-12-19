@@ -359,6 +359,18 @@ test("dialog-key-guard requires the dialog API even without an activation key ch
       return <AppDialogFrame><div onKeyDown={key} /></AppDialogFrame>;
     }`,
     `<div role="dialog" onKeyDown={e => { const inner = () => handleDialogKey(e, close); }} />;`,
+    // The command palette's shape: the backdrop has the role, the panel the keys.
+    `function Palette() {
+      function key(e) {
+        if (e.key === "Escape") { close(); return; }
+        if (e.key === "Tab") trap(e);
+      }
+      return <div role="dialog" aria-modal="true"><div onKeyDown={key} ref={panel} /></div>;
+    }`,
+    `<div role="alertdialog"><form onKeyDown={e => close()} /></div>;`,
+    `<div role="dialog" onKeyDown={e => { if (e.key === "Enter") confirm(); handleDialogKey(e, close); }} />;`,
+    `<div role="dialog" onKeyDown={e => { if (e.key === "Tab") handleDialogKey(e, close); else if (e.key === "Enter") confirm(); }} />;`,
+    `<div role="dialog" onKeyDown={e => { handleDialogKey(e, close); if (e.key === "Enter") confirm(); }} />;`,
   ]) {
     const messages = await ruleMessages(code, "dialog-key-guard");
     assert.equal(messages.length, 1, code);
@@ -377,6 +389,9 @@ test("dialog-key-guard accepts guarded panels and leaves nested controls alone",
     }`,
     `<AppDialogFrame><div><input onKeyDown={search} /></div></AppDialogFrame>;`,
     `<div role="dialog"><button onKeyDown={press} /></div>;`,
+    `<div role="dialog"><input onKeyDown={search} /></div>;`,
+    `<div role="dialog"><div onKeyDown={e => { if (handleDialogKey(e, close)) return; trap(e); }} /></div>;`,
+    `<div role="dialog" onKeyDown={e => { handleDialogKey(e, close); }} />;`,
   ]) {
     assert.deepEqual(await ruleMessages(code, "dialog-key-guard"), [], code);
   }
