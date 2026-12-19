@@ -655,11 +655,17 @@ jobs:
           path: test-results/playwright/**
           if-no-files-found: ignore
 
+  # Three runners lint a third of the files each. Every shard loads the whole
+  # program, so the type-aware rules still see the types of every file.
   lint:
-    name: Lint
+    name: Lint (${{ matrix.shard }}/3)
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-22.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       # The type-aware lint holds the whole frontend program in memory.
       NODE_OPTIONS: --max-old-space-size=4096
@@ -692,13 +698,15 @@ jobs:
         run: pnpm lint:install
 
       - name: Test the lint tools
+        if: matrix.shard == 1
         run: pnpm test:lint-tools
 
-      # Every run lints all files. ESLint's cache keys a result by the file's own
-      # content, so it would keep a caller's result after a type in another file
-      # changed, and the type-aware rules would miss the new violation.
+      # Every run lints all files of its shard. ESLint's cache keys a result by
+      # the file's own content, so it would keep a caller's result after a type
+      # in another file changed, and the type-aware rules would miss the new
+      # violation.
       - name: Lint the frontend
-        run: node tools/lint/lint.mjs --no-cache
+        run: node tools/lint/lint.mjs --no-cache --shard ${{ matrix.shard }}/3
 
   # Forbids import cycles and imports across the folder boundaries of the
   # frontend. tools/lint/deps-baseline.json holds the violations that existed

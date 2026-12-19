@@ -10,13 +10,17 @@
 //   pnpm lint --no-cache      Lints every file again instead of reusing tools/lint/.cache.
 //                             CI always does: the cache keys each file by its own content,
 //                             so it keeps a result that a changed type in another file breaks.
+//   pnpm lint --shard 2/3     Lints only the second of three parts of the files and holds
+//                             them to their own baseline entries. CI runs the parts side by
+//                             side. Each part loads the whole program, so the type-aware rules
+//                             still see every file.
 //
 // A baseline entry is a fingerprint: the file, the rule and a hash of the trimmed
 // source line. Editing a line that holds a recorded violation makes it a new
 // violation, so fix it while you are there.
 
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { globSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -113,6 +117,72 @@ export function diffBaselines(recorded, current) {
 }
 
 /**
+ * Reads `--shard i/n` or `--shard=i/n`.
+ * @param {string[]} argv
+ * @returns {{ index: number, count: number } | null}
+ */
+export function parseShard(argv) {
+  const at = argv.findIndex((a) => a === "--shard" || a.startsWith("--shard="));
+  if (at === -1) return null;
+  const value = argv[at] === "--shard" ? argv[at + 1] : argv[at].slice("--shard=".length);
+  const match = /^(\d+)\/(\d+)$/.exec(value ?? "");
+  const index = Number(match?.[1]);
+  const count = Number(match?.[2]);
+  if (!match || count < 1 || index < 1 || index > count) {
+    throw new Error(`--shard needs a value like 1/3, not ${JSON.stringify(value)}.`);
+  }
+  return { index, count };
+}
+
+/**
+ * The files of one shard. Every file goes to exactly one shard, by its place in the sorted list.
+ * @param {string[]} files
+ * @param {{ index: number, count: number }} shard
+ */
+export function shardFiles(files, shard) {
+  return [...files].sort().filter((_, i) => i % shard.count === shard.index - 1);
+}
+
+/**
+ * The baseline entries that one shard answers for: the entries of its own files.
+ * Shard 1 also answers for the entries of files that the lint no longer finds.
+ * @param {{ version: 1, entries: Record<string, Record<string, Record<string, number>>> }} recorded
+ * @param {Set<string>} mine
+ * @param {Set<string>} all
+ * @param {{ index: number, count: number }} shard
+ */
+export function baselineOfShard(recorded, mine, all, shard) {
+  /** @type {Record<string, Record<string, Record<string, number>>>} */
+  const entries = {};
+  for (const [file, rules] of Object.entries(recorded.entries)) {
+    if (mine.has(file) || (shard.index === 1 && !all.has(file))) entries[file] = rules;
+  }
+  return { version: 1, entries };
+}
+
+/**
+ * The files that `eslint.lintFiles(TARGETS)` lints, relative to the root, sorted.
+ * @param {import("eslint").ESLint} eslint
+ */
+export async function listTargets(eslint) {
+  const skip = (/** @type {{ name: string }} */ d) => d.name === "node_modules" || d.name === ".git";
+  /** @type {Set<string>} */
+  const found = new Set();
+  for (const target of TARGETS) {
+    const isDirectory = statSync(join(root, target), { throwIfNoEntry: false })?.isDirectory() === true;
+    const pattern = isDirectory ? `${target}/**/*` : target;
+    for (const entry of globSync(pattern, { cwd: root, withFileTypes: true, exclude: skip })) {
+      if (!entry.isFile()) continue;
+      const path = join(entry.parentPath, entry.name);
+      if (await eslint.isPathIgnored(path)) continue;
+      if ((await eslint.calculateConfigForFile(path)) === undefined) continue;
+      found.add(relative(root, path).split(sep).join("/"));
+    }
+  }
+  return [...found].sort();
+}
+
+/**
  * The ESLint options of a run.
  * @param {string[]} argv
  * @returns {import("eslint").ESLint.Options}
@@ -130,15 +200,29 @@ export function eslintOptions(argv) {
 async function main(argv) {
   const record = argv.includes("--record");
   const update = record || argv.includes("--update");
+  const shard = parseShard(argv);
+  if (shard && update) {
+    console.error("--shard cannot update the baseline. Run the update on all files.");
+    return 1;
+  }
   const options = eslintOptions(argv);
   const useCache = options.cache === true;
   const { ESLint } = await import("eslint");
   const eslint = new ESLint(options);
   const started = Date.now();
-  const results = await eslint.lintFiles(TARGETS);
+  let recorded = JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
+  let results;
+  if (shard) {
+    const all = await listTargets(eslint);
+    const mine = shardFiles(all, shard);
+    results = await eslint.lintFiles(mine.map((file) => join(root, file)));
+    recorded = baselineOfShard(recorded, new Set(mine), new Set(all), shard);
+    console.log(`Shard ${shard.index}/${shard.count}: ${mine.length} of ${all.length} files.`);
+  } else {
+    results = await eslint.lintFiles(TARGETS);
+  }
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
   const { baseline, located, unrecordable } = collect(results, (path) => readFileSync(path, "utf8"));
-  const recorded = JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
   const { added, fixed } = diffBaselines(recorded, baseline);
   console.log(`Linted ${results.length} files in ${seconds} s${useCache ? " (with cache)" : ""}.`);
 
