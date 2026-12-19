@@ -291,6 +291,48 @@ test("a held key after the large image closes does not decide the command behind
   ]);
 });
 
+test("a held Escape after the large image closes does not stop the turn", async ({ page }) => {
+  const approve = await awaitApprovalWithImage(page);
+  const stop = page.getByRole("button", { name: "Stop" }).first();
+  const dialog = page.getByRole("dialog", { name: "screen.png" });
+  const open = page.getByRole("button", { name: "Enlarge screen.png" });
+  await page.evaluate(() => {
+    const cancels = { count: 0 };
+    (window as typeof window & { __cancels?: typeof cancels }).__cancels = cancels;
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && event.defaultPrevented) cancels.count += 1;
+    });
+  });
+  const handledEscapes = () =>
+    page.evaluate(() =>
+      (window as typeof window & { __cancels?: { count: number } }).__cancels!.count,
+    );
+
+  for (const blur of [false, true]) {
+    await open.focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.down("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(open).toBeFocused();
+    // The repeats reach the image button, or nothing when the focus is lost.
+    if (blur) await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    for (let repeat = 0; repeat < 10; repeat += 1) {
+      await page.keyboard.down("Escape");
+    }
+    await page.keyboard.up("Escape");
+    await expect(stop).toBeVisible();
+    await expect(approve).toBeEnabled();
+  }
+  expect(await handledEscapes()).toBe(0);
+  expect(await toolDecisions(page)).toEqual([]);
+
+  // One new press still stops the turn.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Send message" }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+});
+
 test("after the large image closes, Backspace denies and Escape stops the turn", async ({ page }) => {
   await awaitApprovalWithImage(page);
   const dialog = page.getByRole("dialog", { name: "screen.png" });

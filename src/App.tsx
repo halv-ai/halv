@@ -7284,7 +7284,9 @@ function App() {
         return;
       }
 
-      if (event.key === "Escape" && !isModalDialogOpen()) {
+      // A held Escape that just closed a dialog keeps repeating here: only a
+      // new press may stop the turn.
+      if (event.key === "Escape" && !event.repeat && !isModalDialogOpen()) {
         if (taskFindOpen) {
           event.preventDefault();
           setTaskFindOpen(false);
