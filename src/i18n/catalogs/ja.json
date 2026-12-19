@@ -2691,5 +2691,9 @@
   "Save stays off until every pair passes.": "すべての組み合わせが基準を満たすまで保存できません。",
   "You can save up to {limit} themes. Delete one to add another.": "保存できるテーマは最大{limit}件です。追加するには既存のテーマを1件削除してください。",
   "Applied as {color} to keep text readable.": "文字を読みやすくするため、{color} に調整しました。",
-  "The palette could not be saved and will be lost on restart.": "パレットを保存できませんでした。再起動すると失われます。"
+  "The palette could not be saved and will be lost on restart.": "パレットを保存できませんでした。再起動すると失われます。",
+  "HTML preview": "HTML プレビュー",
+  "Visual": "プレビュー",
+  "Source": "ソース",
+  "Turn HTML previews in assistant replies on or off.": "アシスタントの返信の HTML プレビューをオンまたはオフにします。"
 }

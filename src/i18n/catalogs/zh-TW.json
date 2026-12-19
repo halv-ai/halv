@@ -2691,5 +2691,9 @@
   "Save stays off until every pair passes.": "所有配對達標前無法儲存。",
   "You can save up to {limit} themes. Delete one to add another.": "最多可儲存 {limit} 個主題。請先刪除一個再新增主題。",
   "Applied as {color} to keep text readable.": "已調整為 {color}，讓文字清晰易讀。",
-  "The palette could not be saved and will be lost on restart.": "無法儲存調色盤，重新啟動後將會遺失。"
+  "The palette could not be saved and will be lost on restart.": "無法儲存調色盤，重新啟動後將會遺失。",
+  "HTML preview": "HTML 預覽",
+  "Visual": "預覽",
+  "Source": "原始碼",
+  "Turn HTML previews in assistant replies on or off.": "開啟或關閉助理回覆中的 HTML 預覽。"
 }

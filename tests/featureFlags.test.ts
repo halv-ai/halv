@@ -50,6 +50,7 @@ test("the shipped project tree, tabs and region navigation are on by default, bu
     codexTerminalLimit: false,
     paneKeyboardNav: true,
     customThemes: false,
+    visualReplies: false,
   });
   assert.deepEqual(readFeatureFlags(null), DEFAULT_FEATURE_FLAGS);
 });
@@ -81,6 +82,7 @@ test("corrupt or wrongly typed values give the defaults", () => {
       codexTerminalLimit: false,
       paneKeyboardNav: true,
       customThemes: false,
+      visualReplies: false,
     },
   );
 });
@@ -134,6 +136,7 @@ test("a flag list from the harness URL enables the named flags only", () => {
     codexTerminalLimit: false,
     paneKeyboardNav: false,
     customThemes: false,
+    visualReplies: false,
   });
   assert.deepEqual(featureFlagsFromList("projectTree, shellTabs,bogus,"), {
     projectTree: true,
@@ -144,6 +147,7 @@ test("a flag list from the harness URL enables the named flags only", () => {
     codexTerminalLimit: false,
     paneKeyboardNav: false,
     customThemes: false,
+    visualReplies: false,
   });
   assert.equal(featureFlagsFromList("mobileRemote").mobileRemote, true);
   assert.equal(featureFlagsFromList("agentChat").agentChat, true);
@@ -205,6 +209,7 @@ test("the registry holds every flag, in the order of the Labs commands", () => {
     "codexTerminalLimit",
     "paneKeyboardNav",
     "customThemes",
+    "visualReplies",
   ]);
   assert.deepEqual(Object.keys(FEATURE_FLAG_REGISTRY), [...FEATURE_FLAG_NAMES]);
 });

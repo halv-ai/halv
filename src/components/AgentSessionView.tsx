@@ -530,7 +530,7 @@ function TranscriptItem({
       return (
         <article className="agent-session-assistant-message">
           <span className="agent-session-message-role">{t("Assistant")}</span>
-          <MarkdownMessage content={item.text} />
+          <MarkdownMessage assistant content={item.text} />
         </article>
       );
     case "toolCall":
