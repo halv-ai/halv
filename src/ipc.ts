@@ -261,7 +261,7 @@ export type BrowserTypeFocusedArgs = { text: string; submit: boolean };
 
 export type ConversationIdArgs = { conversationId: string };
 export type PendingHandoff = { attemptId: string; requestId: string | null; text: string };
-export type ChatCancelArgs = ConversationIdArgs & { handoffAttemptId?: string };
+export type ChatCancelArgs = ConversationIdArgs & { handoffAttemptId?: string; dispatchId?: string };
 export type ChatRegenerateArgs = ConversationIdArgs & {
   model: string;
   effort: string;
@@ -304,6 +304,7 @@ export type ChatSendArgs = {
   accountId?: string;
   freshSession?: boolean;
   // A unique caller UUID for this dispatch, before the native claim exists.
+  dispatchId?: string;
   handoffRequestId?: string;
   // A replay needs a chosen account and a fresh, restricted native session.
   automaticContinuation?: boolean;

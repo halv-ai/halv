@@ -1142,7 +1142,10 @@ for (const nextTurn of ["handoff", "ordinary response"] as const) {
     const failedBefore = await failedReplies.count();
     await stop.click();
     await expect.poll(() => delayedCancel.evaluate((state) => state.calls)).toEqual([
-      staleStop, nextClaim ? { conversationId, handoffAttemptId: nextClaim.attemptId } : { conversationId },
+      staleStop,
+      nextClaim
+        ? { conversationId, handoffAttemptId: nextClaim.attemptId }
+        : { conversationId, dispatchId: expect.stringMatching(UUID) },
     ]);
     if (nextTurn === "ordinary response") {
       // Stop gives B's message back to the composer. It must not send it again.

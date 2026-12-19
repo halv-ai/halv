@@ -1878,6 +1878,7 @@ pub(crate) struct ConversationLaunch {
     pub subscription_only: bool,
     /// Correlates a fresh send with its handoff claim.
     pub handoff_request_id: Option<Uuid>,
+    pub dispatch_id: Option<Uuid>,
 }
 
 impl ConversationLaunch {
@@ -4467,24 +4468,36 @@ const EARLY_STOP_WINDOW: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 struct ConversationStops {
-    pending: HashMap<String, Instant>,
-    preparing: HashMap<String, tokio::sync::watch::Sender<bool>>,
+    pending: HashMap<(String, Uuid), Instant>,
+    preparing: HashMap<String, PreparingSend>,
+}
+
+struct PreparingSend {
+    dispatch_id: Option<Uuid>,
+    stop: tokio::sync::watch::Sender<bool>,
 }
 
 impl ConversationStops {
     fn prune(&mut self) {
         self.pending
             .retain(|_, at| at.elapsed() < EARLY_STOP_WINDOW);
-        self.preparing.retain(|_, stop| !stop.is_closed());
+        self.preparing.retain(|_, send| !send.stop.is_closed());
     }
 
-    fn prepare(&mut self, id: &str) -> AgentSessionResult<tokio::sync::watch::Receiver<bool>> {
+    fn prepare(
+        &mut self,
+        id: &str,
+        dispatch_id: Option<Uuid>,
+    ) -> AgentSessionResult<tokio::sync::watch::Receiver<bool>> {
         self.prune();
         if self.preparing.contains_key(id) {
             return Err("The conversation still has an active turn.".to_string());
         }
-        let (stop, receiver) = tokio::sync::watch::channel(self.pending.remove(id).is_some());
-        self.preparing.insert(id.to_string(), stop);
+        let cancelled = dispatch_id
+            .is_some_and(|target| self.pending.remove(&(id.to_owned(), target)).is_some());
+        let (stop, receiver) = tokio::sync::watch::channel(cancelled);
+        self.preparing
+            .insert(id.to_string(), PreparingSend { dispatch_id, stop });
         Ok(receiver)
     }
 }
@@ -4492,6 +4505,8 @@ impl ConversationStops {
 #[derive(Clone, Default)]
 pub struct AgentSessionManager {
     conversation_stops: Arc<Mutex<ConversationStops>>,
+    #[cfg(test)]
+    before_registration: Option<Arc<tokio::sync::Notify>>,
     terminal_account_limits: Arc<Mutex<HashMap<String, u64>>>,
     sessions: Arc<Mutex<HashMap<String, Arc<ManagedAgentSession>>>>,
     conversation_startup: Arc<tokio::sync::Mutex<()>>,
@@ -5286,7 +5301,7 @@ impl AgentSessionManager {
                 self.conversation_stops
                     .lock()
                     .expect("conversation stops lock poisoned")
-                    .prepare(conversation_id)?,
+                    .prepare(conversation_id, launch.dispatch_id)?,
             )
         } else {
             None
@@ -5594,6 +5609,10 @@ impl AgentSessionManager {
             },
             prompt: text.to_string(),
         });
+        #[cfg(test)]
+        if let Some(gate) = &self.before_registration {
+            gate.notified().await;
+        }
         // Serialize the last startup check and registration with Stop's lookup.
         let (mut completion, mut user_stop) = {
             let stops = self
@@ -5603,6 +5622,13 @@ impl AgentSessionManager {
             if preparing.as_ref().is_some_and(|stop| *stop.borrow()) {
                 drop(stops);
                 return finish_stop();
+            }
+            #[cfg(test)]
+            if self.before_registration.is_some() {
+                assert!(
+                    self.conversation_stops.try_lock().is_err(),
+                    "registration must hold the Stop lock"
+                );
             }
             managed.begin_conversation_turn(
                 conversation_id,
@@ -5778,30 +5804,40 @@ impl AgentSessionManager {
             .cloned()
     }
 
-    pub(crate) fn stop_conversation_message(&self, conversation_id: &str) {
+    pub(crate) fn stop_conversation_message(
+        &self,
+        conversation_id: &str,
+        dispatch_id: Option<Uuid>,
+    ) {
         let mut stops = self
             .conversation_stops
             .lock()
             .expect("conversation stops lock poisoned");
+        stops.prune();
+        // The receiver lives through the registered turn, so a delayed Stop
+        // cannot interrupt a newer send that already reached the CLI.
+        let preparing = stops.preparing.get(conversation_id);
+        if dispatch_id.is_some() && preparing.is_some_and(|send| send.dispatch_id != dispatch_id) {
+            return;
+        }
         let Some(session) = self.active_gui_turn(conversation_id) else {
             if self.ensure_no_active_handoff(conversation_id).is_err() {
                 return;
             }
-            stops.prune();
-            if let Some(stop) = stops.preparing.get(conversation_id) {
-                stop.send_replace(true);
-            } else {
+            if let Some(send) = preparing {
+                send.stop.send_replace(true);
+            } else if let Some(target) = dispatch_id {
                 stops
                     .pending
-                    .insert(conversation_id.to_string(), Instant::now());
+                    .insert((conversation_id.to_owned(), target), Instant::now());
             }
             return;
         };
-        drop(stops);
         let mut bridge = session
             .conversation_turn
             .lock()
             .expect("conversation turn lock poisoned");
+        drop(stops);
         let Some(turn) = bridge
             .as_mut()
             .filter(|turn| turn.conversation_id == conversation_id && turn.handoff.is_none())
