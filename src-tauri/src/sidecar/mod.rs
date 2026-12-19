@@ -3477,12 +3477,22 @@ struct PortSelection {
 }
 
 fn choose_available_loopback_port(preferred_port: Option<u16>) -> Result<PortSelection, String> {
+    choose_loopback_port(preferred_port, |port| {
+        std::net::TcpListener::bind(("127.0.0.1", port))?
+            .local_addr()
+            .map(|address| address.port())
+    })
+}
+
+// `bind` binds 127.0.0.1 on the port (0 for any free one), returns the bound
+// port and releases it. Tests pass their own so that no other test can take
+// the port between two calls.
+fn choose_loopback_port(
+    preferred_port: Option<u16>,
+    mut bind: impl FnMut(u16) -> std::io::Result<u16>,
+) -> Result<PortSelection, String> {
     if let Some(preferred_port) = preferred_port.filter(|port| *port != 0) {
-        if let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", preferred_port)) {
-            let port = listener
-                .local_addr()
-                .map(|address| address.port())
-                .map_err(|error| format!("failed to inspect loopback listener: {error}"))?;
+        if let Ok(port) = bind(preferred_port) {
             return Ok(PortSelection {
                 port,
                 reused_preferred: true,
@@ -3490,12 +3500,8 @@ fn choose_available_loopback_port(preferred_port: Option<u16>) -> Result<PortSel
         }
     }
 
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|error| format!("failed to reserve an unused loopback port: {error}"))?;
-    let port = listener
-        .local_addr()
-        .map(|address| address.port())
-        .map_err(|error| format!("failed to inspect reserved loopback port: {error}"))?;
+    let port =
+        bind(0).map_err(|error| format!("failed to reserve an unused loopback port: {error}"))?;
     Ok(PortSelection {
         port,
         reused_preferred: false,
@@ -5785,7 +5791,7 @@ exit 23
     }
 
     #[test]
-    fn port_choice_prefers_a_free_port_and_falls_back_when_busy() {
+    fn port_choice_falls_back_when_the_preferred_port_is_busy() {
         let listener = match TcpListener::bind(("127.0.0.1", 0)) {
             Ok(listener) => listener,
             Err(error) => {
@@ -5801,12 +5807,40 @@ exit 23
             .expect("busy preferred port should fall back");
         assert!(!fallback.reused_preferred);
         assert_ne!(fallback.port, busy_port);
-        drop(listener);
+    }
 
-        let preferred = choose_available_loopback_port(Some(busy_port))
-            .expect("free preferred port should be reused");
-        assert_eq!(preferred.port, busy_port);
+    #[test]
+    fn port_choice_reuses_a_free_preferred_port() {
+        let mut tried = Vec::new();
+        let preferred = choose_loopback_port(Some(41_234), |port| {
+            tried.push(port);
+            Ok(port)
+        })
+        .expect("free preferred port should be reused");
+        assert_eq!(preferred.port, 41_234);
         assert!(preferred.reused_preferred);
+        assert_eq!(tried, [41_234]);
+    }
+
+    #[test]
+    fn port_choice_takes_any_free_port_when_the_preferred_one_is_taken() {
+        let mut tried = Vec::new();
+        let fallback = choose_loopback_port(Some(41_234), |port| {
+            tried.push(port);
+            match port {
+                0 => Ok(52_345),
+                _ => Err(std::io::ErrorKind::AddrInUse.into()),
+            }
+        })
+        .expect("taken preferred port should fall back");
+        assert_eq!(fallback.port, 52_345);
+        assert!(!fallback.reused_preferred);
+        assert_eq!(tried, [41_234, 0]);
+
+        let error =
+            choose_loopback_port(Some(41_234), |_| Err(std::io::ErrorKind::AddrInUse.into()))
+                .expect_err("no free port should be an error");
+        assert!(error.starts_with("failed to reserve an unused loopback port"));
     }
 
     #[test]
