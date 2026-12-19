@@ -23,6 +23,7 @@ export type PendingNewTurn = {
 };
 
 export type TurnState = {
+  chatDispatch?: ReturnType<typeof import("./chatDispatch.ts").createChatDispatch>;
   startedAt: number;
   chatErrorVisit?: number;
   pendingNewTurn: PendingNewTurn | null;

@@ -12,10 +12,137 @@ fn fixture(model: &str) -> (Storage, String) {
 }
 
 #[test]
-fn stop_without_a_turn_does_nothing() {
+fn stop_before_send_or_during_startup_ends_claude_and_codex_without_a_prompt() {
+    for kind in [AgentKind::Claude, AgentKind::Codex] {
+        for before_send in [true, false] {
+            let manager = AgentSessionManager::default();
+            let transport = FakeTransport::default();
+            let (model, lane, launch) = if kind == AgentKind::Claude {
+                (
+                    "sonnet",
+                    SessionLane::ClaudeSubscription,
+                    ConversationLaunch::default(),
+                )
+            } else {
+                (
+                    "gpt-5.6-sol",
+                    SessionLane::CodexChatGpt { proxied: true },
+                    ConversationLaunch {
+                        account_id: Some("pinned-account".into()),
+                        subscription_only: true,
+                        fresh_session: true,
+                        ..Default::default()
+                    },
+                )
+            };
+            let (storage, conversation) = fixture(model);
+            storage
+                .insert_message(NewMessage {
+                    conversation_id: &conversation,
+                    role: "user",
+                    content: "Prompt",
+                    model: Some(model),
+                    input_tokens: None,
+                    output_tokens: None,
+                    error: false,
+                    mentions: None,
+                })
+                .unwrap();
+            let startup = manager.conversation_startup.try_lock().unwrap();
+            let mut cx = Context::from_waker(Waker::noop());
+            let mut turn = std::pin::pin!(send(
+                &manager,
+                &transport,
+                &storage,
+                kind,
+                lane.clone(),
+                &conversation,
+                model,
+                "Prompt",
+                &launch,
+                None
+            ));
+            if !before_send {
+                assert!(turn.as_mut().poll(&mut cx).is_pending());
+            }
+            chat::chat_cancel_inner(&chat::ChatManager::default(), &manager, &conversation, None);
+            let Poll::Ready(Ok(reply)) = turn.as_mut().poll(&mut cx) else {
+                panic!("Stop waited for startup or returned an error")
+            };
+            assert!(reply.assistant_message.is_empty());
+            assert_eq!(
+                stored(&storage, &conversation),
+                vec![("user".into(), "Prompt".into(), false)]
+            );
+            assert_eq!(
+                *transport.events.lock().unwrap(),
+                vec![json!({"conversationId": conversation, "kind":"done"})]
+            );
+            drop(startup);
+            assert!(transport.connections.lock().unwrap().is_empty());
+
+            let mut next = std::pin::pin!(send(
+                &manager,
+                &transport,
+                &storage,
+                kind,
+                lane,
+                &conversation,
+                model,
+                "Next",
+                &launch,
+                None
+            ));
+            assert!(next.as_mut().poll(&mut cx).is_pending());
+            let connections = transport.connections.lock().unwrap();
+            let cli = &connections[0];
+            if kind == AgentKind::Claude {
+                assert_eq!(cli.receive()["message"]["content"][0]["text"], "Next");
+            } else {
+                cli.codex_startup(model, NATIVE_ID, false, false);
+                let request = cli.receive();
+                assert_eq!(request["method"], "turn/start");
+                assert_eq!(request["params"]["input"][0]["text"], "Next");
+            }
+            cli.empty();
+        }
+    }
+}
+
+#[test]
+fn expired_idle_stop_does_not_cancel_a_later_send() {
     let manager = AgentSessionManager::default();
-    chat::chat_cancel_inner(&chat::ChatManager::default(), &manager, "idle", None);
-    assert!(manager.sessions.lock().unwrap().is_empty());
+    let transport = FakeTransport::default();
+    let (storage, conversation) = fixture("sonnet");
+    chat::chat_cancel_inner(&chat::ChatManager::default(), &manager, &conversation, None);
+    *manager
+        .conversation_stops
+        .lock()
+        .unwrap()
+        .pending
+        .get_mut(&conversation)
+        .unwrap() -= EARLY_STOP_WINDOW;
+    let launch = ConversationLaunch::default();
+    let mut turn = std::pin::pin!(send(
+        &manager,
+        &transport,
+        &storage,
+        AgentKind::Claude,
+        SessionLane::ClaudeSubscription,
+        &conversation,
+        "sonnet",
+        "Later",
+        &launch,
+        None
+    ));
+    assert!(turn
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+        .is_pending());
+    assert_eq!(
+        transport.connections.lock().unwrap()[0].receive()["message"]["content"][0]["text"],
+        "Later"
+    );
 }
 
 #[test]

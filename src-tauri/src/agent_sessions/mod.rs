@@ -4463,8 +4463,35 @@ impl Drop for HandoffClaim {
     }
 }
 
+const EARLY_STOP_WINDOW: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+struct ConversationStops {
+    pending: HashMap<String, Instant>,
+    preparing: HashMap<String, tokio::sync::watch::Sender<bool>>,
+}
+
+impl ConversationStops {
+    fn prune(&mut self) {
+        self.pending
+            .retain(|_, at| at.elapsed() < EARLY_STOP_WINDOW);
+        self.preparing.retain(|_, stop| !stop.is_closed());
+    }
+
+    fn prepare(&mut self, id: &str) -> AgentSessionResult<tokio::sync::watch::Receiver<bool>> {
+        self.prune();
+        if self.preparing.contains_key(id) {
+            return Err("The conversation still has an active turn.".to_string());
+        }
+        let (stop, receiver) = tokio::sync::watch::channel(self.pending.remove(id).is_some());
+        self.preparing.insert(id.to_string(), stop);
+        Ok(receiver)
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct AgentSessionManager {
+    conversation_stops: Arc<Mutex<ConversationStops>>,
     terminal_account_limits: Arc<Mutex<HashMap<String, u64>>>,
     sessions: Arc<Mutex<HashMap<String, Arc<ManagedAgentSession>>>>,
     conversation_startup: Arc<tokio::sync::Mutex<()>>,
@@ -5254,13 +5281,37 @@ impl AgentSessionManager {
             self.ensure_no_active_handoff(conversation_id)?;
             None
         };
-        // A Stop of the handoff before its prompt reaches a session ends
-        // the send here. Nothing was sent, so nothing needs to stop.
+        let preparing = if handoff_claim.is_none() {
+            Some(
+                self.conversation_stops
+                    .lock()
+                    .expect("conversation stops lock poisoned")
+                    .prepare(conversation_id)?,
+            )
+        } else {
+            None
+        };
+        let finish_stop = || {
+            if handoff_claim.is_some() {
+                Err(transport.report_cancelled(conversation_id))
+            } else {
+                transport.finish_user_stop(
+                    storage,
+                    conversation_id,
+                    model,
+                    ponytail_mode,
+                    String::new(),
+                )
+            }
+        };
         let stopped_before_prompt = || {
             handoff_claim
                 .as_ref()
                 .is_some_and(HandoffClaim::cancel_requested)
         };
+        if preparing.as_ref().is_some_and(|stop| *stop.borrow()) {
+            return finish_stop();
+        }
         let app = transport.app();
         if app.is_some() {
             validate_conversation_agent(
@@ -5289,21 +5340,21 @@ impl AgentSessionManager {
         let stop = async {
             if let Some(claim) = &handoff_claim {
                 claim.cancelled().await;
-            } else {
-                std::future::pending::<()>().await;
+            } else if let Some(mut stop) = preparing.clone() {
+                let _ = stop.changed().await;
             }
         };
         tokio::pin!(stop);
         let startup_guard = tokio::select! {
             biased;
-            () = &mut stop => return Err(transport.report_cancelled(conversation_id)),
+            () = &mut stop => return finish_stop(),
             guard = self.conversation_startup.lock() => guard,
         };
         if handoff_backend.is_none() {
             self.ensure_no_active_handoff(conversation_id)?;
         }
         if stopped_before_prompt() {
-            return Err(transport.report_cancelled(conversation_id));
+            return finish_stop();
         }
         let conversation_sessions = self
             .sessions
@@ -5425,7 +5476,7 @@ impl AgentSessionManager {
                 if agent_kind == AgentKind::Claude {
                     let token = tokio::select! {
                         biased;
-                        () = &mut stop => return Err(transport.report_cancelled(conversation_id)),
+                        () = &mut stop => return finish_stop(),
                         result = claude::check_subscription_account(&account) => result.map_err(reject_candidate)?,
                     };
                     let fingerprint = claude_token_fingerprint(&token);
@@ -5471,7 +5522,7 @@ impl AgentSessionManager {
                     } else {
                         tokio::select! {
                             biased;
-                            () = &mut stop => return Err(transport.report_cancelled(conversation_id)),
+                            () = &mut stop => return finish_stop(),
                             result = session_proxy_context(agent_kind, &lane, sidecar) => result?,
                         }
                     };
@@ -5543,13 +5594,24 @@ impl AgentSessionManager {
             },
             prompt: text.to_string(),
         });
-        let (mut completion, mut user_stop) = managed.begin_conversation_turn(
-            conversation_id,
-            model,
-            preview_only || launch.restricts_billing(),
-            handoff,
-            automatic_source.map(|(_, stop)| stop),
-        )?;
+        // Serialize the last startup check and registration with Stop's lookup.
+        let (mut completion, mut user_stop) = {
+            let stops = self
+                .conversation_stops
+                .lock()
+                .expect("conversation stops lock poisoned");
+            if preparing.as_ref().is_some_and(|stop| *stop.borrow()) {
+                drop(stops);
+                return finish_stop();
+            }
+            managed.begin_conversation_turn(
+                conversation_id,
+                model,
+                preview_only || launch.restricts_billing(),
+                handoff,
+                automatic_source.map(|(_, stop)| stop),
+            )?
+        };
         if let Some(claim) = &handoff_claim {
             claim.attach(&managed);
         }
@@ -5594,7 +5656,7 @@ impl AgentSessionManager {
             let mut before_submit = user_stop.clone();
             let submitted = tokio::select! {
                 biased;
-                () = &mut stop => {
+                () = &mut stop, if handoff_claim.is_some() => {
                     return stop_handoff_turn(&transport, &managed, conversation_id, !reuse_live, completion).await;
                 }
                 Ok(()) = before_submit.changed() => Ok(()),
@@ -5717,9 +5779,25 @@ impl AgentSessionManager {
     }
 
     pub(crate) fn stop_conversation_message(&self, conversation_id: &str) {
+        let mut stops = self
+            .conversation_stops
+            .lock()
+            .expect("conversation stops lock poisoned");
         let Some(session) = self.active_gui_turn(conversation_id) else {
+            if self.ensure_no_active_handoff(conversation_id).is_err() {
+                return;
+            }
+            stops.prune();
+            if let Some(stop) = stops.preparing.get(conversation_id) {
+                stop.send_replace(true);
+            } else {
+                stops
+                    .pending
+                    .insert(conversation_id.to_string(), Instant::now());
+            }
             return;
         };
+        drop(stops);
         let mut bridge = session
             .conversation_turn
             .lock()
