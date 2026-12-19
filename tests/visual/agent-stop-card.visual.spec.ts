@@ -314,7 +314,16 @@ for (const theme of ["dark", "light"] as const) {
           }),
         )
         .toBe(0);
-      await expect(card(page)).toHaveScreenshot(`agent-stop-card-${theme}-${width}x${height}.png`);
+      // A locator screenshot first scrolls its element into view. A card
+      // taller than the transcript is never fully in view, so that scroll
+      // moves the transcript up, and the follow either takes it back to the
+      // end or keeps it, by how long ago the page last changed. The
+      // transcript itself is always in view: its screenshot moves nothing.
+      const shot =
+        height < 800
+          ? card(page).locator("xpath=ancestor::div[contains(@class, 'overflow-y-auto')][1]")
+          : card(page);
+      await expect(shot).toHaveScreenshot(`agent-stop-card-${theme}-${width}x${height}.png`);
     });
   }
 }
