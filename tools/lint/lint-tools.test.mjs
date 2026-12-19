@@ -256,6 +256,44 @@ test("publish-release runs on direct needs alone and still requires every one to
   }
 });
 
+// Runs the jq check of the Test gate on the given results of its needs.
+async function testGatePasses(event, results) {
+  const { execFileSync } = await import("node:child_process");
+  const { readFileSync } = await import("node:fs");
+  const workflow = readFileSync(join(root, ".github/workflows/build.yml"), "utf8");
+  const job = workflow.slice(workflow.indexOf("\n  required-test:\n"), workflow.indexOf("\n  test:\n"));
+  const program = /jq -e '\n([\s\S]+?)\n\s*' > \/dev\/null/.exec(job)?.[1];
+  assert.ok(program, "the Test gate checks its needs with jq -e");
+  const needs = Object.fromEntries(Object.entries(results).map(([job, result]) => [job, { result }]));
+  try {
+    execFileSync("jq", ["-e", program], { input: JSON.stringify(needs), env: { ...process.env, EVENT: event }, stdio: ["pipe", "ignore", "ignore"] });
+    return true;
+  } catch (error) {
+    if (error.status === 1 || error.status === 5) return false;
+    throw error;
+  }
+}
+
+test("the Test gate takes a skipped lint job only outside a pull request", async () => {
+  const lints = ["lint", "lint-tools", "knip", "deps", "lint-baseline"];
+  const allPassed = Object.fromEntries(["test", "frontend-checks", "lint-rust", ...lints].map((job) => [job, "success"]));
+  for (const event of ["pull_request", "push", "repository_dispatch"]) {
+    assert.equal(await testGatePasses(event, allPassed), true, `${event} passes when every job succeeds`);
+    for (const job of lints) {
+      for (const result of ["failure", "cancelled"]) {
+        assert.equal(await testGatePasses(event, { ...allPassed, [job]: result }), false, `${event} fails on ${job} ${result}`);
+      }
+      assert.equal(await testGatePasses(event, { ...allPassed, [job]: "skipped" }), event !== "pull_request", `${event} with ${job} skipped`);
+    }
+    for (const job of ["test", "frontend-checks", "lint-rust"]) {
+      assert.equal(await testGatePasses(event, { ...allPassed, [job]: "skipped" }), false, `${event} fails on ${job} skipped`);
+    }
+  }
+  const missingLint = { ...allPassed };
+  delete missingLint.lint;
+  assert.equal(await testGatePasses("push", missingLint), false, "a need left out of the list fails the gate");
+});
+
 // Runs the local `halv/held-activation-key` rule on one snippet.
 async function heldActivationMessages(code) {
   const { Linter } = await import("eslint");
