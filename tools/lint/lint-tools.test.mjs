@@ -187,6 +187,7 @@ test("held-activation-key flags an Enter or Space handler that ignores a held ke
     `function onKey(event) { if (event.key === " ") press(); }`,
     `function onKey(event) { if ("Enter" === event.key) go(); }`,
     `function onKey(event) { switch (event.key) { case "Enter": go(); break; } }`,
+    `function onKey(event) { if (event.key === "Enter" && event.target) go(); }`,
   ]) {
     const messages = await heldActivationMessages(code);
     assert.equal(messages.length, 1, code);
@@ -202,6 +203,8 @@ test("held-activation-key accepts the guard, a repeat check and other keys", asy
     `function onKey(event) { if (event.repeat) return; if (event.key === "Enter") submit(); }`,
     `function onKey(event) { if (event.key === "Escape") close(); if (event.key === "ArrowDown") next(); }`,
     `function pick(key) { return key === "Enter"; }`,
+    `function onKey(event) { if (event.key === "Enter" && event.shiftKey) back(); }`,
+    `function onKey(event) { if (event.metaKey && event.key === "Enter") submit(); }`,
   ]) {
     assert.deepEqual(await heldActivationMessages(code), [], code);
   }

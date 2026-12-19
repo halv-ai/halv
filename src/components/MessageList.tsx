@@ -642,7 +642,7 @@ export function MessageList({
       if (!READER_SCROLL_INPUTS.has(event.key)) return;
       const on = event.target instanceof Element ? event.target : null;
       if (on?.closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
-      if (event.key === " " && on?.closest("button, summary, a")) return;
+      if (event.code === "Space" && on?.closest("button, summary, a")) return;
       noteReaderScrollInput();
     };
     content.addEventListener(TASK_FIND_MOVED_EVENT, holdFoundPlace);

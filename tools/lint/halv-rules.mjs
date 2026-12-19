@@ -7,6 +7,16 @@ const GUARDS = new Set(["ignoreHeldActivation", "handleDialogKey"]);
 const isKeyMember = (node) =>
   node?.type === "MemberExpression" && !node.computed && node.property.type === "Identifier" && node.property.name === "key";
 
+const MODIFIERS = new Set(["shiftKey", "ctrlKey", "altKey", "metaKey"]);
+
+// Shift+Enter or Ctrl+Enter is a shortcut, not the press of a focused control.
+const isModified = (node) =>
+  node.parent?.type === "LogicalExpression" &&
+  node.parent.operator === "&&" &&
+  [node.parent.left, node.parent.right].some(
+    (side) => side.type === "MemberExpression" && !side.computed && side.property.type === "Identifier" && MODIFIERS.has(side.property.name),
+  );
+
 const isActivationLiteral = (node) => node?.type === "Literal" && ACTIVATION_KEYS.has(node.value);
 
 // A held Enter or Space is not a new press: the key that opened a dialog or
@@ -44,7 +54,7 @@ const heldActivationKey = {
       BinaryExpression(node) {
         if (!["===", "!==", "==", "!="].includes(node.operator)) return;
         if ((isKeyMember(node.left) && isActivationLiteral(node.right)) || (isKeyMember(node.right) && isActivationLiteral(node.left))) {
-          note(node);
+          if (!isModified(node)) note(node);
         }
       },
       SwitchStatement(node) {
