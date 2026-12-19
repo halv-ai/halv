@@ -67,7 +67,9 @@ function EnlargedImage({
   useEffect(() => closeRef.current?.focus(), []);
 
   return createPortal(
-    <AppDialogFrame labelledBy={titleId} onDismiss={onClose} restoreFocus>
+    // onClose gives the focus back at once. The frame's own restore runs a
+    // frame later and would move the focus again after a key or a blur.
+    <AppDialogFrame labelledBy={titleId} onDismiss={onClose} restoreFocus={false}>
       <div
         className="flex max-h-full max-w-full flex-col overflow-hidden rounded-xl border border-surface-border/35 bg-surface-panel shadow-2xl shadow-black/30"
         onKeyDown={(event) => {

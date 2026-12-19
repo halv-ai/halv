@@ -260,7 +260,10 @@ test("the tree fits a 375 px window with no horizontal scroll", async ({ page })
   await openVisualState(page, "project-tree-light", TREE_QUERY);
   await page.setViewportSize({ width: 375, height: 760 });
   const open = page.getByRole("button", { name: "Open conversation history" });
-  if (await open.isVisible()) await open.click();
+  // The shell collapses the sidebar when the media query changes, a moment
+  // after the resize. Wait for that, or the tree closes after it is checked.
+  await expect(open).toBeVisible();
+  await open.click();
   await expect(tree(page)).toBeVisible();
   await expect(sidebar(page)).toHaveCSS("position", "absolute");
   const overflow = await page.evaluate(() => {
