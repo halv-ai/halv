@@ -17,10 +17,19 @@ env:
   # GITHUB_TOKEN.
   RELEASE_REPOSITORY: ${{ github.repository }}
   RELEASE_NOTES: |
+    ## 1.7.0
+    - Stop now also works in the first moment after Send in a Claude Code or Codex conversation, before the turn has started: the turn ends at once, the message is not sent to the CLI and no reply comes in.
+    - A Stop that arrives just as a turn ends no longer cancels the next message you send or the next queued message.
+    - Pressing Stop right after the first Send of a new conversation no longer leaves an empty conversation in the sidebar. Your text goes back to the composer.
+    - Holding Escape after it closes a dialog, such as an enlarged image, no longer stops the running reply. A new press of Escape still stops it.
+    - Holding Enter on an image's Enlarge button now opens the image once, instead of opening and closing it again and again.
+    - After you quit and reopen Halv, a restored shell tab shows its number again, such as "Terminal 1", instead of "Terminal".
+    - Labs: HTML previews in replies. Run /labs-visual-replies, and a finished html code block in an assistant reply shows as a preview, with Visual and Source buttons to switch between the preview and the code. Previews are static: no scripts, no network requests and no links that leave the preview. A preview is at most 480 px tall and scrolls inside. HTML that cannot be shown safely stays as code.
+
     ## 1.6.2
     - F6 and Shift+F6 now move the keyboard focus between the window regions for everyone, with nothing to turn on in Labs: the Projects tree, the tabs, the main panel, the bottom terminal, the composer and the side panels. Each region remembers where its focus was. Both keys can be changed in the keyboard shortcuts panel.
     - Terminal apps that use F6 or Shift+F6, such as mc or htop: Halv now takes these keys before the terminal, so those apps no longer get them. To give them back to the terminal, unassign or change "Focus next region" and "Focus previous region" in the keyboard shortcuts panel, or run /labs-pane-nav to turn region navigation off.
-    - When you press Stop in a Claude Code or Codex conversation before your message reaches the CLI, the turn now ends at once instead of after 5 seconds, and the stopped message is not sent later.
+    - When you press Stop in a Claude Code or Codex conversation while the CLI is still starting or Halv is still preparing your message for it, the turn now ends at once instead of after 5 seconds, and the stopped message is not sent later. A Stop pressed in the first moment after Send, before the turn has started, is still missed and the reply comes in full; a later update fixes this.
     - An open Halv now checks for Labs features turned off remotely every 2 minutes also while its window is hidden or covered, so a turn-off reaches it within 5 minutes.
     - Holding Enter no longer runs a command palette entry more than once, sends again from the Agent sessions composer, or confirms a tab or conversation rename, the Diff reference field or the account rotation fields again. Closing an enlarged image gives the keyboard focus back to the image.
 
