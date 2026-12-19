@@ -1,0 +1,18 @@
+PR head ee555d5535ba5bbf238de179ca162c71b1d27e8e, native app, fresh HOME
+MobileConnect "Connect your phone" (status bar Connect phone, Enter):
+ opened, focus on panel; stops Close, Turn off Mobile, Done
+ Tab: Close -> Turn off Mobile -> Done -> Close -> Turn off Mobile
+ Shift+Tab: Close -> Done -> Turn off Mobile -> Close -> Done
+ with pairing offer: stops Close, Copy code, Turn off Mobile, Done
+ Tab: Close -> Copy code -> Turn off Mobile -> Done -> Close -> Copy code -> Turn off Mobile
+ Shift+Tab: Copy code -> Close -> Done -> Turn off Mobile -> Copy code -> Close -> Done
+ Tab held 30: Turn off Mobile (inside); Shift+Tab held 30: Done (inside)
+ Escape: closed, focus back on Connect phone, remote_pairing_cancel x1
+BriefSharing prompt "Send task briefs to Halv?" (signed in beta_free, taskRouting on, answer unset, launch via Claude Code launcher):
+ stops A:Learn more, Don't send, Allow; initial focus Allow
+ Tab: Learn more -> Don't send -> Allow -> Learn more -> Don't send
+ Shift+Tab: Learn more -> Allow -> Don't send -> Learn more -> Allow
+ Tab held 30: Learn more (inside)
+ Enter held on the launcher: 1 click on launcher, prompt opens during the hold, repeats on BODY x11 and on Allow x1 ignored, no preferences_set_brief_sharing, prompt stays open
+ fresh Enter / fresh Space on Allow: answers once (expected for a new press)
+Main b8fb7436 vs PR base e744a4b3: only VisualReply/visualReply/CI files changed; git merge-tree clean; GitHub MERGEABLE/CLEAN
