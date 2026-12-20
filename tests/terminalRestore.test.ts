@@ -593,6 +593,27 @@ test("resume restores the saved subscription lane", () => {
   });
 });
 
+for (const agentKind of ["gemini", "antigravity"] as const) {
+  test(`resume restores the signed-in ${agentKind} lane`, () => {
+    const googlePane: TerminalPaneState = {
+      ...pane,
+      agentKind,
+      laneKind: "custom",
+    };
+
+    assert.deepEqual(resumeLaneForTerminalPane(googlePane, []), {
+      kind: "custom",
+      env: [],
+    });
+  });
+}
+
+test("resume refuses a custom lane whose environment was not saved", () => {
+  const customPane: TerminalPaneState = { ...pane, laneKind: "custom" };
+
+  assert.equal(resumeLaneForTerminalPane(customPane, []), null);
+});
+
 test("resume restores an active saved credential profile", () => {
   const apiPane: TerminalPaneState = {
     ...pane,

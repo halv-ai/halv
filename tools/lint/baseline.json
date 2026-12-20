@@ -2620,17 +2620,6 @@
         "62a33eac3cdf6bf2": 1
       }
     },
-    "tests/visual/terminal-restore.visual.spec.ts": {
-      "@typescript-eslint/no-unsafe-assignment": {
-        "0c8b8f14a2ee9398": 1
-      },
-      "@typescript-eslint/no-unsafe-call": {
-        "759fe5fc32ad9368": 1
-      },
-      "@typescript-eslint/no-unsafe-member-access": {
-        "759fe5fc32ad9368": 1
-      }
-    },
     "tests/visual/terminalReplayProbe.tsx": {
       "@typescript-eslint/unbound-method": {
         "56c3b716ad381cc1": 1

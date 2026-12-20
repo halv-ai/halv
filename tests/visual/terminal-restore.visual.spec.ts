@@ -8,6 +8,15 @@ import { expect, test, type Page } from "@playwright/test";
 // latency so the historical race conditions stay covered.
 const HARNESS_URL = "/ux-audit.html?scenario=normal&ghostty=off&slow=1";
 
+type SavedTerminalPanel = {
+  panes?: {
+    cliSessionId?: string;
+    agentKind?: string;
+    laneKind?: string;
+    credentialProfileId?: string | null;
+  }[];
+};
+
 async function waitForHarnessApp(page: Page) {
   await page
     .locator(".group button", { hasText: "Audit agent refactor" })
@@ -102,6 +111,43 @@ test("pro terminals restore their split and resume after a relaunch", async ({
   });
 });
 
+for (const agentKind of ["gemini", "antigravity"] as const) {
+  test(`a saved ${agentKind} terminal resumes after a relaunch`, async ({ page }) => {
+    await page.goto(HARNESS_URL);
+    await openFixtureConversation(page);
+    await continueInTerminal(page);
+    await page.getByPlaceholder(/describe a task|message/i).first().fill(`${agentKind} relaunch`);
+    await page.getByRole("button", { name: "Send" }).first().click();
+    await expect(page.locator(".terminal-pane")).toHaveCount(1);
+    await page.waitForFunction(() => Object.keys(localStorage).some(key => {
+      if (!key.startsWith("ux-audit.terminal-restore:")) return false;
+      const panel = JSON.parse(localStorage.getItem(key) ?? "null") as SavedTerminalPanel | null;
+      return panel?.panes?.some(pane => pane.cliSessionId);
+    }));
+    // Google agents run on the custom lane, which the pane saves as such.
+    await page.evaluate((kind) => {
+      for (const key of Object.keys(localStorage)) {
+        if (!key.startsWith("ux-audit.terminal-restore:")) continue;
+        const panel = JSON.parse(localStorage.getItem(key) ?? "null") as SavedTerminalPanel | null;
+        for (const pane of panel?.panes ?? []) {
+          pane.agentKind = kind;
+          pane.laneKind = "custom";
+          pane.credentialProfileId = null;
+        }
+        localStorage.setItem(key, JSON.stringify(panel));
+      }
+    }, agentKind);
+
+    await page.reload();
+    await openFixtureConversation(page);
+    await expect(page.locator(".terminal-pane")).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.locator(".terminal-exit-card")).toHaveCount(0, { timeout: 20_000 });
+    await expect(
+      page.getByText("Reconnect this terminal lane before you resume the session."),
+    ).toHaveCount(0);
+  });
+}
+
 test("a launch failure preserves the saved conversation for retry", async ({ page }) => {
   await page.goto(HARNESS_URL);
   await openFixtureConversation(page);
@@ -111,8 +157,8 @@ test("a launch failure preserves the saved conversation for retry", async ({ pag
   await expect(page.locator(".terminal-pane")).toHaveCount(1);
   await page.waitForFunction(() => Object.keys(localStorage).some(key => {
     if (!key.startsWith("ux-audit.terminal-restore:")) return false;
-    const panel = JSON.parse(localStorage.getItem(key) ?? "null");
-    return panel?.panes?.some((pane: { cliSessionId?: string }) => pane.cliSessionId);
+    const panel = JSON.parse(localStorage.getItem(key) ?? "null") as SavedTerminalPanel | null;
+    return panel?.panes?.some(pane => pane.cliSessionId);
   }));
 
   await page.goto(`${HARNESS_URL}&failAgentLaunch=1`);
