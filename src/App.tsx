@@ -1297,9 +1297,14 @@ function App() {
   // A panel launched from the palette inherits its trigger when the search box disappears.
   useRestoreDialogFocus(commandPaletteOpen || keyboardShortcutsOpen || importSessions !== null);
   useRestoreDialogFocus(agentSessionsOpen);
-  const localEnvironmentsOpenerRef = useRef<HTMLElement | null>(null);
-  useRestoreDialogFocus(localEnvironmentsOpen, localEnvironmentsOpenerRef);
   const headerMenuRef = useRef<HTMLDetailsElement>(null);
+  const localEnvironmentsOpenerRef = useRef<HTMLElement | null>(null);
+  // The read behind Run › More can remove the last action, and Run with it.
+  const focusWorkspaceMenu = useCallback(
+    () => headerMenuRef.current?.querySelector("summary") ?? null,
+    [],
+  );
+  useRestoreDialogFocus(localEnvironmentsOpen, localEnvironmentsOpenerRef, focusWorkspaceMenu);
   const [onboardingPreference, setOnboardingPreference] =
     useState<OnboardingPreference>(readOnboardingPreference);
   const [welcomeSeen, setWelcomeSeen] = useState(readWelcomeSeen);

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openWorkspaceTabsWithShells, strip } from "./workspaceTabsProbe";
 
 type HeldWindow = typeof window & { releaseEnvironmentReads: () => void };
@@ -69,18 +69,46 @@ test("Local environments returns focus to its trigger when focus moved during th
   await expect(menu).toBeFocused();
 });
 
-test("Run › More › Local environments returns focus to More actions on Escape", async ({ page }) => {
+/** Opens the Run fixture with one shell tab, once the shell has taken the keys:
+ *  a shell that attaches later pulls the focus out of the Run menu. */
+async function openRunStrip(page: Page) {
   await page.addInitScript((path) => {
     localStorage.setItem("halv.localEnvironment.v2.1", path);
   }, ENVIRONMENT_FILE);
   await openWorkspaceTabsWithShells(page, "dark", "environments=1");
   await page.keyboard.press("Meta+t");
-  const more = strip(page).getByRole("button", { name: "More actions", exact: true });
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.closest(".terminal-pane") !== null))
+    .toBe(true);
+  return strip(page).getByRole("button", { name: "More actions", exact: true });
+}
+
+async function openConfigureFromMore(page: Page, more: Locator) {
   await more.press("Enter");
   await page.keyboard.press("ArrowUp");
   const configure = strip(page).getByRole("menuitem", { name: "Local environments…" });
   await expect(configure).toBeFocused();
   await configure.press("Enter");
+}
+
+/** Holds the next environment reads until the test releases them with no
+ *  environment, as when the selected file was deleted on disk. */
+async function holdEnvironmentReadsEmpty(page: Page) {
+  await page.evaluate(async () => {
+    const { ipc } = (await import("/src/ipc.ts")) as typeof import("../../src/ipc");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    (window as HeldWindow).releaseEnvironmentReads = release;
+    ipc.local.environmentList = async () => {
+      await held;
+      return [];
+    };
+  });
+}
+
+test("Run › More › Local environments returns focus to More actions on Escape", async ({ page }) => {
+  const more = await openRunStrip(page);
+  await openConfigureFromMore(page, more);
 
   const dialog = page.getByRole("dialog", { name: "Local environments", exact: true });
   await expect(dialog).toBeVisible();
@@ -88,4 +116,35 @@ test("Run › More › Local environments returns focus to More actions on Escap
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(more).toBeFocused();
+});
+
+test("Escape falls back to the workspace menu when the read removes the last Run action", async ({ page }) => {
+  const more = await openRunStrip(page);
+  await holdEnvironmentReadsEmpty(page);
+  await openConfigureFromMore(page, more);
+  await page.evaluate(() => (window as HeldWindow).releaseEnvironmentReads());
+
+  const dialog = page.getByRole("dialog", { name: "Local environments", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(more).toHaveCount(0);
+  await expect(dialog.locator(":focus")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByLabel("Workspace and application menu", { exact: true })).toBeFocused();
+});
+
+test("Escape returns to Commands when focus moved there before the read removed Run", async ({ page }) => {
+  const more = await openRunStrip(page);
+  await holdEnvironmentReadsEmpty(page);
+  await openConfigureFromMore(page, more);
+  const commands = page.getByRole("button", { name: "Commands", exact: true });
+  await commands.focus();
+  await page.evaluate(() => (window as HeldWindow).releaseEnvironmentReads());
+
+  const dialog = page.getByRole("dialog", { name: "Local environments", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(more).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(commands).toBeFocused();
 });

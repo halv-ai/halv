@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { useT } from "../i18n/runtime";
-import { handleDialogKey, wrapDialogTab } from "../keyboardGuards";
+import { focusFirstLive, handleDialogKey, wrapDialogTab } from "../keyboardGuards";
 import {
   acceptActiveDialog,
   cancelActiveDialog,
@@ -26,20 +26,24 @@ export function AppDialogHost() {
 }
 
 /** `openerRef` holds the trigger when the dialog opens after an async wait:
- *  by the time it renders, the focus may have moved elsewhere. */
+ *  by the time it renders, the focus may have moved elsewhere. The trigger can
+ *  also leave the page while the dialog is open, so the focus at open time and
+ *  then `fallback`, resolved when the dialog closes, take its place. */
 export function useRestoreDialogFocus(
   open: boolean,
   openerRef?: RefObject<HTMLElement | null>,
+  fallback?: () => HTMLElement | null,
 ) {
-  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const previousFocusRef = useRef<Array<HTMLElement | null>>([]);
   const dialogOpenRef = useRef(false);
 
   if (open && !dialogOpenRef.current) {
-    previousFocusRef.current =
-      openerRef?.current ??
-      (document.activeElement instanceof HTMLElement
+    const active =
+      document.activeElement instanceof HTMLElement
         ? document.activeElement
-        : null);
+        : null;
+    previousFocusRef.current = [openerRef?.current ?? null, active];
+    if (openerRef) openerRef.current = null;
     dialogOpenRef.current = true;
   }
 
@@ -49,9 +53,9 @@ export function useRestoreDialogFocus(
     }
     dialogOpenRef.current = false;
     const previousFocus = previousFocusRef.current;
-    previousFocusRef.current = null;
-    restoreFocusAfterFrame(previousFocus);
-  }, [open]);
+    previousFocusRef.current = [];
+    restoreFocusAfterFrame(previousFocus, fallback);
+  }, [open, fallback]);
 }
 
 // A closed dialog gives the focus back one frame later. The action it confirmed
@@ -59,12 +63,15 @@ export function useRestoreDialogFocus(
 // Remove worktree. That dialog keeps its focus. An action can also move the
 // focus on purpose, such as "Open in tab" of Agent sessions to its terminal,
 // so only a focus that the closed dialog dropped on the body comes back.
-function restoreFocusAfterFrame(previousFocus: HTMLElement | null) {
+function restoreFocusAfterFrame(
+  previousFocus: ReadonlyArray<HTMLElement | null>,
+  fallback?: () => HTMLElement | null,
+) {
   window.requestAnimationFrame(() => {
     const active = document.activeElement;
     if (active?.closest('[role="dialog"][aria-modal="true"]')) return;
     if (active && active !== document.body && active.isConnected) return;
-    previousFocus?.focus();
+    focusFirstLive([...previousFocus, fallback?.()], () => document.activeElement);
   });
 }
 
@@ -92,7 +99,7 @@ export function AppDialogFrame({
       return;
     }
     const previousFocus = previousFocusRef.current;
-    return () => restoreFocusAfterFrame(previousFocus);
+    return () => restoreFocusAfterFrame([previousFocus]);
   }, [restoreFocus]);
 
   return (

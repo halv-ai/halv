@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { focusFirstEnabled, ignoreHeldActivationAfterFocusMove, wrapDialogTab } from "../src/keyboardGuards.ts";
+import {
+  focusFirstEnabled,
+  focusFirstLive,
+  ignoreHeldActivationAfterFocusMove,
+  wrapDialogTab,
+} from "../src/keyboardGuards.ts";
 
 type KeyListener = (event: Pick<KeyboardEvent, "key" | "repeat" | "preventDefault" | "stopPropagation">) => void;
 
@@ -99,4 +104,21 @@ test("initial focus skips disabled controls and falls back to the dialog", () =>
   focusFirstEnabled([null, control("close", true)], dialog);
 
   assert.deepEqual(focused, ["new", "close", "dialog"]);
+});
+
+test("restored focus skips a trigger that left the page or refuses the focus", () => {
+  let active: unknown = null;
+  const target = (name: string, isConnected: boolean, takesFocus = true) => {
+    const node = { name, isConnected, focus: () => (takesFocus ? (active = node) : undefined) };
+    return node;
+  };
+  const detached = target("more", false);
+  const hidden = target("hidden", true, false);
+  const menu = target("menu", true);
+
+  assert.equal(focusFirstLive([detached, null, hidden, menu], () => active)?.name, "menu");
+  assert.equal(active, menu);
+  active = null;
+  assert.equal(focusFirstLive([detached, undefined], () => active), null);
+  assert.equal(active, null);
 });
