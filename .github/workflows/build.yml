@@ -17,6 +17,14 @@ env:
   # GITHUB_TOKEN.
   RELEASE_REPOSITORY: ${{ github.repository }}
   RELEASE_NOTES: |
+    ## 1.8.0
+    - Opening a Gemini or Antigravity conversation from the workspace "+" no longer fails with "conversation id, title, and model must be supplied together". The CLI starts as it should.
+    - Antigravity no longer closes at once when the conversation model is not on your plan, such as a Claude model on Free or Plus. Halv now passes the model to agy only when "agy models" lists it; otherwise agy starts with its own default model.
+    - The share savings receipt now fits small windows: the title, the close button and the footer buttons stay on screen, and the body scrolls when it does not fit. Tab and Shift+Tab now stay inside the receipt.
+    - Holding Enter or Space no longer presses a button again and again in the share savings receipt, the "Send task briefs to Halv?" prompt, the command palette, the keyboard shortcuts panel, Local environments, Agent sessions and Import sessions.
+    - Labs: HTML previews in replies now show in the app on macOS and Linux. A preview is as tall as its content, up to 480 px or 40% of the window height, whichever is smaller, and scrolls inside past that. HTML with nothing left to draw stays as code instead of a blank card.
+    - Labs: a read-only halv command line. Run /labs-halv-cli, then click Install halv command in Settings > System. "halv threads" lists your conversations, also while Halv is closed. "halv panes" and "halv status" show the open panes while Halv runs; they are not available on Windows yet. Add --json for output to use in scripts.
+
     ## 1.7.0
     - Stop now also works in the first moment after Send in a Claude Code or Codex conversation, before the turn has started: the turn ends at once, the message is not sent to the CLI and no reply comes in.
     - A Stop that arrives just as a turn ends no longer cancels the next message you send or the next queued message.
