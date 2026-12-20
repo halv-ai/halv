@@ -17,7 +17,7 @@ use std::{
     env,
     ffi::OsString,
     fs,
-    io::{BufRead, BufReader, Read},
+    io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{mpsc, Arc},
@@ -504,7 +504,7 @@ fn list_antigravity_models(binary: &Path, timeout: Duration) -> Option<HashSet<S
         .stderr(Stdio::null());
     host_env::apply_to_command(&mut command);
     crate::process::hide_console(&mut command);
-    let mut child = command.spawn().ok()?;
+    let mut child = spawn_retrying_busy(&mut command)?;
     let stdout = child.stdout.take()?;
     // A reader thread keeps a full pipe from stalling agy. A child that agy
     // leaves behind may hold the pipe open, so the result is awaited with a
@@ -538,14 +538,50 @@ fn list_antigravity_models(binary: &Path, timeout: Duration) -> Option<HashSet<S
     (!models.is_empty()).then_some(models)
 }
 
-/// Collects every word of the `agy models` text that looks like a model slug.
-/// The format is not documented, so a table, a list or JSON all work.
+// On Linux, a fork in another thread can still hold a just-written agy open
+// for writing until it execs, and the spawn fails with "Text file busy".
+fn spawn_retrying_busy(command: &mut Command) -> Option<Child> {
+    for _ in 0..20 {
+        match command.spawn() {
+            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            result => return result.ok(),
+        }
+    }
+    None
+}
+
+/// Warms the `agy models` list on a blocking thread, so a launch from async
+/// code reads the cached list instead of running agy on a runtime thread.
+pub(super) async fn warm_antigravity_models() {
+    let _ = tauri::async_runtime::spawn_blocking(|| {
+        if let Some(binary) = find_binary(GoogleCli::Antigravity) {
+            antigravity_models(&binary);
+        }
+    })
+    .await;
+}
+
+/// Reads the slug at the start of each `agy models` line, such as
+/// `- gemini-3.8-flash-high Gemini 3.8 Flash (High)`. A slug later in a line
+/// is prose, for example an error that agy prints with exit code 0.
 fn parse_antigravity_models(text: &str) -> HashSet<String> {
     strip_ansi(text)
-        .split(|character: char| {
-            !(character.is_ascii_alphanumeric() || matches!(character, '-' | '.' | '_'))
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim_start();
+            let line = line
+                .strip_prefix(['-', '*', '•'])
+                .map_or(line, str::trim_start);
+            line.split_whitespace().next()
         })
-        .filter(|word| is_antigravity_slug(word))
+        .filter(|word| {
+            is_antigravity_slug(word)
+                && word.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || matches!(character, '-' | '.' | '_')
+                })
+        })
         .map(str::to_string)
         .collect()
 }
@@ -1409,26 +1445,36 @@ mod tests {
         assert_eq!(antigravity_model("gemini-helium", || None), None);
     }
 
-    #[test]
-    fn agy_models_parsing_reads_tables_lists_and_json() {
-        let table = "\u{1b}[1mMODEL\u{1b}[0m            EFFORT\n\
-                     \u{1b}[32mgemini-helium\u{1b}[0m    low, medium, high, xhigh\n\
-                     claude-sonnet-5-5 (default)\n";
-        let json = r#"[{"id":"gemini-4-neon"},{"id":"gpt-oss-120b"}]"#;
-        let mut models = parse_antigravity_models(table)
-            .into_iter()
-            .chain(parse_antigravity_models(json))
-            .collect::<Vec<_>>();
+    fn sorted(models: HashSet<String>) -> Vec<String> {
+        let mut models = models.into_iter().collect::<Vec<_>>();
         models.sort();
+        models
+    }
+
+    #[test]
+    fn agy_models_parsing_reads_the_first_token_of_each_line() {
+        let list = "Available models:\n\
+                    - gemini-3.8-flash-high Gemini 3.8 Flash (High)\n\
+                    \u{1b}[32m- claude-sonnet-5-5\u{1b}[0m Claude Sonnet 5.5 (default), like gemini-helium\n\
+                    \x20 * gpt-oss-120b GPT-OSS 120B\n\
+                    gemini-4-neon\n";
         assert_eq!(
-            models,
+            sorted(parse_antigravity_models(list)),
             [
                 "claude-sonnet-5-5",
+                "gemini-3.8-flash-high",
                 "gemini-4-neon",
-                "gemini-helium",
                 "gpt-oss-120b"
             ]
         );
+    }
+
+    #[test]
+    fn agy_models_parsing_ignores_slugs_inside_an_error_message() {
+        let error = "Error: gemini-3.8-flash-high is not available on your plan.\n\
+                     Sign in again to use claude-opus-5-5 or gpt-oss-120b.\n\
+                     gemini-helium: unknown model\n";
+        assert!(parse_antigravity_models(error).is_empty());
     }
 
     #[cfg(unix)]
@@ -1477,6 +1523,21 @@ printf 'gemini-helium\ngemini-4-neon\n'"#,
         assert!(antigravity_launch_args(failing, "claude-opus-5-5").is_empty());
         let missing = directory.path.join("missing-agy");
         assert!(antigravity_launch_args(missing, "claude-opus-5-5").is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_models_with_exit_code_zero_and_an_error_lists_nothing() {
+        let directory = TestDirectory::new("agy-models-error");
+        let program = fake_agy(
+            &directory,
+            r#"echo "Error: you are signed out. Sign in to use gemini-helium or claude-opus-5-5.""#,
+        );
+        assert_eq!(
+            list_antigravity_models(&program, Duration::from_secs(3)),
+            None
+        );
+        assert!(antigravity_launch_args(program, "gemini-helium").is_empty());
     }
 
     #[cfg(unix)]
