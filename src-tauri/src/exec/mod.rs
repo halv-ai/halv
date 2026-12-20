@@ -3046,6 +3046,12 @@ fn run_shell_command_blocking(
     })
 }
 
+/// This system can sandbox commands, so `spawn_sandboxed_shell` runs them.
+#[cfg(test)]
+pub(crate) fn sandbox_available() -> bool {
+    !matches!(sandbox_platform(), SandboxPlatform::Unavailable(_))
+}
+
 /// Starts a shell line that runs until it exits, in the same sandbox as the
 /// commands of the native chat. `prepare` sets the folder, the environment
 /// and the pipes. Without a sandbox on this platform the line does not run,

@@ -1374,15 +1374,32 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn kill_stops_the_command_and_keeps_the_terminal_until_release() {
-        let base = project("terminal-kill");
-        let (mut state, late) = terminal_session(&base, CanonicalMode::SkipAll);
+        for mode in modes_that_run_commands() {
+            kill_and_release_in(mode);
+        }
+    }
+
+    /// Full access, plus a sandboxed mode where this system has a sandbox.
+    #[cfg(unix)]
+    fn modes_that_run_commands() -> Vec<CanonicalMode> {
+        let mut modes = vec![CanonicalMode::SkipAll];
+        if crate::exec::sandbox_available() {
+            modes.push(CanonicalMode::OnRequest);
+        }
+        modes
+    }
+
+    #[cfg(unix)]
+    fn kill_and_release_in(mode: CanonicalMode) {
+        let base = project(&format!("terminal-kill-{mode}"));
+        let (mut state, late) = terminal_session(&base, mode);
         let id = create(
             &mut state,
             json!({"sessionId":"abc","command":"echo started; sleep 30"}),
         );
         let deadline = Instant::now() + Duration::from_secs(5);
         while terminal_call(&mut state, "terminal/output", &id)["result"]["output"] != "started\n" {
-            assert!(Instant::now() < deadline, "no output");
+            assert!(Instant::now() < deadline, "{mode}: no output");
             thread::sleep(Duration::from_millis(10));
         }
         assert!(terminal_call(&mut state, "terminal/output", &id)["result"]
@@ -1393,7 +1410,7 @@ mod tests {
             json!({})
         );
         let (exit, events) = wait(&mut state, &late, &id);
-        assert_eq!(exit, json!({"exitCode":null,"signal":"SIGKILL"}));
+        assert_eq!(exit, json!({"exitCode":null,"signal":"SIGKILL"}), "{mode}");
         assert!(matches!(
             events.last(),
             Some(AgentEvent::CommandFinished { exit_code: None, signal: Some(signal), .. }) if signal == "SIGKILL"
@@ -1415,8 +1432,15 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn turning_the_flag_off_refuses_new_commands_and_kills_running_ones() {
-        let base = project("terminal-flag-live");
-        let (mut state, late) = terminal_session(&base, CanonicalMode::SkipAll);
+        for mode in modes_that_run_commands() {
+            flag_off_in(mode);
+        }
+    }
+
+    #[cfg(unix)]
+    fn flag_off_in(mode: CanonicalMode) {
+        let base = project(&format!("terminal-flag-live-{mode}"));
+        let (mut state, late) = terminal_session(&base, mode);
         let switch = flag(true);
         let AdapterState::Acp(inner) = &mut state else {
             unreachable!()
@@ -1427,7 +1451,7 @@ mod tests {
             json!({"sessionId":"abc","command":"echo before"}),
         );
         let (exit, _) = wait(&mut state, &late, &done);
-        assert_eq!(exit, json!({"exitCode":0,"signal":null}));
+        assert_eq!(exit, json!({"exitCode":0,"signal":null}), "{mode}");
         let running = create(
             &mut state,
             json!({"sessionId":"abc","command":"echo started; sleep 30"}),
@@ -1454,8 +1478,8 @@ mod tests {
         assert!(events.is_empty());
         // The running command dies with the flag, well before its 30 s.
         let (exit, _) = wait(&mut state, &late, &running);
-        assert!(exit["signal"].is_string(), "{exit}");
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(exit["signal"].is_string(), "{mode}: {exit}");
+        assert!(started.elapsed() < Duration::from_secs(5), "{mode}");
         // Both terminals can still be read and released.
         assert_eq!(
             terminal_call(&mut state, "terminal/output", &done)["result"]["output"],
@@ -1575,8 +1599,10 @@ mod tests {
                 fs::remove_dir_all(base).unwrap();
                 continue;
             }
-            // Without a sandbox on this system the command is refused.
+            // Without a sandbox on this system the command is refused. Where
+            // there is one (macOS, Linux with bubblewrap, as in CI) it must run.
             let Some(id) = reply["result"]["terminalId"].as_str().map(str::to_owned) else {
+                assert!(!crate::exec::sandbox_available(), "{mode}: {reply}");
                 assert_eq!(error_code(&reply), INTERNAL_ERROR, "{mode}: {reply}");
                 assert!(
                     reply["error"]["message"]

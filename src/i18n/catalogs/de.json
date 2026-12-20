@@ -1615,7 +1615,7 @@
   "Theme JSON": "Design als JSON",
   "Theme name": "Designname",
   "Turn agent notifications on your phone on or off.": "Schaltet Agentenbenachrichtigungen auf deinem Smartphone ein oder aus.",
-  "Turn commands for the experimental ACP agent on or off. They run in the same sandbox as chat commands. On reaches new ACP sessions; off also stops running commands.": "Befehle für den experimentellen ACP-Agenten ein- oder ausschalten. Sie laufen isoliert wie die Befehle im Chat. Einschalten gilt für neue ACP-Sitzungen, Ausschalten stoppt auch laufende Befehle.",
+  "ACP agent commands, in the chat sandbox. Off also stops running commands.": "Befehle für den ACP-Agenten, isoliert wie im Chat. Aus stoppt auch laufende Befehle.",
   "Turn custom themes on or off.": "Eigene Designs ein- oder ausschalten.",
   "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.": "Den experimentellen ACP-Agenten ein- oder ausschalten. Halv lehnt nur ab, wenn der Agent um Erlaubnis bittet, und im Standardmodus führt der Agent einige Befehle ohne Nachfrage aus.",
   "Undo rewind": "Zurückspulen rückgängig machen",
