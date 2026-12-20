@@ -15,7 +15,7 @@ test("an agy launch that drops an invalid conversation id tells the user and can
 
   await page.evaluate(async () => {
     const modulePath = "/src/harness/mock-ipc.ts";
-    const { emitHarnessEvent } = await import(modulePath);
+    const { emitHarnessEvent } = await import(modulePath) as typeof import("../../src/harness/mock-ipc.ts");
     await emitHarnessEvent("agent-resume-id-ignored", { sessionId: "pane-1" });
   });
   await expect(notice).toBeVisible();
