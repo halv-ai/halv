@@ -704,11 +704,11 @@ jobs:
         id: specs
         env:
           GH_TOKEN: ${{ github.token }}
-          COMPARE: ${{ github.repository }}/compare/${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}
-          RESTORE_PATHS: ^(src/(App\.tsx|terminal|workspace|agentSessions|accountRestart)[A-Za-z]*\.tsx?|src/components/(Terminal|Workspace)[A-Za-z]*\.tsx|src/harness/|src-tauri/src/(terminal_state|agent_sessions/)|tests/visual/(workspace-tab-restore|terminal-restore|workspaceTabsProbe|continueInTerminal))
+          FILES: ${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+          RESTORE_PATHS: ^(src/(App\.tsx|ipc\.ts|(terminal|workspace|agentSessions|accountRestart)[A-Za-z]*\.tsx?)|src/components/(Terminal|Workspace)[A-Za-z]*\.tsx|src/harness/|src-tauri/src/(terminal_state|agent_sessions/)|tests/visual/(workspace-tab-restore|terminal-restore|workspaceTabsProbe|continueInTerminal))
         run: |
           specs="tests/visual/agent-auto-continue.visual.spec.ts"
-          changed="$(gh api "repos/$COMPARE" --paginate --jq '.files[].filename')"
+          changed="$(gh api "repos/$FILES" --paginate --jq '.[].filename')"
           if grep -Eq "$RESTORE_PATHS" <<< "$changed"; then
             specs="$specs tests/visual/workspace-tab-restore.visual.spec.ts tests/visual/terminal-restore.visual.spec.ts"
           fi
