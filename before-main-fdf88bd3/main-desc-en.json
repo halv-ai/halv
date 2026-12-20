@@ -1,0 +1,9 @@
+{
+  "text": "Turn file access for the experimental ACP agent on or off. It stays inside the project. On reaches new ACP sessions; off also stops running ones.",
+  "descScrollWidth": 752,
+  "descClientWidth": 555,
+  "truncated": true,
+  "nameTruncated": false,
+  "descInsideDialog": true,
+  "spans": 2
+}

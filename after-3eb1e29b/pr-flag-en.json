@@ -1,0 +1,37 @@
+[
+  {
+    "step": "initial",
+    "snapshot": false,
+    "stored": null,
+    "lastIpc": null,
+    "ipcCalls": 0
+  },
+  {
+    "step": "after 1st run",
+    "snapshot": true,
+    "stored": true,
+    "lastIpc": {
+      "enabled": true
+    },
+    "ipcCalls": 1
+  },
+  {
+    "step": "after 2nd run",
+    "snapshot": false,
+    "stored": null,
+    "lastIpc": {
+      "enabled": false
+    },
+    "ipcCalls": 2
+  },
+  {
+    "step": "after 3rd run + reload",
+    "snapshot": false,
+    "stored": null,
+    "lastIpc": null,
+    "ipcCalls": 0
+  },
+  {
+    "consoleErrors": []
+  }
+]

@@ -1,0 +1,9 @@
+{
+  "text": "Ativar ou desativar o acesso a arquivos do agente ACP experimental. Ele fica dentro do projeto. Ligar vale para novas sessões ACP; desligar também para as que estão rodando.",
+  "descScrollWidth": 923,
+  "descClientWidth": 555,
+  "truncated": true,
+  "nameTruncated": false,
+  "descInsideDialog": true,
+  "spans": 2
+}

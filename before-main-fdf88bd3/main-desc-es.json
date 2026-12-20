@@ -1,0 +1,9 @@
+{
+  "text": "Activa o desactiva el acceso a archivos del agente ACP experimental. Se limita al proyecto. Activarlo se aplica a las nuevas sesiones de ACP; desactivarlo también detiene las que están en curso.",
+  "descScrollWidth": 1014,
+  "descClientWidth": 555,
+  "truncated": true,
+  "nameTruncated": false,
+  "descInsideDialog": true,
+  "spans": 2
+}
