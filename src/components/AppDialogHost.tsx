@@ -38,11 +38,10 @@ export function useRestoreDialogFocus(
   const dialogOpenRef = useRef(false);
 
   if (open && !dialogOpenRef.current) {
-    const active =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    previousFocusRef.current = [openerRef?.current ?? null, active];
+    previousFocusRef.current = [
+      focusCandidate(openerRef?.current ?? null),
+      focusCandidate(document.activeElement),
+    ];
     if (openerRef) openerRef.current = null;
     dialogOpenRef.current = true;
   }
@@ -56,6 +55,15 @@ export function useRestoreDialogFocus(
     previousFocusRef.current = [];
     restoreFocusAfterFrame(previousFocus, fallback);
   }, [open, fallback]);
+}
+
+// The body is where a lost focus ends up, not a place to give it back to:
+// it already holds the focus when the dialog closes, so it would stop the
+// search before the live fallback.
+function focusCandidate(element: Element | null): HTMLElement | null {
+  return element instanceof HTMLElement && element !== document.body
+    ? element
+    : null;
 }
 
 // A closed dialog gives the focus back one frame later. The action it confirmed

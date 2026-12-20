@@ -133,6 +133,22 @@ test("Escape falls back to the workspace menu when the read removes the last Run
   await expect(page.getByLabel("Workspace and application menu", { exact: true })).toBeFocused();
 });
 
+test("Escape falls back to the workspace menu when the focus was on the body as the read removed Run", async ({ page }) => {
+  const more = await openRunStrip(page);
+  await holdEnvironmentReadsEmpty(page);
+  await openConfigureFromMore(page, more);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  await page.evaluate(() => (window as HeldWindow).releaseEnvironmentReads());
+
+  const dialog = page.getByRole("dialog", { name: "Local environments", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(more).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByLabel("Workspace and application menu", { exact: true })).toBeFocused();
+});
+
 test("Escape returns to Commands when focus moved there before the read removed Run", async ({ page }) => {
   const more = await openRunStrip(page);
   await holdEnvironmentReadsEmpty(page);
