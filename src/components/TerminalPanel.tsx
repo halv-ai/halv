@@ -74,6 +74,7 @@ import {
   buildTerminalRestoreWritePayload,
   createTerminalPaneId,
   isTerminalResumeFailure,
+  paneCannotResumeWithoutCliSession,
   restoreTerminalPanel,
   restoredTerminalSession,
   resumeLaneForTerminalPane,
@@ -2177,6 +2178,11 @@ export function TerminalPanel({
     options: PaneLaunchOptions = {},
   ): Promise<TerminalSession> {
     if (pane.agentKind) {
+      if (!startFresh && paneCannotResumeWithoutCliSession(pane)) {
+        throw new Error(
+          t("Halv cannot tell which Antigravity conversation this terminal had, so it cannot resume it. The saved scrollback stays here. Select Start fresh to start a new conversation."),
+        );
+      }
       const lane =
         resumeLaneForTerminalPane(
           pane,
@@ -4130,7 +4136,8 @@ function TerminalLayoutRenderer(props: TerminalLayoutRendererProps) {
     const restoredPane = props.restoredPanes[paneId] ?? null;
     const resumeFallback = props.resumeFallbackPanes[paneId] ?? null;
     const startFreshPane =
-      restoredPane?.agentKind && restoredPane.cliSessionId
+      restoredPane?.agentKind &&
+      (restoredPane.cliSessionId || paneCannotResumeWithoutCliSession(restoredPane))
         ? restoredPane
         : resumeFallback;
     return (

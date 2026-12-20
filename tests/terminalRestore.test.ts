@@ -4,6 +4,7 @@ import test from "node:test";
 // @ts-expect-error Node's test runner needs the source extension.
 import {
   bindTerminalPaneSession,
+  paneCannotResumeWithoutCliSession,
   replaceTerminalSessionId,
   restoreTerminalPanel,
   restoreTerminalPanels,
@@ -607,6 +608,27 @@ for (const agentKind of ["gemini", "antigravity"] as const) {
     });
   });
 }
+
+test("an Antigravity pane without a saved CLI session cannot resume", () => {
+  const antigravityPane: TerminalPaneState = {
+    ...pane,
+    agentKind: "antigravity",
+    laneKind: "custom",
+    cliSessionId: null,
+  };
+
+  assert.equal(paneCannotResumeWithoutCliSession(antigravityPane), true);
+  assert.equal(
+    paneCannotResumeWithoutCliSession({ ...antigravityPane, cliSessionId: "agy-1" }),
+    false,
+  );
+  for (const agentKind of ["gemini", "claude"] as const) {
+    assert.equal(
+      paneCannotResumeWithoutCliSession({ ...antigravityPane, agentKind }),
+      false,
+    );
+  }
+});
 
 test("resume refuses a custom lane whose environment was not saved", () => {
   const customPane: TerminalPaneState = { ...pane, laneKind: "custom" };

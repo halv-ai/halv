@@ -430,6 +430,13 @@ export function resumeLaneForTerminalPane(
   }
 }
 
+// Halv cannot prove which Antigravity conversation an interactive pane owns,
+// so its pane saves no CLI session id. A Resume without one would replace the
+// saved conversation with a new one.
+export function paneCannotResumeWithoutCliSession(pane: TerminalPaneState) {
+  return pane.agentKind === "antigravity" && !pane.cliSessionId;
+}
+
 function launchesWithEmptyCustomLane(agentKind: AgentKind) {
   return agentKind === "gemini" || agentKind === "antigravity";
 }
