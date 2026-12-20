@@ -13,11 +13,28 @@ use std::{
     ffi::OsString,
     io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
+const TIMEOUT: Duration = Duration::from_secs(2);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const USAGE: &str = "Usage: halv [--data-dir <dir>] <panes|threads|status> [--json]\n       halv --help | -h | --version";
-const OFFLINE: &str = "Halv is not running. Open the Halv app (and turn on Labs › halv command line), then try again.";
+const USAGE: &str = "Usage: halv [--data-dir <dir>] <panes|threads|status> [--json]
+       halv --help | -h | --version
+
+Exit codes:
+  0  Success
+  1  Other error
+  2  Invalid arguments
+  3  Halv is not running
+  4  No Halv data
+  5  Halv is busy
+  6  Halv timed out
+  7  The halv command line is turned off";
+const OFFLINE: &str = "Halv is not running. Open the Halv app, then try again.";
+#[cfg(unix)]
+const DISABLED: &str = "The halv command line is turned off. Run /labs-halv-cli in Halv’s command palette to turn it on.";
+#[cfg(unix)]
+const BUSY: &str = "Halv is busy answering other halv commands. Try again in a moment.";
 
 fn require_main(webview: &tauri::Webview) -> Result<(), String> {
     if webview.label() == "main" {
@@ -205,13 +222,13 @@ fn table<const N: usize>(header: [&str; N], rows: impl Iterator<Item = [String; 
 }
 
 #[cfg(unix)]
-fn live(dir: &Path, status: bool, json: bool) -> io::Result<String> {
+fn live(dir: &Path, status: bool, json: bool, timeout: Duration) -> io::Result<String> {
     if status {
-        let mut report: Report = server::request(dir, "status")?;
+        let mut report: Report = server::request(dir, "status", timeout)?;
         report.cli_version = VERSION.into();
         return report.render(json);
     }
-    let result: Panes = server::request(dir, "panes")?;
+    let result: Panes = server::request(dir, "panes", timeout)?;
     if json {
         return Ok(serde_json::to_string(&result)?);
     }
@@ -233,7 +250,7 @@ fn live(dir: &Path, status: bool, json: bool) -> io::Result<String> {
 }
 
 #[cfg(not(unix))]
-fn live(_: &Path, _: bool, _: bool) -> io::Result<String> {
+fn live(_: &Path, _: bool, _: bool, _: Duration) -> io::Result<String> {
     Err(io::Error::other(
         "Live panes and status are not supported on Windows yet.",
     ))
@@ -243,6 +260,7 @@ fn run(
     args: impl Iterator<Item = OsString>,
     mut out: impl io::Write,
     mut err: impl io::Write,
+    timeout: Duration,
 ) -> i32 {
     let Some(args) = parse(args) else {
         let _ = writeln!(err, "{USAGE}");
@@ -269,13 +287,36 @@ fn run(
                 threads::read(&path, args.json)
             } else {
                 let status = command == Command::Status;
-                match live(&dir, status, args.json) {
+                match live(&dir, status, args.json, timeout) {
+                    #[cfg(unix)]
+                    Err(e) if e.kind() == io::ErrorKind::ResourceBusy => {
+                        let _ = writeln!(err, "{e}");
+                        return 5;
+                    }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        let _ = writeln!(
+                            err,
+                            "Halv did not answer within {} seconds. Try again in a moment.",
+                            TIMEOUT.as_secs()
+                        );
+                        return 6;
+                    }
                     Err(e)
                         if matches!(
                             e.kind(),
                             io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
                         ) =>
                     {
+                        #[cfg(unix)]
+                        if server::app_running(&dir) {
+                            let _ = writeln!(err, "{DISABLED}");
+                            return 7;
+                        }
                         if status {
                             if let Ok(report) = Report::new(None, &[]).render(args.json) {
                                 let _ = writeln!(out, "{report}");
@@ -299,5 +340,5 @@ fn run(
 }
 
 pub fn run_from_args(args: impl Iterator<Item = OsString>) -> i32 {
-    run(args, io::stdout().lock(), io::stderr().lock())
+    run(args, io::stdout().lock(), io::stderr().lock(), TIMEOUT)
 }

@@ -24,11 +24,19 @@ impl Drop for Temp {
 }
 
 pub(super) fn invoke(dir: &Path, args: &[&str]) -> (i32, String, String) {
+    invoke_with_timeout(dir, args, TIMEOUT)
+}
+
+pub(super) fn invoke_with_timeout(
+    dir: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> (i32, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let args = [OsString::from("--data-dir"), dir.as_os_str().to_owned()]
         .into_iter()
         .chain(args.iter().map(OsString::from));
-    let code = run(args, &mut out, &mut err);
+    let code = run(args, &mut out, &mut err, timeout);
     (
         code,
         String::from_utf8(out).unwrap(),
@@ -56,7 +64,10 @@ fn arguments() {
     }
     for name in ["--help", "-h", "--version"] {
         let mut out = Vec::new();
-        assert_eq!(run([name.into()].into_iter(), &mut out, io::sink()), 0);
+        assert_eq!(
+            run([name.into()].into_iter(), &mut out, io::sink(), TIMEOUT),
+            0
+        );
         assert!(String::from_utf8(out)
             .unwrap()
             .contains(if name == "--version" { VERSION } else { USAGE }));
@@ -76,7 +87,8 @@ fn arguments() {
             run(
                 args.split_whitespace().map(Into::into),
                 io::sink(),
-                &mut err
+                &mut err,
+                TIMEOUT,
             ),
             2
         );
