@@ -39,7 +39,7 @@ export function handleDialogKey(event: DialogKeyEvent, onCancel: () => void): bo
 }
 
 const dialogControls =
-  ':is(a[href], button, input, select, textarea, [tabindex]):not(:disabled, [hidden], [type="hidden"], [tabindex="-1"])';
+  ':is(a[href], button, input, select, textarea, summary, [tabindex]):not(:disabled, [hidden], [type="hidden"], [tabindex="-1"])';
 
 export function wrapDialogTab(
   event: Pick<KeyboardEvent, "key" | "shiftKey" | "preventDefault">,
@@ -49,13 +49,13 @@ export function wrapDialogTab(
   const { activeElement, defaultView } = container.ownerDocument;
   const controls = Array.from(container.querySelectorAll<HTMLElement>(dialogControls)).filter(
     (control) =>
-      !control.closest('[inert], [aria-hidden="true"]') &&
+      !control.closest('[inert], [aria-hidden="true"], details:not([open]) > :not(summary)') &&
       control.getClientRects().length > 0 &&
       defaultView?.getComputedStyle(control).visibility === "visible",
   );
   const first = controls[0];
   const last = controls[controls.length - 1];
-  if (!first || activeElement !== (event.shiftKey ? first : last)) {
+  if (!first || (activeElement !== container && activeElement !== (event.shiftKey ? first : last))) {
     return false;
   }
   event.preventDefault();

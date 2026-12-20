@@ -1,6 +1,6 @@
 /* Use the browser's focus-visible heuristic, including for editable fields.
    The terminal owns its cursor, helper textarea and accessibility layer. */
-body :focus-visible:not(.project-tree-item, .xterm, .xterm *),
+body :is(:focus-visible, [data-focus-restored]:focus):not(.project-tree-item, .xterm, .xterm *),
 .project-tree-item:focus-visible > .project-tree-row {
   outline: 2px solid rgb(var(--focus-ring, var(--accent)));
   outline-offset: 2px;
@@ -12,7 +12,7 @@ body :focus-visible:not(.project-tree-item, .xterm, .xterm *),
 }
 
 /* Keep dense rows and scrollable tabs from clipping their outlines. */
-body :focus-visible:is(
+body :is(:focus-visible, [data-focus-restored]:focus):is(
   .focus-inset,
   .agent-session-list-select,
   .diff-file-header,

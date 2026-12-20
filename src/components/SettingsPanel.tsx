@@ -10,7 +10,8 @@ import { isMacPlatform } from "../shortcuts.ts";
 import { featureFlagStore } from "../featureFlags";
 import { canManageBilling } from "../billingAvailability";
 import { ipc, type CliInstallStatus, type UnlistenFn } from "../ipc.ts";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { handleDialogKey, wrapDialogTab } from "../keyboardGuards";
 import { getVersion } from "@tauri-apps/api/app";
 import { appUpdateCommandErrorLabel } from "../appUpdater";
 import {
@@ -189,6 +190,21 @@ export function SettingsPanel({
   connectionsRequest = null,
 }: SettingsPanelProps) {
   const t = useT();
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const trigger = document.activeElement;
+    closeRef.current?.focus();
+    return () => {
+      window.requestAnimationFrame(() => {
+        if (document.activeElement === document.body && trigger instanceof HTMLElement) {
+          trigger.focus();
+        }
+      });
+    };
+  }, [open]);
+
   const allSettingsCategories = [
     {
       id: "account",
@@ -1735,6 +1751,10 @@ export function SettingsPanel({
         aria-labelledby="settings-title"
         aria-modal="true"
         className="settings-dialog flex w-full max-w-5xl flex-col overflow-hidden border-0 bg-surface-panel shadow-2xl shadow-[rgb(var(--shadow-color)/0.24)] sm:rounded-lg sm:border sm:border-surface-border/30"
+        onKeyDown={(event) => {
+          if (handleDialogKey(event, onClose)) return;
+          wrapDialogTab(event, event.currentTarget);
+        }}
         role="dialog"
         tabIndex={-1}
       >
@@ -1752,7 +1772,9 @@ export function SettingsPanel({
           </div>
           <button
             className="rounded-md border border-surface-border/30 px-3 py-2 text-sm text-content-secondary transition-colors duration-150 hover:bg-surface-raised hover:text-content-primary"
+            id="settings-close"
             onClick={onClose}
+            ref={closeRef}
             type="button"
           >
             {t("Close")}

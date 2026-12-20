@@ -729,14 +729,18 @@ function ApprovalDialog({
       // Wait for the pairing offer controls to disappear with the status update.
       window.requestAnimationFrame(() => {
         if (document.activeElement !== document.body) return;
-        if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
-          previousFocus.focus();
-        }
-        if (document.activeElement === document.body) {
-          document.getElementById("mobile-remote-switch")?.focus();
-        }
-        if (document.activeElement === document.body) {
-          document.querySelector<HTMLElement>('[aria-labelledby="settings-title"]')?.focus();
+        const targets = [
+          previousFocus,
+          document.getElementById("mobile-remote-switch"),
+          document.getElementById("settings-close"),
+        ];
+        for (const target of targets) {
+          if (!(target instanceof HTMLElement) || !target.isConnected || target.tabIndex < 0) continue;
+          target.focus();
+          if (document.activeElement !== target) continue;
+          target.dataset.focusRestored = "";
+          target.addEventListener("blur", () => delete target.dataset.focusRestored, { once: true });
+          break;
         }
         // The Enter that answered can still be down. Its repeat must not
         // click the restored control, such as the Mobile remote switch.
