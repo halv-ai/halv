@@ -8529,6 +8529,8 @@ impl SessionLauncher<'_> {
             prepared.resume_cli_session_id.as_deref(),
             &prepared.launch_spec,
         );
+        let watch_antigravity_conversation = prepared.agent_kind == AgentKind::Antigravity
+            && google::captures_antigravity_conversation(&prepared.launch_spec);
         let spawned_surface = match surface_mode {
             LaunchSurfaceMode::Embedded { cols, rows } => {
                 let terminals = self
@@ -8787,6 +8789,13 @@ impl SessionLauncher<'_> {
                 PathBuf::from(&session.cwd),
                 spawned_at,
                 codex_launch_home,
+            );
+        }
+        if watch_antigravity_conversation {
+            spawn_antigravity_conversation_watch(
+                self.app.clone(),
+                self.manager.clone(),
+                prepared.session_id.clone(),
             );
         }
         match surface_mode {
@@ -9315,6 +9324,55 @@ fn spawn_codex_session_discovery(
             thread::sleep(CODEX_DISCOVERY_INTERVAL);
         }
     });
+}
+
+const ANTIGRAVITY_STATE_INTERVAL: Duration = Duration::from_millis(750);
+
+/// Keeps the CLI session id of an agy pane on the conversation that the pane
+/// shows, as its title command reports it. The id changes when the user
+/// switches conversation inside agy, for example with /resume or /fork. An
+/// agy without the title command never writes the file, and the id stays.
+fn spawn_antigravity_conversation_watch(
+    app: AppHandle,
+    manager: AgentSessionManager,
+    session_id: String,
+) {
+    let path = google::antigravity_state_path(&session_id);
+    thread::spawn(move || {
+        let mut reported: Option<String> = None;
+        loop {
+            let Ok(session) = manager.get(&session_id) else {
+                break;
+            };
+            let finished = session.finished.load(Ordering::SeqCst);
+            let id = google::read_antigravity_conversation_id(&path);
+            if let Some(id) = id.filter(|id| reported.as_ref() != Some(id)) {
+                adopt_cli_session_id(&app, &session, &id);
+                reported = Some(id);
+            }
+            if finished {
+                break;
+            }
+            thread::sleep(ANTIGRAVITY_STATE_INTERVAL);
+        }
+        google::remove_antigravity_state(&path);
+    });
+}
+
+fn adopt_cli_session_id(app: &AppHandle, session: &ManagedAgentSession, id: &str) {
+    if session.snapshot().cli_session_id.as_deref() == Some(id) {
+        return;
+    }
+    session.set_cli_session_id(id);
+    session.persist(app);
+    let model = session.snapshot().model.unwrap_or_default();
+    session.emit(
+        app,
+        AgentEvent::SessionInit {
+            cli_session_id: id.to_string(),
+            model,
+        },
+    );
 }
 
 // The claim runs under the sessions lock so two concurrent Codex spawns in
