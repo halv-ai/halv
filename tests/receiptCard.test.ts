@@ -250,8 +250,10 @@ test("receipt invite pill keeps the longest code inside the pill in every langua
   const labels: Array<readonly [string, string]> = readdirSync(catalogDir)
     .filter((name) => name.endsWith(".json"))
     .map((name) => {
-      const catalog = JSON.parse(readFileSync(new URL(name, catalogDir), "utf8"));
-      return [name, catalog["Invite code"] as string] as const;
+      const catalog = JSON.parse(
+        readFileSync(new URL(name, catalogDir), "utf8"),
+      ) as Record<string, string>;
+      return [name, catalog["Invite code"]] as const;
     });
   labels.push(["en", "Invite code"]);
   assert.equal(labels.length, 11);
