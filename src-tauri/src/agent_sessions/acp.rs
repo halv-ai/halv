@@ -288,11 +288,11 @@ fn stream_owner(name: &str) -> &str {
 }
 
 /// A colon past the drive letter names an NTFS alternate data stream, which
-/// would write somewhere other than the file the agent named.
+/// would write somewhere other than the file the agent named. The whole string
+/// is checked: on Windows `a:hidden` parses as the drive `A:`, so no component
+/// would hold the colon. A path relative to the project never has a drive.
 fn names_ntfs_stream(relative: &Path) -> bool {
-    relative
-        .components()
-        .any(|c| matches!(c, Component::Normal(name) if name.to_string_lossy().contains(':')))
+    relative.as_os_str().to_string_lossy().contains(':')
 }
 
 /// A file name as a case-insensitive file system may match it. APFS and NTFS
@@ -1029,7 +1029,12 @@ mod tests {
         ] {
             assert_eq!(stream_owner(name), owner, "{name}");
         }
-        for relative in ["notes.txt:hidden", "docs/a:b/c.md", "src/main.rs::$DATA"] {
+        for relative in [
+            "notes.txt:hidden",
+            "docs/a:b/c.md",
+            "src/main.rs::$DATA",
+            "a:hidden",
+        ] {
             assert!(names_ntfs_stream(Path::new(relative)), "{relative}");
         }
         assert!(!names_ntfs_stream(Path::new("docs/notes.txt")));
@@ -1060,15 +1065,20 @@ mod tests {
         let base = project("ntfs-stream");
         let mut state = fs_session(&base, true, CanonicalMode::SkipAll);
         let file = base.join("project/src/main.rs");
-        let stream = base.join("project/src/main.rs:hidden");
-        let (reply, events) = call(
-            &mut state,
-            "fs/write_text_file",
-            json!({"sessionId":"abc","path":stream,"content":"x"}),
-        );
-        assert_eq!(error_code(&reply), INVALID_PARAMS, "{reply}");
-        assert!(events.is_empty());
+        // `a:hidden` is a stream of a root file `a`; as a relative path,
+        // Windows reads it as the drive `A:`.
+        for relative in ["src/main.rs:hidden", "a:hidden"] {
+            let stream = base.join("project").join(relative);
+            let (reply, events) = call(
+                &mut state,
+                "fs/write_text_file",
+                json!({"sessionId":"abc","path":stream,"content":"x"}),
+            );
+            assert_eq!(error_code(&reply), INVALID_PARAMS, "{relative}: {reply}");
+            assert!(events.is_empty(), "{relative}");
+        }
         assert_eq!(fs::read_to_string(&file).unwrap(), MAIN_RS);
+        assert!(!base.join("project/a").exists());
         fs::remove_dir_all(base).unwrap();
     }
 
