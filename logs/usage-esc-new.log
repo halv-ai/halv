@@ -1,0 +1,22 @@
+######## 2253m
+open[^Usage details]: {"error":"","result":{"dialogs":["Claude usage and accounts"],"focus":{"inDialog":true,"active":"Usage details"}}}
+== 2253m usage Escape
+{"error":"","result":{"active":"Claude usage: — | — | Claude · System default · sm","clicks":[],"opens":0,"closes":1,"ipc":[],"firstKeys":["Escape@Usage details"],"keydowns":1,"inDialog":false,"repeats":0,"dialogs":[],"focusIsTrigger":true}}
+open[^Usage details]: {"error":"","result":{"focus":{"inDialog":true,"active":"Usage details"},"dialogs":["Claude usage and accounts"]}}
+== 2253m usage new Enter on /^Usage details/
+{"error":"","result":{"dialogs":["Savings"],"current":"› main … quick reply 1 4m … quick reply 2 4m … quick reply 3","log":["Enter@Usage details","click@Usage details","…","Enter@Usage details","click@Usage details"],"focus":{"inDialog":false,"active":"BODY"},"queue":"Needs you · 3 ⌘⇧U quick reply "}}
+open[^Manage accounts]: {"error":"","result":{"focus":{"inDialog":true,"active":"Manage accounts…"},"dialogs":["Savings","Claude usage and accounts"]}}
+== 2253m usage new Space on /^Manage accounts/
+{"error":"","result":{"dialogs":["Settings"],"current":"› main … quick reply 1 4m … quick reply 2 4m … quick reply 3","focus":{"inDialog":false,"active":"BODY"},"log":[" @Manage account","click@Manage account","…"," @Manage account","click@Manage account"],"queue":"Needs you · 3 ⌘⇧U quick reply "}}
+{"error":"","result":{"dialogs":["Settings"],"btns":["Close tab quick reply 1 | Close tab quick reply 1 · ⌘W","Close tab quick reply 2 | Close tab quick reply 2 · ⌘W","Close tab quick reply 3 | Close tab quick reply 3 · ⌘W","Close tab quick reply 4 | Close tab quick reply 4 · ⌘W","Close tab quick reply 10 | Close tab quick reply 10 · ⌘W","Close tab quick reply 11 | Close tab quick reply 11 · ⌘W"]}}
+######## 2253
+open[^Usage details]: {"error":"","result":{"focus":{"inDialog":true,"active":"Usage details"},"dialogs":["Claude usage and accounts"]}}
+== 2253 usage Escape
+{"error":"","result":{"closes":1,"ipc":[],"clicks":[],"active":"Claude usage: — | — | Claude · System default · sm","firstKeys":["Escape@Usage details"],"opens":0,"keydowns":1,"inDialog":false,"repeats":0,"dialogs":[],"focusIsTrigger":true}}
+open[^Usage details]: {"error":"","result":{"dialogs":["Claude usage and accounts"],"focus":{"inDialog":true,"active":"Usage details"}}}
+== 2253 usage new Enter on /^Usage details/
+{"error":"","result":{"dialogs":["Savings"],"current":"› main … quick reply 1 5m … quick reply 2 5m … quick reply 3","focus":{"inDialog":false,"active":"BODY"},"log":["Enter@Usage details","click@Usage details","…","Enter@Usage details","click@Usage details"],"queue":"Needs you · 3 ⌘⇧U quick reply "}}
+open[^Manage accounts]: {"error":"","result":{"dialogs":["Savings","Claude usage and accounts"],"focus":{"inDialog":true,"active":"Manage accounts…"}}}
+== 2253 usage new Space on /^Manage accounts/
+{"error":"","result":{"dialogs":["Settings"],"current":"› main … quick reply 1 5m … quick reply 2 5m … quick reply 3","focus":{"inDialog":false,"active":"BODY"},"queue":"Needs you · 3 ⌘⇧U quick reply ","log":[" @Manage account","click@Manage account","…"," @Manage account","click@Manage account"]}}
+{"error":"","result":{"dialogs":["Settings"],"btns":["Close tab quick reply 1 | Close tab quick reply 1 · ⌘W","Close tab quick reply 2 | Close tab quick reply 2 · ⌘W","Close tab quick reply 3 | Close tab quick reply 3 · ⌘W","Close tab quick reply 4 | Close tab quick reply 4 · ⌘W","Close tab quick reply 10 | Close tab quick reply 10 · ⌘W","Settings"]}}

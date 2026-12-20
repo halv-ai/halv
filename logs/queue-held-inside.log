@@ -1,0 +1,28 @@
+######## 2253m Space inside
+{"error":"","result":{"queue":5}}
+pre: {"error":"","result":{"active":"5 in queue | 5 in queue Oldest first quick reply 2","ipc":[],"opens":0,"closes":0,"clicks":[],"firstKeys":[],"keydowns":0,"inDialog":true,"repeats":0,"dialogs":["5 in queue"]}}
+mid: {"error":"","result":{"now":{"inDialog":true,"active":"quick reply 2 · Unviewed response | quick reply 2 "},"before":{"inDialog":true,"active":"5 in queue | 5 in queue Oldest first quick reply 2"},"dialogs":["5 in queue"]}}
+== 2253m hold-queue-space-inside (Space x30, mid-hold)
+{"error":"","result":{"closes":1,"clicks":["click@quick reply 2 "],"ipc":["agent_session_saved_totals {}"],"active":"Message | Describe a task for QA-A","opens":0,"firstKeys":[" @5 in queue | 5"," *@5 in queue | 5"," *@5 in queue | 5"],"keydowns":31,"inDialog":false,"repeats":30,"dialogs":[]}}
+after: {"error":"","result":{"dialogs":[],"current":"› main … quick reply 1 2m … quick reply 2 2m … quick reply 3","log":[" @5 in queue | 5"," *@5 in queue | 5"," *@5 in queue | 5"," *@5 in queue | 5","…"," *@quick reply 2 "," *@quick reply 2 ","click@quick reply 2 "],"queue":"Needs you · 4 ⌘⇧U quick reply ","focus":{"inDialog":false,"active":"Message | Describe a task for QA-A"}}}
+######## 2253m Enter inside
+{"error":"","result":{"queue":5}}
+pre: {"error":"","result":{"clicks":[],"ipc":[],"opens":0,"closes":0,"active":"5 in queue | 5 in queue Oldest first quick reply 3","firstKeys":[],"keydowns":0,"inDialog":true,"repeats":0,"dialogs":["5 in queue"]}}
+mid: {"error":"","result":{"dialogs":["5 in queue"],"now":{"inDialog":true,"active":"quick reply 3 · Unviewed response | quick reply 3 "},"before":{"inDialog":true,"active":"5 in queue | 5 in queue Oldest first quick reply 3"}}}
+== 2253m hold-queue-enter-inside (Enter x30, mid-hold)
+{"error":"","result":{"closes":1,"ipc":["agent_session_saved_totals {}"],"firstKeys":["Enter@5 in queue | 5","Enter*@5 in queue | 5","Enter*@5 in queue | 5"],"clicks":["click@quick reply 3 "],"opens":0,"active":"Message | Describe a task for QA-A","keydowns":31,"inDialog":false,"repeats":30,"dialogs":[]}}
+after: {"error":"","result":{"dialogs":[],"current":"› main … quick reply 1 2m … quick reply 2 2m … quick reply 3","focus":{"inDialog":false,"active":"Message | Describe a task for QA-A"},"log":["Enter@5 in queue | 5","Enter*@5 in queue | 5","Enter*@5 in queue | 5","Enter*@5 in queue | 5","…","Enter*@Message | Desc","Enter*@Message | Desc","Enter*@Message | Desc"],"queue":"Needs you · 4 ⌘⇧U quick reply "}}
+######## 2253 Space inside
+{"error":"","result":{"queue":5}}
+pre: {"error":"","result":{"active":"5 in queue | 5 in queue Oldest first quick reply 1","firstKeys":[],"opens":0,"closes":0,"clicks":[],"ipc":[],"keydowns":0,"inDialog":true,"repeats":0,"dialogs":["5 in queue"]}}
+mid: {"error":"","result":{"now":{"inDialog":true,"active":"quick reply 1 · Unviewed response | quick reply 1 "},"before":{"inDialog":true,"active":"5 in queue | 5 in queue Oldest first quick reply 1"},"dialogs":["5 in queue"]}}
+== 2253 hold-queue-space-inside (Space x30, mid-hold)
+{"error":"","result":{"clicks":[],"ipc":[],"closes":0,"firstKeys":[" @5 in queue | 5"," *@5 in queue | 5"," *@5 in queue | 5"],"opens":0,"active":"quick reply 1 · Unviewed response | quick reply 1 ","keydowns":31,"inDialog":true,"repeats":30,"dialogs":["5 in queue"]}}
+after: {"error":"","result":{"dialogs":["5 in queue"],"current":"› main … quick reply 1 3m … quick reply 2 3m … quick reply 3","log":[" @5 in queue | 5"," *@5 in queue | 5"," *@5 in queue | 5"," *@5 in queue | 5","…"," *@quick reply 1 "," *@quick reply 1 "," *@quick reply 1 "],"queue":"Needs you · 5 ⌘⇧U quick reply ","focus":{"inDialog":true,"active":"quick reply 1 · Unviewed response | quick reply 1 "}}}
+######## 2253 Enter inside
+{"error":"","result":{"queue":5}}
+pre: {"error":"","result":{"clicks":[],"ipc":[],"closes":0,"active":"5 in queue | 5 in queue Oldest first quick reply 1","firstKeys":[],"opens":0,"keydowns":0,"inDialog":true,"repeats":0,"dialogs":["5 in queue"]}}
+mid: {"error":"","result":{"now":{"inDialog":true,"active":"quick reply 1 · Unviewed response | quick reply 1 "},"dialogs":["5 in queue"],"before":{"inDialog":true,"active":"5 in queue | 5 in queue Oldest first quick reply 1"}}}
+== 2253 hold-queue-enter-inside (Enter x30, mid-hold)
+{"error":"","result":{"firstKeys":["Enter@5 in queue | 5","Enter*@5 in queue | 5","Enter*@5 in queue | 5"],"ipc":[],"opens":0,"closes":0,"clicks":[],"active":"quick reply 1 · Unviewed response | quick reply 1 ","keydowns":31,"inDialog":true,"repeats":30,"dialogs":["5 in queue"]}}
+after: {"error":"","result":{"dialogs":["5 in queue"],"current":"› main … quick reply 1 3m … quick reply 2 3m … quick reply 3","focus":{"inDialog":true,"active":"quick reply 1 · Unviewed response | quick reply 1 "},"queue":"Needs you · 5 ⌘⇧U quick reply ","log":["Enter@5 in queue | 5","Enter*@5 in queue | 5","Enter*@5 in queue | 5","Enter*@5 in queue | 5","…","Enter*@quick reply 1 ","Enter*@quick reply 1 ","Enter*@quick reply 1 "]}}

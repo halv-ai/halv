@@ -1,0 +1,38 @@
+######## 2253m
+pre: {"error":"","result":{"closes":0,"firstKeys":[],"opens":0,"clicks":[],"ipc":[],"active":"Claude usage: — | — | Claude · System default · sm","keydowns":0,"inDialog":false,"repeats":0,"dialogs":["3 in queue"]}}
+mid: {"error":"","result":{"now":{"inDialog":true,"active":"Usage details"},"dialogs":["Claude usage and accounts","3 in queue"],"before":{"inDialog":true,"active":"Claude usage and accounts | Claude 5h No activity "}}}
+== 2253m hold-usage-enter (Enter x30, mid-hold)
+{"error":"","result":{"closes":0,"active":"BODY","firstKeys":["Enter@Claude usage: ","click@Claude usage: ","Enter*@Claude usage a"],"opens":1,"clicks":["click@Claude usage: ","click@Usage details"],"ipc":[],"keydowns":31,"inDialog":false,"repeats":30,"dialogs":["Savings","3 in queue"]}}
+after: {"error":"","result":{"dialogs":["Savings","3 in queue"],"current":"› main … quick reply 1 3m … quick reply 2 3m … quick reply 3","log":["Enter@Claude usage: ","click@Claude usage: ","Enter*@Claude usage a","Enter*@Claude usage a","…","Enter*@BODY","Enter*@BODY","Enter*@BODY"],"queue":"Needs you · 3 ⌘⇧U quick reply ","focus":{"inDialog":false,"active":"BODY"}}}
+{"error":"","result":["Savings","3 in queue"]}
+pre: {"error":"","result":{"closes":0,"firstKeys":[],"active":"Claude usage and accounts | Claude 5h No activity ","clicks":[],"ipc":[],"opens":0,"keydowns":0,"inDialog":true,"repeats":0,"dialogs":["Savings","Claude usage and accounts","3 in queue"]}}
+mid: {"error":"","result":{"dialogs":["Savings","Claude usage and accounts","3 in queue"],"before":{"inDialog":true,"active":"Claude usage and accounts | Claude 5h No activity "},"now":{"inDialog":true,"active":"Usage details"}}}
+== 2253m hold-usage-enter-inside (Enter x30, mid-hold)
+{"error":"","result":{"clicks":["click@Usage details"],"active":"BODY","firstKeys":["Enter@Claude usage a","Enter*@Claude usage a","Enter*@Claude usage a"],"opens":0,"closes":1,"ipc":[],"keydowns":31,"inDialog":false,"repeats":30,"dialogs":["Savings","3 in queue"]}}
+after: {"error":"","result":{"dialogs":["Savings","3 in queue"],"current":"› main … quick reply 1 3m … quick reply 2 3m … quick reply 3","focus":{"inDialog":false,"active":"BODY"},"queue":"Needs you · 3 ⌘⇧U quick reply ","log":["Enter@Claude usage a","Enter*@Claude usage a","Enter*@Claude usage a","Enter*@Claude usage a","…","Enter*@BODY","Enter*@BODY","Enter*@BODY"]}}
+{"error":"","result":["Savings","3 in queue"]}
+pre: {"error":"","result":{"firstKeys":[],"closes":0,"opens":0,"ipc":[],"clicks":[],"active":"Claude usage and accounts | Claude 5h No activity ","keydowns":0,"inDialog":true,"repeats":0,"dialogs":["Savings","Claude usage and accounts","3 in queue"]}}
+mid: {"error":"","result":{"now":{"inDialog":true,"active":"Usage details"},"before":{"inDialog":true,"active":"Claude usage and accounts | Claude 5h No activity "},"dialogs":["Savings","Claude usage and accounts","3 in queue"]}}
+== 2253m hold-usage-space-inside (Space x30, mid-hold)
+{"error":"","result":{"closes":1,"clicks":["click@Usage details"],"opens":0,"firstKeys":[" @Claude usage a"," *@Claude usage a"," *@Claude usage a"],"ipc":[],"active":"BODY","keydowns":31,"inDialog":false,"repeats":30,"dialogs":["Savings","3 in queue"]}}
+after: {"error":"","result":{"dialogs":["Savings","3 in queue"],"current":"› main … quick reply 1 3m … quick reply 2 3m … quick reply 3","log":[" @Claude usage a"," *@Claude usage a"," *@Claude usage a"," *@Claude usage a","…"," *@Usage details"," *@Usage details","click@Usage details"],"queue":"Needs you · 3 ⌘⇧U quick reply ","focus":{"inDialog":false,"active":"BODY"}}}
+{"error":"","result":["Savings","3 in queue"]}
+######## 2253
+pre: {"error":"","result":{"firstKeys":[],"active":"Claude usage: — | — | Claude · System default · sm","ipc":[],"clicks":[],"closes":0,"opens":0,"keydowns":0,"inDialog":false,"repeats":0,"dialogs":["3 in queue"]}}
+mid: {"error":"","result":{"now":{"inDialog":true,"active":"Usage details"},"before":{"inDialog":true,"active":"Claude usage and accounts | Claude 5h No activity "},"dialogs":["Claude usage and accounts","3 in queue"]}}
+== 2253 hold-usage-enter (Enter x30, mid-hold)
+{"error":"","result":{"clicks":["click@Claude usage: "],"closes":0,"opens":1,"ipc":[],"active":"Usage details","firstKeys":["Enter@Claude usage: ","click@Claude usage: ","Enter*@Claude usage a"],"keydowns":31,"inDialog":true,"repeats":30,"dialogs":["Claude usage and accounts","3 in queue"]}}
+after: {"error":"","result":{"dialogs":["Claude usage and accounts","3 in queue"],"current":"› main … quick reply 1 4m … quick reply 2 4m … quick reply 3","log":["Enter@Claude usage: ","click@Claude usage: ","Enter*@Claude usage a","Enter*@Claude usage a","…","Enter*@Usage details","Enter*@Usage details","Enter*@Usage details"],"queue":"Needs you · 3 ⌘⇧U quick reply ","focus":{"inDialog":true,"active":"Usage details"}}}
+{"error":"","result":["Claude usage and accounts","3 in queue"]}
+pre: {"error":"","result":{"clicks":[],"ipc":[],"firstKeys":[],"active":"Claude usage and accounts | Claude 5h No activity ","opens":0,"closes":0,"keydowns":0,"inDialog":true,"repeats":0,"dialogs":["Claude usage and accounts","3 in queue"]}}
+mid: {"error":"","result":{"dialogs":["Claude usage and accounts","3 in queue"],"now":{"inDialog":true,"active":"Usage details"},"before":{"inDialog":true,"active":"Claude usage and accounts | Claude 5h No activity "}}}
+== 2253 hold-usage-enter-inside (Enter x30, mid-hold)
+{"error":"","result":{"firstKeys":["Enter@Claude usage a","Enter*@Claude usage a","Enter*@Claude usage a"],"active":"Usage details","ipc":[],"opens":0,"clicks":[],"closes":0,"keydowns":31,"inDialog":true,"repeats":30,"dialogs":["Claude usage and accounts","3 in queue"]}}
+after: {"error":"","result":{"dialogs":["Claude usage and accounts","3 in queue"],"current":"› main … quick reply 1 4m … quick reply 2 4m … quick reply 3","focus":{"inDialog":true,"active":"Usage details"},"log":["Enter@Claude usage a","Enter*@Claude usage a","Enter*@Claude usage a","Enter*@Claude usage a","…","Enter*@Usage details","Enter*@Usage details","Enter*@Usage details"],"queue":"Needs you · 3 ⌘⇧U quick reply "}}
+{"error":"","result":["Claude usage and accounts","3 in queue"]}
+pre: {"error":"","result":{"active":"Claude usage and accounts | Claude 5h No activity ","firstKeys":[],"clicks":[],"opens":0,"closes":0,"ipc":[],"keydowns":0,"inDialog":true,"repeats":0,"dialogs":["Claude usage and accounts","3 in queue"]}}
+mid: {"error":"","result":{"dialogs":["Claude usage and accounts","3 in queue"],"before":{"inDialog":true,"active":"Claude usage and accounts | Claude 5h No activity "},"now":{"inDialog":true,"active":"Usage details"}}}
+== 2253 hold-usage-space-inside (Space x30, mid-hold)
+{"error":"","result":{"clicks":[],"ipc":[],"active":"Usage details","closes":0,"firstKeys":[" @Claude usage a"," *@Claude usage a"," *@Claude usage a"],"opens":0,"keydowns":31,"inDialog":true,"repeats":30,"dialogs":["Claude usage and accounts","3 in queue"]}}
+after: {"error":"","result":{"dialogs":["Claude usage and accounts","3 in queue"],"current":"› main … quick reply 1 4m … quick reply 2 4m … quick reply 3","focus":{"inDialog":true,"active":"Usage details"},"queue":"Needs you · 3 ⌘⇧U quick reply ","log":[" @Claude usage a"," *@Claude usage a"," *@Claude usage a"," *@Claude usage a","…"," *@Usage details"," *@Usage details"," *@Usage details"]}}
+{"error":"","result":["Claude usage and accounts","3 in queue"]}

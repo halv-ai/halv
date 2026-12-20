@@ -1,0 +1,28 @@
+######## 2253m Enter
+{"error":"","result":{"queue":5}}
+pre: {"error":"","result":{"closes":0,"clicks":[],"opens":0,"ipc":[],"firstKeys":[],"active":"+2 more","keydowns":0,"inDialog":false,"repeats":0,"dialogs":[]}}
+mid: {"error":"","result":{"dialogs":["5 in queue"],"before":{"inDialog":true,"active":"5 in queue | 5 in queue Oldest first quick reply 1"},"now":{"inDialog":true,"active":"quick reply 1 · Unviewed response | quick reply 1 "}}}
+== 2253m hold-queue-enter (Enter x30, mid-hold)
+{"error":"","result":{"active":"Message | Describe a task for QA-A","ipc":["agent_session_saved_totals {}"],"opens":1,"closes":1,"firstKeys":["Enter@+2 more","click@+2 more","Enter*@5 in queue | 5"],"clicks":["click@+2 more","click@quick reply 1 "],"keydowns":31,"inDialog":false,"repeats":30,"dialogs":[]}}
+after: {"error":"","result":{"dialogs":[],"current":"› main … quick reply 1 1m … quick reply 2 1m … quick reply 3","focus":{"inDialog":false,"active":"Message | Describe a task for QA-A"},"queue":"Needs you · 4 ⌘⇧U quick reply ","log":["Enter@+2 more","click@+2 more","Enter*@5 in queue | 5","Enter*@5 in queue | 5","…","Enter*@Message | Desc","Enter*@Message | Desc","Enter*@Message | Desc"]}}
+######## 2253m Space
+{"error":"","result":{"queue":5}}
+pre: {"error":"","result":{"clicks":[],"firstKeys":[],"closes":0,"ipc":[],"active":"+2 more","opens":0,"keydowns":0,"inDialog":false,"repeats":0,"dialogs":[]}}
+mid: {"error":"","result":{"now":{"inDialog":false,"active":"+2 more"},"before":{"inDialog":false,"active":"+2 more"},"dialogs":[]}}
+== 2253m hold-queue-space (Space x30, mid-hold)
+{"error":"","result":{"closes":0,"ipc":[],"opens":1,"firstKeys":[" @+2 more"," *@+2 more"," *@+2 more"],"active":"5 in queue | 5 in queue Oldest first quick reply 2","clicks":["click@+2 more"],"keydowns":31,"inDialog":true,"repeats":30,"dialogs":["5 in queue"]}}
+after: {"error":"","result":{"dialogs":["5 in queue"],"current":"› main … quick reply 1 1m … quick reply 2 1m … quick reply 3","log":[" @+2 more"," *@+2 more"," *@+2 more"," *@+2 more","…"," *@+2 more"," *@+2 more","click@+2 more"],"queue":"Needs you · 5 ⌘⇧U quick reply ","focus":{"inDialog":true,"active":"5 in queue | 5 in queue Oldest first quick reply 2"}}}
+######## 2253 Enter
+{"error":"","result":{"queue":5}}
+pre: {"error":"","result":{"firstKeys":[],"ipc":[],"opens":0,"active":"+2 more","closes":0,"clicks":[],"keydowns":0,"inDialog":false,"repeats":0,"dialogs":[]}}
+mid: {"error":"","result":{"now":{"inDialog":true,"active":"quick reply 1 · Unviewed response | quick reply 1 "},"dialogs":["5 in queue"],"before":{"inDialog":true,"active":"5 in queue | 5 in queue Oldest first quick reply 1"}}}
+== 2253 hold-queue-enter (Enter x30, mid-hold)
+{"error":"","result":{"clicks":["click@+2 more"],"closes":0,"opens":1,"ipc":[],"firstKeys":["Enter@+2 more","click@+2 more","Enter*@5 in queue | 5"],"active":"quick reply 1 · Unviewed response | quick reply 1 ","keydowns":31,"inDialog":true,"repeats":30,"dialogs":["5 in queue"]}}
+after: {"error":"","result":{"dialogs":["5 in queue"],"current":"› main … quick reply 1 2m … quick reply 2 2m … quick reply 3","log":["Enter@+2 more","click@+2 more","Enter*@5 in queue | 5","Enter*@5 in queue | 5","…","Enter*@quick reply 1 ","Enter*@quick reply 1 ","Enter*@quick reply 1 "],"queue":"Needs you · 5 ⌘⇧U quick reply ","focus":{"inDialog":true,"active":"quick reply 1 · Unviewed response | quick reply 1 "}}}
+######## 2253 Space
+{"error":"","result":{"queue":5}}
+pre: {"error":"","result":{"active":"+2 more","clicks":[],"opens":0,"ipc":[],"firstKeys":[],"closes":0,"keydowns":0,"inDialog":false,"repeats":0,"dialogs":["5 in queue"]}}
+mid: {"error":"","result":{"now":{"inDialog":true,"active":"quick reply 1 · Unviewed response | quick reply 1 "},"dialogs":["5 in queue"],"before":{"inDialog":false,"active":"+2 more"}}}
+== 2253 hold-queue-space (Space x30, mid-hold)
+{"error":"","result":{"active":"quick reply 1 · Unviewed response | quick reply 1 ","firstKeys":[" @+2 more"," *@+2 more"," *@+2 more"],"ipc":[],"closes":0,"clicks":[],"opens":0,"keydowns":31,"inDialog":true,"repeats":30,"dialogs":["5 in queue"]}}
+after: {"error":"","result":{"dialogs":["5 in queue"],"current":"› main … quick reply 1 2m … quick reply 2 2m … quick reply 3","log":[" @+2 more"," *@+2 more"," *@+2 more"," *@+2 more","…"," *@quick reply 1 "," *@quick reply 1 "," *@quick reply 1 "],"queue":"Needs you · 5 ⌘⇧U quick reply ","focus":{"inDialog":true,"active":"quick reply 1 · Unviewed response | quick reply 1 "}}}

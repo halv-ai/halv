@@ -1,0 +1,16 @@
+######## 2253m
+{"error":"","result":["started",{"cancelIpc":[],"stop":["Stop & revert","Stop response | Stop"],"interrupted":false,"blocks":2}]}
+{"error":"","result":["open (inside)",["Project switcher"],{"inDialog":true,"active":"QA-A \/private\/tmp\/hq2253mn\/QA-A | \/private\/tmp\/hq2"},{"cancelIpc":[],"interrupted":false,"blocks":2,"stop":["Stop & revert","Stop response | Stop"]}]}
+{"error":"","result":["after Escape (inside)",[],{"inDialog":false,"active":"BODY"},{"stop":[],"interrupted":false,"blocks":3,"cancelIpc":["chat_cancel"]}]}
+{"error":"","result":["open (trigger)",["Project switcher"],{"inDialog":false,"active":"Q PROJECT QA-A \/private\/tmp\/hq2253mn\/QA-A ^ | \/pri"},{"stop":[],"blocks":3,"cancelIpc":["chat_cancel"],"interrupted":false}]}
+{"error":"","result":["after Escape (trigger)",[],{"inDialog":false,"active":"Q PROJECT QA-A \/private\/tmp\/hq2253mn\/QA-A v | \/pri"},{"stop":[],"interrupted":false,"blocks":3,"cancelIpc":["chat_cancel"]}]}
+{"error":"","result":["before control",[],{"cancelIpc":["chat_cancel"],"blocks":3,"stop":[],"interrupted":false}]}
+{"error":"","result":["control: Escape with nothing open",[],{"stop":[],"blocks":3,"interrupted":false,"cancelIpc":["chat_cancel"]}]}
+######## 2253
+{"error":"","result":["started",{"cancelIpc":[],"blocks":2,"stop":["Stop & revert","Stop response | Stop"],"interrupted":false}]}
+{"error":"","result":["open (inside)",["Project switcher"],{"inDialog":true,"active":"QA-A \/private\/tmp\/hq2253n\/QA-A | \/private\/tmp\/hq22"},{"cancelIpc":[],"blocks":3,"stop":["Stop & revert","Stop response | Stop"],"interrupted":false}]}
+{"error":"","result":["after Escape (inside)",[],{"inDialog":false,"active":"BODY"},{"cancelIpc":[],"interrupted":false,"stop":["Stop & revert","Stop response | Stop"],"blocks":5}]}
+{"error":"","result":["open (trigger)",["Project switcher"],{"inDialog":false,"active":"Q PROJECT QA-A \/private\/tmp\/hq2253n\/QA-A ^ | \/priv"},{"stop":["Stop & revert","Stop response | Stop"],"interrupted":false,"blocks":6,"cancelIpc":[]}]}
+{"error":"","result":["after Escape (trigger)",[],{"inDialog":false,"active":"Q PROJECT QA-A \/private\/tmp\/hq2253n\/QA-A v | \/priv"},{"cancelIpc":[],"interrupted":false,"stop":["Stop & revert","Stop response | Stop"],"blocks":8}]}
+{"error":"","result":["before control",[],{"cancelIpc":[],"blocks":9,"interrupted":false,"stop":["Stop & revert","Stop response | Stop"]}]}
+{"error":"","result":["control: Escape with nothing open",[],{"cancelIpc":["chat_cancel"],"blocks":9,"stop":[],"interrupted":false}]}

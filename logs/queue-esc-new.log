@@ -1,0 +1,22 @@
+######## 2253m
+{"error":"","result":{"queue":5}}
+open[^quick reply]: {"error":"","result":{"dialogs":["5 in queue"],"focus":{"inDialog":true,"active":"quick reply 4 · Unviewed response | quick reply 4 "}}}
+== 2253m queue Escape
+{"error":"","result":{"clicks":[],"closes":1,"firstKeys":["Escape@quick reply 4 "],"ipc":[],"opens":0,"active":"+2 more","keydowns":1,"inDialog":false,"repeats":0,"focusIsTrigger":true,"dialogs":[]}}
+open[^quick reply]: {"error":"","result":{"focus":{"inDialog":true,"active":"quick reply 4 · Unviewed response | quick reply 4 "},"dialogs":["5 in queue"]}}
+== 2253m queue new Enter on /^quick reply/
+{"error":"","result":{"dialogs":[],"current":"› main … quick reply 1 3m … quick reply 2 3m … quick reply 3","focus":{"inDialog":false,"active":"Message | Describe a task for QA-A"},"queue":"Needs you · 4 ⌘⇧U quick reply ","log":["Enter@quick reply 4 ","click@quick reply 4 ","…","Enter@quick reply 4 ","click@quick reply 4 "]}}
+open[^Mark as read]: {"error":"","result":{"focus":{"inDialog":true,"active":"Mark as read | ✓ | Mark as read"},"dialogs":["4 in queue"]}}
+== 2253m queue new Space on /^Mark as read/
+{"error":"","result":{"dialogs":["3 in queue"],"current":"› main … quick reply 1 3m … quick reply 2 3m … quick reply 3","focus":{"inDialog":false,"active":"BODY"},"log":[" @Mark as read |","click@Mark as read |","…"," @Mark as read |","click@Mark as read |"],"queue":"Needs you · 3 ⌘⇧U quick reply "}}
+######## 2253
+{"error":"","result":{"queue":5}}
+open[^quick reply]: {"error":"","result":{"dialogs":["5 in queue"],"focus":{"inDialog":true,"active":"quick reply 1 · Unviewed response | quick reply 1 "}}}
+== 2253 queue Escape
+{"error":"","result":{"active":"+2 more","ipc":[],"opens":0,"firstKeys":["Escape@quick reply 1 "],"closes":1,"clicks":[],"keydowns":1,"inDialog":false,"repeats":0,"dialogs":[],"focusIsTrigger":true}}
+open[^quick reply]: {"error":"","result":{"focus":{"inDialog":true,"active":"quick reply 1 · Unviewed response | quick reply 1 "},"dialogs":["5 in queue"]}}
+== 2253 queue new Enter on /^quick reply/
+{"error":"","result":{"dialogs":[],"current":"› main … quick reply 1 4m … quick reply 2 4m … quick reply 3","focus":{"inDialog":false,"active":"Message | Describe a task for QA-A"},"log":["Enter@quick reply 1 ","click@quick reply 1 ","…","Enter@quick reply 1 ","click@quick reply 1 "],"queue":"Needs you · 4 ⌘⇧U quick reply "}}
+open[^Mark as read]: {"error":"","result":{"focus":{"inDialog":true,"active":"Mark as read | ✓ | Mark as read"},"dialogs":["4 in queue"]}}
+== 2253 queue new Space on /^Mark as read/
+{"error":"","result":{"dialogs":["3 in queue"],"current":"› main … quick reply 1 4m … quick reply 2 4m … quick reply 3","focus":{"inDialog":false,"active":"BODY"},"log":[" @Mark as read |","click@Mark as read |","…"," @Mark as read |","click@Mark as read |"],"queue":"Needs you · 3 ⌘⇧U quick reply "}}

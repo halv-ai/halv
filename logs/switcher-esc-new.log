@@ -1,0 +1,24 @@
+######## 2253m
+open[^QA-A]: {"error":"","result":{"focus":{"inDialog":true,"active":"QA-A \/private\/tmp\/hq2253mn\/QA-A | \/private\/tmp\/hq2"},"dialogs":["Project switcher"]}}
+== 2253m switcher Escape
+{"error":"","result":{"active":"BODY","closes":1,"opens":0,"firstKeys":["Escape@QA-A \/private\/"],"ipc":[],"clicks":[],"keydowns":1,"inDialog":false,"repeats":0,"focusIsTrigger":false,"dialogs":[]}}
+open[^QA-A]: {"error":"","result":{"focus":{"inDialog":true,"active":"QA-A \/private\/tmp\/hq2253mn\/QA-A | \/private\/tmp\/hq2"},"dialogs":["Project switcher"]}}
+== 2253m switcher new Enter on /^QA-A/
+{"error":"","result":{"dialogs":[],"current":"","focus":{"inDialog":false,"active":"BODY"},"queue":"","log":["Enter@QA-A \/private\/","click@QA-A \/private\/","…","Enter@QA-A \/private\/","click@QA-A \/private\/"]}}
+open[^— No project]: {"error":"","result":{"dialogs":["Project switcher"],"focus":{"inDialog":true,"active":"— No project Plain chat, without workspace tools"}}}
+== 2253m switcher new Space on /^— No project/
+{"error":"","result":{"dialogs":[],"current":"","log":[" @— No project P","click@— No project P","…"," @— No project P","click@— No project P"],"queue":"","focus":{"inDialog":false,"active":"BODY"}}}
+{"error":"","result":"— PROJECT No project Chat without worksp"}
+restore: {"error":"","result":{"dialogs":[],"project":"Q PROJECT QA-A \/private\/tmp\/hq2253mn\/QA-"}}
+######## 2253
+open[^QA-A]: {"error":"","result":{"dialogs":["Project switcher"],"focus":{"inDialog":true,"active":"QA-A \/private\/tmp\/hq2253n\/QA-A | \/private\/tmp\/hq22"}}}
+== 2253 switcher Escape
+{"error":"","result":{"closes":1,"clicks":[],"opens":0,"active":"BODY","firstKeys":["Escape@QA-A \/private\/"],"ipc":[],"keydowns":1,"inDialog":false,"repeats":0,"dialogs":[],"focusIsTrigger":false}}
+open[^QA-A]: {"error":"","result":{"focus":{"inDialog":true,"active":"QA-A \/private\/tmp\/hq2253n\/QA-A | \/private\/tmp\/hq22"},"dialogs":["Project switcher"]}}
+== 2253 switcher new Enter on /^QA-A/
+{"error":"","result":{"dialogs":[],"current":"","focus":{"inDialog":false,"active":"BODY"},"queue":"","log":["Enter@QA-A \/private\/","click@QA-A \/private\/","…","Enter@QA-A \/private\/","click@QA-A \/private\/"]}}
+open[^— No project]: {"error":"","result":{"focus":{"inDialog":true,"active":"— No project Plain chat, without workspace tools"},"dialogs":["Project switcher"]}}
+== 2253 switcher new Space on /^— No project/
+{"error":"","result":{"dialogs":[],"current":"","log":[" @— No project P","click@— No project P","…"," @— No project P","click@— No project P"],"queue":"","focus":{"inDialog":false,"active":"Message | Choose a project before using Agent tool"}}}
+{"error":"","result":"— PROJECT No project Chat without worksp"}
+restore: {"error":"","result":{"project":"Q PROJECT QA-A \/private\/tmp\/hq2253n\/QA-A","dialogs":[]}}

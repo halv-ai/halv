@@ -1,0 +1,7 @@
+tree of 64505eab47c0654c2de336aa8e354e133ef42b1d (git archive)
+scripts exit=0
+lint-tools exit=0
+i18n exit=0
+tsc exit=0
+lint exit=0
+DONE

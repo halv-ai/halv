@@ -1,0 +1,48 @@
+✔ an import into node_modules is named by its package (0.539041ms)
+✔ violations become baseline entries by file, rule and imported module (0.544833ms)
+✔ the import baseline has the form that the lint baseline guard reads (0.668ms)
+✔ the real rules refuse a cycle and each folder boundary (724.451292ms)
+✔ the real rules refuse a direct Tauri import in a component (1.43525ms)
+✔ CI checks the imports and guards their baseline (0.802209ms)
+✔ knip findings become baseline entries by file, kind and name (2.904583ms)
+✔ a moved export keeps its entry, and a new unused export is a new entry (0.670625ms)
+✔ the knip baseline has the form that the lint baseline guard reads (3.314583ms)
+✔ CI runs knip and guards its baseline (1.63ms)
+✔ the guard accepts the same baseline, a lower count and a dropped entry (4.009875ms)
+✔ the guard refuses a new file, a new rule and a raised count (0.432625ms)
+✔ the guard refuses a swapped violation even when the total goes down (0.281791ms)
+✔ the guard rejects a malformed baseline (1.258459ms)
+✔ a fingerprint follows the line text, not its position (0.510167ms)
+✔ an edited line with a recorded violation counts as a new violation (0.207792ms)
+✔ identical lines count each violation (0.22975ms)
+✔ parse errors, inline config comments and warnings are never recorded (0.128042ms)
+✔ the real config turns an eslint-disable comment into a problem (617.514417ms)
+✔ the guard command passes a shrinking baseline and fails a new entry (517.119667ms)
+✔ --shard reads i/n and refuses a part outside 1 to n (0.403209ms)
+✔ the shards lint every file exactly once, with about the same bytes each (0.369667ms)
+✔ a shard answers for the entries of its own files, and shard 1 for files that are gone (0.149ms)
+✔ the shard file list holds the files that the full lint finds (274.417167ms)
+✔ the shard file list matches the full lint on dotfiles, dot-folders and symlinks (16.460917ms)
+✔ a fresh lint finds the caller that a changed signature in another file breaks (3023.585ms)
+✔ CI lints every file again in all shards and keeps no lint results between runs (0.719459ms)
+✔ publish-release runs on direct needs alone and still requires every one to succeed (0.334334ms)
+✔ the Test gate fails when the event name is missing (10.399917ms)
+✔ the Test gate fails when the event name is empty (8.681583ms)
+✔ the Test gate takes a skipped lint job only outside a pull request (363.402625ms)
+✔ held-activation-key flags an Enter or Space handler that ignores a held key (6.315583ms)
+✔ held-activation-key accepts the guard, a repeat check and other keys (6.0845ms)
+✔ held-activation-key judges each function on its own (1.026083ms)
+✔ dialog-key-guard requires the dialog API even without an activation key check (12.586542ms)
+✔ dialog-key-guard accepts guarded panels and leaves nested controls alone (3.8435ms)
+✔ dialog-key-guard requires the guard in a dialog's Escape listener (2.356459ms)
+✔ dialog-key-guard accepts guarded listeners and Escape listeners outside dialogs (20.221083ms)
+✔ dialog-key-guard follows a dialog into portals, implicit returns, its parent and its file's hooks (2.449375ms)
+✔ dialog-key-guard leaves portals, parents and hooks without a dialog alone (1.864083ms)
+ℹ tests 40
+ℹ suites 0
+ℹ pass 40
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5089.1445

@@ -1,0 +1,21 @@
+
+Running 17 tests using 2 workers
+
+[1/17] tests/visual/popover-keys.visual.spec.ts:9:1 › held Enter and Space leave the attention queue popover open
+[2/17] tests/visual/dialog-keys.visual.spec.ts:6:1 › held Enter and Space leave the savings receipt open
+[3/17] tests/visual/dialog-keys.visual.spec.ts:18:1 › held Enter and Space leave the command palette open
+[4/17] tests/visual/popover-keys.visual.spec.ts:28:1 › held Enter and Space leave the project switcher open
+[5/17] tests/visual/dialog-keys.visual.spec.ts:34:1 › held Enter and Space leave the brief sharing question unanswered
+[6/17] tests/visual/popover-keys.visual.spec.ts:47:1 › held Enter and Space leave the plan usage popover open
+[7/17] tests/visual/dialog-keys.visual.spec.ts:59:1 › receipt sharing wraps Tab in both directions
+[8/17] tests/visual/dialog-keys.visual.spec.ts:82:1 › Tab stays in the receipt while publishing disables the focused action
+[9/17] tests/visual/dialog-keys.visual.spec.ts:108:1 › pairing restores focus to Settings when the Mobile switch is busy
+[10/17] tests/visual/dialog-keys.visual.spec.ts:145:3 › pairing returns focus to the previous control after Escape
+[11/17] tests/visual/dialog-keys.visual.spec.ts:145:3 › pairing returns focus to the previous control after Deny pairing
+[12/17] tests/visual/dialog-keys.visual.spec.ts:145:3 › pairing returns focus to the previous control after Allow pairing
+[13/17] tests/visual/dialog-keys.visual.spec.ts:145:3 › pairing returns focus to the Mobile switch after Allow pairing
+[14/17] tests/visual/dialog-keys.visual.spec.ts:172:3 › held Enter on Deny pairing leaves Mobile remote on
+[15/17] tests/visual/dialog-keys.visual.spec.ts:172:3 › held Enter on Allow pairing leaves Mobile remote on
+[16/17] tests/visual/dialog-keys.visual.spec.ts:200:1 › held Enter and Space leave Agent sessions open
+[17/17] tests/visual/dialog-keys.visual.spec.ts:214:1 › held Enter and Space leave Local environments open
+  17 passed (30.4s)
