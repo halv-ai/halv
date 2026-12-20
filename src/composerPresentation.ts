@@ -76,17 +76,22 @@ export function composerModeAccessLabel(chatMode: ChatMode): string | null {
   }
 }
 
+export function usesChatPlaceholder(chatMode: ChatMode, model?: string) {
+  return chatMode === "chat" && model !== "acp";
+}
+
 export function composerPlaceholder(
   workflowMode: WorkflowMode,
   chatMode: ChatMode,
   projectName: string | null,
+  model?: string,
 ) {
   if (workflowMode === "plan") {
     return projectName
       ? `Plan work in ${projectName} — no changes will be made`
       : "Describe what to plan — no changes will be made";
   }
-  if (chatMode === "chat") {
+  if (usesChatPlaceholder(chatMode, model)) {
     return projectName
       ? `Ask about ${projectName} — switch to Agent to use tools`
       : "Ask anything — choose a project to use repository tools";

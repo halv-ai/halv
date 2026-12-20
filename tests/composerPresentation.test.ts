@@ -158,3 +158,8 @@ test("primary action exposes actionable disabled reasons", () => {
     /restart-proxy/i,
   );
 });
+
+test("ACP chat uses the task placeholder because the agent can use tools", () => {
+  assert.equal(composerPlaceholder("default", "chat", "Halv", "acp"), "Describe a task for Halv");
+  assert.match(composerPlaceholder("default", "chat", "Halv", "codex"), /switch to Agent/);
+});

@@ -254,8 +254,40 @@ pub(super) struct ParsedTurn {
     pub pending_permissions: Vec<PendingPermission>,
 }
 
+pub(super) struct AdapterChild {
+    child: Child,
+    family: Option<crate::exec::ProcessFamily>,
+}
+
+impl AdapterChild {
+    fn terminate_family(&mut self) {
+        if let Some(family) = self.family.take() {
+            family.terminate();
+        }
+    }
+
+    pub(super) fn kill(&mut self) -> std::io::Result<()> {
+        self.terminate_family();
+        self.child.kill()
+    }
+
+    pub(super) fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        let status = self.child.try_wait()?;
+        if status.is_some() {
+            self.terminate_family();
+        }
+        Ok(status)
+    }
+
+    pub(super) fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        let status = self.child.wait()?;
+        self.terminate_family();
+        Ok(status)
+    }
+}
+
 pub(super) struct AdapterProcess {
-    pub child: Option<Child>,
+    pub child: Option<AdapterChild>,
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
@@ -275,12 +307,29 @@ impl AdapterProcess {
         let stderr = child.stderr.take();
         let pid = child.id();
         Ok(Self {
-            child: Some(child),
+            child: Some(AdapterChild {
+                child,
+                family: None,
+            }),
             stdin: Some(stdin),
             stdout: Some(stdout),
             stderr,
             pid,
         })
+    }
+
+    pub(super) fn track_family(&mut self) -> AgentSessionResult<()> {
+        let child = self.child.as_mut().expect("persistent adapter child");
+        match crate::exec::ProcessFamily::for_agent(&child.child) {
+            Ok(family) => {
+                child.family = Some(family);
+                Ok(())
+            }
+            Err(error) => {
+                self.stop();
+                Err(format!("failed to track agent process: {error}"))
+            }
+        }
     }
 
     pub(super) const fn deferred() -> Self {
@@ -301,7 +350,10 @@ impl AdapterProcess {
         let stderr = child.stderr.take();
         let pid = child.id();
         Ok(Self {
-            child: Some(child),
+            child: Some(AdapterChild {
+                child,
+                family: None,
+            }),
             stdin: None,
             stdout: Some(stdout),
             stderr,
@@ -311,7 +363,8 @@ impl AdapterProcess {
 
     pub(super) fn stop(&mut self) {
         if let Some(child) = &mut self.child {
-            stop_child(child);
+            let _ = child.kill();
+            let _ = child.wait();
         }
         self.child.take();
     }

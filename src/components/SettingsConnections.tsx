@@ -64,7 +64,7 @@ type Props = {
   logoutPending: boolean;
   onChatGptLogin: () => void;
   onChatGptLogout: () => void;
-  onConnectionsChanged: () => void;
+  onConnectionsChanged: (acpCommand?: string) => void;
   // The terminal list changed (the sidebar lists terminals).
   onTerminalSessionsChanged?: () => void;
   // A provider whose account sign-in starts when the probe is ready.
@@ -247,9 +247,9 @@ export function SettingsConnections(props: Props) {
               if (event.key === "Enter") event.currentTarget.blur();
             }}
             onBlur={() => {
-              void ipc.preferences.setAcpCommand({ acpCommand }).then(() => {
+              void ipc.preferences.setAcpCommand({ acpCommand }).then((saved) => {
                 setError(null);
-                props.onConnectionsChanged();
+                props.onConnectionsChanged(saved.acpCommand);
               }).catch((cause) => setError(String(cause)));
             }}
           />

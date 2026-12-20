@@ -3275,7 +3275,7 @@ fn set_fd_nonblocking(fd: std::os::fd::RawFd) {
 }
 
 #[cfg(unix)]
-fn configure_process_group(command: &mut Command) {
+pub(crate) fn configure_process_group(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     unsafe {
         command.pre_exec(|| {
@@ -3289,7 +3289,7 @@ fn configure_process_group(command: &mut Command) {
 }
 
 #[cfg(not(unix))]
-fn configure_process_group(_command: &mut Command) {}
+pub(crate) fn configure_process_group(_command: &mut Command) {}
 
 /// Stands in for the macOS Seatbelt tag. On Linux, bubblewrap ends the PID
 /// namespace of the command with its parent. Thus no other platform needs a
@@ -3304,7 +3304,7 @@ impl SandboxTag {
     }
 }
 
-struct ProcessFamily {
+pub(crate) struct ProcessFamily {
     #[cfg(unix)]
     child_id: u32,
     #[cfg(target_os = "macos")]
@@ -3314,6 +3314,10 @@ struct ProcessFamily {
 }
 
 impl ProcessFamily {
+    pub(crate) fn for_agent(child: &Child) -> io::Result<Self> {
+        Self::attach(child, None)
+    }
+
     /// Attaches cleanup to a spawned child. A `sandbox_tag` marks a
     /// sandboxed command. On macOS, cleanup then also follows the processes
     /// that leave the process tree of the child.
@@ -3376,7 +3380,7 @@ impl ProcessFamily {
         Ok(Self {})
     }
 
-    fn terminate(&self) {
+    pub(crate) fn terminate(&self) {
         #[cfg(target_os = "macos")]
         if let Some(tree) = &self.tree {
             tree.terminate();

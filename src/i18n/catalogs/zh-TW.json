@@ -1612,7 +1612,7 @@
   "Theme name": "主題名稱",
   "Turn agent notifications on your phone on or off.": "開啟或關閉手機上的代理程式通知。",
   "Turn custom themes on or off.": "開啟或關閉自訂主題。",
-  "Turn the experimental ACP agent on or off.": "開啟或關閉實驗性 ACP 代理程式。",
+  "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.": "開啟或關閉實驗性 ACP 代理程式。Halv 只會在代理程式要求權限時拒絕，而在預設模式下，代理程式會直接執行某些指令，不會先詢問。",
   "Undo rewind": "復原回退",
   "Untitled session": "未命名的工作階段",
   "Set the composer text aside to restore it later.": "暫存輸入框中的文字，以便稍後還原。",

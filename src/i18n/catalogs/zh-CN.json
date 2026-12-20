@@ -1612,7 +1612,7 @@
   "Theme name": "主题名称",
   "Turn agent notifications on your phone on or off.": "打开或关闭手机上的智能体通知。",
   "Turn custom themes on or off.": "开启或关闭自定义主题。",
-  "Turn the experimental ACP agent on or off.": "启用或停用实验性 ACP 智能体。",
+  "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.": "启用或停用实验性 ACP 智能体。Halv 仅在智能体请求权限时才会拒绝，而在默认模式下，智能体会直接执行某些命令，无需询问。",
   "Undo rewind": "撤销回退",
   "Untitled session": "无标题会话",
   "Set the composer text aside to restore it later.": "暂存输入框中的文本，以便稍后恢复。",

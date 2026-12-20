@@ -2087,7 +2087,7 @@
   "Turn stopped",
   "Turn stopped and reverted ({revertedFiles} files)",
   "Turn the Projects tree in the sidebar on or off.",
-  "Turn the experimental ACP agent on or off.",
+  "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.",
   "Turn the phone remote on or off.",
   "Turn workspace tabs on or off.",
   "Turn {turn}",

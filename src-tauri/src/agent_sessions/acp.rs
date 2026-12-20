@@ -72,6 +72,7 @@ impl AcpAdapter {
         let mut command = std::process::Command::new(launch.program);
         command.args(launch.args);
         crate::process::hide_console(&mut command);
+        crate::exec::configure_process_group(&mut command);
         crate::host_env::apply_to_command(&mut command);
         let child = command
             .args(args)
@@ -82,6 +83,7 @@ impl AcpAdapter {
             .spawn()
             .map_err(|e| format!("Failed to start ACP agent {}: {e}", program.display()))?;
         let mut process = AdapterProcess::persistent(child, "ACP agent")?;
+        process.track_family()?;
         state.cwd = cwd.to_owned();
         let init = json!({
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -571,6 +573,11 @@ send(id=1,result=dict(protocolVersion=1,agentCapabilities={}))
 assert read() == dict(jsonrpc='2.0',id=2,method='session/new',params=dict(cwd=os.getcwd(),mcpServers=[]))
 send(id=2,result=dict(sessionId='s'))
 assert read() == dict(jsonrpc='2.0',id=3,method='session/prompt',params=dict(sessionId='s',prompt=[dict(type='text',text='hello')]))
+if sys.argv[2]=='child':
+    import subprocess
+    child = subprocess.Popen(['sleep', '6'], stderr=subprocess.DEVNULL)
+    print(child.pid, flush=True)
+    signal.pause()
 if sys.argv[2]=='exit':
     print('x'*12000, file=sys.stderr)
     print('lost connection', file=sys.stderr)
@@ -586,6 +593,11 @@ send(id=3,result=dict(stopReason='end_turn'))
 
     #[cfg(unix)]
     fn drive(mode: &'static str) -> Vec<AgentEvent> {
+        drive_process(mode).1
+    }
+
+    #[cfg(unix)]
+    fn drive_process(mode: &'static str) -> (u32, Vec<AgentEvent>) {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let command = format!(
@@ -615,7 +627,49 @@ send(id=3,result=dict(stopReason='end_turn'))
                 .is_none());
             let mut events = vec![];
             for line in BufReader::new(process.stdout.take().unwrap()).lines() {
-                let out = adapter.parse_line(&mut state, &line.unwrap());
+                let line = line.unwrap();
+                if let Ok(pid) = line.parse::<i32>() {
+                    assert_eq!(mode, "child");
+                    assert!(pid > 1);
+                    assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+                    let session = super::super::tests::gui_session_for_stop_tests(
+                        AgentKind::Acp,
+                        super::super::SessionLane::Custom { env: Vec::new() },
+                        None,
+                    );
+                    *session.process.lock().unwrap() = process.child.take();
+                    *session.writer.lock().unwrap() = Some(writer);
+                    let mut snapshot = session.snapshot();
+                    snapshot.model = Some("acp".into());
+                    snapshot.ponytail_mode = Some(crate::ponytail::PonytailMode::Off);
+                    let reusable = || {
+                        super::super::ConversationLaunch::default().reuses(
+                            session.conversation_facts(
+                                &snapshot,
+                                AgentKind::Acp,
+                                &session.lane,
+                                &session.permission_mode,
+                                crate::ponytail::PonytailMode::Off,
+                                "acp",
+                            ),
+                        )
+                    };
+                    assert!(reusable());
+                    assert!(session.request_kill().unwrap());
+                    assert!(!reusable());
+                    super::super::stop_managed_child(&session);
+                    stderr.join().unwrap();
+                    for target in [process.pid as i32, pid] {
+                        let deadline = Instant::now() + Duration::from_secs(2);
+                        while unsafe { libc::kill(target, 0) } == 0 {
+                            assert!(Instant::now() < deadline, "process {target} survived stop");
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                    }
+                    tx.send((process.pid, events)).unwrap();
+                    return;
+                }
+                let out = adapter.parse_line(&mut state, &line);
                 for event in out.events {
                     if let AgentEvent::SessionInit { cli_session_id, .. } = &event {
                         assert!(state.begin_init_flush());
@@ -644,10 +698,22 @@ send(id=3,result=dict(stopReason='end_turn'))
                 status.code(),
                 &tail.lock().unwrap().snapshot(),
             ));
-            tx.send(events).unwrap();
+            tx.send((process.pid, events)).unwrap();
         });
         rx.recv_timeout(Duration::from_secs(8))
             .expect("ACP fixture timed out")
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn stop_kills_acp_agent_and_child_then_send_starts_fresh() {
+        let (first, _) = drive_process("child");
+        let (second, events) = drive_process("ok");
+        assert_ne!(first, second);
+        assert!(matches!(
+            events.last(),
+            Some(AgentEvent::TurnCompleted { .. })
+        ));
     }
 
     #[test]
