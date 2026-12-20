@@ -50,12 +50,36 @@ export function terminalBackendForConversation(
   return backend === "acp_session" ? null : backend;
 }
 
+const AGENT_KINDS: ReadonlySet<string> = new Set<AgentKind>([
+  "antigravity",
+  "claude",
+  "codex",
+  "gemini",
+  "grok",
+  "kimi",
+  "zai",
+]);
+
+/** The agent of a conversation: its newest terminal session, which storage
+ *  keeps after a restart, else its conversation backend. */
+export function conversationAgentKind(
+  conversation: Pick<ConversationSummary, "agentBackend" | "agentKind">,
+): AgentKind | null {
+  const stored = conversation.agentKind;
+  if (stored && AGENT_KINDS.has(stored)) return stored as AgentKind;
+  return agentKindForBackend(conversation.agentBackend);
+}
+
+/** The title of a conversation. An agent conversation takes the title of
+ *  its live terminal, else the title of its newest saved session. */
 export function conversationDisplayTitle(
-  conversation: Pick<ConversationSummary, "mode" | "title" | "titleSource">,
+  conversation: Pick<ConversationSummary, "mode" | "title" | "titleSource"> &
+    Partial<Pick<ConversationSummary, "agentTitle">>,
   agentTitle?: string | null,
 ) {
   if (conversation.titleSource === "manual") return conversation.title;
-  const resolvedAgentTitle = agentTitle?.trim();
+  const resolvedAgentTitle =
+    agentTitle?.trim() || conversation.agentTitle?.trim();
   return conversation.mode === "agent" && resolvedAgentTitle
     ? resolvedAgentTitle
     : conversation.title;

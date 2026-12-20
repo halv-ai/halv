@@ -22,7 +22,7 @@ import {
   agentPromptSummary,
 } from "../agentPaneStatus";
 import { agentSessionAgentLabel, type AgentKind } from "../agentSessions";
-import { agentKindForBackend } from "../conversationMode";
+import { conversationAgentKind } from "../conversationMode";
 import { useT, type Translate } from "../i18n/runtime";
 import {
   type ProjectTree as ProjectTreeModel,
@@ -371,7 +371,7 @@ function agentIconKind<T extends TreeTerminal>(row: TreeAgentRow<T>) {
   if (row.agentKind) return row.agentKind;
   if (row.kind === "terminal") return null;
   return (
-    agentKindForBackend(row.conversation.agentBackend) ??
+    conversationAgentKind(row.conversation) ??
     (row.conversation.mode === "chat" ? "chat" : null)
   );
 }

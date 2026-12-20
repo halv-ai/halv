@@ -18,6 +18,7 @@ import { formatPrice } from "../billingCurrency";
 import type { CloudAccess } from "../halvCloud.ts";
 import { useLocale, useT, type Translate } from "../i18n/runtime";
 import { ipc } from "../ipc.ts";
+import { onboardingPayoffLabel, type OnboardingPayoff } from "../onboarding";
 import type { AccountAuthStatus } from "../types";
 import { useBillingCheckout } from "../useBillingCheckout";
 import { useBillingPrices } from "./SubscriptionPlans";
@@ -36,7 +37,7 @@ type HalvCloudCardProps = {
   account: AccountAuthStatus | null;
   access: CloudAccess;
   /** The result line of the first task. Only the "pitch" placement uses it. */
-  payoff?: string;
+  payoff?: OnboardingPayoff;
   onSignIn: () => void;
   onStatusChange: (status: AccountAuthStatus) => void;
   /** "Keep going without it". */
@@ -150,7 +151,9 @@ export function HalvCloudCard({
         {cardTitle({ placement, feature, access, trialUsed }, t)}
       </h3>
       <div className="mt-1 space-y-1 text-xs leading-5 text-content-secondary">
-        {placement === "pitch" && payoff ? <p>{payoff}</p> : null}
+        {placement === "pitch" && payoff ? (
+          <p>{onboardingPayoffLabel(payoff, t)}</p>
+        ) : null}
         <p>{cardLine({ placement, feature }, t)}</p>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
