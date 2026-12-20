@@ -50,10 +50,14 @@ export function useRestoreDialogFocus(open: boolean) {
 
 // A closed dialog gives the focus back one frame later. The action it confirmed
 // can open the next dialog before that frame, such as a failed cleanup after
-// Remove worktree. That dialog keeps its focus.
+// Remove worktree. That dialog keeps its focus. An action can also move the
+// focus on purpose, such as "Open in tab" of Agent sessions to its terminal,
+// so only a focus that the closed dialog dropped on the body comes back.
 function restoreFocusAfterFrame(previousFocus: HTMLElement | null) {
   window.requestAnimationFrame(() => {
-    if (document.activeElement?.closest('[role="dialog"][aria-modal="true"]')) return;
+    const active = document.activeElement;
+    if (active?.closest('[role="dialog"][aria-modal="true"]')) return;
+    if (active && active !== document.body && active.isConnected) return;
     previousFocus?.focus();
   });
 }
