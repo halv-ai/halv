@@ -1,0 +1,828 @@
+{
+ "remove-project-dark": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Remove"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "Remove"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "Remove"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Remove"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "Cancel"
+  }
+ ],
+ "remove-project-blocked-dark": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Cancel"
+  }
+ ],
+ "remove-worktree-dark": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Remove worktree"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "Remove worktree"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "Remove worktree"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Remove worktree"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "Cancel"
+  }
+ ],
+ "remove-worktree-blocked-dark": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Cancel"
+  }
+ ],
+ "create-worktree-dark": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "input#Branch nameOptional. Without a name, the worktree starts on a detached HEAD."
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "select#Create fromHEADmainorigin/main"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "Create"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "input#Branch nameOptional. Without a name, the worktree starts on a detached HEAD."
+  },
+  {
+   "key": "Tab5",
+   "inside": true,
+   "label": "select#Create fromHEADmainorigin/main"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "input#Branch nameOptional. Without a name, the worktree starts on a detached HEAD."
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Create"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "select#Create fromHEADmainorigin/main"
+  },
+  {
+   "key": "ShiftTab5",
+   "inside": true,
+   "label": "input#Branch nameOptional. Without a name, the worktree starts on a detached HEAD."
+  }
+ ],
+ "new-group-dark": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "input#Group name"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Create"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "input#Group name"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "input#Group name"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Create"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "input#Group name"
+  }
+ ],
+ "rename-group-dark": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "input#Group name"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Rename"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "input#Group name"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "input#Group name"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Rename"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "input#Group name"
+  }
+ ],
+ "delete-group-dark": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Delete group"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "Delete group"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "Delete group"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Delete group"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "Cancel"
+  }
+ ],
+ "project-settings-dark": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "select#Theme"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Save"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "select#Theme"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "select#Theme"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Save"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "select#Theme"
+  }
+ ],
+ "remove-project-light": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Remove"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "Remove"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "Remove"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Remove"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "Cancel"
+  }
+ ],
+ "remove-project-blocked-light": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Cancel"
+  }
+ ],
+ "remove-worktree-light": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Remove worktree"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "Remove worktree"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "Remove worktree"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Remove worktree"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "Cancel"
+  }
+ ],
+ "remove-worktree-blocked-light": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Cancel"
+  }
+ ],
+ "create-worktree-light": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "input#Branch nameOptional. Without a name, the worktree starts on a detached HEAD."
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "select#Create fromHEADmainorigin/main"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "Create"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "input#Branch nameOptional. Without a name, the worktree starts on a detached HEAD."
+  },
+  {
+   "key": "Tab5",
+   "inside": true,
+   "label": "select#Create fromHEADmainorigin/main"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "input#Branch nameOptional. Without a name, the worktree starts on a detached HEAD."
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Create"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "select#Create fromHEADmainorigin/main"
+  },
+  {
+   "key": "ShiftTab5",
+   "inside": true,
+   "label": "input#Branch nameOptional. Without a name, the worktree starts on a detached HEAD."
+  }
+ ],
+ "new-group-light": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "input#Group name"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Create"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "input#Group name"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "input#Group name"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Create"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "input#Group name"
+  }
+ ],
+ "rename-group-light": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "input#Group name"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Rename"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "input#Group name"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "input#Group name"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Rename"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "input#Group name"
+  }
+ ],
+ "delete-group-light": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Delete group"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "Delete group"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "Delete group"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Delete group"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "Cancel"
+  }
+ ],
+ "project-settings-light": [
+  {
+   "key": "start",
+   "inside": true,
+   "label": "select#Theme"
+  },
+  {
+   "key": "Tab1",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "Tab2",
+   "inside": true,
+   "label": "Save"
+  },
+  {
+   "key": "Tab3",
+   "inside": true,
+   "label": "select#Theme"
+  },
+  {
+   "key": "Tab4",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab1",
+   "inside": true,
+   "label": "select#Theme"
+  },
+  {
+   "key": "ShiftTab2",
+   "inside": true,
+   "label": "Save"
+  },
+  {
+   "key": "ShiftTab3",
+   "inside": true,
+   "label": "Cancel"
+  },
+  {
+   "key": "ShiftTab4",
+   "inside": true,
+   "label": "select#Theme"
+  }
+ ]
+}
