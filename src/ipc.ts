@@ -881,6 +881,7 @@ export interface IpcContract {
   preferences_set_ponytail: { args: PonytailArgs; result: AppPreferences };
   preferences_set_subagent_concurrency_limit: { args: SubagentConcurrencyArgs; result: AppPreferences };
   preferences_set_task_routing: { args: TaskRoutingArgs; result: AppPreferences };
+  preferences_set_acp_command: { args: { acpCommand: string }; result: AppPreferences };
   preferences_set_worker_lane: { args: WorkerLaneArgs; result: AppPreferences };
   preferences_set_workflow_routing: { args: WorkflowRoutingArgs; result: AppPreferences };
   preferences_set_brief_sharing: { args: BriefSharingArgs; result: AppPreferences };
@@ -1254,6 +1255,7 @@ export const commandNames = [
   "preferences_set_ponytail",
   "preferences_set_subagent_concurrency_limit",
   "preferences_set_task_routing",
+  "preferences_set_acp_command",
   "preferences_set_worker_lane",
   "preferences_set_workflow_routing",
   "preferences_set_brief_sharing",

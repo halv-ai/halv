@@ -2837,6 +2837,7 @@ impl Storage {
                 value,
                 "claude_session"
                     | "codex_session"
+                    | "acp_session"
                     | "kimi_session"
                     | "zai_session"
                     | "grok_session"

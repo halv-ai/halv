@@ -241,6 +241,7 @@ pub fn run() {
             preferences::preferences_set_headroom_enabled,
             preferences::preferences_set_memories_enabled,
             preferences::preferences_set_task_routing,
+            preferences::preferences_set_acp_command,
             preferences::preferences_set_worker_lane,
             preferences::preferences_set_workflow_routing,
             preferences::preferences_set_brief_sharing,
@@ -480,6 +481,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let headroom_enabled = preferences.headroom_enabled()?;
     // Off stops the launch start and gives the `Off` status.
     sidecar_manager.set_enabled(headroom_enabled);
+    agent_sessions::acp::configure(&preferences.get()?.acp_command);
     app.manage(preferences);
     app.manage(analytics::AnalyticsManager::open(&app_data_dir)?);
     analytics::listen_for_download_links(app.handle());

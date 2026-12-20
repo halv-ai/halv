@@ -6,6 +6,7 @@ import {
   GROK_SESSION_MODELS,
   KIMI_CODE_MODELS,
   ZAI_SESSION_MODELS,
+  withAcpChatModel,
   agentBackendForModel,
   claudeCodeLoggedIn,
   composerModelsWithAgentSessions,
@@ -367,4 +368,14 @@ test("a browser ChatGPT sign-in starts with its native model without a CLI", () 
   const model = firstRunComposerModel([...CLAUDE_CODE_MODELS, nativeModel], null, connections, auth);
   assert.equal(model?.id, nativeModel.id);
   assert.equal(model?.agentBackend, nativeModel.agentBackend);
+});
+
+test("ACP is an opt-in chat choice with no terminal model", () => {
+  const models = withAcpChatModel([], "ACP agent (experimental)");
+  assert.deepEqual(withAcpChatModel(models), []);
+  assert.deepEqual(withAcpChatModel(models, "ACP agent (experimental)"), models);
+  assert.equal(models[0].label, "ACP agent (experimental)");
+  assert.equal(agentBackendForModel(models[0], false), "acp_session");
+  assert.equal(requestModelForChatModel(models[0], ""), "acp");
+  assert.deepEqual(visibleComposerModels(models, { inTerminal: true, directApiModelsAvailable: false }), []);
 });

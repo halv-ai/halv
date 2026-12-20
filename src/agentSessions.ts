@@ -10,6 +10,7 @@ import type {
 } from "./types";
 
 export type AgentKind =
+  | "acp"
   | "antigravity"
   | "claude"
   | "codex"
@@ -577,6 +578,7 @@ export function agentSupportsInitialPrompt(agentKind: AgentKind) {
 }
 
 export function agentSessionAgentLabel(agentKind: AgentKind) {
+  if (agentKind === "acp") return "ACP agent (experimental)";
   if (agentKind === "antigravity") return "Antigravity";
   if (agentKind === "claude") return "Claude";
   if (agentKind === "codex") return "Codex";
@@ -734,6 +736,7 @@ export function defaultLaneSelectionForAgent(
   agentKind: AgentKind,
 ): AgentSessionDefaultLaneSelection {
   const preferred: Record<AgentKind, AgentSessionCreateLaneKind> = {
+    acp: "custom",
     antigravity: "custom",
     claude: "claudeSubscription",
     codex: "codexChatGpt",

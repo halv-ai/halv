@@ -137,6 +137,7 @@
     "allow-preferences-set-headroom-enabled",
     "allow-preferences-set-memories-enabled",
     "allow-preferences-set-task-routing",
+    "allow-preferences-set-acp-command",
     "allow-preferences-set-worker-lane",
     "allow-preferences-set-workflow-routing",
     "allow-preferences-set-brief-sharing",

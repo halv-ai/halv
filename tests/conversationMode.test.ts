@@ -56,6 +56,11 @@ test("stores mode on the conversation while Pro only selects the next default", 
   assert.equal(modeForConversationSelection(undefined), "chat");
 });
 
+test("ACP runs in chat and cannot continue in a terminal", () => {
+  assert.equal(agentKindForBackend("acp_session"), "acp");
+  assert.equal(terminalBackendForConversation({ mode: "chat", agentBackend: "acp_session" }, null), null);
+});
+
 test("maps the Grok session backend to the Grok agent", () => {
   assert.equal(agentKindForBackend("grok_session"), "grok");
 });

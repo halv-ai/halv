@@ -86,6 +86,7 @@ import {
   type TerminalActivityStatus,
 } from "./terminalActivity";
 import {
+  withAcpChatModel,
   agentBackendForModel,
   composerModelsWithAgentSessions,
   firstRunComposerModel,
@@ -3397,6 +3398,7 @@ function App() {
   // workspace. The CLI starts at once in the workspace root, with no
   // initial prompt (Orca).
   async function startAgentTab(agentKind: AgentKind, resume?: ImportableSession) {
+    if (agentKind === "acp") return startAgentChat(agentKind);
     const nav = navigationRef.current;
     const facts = workspaceTabsStore.getSnapshot().facts;
     const workspaceId = nav.kind === "workspace" ? nav.workspaceId : composingWorkspaceId();
@@ -3538,20 +3540,31 @@ function App() {
     });
   }
 
-  // New Agent Here with the agentChat Labs flag (#126): a Halv chat with
-  // the default agent in the workspace root, through the official adapter
-  // (Claude Code stream-json or the Codex app-server). No terminal opens;
-  // "+" > agent still opens the official CLI. Without a model of the agent,
-  // the terminal path runs as before.
+  const acpHint = t("Set the ACP agent command in Settings → AI connections.");
+
+  // ACP has no interactive terminal, so its launcher always opens a chat.
   async function startAgentChat(agentKind: AgentKind) {
+    if (agentKind === "acp") {
+      if (!featureFlagStore.getSnapshot().acpProvider) return;
+      try {
+        if (!(await ipc.preferences.get()).acpCommand?.trim()) {
+          setTabCloseError(acpHint);
+          return;
+        }
+      } catch (error) {
+        setTabCloseError(errorMessage(error));
+        return;
+      }
+    }
     const backend: AgentBackend | null =
-      agentKind === "claude" ? "claude_session" : agentKind === "codex" ? "codex_session" : null;
+      agentKind === "acp" ? "acp_session" : agentKind === "claude" ? "claude_session" : agentKind === "codex" ? "codex_session" : null;
     const modelInfo = backend
       ? (modelsRef.current.find(
           (model) => model.agentBackend === backend && model.id === selectedModelRef.current,
         ) ?? modelsRef.current.find((model) => model.agentBackend === backend))
       : undefined;
     if (!backend || !modelInfo) {
+      if (agentKind === "acp") return;
       await startAgentTab(agentKind);
       return;
     }
@@ -4129,6 +4142,24 @@ function App() {
   }
 
   function handleModelChange(model: string) {
+    if (model === "acp") {
+      const report = captureChatError(currentConversationIdRef.current);
+      const generation = navigationGenerationRef.current;
+      const previous = selectedModelRef.current;
+      void ipc.preferences.get().then(({ acpCommand }) => {
+        if (!navigationIsCurrent(generation) || selectedModelRef.current !== previous) return;
+        if (!acpCommand?.trim()) report(acpHint);
+        else if (featureFlagStore.getSnapshot().acpProvider) {
+          report(null);
+          applyModelChoice(model);
+        }
+      }).catch((error) => report(errorMessage(error)));
+      return;
+    }
+    applyModelChoice(model);
+  }
+
+  function applyModelChoice(model: string) {
     setSelectedModel(model);
     const metadata = models.find((item) => item.id === model);
     const effort = metadata?.reasoningEfforts.includes(selectedEffortRef.current)
@@ -4944,7 +4975,7 @@ function App() {
   // The agent names of the strip: the "+" menu and the hover card. Orca's
   // names, but Claude shows as "Claude Code".
   const tabAgentLabel = (kind: string) =>
-    kind === "claude" ? t("Claude Code") : agentSessionAgentLabel(kind as AgentKind);
+    kind === "acp" ? t("ACP agent (experimental)") : kind === "claude" ? t("Claude Code") : agentSessionAgentLabel(kind as AgentKind);
   const stripTabs = useMemo<WorkspaceStripTab[]>(() => {
     if (!strip) return [];
     // The running sessions of a tab: its panes for the hover card.
@@ -5068,8 +5099,9 @@ function App() {
   // The agents of the "+" menu and of the launcher, in one order.
   const stripAgents = useMemo(
     () =>
-      (["claude", "codex", "gemini", "antigravity", "kimi", "zai", "grok"] as const).map(
+      (["claude", "codex", "gemini", "antigravity", "kimi", "zai", "grok", ...(featureFlags.acpProvider ? ["acp" as const] : [])] as const).map(
         (kind) => {
+          if (kind === "acp") return { kind, ready: true, signIn: false };
           const ready = terminalSplitAgentChoice(agentSessionsState.laneOptions, kind).ready;
           // An active account that must sign in again keeps its agent in
           // the "+" menu, with the sign-in as its action.
@@ -5077,7 +5109,7 @@ function App() {
           return { kind, ready, signIn };
         },
       ),
-    [agentSessionsState.laneOptions, walletSnapshot.state],
+    [agentSessionsState.laneOptions, walletSnapshot.state, featureFlags.acpProvider],
   );
   const launcherChoices = useMemo(
     () =>
@@ -6383,6 +6415,15 @@ function App() {
     return threads;
   }
 
+  const acpLabel = featureFlags.acpProvider ? t("ACP agent (experimental)") : undefined;
+  useEffect(() => {
+    const catalog = modelsRef.current;
+    if (catalog.find((model) => model.agentBackend === "acp_session")?.label === acpLabel) return;
+    const next = withAcpChatModel(catalog, acpLabel);
+    modelsRef.current = next;
+    setModels(next);
+  }, [acpLabel]);
+
   function startModelRead() {
     const ticket = connectionReads.start("models", "accounts", "profiles", "terminalLanes");
     pendingModelReadRef.current = ticket;
@@ -6404,7 +6445,10 @@ function App() {
     // Publish the catalog with the lanes that can release the gate. Update
     // the ref now so conversation restore does not wait for a render.
     const nativeModels = modelRows.length > 0 ? modelRows : defaultModels;
-    const nextModels = composerModelsWithAgentSessions(nativeModels, laneOptions, probe);
+    const nextModels = withAcpChatModel(
+      composerModelsWithAgentSessions(nativeModels, laneOptions, probe),
+      featureFlagStore.getSnapshot().acpProvider ? t("ACP agent (experimental)") : undefined,
+    );
     modelContextRef.current = { laneOptions, auth };
     modelsRef.current = nextModels;
     setModels(nextModels);
@@ -8771,6 +8815,10 @@ function App() {
         requestModelInfo,
         requestConversationMode === "agent",
       );
+    if ((requestAgentBackend === "acp_session" || requestModel === "acp") && !featureFlagStore.getSnapshot().acpProvider) {
+      reportChatError(t("Choose another model to send a message."));
+      return;
+    }
     let requestEffort = handoff?.effort ?? requestSettings.effort;
     // A continue keeps its account for the later turns of this
     // conversation only, and only on the backend of the continue (#126).
@@ -9822,6 +9870,10 @@ function App() {
     );
     if (!regenerateConversation) {
       reportChatError(t("Conversation is no longer available."));
+      return;
+    }
+    if (regenerateConversation.agentBackend === "acp_session" && !featureFlagStore.getSnapshot().acpProvider) {
+      reportChatError(t("Choose another model to send a message."));
       return;
     }
     const requestSettings = requestSettingsForConversation(
@@ -12318,6 +12370,7 @@ function App() {
     currentConversationId !== null &&
     currentAgentSessionEntry?.session.mode === "gui" &&
     currentAgentSessionEntry.session.status === "running" &&
+    currentAgentSessionEntry.session.agentKind !== "acp" &&
     currentAgentSessionEntry.session.agentKind !== "kimi";
   const turnStartedAt = selectedTurnState?.startedAt ?? null;
   const streaming =

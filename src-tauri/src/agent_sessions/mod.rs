@@ -1,3 +1,4 @@
+pub(crate) mod acp;
 mod adapter;
 mod claude;
 pub(crate) mod claude_limit;
@@ -516,6 +517,7 @@ fn add_agent_status_to_launch_spec(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentKind {
+    Acp,
     Antigravity,
     Claude,
     Codex,
@@ -528,6 +530,7 @@ pub enum AgentKind {
 impl AgentKind {
     pub(crate) fn storage_name(self) -> &'static str {
         match self {
+            Self::Acp => "acp",
             Self::Antigravity => "antigravity",
             Self::Claude => "claude",
             Self::Codex => "codex",
@@ -540,6 +543,7 @@ impl AgentKind {
 
     fn display_name(self) -> &'static str {
         match self {
+            Self::Acp => "ACP agent (experimental)",
             Self::Antigravity => "Antigravity CLI",
             Self::Claude => "Claude Code",
             Self::Codex => "Codex CLI",
@@ -552,6 +556,7 @@ impl AgentKind {
 
     fn from_storage_name(value: &str) -> AgentSessionResult<Self> {
         match value {
+            "acp" => Ok(Self::Acp),
             "antigravity" => Ok(Self::Antigravity),
             "claude" => Ok(Self::Claude),
             "codex" => Ok(Self::Codex),
@@ -567,6 +572,7 @@ impl AgentKind {
 #[allow(private_interfaces)]
 pub(super) fn adapter_for(kind: AgentKind) -> &'static dyn AgentAdapter {
     let adapter: &'static dyn AgentAdapter = match kind {
+        AgentKind::Acp => &acp::ADAPTER,
         AgentKind::Antigravity => &google::ANTIGRAVITY_ADAPTER,
         AgentKind::Claude => &claude::CLAUDE_ADAPTER,
         AgentKind::Codex => &codex::CODEX_ADAPTER,
@@ -859,6 +865,7 @@ impl SessionLane {
             | Self::GrokApiKey { .. }
             | Self::KimiApiKey { .. }
             | Self::KimiSubscription => true,
+            Self::Custom { .. } if agent_kind == AgentKind::Acp => false,
             Self::Custom { env } => {
                 !matches!(
                     agent_kind,
@@ -3635,7 +3642,10 @@ impl ManagedAgentSession {
             if let Err(error) = self.flush_codex_init_messages(&cli_session_id) {
                 self.fail_codex_initialization(
                     app,
-                    format!("failed to flush queued Codex message after initialization: {error}"),
+                    format!(
+                        "failed to flush queued {} message after initialization: {error}",
+                        self.adapter.kind().display_name()
+                    ),
                 );
             }
         }
@@ -3992,6 +4002,11 @@ impl ManagedAgentSession {
             snapshot.status.as_str(),
             "starting" | "running" | "waiting_input"
         ) {
+            if let AdapterState::Acp(state) = &*self.adapter_state.lock().unwrap() {
+                if let Some(error) = &state.failure {
+                    return Err(error.clone());
+                }
+            }
             return Err(format!("agent session is {}", snapshot.status));
         }
         if self.adapter.is_per_turn() {
@@ -4834,6 +4849,7 @@ impl AgentSessionManager {
             .count()
             .saturating_add(1);
         let label = match agent_kind {
+            AgentKind::Acp => "ACP agent (experimental)",
             AgentKind::Antigravity => "Antigravity",
             AgentKind::Claude => "Claude",
             AgentKind::Codex => "Codex",
@@ -5709,7 +5725,7 @@ impl AgentSessionManager {
                 biased;
                 result = &mut completion => Some(result),
                 Ok(()) = user_stop.changed() => {
-                    let queued = dispatched && agent_kind == AgentKind::Codex;
+                    let queued = dispatched && matches!(agent_kind, AgentKind::Codex | AgentKind::Acp);
                     if let Some(close) = managed.take_turn_stopped_before_prompt(&user_stop, queued) {
                         if close {
                             if let Err(error) = transport.close(&managed) {
@@ -6269,8 +6285,8 @@ impl AgentSessionManager {
             emit_native_context_reset(&app, chat.id);
         }
         if let Some(stdout) = stdout {
-            spawn_stdout_reader(app.clone(), managed.clone(), stdout);
-            spawn_process_waiter(app.clone(), managed.clone(), stderr_reader);
+            let stdout_reader = spawn_stdout_reader(app.clone(), managed.clone(), stdout);
+            spawn_process_waiter(app.clone(), managed.clone(), stdout_reader, stderr_reader);
         }
         if managed
             .adapter_state
@@ -6974,11 +6990,20 @@ fn spawn_codex_init_timeout(app: AppHandle, session: Arc<ManagedAgentSession>) {
             .lock()
             .expect("agent stderr lock poisoned")
             .snapshot();
-        session.fail_codex_initialization(&app, codex_init_timeout_message(&timeout, &stderr_tail));
+        let message = if session.adapter.kind() == AgentKind::Acp {
+            format!("ACP agent did not initialize within 30 seconds. {stderr_tail}")
+        } else {
+            codex_init_timeout_message(&timeout, &stderr_tail)
+        };
+        session.fail_codex_initialization(&app, message);
     });
 }
 
-fn spawn_stdout_reader(app: AppHandle, session: Arc<ManagedAgentSession>, stdout: ChildStdout) {
+fn spawn_stdout_reader(
+    app: AppHandle,
+    session: Arc<ManagedAgentSession>,
+    stdout: ChildStdout,
+) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {
             match line {
@@ -6990,6 +7015,16 @@ fn spawn_stdout_reader(app: AppHandle, session: Arc<ManagedAgentSession>, stdout
                             .expect("agent adapter state lock poisoned"),
                         &line,
                     );
+                    if session.adapter.kind() == AgentKind::Acp {
+                        let failure = match &*session.adapter_state.lock().unwrap() {
+                            AdapterState::Acp(state) => state.failure.clone(),
+                            _ => None,
+                        };
+                        if let Some(message) = failure {
+                            session.fail_codex_initialization(&app, message);
+                            break;
+                        }
+                    }
                     dispatch_parsed_turn(
                         parsed,
                         |request, event| session.register_pending_permission(&app, request, event),
@@ -7015,7 +7050,7 @@ fn spawn_stdout_reader(app: AppHandle, session: Arc<ManagedAgentSession>, stdout
                 }
             }
         }
-    });
+    })
 }
 
 fn dispatch_parsed_turn(
@@ -7047,6 +7082,7 @@ fn dispatch_parsed_turn(
 fn spawn_process_waiter(
     app: AppHandle,
     session: Arc<ManagedAgentSession>,
+    stdout_reader: thread::JoinHandle<()>,
     mut stderr_reader: Option<thread::JoinHandle<()>>,
 ) {
     // The waiter thread owns the child reap from this point.
@@ -7064,10 +7100,32 @@ fn spawn_process_waiter(
         };
         match result {
             Ok(Some(status)) => {
-                if let Some(reader) = stderr_reader.take() {
+                if session.adapter.kind() == AgentKind::Acp {
+                    // Drain the last response before reporting exit. A descendant may hold a pipe open.
+                    let deadline = Instant::now() + Duration::from_millis(500);
+                    while (!stdout_reader.is_finished()
+                        || stderr_reader.as_ref().is_some_and(|r| !r.is_finished()))
+                        && Instant::now() < deadline
+                    {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    if !session.closing.load(Ordering::SeqCst) {
+                        let tail = session.stderr_output.lock().unwrap().snapshot();
+                        let event = {
+                            let mut state = session.adapter_state.lock().unwrap();
+                            acp::exit_event(&mut state, status.code(), &tail)
+                        };
+                        if let Some(event) = event {
+                            session.handle_event(&app, event);
+                        }
+                    }
+                } else if let Some(reader) = stderr_reader.take() {
                     let _ = reader.join();
                 }
-                if !status.success() && !session.closing.load(Ordering::SeqCst) {
+                if session.adapter.kind() != AgentKind::Acp
+                    && !status.success()
+                    && !session.closing.load(Ordering::SeqCst)
+                {
                     let message = session
                         .stderr_output
                         .lock()
@@ -7233,6 +7291,7 @@ fn usize_to_i64(value: usize) -> i64 {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSessionProbes {
+    acp: AgentProbe,
     antigravity: AgentProbe,
     claude: AgentProbe,
     codex: AgentProbe,
@@ -7404,6 +7463,7 @@ fn cached_probe(kind: AgentKind) -> AgentProbe {
         return adapter.probe();
     };
     let check = match kind {
+        AgentKind::Acp => return adapter.probe(),
         AgentKind::Antigravity => &ANTIGRAVITY_PROBE,
         AgentKind::Claude | AgentKind::Grok | AgentKind::Zai => &CLAUDE_PROBE,
         AgentKind::Codex => &CODEX_PROBE,
@@ -7483,6 +7543,7 @@ fn validate_conversation_agent(
         return Err("the agent session model cannot be empty".to_string());
     }
     match (agent_kind, lane) {
+        (AgentKind::Acp, SessionLane::Custom { env }) if env.is_empty() => {}
         (AgentKind::Claude, SessionLane::ClaudeSubscription) => {
             if !is_claude_code_model(model) {
                 return Err(format!("unsupported Claude Code model `{model}`"));
@@ -7679,6 +7740,7 @@ pub async fn agent_session_probe() -> AgentSessionResult<AgentSessionProbes> {
         claude: cached_probe(AgentKind::Claude),
         codex: cached_probe(AgentKind::Codex),
         gemini: cached_probe(AgentKind::Gemini),
+        acp: cached_probe(AgentKind::Acp),
         kimi: cached_probe(AgentKind::Kimi),
         ghostty: cached_ghostty_probe(),
     })
@@ -14855,6 +14917,7 @@ mod tests {
     #[test]
     fn probe_contract_contains_all_known_adapters() {
         let probes = AgentSessionProbes {
+            acp: acp::ADAPTER.probe(),
             antigravity: AgentProbe {
                 found: false,
                 binary: None,
@@ -14893,6 +14956,7 @@ mod tests {
         };
         let value = serde_json::to_value(probes).expect("probes should serialize");
 
+        assert!(value.get("acp").is_some());
         assert!(value.get("antigravity").is_some());
         assert!(value.get("claude").is_some());
         assert_eq!(value["codex"]["found"], true);

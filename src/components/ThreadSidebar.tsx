@@ -65,6 +65,7 @@ export type SidebarTerminalSession = {
   pane?: AgentPaneView | null;
   cwd: string;
   agentKind:
+    | "acp"
     | "antigravity"
     | "claude"
     | "codex"
@@ -1087,6 +1088,7 @@ function terminalAgentBadge(
   if (agentKind === "claude") return "C";
   if (agentKind === "codex") return "X";
   if (agentKind === "gemini") return "Ge";
+  if (agentKind === "acp") return "Ac";
   if (agentKind === "antigravity") return "A";
   if (agentKind === "kimi") return "K";
   if (agentKind === "zai") return "G";

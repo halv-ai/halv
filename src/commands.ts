@@ -949,6 +949,17 @@ export const commandRegistry: CommandRegistryEntry[] = [
     },
   },
   {
+    id: "labs.acp_provider",
+    name: "labs-acp-provider",
+    argsHint: "",
+    description: "Turn the experimental ACP agent on or off.",
+    category: "Labs",
+    keywords: ["labs", "experimental", "acp", "agent"],
+    handler() {
+      featureFlagStore.toggle("acpProvider");
+    },
+  },
+  {
     id: "labs.agent_chat",
     name: "labs-agent-chat",
     argsHint: "",
@@ -1010,6 +1021,8 @@ export function commandDescriptionLabel(
   t: Translate,
 ) {
   switch (command.description) {
+    case "Turn the experimental ACP agent on or off.":
+      return t("Turn the experimental ACP agent on or off.");
     case "Set or clear the standing goal for this conversation.":
       return t("Set or clear the standing goal for this conversation.");
     case "Start a fresh conversation.":

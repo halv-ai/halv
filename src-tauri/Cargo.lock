@@ -1811,6 +1811,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "shell-words",
  "similar",
  "sysinfo",
  "tar",
