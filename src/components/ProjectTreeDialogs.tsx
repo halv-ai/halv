@@ -8,7 +8,7 @@ import {
   isProjectThemeChoice,
   type ProjectThemeChoice,
 } from "../projectThemes";
-import { handleDialogKey } from "../keyboardGuards";
+import { handleDialogKey, wrapDialogTab } from "../keyboardGuards";
 import { AppDialogFrame } from "./AppDialogHost";
 
 // The confirmation dialogs of the Projects tree (ADR 0010, stage S7). They
@@ -51,7 +51,8 @@ function TreeDialog({
       <form
         className="w-full max-w-md overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/30"
         onKeyDown={(event) => {
-          handleDialogKey(event, onCancel);
+          if (handleDialogKey(event, onCancel)) return;
+          wrapDialogTab(event, event.currentTarget);
         }}
         onSubmit={submit}
         ref={formRef}
