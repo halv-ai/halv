@@ -1691,7 +1691,9 @@ function App() {
   useEffect(() => {
     if (!savingsDrawerOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSavingsDrawerOpen(false);
+      if (event.key !== "Escape" || event.defaultPrevented || event.repeat) return;
+      if (document.querySelector('[aria-modal="true"]:not(#savings-drawer)')) return;
+      setSavingsDrawerOpen(false);
     };
     document.addEventListener("keydown", closeOnEscape);
     return () => document.removeEventListener("keydown", closeOnEscape);
@@ -13815,6 +13817,7 @@ function App() {
                   className="block w-full rounded-lg px-3 py-2 text-left text-sm text-content-secondary hover:bg-surface-raised hover:text-content-primary"
                   onClick={(event) => {
                     closeParentDetails(event.currentTarget);
+                    headerMenuRef.current?.querySelector("summary")?.focus();
                     setSettingsOpen(true);
                   }}
                   type="button"

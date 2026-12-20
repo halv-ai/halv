@@ -105,7 +105,7 @@ test("Tab stays in the receipt while publishing disables the focused action", as
   await expect(close.last()).toBeFocused();
 });
 
-test("pairing restores focus to Settings when the Mobile switch is busy", async ({ page }) => {
+test("pairing restores focus to Close when the Mobile switch is busy", async ({ page }) => {
   await openVisualState(page, "savings-dashboard", "flags=mobileRemote&remote=connected");
   const settings = page.getByRole("dialog", { name: "Settings", exact: true });
   await settings.getByRole("button", { name: /^Mobile/ }).click();
@@ -131,7 +131,9 @@ test("pairing restores focus to Settings when the Mobile switch is busy", async 
   await approval.getByRole("button", { name: "Allow pairing" }).click();
   await expect(approval).toBeHidden();
   await expect(cancel).toHaveCount(0);
-  await expect(settings).toBeFocused();
+  const close = settings.getByRole("button", { name: "Close", exact: true });
+  await expect(close).toBeFocused();
+  await expect(close).toHaveCSS("outline-style", "solid");
   await expect(remote).toBeDisabled();
 });
 
