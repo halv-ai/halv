@@ -2,7 +2,6 @@ import { terminalActivityStore } from "../terminalActivityStore";
 import { handleDialogKey, ignoreHeldActivation } from "../keyboardGuards";
 import { ipc } from "../ipc.ts";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { formatRelativeTime } from "../format";
 import {
   conversationDisplayTitle,
   conversationNamingTerminal,
@@ -15,7 +14,7 @@ import {
   pinnedConversationColor,
   pinnedConversationInitial,
 } from "../pinnedConversations";
-import { useT, type Translate } from "../i18n/runtime";
+import { formatRelativeTimeLabel, useT, type Translate } from "../i18n/runtime";
 import { inlineRenameCommitValue } from "../sidebarRename";
 import { standaloneSidebarTerminals } from "../sidebarTerminals";
 import type {
@@ -1690,50 +1689,7 @@ function messageRoleLabel(role: MessageSearchResult["role"], t: Translate) {
 }
 
 function relativeTimeLabel(value: string, t: Translate) {
-  const relativeTime = formatRelativeTime(value);
-  if (relativeTime === "unknown") {
-    return t("unknown");
-  }
-  if (relativeTime === "just now") {
-    return t("just now");
-  }
-  const past = /^(\d+)(y|mo|w|d|h|m) ago$/.exec(relativeTime);
-  if (past) {
-    const amount = past[1];
-    switch (past[2]) {
-      case "y":
-        return t("{amount}y ago", { amount });
-      case "mo":
-        return t("{amount}mo ago", { amount });
-      case "w":
-        return t("{amount}w ago", { amount });
-      case "d":
-        return t("{amount}d ago", { amount });
-      case "h":
-        return t("{amount}h ago", { amount });
-      case "m":
-        return t("{amount}m ago", { amount });
-    }
-  }
-  const future = /^in (\d+)(y|mo|w|d|h|m)$/.exec(relativeTime);
-  if (future) {
-    const amount = future[1];
-    switch (future[2]) {
-      case "y":
-        return t("in {amount}y", { amount });
-      case "mo":
-        return t("in {amount}mo", { amount });
-      case "w":
-        return t("in {amount}w", { amount });
-      case "d":
-        return t("in {amount}d", { amount });
-      case "h":
-        return t("in {amount}h", { amount });
-      case "m":
-        return t("in {amount}m", { amount });
-    }
-  }
-  return relativeTime;
+  return formatRelativeTimeLabel(value) ?? t("unknown");
 }
 
 function conversationInitials(title: string) {

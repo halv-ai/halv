@@ -114,6 +114,7 @@ export function formatReceiptTokens(value: number, locale: Locale = "en"): strin
   return formatCompactTier(compact.rounded, tiers[tierIndex], intlLocale, {
     maximumFractionDigits: compact.digits,
     useGrouping: true,
+    exact: safeValue,
   });
 }
 
@@ -176,6 +177,34 @@ export function formatReceiptSummary(data: ReceiptData, locale: Locale = "en") {
         });
   // Chinese and Japanese sentences follow a full-width stop with no space.
   return /[\u3002\uff01\uff1f]$/u.test(kept) ? `${kept}${traffic}` : `${kept} ${traffic}`;
+}
+
+const HEADLINE_FONT_SIZE = 248;
+
+export function receiptHeadlineFont(fontSize: number) {
+  return `700 ${fontSize}px Arial, ui-sans-serif, system-ui, sans-serif`;
+}
+
+/**
+ * The largest headline size, up to 248 px, at which the number fits the
+ * content width. Long units ("48,2 Mio.") get a smaller font instead of
+ * the narrower glyphs the canvas maxWidth would squeeze them into.
+ */
+export function fitReceiptHeadline(
+  text: string,
+  maxWidth: number,
+  measure: (text: string, fontSize: number) => number,
+): number {
+  let fontSize = HEADLINE_FONT_SIZE;
+  const width = measure(text, fontSize);
+  if (width <= maxWidth) {
+    return fontSize;
+  }
+  fontSize = Math.floor((fontSize * maxWidth) / width);
+  while (fontSize > 1 && measure(text, fontSize) > maxWidth) {
+    fontSize -= 1;
+  }
+  return fontSize;
 }
 
 const SUMMARY_FONT_SIZE = 31;
@@ -406,15 +435,22 @@ export function drawReceiptCard(
 
   context.textAlign = "left";
   context.fillStyle = theme.accent;
-  context.font = "700 248px Arial, ui-sans-serif, system-ui, sans-serif";
   const dollars = receiptHasDollars(data);
+  const headline = dollars
+    ? formatReceiptUsd(data.savingsUsd ?? 0, locale)
+    : formatReceiptTokens(data.tokensSaved, locale);
+  const headlineWidth = layout.content.right - layout.content.left;
+  context.font = receiptHeadlineFont(
+    fitReceiptHeadline(headline, headlineWidth, (text, fontSize) => {
+      context.font = receiptHeadlineFont(fontSize);
+      return context.measureText(text).width;
+    }),
+  );
   context.fillText(
-    dollars
-      ? formatReceiptUsd(data.savingsUsd ?? 0, locale)
-      : formatReceiptTokens(data.tokensSaved, locale),
+    headline,
     layout.content.left,
     layout.headline.valueBaseline,
-    layout.content.right - layout.content.left,
+    headlineWidth,
   );
   context.fillStyle = theme.fg;
   context.font = "700 48px ui-sans-serif, system-ui, sans-serif";

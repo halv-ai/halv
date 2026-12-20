@@ -132,32 +132,36 @@ export function formatCompactTokens(
     }).format(Math.round(amount));
   }
   const scaled = Number(trimOneDecimal(amount / tier));
-  return formatCompactTier(scaled, tier, intlLocale);
+  return formatCompactTier(scaled, tier, intlLocale, { exact: amount });
 }
 
 /**
  * A count already scaled to a tier (1,000, 1,000,000 or 1,000,000,000) and
  * rounded, written with the locale's unit for that tier: 482K in en-US,
- * 482 mil in pt-BR. The caller picks the tier and the rounding.
+ * 482 mil in pt-BR. The caller picks the tier and the rounding; `exact` is
+ * the count before that rounding.
  */
 export function formatCompactTier(
   scaled: number,
   tier: number,
   intlLocale = "en-US",
-  { maximumFractionDigits = 1, useGrouping = false }: {
+  { maximumFractionDigits = 1, useGrouping = false, exact }: {
     maximumFractionDigits?: number;
     useGrouping?: boolean;
+    exact?: number;
   } = {},
 ): string {
   const unit = compactUnit(intlLocale, tier);
   if (unit === null) {
     // The locale has no unit for this tier (de-DE thousands, ja-JP
-    // millions), so Intl picks the unit it does have. The caller's
-    // rounding was for its own tier, so the Intl unit keeps one decimal.
+    // millions), so Intl picks the unit it does have, often a smaller one
+    // (万 is 10^4). The caller's rounding was for its own tier and would
+    // drop digits that unit shows (1,234,000 is 123.4万, not 120万), so
+    // Intl rounds the exact count itself.
     return new Intl.NumberFormat(intlLocale, {
       notation: "compact",
       maximumFractionDigits: 1,
-    }).format(scaled * tier);
+    }).format(exact ?? scaled * tier);
   }
   const digits = new Intl.NumberFormat(intlLocale, {
     maximumFractionDigits,
@@ -330,35 +334,64 @@ export function formatHalvSessionSavings(totals: SavingsTotals | null) {
   )}`;
 }
 
-export function formatRelativeTime(value: string) {
+const relativeTimeUnits: Array<{
+  short: string;
+  unit: Intl.RelativeTimeFormatUnit;
+  seconds: number;
+}> = [
+  { short: "y", unit: "year", seconds: 60 * 60 * 24 * 365 },
+  { short: "mo", unit: "month", seconds: 60 * 60 * 24 * 30 },
+  { short: "w", unit: "week", seconds: 60 * 60 * 24 * 7 },
+  { short: "d", unit: "day", seconds: 60 * 60 * 24 },
+  { short: "h", unit: "hour", seconds: 60 * 60 },
+  { short: "m", unit: "minute", seconds: 60 },
+];
+
+/**
+ * A past or future time relative to `now`, in the given Intl locale: 3h ago
+ * and just now in en-US, há 3 h and agora in pt-BR, 3 時間前 in ja-JP. Null
+ * when the value is not a date.
+ */
+export function formatRelativeTimeIn(
+  value: string,
+  intlLocale = "en-US",
+  now = Date.now(),
+): string | null {
   const timestamp = Date.parse(value);
   if (Number.isNaN(timestamp)) {
-    return "unknown";
+    return null;
   }
 
-  const diffSeconds = Math.round((Date.now() - timestamp) / 1000);
+  const diffSeconds = Math.round((now - timestamp) / 1000);
   const absolute = Math.abs(diffSeconds);
-  const units: Array<[string, number]> = [
-    ["y", 60 * 60 * 24 * 365],
-    ["mo", 60 * 60 * 24 * 30],
-    ["w", 60 * 60 * 24 * 7],
-    ["d", 60 * 60 * 24],
-    ["h", 60 * 60],
-    ["m", 60],
-  ];
+  const english = intlLocale.startsWith("en");
+  const justNow = () =>
+    english
+      ? "just now"
+      : new Intl.RelativeTimeFormat(intlLocale, { numeric: "auto" }).format(
+          0,
+          "second",
+        );
 
   if (absolute < 45) {
-    return "just now";
+    return justNow();
   }
 
-  for (const [unit, secondsInUnit] of units) {
-    if (absolute >= secondsInUnit) {
-      const value = Math.round(absolute / secondsInUnit);
-      return diffSeconds >= 0 ? `${value}${unit} ago` : `in ${value}${unit}`;
+  for (const { short, unit, seconds } of relativeTimeUnits) {
+    if (absolute >= seconds) {
+      const amount = Math.round(absolute / seconds);
+      if (english) {
+        return diffSeconds >= 0 ? `${amount}${short} ago` : `in ${amount}${short}`;
+      }
+      // English keeps its tighter "3h ago"; Intl's short English is "3 hr. ago".
+      return new Intl.RelativeTimeFormat(intlLocale, {
+        numeric: "always",
+        style: "short",
+      }).format(diffSeconds >= 0 ? -amount : amount, unit);
     }
   }
 
-  return "just now";
+  return justNow();
 }
 
 function trimOneDecimal(value: number) {

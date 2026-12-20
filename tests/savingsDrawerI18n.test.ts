@@ -103,11 +103,18 @@ const savingsLabels: Record<string, string> = {
   "This app run": "../src/components/SavingsDashboard.tsx",
   "\u2193 {input} in \u00b7 {output} out \u00b7 {cached} cached":
     "../src/components/MessageBubble.tsx",
+  // The meter details and the reply header still read English after #369.
+  "{amount} last-turn cost": "../src/components/SessionSavingsMeter.tsx",
+  "{amount} session cost": "../src/components/SessionSavingsMeter.tsx",
+  Assistant: "../src/components/MessageBubble.tsx",
+  You: "../src/components/MessageBubble.tsx",
+  Developer: "../src/components/MessageBubble.tsx",
 };
 
-// German and Dutch write "Details" the same way.
+// German and Dutch write "Details" the same way, French "Assistant".
 const savingsLabelsSameAsSource: Record<string, readonly string[]> = {
   Details: ["de", "nl"],
+  Assistant: ["fr"],
 };
 
 test("the savings meter and dashboard labels are translated in every locale", async () => {
@@ -133,6 +140,8 @@ test("the savings meter and dashboard labels are translated in every locale", as
     for (const [source, placeholders] of [
       ["{count} out", ["{count}"]],
       ["{count} cached", ["{count}"]],
+      ["{amount} last-turn cost", ["{amount}"]],
+      ["{amount} session cost", ["{amount}"]],
       [
         "\u2193 {input} in \u00b7 {output} out \u00b7 {cached} cached",
         ["{input}", "{output}", "{cached}"],
@@ -143,6 +152,25 @@ test("the savings meter and dashboard labels are translated in every locale", as
       }
     }
   }
+});
+
+test("the meter costs read in the app locale's words and currency format", async () => {
+  const pt = catalogTranslate(await catalog("pt-BR"));
+  assert.equal(
+    pt("{amount} session cost", { amount: formatUsdExact(3.2, "pt-BR") }),
+    "$\u00a03,20 de custo na sess\u00e3o",
+  );
+  const de = catalogTranslate(await catalog("de"));
+  assert.equal(
+    de("{amount} last-turn cost", { amount: formatUsdExact(0.31, "de-DE") }),
+    "0,31\u00a0$ Kosten im letzten Durchlauf",
+  );
+  const meter = await readFile(
+    new URL("../src/components/SessionSavingsMeter.tsx", import.meta.url),
+    "utf8",
+  );
+  // formatUsd always writes "$0.31"; the costs use the app locale's format.
+  assert.doesNotMatch(meter, /formatUsd\(/);
 });
 
 test("the RTK note in the drawer is translated in every locale", async () => {

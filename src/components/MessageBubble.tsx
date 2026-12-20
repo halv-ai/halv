@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { copyText } from "../clipboard";
-import { formatCompactNumber, formatRelativeTime } from "../format";
+import { formatCompactNumber } from "../format";
 import { userMessageForkSequence } from "../forkConversation";
 import { isProxyRecoveryError } from "../messageRecovery";
 import { measuredTurnDollars, replySavings, type ReplySavings } from "../messageSavings";
@@ -16,6 +16,7 @@ import {
   formatDateTime,
   formatMoney,
   formatNumber,
+  formatRelativeTimeLabel,
   useT,
   type Translate,
 } from "../i18n/runtime";
@@ -650,49 +651,7 @@ function roleLabelForMessage(message: UiMessage, t: Translate) {
 }
 
 function relativeTimeLabel(value: string, t: Translate) {
-  const relativeTime = formatRelativeTime(value);
-  if (relativeTime === "unknown") return t("unknown");
-  if (relativeTime === "just now") return t("just now");
-
-  const past = /^(\d+)(y|mo|w|d|h|m) ago$/.exec(relativeTime);
-  if (past) {
-    const amount = past[1];
-    switch (past[2]) {
-      case "y":
-        return t("{amount}y ago", { amount });
-      case "mo":
-        return t("{amount}mo ago", { amount });
-      case "w":
-        return t("{amount}w ago", { amount });
-      case "d":
-        return t("{amount}d ago", { amount });
-      case "h":
-        return t("{amount}h ago", { amount });
-      case "m":
-        return t("{amount}m ago", { amount });
-    }
-  }
-
-  const future = /^in (\d+)(y|mo|w|d|h|m)$/.exec(relativeTime);
-  if (future) {
-    const amount = future[1];
-    switch (future[2]) {
-      case "y":
-        return t("in {amount}y", { amount });
-      case "mo":
-        return t("in {amount}mo", { amount });
-      case "w":
-        return t("in {amount}w", { amount });
-      case "d":
-        return t("in {amount}d", { amount });
-      case "h":
-        return t("in {amount}h", { amount });
-      case "m":
-        return t("in {amount}m", { amount });
-    }
-  }
-
-  return relativeTime;
+  return formatRelativeTimeLabel(value) ?? t("unknown");
 }
 
 function translatedReplySavingsLine(

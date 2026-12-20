@@ -53,3 +53,53 @@ test("the meter link opens How Halv estimates savings in Settings", async ({ pag
   await expect(section).toContainText(/Prices as of/);
   await section.screenshot({ path: testInfo.outputPath("savings-method.png") });
 });
+
+// The cost rows under Details read English with en dollars after #369 (its QA).
+for (const expected of [
+  { locale: "pt-BR", intl: "pt-BR", lastTurn: "{amount} de custo no último turno", session: "{amount} de custo na sessão" },
+  { locale: "es", intl: "es-ES", lastTurn: "{amount} de costo en el último turno", session: "{amount} de costo en la sesión" },
+  { locale: "de", intl: "de-DE", lastTurn: "{amount} Kosten im letzten Durchlauf", session: "{amount} Kosten der Sitzung" },
+  { locale: "ja", intl: "ja-JP", lastTurn: "直近のターンのコスト {amount}", session: "セッションのコスト {amount}" },
+] as const) {
+  test(`the meter costs read in the app locale (${expected.locale})`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1400, height: 800 });
+    await page.goto("/ux-audit.html?state=marketing-app-dark&ghostty=off");
+    const pane = page.locator('.terminal-pane[data-terminal-scene-complete="true"]').first();
+    await expect(pane).toBeVisible();
+    const sessionId = (await pane.getAttribute("data-terminal-session-id"))!;
+    await page.evaluate(async (sessionId) => {
+      const modulePath = "/src/harness/mock-ipc.ts";
+      const { emitHarnessEvent } = await import(modulePath) as typeof import("../../src/harness/mock-ipc.ts");
+      for (const totalCostUsd of [2.89, 0.31]) {
+        await emitHarnessEvent("agent-session-event", { sessionId, event: { type: "turnStarted" } });
+        await emitHarnessEvent("agent-session-event", { sessionId, event: {
+          type: "turnCompleted",
+          usage: { inputTokens: 1_000, outputTokens: 100, totalCostUsd, savingsTokens: 0 },
+        } });
+      }
+    }, sessionId);
+    const meter = page.locator(".terminal-header").getByRole("region", { name: "Session savings meter" }).first();
+    await meter.getByText("Details", { exact: true }).click();
+    await expect(meter.getByText("$0.31 last-turn cost", { exact: true })).toBeVisible();
+    await expect(meter.getByText(/^\$[\d.]+ session cost$/)).toBeVisible();
+    const session = (await meter.getByText(/^\$[\d.]+ session cost$/).textContent())!;
+    const sessionUsd = Number(/[\d.]+/.exec(session)![0]);
+    const amounts = await page.evaluate(async ({ intl, sessionUsd }) => {
+      const path = "/src/format.ts";
+      const { formatUsdExact } = (await import(path)) as typeof import("../../src/format");
+      return { lastTurn: formatUsdExact(0.31, intl), session: formatUsdExact(sessionUsd, intl) };
+    }, { intl: expected.intl, sessionUsd });
+    await page.evaluate(async (locale) => {
+      const path = "/src/i18n/runtime.tsx";
+      const { setActiveLocale } = (await import(path)) as typeof import("../../src/i18n/runtime");
+      setActiveLocale(locale);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, expected.locale);
+    await expect(meter.getByText(expected.lastTurn.replace("{amount}", amounts.lastTurn), { exact: true })).toBeVisible();
+    await expect(meter.getByText(expected.session.replace("{amount}", amounts.session), { exact: true })).toBeVisible();
+    await expect(meter).not.toContainText(/last-turn cost|session cost/);
+    const path = testInfo.outputPath(`meter-costs-${expected.locale}.png`);
+    await meter.screenshot({ path, animations: "disabled" });
+    await testInfo.attach(`meter costs (${expected.locale})`, { path, contentType: "image/png" });
+  });
+}
