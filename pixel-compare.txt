@@ -1,0 +1,8 @@
+head-board-en.png IDENTICAL after masking live regions
+head-dash-en.png IDENTICAL after masking live regions
+head-drawer-apikey-en-bottom.png IDENTICAL after masking live regions
+head-drawer-en-bottom.png IDENTICAL after masking live regions
+head-drawer-en-heat.png IDENTICAL after masking live regions
+head-drawer-en-top.png IDENTICAL after masking live regions
+head-meter-en.png IDENTICAL after masking live regions
+head-usage-en.png IDENTICAL after masking live regions
