@@ -205,7 +205,7 @@ fn directory_name(session_id: &str) -> String {
     }
 }
 
-pub(super) fn create_private_directory(path: &Path) -> Result<(), String> {
+fn create_private_directory(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path).map_err(|error| {
         format!(
             "failed to create the session directory `{}`: {error}",

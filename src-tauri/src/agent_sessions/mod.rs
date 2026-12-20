@@ -8529,6 +8529,8 @@ impl SessionLauncher<'_> {
             prepared.resume_cli_session_id.as_deref(),
             &prepared.launch_spec,
         );
+        let watch_antigravity_conversation = prepared.agent_kind == AgentKind::Antigravity
+            && google::captures_antigravity_conversation(&prepared.launch_spec);
         let spawned_surface = match surface_mode {
             LaunchSurfaceMode::Embedded { cols, rows } => {
                 let terminals = self
@@ -8789,7 +8791,7 @@ impl SessionLauncher<'_> {
                 codex_launch_home,
             );
         }
-        if prepared.agent_kind == AgentKind::Antigravity {
+        if watch_antigravity_conversation {
             spawn_antigravity_conversation_watch(
                 self.app.clone(),
                 self.manager.clone(),
