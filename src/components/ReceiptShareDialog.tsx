@@ -132,13 +132,13 @@ export function ReceiptShareDialog({
       restoreFocus
     >
       <section
-        className="w-full max-w-4xl overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/30"
+        className="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-surface-border/35 bg-surface-glass/95 shadow-2xl shadow-black/30"
         onKeyDown={(event) => {
           if (handleDialogKey(event, onClose)) return;
           wrapDialogTab(event, event.currentTarget);
         }}
       >
-        <header className="flex items-center justify-between gap-3 border-b border-surface-border/25 px-5 py-4">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-surface-border/25 px-5 py-4">
           <h2
             className="text-sm font-semibold text-content-primary"
             id="receipt-share-title"
@@ -155,11 +155,12 @@ export function ReceiptShareDialog({
             {"\u00d7"}
           </button>
         </header>
-        <div className="space-y-3 px-5 py-4">
-          <div className="overflow-hidden rounded-lg border border-surface-border/30 bg-surface-base">
+        <div className="min-h-0 space-y-3 overflow-y-auto px-5 py-4">
+          {/* The square card shrinks to the window height so the header and footer stay on screen. */}
+          <div className="mx-auto w-fit max-w-full overflow-hidden rounded-lg border border-surface-border/30 bg-surface-base">
             <canvas
               aria-label={t("Savings receipt preview")}
-              className="receipt-palette block h-auto max-w-full"
+              className="receipt-palette block h-auto max-h-[calc(100dvh-15rem)] max-w-full !w-auto"
               ref={canvasRef}
               role="img"
             />
@@ -171,7 +172,7 @@ export function ReceiptShareDialog({
           </p>
           {error ? <p className="text-xs text-danger">{error}</p> : null}
         </div>
-        <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-surface-border/25 bg-surface-raised/30 px-5 py-3">
+        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-surface-border/25 bg-surface-raised/30 px-5 py-3">
           {linkCopied ? (
             <span className="mr-auto text-xs text-accent">
               {t("Link copied")}
