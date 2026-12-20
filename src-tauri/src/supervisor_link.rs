@@ -1,4 +1,4 @@
-use halv_supervisor::SupervisorClient;
+use halv_supervisor::{SessionStatus, SupervisorClient};
 use std::{
     ffi::{OsStr, OsString},
     fs,
@@ -246,6 +246,32 @@ pub(crate) fn is_protocol_mismatch(error: &str) -> bool {
     error.to_ascii_lowercase().contains("protocol")
 }
 
+/// The start times of the terminals that the supervisors of both build
+/// profiles keep running for `app_data_dir`. Another Halv instance, or a
+/// terminal that outlived the app, lives there. Only a profile whose socket
+/// is missing or refuses the connection is skipped. Any other failure of
+/// either profile is an error, so the caller keeps every state file.
+pub(crate) fn running_session_starts(
+    app_data_dir: &Path,
+    app_version: &str,
+) -> Result<Vec<String>, String> {
+    let mut starts = Vec::new();
+    for debug in [false, true] {
+        let socket = socket_path_for_profile(app_data_dir, debug);
+        let Some(mut client) = SupervisorClient::connect_if_running(&socket, app_version)? else {
+            continue;
+        };
+        starts.extend(
+            client
+                .list()?
+                .into_iter()
+                .filter(|session| session.status == SessionStatus::Running)
+                .map(|session| session.started_at),
+        );
+    }
+    Ok(starts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +293,138 @@ mod tests {
         assert_eq!(
             log_path_for_profile(app_data_dir, false),
             app_data_dir.join("supervisor.log")
+        );
+    }
+
+    #[test]
+    fn no_running_supervisor_means_no_running_terminal() {
+        let app_data_dir = std::env::temp_dir().join(format!(
+            "halv-no-supervisor-{:032x}",
+            rand::random::<u128>()
+        ));
+        assert_eq!(
+            running_session_starts(&app_data_dir, "test"),
+            Ok(Vec::new())
+        );
+    }
+
+    use halv_supervisor::{ResponseFrame, SessionSummary, PROTOCOL_VERSION};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::net::UnixListener,
+    };
+
+    fn short_app_data_dir(name: &str) -> PathBuf {
+        // Unix socket paths are short, and the macOS temp folder is long.
+        let dir = PathBuf::from("/tmp").join(format!("halv-{name}-{:08x}", rand::random::<u32>()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Accepts one connection on `socket` and closes it before answering Hello.
+    fn close_before_hello(socket: PathBuf) -> thread::JoinHandle<()> {
+        let listener = UnixListener::bind(socket).unwrap();
+        thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            drop(stream);
+        })
+    }
+
+    /// Answers Hello and one List with a running terminal started at `started_at`.
+    fn answer_with_one_terminal(socket: PathBuf, started_at: &str) -> thread::JoinHandle<()> {
+        let listener = UnixListener::bind(socket).unwrap();
+        let started_at = started_at.to_string();
+        thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut reply = |frame: ResponseFrame| {
+                let mut line = serde_json::to_vec(&frame).unwrap();
+                line.push(b'\n');
+                writer.write_all(&line).unwrap();
+            };
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            reply(ResponseFrame::Hello {
+                proto: PROTOCOL_VERSION,
+                supervisor_version: "test".into(),
+                supervisor_fingerprint: None,
+                pid: 1,
+                max_proto: None,
+            });
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            let session = SessionSummary {
+                id: "live".into(),
+                pid: 2,
+                cwd: "/tmp".into(),
+                program: "/bin/sh".into(),
+                status: SessionStatus::Running,
+                cols: 80,
+                rows: 24,
+                started_at,
+                exited_at: None,
+                exit_code: None,
+                signal: None,
+                meta: serde_json::Value::Null,
+            };
+            reply(ResponseFrame::List {
+                sessions: vec![session],
+            });
+        })
+    }
+
+    #[test]
+    fn a_supervisor_that_answers_is_read() {
+        let app_data_dir = short_app_data_dir("answers");
+        let release = answer_with_one_terminal(
+            socket_path_for_profile(&app_data_dir, false),
+            "2026-12-20T11:00:00Z",
+        );
+        let starts = running_session_starts(&app_data_dir, "test");
+        release.join().unwrap();
+        let _ = fs::remove_dir_all(&app_data_dir);
+        assert_eq!(starts, Ok(vec!["2026-12-20T11:00:00Z".to_string()]));
+    }
+
+    #[test]
+    fn a_socket_left_by_an_ended_supervisor_counts_as_absent() {
+        let app_data_dir = short_app_data_dir("stale");
+        // The bound file stays after its listener closes, and refuses connections.
+        drop(UnixListener::bind(socket_path_for_profile(&app_data_dir, false)).unwrap());
+        let starts = running_session_starts(&app_data_dir, "test");
+        let _ = fs::remove_dir_all(&app_data_dir);
+        assert_eq!(starts, Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_supervisor_that_closes_before_hello_keeps_every_state_file() {
+        let app_data_dir = short_app_data_dir("eof");
+        let release = close_before_hello(socket_path_for_profile(&app_data_dir, false));
+        let starts = running_session_starts(&app_data_dir, "test");
+        release.join().unwrap();
+        let _ = fs::remove_dir_all(&app_data_dir);
+        assert!(
+            starts.is_err(),
+            "an ambiguous supervisor must cancel the sweep: {starts:?}"
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_profile_cancels_the_sweep_when_the_other_answers() {
+        let app_data_dir = short_app_data_dir("mixed");
+        let release = answer_with_one_terminal(
+            socket_path_for_profile(&app_data_dir, false),
+            "2026-12-20T11:00:00Z",
+        );
+        let debug = close_before_hello(socket_path_for_profile(&app_data_dir, true));
+        let starts = running_session_starts(&app_data_dir, "test");
+        release.join().unwrap();
+        debug.join().unwrap();
+        let _ = fs::remove_dir_all(&app_data_dir);
+        assert!(
+            starts.is_err(),
+            "the debug profile is ambiguous: {starts:?}"
         );
     }
 

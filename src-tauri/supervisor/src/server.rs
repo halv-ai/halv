@@ -751,6 +751,9 @@ fn open_session(
         command.env_remove(name);
     }
     command.cwd(&request.cwd);
+    // Taken before the spawn, so the program cannot write a file that looks
+    // older than its own terminal.
+    let started_at = rfc3339_now();
     let mut child = pair
         .slave
         .spawn_command(command)
@@ -775,7 +778,7 @@ fn open_session(
         status: SessionStatus::Running,
         cols: size.cols,
         rows: size.rows,
-        started_at: rfc3339_now(),
+        started_at,
         exited_at: None,
         exit_code: None,
         signal: None,

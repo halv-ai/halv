@@ -105,10 +105,43 @@ pub enum ResumeMissing {
     Fail,
 }
 
-/// Removes agy state files that earlier runs left in the temp folder.
-pub(crate) fn remove_stale_antigravity_state() {
-    google::remove_stale_antigravity_state();
+/// Removes agy state files that earlier runs left in the temp folder, and
+/// keeps those of the panes that a supervisor still runs. The supervisor is
+/// read off the startup thread; a pane launched meanwhile writes its file
+/// after `sweep_started`, so it is kept too.
+#[cfg(unix)]
+pub(crate) fn remove_stale_antigravity_state(app_data_dir: PathBuf) {
+    let sweep_started = SystemTime::now();
+    let spawned = thread::Builder::new()
+        .name("agy-state-sweep".into())
+        .spawn(move || {
+            let running_starts = match crate::supervisor_link::running_session_starts(
+                &app_data_dir,
+                env!("CARGO_PKG_VERSION"),
+            ) {
+                Ok(starts) => starts,
+                Err(error) => {
+                    eprintln!(
+                        "kept the agy state files: the supervisor could not be read: {error}"
+                    );
+                    return;
+                }
+            };
+            match google::stale_antigravity_state_cutoff(sweep_started, &running_starts) {
+                Some(cutoff) => google::remove_stale_antigravity_state(cutoff),
+                None => {
+                    eprintln!("kept the agy state files: a terminal start time could not be read")
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("failed to start the agy state sweep: {error}");
+    }
 }
+
+/// agy conversation capture is unix only, so no state file is left behind.
+#[cfg(not(unix))]
+pub(crate) fn remove_stale_antigravity_state(_app_data_dir: PathBuf) {}
 
 /// True when the Claude config folder `config_dir` holds the transcript of
 /// the CLI session for `cwd`, in a folder that a resume of the CLI reads.
@@ -8582,8 +8615,11 @@ impl SessionLauncher<'_> {
         );
         let watch_antigravity_conversation = prepared.agent_kind == AgentKind::Antigravity
             && google::captures_antigravity_conversation(&prepared.launch_spec);
-        let resume_id_ignored = prepared.agent_kind == AgentKind::Antigravity
-            && google::antigravity_resume_id_is_ignored(prepared.resume_cli_session_id.as_deref());
+        let resume_id_notice = resume_id_ignored_notice(
+            prepared.agent_kind,
+            prepared.resume_cli_session_id.as_deref(),
+            &prepared.session_id,
+        );
         let spawned_surface = match surface_mode {
             LaunchSurfaceMode::Embedded { cols, rows } => {
                 let terminals = self
@@ -8845,12 +8881,8 @@ impl SessionLauncher<'_> {
                 codex_launch_home,
             );
         }
-        if resume_id_ignored {
-            // The id never reached agy, so the pane is a new conversation.
-            let _ = self.app.emit(
-                AGENT_RESUME_ID_IGNORED_EVENT,
-                serde_json::json!({ "sessionId": prepared.session_id }),
-            );
+        if let Some(notice) = resume_id_notice {
+            let _ = self.app.emit(notice.event, notice.payload);
         }
         if watch_antigravity_conversation {
             spawn_antigravity_conversation_watch(
@@ -9389,6 +9421,29 @@ fn spawn_codex_session_discovery(
 
 const AGENT_RESUME_ID_IGNORED_EVENT: &str = "agent-resume-id-ignored";
 
+/// The event that tells the user a launch dropped its saved resume id.
+#[derive(Debug, PartialEq)]
+struct ResumeIdIgnoredNotice {
+    event: &'static str,
+    payload: serde_json::Value,
+}
+
+/// The notice an agy launch owes the user when its saved id never reaches
+/// agy, so the pane is a new conversation. The launcher emits it after a
+/// successful spawn.
+fn resume_id_ignored_notice(
+    agent_kind: AgentKind,
+    resume_cli_session_id: Option<&str>,
+    session_id: &str,
+) -> Option<ResumeIdIgnoredNotice> {
+    (agent_kind == AgentKind::Antigravity
+        && google::antigravity_resume_id_is_ignored(resume_cli_session_id))
+    .then(|| ResumeIdIgnoredNotice {
+        event: AGENT_RESUME_ID_IGNORED_EVENT,
+        payload: serde_json::json!({ "sessionId": session_id }),
+    })
+}
+
 const ANTIGRAVITY_STATE_INTERVAL: Duration = Duration::from_millis(750);
 
 /// Keeps the CLI session id of an agy pane on the conversation that the pane
@@ -9895,6 +9950,31 @@ mod tests {
     fn spawn_stamp_has_millisecond_precision() {
         let spawned_at = SystemTime::UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789);
         assert_eq!(spawn_stamp(spawned_at), "2023-11-14T22:13:20.123Z");
+    }
+
+    // The frontend listens for this exact name, and a launch that drops an
+    // invalid agy id must tell the user once, naming only Halv's pane.
+    #[test]
+    fn a_launch_that_drops_an_invalid_agy_id_owes_the_resume_notice() {
+        assert_eq!(
+            resume_id_ignored_notice(AgentKind::Antigravity, Some("--model=x"), "pane-1"),
+            Some(ResumeIdIgnoredNotice {
+                event: "agent-resume-id-ignored",
+                payload: serde_json::json!({ "sessionId": "pane-1" }),
+            })
+        );
+        assert_eq!(
+            resume_id_ignored_notice(AgentKind::Antigravity, Some("3f2a-91_b"), "pane-1"),
+            None
+        );
+        assert_eq!(
+            resume_id_ignored_notice(AgentKind::Antigravity, None, "pane-1"),
+            None
+        );
+        assert_eq!(
+            resume_id_ignored_notice(AgentKind::Gemini, Some("--model=x"), "pane-1"),
+            None
+        );
     }
 
     #[test]
