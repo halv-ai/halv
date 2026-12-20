@@ -1,0 +1,66 @@
+{"error":"","result":{"content":"{1200, 800}","web":"{1200, 800}","occlusionVisible":0,"visible":true}}
+== 2220m fit out 1200x800 en
+{"vw":1200,"vh":800,"lang":"en","section":{"x":208,"y":-57,"w":784,"h":914,"in":false},"title":{"x":226.5,"y":-36.7,"w":82.5,"h":17.5,"in":false},"x":{"x":950.8,"y":-42,"w":22.7,"h":28,"in":false},"canvas":{"x":227.5,"y":16,"w":745,"h":745,"in":true,"px":"1080x1080","square":true},"body":{"client":800,"scroll":800,"scrolls":false},"footer":{"x":209,"y":800.5,"w":782,"h":55.5,"in":false},"buttons":["Save image…:false:","Sign in to get a link:false:","Close:false:"],"active":"Close | ×","activeIn":true,"activeBox":{"x":950.8,"y":-42,"w":22.7,"h":28,"in":false},"ALL_IN":false}
+1200 800 
+{"error":"","result":{"content":"{900, 640}","web":"{900, 640}","occlusionVisible":0,"visible":true}}
+== 2220m fit out 900x640 en
+{"vw":900,"vh":640,"lang":"en","section":{"x":58,"y":-137,"w":784,"h":914,"in":false},"title":{"x":76.5,"y":-116.7,"w":82.5,"h":17.5,"in":false},"x":{"x":800.8,"y":-122,"w":22.7,"h":28,"in":false},"canvas":{"x":77.5,"y":-64,"w":745,"h":745,"in":false,"px":"1080x1080","square":true},"body":{"client":800,"scroll":800,"scrolls":false},"footer":{"x":59,"y":720.5,"w":782,"h":55.5,"in":false},"buttons":["Save image…:false:","Sign in to get a link:false:","Close:false:"],"active":"Close | ×","activeIn":true,"activeBox":{"x":800.8,"y":-122,"w":22.7,"h":28,"in":false},"ALL_IN":false}
+900 640 
+{"error":"","result":{"content":"{900, 640}","web":"{900, 640}","occlusionVisible":0,"visible":true}}
+== 2220m fit publish 900x640 en
+during Publishing:
+{"vw":900,"vh":640,"lang":"en","section":{"x":58,"y":-137,"w":784,"h":914,"in":false},"title":{"x":76.5,"y":-116.7,"w":82.5,"h":17.5,"in":false},"x":{"x":800.8,"y":-122,"w":22.7,"h":28,"in":false},"canvas":{"x":77.5,"y":-64,"w":745,"h":745,"in":false,"px":"1080x1080","square":true},"body":{"client":800,"scroll":800,"scrolls":false},"footer":{"x":59,"y":720.5,"w":782,"h":55.5,"in":false},"buttons":["Save image…:false:disabled","Publishing…:false:disabled","Close:false:"],"active":"Close","activeIn":true,"activeBox":{"x":768.6,"y":732,"w":54.9,"h":33.5,"in":false},"ALL_IN":false}
+900 640 
+Tab 1: Close | × in=true
+Tab 2: Close in=true
+Tab 3: Close | × in=true
+Tab 4: Close in=true
+Tab 5: Close | × in=true
+Tab 6: Close in=true
+Tab 7: Close | × in=true
+Tab 8: Close in=true
+Shift+Tab 1: Close | × in=true
+Shift+Tab 2: Close in=true
+Shift+Tab 3: Close | × in=true
+Shift+Tab 4: Close in=true
+Shift+Tab 5: Close | × in=true
+Shift+Tab 6: Close in=true
+Shift+Tab 7: Close | × in=true
+Shift+Tab 8: Close in=true
+still publishing=true
+after Escape receiptOpen=false
+{"error":"","result":{"content":"{1200, 800}","web":"{1200, 800}","occlusionVisible":0,"visible":true}}
+== 2220m fit publish 1200x800 en
+during Publishing:
+{"vw":1200,"vh":800,"lang":"en","section":{"x":208,"y":-57,"w":784,"h":914,"in":false},"title":{"x":226.5,"y":-36.7,"w":82.5,"h":17.5,"in":false},"x":{"x":950.8,"y":-42,"w":22.7,"h":28,"in":false},"canvas":{"x":227.5,"y":16,"w":745,"h":745,"in":true,"px":"1080x1080","square":true},"body":{"client":800,"scroll":800,"scrolls":false},"footer":{"x":209,"y":800.5,"w":782,"h":55.5,"in":false},"buttons":["Save image…:false:disabled","Publishing…:false:disabled","Close:false:"],"active":"Close","activeIn":true,"activeBox":{"x":918.6,"y":812,"w":54.9,"h":33.5,"in":false},"ALL_IN":false}
+1200 800 
+Tab 1: Close | × in=true
+Tab 2: Close in=true
+Tab 3: Close | × in=true
+Tab 4: Close in=true
+Tab 5: Close | × in=true
+Tab 6: Close in=true
+Tab 7: Close | × in=true
+Tab 8: Close in=true
+Shift+Tab 1: Close | × in=true
+Shift+Tab 2: Close in=true
+Shift+Tab 3: Close | × in=true
+Shift+Tab 4: Close in=true
+Shift+Tab 5: Close | × in=true
+Shift+Tab 6: Close in=true
+Shift+Tab 7: Close | × in=true
+Shift+Tab 8: Close in=true
+still publishing=true
+after Escape receiptOpen=false
+{"error":"","result":{"content":"{900, 640}","web":"{900, 640}","occlusionVisible":0,"visible":true}}
+== 2220m fit save 900x640 en
+["plugin:dialog|save","receipt_write_png"]
+{"vw":900,"vh":640,"lang":"en","section":{"x":58,"y":-137,"w":784,"h":914,"in":false},"title":{"x":76.5,"y":-116.7,"w":82.5,"h":17.5,"in":false},"x":{"x":800.8,"y":-122,"w":22.7,"h":28,"in":false},"canvas":{"x":77.5,"y":-64,"w":745,"h":745,"in":false,"px":"1080x1080","square":true},"body":{"client":800,"scroll":800,"scrolls":false},"footer":{"x":59,"y":720.5,"w":782,"h":55.5,"in":false},"buttons":["Save image…:false:","Copy link:false:","Close:false:"],"active":"Close","activeIn":true,"activeBox":{"x":768.6,"y":732,"w":54.9,"h":33.5,"in":false},"ALL_IN":false}
+-rw-r--r--  1 villaca  wheel  111262 Dec 19 21:26 /tmp/hq2220mn/receipt-900.png
+  pixelWidth: 1080
+  pixelHeight: 1080
+/tmp/hq2220mn/receipt-900.png: PNG image data, 1080 x 1080, 8-bit/color RGBA, non-interlaced
+{"error":"","result":{"content":"{1920, 977}","web":"{1920, 977}","occlusionVisible":1,"visible":true}}
+== 2220m fit out 1920x1200 en
+{"vw":1920,"vh":977,"lang":"en","section":{"x":568,"y":31.5,"w":784,"h":914,"in":true},"title":{"x":586.5,"y":51.8,"w":82.5,"h":17.5,"in":true},"x":{"x":1310.8,"y":46.5,"w":22.7,"h":28,"in":true},"canvas":{"x":587.5,"y":104.5,"w":745,"h":745,"in":true,"px":"1080x1080","square":true},"body":{"client":800,"scroll":800,"scrolls":false},"footer":{"x":569,"y":889,"w":782,"h":55.5,"in":true},"buttons":["Save image…:true:","Copy link:true:","Close:true:"],"active":"Close | ×","activeIn":true,"activeBox":{"x":1310.8,"y":46.5,"w":22.7,"h":28,"in":true},"ALL_IN":true}
+1920 977 

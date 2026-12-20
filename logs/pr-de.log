@@ -1,0 +1,37 @@
+{"error":"","result":{"content":"{900, 640}","web":"{900, 640}","occlusionVisible":0,"visible":true}}
+== 2220 fit out 900x640 de
+{"vw":900,"vh":640,"lang":"de","section":{"x":58,"y":20.5,"w":784,"h":599,"in":true},"title":{"x":76.5,"y":40.8,"w":117,"h":17.5,"in":true},"x":{"x":800.8,"y":35.5,"w":22.7,"h":28,"in":true},"canvas":{"x":235,"y":93.5,"w":430,"h":430,"in":true,"px":"1080x1080","square":true},"body":{"client":485,"scroll":485,"scrolls":false},"footer":{"x":59,"y":563,"w":782,"h":55.5,"in":true},"buttons":["Bild speichern…:true:","Anmelden, um einen Link zu erhalten:true:","Schließen:true:"],"active":"Schließen | ×","activeIn":true,"activeBox":{"x":800.8,"y":35.5,"w":22.7,"h":28,"in":true},"ALL_IN":true}
+900 640 
+{"error":"","result":{"content":"{900, 640}","web":"{900, 640}","occlusionVisible":0,"visible":true}}
+== 2220 fit copied 900x640 de
+after publish ok:
+{"vw":900,"vh":640,"lang":"de","section":{"x":58,"y":20.5,"w":784,"h":599,"in":true},"title":{"x":76.5,"y":40.8,"w":117,"h":17.5,"in":true},"x":{"x":800.8,"y":35.5,"w":22.7,"h":28,"in":true},"canvas":{"x":235,"y":93.5,"w":430,"h":430,"in":true,"px":"1080x1080","square":true},"body":{"client":485,"scroll":485,"scrolls":false},"footer":{"x":59,"y":563,"w":782,"h":55.5,"in":true},"buttons":["Link kopiert:true:","Bild speichern…:true:","Link kopieren:true:","Schließen:true:"],"active":"Schließen","activeIn":true,"activeBox":{"x":744.9,"y":574.5,"w":78.6,"h":33.5,"in":true},"ALL_IN":true}
+900 640 
+{"error":"","result":{"content":"{900, 640}","web":"{900, 640}","occlusionVisible":0,"visible":true}}
+== 2220 fit publish 900x640 de
+during Publishing:
+{"vw":900,"vh":640,"lang":"de","section":{"x":58,"y":20.5,"w":784,"h":599,"in":true},"title":{"x":76.5,"y":40.8,"w":117,"h":17.5,"in":true},"x":{"x":800.8,"y":35.5,"w":22.7,"h":28,"in":true},"canvas":{"x":235,"y":93.5,"w":430,"h":430,"in":true,"px":"1080x1080","square":true},"body":{"client":485,"scroll":485,"scrolls":false},"footer":{"x":59,"y":563,"w":782,"h":55.5,"in":true},"buttons":["Bild speichern…:true:disabled","Wird veröffentlicht…:true:disabled","Schließen:true:"],"active":"Schließen","activeIn":true,"activeBox":{"x":744.9,"y":574.5,"w":78.6,"h":33.5,"in":true},"ALL_IN":true}
+900 640 
+Tab 1: Schließen | × in=true
+Tab 2: Schließen in=true
+Tab 3: Schließen | × in=true
+Tab 4: Schließen in=true
+Tab 5: Schließen | × in=true
+Tab 6: Schließen in=true
+Tab 7: Schließen | × in=true
+Tab 8: Schließen in=true
+Shift+Tab 1: Schließen | × in=true
+Shift+Tab 2: Schließen in=true
+Shift+Tab 3: Schließen | × in=true
+Shift+Tab 4: Schließen in=true
+Shift+Tab 5: Schließen | × in=true
+Shift+Tab 6: Schließen in=true
+Shift+Tab 7: Schließen | × in=true
+Shift+Tab 8: Schließen in=true
+still publishing=true
+after Escape receiptOpen=false
+{"error":"","result":{"content":"{1200, 800}","web":"{1200, 800}","occlusionVisible":0,"visible":true}}
+== 2220 fit copied 1200x800 de
+after publish ok:
+{"vw":1200,"vh":800,"lang":"de","section":{"x":208,"y":20.5,"w":784,"h":759,"in":true},"title":{"x":226.5,"y":40.8,"w":117,"h":17.5,"in":true},"x":{"x":950.8,"y":35.5,"w":22.7,"h":28,"in":true},"canvas":{"x":305,"y":93.5,"w":590,"h":590,"in":true,"px":"1080x1080","square":true},"body":{"client":645,"scroll":645,"scrolls":false},"footer":{"x":209,"y":723,"w":782,"h":55.5,"in":true},"buttons":["Link kopiert:true:","Bild speichern…:true:","Link kopieren:true:","Schließen:true:"],"active":"Schließen","activeIn":true,"activeBox":{"x":894.9,"y":734.5,"w":78.6,"h":33.5,"in":true},"ALL_IN":true}
+1200 800 

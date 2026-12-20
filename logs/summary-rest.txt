@@ -1,0 +1,7 @@
+tree of cdccc30bc39cbec95bfebe9d0017a246d7670771 (git archive)
+scripts exit=0
+lint-tools exit=1
+i18n exit=0
+tsc exit=0
+lint exit=2
+DONE

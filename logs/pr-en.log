@@ -1,0 +1,76 @@
+{"error":"","result":{"content":"{900, 640}","web":"{900, 640}","occlusionVisible":0,"visible":true}}
+== 2220 fit out 900x640 en
+{"vw":900,"vh":640,"lang":"en","section":{"x":58,"y":20.5,"w":784,"h":599,"in":true},"title":{"x":76.5,"y":40.8,"w":82.5,"h":17.5,"in":true},"x":{"x":800.8,"y":35.5,"w":22.7,"h":28,"in":true},"canvas":{"x":235,"y":93.5,"w":430,"h":430,"in":true,"px":"1080x1080","square":true},"body":{"client":485,"scroll":485,"scrolls":false},"footer":{"x":59,"y":563,"w":782,"h":55.5,"in":true},"buttons":["Save image…:true:","Sign in to get a link:true:","Close:true:"],"active":"Close | ×","activeIn":true,"activeBox":{"x":800.8,"y":35.5,"w":22.7,"h":28,"in":true},"ALL_IN":true}
+900 640 
+{"error":"","result":{"content":"{900, 640}","web":"{900, 640}","occlusionVisible":0,"visible":true}}
+== 2220 fit publish 900x640 en
+during Publishing:
+{"vw":900,"vh":640,"lang":"en","section":{"x":58,"y":20.5,"w":784,"h":599,"in":true},"title":{"x":76.5,"y":40.8,"w":82.5,"h":17.5,"in":true},"x":{"x":800.8,"y":35.5,"w":22.7,"h":28,"in":true},"canvas":{"x":235,"y":93.5,"w":430,"h":430,"in":true,"px":"1080x1080","square":true},"body":{"client":485,"scroll":485,"scrolls":false},"footer":{"x":59,"y":563,"w":782,"h":55.5,"in":true},"buttons":["Save image…:true:disabled","Publishing…:true:disabled","Close:true:"],"active":"Close","activeIn":true,"activeBox":{"x":768.6,"y":574.5,"w":54.9,"h":33.5,"in":true},"ALL_IN":true}
+900 640 
+Tab 1: Close | × in=true
+Tab 2: Close in=true
+Tab 3: Close | × in=true
+Tab 4: Close in=true
+Tab 5: Close | × in=true
+Tab 6: Close in=true
+Tab 7: Close | × in=true
+Tab 8: Close in=true
+Shift+Tab 1: Close | × in=true
+Shift+Tab 2: Close in=true
+Shift+Tab 3: Close | × in=true
+Shift+Tab 4: Close in=true
+Shift+Tab 5: Close | × in=true
+Shift+Tab 6: Close in=true
+Shift+Tab 7: Close | × in=true
+Shift+Tab 8: Close in=true
+still publishing=true
+after Escape receiptOpen=false
+{"error":"","result":{"content":"{1200, 800}","web":"{1200, 800}","occlusionVisible":0,"visible":true}}
+== 2220 fit publish 1200x800 en
+during Publishing:
+{"vw":1200,"vh":800,"lang":"en","section":{"x":208,"y":20.5,"w":784,"h":759,"in":true},"title":{"x":226.5,"y":40.8,"w":82.5,"h":17.5,"in":true},"x":{"x":950.8,"y":35.5,"w":22.7,"h":28,"in":true},"canvas":{"x":305,"y":93.5,"w":590,"h":590,"in":true,"px":"1080x1080","square":true},"body":{"client":645,"scroll":645,"scrolls":false},"footer":{"x":209,"y":723,"w":782,"h":55.5,"in":true},"buttons":["Save image…:true:disabled","Publishing…:true:disabled","Close:true:"],"active":"Close","activeIn":true,"activeBox":{"x":918.6,"y":734.5,"w":54.9,"h":33.5,"in":true},"ALL_IN":true}
+1200 800 
+Tab 1: Close | × in=true
+Tab 2: Close in=true
+Tab 3: Close | × in=true
+Tab 4: Close in=true
+Tab 5: Close | × in=true
+Tab 6: Close in=true
+Tab 7: Close | × in=true
+Tab 8: Close in=true
+Shift+Tab 1: Close | × in=true
+Shift+Tab 2: Close in=true
+Shift+Tab 3: Close | × in=true
+Shift+Tab 4: Close in=true
+Shift+Tab 5: Close | × in=true
+Shift+Tab 6: Close in=true
+Shift+Tab 7: Close | × in=true
+Shift+Tab 8: Close in=true
+still publishing=true
+after Escape receiptOpen=false
+{"error":"","result":{"content":"{900, 640}","web":"{900, 640}","occlusionVisible":0,"visible":true}}
+== 2220 fit copied 900x640 en
+after publish ok:
+{"vw":900,"vh":640,"lang":"en","section":{"x":58,"y":20.5,"w":784,"h":599,"in":true},"title":{"x":76.5,"y":40.8,"w":82.5,"h":17.5,"in":true},"x":{"x":800.8,"y":35.5,"w":22.7,"h":28,"in":true},"canvas":{"x":235,"y":93.5,"w":430,"h":430,"in":true,"px":"1080x1080","square":true},"body":{"client":485,"scroll":485,"scrolls":false},"footer":{"x":59,"y":563,"w":782,"h":55.5,"in":true},"buttons":["Link copied:true:","Save image…:true:","Copy link:true:","Close:true:"],"active":"Close","activeIn":true,"activeBox":{"x":768.6,"y":574.5,"w":54.9,"h":33.5,"in":true},"ALL_IN":true}
+900 640 
+{"error":"","result":{"content":"{1200, 800}","web":"{1200, 800}","occlusionVisible":0,"visible":true}}
+== 2220 fit copied 1200x800 en
+after publish ok:
+{"vw":1200,"vh":800,"lang":"en","section":{"x":208,"y":20.5,"w":784,"h":759,"in":true},"title":{"x":226.5,"y":40.8,"w":82.5,"h":17.5,"in":true},"x":{"x":950.8,"y":35.5,"w":22.7,"h":28,"in":true},"canvas":{"x":305,"y":93.5,"w":590,"h":590,"in":true,"px":"1080x1080","square":true},"body":{"client":645,"scroll":645,"scrolls":false},"footer":{"x":209,"y":723,"w":782,"h":55.5,"in":true},"buttons":["Link copied:true:","Save image…:true:","Copy link:true:","Close:true:"],"active":"Close","activeIn":true,"activeBox":{"x":918.6,"y":734.5,"w":54.9,"h":33.5,"in":true},"ALL_IN":true}
+1200 800 
+{"error":"","result":{"content":"{900, 640}","web":"{900, 640}","occlusionVisible":0,"visible":true}}
+== 2220 fit save 900x640 en
+["plugin:dialog|save","receipt_write_png"]
+{"vw":900,"vh":640,"lang":"en","section":{"x":58,"y":20.5,"w":784,"h":599,"in":true},"title":{"x":76.5,"y":40.8,"w":82.5,"h":17.5,"in":true},"x":{"x":800.8,"y":35.5,"w":22.7,"h":28,"in":true},"canvas":{"x":235,"y":93.5,"w":430,"h":430,"in":true,"px":"1080x1080","square":true},"body":{"client":485,"scroll":485,"scrolls":false},"footer":{"x":59,"y":563,"w":782,"h":55.5,"in":true},"buttons":["Save image…:true:","Copy link:true:","Close:true:"],"active":"Close","activeIn":true,"activeBox":{"x":768.6,"y":574.5,"w":54.9,"h":33.5,"in":true},"ALL_IN":true}
+-rw-r--r--  1 villaca  wheel  111262 Dec 19 21:20 /tmp/hq2220n/receipt-900.png
+  pixelWidth: 1080
+  pixelHeight: 1080
+/tmp/hq2220n/receipt-900.png: PNG image data, 1080 x 1080, 8-bit/color RGBA, non-interlaced
+{"error":"","result":{"content":"{1920, 975}","web":"{1920, 975}","occlusionVisible":1,"visible":true}}
+== 2220 fit out 1920x1200 en
+{"vw":1920,"vh":975,"lang":"en","section":{"x":568,"y":30.5,"w":784,"h":914,"in":true},"title":{"x":586.5,"y":50.8,"w":82.5,"h":17.5,"in":true},"x":{"x":1310.8,"y":45.5,"w":22.7,"h":28,"in":true},"canvas":{"x":587.5,"y":103.5,"w":745,"h":745,"in":true,"px":"1080x1080","square":true},"body":{"client":800,"scroll":800,"scrolls":false},"footer":{"x":569,"y":888,"w":782,"h":55.5,"in":true},"buttons":["Save image…:true:","Copy link:true:","Close:true:"],"active":"Close | ×","activeIn":true,"activeBox":{"x":1310.8,"y":45.5,"w":22.7,"h":28,"in":true},"ALL_IN":true}
+1920 975 
+{"error":"","result":{"content":"{2560, 975}","web":"{2560, 975}","occlusionVisible":1,"visible":true}}
+== 2220 fit out 2560x1440 en
+{"vw":2560,"vh":975,"lang":"en","section":{"x":888,"y":30.5,"w":784,"h":914,"in":true},"title":{"x":906.5,"y":50.8,"w":82.5,"h":17.5,"in":true},"x":{"x":1630.8,"y":45.5,"w":22.7,"h":28,"in":true},"canvas":{"x":907.5,"y":103.5,"w":745,"h":745,"in":true,"px":"1080x1080","square":true},"body":{"client":800,"scroll":800,"scrolls":false},"footer":{"x":889,"y":888,"w":782,"h":55.5,"in":true},"buttons":["Save image…:true:","Copy link:true:","Close:true:"],"active":"Close | ×","activeIn":true,"activeBox":{"x":1630.8,"y":45.5,"w":22.7,"h":28,"in":true},"ALL_IN":true}
+2560 975 
