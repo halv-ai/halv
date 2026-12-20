@@ -1,0 +1,132 @@
+== [3panes] run 1: halv panes -> rc=0 0.392s
+ID                                         TITLE        AGENT   CWD                        STATUS
+terminal-9b141d661a127b40b787a277a8e2eaf4  zsh          -       /private/tmp/hq2235n/QA-A  idle
+a984a3a8-5633-4092-be44-7fef0bb29190       Claude Code  claude  /private/tmp/hq2235n/QA-A  waiting
+b3eefd31-4f46-4593-81d5-ab9884d7e007       Claude Code  claude  /private/tmp/hq2235n/QA-A  running
+== [3panes] run 2: halv panes -> rc=0 0.129s
+ID                                         TITLE        AGENT   CWD                        STATUS
+terminal-9b141d661a127b40b787a277a8e2eaf4  zsh          -       /private/tmp/hq2235n/QA-A  idle
+a984a3a8-5633-4092-be44-7fef0bb29190       Claude Code  claude  /private/tmp/hq2235n/QA-A  waiting
+b3eefd31-4f46-4593-81d5-ab9884d7e007       Claude Code  claude  /private/tmp/hq2235n/QA-A  running
+== [3panes] run 3: halv panes -> rc=0 0.154s
+ID                                         TITLE        AGENT   CWD                        STATUS
+terminal-9b141d661a127b40b787a277a8e2eaf4  zsh          -       /private/tmp/hq2235n/QA-A  idle
+a984a3a8-5633-4092-be44-7fef0bb29190       Claude Code  claude  /private/tmp/hq2235n/QA-A  waiting
+b3eefd31-4f46-4593-81d5-ab9884d7e007       Claude Code  claude  /private/tmp/hq2235n/QA-A  running
+== [3panes] run 4: halv panes -> rc=0 0.181s
+ID                                         TITLE        AGENT   CWD                        STATUS
+terminal-9b141d661a127b40b787a277a8e2eaf4  zsh          -       /private/tmp/hq2235n/QA-A  idle
+a984a3a8-5633-4092-be44-7fef0bb29190       Claude Code  claude  /private/tmp/hq2235n/QA-A  waiting
+b3eefd31-4f46-4593-81d5-ab9884d7e007       Claude Code  claude  /private/tmp/hq2235n/QA-A  running
+== [3panes] run 5: halv panes -> rc=0 0.171s
+ID                                         TITLE        AGENT   CWD                        STATUS
+terminal-9b141d661a127b40b787a277a8e2eaf4  zsh          -       /private/tmp/hq2235n/QA-A  idle
+a984a3a8-5633-4092-be44-7fef0bb29190       Claude Code  claude  /private/tmp/hq2235n/QA-A  waiting
+b3eefd31-4f46-4593-81d5-ab9884d7e007       Claude Code  claude  /private/tmp/hq2235n/QA-A  running
+== [3panes] run 6: halv panes -> rc=0 0.137s
+ID                                         TITLE        AGENT   CWD                        STATUS
+terminal-9b141d661a127b40b787a277a8e2eaf4  zsh          -       /private/tmp/hq2235n/QA-A  idle
+a984a3a8-5633-4092-be44-7fef0bb29190       Claude Code  claude  /private/tmp/hq2235n/QA-A  waiting
+b3eefd31-4f46-4593-81d5-ab9884d7e007       Claude Code  claude  /private/tmp/hq2235n/QA-A  running
+== [3panes] run 7: halv panes -> rc=0 0.149s
+ID                                         TITLE        AGENT   CWD                        STATUS
+terminal-9b141d661a127b40b787a277a8e2eaf4  zsh          -       /private/tmp/hq2235n/QA-A  idle
+a984a3a8-5633-4092-be44-7fef0bb29190       Claude Code  claude  /private/tmp/hq2235n/QA-A  waiting
+b3eefd31-4f46-4593-81d5-ab9884d7e007       Claude Code  claude  /private/tmp/hq2235n/QA-A  running
+== [3panes] run 8: halv panes -> rc=0 0.175s
+ID                                         TITLE        AGENT   CWD                        STATUS
+terminal-9b141d661a127b40b787a277a8e2eaf4  zsh          -       /private/tmp/hq2235n/QA-A  idle
+a984a3a8-5633-4092-be44-7fef0bb29190       Claude Code  claude  /private/tmp/hq2235n/QA-A  waiting
+b3eefd31-4f46-4593-81d5-ab9884d7e007       Claude Code  claude  /private/tmp/hq2235n/QA-A  running
+== [3panes] run 9: halv panes -> rc=0 0.171s
+ID                                         TITLE        AGENT   CWD                        STATUS
+terminal-9b141d661a127b40b787a277a8e2eaf4  zsh          -       /private/tmp/hq2235n/QA-A  idle
+a984a3a8-5633-4092-be44-7fef0bb29190       Claude Code  claude  /private/tmp/hq2235n/QA-A  waiting
+b3eefd31-4f46-4593-81d5-ab9884d7e007       Claude Code  claude  /private/tmp/hq2235n/QA-A  running
+== [3panes] run 10: halv panes -> rc=0 0.144s
+ID                                         TITLE        AGENT   CWD                        STATUS
+terminal-9b141d661a127b40b787a277a8e2eaf4  zsh          -       /private/tmp/hq2235n/QA-A  idle
+a984a3a8-5633-4092-be44-7fef0bb29190       Claude Code  claude  /private/tmp/hq2235n/QA-A  waiting
+b3eefd31-4f46-4593-81d5-ab9884d7e007       Claude Code  claude  /private/tmp/hq2235n/QA-A  running
+== [3panes] run 1: halv status -> rc=0 0.072s
+cliVersion: 1.7.0
+appVersion: 1.7.0
+running: true
+panes.idle: 1
+panes.running: 1
+panes.waiting: 1
+== [3panes] run 2: halv status -> rc=0 0.174s
+cliVersion: 1.7.0
+appVersion: 1.7.0
+running: true
+panes.idle: 1
+panes.running: 1
+panes.waiting: 1
+== [3panes] run 3: halv status -> rc=0 0.163s
+cliVersion: 1.7.0
+appVersion: 1.7.0
+running: true
+panes.idle: 1
+panes.running: 1
+panes.waiting: 1
+== [3panes] run 4: halv status -> rc=0 0.168s
+cliVersion: 1.7.0
+appVersion: 1.7.0
+running: true
+panes.idle: 1
+panes.running: 1
+panes.waiting: 1
+== [3panes] run 5: halv status -> rc=0 0.153s
+cliVersion: 1.7.0
+appVersion: 1.7.0
+running: true
+panes.idle: 1
+panes.running: 1
+panes.waiting: 1
+== [3panes] run 6: halv status -> rc=0 0.162s
+cliVersion: 1.7.0
+appVersion: 1.7.0
+running: true
+panes.idle: 1
+panes.running: 1
+panes.waiting: 1
+== [3panes] run 7: halv status -> rc=0 0.153s
+cliVersion: 1.7.0
+appVersion: 1.7.0
+running: true
+panes.idle: 1
+panes.running: 1
+panes.waiting: 1
+== [3panes] run 8: halv status -> rc=0 0.178s
+cliVersion: 1.7.0
+appVersion: 1.7.0
+running: true
+panes.idle: 1
+panes.running: 1
+panes.waiting: 1
+== [3panes] run 9: halv status -> rc=0 0.168s
+cliVersion: 1.7.0
+appVersion: 1.7.0
+running: true
+panes.idle: 1
+panes.running: 1
+panes.waiting: 1
+== [3panes] run 10: halv status -> rc=0 0.183s
+cliVersion: 1.7.0
+appVersion: 1.7.0
+running: true
+panes.idle: 1
+panes.running: 1
+panes.waiting: 1
+== [3panes] run 1: halv panes --json -> rc=0 0.1s
+{"schema":1,"panes":[{"id":"terminal-9b141d661a127b40b787a277a8e2eaf4","title":"zsh","agent":null,"cwd":"/private/tmp/hq2235n/QA-A","status":"idle"},{"id":"a984a3a8-5633-4092-be44-7fef0bb29190","title":"Claude Code","agent":"claude","cwd":"/private/tmp/hq2235n/QA-A","status":"waiting"},{"id":"b3eefd31-4f46-4593-81d5-ab9884d7e007","title":"Claude Code","agent":"claude","cwd":"/private/tmp/hq2235n/QA-A","status":"running"}]}
+== [3panes] run 2: halv panes --json -> rc=0 0.086s
+{"schema":1,"panes":[{"id":"terminal-9b141d661a127b40b787a277a8e2eaf4","title":"zsh","agent":null,"cwd":"/private/tmp/hq2235n/QA-A","status":"idle"},{"id":"a984a3a8-5633-4092-be44-7fef0bb29190","title":"Claude Code","agent":"claude","cwd":"/private/tmp/hq2235n/QA-A","status":"waiting"},{"id":"b3eefd31-4f46-4593-81d5-ab9884d7e007","title":"Claude Code","agent":"claude","cwd":"/private/tmp/hq2235n/QA-A","status":"running"}]}
+== [3panes] run 3: halv panes --json -> rc=0 0.178s
+{"schema":1,"panes":[{"id":"terminal-9b141d661a127b40b787a277a8e2eaf4","title":"zsh","agent":null,"cwd":"/private/tmp/hq2235n/QA-A","status":"idle"},{"id":"a984a3a8-5633-4092-be44-7fef0bb29190","title":"Claude Code","agent":"claude","cwd":"/private/tmp/hq2235n/QA-A","status":"waiting"},{"id":"b3eefd31-4f46-4593-81d5-ab9884d7e007","title":"Claude Code","agent":"claude","cwd":"/private/tmp/hq2235n/QA-A","status":"running"}]}
+== [3panes] run 1: halv status --json -> rc=0 0.148s
+{"schema":1,"cliVersion":"1.7.0","appVersion":"1.7.0","running":true,"panes":{"idle":1,"running":1,"waiting":1}}
+== [3panes] run 2: halv status --json -> rc=0 0.164s
+{"schema":1,"cliVersion":"1.7.0","appVersion":"1.7.0","running":true,"panes":{"idle":1,"running":1,"waiting":1}}
+== [3panes] run 3: halv status --json -> rc=0 0.168s
+{"schema":1,"cliVersion":"1.7.0","appVersion":"1.7.0","running":true,"panes":{"idle":1,"running":1,"waiting":1}}

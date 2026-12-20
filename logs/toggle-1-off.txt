@@ -1,0 +1,2 @@
+flag: {}
+socket: ls: /tmp/hq2235n/Library/Application Support/ai.halv.qa2235/cli-dev.sock: No such file or directory

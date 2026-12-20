@@ -1,0 +1,30 @@
+== [flag-off] run 1: halv panes -> rc=3 0.037s
+stderr: Halv is not running. Open the Halv app (and turn on Labs › halv command line), then try again.
+== [flag-off] run 2: halv panes -> rc=3 0.027s
+stderr: Halv is not running. Open the Halv app (and turn on Labs › halv command line), then try again.
+== [flag-off] run 1: halv panes --json -> rc=3 0.027s
+stderr: Halv is not running. Open the Halv app (and turn on Labs › halv command line), then try again.
+== [flag-off] run 2: halv panes --json -> rc=3 0.027s
+stderr: Halv is not running. Open the Halv app (and turn on Labs › halv command line), then try again.
+== [flag-off] run 1: halv status -> rc=3 0.027s
+cliVersion: 1.7.0
+appVersion: -
+running: false
+panes.idle: 0
+panes.running: 0
+panes.waiting: 0
+stderr: Halv is not running. Open the Halv app (and turn on Labs › halv command line), then try again.
+== [flag-off] run 2: halv status -> rc=3 0.028s
+cliVersion: 1.7.0
+appVersion: -
+running: false
+panes.idle: 0
+panes.running: 0
+panes.waiting: 0
+stderr: Halv is not running. Open the Halv app (and turn on Labs › halv command line), then try again.
+== [flag-off] run 1: halv status --json -> rc=3 0.028s
+{"schema":1,"cliVersion":"1.7.0","appVersion":null,"running":false,"panes":{"idle":0,"running":0,"waiting":0}}
+stderr: Halv is not running. Open the Halv app (and turn on Labs › halv command line), then try again.
+== [flag-off] run 2: halv status --json -> rc=3 0.028s
+{"schema":1,"cliVersion":"1.7.0","appVersion":null,"running":false,"panes":{"idle":0,"running":0,"waiting":0}}
+stderr: Halv is not running. Open the Halv app (and turn on Labs › halv command line), then try again.

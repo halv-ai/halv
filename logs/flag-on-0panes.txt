@@ -1,0 +1,27 @@
+== [on-0panes] run 1: halv panes -> rc=0 0.144s
+No panes.
+== [on-0panes] run 2: halv panes -> rc=0 0.15s
+No panes.
+== [on-0panes] run 1: halv status -> rc=0 0.172s
+cliVersion: 1.7.0
+appVersion: 1.7.0
+running: true
+panes.idle: 0
+panes.running: 0
+panes.waiting: 0
+== [on-0panes] run 2: halv status -> rc=0 0.161s
+cliVersion: 1.7.0
+appVersion: 1.7.0
+running: true
+panes.idle: 0
+panes.running: 0
+panes.waiting: 0
+== [on-0panes] run 1: halv status --json -> rc=0 0.111s
+{"schema":1,"cliVersion":"1.7.0","appVersion":"1.7.0","running":true,"panes":{"idle":0,"running":0,"waiting":0}}
+== [on-0panes] run 1: halv panes --json -> rc=0 0.161s
+{"schema":1,"panes":[]}
+== [on-0panes] run 1: halv threads -> rc=0 0.039s
+No threads.
+== [on-0panes] run 1: halv bogus -> rc=2 0.026s
+stderr: Usage: halv [--data-dir <dir>] <panes|threads|status> [--json]
+       halv --help | -h | --version

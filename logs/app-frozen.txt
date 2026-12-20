@@ -1,0 +1,14 @@
+== [app-frozen] run 1: halv status -> rc=1 2.066s
+stderr: Halv: Resource temporarily unavailable (os error 35)
+== [app-frozen] run 2: halv status -> rc=1 2.05s
+stderr: Halv: Resource temporarily unavailable (os error 35)
+== [app-frozen] run 1: halv panes -> rc=1 2.053s
+stderr: Halv: Resource temporarily unavailable (os error 35)
+== [app-resumed] run 1: halv status -> rc=0 0.048s
+panes.idle: 2
+panes.running: 0
+panes.waiting: 1
+== [app-resumed] run 2: halv status -> rc=0 0.069s
+panes.idle: 2
+panes.running: 0
+panes.waiting: 1

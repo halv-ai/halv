@@ -1,0 +1,14 @@
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2074 filtered out; finished in 0.19s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2074 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2074 filtered out; finished in 0.01s
+test result: FAILED. 2066 passed; 1 failed; 8 ignored; 0 measured; 0 filtered out; finished in 63.93s
+
+---- exec::tests::bundled_rtk_records_a_sandboxed_real_command_in_the_shared_database stdout ----
+
+thread 'exec::tests::bundled_rtk_records_a_sandboxed_real_command_in_the_shared_database' (34316991) panicked at src/exec/mod.rs:7888:9:
+assertion `left == right` failed: output="fatal: não é um repositório git (ou qualquer pai até o ponto de montagem /Volumes)\nParando no limite do sistema de arquivos (GIT_DISCOVERY_ACROSS_FILESYSTEM não definido).\n"
+  left: 128
+ right: 0
+
+
+failures:

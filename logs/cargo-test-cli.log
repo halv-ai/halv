@@ -1,0 +1,17 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.79s
+     Running unittests src/lib.rs (/Volumes/SSD/qa-halv-2090/target2197/debug/deps/halv_lib-6a876aa27b891f6f)
+
+running 10 tests
+test cli::server::tests::refuses_regular_file ... ok
+test cli::server::tests::states_and_counts ... ok
+test cli::install::shim_installation ... ok
+test cli::tests::arguments ... ok
+test cli::tests::missing_and_old_storage ... ok
+test cli::tests::offline ... ok
+test cli::tests::table_strips_control_characters ... ok
+test cli::tests::threads_are_read_only ... ok
+test cli::server::tests::waits_for_late_request ... ok
+test cli::server::tests::socket_roundtrip ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 2065 filtered out; finished in 0.92s
+

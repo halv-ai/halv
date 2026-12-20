@@ -1,0 +1,30 @@
+--- cycle 1
+flag: {"halvCli":true}
+socket: srw-------  1 villaca  wheel  0 Dec 19 22:27 /tmp/hq2235n/Library/Application Support/ai.halv.qa2235/cli-dev.sock
+== [on-c1] run 1: halv status --json -> rc=0 0.044s
+{"schema":1,"cliVersion":"1.7.0","appVersion":"1.7.0","running":true,"panes":{"idle":2,"running":0,"waiting":1}}
+== [on-c1] run 2: halv status --json -> rc=0 0.179s
+{"schema":1,"cliVersion":"1.7.0","appVersion":"1.7.0","running":true,"panes":{"idle":2,"running":0,"waiting":1}}
+flag: {}
+socket: ls: /tmp/hq2235n/Library/Application Support/ai.halv.qa2235/cli-dev.sock: No such file or directory
+== [off-c1] run 1: halv panes -> rc=3 0.033s
+--- cycle 2
+flag: {"halvCli":true}
+socket: srw-------  1 villaca  wheel  0 Dec 19 22:27 /tmp/hq2235n/Library/Application Support/ai.halv.qa2235/cli-dev.sock
+== [on-c2] run 1: halv status --json -> rc=0 0.06s
+{"schema":1,"cliVersion":"1.7.0","appVersion":"1.7.0","running":true,"panes":{"idle":2,"running":0,"waiting":1}}
+== [on-c2] run 2: halv status --json -> rc=0 0.164s
+{"schema":1,"cliVersion":"1.7.0","appVersion":"1.7.0","running":true,"panes":{"idle":2,"running":0,"waiting":1}}
+flag: {}
+socket: ls: /tmp/hq2235n/Library/Application Support/ai.halv.qa2235/cli-dev.sock: No such file or directory
+== [off-c2] run 1: halv panes -> rc=3 0.031s
+--- cycle 3
+flag: {"halvCli":true}
+socket: srw-------  1 villaca  wheel  0 Dec 19 22:27 /tmp/hq2235n/Library/Application Support/ai.halv.qa2235/cli-dev.sock
+== [on-c3] run 1: halv status --json -> rc=0 0.104s
+{"schema":1,"cliVersion":"1.7.0","appVersion":"1.7.0","running":true,"panes":{"idle":2,"running":0,"waiting":1}}
+== [on-c3] run 2: halv status --json -> rc=0 0.171s
+{"schema":1,"cliVersion":"1.7.0","appVersion":"1.7.0","running":true,"panes":{"idle":2,"running":0,"waiting":1}}
+flag: {}
+socket: ls: /tmp/hq2235n/Library/Application Support/ai.halv.qa2235/cli-dev.sock: No such file or directory
+== [off-c3] run 1: halv panes -> rc=3 0.03s

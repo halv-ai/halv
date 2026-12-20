@@ -1,0 +1,16 @@
+== [after-stop] run 1: halv panes -> rc=0 0.158s
+ID                                         TITLE        AGENT   CWD                        STATUS
+terminal-9b141d661a127b40b787a277a8e2eaf4  zsh          -       /private/tmp/hq2235n/QA-A  idle
+a984a3a8-5633-4092-be44-7fef0bb29190       Claude Code  claude  /private/tmp/hq2235n/QA-A  waiting
+b3eefd31-4f46-4593-81d5-ab9884d7e007       Claude Code  claude  /private/tmp/hq2235n/QA-A  idle
+== [after-stop] run 2: halv panes -> rc=0 0.169s
+ID                                         TITLE        AGENT   CWD                        STATUS
+terminal-9b141d661a127b40b787a277a8e2eaf4  zsh          -       /private/tmp/hq2235n/QA-A  idle
+a984a3a8-5633-4092-be44-7fef0bb29190       Claude Code  claude  /private/tmp/hq2235n/QA-A  waiting
+b3eefd31-4f46-4593-81d5-ab9884d7e007       Claude Code  claude  /private/tmp/hq2235n/QA-A  idle
+== [after-stop] run 3: halv panes -> rc=0 0.16s
+ID                                         TITLE        AGENT   CWD                        STATUS
+terminal-9b141d661a127b40b787a277a8e2eaf4  zsh          -       /private/tmp/hq2235n/QA-A  idle
+a984a3a8-5633-4092-be44-7fef0bb29190       Claude Code  claude  /private/tmp/hq2235n/QA-A  waiting
+b3eefd31-4f46-4593-81d5-ab9884d7e007       Claude Code  claude  /private/tmp/hq2235n/QA-A  idle
+== [after-stop] run 1: halv status -> rc=0 0.117s

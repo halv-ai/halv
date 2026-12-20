@@ -1,0 +1,6 @@
+
+Running 2 tests using 1 worker
+
+[1/2] tests/visual/command-line.visual.spec.ts:4:3 › System command line settings with halvCli off
+[2/2] tests/visual/command-line.visual.spec.ts:4:3 › System command line settings with halvCli on
+  2 passed (5.1s)
