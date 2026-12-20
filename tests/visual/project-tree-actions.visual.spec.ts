@@ -1146,3 +1146,85 @@ test("the clock button of a workspace row opens its History", async ({ page }) =
   await item(page, "history:primary-1").locator(":scope > .project-tree-row").click();
   await expect(item(page, "history:primary-1")).toHaveCount(0);
 });
+
+// Tab and Shift+Tab go round the controls of a tree dialog. Without the wrap
+// they leave it for the sidebar behind the overlay.
+async function expectTabCycle(page: Page, controls: Locator[]) {
+  await expect(controls[0]).toBeFocused();
+  for (let step = 1; step <= controls.length; step += 1) {
+    await page.keyboard.press("Tab");
+    await expect(controls[step % controls.length]).toBeFocused();
+  }
+  for (let step = controls.length - 1; step >= 0; step -= 1) {
+    await page.keyboard.press("Shift+Tab");
+    await expect(controls[step]).toBeFocused();
+  }
+}
+
+test("Tab and Shift+Tab stay in Remove project, and Escape keeps the project", async ({ page }) => {
+  await openTree(page);
+  await rowMenu(page, "project:2");
+  await treeMenu(page).getByRole("menuitem", { name: "Remove project from Halv…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Remove project" });
+  await expectTabCycle(page, [
+    dialog.getByRole("button", { name: "Cancel" }),
+    dialog.getByRole("button", { name: "Remove", exact: true }),
+  ]);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(item(page, "project:2")).toHaveCount(1);
+});
+
+test("Tab stays on Cancel when Remove project is blocked", async ({ page }) => {
+  await openTree(page);
+  await rowMenu(page, "project:1");
+  await treeMenu(page).getByRole("menuitem", { name: "Remove project from Halv…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Remove project" });
+  await expect(dialog.getByRole("button", { name: "Remove", exact: true })).toBeDisabled();
+  await expectTabCycle(page, [dialog.getByRole("button", { name: "Cancel" })]);
+});
+
+test("Tab and Shift+Tab stay in New project group, and Escape creates no group", async ({ page }) => {
+  await openTree(page);
+  const groups = page.locator('[role="treeitem"][data-tree-key^="group:"]');
+  const before = await groups.count();
+  await rowMenu(page, "project:2");
+  await treeMenu(page).getByRole("menuitem", { name: "New group from project…" }).click();
+  const dialog = page.getByRole("dialog", { name: "New project group" });
+  const name = dialog.getByLabel("Group name");
+  await expect(name).toBeFocused();
+  await name.fill("Client work");
+  await expectTabCycle(page, [
+    name,
+    dialog.getByRole("button", { name: "Cancel" }),
+    dialog.getByRole("button", { name: "Create", exact: true }),
+  ]);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(groups).toHaveCount(before);
+  await expect(sidebar(page).getByText("Client work")).toHaveCount(0);
+});
+
+test("Tab and Shift+Tab stay in Project settings, and Escape saves nothing", async ({ page }) => {
+  await openTree(page, { flags: `${ALL_FLAGS},perProjectTheme` });
+  const stored = () => page.evaluate(() => localStorage.getItem("halv.project-themes.v1"));
+  const before = await stored();
+  await rowMenu(page, "project:1");
+  await treeMenu(page).getByRole("menuitem", { name: "Project settings…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Project settings", exact: true });
+  const theme = dialog.getByLabel("Theme", { exact: true });
+  await expect(theme).toHaveValue("app");
+  await theme.selectOption("builtin:dark");
+  await theme.focus();
+  await expectTabCycle(page, [
+    theme,
+    dialog.getByRole("button", { name: "Cancel" }),
+    dialog.getByRole("button", { name: "Save", exact: true }),
+  ]);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  expect(await stored()).toBe(before);
+  await rowMenu(page, "project:1");
+  await treeMenu(page).getByRole("menuitem", { name: "Project settings…", exact: true }).click();
+  await expect(dialog.getByLabel("Theme", { exact: true })).toHaveValue("app");
+});
