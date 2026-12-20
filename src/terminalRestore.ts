@@ -409,7 +409,11 @@ export function resumeLaneForTerminalPane(
   pane: TerminalPaneState,
   laneOptions: AgentSessionLaneOptions,
 ): AgentSessionCreateLane | null {
-  if (!pane.agentKind || !pane.laneKind || pane.laneKind === "custom") {
+  if (!pane.agentKind || !pane.laneKind) return null;
+  // The custom environment is never saved with the pane, so a custom lane
+  // cannot be rebuilt. Gemini and Antigravity always launch the custom lane
+  // with an empty environment, so theirs can.
+  if (pane.laneKind === "custom" && !launchesWithEmptyCustomLane(pane.agentKind)) {
     return null;
   }
   const credentialProfileId =
@@ -424,6 +428,10 @@ export function resumeLaneForTerminalPane(
   } catch {
     return null;
   }
+}
+
+function launchesWithEmptyCustomLane(agentKind: AgentKind) {
+  return agentKind === "gemini" || agentKind === "antigravity";
 }
 
 export function terminalPaneTitleState(
