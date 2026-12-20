@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { openVisualState } from "./capture";
 
+type Runtime = typeof import("../../src/i18n/runtime.tsx");
+
 // The dollar metric of ADR 0015 on each savings surface, in both themes.
 for (const theme of ["dark", "light"] as const) {
   test(`the status bar and the drawer lead with dollars (${theme})`, async ({ page }) => {
@@ -70,8 +72,9 @@ for (const expected of drawerLocales) {
     const drawer = page.locator("#savings-drawer");
     await expect(drawer).toContainText("all-time");
     await page.evaluate(async (locale) => {
-      const { setActiveLocale } = await import("/src/i18n/runtime.tsx");
-      setActiveLocale(locale as Parameters<typeof setActiveLocale>[0]);
+      const path = "/src/i18n/runtime.tsx";
+      const { setActiveLocale } = await import(path) as Runtime;
+      setActiveLocale(locale);
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }, expected.locale);
 
