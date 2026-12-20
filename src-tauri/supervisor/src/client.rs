@@ -32,8 +32,24 @@ struct Hello {
 
 impl SupervisorClient {
     pub fn connect(socket_path: impl AsRef<Path>, app_version: &str) -> Result<Self, String> {
-        let stream = connect_with_timeout(socket_path.as_ref(), REQUEST_TIMEOUT)?;
+        let stream = connect_with_timeout(socket_path.as_ref(), REQUEST_TIMEOUT)
+            .map_err(|error| error.message)?;
         Self::from_stream(stream, app_version)
+    }
+
+    /// Like `connect`, but `Ok(None)` when no supervisor listens: the socket
+    /// file is missing or refuses the connection. A supervisor that accepts
+    /// and then stalls, closes before Hello or answers garbage is an error,
+    /// because it may still run terminals.
+    pub fn connect_if_running(
+        socket_path: impl AsRef<Path>,
+        app_version: &str,
+    ) -> Result<Option<Self>, String> {
+        match connect_with_timeout(socket_path.as_ref(), REQUEST_TIMEOUT) {
+            Ok(stream) => Self::from_stream(stream, app_version).map(Some),
+            Err(error) if error.absent => Ok(None),
+            Err(error) => Err(error.message),
+        }
     }
 
     pub(crate) fn from_stream(stream: UnixStream, app_version: &str) -> Result<Self, String> {
@@ -161,7 +177,8 @@ impl SupervisorClient {
         id: &str,
         from_sequence: Option<u64>,
     ) -> Result<(Snapshot, AttachEvents), String> {
-        let stream = connect_with_timeout(socket_path.as_ref(), REQUEST_TIMEOUT)?;
+        let stream = connect_with_timeout(socket_path.as_ref(), REQUEST_TIMEOUT)
+            .map_err(|error| error.message)?;
         Self::attach_stream(
             stream,
             app_version,
@@ -355,32 +372,64 @@ fn read_response_optional(
         .map_err(|error| format!("failed to decode supervisor response: {error}"))
 }
 
-fn connect_with_timeout(path: &Path, timeout: Duration) -> Result<UnixStream, String> {
+struct SocketError {
+    message: String,
+    absent: bool,
+}
+
+impl SocketError {
+    fn connect(path: &Path, error: std::io::Error) -> Self {
+        let absent = matches!(
+            error.raw_os_error(),
+            Some(libc::ENOENT) | Some(libc::ECONNREFUSED)
+        );
+        Self {
+            message: format!(
+                "failed to connect to supervisor socket `{}`: {error}",
+                path.display()
+            ),
+            absent,
+        }
+    }
+
+    fn other(message: String) -> Self {
+        Self {
+            message,
+            absent: false,
+        }
+    }
+}
+
+fn connect_with_timeout(path: &Path, timeout: Duration) -> Result<UnixStream, SocketError> {
     let path_bytes = path.as_os_str().as_bytes();
     let address_offset = mem::offset_of!(libc::sockaddr_un, sun_path);
     let max_path = mem::size_of::<libc::sockaddr_un>() - address_offset;
     if path_bytes.is_empty() || path_bytes.len() + 1 > max_path {
-        return Err(format!(
-            "failed to connect to supervisor socket `{}`: path is too long",
-            path.display()
-        ));
+        // No supervisor can bind such a path, so nothing listens there.
+        return Err(SocketError {
+            message: format!(
+                "failed to connect to supervisor socket `{}`: path is too long",
+                path.display()
+            ),
+            absent: true,
+        });
     }
 
     let raw_fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
     if raw_fd == -1 {
-        return Err(format!(
+        return Err(SocketError::other(format!(
             "failed to create supervisor socket: {}",
             std::io::Error::last_os_error()
-        ));
+        )));
     }
     let fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
     let flags = unsafe { libc::fcntl(raw_fd, libc::F_GETFL) };
     if flags == -1 || unsafe { libc::fcntl(raw_fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1
     {
-        return Err(format!(
+        return Err(SocketError::other(format!(
             "failed to configure supervisor socket: {}",
             std::io::Error::last_os_error()
-        ));
+        )));
     }
 
     let mut address = unsafe { mem::zeroed::<libc::sockaddr_un>() };
@@ -411,10 +460,7 @@ fn connect_with_timeout(path: &Path, timeout: Duration) -> Result<UnixStream, St
     if connected == -1 {
         let error = std::io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::EINPROGRESS) {
-            return Err(format!(
-                "failed to connect to supervisor socket `{}`: {error}",
-                path.display()
-            ));
+            return Err(SocketError::connect(path, error));
         }
         let mut poll_fd = libc::pollfd {
             fd: raw_fd,
@@ -424,17 +470,17 @@ fn connect_with_timeout(path: &Path, timeout: Duration) -> Result<UnixStream, St
         let timeout_ms = timeout.as_millis().min(i32::MAX as u128) as i32;
         let ready = unsafe { libc::poll(&mut poll_fd, 1, timeout_ms) };
         if ready == 0 {
-            return Err(format!(
+            return Err(SocketError::other(format!(
                 "failed to connect to supervisor socket `{}`: timed out",
                 path.display()
-            ));
+            )));
         }
         if ready == -1 {
-            return Err(format!(
+            return Err(SocketError::other(format!(
                 "failed to connect to supervisor socket `{}`: {}",
                 path.display(),
                 std::io::Error::last_os_error()
-            ));
+            )));
         }
         let mut socket_error = 0_i32;
         let mut socket_error_len = mem::size_of::<i32>() as libc::socklen_t;
@@ -448,25 +494,24 @@ fn connect_with_timeout(path: &Path, timeout: Duration) -> Result<UnixStream, St
             )
         } == -1
         {
-            return Err(format!(
+            return Err(SocketError::other(format!(
                 "failed to inspect supervisor connection: {}",
                 std::io::Error::last_os_error()
-            ));
+            )));
         }
         if socket_error != 0 {
-            return Err(format!(
-                "failed to connect to supervisor socket `{}`: {}",
-                path.display(),
-                std::io::Error::from_raw_os_error(socket_error)
+            return Err(SocketError::connect(
+                path,
+                std::io::Error::from_raw_os_error(socket_error),
             ));
         }
     }
 
     if unsafe { libc::fcntl(raw_fd, libc::F_SETFL, flags) } == -1 {
-        return Err(format!(
+        return Err(SocketError::other(format!(
             "failed to restore supervisor socket mode: {}",
             std::io::Error::last_os_error()
-        ));
+        )));
     }
     let stream = unsafe { UnixStream::from_raw_fd(fd.into_raw_fd()) };
     Ok(stream)

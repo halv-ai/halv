@@ -556,3 +556,53 @@ fn the_agent_hook_helper_prints_nothing_but_an_empty_object() {
     assert_eq!(journal.lines().count(), 1);
     let _ = fs::remove_dir_all(&directory);
 }
+
+fn epoch_seconds(rfc3339_utc: &str) -> i64 {
+    let field = |range: std::ops::Range<usize>| rfc3339_utc[range].parse::<i64>().unwrap();
+    let (year, month, day) = (field(0..4), field(5..7), field(8..10));
+    let (hour, minute, second) = (field(11..13), field(14..16), field(17..19));
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    days * 86_400 + hour * 3_600 + minute * 60 + second
+}
+
+#[test]
+fn a_terminal_start_time_is_not_later_than_its_first_write() {
+    let mut server = TestServer::start();
+    let mut client = server.connect();
+    let session = client
+        .open(OpenRequest {
+            id: "start-time".to_string(),
+            program: "/bin/sh".to_string(),
+            args: vec![
+                "-c".to_string(),
+                "printf 'WROTE_%s_AT\\n' \"$(date -u +%s)\"; sleep 5".to_string(),
+            ],
+            cwd: "/tmp".to_string(),
+            env: Vec::new(),
+            env_remove: Vec::new(),
+            clean_environment: false,
+            cols: 80,
+            rows: 24,
+            meta: json!({"test": "start-time"}),
+        })
+        .unwrap();
+    server.session_pids.push(session.pid);
+    let output = output_until(&server, "start-time", "_AT");
+    let wrote_at: i64 = output
+        .split("WROTE_")
+        .nth(1)
+        .and_then(|rest| rest.split("_AT").next())
+        .and_then(|seconds| seconds.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no write time in {output}"));
+    assert!(
+        epoch_seconds(&session.started_at) <= wrote_at,
+        "started_at {} is after the first write at {wrote_at}",
+        session.started_at
+    );
+    client.close("start-time").unwrap();
+}
