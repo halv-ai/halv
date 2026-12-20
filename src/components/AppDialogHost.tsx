@@ -16,10 +16,20 @@ export function AppDialogHost() {
     getActiveDialog,
     getActiveDialog,
   );
+  useRestoreDialogFocus(dialog !== null);
+
+  if (!dialog) {
+    return null;
+  }
+
+  return <ActiveDialog dialog={dialog} key={dialog.id} />;
+}
+
+export function useRestoreDialogFocus(open: boolean) {
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const dialogOpenRef = useRef(false);
 
-  if (dialog && !dialogOpenRef.current) {
+  if (open && !dialogOpenRef.current) {
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -28,20 +38,14 @@ export function AppDialogHost() {
   }
 
   useEffect(() => {
-    if (dialog || !dialogOpenRef.current) {
+    if (open || !dialogOpenRef.current) {
       return;
     }
     dialogOpenRef.current = false;
     const previousFocus = previousFocusRef.current;
     previousFocusRef.current = null;
     restoreFocusAfterFrame(previousFocus);
-  }, [dialog]);
-
-  if (!dialog) {
-    return null;
-  }
-
-  return <ActiveDialog dialog={dialog} key={dialog.id} />;
+  }, [open]);
 }
 
 // A closed dialog gives the focus back one frame later. The action it confirmed

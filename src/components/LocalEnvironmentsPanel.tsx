@@ -217,6 +217,7 @@ export function LocalEnvironmentsPanel({
           </div>
           <button
             className="rounded-lg border border-accent/40 px-3 py-1.5 text-xs text-accent hover:bg-accent/10 disabled:opacity-50"
+            autoFocus={Boolean(project)}
             disabled={!project || busy}
             onClick={createNew}
             type="button"
@@ -225,6 +226,7 @@ export function LocalEnvironmentsPanel({
           </button>
           <button
             aria-label={t("Close local environments")}
+            autoFocus={!project}
             className="rounded-md px-2 py-1 text-xl text-content-muted hover:bg-surface-raised hover:text-content-primary"
             disabled={busy}
             onClick={onClose}
