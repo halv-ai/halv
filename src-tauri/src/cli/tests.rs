@@ -158,3 +158,17 @@ fn offline() {
     }
     assert!(dir.files().is_empty());
 }
+
+#[test]
+fn table_strips_control_characters() {
+    let title = "a\x1b]52;c;aGk=\x07b\u{9b}2Jc\r\nd";
+    let out = table(
+        ["ID", "TITLE"],
+        [["1".to_string(), title.to_string()]].into_iter(),
+    );
+    assert!(
+        !out.contains(|c: char| c.is_control() && c != '\n'),
+        "{out:?}"
+    );
+    assert_eq!(out.lines().nth(1), Some("1   a ]52;c;aGk= b 2Jc  d"));
+}

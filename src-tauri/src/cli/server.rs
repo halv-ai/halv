@@ -129,6 +129,9 @@ fn serve(
     source: &dyn SnapshotSource,
     stopped: &AtomicBool,
 ) -> io::Result<()> {
+    // macOS hands out accepted sockets with the listener's O_NONBLOCK, which
+    // would turn a request that is still in flight into WouldBlock.
+    stream.set_nonblocking(false)?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     let req = read_request(&stream);
     if stopped.load(Ordering::Acquire) {
@@ -384,6 +387,22 @@ mod tests {
         }
         state.stop();
         assert!(!socket.exists());
+    }
+
+    #[test]
+    fn waits_for_late_request() {
+        let dir = Temp::new();
+        let _server = Server::start(&dir.0, Arc::new(Fake)).unwrap();
+        let mut stream = UnixStream::connect(path(&dir.0)).unwrap();
+        stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        stream.write_all(b"{\"schema\":1,").unwrap();
+        thread::sleep(Duration::from_millis(100));
+        stream.write_all(b"\"method\":\"panes\"}\n").unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(doc["panes"].as_array().map(Vec::len), Some(3), "{line}");
     }
 
     #[test]
