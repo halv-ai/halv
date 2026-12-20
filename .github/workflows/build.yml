@@ -17,6 +17,19 @@ env:
   # GITHUB_TOKEN.
   RELEASE_REPOSITORY: ${{ github.repository }}
   RELEASE_NOTES: |
+    ## 1.9.0
+    - Agent tabs keep their title and icon after you reopen Halv. Before, they came back as "New conversation", and Gemini and Antigravity tabs came back with the terminal icon. The tab bar, the project tree and the classic sidebar all show the saved title and agent. A tab you renamed keeps its name.
+    - Saved Gemini and Antigravity terminals resume after you reopen Halv. Before, they stayed on "Saved terminal" and Resume failed with "Reconnect this terminal lane before you resume the session."
+    - A saved Antigravity terminal that Halv could not tie to a conversation no longer starts a new conversation when you click Resume. Halv says why, keeps the saved scrollback and offers Start fresh instead.
+    - The share savings receipt is drawn in the app's language, with numbers and currency in its format.
+    - The savings line on the Halv Cloud card is now shown in the app's language.
+    - In Settings, focus moves into the dialog when it opens, Tab and Shift+Tab stay inside it, and Escape closes it and gives focus back. When the savings drawer is open under it, Escape closes only the dialog on top.
+    - When a workspace panel opens, focus moves into it, and Escape gives focus back to where it was. Open in tab in Agent sessions now leaves the focus on the terminal of that tab.
+    - Holding Enter or Space no longer presses a button again and again in the attention queue, the project switcher and the plan usage popover.
+    - Antigravity reads the "agy models" list by model name only, so a message agy prints there is no longer taken for a model, and the list no longer slows the app down while it loads.
+    - Labs: the halv command line now says when Halv is busy, when it does not answer in time and when the command line is turned off, each with its own exit code.
+    - Labs: connect any agent that speaks the Agent Client Protocol (ACP). Run /labs-acp-provider, set its command in Settings > AI connections, then pick "ACP agent (experimental)" in a new tab. Halv declines every permission the agent asks for in this version, and the agent skips only that tool and goes on with your message when it supports that.
+
     ## 1.8.0
     - Opening a Gemini or Antigravity conversation from the workspace "+" no longer fails with "conversation id, title, and model must be supplied together". The CLI starts as it should.
     - Antigravity no longer closes at once when the conversation model is not on your plan, such as a Claude model on Free or Plus. Halv now passes the model to agy only when "agy models" lists it; otherwise agy starts with its own default model.
