@@ -194,6 +194,43 @@ test('"+" > Claude opens a tab and starts the agent in the workspace root', asyn
   ).toBe(true);
 });
 
+for (const agent of ["Gemini", "Antigravity"]) {
+  test(`"+" > ${agent} starts the agent tagged with the conversation model (#2230)`, async ({ page }) => {
+    await openWorkspaceTabs(page);
+    await treeRow(page, "conversation:audit-proxy").click();
+    await expect(activeTab(page)).toHaveText(/Proxy restart/);
+    // The fixture has no Google CLI; sign both in so the "+" menu lists them.
+    await page.evaluate(async () => {
+      const ipcPath = "/src/ipc.ts";
+      const storePath = "/src/agentSessions.ts";
+      const { ipc } = (await import(ipcPath)) as {
+        ipc: { agent: { sessionLaneOptions: () => Promise<unknown[]> } };
+      };
+      const { agentSessionStore } = (await import(storePath)) as {
+        agentSessionStore: { refreshLaneOptions: () => Promise<unknown> };
+      };
+      const original = ipc.agent.sessionLaneOptions;
+      ipc.agent.sessionLaneOptions = async () => [
+        ...(await original()),
+        ...["gemini", "antigravity"].map((agentKind) => ({
+          agentKind,
+          lanes: [{ kind: "custom", loggedIn: true, credentialProfiles: [] }],
+        })),
+      ];
+      await agentSessionStore.refreshLaneOptions();
+    });
+    await openPlusAgent(page, agent);
+    await expect(activePane(page)).toHaveCount(1);
+    await expect(page.getByText("must be supplied together")).toHaveCount(0);
+    const launch = await page.evaluate(
+      () =>
+        (window as typeof window & { __harnessTerminalLaunches?: Array<Record<string, unknown>> })
+          .__harnessTerminalLaunches?.at(-1),
+    );
+    expect(launch).toMatchObject({ conversationId: expect.any(String), model: expect.any(String) });
+  });
+}
+
 test("the first typed character turns the draft tab into a conversation tab in place", async ({ page }) => {
   await openWorkspaceTabs(page);
   await page.getByRole("button", { name: /^(New chat|New task)$/ }).click();
@@ -276,6 +313,7 @@ test("a storm of session refreshes never adds, drops or repeats a tab", async ({
       projectId: 1,
       conversationId,
       conversationTitle: "storm",
+      model: "gpt-5.5",
       mode: "terminal_embedded",
       cols: 100,
       rows: 24,

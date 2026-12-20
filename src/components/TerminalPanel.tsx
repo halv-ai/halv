@@ -28,6 +28,7 @@ import { AgentStateGlyph } from "./AgentStateGlyph";
 import { ipc, type TerminalOpenArgs } from "../ipc.ts";
 import { isPanelLoginTerminal, resolvePanelLoginIds } from "../signInTerminalOwnership";
 import {
+  agentSessionConversationTag,
   agentSessionTitle,
   agentSessionStore,
   forgetAgentSession,
@@ -2192,11 +2193,11 @@ export function TerminalPanel({
           lane,
           cwd: pane.cwd,
           projectId: pane.projectId ?? undefined,
-          conversationId: boundConversationId ?? undefined,
-          conversationTitle: boundConversationId
-            ? boundConversationTitle
-            : undefined,
-          model: boundConversationId ? boundConversationModel : undefined,
+          ...agentSessionConversationTag(
+            boundConversationId,
+            boundConversationTitle,
+            boundConversationModel,
+          ),
           mode: "terminal_embedded",
           resumeCliSessionId,
           resumeMissing,
@@ -2887,11 +2888,11 @@ export function TerminalPanel({
           lane,
           cwd,
           projectId,
-          conversationId: boundConversationId ?? undefined,
-          conversationTitle: boundConversationId
-            ? boundConversationTitle
-            : undefined,
-          model: boundConversationId ? boundConversationModel : undefined,
+          ...agentSessionConversationTag(
+            boundConversationId,
+            boundConversationTitle,
+            boundConversationModel,
+          ),
           mode: "terminal_embedded",
           cols: 100,
           rows: 24,

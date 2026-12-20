@@ -384,14 +384,25 @@ export function resumeErrorMessage(cause: unknown, t: Translate) {
   }
 }
 
-export type AgentSessionCreateInput = {
+// Rust refuses a launch that names only part of the conversation tag
+// (validate_conversation_tag), so the type admits all three or none.
+export type AgentSessionConversationTag =
+  | { conversationId: string; conversationTitle: string; model: string }
+  | { conversationId?: undefined; conversationTitle?: undefined; model?: undefined };
+
+export function agentSessionConversationTag(
+  conversationId: string | null | undefined,
+  conversationTitle: string,
+  model: string,
+): AgentSessionConversationTag {
+  return conversationId ? { conversationId, conversationTitle, model } : {};
+}
+
+export type AgentSessionCreateInput = AgentSessionConversationTag & {
   agentKind: AgentKind;
   lane: AgentSessionCreateLane;
   cwd: string;
   projectId?: number;
-  conversationId?: string;
-  conversationTitle?: string;
-  model?: string;
   effort?: string;
   permissionMode?: string;
   initialPrompt?: string;

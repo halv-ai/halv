@@ -3311,6 +3311,11 @@ export class FixtureTransport implements Transport {
         if (new URLSearchParams(window.location.search).has("failAgentLaunch")) {
           throw new Error("Account initialization connection failed");
         }
+        // Mirrors validate_conversation_tag in Rust.
+        const tag = [args.conversationId, args.conversationTitle, args.model].map((value) => value != null);
+        if (tag.some(Boolean) && !tag.every(Boolean)) {
+          throw new Error("conversation id, title, and model must be supplied together");
+        }
         if (command === "agent_terminal_create") {
           const launchLog = window as typeof window & {
             __harnessTerminalLaunches?: Array<Record<string, unknown>>;
