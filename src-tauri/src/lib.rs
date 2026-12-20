@@ -113,6 +113,7 @@ pub fn run() {
             if let Err(error) = setup_app(app) {
                 startup_failure::exit_after_setup_error(app, &error);
             }
+            agent_sessions::remove_stale_antigravity_state();
             startup_failure::mark_started();
             Ok(())
         })

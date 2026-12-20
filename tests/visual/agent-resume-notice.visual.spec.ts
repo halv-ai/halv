@@ -1,0 +1,26 @@
+import { expect, test } from "@playwright/test";
+import { openVisualState } from "./capture";
+
+test.beforeEach(async ({ context, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+});
+
+test("an agy launch that drops an invalid conversation id tells the user and can be dismissed", async ({ page }) => {
+  await openVisualState(page, "agent-status-dark");
+  const notice = page.getByRole("status").filter({ hasText: "Antigravity could not resume" });
+  await expect(notice).toHaveCount(0);
+
+  await page.evaluate(async () => {
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const { emitHarnessEvent } = await import(modulePath);
+    await emitHarnessEvent("agent-resume-id-ignored", { sessionId: "pane-1" });
+  });
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("A new conversation was opened.");
+
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await expect(notice).toHaveCount(0);
+});

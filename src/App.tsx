@@ -3026,6 +3026,7 @@ function App() {
     () => new Set(),
   );
   const [tabCloseError, setTabCloseError] = useState<string | null>(null);
+  const [resumeIdNotice, setResumeIdNotice] = useState(false);
 
   // Stops the processes of an owner that has no mounted panel: the shells
   // of a hidden chat tab or shell tab, or every session before a delete.
@@ -4506,6 +4507,19 @@ function App() {
       unlisten?.();
     };
   }, [refreshTerminalSessions]);
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
+    // An agy launch whose saved conversation id is not valid opens a new
+    // conversation, so the user hears it instead of losing the history unseen.
+    void ipc.events.listen<{ sessionId: string }>("agent-resume-id-ignored", () => {
+      if (!disposed) setResumeIdNotice(true);
+    }).then((cleanup) => {
+      if (disposed) cleanup();
+      else unlisten = cleanup;
+    }).catch((error) => console.error("Resume notice subscription failed", error));
+    return () => { disposed = true; unlisten?.(); };
+  }, []);
   useEffect(() => {
     let disposed = false;
     let unlisten: UnlistenFn | undefined;
@@ -13989,6 +14003,23 @@ function App() {
                 aria-label={t("Dismiss")}
                 className="shrink-0 rounded px-1 text-danger/80 hover:text-danger"
                 onClick={() => setTabCloseError(null)}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+
+          {resumeIdNotice ? (
+            <div
+              className="mt-3 flex items-start gap-2 rounded-md border border-accent/25 bg-accent/10 px-3 py-2 text-xs text-content-secondary"
+              role="status"
+            >
+              <span className="min-w-0 flex-1">{t("Antigravity could not resume the saved conversation because its id is not valid. A new conversation was opened.")}</span>
+              <button
+                aria-label={t("Dismiss")}
+                className="shrink-0 rounded px-1 text-content-secondary hover:text-content-primary"
+                onClick={() => setResumeIdNotice(false)}
                 type="button"
               >
                 ×

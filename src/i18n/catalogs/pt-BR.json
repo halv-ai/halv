@@ -140,6 +140,7 @@
   "Anthropic": "Anthropic",
   "Anthropic API": "Anthropic API",
   "Anthropic API key": "Anthropic API key",
+  "Antigravity could not resume the saved conversation because its id is not valid. A new conversation was opened.": "O Antigravity não conseguiu retomar a conversa salva porque o id dela não é válido. Uma nova conversa foi aberta.",
   "App health": "Saúde do app",
   "App updates, the proxy, and savings data.": "Atualizações do app, proxy e dados de economia.",
   "App: {version} · platform {platform}": "App: {version} · platform {platform}",
