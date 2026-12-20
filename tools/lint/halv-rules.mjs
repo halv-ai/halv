@@ -123,6 +123,10 @@ function resolveHandler(sourceCode, expression) {
   }
 }
 
+// The name a function is declared under, as in `function Name` or `const Name = () =>`.
+const functionName = (node) =>
+  node.id?.name ?? (node.parent?.type === "VariableDeclarator" && node.parent.id.type === "Identifier" ? node.parent.id.name : null);
+
 const FUNCTIONS = new Set(["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"]);
 
 const isEscapeCheck = (node) =>
@@ -141,9 +145,14 @@ const isKeydownListener = (node) =>
   node.arguments[1] !== undefined;
 
 // The component is the dialog: what it returns is the dialog, or a backdrop
-// around it. A menu or popover elsewhere in a component is not.
-function returnsDialog(node) {
-  const root = node.argument;
+// around it, also through `createPortal(dialog, target)`. A menu or popover
+// elsewhere in a component is not.
+function returnsDialog(returned) {
+  const callee = returned?.type === "CallExpression" ? returned.callee : null;
+  const portal =
+    (callee?.type === "Identifier" && callee.name === "createPortal") ||
+    (callee?.type === "MemberExpression" && !callee.computed && callee.property.name === "createPortal");
+  const root = portal ? returned.arguments[0] : returned;
   if (root?.type !== "JSXElement") return false;
   if (hasDialogRole(root.openingElement) || root.openingElement.name.name === "AppDialogFrame") return true;
   return root.children.some((child) => child.type === "JSXElement" && hasDialogRole(child.openingElement));
@@ -164,13 +173,30 @@ const dialogKeyGuard = {
   },
   create(context) {
     const dialogComponents = new Set();
+    const hooks = new Set();
+    const rendered = [];
     const listeners = [];
     const escapeHandlers = new Set();
     const enclosing = (node) => context.sourceCode.getAncestors(node).filter((ancestor) => FUNCTIONS.has(ancestor.type));
+    const enterFunction = (node) => {
+      if (node.type === "ArrowFunctionExpression" && node.body.type !== "BlockStatement" && returnsDialog(node.body)) {
+        dialogComponents.add(node);
+      }
+      if (/^use[A-Z]/.test(functionName(node) ?? "") && enclosing(node).length === 0) hooks.add(node);
+    };
     return {
+      FunctionDeclaration: enterFunction,
+      FunctionExpression: enterFunction,
+      ArrowFunctionExpression: enterFunction,
       ReturnStatement(node) {
         const component = enclosing(node).at(-1);
-        if (component && returnsDialog(node)) dialogComponents.add(component);
+        if (component && returnsDialog(node.argument)) dialogComponents.add(component);
+      },
+      JSXOpeningElement(node) {
+        const outer = enclosing(node)[0];
+        if (outer && node.name.type === "JSXIdentifier" && /^[A-Z]/.test(node.name.name)) {
+          rendered.push({ name: node.name.name, component: outer });
+        }
       },
       JSXAttribute(node) {
         if (node.name.name !== "onKeyDown" || node.value?.type !== "JSXExpressionContainer") return;
@@ -187,8 +213,14 @@ const dialogKeyGuard = {
         if (handler) escapeHandlers.add(handler);
       },
       "Program:exit"() {
+        // The keys of a dialog can live outside it: in the component that
+        // renders it, or in a hook of its file that opens and closes it.
+        const owners = new Set(dialogComponents);
+        const dialogNames = new Set([...dialogComponents].map(functionName).filter(Boolean));
+        for (const { name, component } of rendered) if (dialogNames.has(name)) owners.add(component);
+        if (dialogNames.size > 0) for (const hook of hooks) owners.add(hook);
         for (const node of listeners) {
-          if (!enclosing(node).some((fn) => dialogComponents.has(fn))) continue;
+          if (!enclosing(node).some((fn) => owners.has(fn))) continue;
           const handler = resolveHandler(context.sourceCode, node.arguments[1]);
           if (escapeHandlers.has(handler) && !startsWithGuard(handler)) {
             context.report({ node: node.arguments[1], messageId: "unguardedListener" });

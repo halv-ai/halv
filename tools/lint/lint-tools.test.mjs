@@ -481,3 +481,68 @@ test("dialog-key-guard accepts guarded listeners and Escape listeners outside di
     assert.deepEqual(await ruleMessages(code, "dialog-key-guard"), [], code);
   }
 });
+
+// The AttentionQueue popover, the project switcher and the plan popover keep
+// their Escape listener outside the component that returns the dialog.
+test("dialog-key-guard follows a dialog into portals, implicit returns, its parent and its file's hooks", async () => {
+  for (const code of [
+    `function Popover() {
+      useEffect(() => document.addEventListener("keydown", (event) => { if (event.key !== "Escape") return; close(); }, true));
+      return createPortal(<div role="dialog" />, document.body);
+    }`,
+    `function Popover() {
+      useEffect(() => document.addEventListener("keydown", (event) => { if (event.key === "Escape") close(); }));
+      return ReactDOM.createPortal(<div role="dialog" />, document.body);
+    }`,
+    `function Sidebar() {
+      useEffect(() => document.addEventListener("keydown", (event) => { if (event.key === "Escape") setOpen(false); }));
+      return <nav>{open ? <Switcher /> : null}</nav>;
+    }
+    function Switcher() { return <div role="dialog" />; }`,
+    `const Switcher = () => <div role="dialog" />;
+    function Sidebar() {
+      const onEscape = (event) => { if (event.key === "Escape") setOpen(false); };
+      useEffect(() => document.addEventListener("keydown", onEscape));
+      return <nav><Switcher /></nav>;
+    }`,
+    `function useQueuePopover() {
+      useEffect(() => {
+        const onKeyDown = (event) => { if (event.key !== "Escape") return; event.stopPropagation(); close(true); };
+        document.addEventListener("keydown", onKeyDown, true);
+      });
+    }
+    function QueuePopover() { return createPortal(<div role="dialog" />, document.body); }`,
+  ]) {
+    const messages = await ruleMessages(code, "dialog-key-guard");
+    assert.equal(messages.length, 1, code);
+    assert.match(messages[0], /held Enter or Space.*handleDialogKey\(event, onCancel\).*src\/keyboardGuards\.ts/);
+  }
+});
+
+test("dialog-key-guard leaves portals, parents and hooks without a dialog alone", async () => {
+  for (const code of [
+    `function Popover() {
+      useEffect(() => document.addEventListener("keydown", (event) => handleDialogKey(event, close), true));
+      return createPortal(<div role="dialog" />, document.body);
+    }`,
+    `function Tooltip() {
+      useEffect(() => document.addEventListener("keydown", (event) => { if (event.key === "Escape") hide(); }));
+      return createPortal(<div role="tooltip" />, document.body);
+    }`,
+    `function Sidebar() {
+      useEffect(() => document.addEventListener("keydown", (event) => { if (event.key === "Escape") setOpen(false); }));
+      return <nav><Menu /></nav>;
+    }
+    function Menu() { return <div role="menu" />; }`,
+    `function useMenu() {
+      useEffect(() => document.addEventListener("keydown", (event) => { if (event.key === "Escape") close(); }));
+    }
+    function Menu() { return <div role="menu" />; }`,
+    `function useQueuePopover() {
+      useEffect(() => document.addEventListener("keydown", (event) => handleDialogKey(event, () => close(true)), true));
+    }
+    const QueuePopover = () => createPortal(<div role="dialog" />, document.body);`,
+  ]) {
+    assert.deepEqual(await ruleMessages(code, "dialog-key-guard"), [], code);
+  }
+});
