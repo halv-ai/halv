@@ -347,10 +347,6 @@ const relativeTimeUnits: Array<{
   { short: "m", unit: "minute", seconds: 60 },
 ];
 
-export function formatRelativeTime(value: string) {
-  return formatRelativeTimeIn(value, "en-US") ?? "unknown";
-}
-
 /**
  * A past or future time relative to `now`, in the given Intl locale: 3h ago
  * and just now in en-US, há 3 h and agora in pt-BR, 3 時間前 in ja-JP. Null
