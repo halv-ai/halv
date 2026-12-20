@@ -53,7 +53,7 @@ import {
   type TreeMenuItem,
 } from "../projectTreeMenus";
 import { treeOperationsStore } from "../projectTreeOperations";
-import type { ProjectThemeChoice } from "../projectThemes";
+import type { ProjectThemeChoice, ProjectThemeTarget } from "../projectThemes";
 import { shortAge, shortAgeLabel } from "../shortAge";
 import type { WorkspaceStatus } from "../types";
 import { AgentGlyph } from "./AgentGlyph";
@@ -603,8 +603,9 @@ type ProjectTreeProps<T extends TreeTerminal> = {
 /** The settings of one project, on this device (flag perProjectTheme). */
 export type ProjectTreeSettings = {
   customThemes: readonly { id: string; name: string }[];
-  themeOf: (projectId: number) => { theme: ProjectThemeChoice; missingPalette: boolean };
-  setTheme: (projectId: number, theme: ProjectThemeChoice) => void;
+  /** The project is named by its folder: SQLite reuses the IDs of removed projects. */
+  themeOf: (project: ProjectThemeTarget) => { theme: ProjectThemeChoice; missingPalette: boolean };
+  setTheme: (project: ProjectThemeTarget, theme: ProjectThemeChoice) => void;
 };
 
 /** What the row menus do (ADR 0010, stage S7). The App owns each action.
@@ -647,7 +648,7 @@ type TreeDialogState =
   | { kind: "delete-group"; groupId: string; name: string; projectNames: string[] }
   | { kind: "remove-worktree"; projectId: number; workspaceId: string; name: string; rootPath: string }
   | { kind: "remove-project"; projectId: number; name: string; worktreeCount: number }
-  | { kind: "project-settings"; projectId: number; name: string };
+  | { kind: "project-settings"; rootPath: string; name: string };
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -1115,7 +1116,7 @@ export function ProjectTree<T extends TreeTerminal>({
         case "project-settings":
           return setDialog({
             kind: "project-settings",
-            projectId: project.project.id,
+            rootPath: project.project.rootPath,
             name: project.project.name,
           });
         case "remove-project":
@@ -1767,7 +1768,8 @@ export function ProjectTree<T extends TreeTerminal>({
     }
     if (dialog.kind === "project-settings") {
       if (!settings) return null;
-      const current = settings.themeOf(dialog.projectId);
+      const target = { rootPath: dialog.rootPath };
+      const current = settings.themeOf(target);
       return (
         <ProjectSettingsDialog
           customThemes={settings.customThemes}
@@ -1775,7 +1777,7 @@ export function ProjectTree<T extends TreeTerminal>({
           onCancel={close}
           onSave={(theme) => {
             close();
-            settings.setTheme(dialog.projectId, theme);
+            settings.setTheme(target, theme);
           }}
           projectName={dialog.name}
           theme={current.theme}

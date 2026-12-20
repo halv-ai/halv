@@ -1,9 +1,14 @@
 import { contrastIssues, deriveColors, type CustomTheme } from "./customThemes.ts";
 import type { ResolvedTheme } from "./theme.ts";
+import type { Project } from "./types.ts";
 
 // The theme of each project (flag perProjectTheme). A project uses the app
 // theme, a built-in palette, or a custom palette. The choice lives in the
 // localStorage of this viewer, as the custom palettes do.
+//
+// The key is the project folder, not its ID: the projects table has an
+// INTEGER PRIMARY KEY, so SQLite gives a removed project's ID to the next
+// project. The folder is unique, a rename keeps it, and nothing moves it.
 
 export const PROJECT_THEMES_KEY = "halv.project-themes.v1";
 
@@ -15,8 +20,18 @@ export type ProjectThemeChoice =
   | `builtin:${ResolvedTheme}`
   | `custom:${string}`;
 
-/** Project ID to choice. A project without an entry uses the app theme. */
+/** Project folder to choice. A project without an entry uses the app theme. */
 export type ProjectThemes = Readonly<Record<string, ProjectThemeChoice>>;
+
+/** What identifies a project here: its folder. */
+export type ProjectThemeTarget = Pick<Project, "rootPath">;
+
+const MAX_ROOT_PATH = 4096;
+
+function isProjectKey(key: string) {
+  // An ID key, from before the folder key, never matches a folder.
+  return key.length > 0 && key.length <= MAX_ROOT_PATH && !/^\d+$/.test(key);
+}
 
 /** The theme that replaces the app theme while the project is current. */
 export interface ProjectThemeOverride {
@@ -47,7 +62,7 @@ export function readProjectThemes(storage?: Pick<Storage, "getItem"> | null): Pr
     if (!data || typeof data !== "object" || Array.isArray(data)) return {};
     const themes: Record<string, ProjectThemeChoice> = {};
     for (const [projectId, choice] of Object.entries(data)) {
-      if (/^\d+$/.test(projectId) && isProjectThemeChoice(choice) && choice !== APP_THEME) {
+      if (isProjectKey(projectId) && isProjectThemeChoice(choice) && choice !== APP_THEME) {
         themes[projectId] = choice;
       }
     }
@@ -72,20 +87,36 @@ export function writeProjectThemes(
   }
 }
 
-export function projectThemeChoice(themes: ProjectThemes, projectId: number): ProjectThemeChoice {
-  return themes[String(projectId)] ?? APP_THEME;
+export function projectThemeChoice(
+  themes: ProjectThemes,
+  project: ProjectThemeTarget,
+): ProjectThemeChoice {
+  return Object.prototype.hasOwnProperty.call(themes, project.rootPath)
+    ? themes[project.rootPath]
+    : APP_THEME;
 }
 
 /** The app theme removes the entry, so the map holds only overrides. */
 export function withProjectTheme(
   themes: ProjectThemes,
-  projectId: number,
+  project: ProjectThemeTarget,
   choice: ProjectThemeChoice,
 ): ProjectThemes {
   const next: Record<string, ProjectThemeChoice> = { ...themes };
-  if (choice === APP_THEME) delete next[String(projectId)];
-  else next[String(projectId)] = choice;
+  if (choice === APP_THEME) delete next[project.rootPath];
+  else next[project.rootPath] = choice;
   return next;
+}
+
+/** A custom palette that the contrast checks accept: the only kind that a
+ *  project can use, so the picker offers only these. */
+export function isUsableProjectPalette(palette: CustomTheme): boolean {
+  return contrastIssues(deriveColors(palette)).length === 0;
+}
+
+function usablePalette(id: string, customThemes: readonly CustomTheme[]) {
+  const palette = customThemes.find((theme) => theme.id === id);
+  return palette && isUsableProjectPalette(palette) ? palette : null;
 }
 
 /**
@@ -102,18 +133,17 @@ export function resolveProjectTheme(
     const appearance = choice.slice("builtin:".length);
     return appearance === "light" || appearance === "dark" ? { appearance } : null;
   }
-  const id = choice.slice("custom:".length);
-  const palette = customThemes.find((theme) => theme.id === id);
-  if (!palette || contrastIssues(deriveColors(palette)).length > 0) return null;
-  return { appearance: palette.appearance, palette };
+  const palette = usablePalette(choice.slice("custom:".length), customThemes);
+  return palette ? { appearance: palette.appearance, palette } : null;
 }
 
-/** The value that the picker shows: a missing palette shows the app theme. */
+/** The value that the picker shows. A palette that the project cannot use
+ *  (deleted, or failing the contrast checks) shows the app theme, as
+ *  resolveProjectTheme applies it. */
 export function visibleProjectThemeChoice(
   choice: ProjectThemeChoice,
   customThemes: readonly CustomTheme[],
 ): ProjectThemeChoice {
   if (!choice.startsWith("custom:")) return choice;
-  const id = choice.slice("custom:".length);
-  return customThemes.some((theme) => theme.id === id) ? choice : APP_THEME;
+  return usablePalette(choice.slice("custom:".length), customThemes) ? choice : APP_THEME;
 }

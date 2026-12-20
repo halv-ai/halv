@@ -349,6 +349,8 @@ import {
 } from "./terminalOpening";
 import { readThemes, writeThemes, type ThemeLibrary } from "./customThemes";
 import {
+  APP_THEME,
+  isUsableProjectPalette,
   projectThemeChoice,
   readProjectThemes,
   resolveProjectTheme,
@@ -1442,23 +1444,30 @@ function App() {
   );
   const projectThemesRef = useRef(projectThemes);
   projectThemesRef.current = projectThemes;
+  function updateProjectThemes(change: (themes: ProjectThemes) => ProjectThemes) {
+    const next = change(projectThemesRef.current);
+    if (next === projectThemesRef.current) return;
+    projectThemesRef.current = next;
+    setProjectThemes(next);
+    // Best effort, as the app theme: the palette applies now in any case.
+    writeProjectThemes(next);
+  }
+  const updateProjectThemesRef = useRef(updateProjectThemes);
+  updateProjectThemesRef.current = updateProjectThemes;
   const projectTreeSettings = useMemo<ProjectTreeSettings | null>(
     () =>
       featureFlags.perProjectTheme
         ? {
-            customThemes: customPalettes.map(({ id, name }) => ({ id, name })),
-            themeOf: (projectId) => {
-              const stored = projectThemeChoice(projectThemesRef.current, projectId);
+            customThemes: customPalettes
+              .filter(isUsableProjectPalette)
+              .map(({ id, name }) => ({ id, name })),
+            themeOf: (project) => {
+              const stored = projectThemeChoice(projectThemesRef.current, project);
               const theme = visibleProjectThemeChoice(stored, customPalettes);
               return { theme, missingPalette: stored !== theme };
             },
-            setTheme: (projectId, choice) => {
-              const next = withProjectTheme(projectThemesRef.current, projectId, choice);
-              projectThemesRef.current = next;
-              setProjectThemes(next);
-              // Best effort, as the app theme: the palette applies now in any case.
-              writeProjectThemes(next);
-            },
+            setTheme: (project, choice) =>
+              updateProjectThemesRef.current((themes) => withProjectTheme(themes, project, choice)),
           }
         : null,
     [customPalettes, featureFlags.perProjectTheme],
@@ -5856,12 +5865,18 @@ function App() {
       : currentConversation
         ? (currentConversation.projectId ?? null)
         : selectedProjectId;
+  const themeProject =
+    themeProjectId === null ? null : (projects.find((project) => project.id === themeProjectId) ?? null);
+  const themeProjectRoot = themeProject?.rootPath ?? null;
   const projectTheme = useMemo(
     () =>
-      featureFlags.perProjectTheme && themeProjectId !== null
-        ? resolveProjectTheme(projectThemes[String(themeProjectId)], customPalettes)
+      featureFlags.perProjectTheme && themeProjectRoot !== null
+        ? resolveProjectTheme(
+            projectThemeChoice(projectThemes, { rootPath: themeProjectRoot }),
+            customPalettes,
+          )
         : null,
-    [customPalettes, featureFlags.perProjectTheme, projectThemes, themeProjectId],
+    [customPalettes, featureFlags.perProjectTheme, projectThemes, themeProjectRoot],
   );
   const appliedPalette = projectTheme ? projectTheme.palette : activeTheme;
   const fixedAppearance = projectTheme?.appearance ?? activeTheme?.appearance;
@@ -7945,10 +7960,20 @@ function App() {
   }
 
   async function removeProjectNow(projectId: number) {
+    const removed = projects.find((project) => project.id === projectId) ?? null;
     await ipc.project.remove({ id: projectId });
     // SQLite can give the id to the next project, so the removed project
     // leaves its group now.
     projectTreeStateStore.update((state) => withProjectInGroup(state, projectId, null));
+    // Also its theme, with the flag on or off: adding the folder again
+    // makes a new project, which starts with the app theme.
+    if (removed) {
+      updateProjectThemesRef.current((themes) =>
+        projectThemeChoice(themes, removed) === APP_THEME
+          ? themes
+          : withProjectTheme(themes, removed, APP_THEME),
+      );
+    }
     if (selectedProjectId === projectId) {
       rememberProjectSelection(null);
       setSelectedProjectId(null);
