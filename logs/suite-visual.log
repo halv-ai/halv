@@ -1,0 +1,19 @@
+
+Running 15 tests using 2 workers
+
+[1/15] tests/visual/workspace-tab-restore.visual.spec.ts:53:3 › a reopened gemini tab keeps its session title and agent icon
+[2/15] tests/visual/onboarding.visual.spec.ts:23:1 › a new user can connect, choose a task, edit it, and reach a completed reply
+[3/15] tests/visual/workspace-tab-restore.visual.spec.ts:53:3 › a reopened antigravity tab keeps its session title and agent icon
+[4/15] tests/visual/onboarding.visual.spec.ts:184:3 › a Claude Code install in the gate opens the composer with Claude (no folder)
+[5/15] tests/visual/onboarding.visual.spec.ts:184:3 › a Claude Code install in the gate opens the composer with Claude (after Add folder)
+[6/15] tests/visual/onboarding.visual.spec.ts:200:1 › a Claude Code login in the gate opens the composer with Claude
+[7/15] tests/visual/onboarding.visual.spec.ts:219:1 › a focus refresh does not let the user pass the gate before the models arrive
+[8/15] tests/visual/onboarding.visual.spec.ts:250:1 › a Claude Code login in the gate that exits closes the panel and opens the composer with Claude
+[9/15] tests/visual/onboarding.visual.spec.ts:274:1 › changing folders preserves the edited task and empty tasks cannot run
+[10/15] tests/visual/onboarding.visual.spec.ts:295:1 › connection failure keeps a retry and alternative providers accessible
+[11/15] tests/visual/onboarding.visual.spec.ts:309:1 › the first task fits a compact desktop window
+[12/15] tests/visual/onboarding.visual.spec.ts:325:1 › a failed first task can retry without a false completion
+[13/15] tests/visual/onboarding.visual.spec.ts:357:1 › Pro prepares the next task in the same terminal and Enter reaches the terminal
+[14/15] tests/visual/onboarding.visual.spec.ts:397:1 › an aborted Pro task never counts as onboarding completion
+[15/15] tests/visual/onboarding.visual.spec.ts:433:1 › on a new profile the first task runs in the agent terminal that its card shows
+  15 passed (26.6s)
