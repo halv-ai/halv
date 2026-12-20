@@ -2122,6 +2122,7 @@ printf 'gemini-helium\ngemini-4-neon\n'"#,
         ));
     }
 
+    #[cfg(unix)]
     #[test]
     fn antigravity_capture_sets_a_session_only_title_command() {
         let mut spec = interactive_launch_spec_with_program(
@@ -2346,6 +2347,7 @@ printf 'gemini-helium\ngemini-4-neon\n'"#,
         assert!(captures_antigravity_conversation(&resumed));
     }
 
+    #[cfg(unix)]
     #[test]
     fn antigravity_state_directory_prefers_the_runtime_dir_and_is_per_user() {
         let temp = PathBuf::from("/tmp");
@@ -2362,7 +2364,6 @@ printf 'gemini-helium\ngemini-4-neon\n'"#,
             antigravity_state_directory(Some("relative".into()), temp.clone()),
             temp.join(&name)
         );
-        #[cfg(unix)]
         assert_eq!(name, format!("halv-agy-{}", unsafe { libc::getuid() }));
     }
 
