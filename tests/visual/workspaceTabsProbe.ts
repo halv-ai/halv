@@ -76,7 +76,7 @@ export function tabBody(page: Page, conversationId: string) {
  * the frame, and the tab focus request), so a field that the test fills
  * right away can lose its text to the late focus.
  */
-export async function waitForFocusToSettle(page: Page, stableFrames = 10, maxFrames = 300) {
+async function waitForFocusToSettle(page: Page, stableFrames = 10, maxFrames = 300) {
   await page.evaluate(
     ({ stableFrames, maxFrames }) =>
       new Promise<void>((resolve) => {
