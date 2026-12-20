@@ -69,6 +69,34 @@ export function tabBody(page: Page, conversationId: string) {
   return page.locator(`[data-workspace-tab-body="conversation:${conversationId}"]`);
 }
 
+/**
+ * Resolves once the focused element stays the same for `stableFrames`
+ * animation frames in a row (at most `maxFrames`). A new tab sends its
+ * focus requests over the next few frames (an immediate one, one after
+ * the frame, and the tab focus request), so a field that the test fills
+ * right away can lose its text to the late focus.
+ */
+export async function waitForFocusToSettle(page: Page, stableFrames = 10, maxFrames = 300) {
+  await page.evaluate(
+    ({ stableFrames, maxFrames }) =>
+      new Promise<void>((resolve) => {
+        let last = document.activeElement;
+        let stable = 0;
+        let frames = 0;
+        const tick = () => {
+          frames += 1;
+          const current = document.activeElement;
+          stable = current === last ? stable + 1 : 0;
+          last = current;
+          if (stable >= stableFrames || frames >= maxFrames) resolve();
+          else window.requestAnimationFrame(tick);
+        };
+        window.requestAnimationFrame(tick);
+      }),
+    { stableFrames, maxFrames },
+  );
+}
+
 /** Open a conversation from a sidebar search hit. To clear the search,
  *  the caller supplies the focus target of the opened conversation. */
 export async function openFromSearch(
@@ -78,7 +106,23 @@ export async function openFromSearch(
   options: { clear: false } | { clear?: true; focusTarget: Locator },
 ) {
   const search = page.getByRole("searchbox", { name: "Search conversations" });
-  await search.fill(query);
+  // A composer that was just opened can take the focus late and get the
+  // query as a draft (a new conversation). Wait for the focus to settle,
+  // retry the fill until the query stays in the search, and fail clearly
+  // if a composer got it anyway.
+  await waitForFocusToSettle(page);
+  await expect(async () => {
+    await search.fill(query);
+    await expect(search).toHaveValue(query, { timeout: 1_000 });
+    await expect(search).toBeFocused({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+  const composers = await page
+    .getByRole("textbox", { name: "Message" })
+    .evaluateAll((nodes) => nodes.map((node) => (node as HTMLTextAreaElement).value ?? ""));
+  expect(
+    composers.filter((value) => value.includes(query)),
+    `the search query "${query}" went to a composer as a draft`,
+  ).toEqual([]);
   await page
     .getByRole("complementary", { name: "Conversation navigation" })
     .getByRole("button", { name: title, exact: true })
