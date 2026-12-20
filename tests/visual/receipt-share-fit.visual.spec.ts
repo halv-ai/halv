@@ -61,3 +61,57 @@ test("the footer Close focused while publishing stays on screen at 900x640", asy
   await expect(close).toBeFocused();
   await expectInViewport(page, close);
 });
+
+test("the receipt summary fits two lines in every language", async ({ page }) => {
+  // Only the dev server's modules and a canvas are needed, not a harness state.
+  await page.goto("ux-audit.html");
+  const layouts = await page.evaluate(async () => {
+    const receipt = (await import(
+      // @ts-expect-error The dev server serves the source module.
+      "/src/receiptCard.ts"
+    )) as typeof import("../../src/receiptCard.ts");
+    const { localeDefinitions } = (await import(
+      // @ts-expect-error The dev server serves the source module.
+      "/src/i18n/config.ts"
+    )) as typeof import("../../src/i18n/config.ts");
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) throw new Error("no 2d canvas");
+    const week = {
+      periodStart: "2026-08-25",
+      periodEnd: "2026-08-31",
+      tokensSaved: 1_234_000,
+      savingsUsd: 13.6,
+      percentSaved: 96,
+      daily: [0, 0, 0, 0, 0, 0, 1_234_000],
+      dailyUsd: [0, 0, 0, 0, 0, 0, 13.6],
+      agents: [
+        { label: "Codex", tokensSaved: 740_400, percent: 60 },
+        { label: "Claude Code", tokensSaved: 493_600, percent: 40 },
+      ],
+      receiptId: null,
+      inviteCode: null,
+    };
+    const { summaryWidth } = receipt.getReceiptCardLayout().headline;
+    return localeDefinitions.flatMap(({ code }) =>
+      [week, { ...week, savingsUsd: null }].map((data) => {
+        const layout = receipt.layoutReceiptSummary(
+          receipt.formatReceiptSummary(data, code),
+          summaryWidth,
+          (text, fontSize) => {
+            context.font = receipt.receiptSummaryFont(fontSize);
+            return context.measureText(text).width;
+          },
+        );
+        return { code, dollars: data.savingsUsd !== null, ...layout };
+      }),
+    );
+  });
+  expect(layouts.length).toBeGreaterThanOrEqual(22);
+  for (const layout of layouts) {
+    const label = `${layout.code} ${layout.dollars ? "dollar" : "tokens"} week`;
+    expect(layout.truncated, label).toBe(false);
+    expect(layout.lines.length, label).toBeLessThanOrEqual(2);
+    expect(layout.lines.join(" "), label).toContain("Claude Code");
+  }
+  expect(layouts.find((layout) => layout.code === "en" && layout.dollars)?.fontSize).toBe(31);
+});

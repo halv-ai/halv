@@ -503,11 +503,6 @@
         "projectGroupKey": 1
       }
     },
-    "src/receiptCard.ts": {
-      "knip/exports": {
-        "receiptHasDollars": 1
-      }
-    },
     "src/remoteFeatureFlags.ts": {
       "knip/exports": {
         "REMOTE_FLAGS_SCHEMA": 1
