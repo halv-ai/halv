@@ -1,0 +1,6 @@
+
+Running 2 tests using 1 worker
+
+[1/2] tests/visual/acp-provider.visual.spec.ts:4:1 › ACP is absent from New tab and AI connections with Labs off
+[2/2] tests/visual/acp-provider.visual.spec.ts:10:1 › ACP points to Settings until configured, then streams an answer and declines permission
+  2 passed (15.5s)
