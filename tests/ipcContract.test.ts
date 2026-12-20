@@ -120,6 +120,7 @@ test("fixture blocks cross-provider terminal continuation before stopping or lau
     claude: { agentKind: "claude", lane: { kind: "claudeSubscription" }, accountId: "claude-fixture" },
     codex: { agentKind: "codex", lane: { kind: "codexChatGpt", proxied: false }, accountId: "codex-fixture" },
   };
+  const conversationTag = { conversationId: "audit-api", conversationTitle: "API", model: "gpt-5.5" };
   for (const [from, to, reason] of [
     ["claude", "codex", /subscription-only usage/],
     ["codex", "claude", /subscription account used for the refused turn/],
@@ -129,7 +130,7 @@ test("fixture blocks cross-provider terminal continuation before stopping or lau
     // active account. The continuation still names the destination account.
     const source = from === "claude" ? { ...launch.claude, accountId: undefined } : launch[from];
     const pane = await mock.invoke<{ id: string; cliSessionId: string; status: string }>(
-      "agent_terminal_create", { ...source, cwd: "/fixture/repo", conversationId: "audit-api" },
+      "agent_terminal_create", { ...source, cwd: "/fixture/repo", ...conversationTag },
     );
     assert.equal(pane.status, "running");
     const sessions = await mock.invoke("agent_session_list");
@@ -137,7 +138,7 @@ test("fixture blocks cross-provider terminal continuation before stopping or lau
     const continuePane = () => mock.invoke("agent_terminal_create", {
       ...launch[to],
       cwd: "/fixture/repo",
-      conversationId: "audit-api",
+      ...conversationTag,
       previousSessionId: pane.id,
       resumeCliSessionId: pane.cliSessionId,
       limitContinuation: "resumeAndContinue",

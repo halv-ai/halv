@@ -49,6 +49,7 @@ import {
   agentSessionStore,
   agentSupportsInitialPrompt,
   currentTurnSavingsTokens,
+  agentSessionConversationTag,
   agentSessionTitle,
   forgetAgentSession,
   probeForAgent,
@@ -3457,9 +3458,9 @@ function App() {
         lane,
         cwd: resume?.cwd ?? overview?.rootPath ?? agentLaunchCwd({ conversation: summary, project }),
         projectId: project.id,
-        conversationId: summary.id,
-        conversationTitle: summary.title,
-        model: backend ? agentModel : undefined,
+        // Gemini and Antigravity have no conversation backend; they carry
+        // the conversation model, and their adapter drops one it cannot run.
+        ...agentSessionConversationTag(summary.id, summary.title, backend ? agentModel : model),
         mode: "terminal_embedded",
         cols: 100,
         rows: 24,

@@ -7,6 +7,7 @@ import {
   buildAgentSessionLane,
   defaultLaneSelectionForAgent,
   laneOptionsForAgent,
+  agentSessionConversationTag,
   launchAgentLogin,
   listedAgentSessionEntries,
   probeForAgent,
@@ -237,12 +238,12 @@ export function AgentSessionsPanel({
       lane,
       cwd: path,
       ...(projectId === null ? {} : { projectId }),
-      ...(conversationId && conversationModel
-        ? {
+      ...(conversationModel
+        ? agentSessionConversationTag(
             conversationId,
-            conversationTitle: conversationTitle ?? t("Conversation"),
-            model: conversationModel,
-          }
+            conversationTitle ?? t("Conversation"),
+            conversationModel,
+          )
         : {}),
       mode,
     };
