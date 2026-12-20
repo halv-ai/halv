@@ -111,6 +111,22 @@ pub(super) struct State {
     pub(super) failure: Option<String>,
 }
 
+/// `cancelled` means the whole prompt turn was cancelled, so a single tool is
+/// refused by selecting the agent's one-off reject option. `reject_always`
+/// is never picked: it would persist a choice the user never made.
+fn decline(params: &Value) -> Value {
+    params["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|option| option["kind"] == "reject_once")
+        .and_then(|option| option.get("optionId"))
+        .map_or_else(
+            || json!({"outcome": "cancelled"}),
+            |id| json!({"outcome": "selected", "optionId": id}),
+        )
+}
+
 impl State {
     fn parse(&mut self, msg: Value, out: &mut ParsedTurn) -> AgentSessionResult<()> {
         let params = &msg["params"];
@@ -119,7 +135,7 @@ impl State {
                 let reply = if method == "session/request_permission" {
                     let title = params["toolCall"]["title"].as_str().unwrap_or("a tool");
                     out.events.push(AgentEvent::TextDelta { text: format!("\n\nThe ACP agent asked for permission to run {title}. Halv does not grant permissions to ACP agents yet, so the request was declined.\n\n") });
-                    json!({"jsonrpc":"2.0","id":id,"result":{"outcome":{"outcome":"cancelled"}}})
+                    json!({"jsonrpc":"2.0","id":id,"result":{"outcome":decline(params)}})
                 } else {
                     json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}})
                 };
@@ -455,6 +471,90 @@ mod tests {
         assert!(ADAPTER.encode_interrupt(&mut state, None, None).is_none());
     }
 
+    fn permission_reply(state: &mut AdapterState, options: Value) -> Value {
+        let request = json!({"jsonrpc":"2.0","id":"p","method":"session/request_permission","params":{"sessionId":"abc","toolCall":{"toolCallId":"t"},"options":options}});
+        let out = ADAPTER.parse_line(state, &request.to_string());
+        assert!(
+            matches!(&out.events[..], [AgentEvent::TextDelta { text }] if text.contains("declined"))
+        );
+        let [reply] = &out.responses[..] else {
+            panic!("{out:?}")
+        };
+        let reply = serde_json::from_str::<Value>(reply).unwrap();
+        assert_eq!(reply["id"], "p");
+        reply["result"]["outcome"].clone()
+    }
+
+    #[test]
+    fn permission_requests_select_the_reject_once_option() {
+        let mut state = initial();
+        assert_eq!(
+            permission_reply(
+                &mut state,
+                json!([
+                    {"optionId":"yes","name":"Allow","kind":"allow_once"},
+                    {"optionId":"never","name":"Always reject","kind":"reject_always"},
+                    {"optionId":"no","name":"Reject","kind":"reject_once"}
+                ])
+            ),
+            json!({"outcome":"selected","optionId":"no"})
+        );
+        for options in [
+            json!([{"optionId":"never","name":"Always reject","kind":"reject_always"}]),
+            json!([{"optionId":"yes","name":"Allow","kind":"allow_once"}]),
+            json!([]),
+            Value::Null,
+        ] {
+            assert_eq!(
+                permission_reply(&mut state, options),
+                json!({"outcome":"cancelled"})
+            );
+        }
+    }
+
+    #[test]
+    fn message_chunks_only_stream_while_a_prompt_is_pending() {
+        let mut state = initial();
+        let chunk = json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"abc","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"late"}}}}).to_string();
+        ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"#,
+        );
+        ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"abc"}}"#,
+        );
+        assert!(state.begin_init_flush());
+        assert_eq!(state.next_queued_message(), None);
+        assert_eq!(
+            ADAPTER.parse_line(&mut state, &chunk),
+            ParsedTurn::default()
+        );
+        let start = TurnKind::Start {
+            cli_session_id: Some("abc"),
+        };
+        ADAPTER
+            .encode_user_message(&mut state, "hi", start)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            &ADAPTER.parse_line(&mut state, &chunk).events[..],
+            [AgentEvent::TextDelta { text }] if text == "late"
+        ));
+        let out = ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#,
+        );
+        assert!(matches!(
+            &out.events[..],
+            [AgentEvent::TurnCompleted { .. }]
+        ));
+        assert_eq!(
+            ADAPTER.parse_line(&mut state, &chunk),
+            ParsedTurn::default()
+        );
+    }
+
     #[cfg(unix)]
     const SCRIPT: &str = r#"
 import json, os, signal, sys
@@ -475,8 +575,8 @@ if sys.argv[2]=='exit':
     print('x'*12000, file=sys.stderr)
     print('lost connection', file=sys.stderr)
     sys.exit(7)
-send(id=3,method='session/request_permission',params=dict(sessionId='s',toolCall=dict(title='Run tests',toolCallId='t'),options=[dict(optionId='yes',name='Allow',kind='allow_once')]))
-assert read() == dict(jsonrpc='2.0',id=3,result=dict(outcome=dict(outcome='cancelled')))
+send(id=3,method='session/request_permission',params=dict(sessionId='s',toolCall=dict(title='Run tests',toolCallId='t'),options=[dict(optionId='yes',name='Allow',kind='allow_once'),dict(optionId='never',name='Always reject',kind='reject_always'),dict(optionId='no',name='Reject',kind='reject_once')]))
+assert read() == dict(jsonrpc='2.0',id=3,result=dict(outcome=dict(outcome='selected',optionId='no')))
 send(id='fs',method='fs/read_text_file',params={})
 assert read() == dict(jsonrpc='2.0',id='fs',error=dict(code=-32601,message='Method not found'))
 for text in ['Hello', ' there']:
