@@ -4,6 +4,7 @@ main account_claim_referral
 main account_publish_receipt
 main account_savings_queue_status
 main agent_acp_set_client_fs
+main agent_acp_set_client_terminal
 main agent_claude_usage_windows
 main agent_cli_install
 main agent_codex_usage_windows

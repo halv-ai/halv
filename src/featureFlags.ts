@@ -108,6 +108,16 @@ export const FEATURE_FLAG_REGISTRY = Object.freeze({
     owner: "pedr0v",
     removeBy: "2027-03-31",
   },
+  // Lets an ACP agent run commands in the thread's project through Halv
+  // (terminal/create and the other terminal methods). On reaches sessions
+  // that start next; off refuses new commands also in the ones running.
+  acpClientTerminal: {
+    stage: "labs",
+    defaultValue: false,
+    reason: "risky-change",
+    owner: "pedr0v",
+    removeBy: "2027-03-31",
+  },
   // New Agent Here opens the official CLI by default. Agent chat and its
   // stop card are Labs opt-ins (#126). Automatic continuation is separate.
   agentChat: {

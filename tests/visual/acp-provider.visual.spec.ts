@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { answerInAcpChat, checkComposerChoice, connections, openAcpChoice, showChoice } from "./acpHarness";
 
+type Harness = typeof import("../../src/harness/mock-ipc.ts");
+
 test("ACP is absent from New tab and AI connections with Labs off", async ({ page }) => {
   await expect(await openAcpChoice(page, false)).toHaveCount(0);
   await checkComposerChoice(page, false);
@@ -25,4 +27,30 @@ test("ACP points to Settings until configured, then streams an answer and declin
   await box.press("Enter");
   await expect(page.getByRole("button", { name: /Retry/ }).first()).toBeVisible();
   await expect(page.getByText(error, { exact: true })).toHaveCount(1);
+});
+
+test("a command the ACP agent runs shows its output, time and exit code", async ({ page }, testInfo) => {
+  await openAcpChoice(page, true);
+  await answerInAcpChat(page);
+  const card = page.locator("details", { has: page.locator("summary code", { hasText: "ls src src-tauri/src" }) });
+  await expect(card.locator("[data-command-time=final]")).toBeVisible();
+  if (!(await card.evaluate((node) => (node as HTMLDetailsElement).open))) await card.locator("summary").click();
+  await expect(card).toContainText("agent_sessions");
+  await card.screenshot({ path: testInfo.outputPath("acp-command-card.png") });
+
+  // A command that fails shows its exit code on the card.
+  await page.evaluate(async () => {
+    const sends = (window as typeof window & { __harnessChatSends?: { conversationId: string }[] }).__harnessChatSends ?? [];
+    const conversationId = sends.at(-1)?.conversationId;
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const harness = await import(modulePath) as Harness;
+    for (const delta of [
+      { kind: "tool_call", callId: "halv-term-2", toolKind: "shell", command: "npm run lint", cwd: "/Users/auditor/Projects/halv", status: "running" },
+      { kind: "tool_output", callId: "halv-term-2", tail: "src/App.tsx:12:7  error  unused variable\n" },
+      { kind: "tool_result", callId: "halv-term-2", status: "failed", exitCode: 2, wallTimeMs: 3_120, truncatedOutput: false },
+    ]) await harness.emitHarnessEvent("chat_delta", { conversationId, ...delta });
+  });
+  const failed = page.locator("details", { has: page.locator("summary code", { hasText: "npm run lint" }) });
+  await expect(failed.locator("summary")).toContainText("exit 2");
+  await failed.screenshot({ path: testInfo.outputPath("acp-command-card-failed.png") });
 });

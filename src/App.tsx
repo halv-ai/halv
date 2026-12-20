@@ -1418,6 +1418,9 @@ function App() {
   useEffect(() => {
     void ipc.agent.acpSetClientFs({ enabled: featureFlags.acpClientFs }).catch(() => undefined);
   }, [featureFlags.acpClientFs]);
+  useEffect(() => {
+    void ipc.agent.acpSetClientTerminal({ enabled: featureFlags.acpClientTerminal }).catch(() => undefined);
+  }, [featureFlags.acpClientTerminal]);
   const [themeLibrary, setThemeLibrary] = useState<ThemeLibrary>(() => readThemes(featureFlags.customThemes));
   const [themeSaveFailed, setThemeSaveFailed] = useState(false);
   const activeTheme = featureFlags.customThemes

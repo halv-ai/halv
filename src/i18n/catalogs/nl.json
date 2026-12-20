@@ -1615,6 +1615,7 @@
   "Theme JSON": "Thema-JSON",
   "Theme name": "Themanaam",
   "Turn agent notifications on your phone on or off.": "Zet meldingen van agents op je telefoon aan of uit.",
+  "Turn commands for the experimental ACP agent on or off. They run inside the project. On reaches new ACP sessions; off refuses new commands in running ones.": "Opdrachten voor de experimentele ACP-agent aan- of uitzetten. Ze draaien binnen het project. Aanzetten geldt voor nieuwe ACP-sessies; uitzetten weigert ook nieuwe opdrachten in lopende sessies.",
   "Turn custom themes on or off.": "Aangepaste thema’s in- of uitschakelen.",
   "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.": "De experimentele ACP-agent in- of uitschakelen. Halv weigert alleen als de agent om toestemming vraagt en in de standaardmodus voert de agent sommige opdrachten uit zonder toestemming te vragen.",
   "Undo rewind": "Terugspoelen ongedaan maken",

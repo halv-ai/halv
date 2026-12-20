@@ -1615,6 +1615,7 @@
   "Theme JSON": "테마 JSON",
   "Theme name": "테마 이름",
   "Turn agent notifications on your phone on or off.": "휴대폰에서 에이전트 알림을 켜거나 꺼요.",
+  "Turn commands for the experimental ACP agent on or off. They run inside the project. On reaches new ACP sessions; off refuses new commands in running ones.": "실험용 ACP 에이전트의 명령 실행을 켜거나 끕니다. 프로젝트 안에서 실행됩니다. 켜기는 새 ACP 세션에 적용되고, 끄기는 실행 중인 세션에서도 새 명령을 거부합니다.",
   "Turn custom themes on or off.": "사용자 지정 테마를 켜거나 끕니다.",
   "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.": "실험적 ACP 에이전트를 켜거나 끕니다. Halv는 에이전트가 권한을 요청할 때만 거부하며, 기본 모드에서 에이전트는 일부 명령을 묻지 않고 실행합니다.",
   "Undo rewind": "되돌리기 취소",

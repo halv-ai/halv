@@ -1568,6 +1568,24 @@ pub enum AgentEvent {
     ToolCallCompleted {
         name: String,
     },
+    /// A command that an ACP agent runs through terminal/create. The chat
+    /// shows it as a command card.
+    CommandStarted {
+        call_id: String,
+        command: String,
+        cwd: String,
+    },
+    CommandOutput {
+        call_id: String,
+        text: String,
+    },
+    CommandFinished {
+        call_id: String,
+        exit_code: Option<i32>,
+        signal: Option<String>,
+        wall_time_ms: u64,
+        truncated: bool,
+    },
     #[allow(dead_code)]
     PermissionRequest {
         request_id: String,
@@ -2560,6 +2578,49 @@ fn map_agent_event_to_conversation(
     }
 }
 
+/// The chat_delta of the command card of an ACP terminal, without its
+/// conversationId. The card is live only: it is not saved with the turn.
+fn command_card_delta(event: &AgentEvent) -> Option<serde_json::Value> {
+    Some(match event {
+        AgentEvent::CommandStarted {
+            call_id,
+            command,
+            cwd,
+        } => serde_json::json!({
+            "kind": "tool_call",
+            "callId": call_id,
+            "toolKind": "shell",
+            "command": command,
+            "cwd": cwd,
+            "status": "running",
+        }),
+        AgentEvent::CommandOutput { call_id, text } => serde_json::json!({
+            "kind": "tool_output",
+            "callId": call_id,
+            "tail": text,
+        }),
+        AgentEvent::CommandFinished {
+            call_id,
+            exit_code,
+            signal,
+            wall_time_ms,
+            truncated,
+        } => serde_json::json!({
+            "kind": "tool_result",
+            "callId": call_id,
+            "status": match (signal, exit_code) {
+                (Some(_), _) => "interrupted",
+                (None, Some(0)) => "completed",
+                _ => "failed",
+            },
+            "exitCode": exit_code,
+            "wallTimeMs": wall_time_ms,
+            "truncatedOutput": truncated,
+        }),
+        _ => return None,
+    })
+}
+
 /// The content of the error row of a stopped turn. It keeps the partial
 /// answer, as the native chat path does; the `error` delta tells the error.
 fn stopped_turn_content<'a>(assistant_message: &'a str, message: &'a str) -> &'a str {
@@ -3183,6 +3244,24 @@ impl ManagedAgentSession {
         savings: Option<MeasuredSavings>,
         crux_tokens_saved: u64,
     ) -> bool {
+        if let Some(mut delta) = command_card_delta(event) {
+            // A command may outlive its turn, so the card follows the session.
+            let live = {
+                let mut bridge = self
+                    .conversation_turn
+                    .lock()
+                    .expect("conversation turn lock poisoned");
+                bridge.as_mut().map(|turn| {
+                    turn.activity.note(event);
+                    turn.conversation_id.clone()
+                })
+            };
+            if let Some(conversation_id) = live.or_else(|| self.snapshot().conversation_id) {
+                delta["conversationId"] = conversation_id.into();
+                let _ = app.emit("chat_delta", delta);
+            }
+            return false;
+        }
         match self.match_conversation_event(event, provider_turn_id) {
             ConversationEventMapping::Delta(text) => {
                 let Some(conversation_id) = self.append_conversation_delta(&text) else {
@@ -4353,8 +4432,22 @@ impl ManagedAgentSession {
         Ok(self.snapshot())
     }
 
+    /// Kills the commands that the ACP agent started through terminal/create.
+    fn kill_acp_terminals(&self) {
+        let terminals = match &*self
+            .adapter_state
+            .lock()
+            .expect("agent adapter state lock poisoned")
+        {
+            AdapterState::Acp(state) => state.terminals.clone(),
+            _ => return,
+        };
+        terminals.kill_all();
+    }
+
     fn request_kill(&self) -> AgentSessionResult<bool> {
         self.closing.store(true, Ordering::SeqCst);
+        self.kill_acp_terminals();
         self.writer
             .lock()
             .expect("agent session writer lock poisoned")
@@ -4393,6 +4486,7 @@ impl ManagedAgentSession {
             .lock()
             .expect("agent adapter state lock poisoned")
             .mark_init_failed();
+        self.kill_acp_terminals();
         self.writer
             .lock()
             .expect("agent session writer lock poisoned")
@@ -6603,6 +6697,7 @@ impl AgentSessionManager {
             .collect::<Vec<_>>();
         for session in sessions {
             session.closing.store(true, Ordering::SeqCst);
+            session.kill_acp_terminals();
             if let Some(child) = session
                 .process
                 .lock()
@@ -7093,6 +7188,9 @@ fn spawn_stdout_reader(
     session: Arc<ManagedAgentSession>,
     stdout: ChildStdout,
 ) -> thread::JoinHandle<()> {
+    if session.adapter.kind() == AgentKind::Acp {
+        spawn_acp_terminal_dispatcher(&app, &session);
+    }
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {
             match line {
@@ -7140,6 +7238,40 @@ fn spawn_stdout_reader(
             }
         }
     })
+}
+
+/// Writes the late terminal/wait_for_exit replies of an ACP session and
+/// emits the events of its command cards, in the order the terminals sent them.
+fn spawn_acp_terminal_dispatcher(app: &AppHandle, session: &Arc<ManagedAgentSession>) {
+    let terminals = match &*session
+        .adapter_state
+        .lock()
+        .expect("agent adapter state lock poisoned")
+    {
+        AdapterState::Acp(state) => state.terminals.clone(),
+        _ => return,
+    };
+    let (sink, late) = mpsc::channel();
+    terminals.set_sink(sink);
+    let app = app.clone();
+    let session = Arc::downgrade(session);
+    thread::spawn(move || {
+        for late in late {
+            let Some(session) = session.upgrade() else {
+                break;
+            };
+            match late {
+                acp::terminal::Late::Reply(line) => {
+                    if let Err(message) = session.write_protocol_line(&line) {
+                        if !session.closing.load(Ordering::SeqCst) {
+                            session.handle_event(&app, AgentEvent::ProtocolError { message });
+                        }
+                    }
+                }
+                acp::terminal::Late::Event(event) => session.handle_event(&app, event),
+            }
+        }
+    });
 }
 
 fn dispatch_parsed_turn(
@@ -7321,6 +7453,7 @@ fn stop_unmanaged_child(child: &mut adapter::AdapterChild) {
 }
 
 fn stop_managed_child(session: &ManagedAgentSession) {
+    session.kill_acp_terminals();
     session
         .writer
         .lock()
@@ -15146,6 +15279,57 @@ mod tests {
             ),
             ConversationEventMapping::Error("bad frame".to_string()),
         );
+    }
+
+    #[test]
+    fn acp_terminal_events_drive_a_command_card() {
+        let started = AgentEvent::CommandStarted {
+            call_id: "halv-term-1".into(),
+            command: "npm test".into(),
+            cwd: "/repo".into(),
+        };
+        assert_eq!(
+            command_card_delta(&started),
+            Some(
+                serde_json::json!({"kind":"tool_call","callId":"halv-term-1","toolKind":"shell","command":"npm test","cwd":"/repo","status":"running"})
+            )
+        );
+        assert_eq!(
+            map_agent_event_to_conversation(AgentKind::Acp, &started),
+            ConversationEventMapping::Ignore
+        );
+        assert_eq!(
+            command_card_delta(&AgentEvent::CommandOutput {
+                call_id: "halv-term-1".into(),
+                text: "ok\n".into(),
+            }),
+            Some(serde_json::json!({"kind":"tool_output","callId":"halv-term-1","tail":"ok\n"}))
+        );
+        for (exit_code, signal, status) in [
+            (Some(0), None, "completed"),
+            (Some(1), None, "failed"),
+            (None, Some("SIGKILL"), "interrupted"),
+        ] {
+            assert_eq!(
+                command_card_delta(&AgentEvent::CommandFinished {
+                    call_id: "halv-term-1".into(),
+                    exit_code,
+                    signal: signal.map(str::to_owned),
+                    wall_time_ms: 1250,
+                    truncated: true,
+                }),
+                Some(
+                    serde_json::json!({"kind":"tool_result","callId":"halv-term-1","status":status,"exitCode":exit_code,"wallTimeMs":1250,"truncatedOutput":true})
+                )
+            );
+        }
+        assert_eq!(
+            command_card_delta(&AgentEvent::TextDelta { text: "x".into() }),
+            None
+        );
+        let mut activity = turn_stop::TurnActivity::default();
+        activity.note(&started);
+        assert!(activity.saw_tool);
     }
 
     #[test]

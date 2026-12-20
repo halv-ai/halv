@@ -2088,6 +2088,7 @@
   "Turn HTML previews in assistant replies on or off.",
   "Turn agent notifications on your phone on or off.",
   "Turn checkpoint",
+  "Turn commands for the experimental ACP agent on or off. They run inside the project. On reaches new ACP sessions; off refuses new commands in running ones.",
   "Turn complete",
   "Turn completion",
   "Turn custom themes on or off.",

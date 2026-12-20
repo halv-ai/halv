@@ -1615,6 +1615,7 @@
   "Theme JSON": "テーマの JSON",
   "Theme name": "テーマ名",
   "Turn agent notifications on your phone on or off.": "スマートフォンでエージェントの通知をオンまたはオフにします。",
+  "Turn commands for the experimental ACP agent on or off. They run inside the project. On reaches new ACP sessions; off refuses new commands in running ones.": "試験運用版の ACP エージェントのコマンド実行をオンまたはオフにします。プロジェクト内で実行されます。オンは新しい ACP セッションに適用され、オフは実行中のセッションでも新しいコマンドを拒否します。",
   "Turn custom themes on or off.": "カスタムテーマのオンとオフを切り替えます。",
   "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.": "試験運用版の ACP エージェントをオンまたはオフにします。Halv が拒否するのはエージェントが許可を求めた場合のみで、既定のモードではエージェントは一部のコマンドを確認なしで実行します。",
   "Undo rewind": "巻き戻しを取り消す",

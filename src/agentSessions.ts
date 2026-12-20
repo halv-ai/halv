@@ -213,6 +213,18 @@ export type AgentSessionEvent =
   | { type: "textDelta"; text: string }
   | { type: "toolCallStarted"; name: string; summaryJson: string }
   | { type: "toolCallCompleted"; name: string }
+  // A command an ACP agent runs through Halv. The chat reads the matching
+  // `chat_delta` command card instead; the session view ignores these.
+  | { type: "commandStarted"; callId: string; command: string; cwd: string }
+  | { type: "commandOutput"; callId: string; text: string }
+  | {
+      type: "commandFinished";
+      callId: string;
+      exitCode: number | null;
+      signal: string | null;
+      wallTimeMs: number;
+      truncated: boolean;
+    }
   | {
       type: "permissionRequest";
       requestId: string;
