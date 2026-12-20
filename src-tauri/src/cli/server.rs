@@ -1,4 +1,4 @@
-use super::{Pane, Panes, Report, Status, VERSION};
+use super::{Pane, Panes, Report, Status, TIMEOUT, VERSION};
 use crate::{
     agent_status::{self, AgentStatus},
     app_data, remote,
@@ -12,7 +12,7 @@ use std::{
     os::{
         fd::AsRawFd,
         unix::{
-            fs::{FileTypeExt, MetadataExt, PermissionsExt},
+            fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::{UnixListener, UnixStream},
         },
     },
@@ -26,7 +26,6 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 
-const TIMEOUT: Duration = Duration::from_secs(2);
 fn path(dir: &Path) -> PathBuf {
     dir.join(if cfg!(debug_assertions) {
         "cli-dev.sock"
@@ -35,11 +34,45 @@ fn path(dir: &Path) -> PathBuf {
     })
 }
 
-pub(super) fn request<T: DeserializeOwned>(dir: &Path, method: &str) -> io::Result<T> {
+fn lock_app(dir: &Path) -> io::Result<fs::File> {
+    let file = fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path(dir).with_extension("lock"))?;
+    file.try_lock()?;
+    Ok(file)
+}
+
+pub(super) fn app_running(dir: &Path) -> bool {
+    let file = fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path(dir).with_extension("lock"));
+    // Shared probes cannot mistake another CLI process for the app.
+    file.is_ok_and(|f| matches!(f.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
+}
+
+pub(super) fn request<T: DeserializeOwned>(
+    dir: &Path,
+    method: &str,
+    timeout: Duration,
+) -> io::Result<T> {
     let mut stream = UnixStream::connect(path(dir))?;
-    stream.set_read_timeout(Some(TIMEOUT))?;
-    stream.set_write_timeout(Some(TIMEOUT))?;
-    writeln!(stream, "{}", json!({"schema":1,"method":method}))?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    let request = format!("{}\n", json!({"schema":1,"method":method}));
+    // A busy server can send its reply and close before we finish writing.
+    if let Err(e) = stream.write_all(request.as_bytes()) {
+        if !matches!(
+            e.kind(),
+            io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+        ) {
+            return Err(e);
+        }
+    }
     let mut line = String::new();
     BufReader::new(stream)
         .take(16 * 1024 * 1024)
@@ -47,6 +80,9 @@ pub(super) fn request<T: DeserializeOwned>(dir: &Path, method: &str) -> io::Resu
     let doc: serde_json::Value = serde_json::from_str(&line)?;
     if doc["schema"] != 1 {
         return Err(io::Error::other("Unsupported Halv socket schema"));
+    }
+    if doc["error"]["code"] == "busy" {
+        return Err(io::Error::new(io::ErrorKind::ResourceBusy, super::BUSY));
     }
     if let Some(message) = doc["error"]["message"].as_str() {
         return Err(io::Error::other(message.to_owned()));
@@ -241,7 +277,12 @@ impl Server {
                 while !stopped.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            if Arc::strong_count(&slots) > 8 || !same_user(&stream) {
+                            if !same_user(&stream) {
+                                continue;
+                            }
+                            if Arc::strong_count(&slots) > 8 {
+                                let reply = json!({"schema":1,"error":{"code":"busy","message":super::BUSY}});
+                                let _ = (&stream).write_all(format!("{reply}\n").as_bytes());
                                 continue;
                             }
                             let slot = slots.clone();
@@ -278,18 +319,29 @@ impl Drop for Server {
         }
     }
 }
-#[derive(Default)]
-pub(crate) struct ServerState(Mutex<Option<Server>>);
+pub(crate) struct ServerState {
+    server: Mutex<Option<Server>>,
+    _app_lock: Option<fs::File>,
+}
 impl ServerState {
+    pub(crate) fn new(dir: &Path) -> Self {
+        Self {
+            server: Mutex::new(None),
+            _app_lock: lock_app(dir)
+                .inspect_err(|e| eprintln!("Halv CLI app lock failed: {e}"))
+                .ok(),
+        }
+    }
+
     pub(crate) fn stop(&self) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.server.lock().unwrap_or_else(|e| e.into_inner()).take();
     }
     pub(super) fn set_enabled(&self, app: &AppHandle, enabled: bool) -> Result<(), String> {
         if !enabled {
             self.stop();
             return Ok(());
         }
-        let mut server = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut server = self.server.lock().unwrap_or_else(|e| e.into_inner());
         if server.is_none() {
             *server = Some(
                 Server::start(
@@ -309,7 +361,7 @@ impl ServerState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::tests::{invoke, Temp};
+    use crate::cli::tests::{invoke, invoke_with_timeout, Temp};
     struct Fake;
     impl SnapshotSource for Fake {
         fn app_version(&self) -> String {
@@ -349,9 +401,8 @@ mod tests {
     fn socket_roundtrip() {
         let dir = Temp::new();
         let socket = path(&dir.0);
-        let state = ServerState(Mutex::new(Some(
-            Server::start(&dir.0, Arc::new(Fake)).unwrap(),
-        )));
+        let state = ServerState::new(&dir.0);
+        *state.server.lock().unwrap() = Some(Server::start(&dir.0, Arc::new(Fake)).unwrap());
         assert_eq!(fs::metadata(&socket).unwrap().mode() & 0o777, 0o600);
         let (code, out, err) = invoke(&dir.0, &["panes", "--json"]);
         assert_eq!((code, err), (0, String::new()));
@@ -387,6 +438,62 @@ mod tests {
         }
         state.stop();
         assert!(!socket.exists());
+    }
+
+    #[test]
+    fn ninth_client_gets_busy() {
+        let dir = Temp::new();
+        let _server = Server::start(&dir.0, Arc::new(Fake)).unwrap();
+        let _clients: Vec<_> = (0..8)
+            .map(|_| UnixStream::connect(path(&dir.0)).unwrap())
+            .collect();
+        assert_eq!(
+            invoke(&dir.0, &["panes", "--json"]),
+            (
+                5,
+                String::new(),
+                "Halv is busy answering other halv commands. Try again in a moment.\n".into()
+            )
+        );
+    }
+
+    #[test]
+    fn silent_server_times_out() {
+        let dir = Temp::new();
+        let listener = UnixListener::bind(path(&dir.0)).unwrap();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            io::copy(&mut stream, &mut io::sink()).unwrap();
+        });
+        let result = invoke_with_timeout(&dir.0, &["status", "--json"], Duration::from_millis(100));
+        peer.join().unwrap();
+        assert_eq!(
+            result,
+            (
+                6,
+                String::new(),
+                "Halv did not answer within 2 seconds. Try again in a moment.\n".into()
+            )
+        );
+    }
+
+    #[test]
+    fn disabled_cli_and_closed_app() {
+        let dir = Temp::new();
+        let lock = ServerState::new(&dir.0);
+        assert_eq!(
+            invoke(&dir.0, &["status", "--json"]),
+            (7, String::new(), "The halv command line is turned off. Run /labs-halv-cli in Halv’s command palette to turn it on.\n".into())
+        );
+        drop(lock);
+        assert_eq!(
+            invoke(&dir.0, &["panes"]),
+            (
+                3,
+                String::new(),
+                "Halv is not running. Open the Halv app, then try again.\n".into()
+            )
+        );
     }
 
     #[test]
