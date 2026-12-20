@@ -2,6 +2,12 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { createPortal } from "react-dom";
 import { useT } from "../i18n/runtime";
 import type { WorkspaceStatus } from "../types";
+import {
+  APP_THEME,
+  customThemeChoice,
+  isProjectThemeChoice,
+  type ProjectThemeChoice,
+} from "../projectThemes";
 import { handleDialogKey } from "../keyboardGuards";
 import { AppDialogFrame } from "./AppDialogHost";
 
@@ -429,3 +435,79 @@ export function DeleteProjectGroupDialog({
 }
 
 export { TreeDialog, DialogNote };
+
+/**
+ * "Project settings…" (flag perProjectTheme): the theme of one project. The
+ * app theme is the default. A built-in or custom palette replaces it while
+ * the project is current.
+ */
+export function ProjectSettingsDialog({
+  projectName,
+  theme,
+  customThemes,
+  missingPalette,
+  onSave,
+  onCancel,
+}: {
+  projectName: string;
+  /** The choice that the picker shows first. */
+  theme: ProjectThemeChoice;
+  customThemes: readonly { id: string; name: string }[];
+  /** The custom palette of the project is deleted or off. */
+  missingPalette: boolean;
+  onSave: (theme: ProjectThemeChoice) => void;
+  onCancel: () => void;
+}) {
+  const t = useT();
+  const themeId = useId();
+  const [choice, setChoice] = useState<ProjectThemeChoice>(theme);
+  return (
+    <TreeDialog
+      confirmLabel={t("Save")}
+      onCancel={onCancel}
+      onConfirm={() => onSave(choice)}
+      title={t("Project settings")}
+    >
+      <p className="text-sm leading-5 text-content-secondary">
+        {t("Settings for {project} on this device.", { project: projectName })}
+      </p>
+      <div className="space-y-1">
+        <label className="block text-label font-medium text-content-secondary" htmlFor={themeId}>
+          {t("Theme")}
+        </label>
+        <select
+          aria-describedby={`${themeId}-hint`}
+          className="w-full rounded-lg border border-line-strong bg-surface-raised px-3 py-2 text-sm text-content-primary"
+          id={themeId}
+          onChange={(event) => {
+            if (isProjectThemeChoice(event.target.value)) setChoice(event.target.value);
+          }}
+          value={choice}
+        >
+          <option value={APP_THEME}>{t("Use the app theme")}</option>
+          <optgroup label={t("Built-in palettes")}>
+            <option value="builtin:light">{t("Light")}</option>
+            <option value="builtin:dark">{t("Dark")}</option>
+          </optgroup>
+          {customThemes.length > 0 ? (
+            <optgroup label={t("Custom themes")}>
+              {customThemes.map((palette) => (
+                <option key={palette.id} value={customThemeChoice(palette.id)}>
+                  {palette.name}
+                </option>
+              ))}
+            </optgroup>
+          ) : null}
+        </select>
+        <p className="text-meta text-content-muted" id={`${themeId}-hint`}>
+          {t("The app theme follows Light, Dark or System in Settings.")}
+        </p>
+      </div>
+      {missingPalette ? (
+        <DialogNote tone="warning">
+          {t("The palette of this project is not available. The project uses the app theme.")}
+        </DialogNote>
+      ) : null}
+    </TreeDialog>
+  );
+}

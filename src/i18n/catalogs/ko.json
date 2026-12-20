@@ -2698,5 +2698,13 @@
   "HTML preview": "HTML 미리보기",
   "Visual": "미리보기",
   "Source": "소스 코드",
-  "Turn HTML previews in assistant replies on or off.": "어시스턴트 답변에서 HTML 미리보기를 켜거나 끕니다."
+  "Turn HTML previews in assistant replies on or off.": "어시스턴트 답변에서 HTML 미리보기를 켜거나 끕니다.",
+  "Built-in palettes": "기본 제공 팔레트",
+  "Project settings": "프로젝트 설정",
+  "Project settings…": "프로젝트 설정…",
+  "Settings for {project} on this device.": "이 기기의 {project} 설정입니다.",
+  "The app theme follows Light, Dark or System in Settings.": "앱 테마는 설정의 밝게, 어둡게, 시스템을 따릅니다.",
+  "The palette of this project is not available. The project uses the app theme.": "이 프로젝트의 팔레트를 사용할 수 없습니다. 프로젝트는 앱 테마를 사용합니다.",
+  "Turn project themes on or off.": "프로젝트별 테마를 켜거나 끕니다.",
+  "Use the app theme": "앱 테마 사용"
 }

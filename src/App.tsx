@@ -348,6 +348,19 @@ import {
   type TerminalOpeningState,
 } from "./terminalOpening";
 import { readThemes, writeThemes, type ThemeLibrary } from "./customThemes";
+import {
+  APP_THEME,
+  isUsableProjectPalette,
+  projectThemeChoice,
+  readProjectThemes,
+  resolveProjectTheme,
+  visibleProjectThemeChoice,
+  withProjectTheme,
+  writeProjectThemes,
+  type ProjectThemes,
+} from "./projectThemes";
+import type { CustomTheme } from "./customThemes";
+import type { ProjectTreeSettings } from "./components/ProjectTree";
 import { featureFlagStore } from "./featureFlags";
 import {
   REMOTE_FLAGS_MANIFEST_EVENT,
@@ -631,6 +644,8 @@ type WorkspaceBusyRetryRequest = {
 };
 
 type ProjectSelectionPreference = number | null | undefined;
+
+const NO_CUSTOM_PALETTES: readonly CustomTheme[] = [];
 
 function currentActionPlatform(): LocalEnvironmentAction["platform"] {
   const platform = navigator.platform.toLowerCase();
@@ -1419,6 +1434,44 @@ function App() {
     setThemeLibrary(next);
     setThemeSaveFailed(!writeThemes(next));
   }
+
+  // The theme of each project (flag perProjectTheme). The choice stays when
+  // the flag goes off, so it applies again when the flag comes back.
+  const [projectThemes, setProjectThemes] = useState<ProjectThemes>(() => readProjectThemes());
+  const customPalettes = useMemo(
+    () => (featureFlags.customThemes ? themeLibrary.themes : NO_CUSTOM_PALETTES),
+    [featureFlags.customThemes, themeLibrary.themes],
+  );
+  const projectThemesRef = useRef(projectThemes);
+  projectThemesRef.current = projectThemes;
+  function updateProjectThemes(change: (themes: ProjectThemes) => ProjectThemes) {
+    const next = change(projectThemesRef.current);
+    if (next === projectThemesRef.current) return;
+    projectThemesRef.current = next;
+    setProjectThemes(next);
+    // Best effort, as the app theme: the palette applies now in any case.
+    writeProjectThemes(next);
+  }
+  const updateProjectThemesRef = useRef(updateProjectThemes);
+  updateProjectThemesRef.current = updateProjectThemes;
+  const projectTreeSettings = useMemo<ProjectTreeSettings | null>(
+    () =>
+      featureFlags.perProjectTheme
+        ? {
+            customThemes: customPalettes
+              .filter(isUsableProjectPalette)
+              .map(({ id, name }) => ({ id, name })),
+            themeOf: (project) => {
+              const stored = projectThemeChoice(projectThemesRef.current, project);
+              const theme = visibleProjectThemeChoice(stored, customPalettes);
+              return { theme, missingPalette: stored !== theme };
+            },
+            setTheme: (project, choice) =>
+              updateProjectThemesRef.current((themes) => withProjectTheme(themes, project, choice)),
+          }
+        : null,
+    [customPalettes, featureFlags.perProjectTheme],
+  );
 
   function chooseBuiltIn(preference: ThemePreference) {
     if (activeTheme) updateThemes({ ...themeLibrary, activeId: null });
@@ -5666,10 +5719,12 @@ function App() {
               }
             },
             actions: treeActions,
+            settings: projectTreeSettings,
           }
         : null,
     [
       featureFlags.projectTree,
+      projectTreeSettings,
       projectsLoaded,
       treeActions,
       treeTabs,
@@ -5801,16 +5856,43 @@ function App() {
     ? (turnDiffsByConversation[currentConversationId] ?? [])
     : [];
 
-  useEffect(() => {
+  // The current project can replace the app theme (flag perProjectTheme).
+  const themeProjectId =
+    featureFlags.workspaceTabs && navigation.kind === "workspace"
+      ? ((workspaceOverview.find((workspace) => workspace.id === navigation.workspaceId) ??
+          workspaces.find((workspace) => workspace.id === navigation.workspaceId))?.projectId ??
+        null)
+      : currentConversation
+        ? (currentConversation.projectId ?? null)
+        : selectedProjectId;
+  const themeProject =
+    themeProjectId === null ? null : (projects.find((project) => project.id === themeProjectId) ?? null);
+  const themeProjectRoot = themeProject?.rootPath ?? null;
+  const projectTheme = useMemo(
+    () =>
+      featureFlags.perProjectTheme && themeProjectRoot !== null
+        ? resolveProjectTheme(
+            projectThemeChoice(projectThemes, { rootPath: themeProjectRoot }),
+            customPalettes,
+          )
+        : null,
+    [customPalettes, featureFlags.perProjectTheme, projectThemes, themeProjectRoot],
+  );
+  const appliedPalette = projectTheme ? projectTheme.palette : activeTheme;
+  const fixedAppearance = projectTheme?.appearance ?? activeTheme?.appearance;
+
+  // A layout effect: a switch to a project with its own palette paints once,
+  // with the new palette.
+  useLayoutEffect(() => {
     const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
     function syncTheme() {
-      const nextResolvedTheme = activeTheme?.appearance ?? resolveThemePreference(
+      const nextResolvedTheme = fixedAppearance ?? resolveThemePreference(
         themePreference,
         mediaQuery.matches,
       );
       setResolvedTheme(nextResolvedTheme);
-      applyDocumentTheme(themePreference, nextResolvedTheme, activeTheme);
+      applyDocumentTheme(themePreference, nextResolvedTheme, appliedPalette);
     }
 
     try {
@@ -5821,13 +5903,13 @@ function App() {
 
     syncTheme();
 
-    if (activeTheme || themePreference !== "system") {
+    if (fixedAppearance || themePreference !== "system") {
       return undefined;
     }
 
     mediaQuery.addEventListener("change", syncTheme);
     return () => mediaQuery.removeEventListener("change", syncTheme);
-  }, [themePreference, activeTheme]);
+  }, [themePreference, appliedPalette, fixedAppearance]);
 
   useEffect(() => {
     const resolved = resolveLanguagePreference(
@@ -7878,10 +7960,20 @@ function App() {
   }
 
   async function removeProjectNow(projectId: number) {
+    const removed = projects.find((project) => project.id === projectId) ?? null;
     await ipc.project.remove({ id: projectId });
     // SQLite can give the id to the next project, so the removed project
     // leaves its group now.
     projectTreeStateStore.update((state) => withProjectInGroup(state, projectId, null));
+    // Also its theme, with the flag on or off: adding the folder again
+    // makes a new project, which starts with the app theme.
+    if (removed) {
+      updateProjectThemesRef.current((themes) =>
+        projectThemeChoice(themes, removed) === APP_THEME
+          ? themes
+          : withProjectTheme(themes, removed, APP_THEME),
+      );
+    }
     if (selectedProjectId === projectId) {
       rememberProjectSelection(null);
       setSelectedProjectId(null);

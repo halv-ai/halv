@@ -1004,6 +1004,17 @@ export const commandRegistry: CommandRegistryEntry[] = [
     },
   },
   {
+    id: "labs.per_project_theme",
+    name: "labs-per-project-theme",
+    argsHint: "",
+    description: "Turn project themes on or off.",
+    category: "Labs",
+    keywords: ["labs", "experimental", "themes", "colors", "palette", "project"],
+    handler() {
+      featureFlagStore.toggle("perProjectTheme");
+    },
+  },
+  {
     id: "labs.visual_replies",
     name: "labs-visual-replies",
     argsHint: "",
@@ -1125,6 +1136,8 @@ export function commandDescriptionLabel(
       return t("Turn HTML previews in assistant replies on or off.");
     case "Turn custom themes on or off.":
       return t("Turn custom themes on or off.");
+    case "Turn project themes on or off.":
+      return t("Turn project themes on or off.");
     case "Show or hide Codex terminal usage limit notices.":
       return t("Show or hide Codex terminal usage limit notices.");
     case "Open a Halv chat from New agent here, with a manual continue after a usage limit.":

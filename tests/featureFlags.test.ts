@@ -53,6 +53,7 @@ test("the shipped project tree, tabs and region navigation are on by default, bu
     codexTerminalLimit: false,
     paneKeyboardNav: true,
     customThemes: false,
+    perProjectTheme: false,
     visualReplies: false,
   });
   assert.deepEqual(readFeatureFlags(null), DEFAULT_FEATURE_FLAGS);
@@ -88,6 +89,7 @@ test("corrupt or wrongly typed values give the defaults", () => {
       codexTerminalLimit: false,
       paneKeyboardNav: true,
       customThemes: false,
+      perProjectTheme: false,
       visualReplies: false,
     },
   );
@@ -145,6 +147,7 @@ test("a flag list from the harness URL enables the named flags only", () => {
     codexTerminalLimit: false,
     paneKeyboardNav: false,
     customThemes: false,
+    perProjectTheme: false,
     visualReplies: false,
   });
   assert.deepEqual(featureFlagsFromList("projectTree, shellTabs,bogus,"), {
@@ -159,6 +162,7 @@ test("a flag list from the harness URL enables the named flags only", () => {
     codexTerminalLimit: false,
     paneKeyboardNav: false,
     customThemes: false,
+    perProjectTheme: false,
     visualReplies: false,
   });
   assert.equal(featureFlagsFromList("mobileRemote").mobileRemote, true);
@@ -224,6 +228,7 @@ test("the registry holds every flag, in the order of the Labs commands", () => {
     "codexTerminalLimit",
     "paneKeyboardNav",
     "customThemes",
+    "perProjectTheme",
     "visualReplies",
   ]);
   assert.deepEqual(Object.keys(FEATURE_FLAG_REGISTRY), [...FEATURE_FLAG_NAMES]);
@@ -292,6 +297,7 @@ test("the phone remote is on only in development builds", () => {
   assert.equal(defaultFeatureFlags(true).agentChat, false);
   assert.equal(defaultFeatureFlags(true).codexTerminalLimit, false);
   assert.equal(defaultFeatureFlags(true).customThemes, false);
+  assert.equal(defaultFeatureFlags(true).perProjectTheme, false);
 });
 
 test("the registry, the defaults and the off state cannot change at run time", () => {

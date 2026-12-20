@@ -2698,5 +2698,13 @@
   "HTML preview": "Aperçu HTML",
   "Visual": "Aperçu",
   "Source": "Code source",
-  "Turn HTML previews in assistant replies on or off.": "Activer ou désactiver les aperçus HTML dans les réponses de l’assistant."
+  "Turn HTML previews in assistant replies on or off.": "Activer ou désactiver les aperçus HTML dans les réponses de l’assistant.",
+  "Built-in palettes": "Palettes intégrées",
+  "Project settings": "Réglages du projet",
+  "Project settings…": "Réglages du projet…",
+  "Settings for {project} on this device.": "Réglages de {project} sur cet appareil.",
+  "The app theme follows Light, Dark or System in Settings.": "Le thème de l’app suit Clair, Sombre ou Système dans les Réglages.",
+  "The palette of this project is not available. The project uses the app theme.": "La palette de ce projet n’est pas disponible. Le projet utilise le thème de l’app.",
+  "Turn project themes on or off.": "Activer ou désactiver les thèmes par projet.",
+  "Use the app theme": "Utiliser le thème de l’app"
 }

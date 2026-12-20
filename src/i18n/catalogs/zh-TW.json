@@ -2698,5 +2698,13 @@
   "HTML preview": "HTML 預覽",
   "Visual": "預覽",
   "Source": "原始碼",
-  "Turn HTML previews in assistant replies on or off.": "開啟或關閉助理回覆中的 HTML 預覽。"
+  "Turn HTML previews in assistant replies on or off.": "開啟或關閉助理回覆中的 HTML 預覽。",
+  "Built-in palettes": "內建配色",
+  "Project settings": "專案設定",
+  "Project settings…": "專案設定…",
+  "Settings for {project} on this device.": "{project} 在此裝置上的設定。",
+  "The app theme follows Light, Dark or System in Settings.": "應用程式主題依照設定中的淺色、深色或系統。",
+  "The palette of this project is not available. The project uses the app theme.": "此專案的配色無法使用。專案使用應用程式主題。",
+  "Turn project themes on or off.": "開啟或關閉依專案設定的主題。",
+  "Use the app theme": "使用應用程式主題"
 }

@@ -166,6 +166,19 @@ test("a project row creates a worktree and toggles Collapse all and Expand all",
   );
 });
 
+test("the project settings sit above the removal only when they are on", () => {
+  assert.deepEqual(
+    shape(projectRowMenu({ allCollapsed: false, gitRepo: true, settings: true }, "mac", t)).slice(-4),
+    ["|", "project-settings", "|", "remove-project"],
+  );
+  assert.equal(
+    shape(projectRowMenu({ allCollapsed: false, gitRepo: true, settings: false }, "mac", t)).includes(
+      "project-settings",
+    ),
+    false,
+  );
+});
+
 test("a new worktree shows a pending row, and a failure stays until dismissed", () => {
   const store = createTreeOperationsStore();
   const first = store.startCreation(1, "feature/login");

@@ -30,6 +30,7 @@ import {
   setTreeRowCollapsed,
   useProjectTreeState,
   type ProjectTreeActions,
+  type ProjectTreeSettings,
 } from "./ProjectTree";
 import {
   buildProjectTree,
@@ -96,6 +97,8 @@ export type ThreadSidebarProjectTree = {
     ProjectTreeActions,
     "renameConversation" | "renameTerminal" | "openTerminalInTab"
   > | null;
+  /** The project settings (flag perProjectTheme). */
+  settings?: ProjectTreeSettings | null;
 };
 
 /** The chord hints that the sidebar shows next to its controls. A null
@@ -680,6 +683,7 @@ export function ThreadSidebar({
             }
             actions={projectTreeActions}
             onUpdateState={updateTreeState}
+            settings={projectTree.settings ?? null}
             tabsOn={Boolean(projectTree.tabs)}
             tree={projectTreeModel}
           />

@@ -2698,5 +2698,13 @@
   "HTML preview": "HTML 预览",
   "Visual": "预览",
   "Source": "源代码",
-  "Turn HTML previews in assistant replies on or off.": "开启或关闭助手回复中的 HTML 预览。"
+  "Turn HTML previews in assistant replies on or off.": "开启或关闭助手回复中的 HTML 预览。",
+  "Built-in palettes": "内置配色",
+  "Project settings": "项目设置",
+  "Project settings…": "项目设置…",
+  "Settings for {project} on this device.": "{project} 在此设备上的设置。",
+  "The app theme follows Light, Dark or System in Settings.": "应用主题跟随设置中的浅色、深色或系统。",
+  "The palette of this project is not available. The project uses the app theme.": "此项目的配色不可用。项目使用应用主题。",
+  "Turn project themes on or off.": "开启或关闭按项目设置的主题。",
+  "Use the app theme": "使用应用主题"
 }

@@ -53,6 +53,7 @@ import {
   type TreeMenuItem,
 } from "../projectTreeMenus";
 import { treeOperationsStore } from "../projectTreeOperations";
+import type { ProjectThemeChoice, ProjectThemeTarget } from "../projectThemes";
 import { shortAge, shortAgeLabel } from "../shortAge";
 import type { WorkspaceStatus } from "../types";
 import { AgentGlyph } from "./AgentGlyph";
@@ -61,6 +62,7 @@ import {
   DeleteProjectGroupDialog,
   NewWorktreeDialog,
   ProjectGroupNameDialog,
+  ProjectSettingsDialog,
   RemoveProjectDialog,
   RemoveWorktreeDialog,
 } from "./ProjectTreeDialogs";
@@ -594,6 +596,16 @@ type ProjectTreeProps<T extends TreeTerminal> = {
   tabsOn?: boolean;
   /** Changes the per-viewer tree state: groups and the project order. */
   onUpdateState?: (change: (state: ProjectTreeState) => ProjectTreeState) => void;
+  /** The project settings (flag perProjectTheme). Null: no settings item. */
+  settings?: ProjectTreeSettings | null;
+};
+
+/** The settings of one project, on this device (flag perProjectTheme). */
+export type ProjectTreeSettings = {
+  customThemes: readonly { id: string; name: string }[];
+  /** The project is named by its folder: SQLite reuses the IDs of removed projects. */
+  themeOf: (project: ProjectThemeTarget) => { theme: ProjectThemeChoice; missingPalette: boolean };
+  setTheme: (project: ProjectThemeTarget, theme: ProjectThemeChoice) => void;
 };
 
 /** What the row menus do (ADR 0010, stage S7). The App owns each action.
@@ -635,7 +647,8 @@ type TreeDialogState =
   | { kind: "rename-group"; groupId: string; name: string }
   | { kind: "delete-group"; groupId: string; name: string; projectNames: string[] }
   | { kind: "remove-worktree"; projectId: number; workspaceId: string; name: string; rootPath: string }
-  | { kind: "remove-project"; projectId: number; name: string; worktreeCount: number };
+  | { kind: "remove-project"; projectId: number; name: string; worktreeCount: number }
+  | { kind: "project-settings"; rootPath: string; name: string };
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -703,6 +716,7 @@ export function ProjectTree<T extends TreeTerminal>({
   actions = null,
   tabsOn = false,
   onUpdateState,
+  settings = null,
 }: ProjectTreeProps<T>) {
   const t = useT();
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
@@ -1056,6 +1070,7 @@ export function ProjectTree<T extends TreeTerminal>({
         gitRepo: projectIsGitRepo(project),
         groups: onUpdateState ? tree.groups.map((group) => group.group) : [],
         groupId,
+        settings: settings !== null,
       },
       platform,
       t,
@@ -1098,6 +1113,12 @@ export function ProjectTree<T extends TreeTerminal>({
         case "expand-all":
           if (collapsedKeys.has(project.key)) onToggleRow(project.key, false);
           return onSetRowsCollapsed?.(workspaceKeys, false);
+        case "project-settings":
+          return setDialog({
+            kind: "project-settings",
+            rootPath: project.project.rootPath,
+            name: project.project.name,
+          });
         case "remove-project":
           return openRemoveProject(project);
       }
@@ -1742,6 +1763,24 @@ export function ProjectTree<T extends TreeTerminal>({
             onUpdateState?.((state) => withGroupDeleted(state, dialog.groupId));
           }}
           projectNames={dialog.projectNames}
+        />
+      );
+    }
+    if (dialog.kind === "project-settings") {
+      if (!settings) return null;
+      const target = { rootPath: dialog.rootPath };
+      const current = settings.themeOf(target);
+      return (
+        <ProjectSettingsDialog
+          customThemes={settings.customThemes}
+          missingPalette={current.missingPalette}
+          onCancel={close}
+          onSave={(theme) => {
+            close();
+            settings.setTheme(target, theme);
+          }}
+          projectName={dialog.name}
+          theme={current.theme}
         />
       );
     }

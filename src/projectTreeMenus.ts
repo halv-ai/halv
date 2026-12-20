@@ -160,6 +160,8 @@ export function projectRowMenu(
     /** The project groups, and the group of this project. */
     groups?: readonly { id: string; name: string }[];
     groupId?: string | null;
+    /** The project settings are on (flag perProjectTheme). */
+    settings?: boolean;
   },
   platform: MenuPlatform,
   t: Translate,
@@ -194,6 +196,7 @@ export function projectRowMenu(
       : []),
     ...(groupId ? [item("remove-from-group", t("Remove from group"))] : []),
     SEPARATOR,
+    ...(project.settings ? [item("project-settings", t("Project settings…")), SEPARATOR] : []),
     item("remove-project", t("Remove project from Halv…"), { danger: true }),
   ]);
 }

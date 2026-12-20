@@ -130,6 +130,14 @@ export const FEATURE_FLAG_REGISTRY = Object.freeze({
     owner: "pedr0v",
     removeBy: "2027-06-30",
   },
+  // A project can use its own palette instead of the app theme (#128).
+  perProjectTheme: {
+    stage: "labs",
+    defaultValue: false,
+    reason: "visible-feature",
+    owner: "pedr0v",
+    removeBy: "2027-06-30",
+  },
   visualReplies: {
     stage: "labs",
     defaultValue: false,
