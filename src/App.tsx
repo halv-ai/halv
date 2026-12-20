@@ -14029,7 +14029,7 @@ function App() {
               <span className="min-w-0 flex-1">{t("Antigravity could not resume the saved conversation because its id is not valid. A new conversation was opened.")}</span>
               <button
                 aria-label={t("Dismiss")}
-                className="shrink-0 rounded px-1 text-content-secondary hover:text-content-primary"
+                className="-my-[5px] -mr-[5px] inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded text-content-secondary hover:text-content-primary"
                 onClick={() => setResumeIdNotice(false)}
                 type="button"
               >

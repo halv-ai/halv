@@ -21,6 +21,12 @@ test("an agy launch that drops an invalid conversation id tells the user and can
   await expect(notice).toBeVisible();
   await expect(notice).toContainText("A new conversation was opened.");
 
-  await notice.getByRole("button", { name: "Dismiss" }).click();
+  const dismiss = notice.getByRole("button", { name: "Dismiss" });
+  // WCAG 2.2 target size: at least 24×24 CSS px.
+  const box = await dismiss.boundingBox();
+  expect(box?.width).toBeGreaterThanOrEqual(24);
+  expect(box?.height).toBeGreaterThanOrEqual(24);
+
+  await dismiss.click();
   await expect(notice).toHaveCount(0);
 });

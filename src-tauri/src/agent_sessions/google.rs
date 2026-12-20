@@ -591,14 +591,30 @@ pub(super) fn read_antigravity_conversation_id(path: &Path) -> Option<String> {
 }
 
 /// Removes the state files that earlier runs of Halv left behind, such as
-/// after a crash or a forced quit. Halv runs as one instance and a terminal
-/// does not outlive it, so at startup no file belongs to a live pane.
-pub(super) fn remove_stale_antigravity_state() {
+/// after a crash or a forced quit. On macOS a terminal can outlive the app in
+/// the supervisor, and a second instance can run next to this one, so only a
+/// file last written before `cutoff` goes (see `stale_antigravity_state_cutoff`).
+pub(super) fn remove_stale_antigravity_state(cutoff: SystemTime) {
     let directory = antigravity_state_directory(env::var_os("XDG_RUNTIME_DIR"), env::temp_dir());
-    remove_stale_antigravity_state_in(&directory);
+    remove_stale_antigravity_state_in(&directory, cutoff);
 }
 
-fn remove_stale_antigravity_state_in(directory: &Path) {
+/// The time before which a state file belongs to no live pane: the start of
+/// the oldest running supervised terminal, or the start of the sweep when none
+/// runs. A live pane writes its file after its terminal starts. `None` when a
+/// start time cannot be read, so the sweep keeps every file.
+pub(super) fn stale_antigravity_state_cutoff(
+    sweep_started: SystemTime,
+    running_starts: &[String],
+) -> Option<SystemTime> {
+    let mut cutoff = sweep_started;
+    for start in running_starts {
+        cutoff = cutoff.min(parse_rfc3339_system_time(start)?);
+    }
+    Some(cutoff)
+}
+
+fn remove_stale_antigravity_state_in(directory: &Path, cutoff: SystemTime) {
     // `symlink_metadata` keeps a symlinked folder from being followed.
     let is_plain_folder = fs::symlink_metadata(directory)
         .map(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
@@ -613,7 +629,14 @@ fn remove_stale_antigravity_state_in(directory: &Path) {
         let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if is_file && (name.ends_with(".json") || name.ends_with(".json.tmp")) {
+        if !is_file || !(name.ends_with(".json") || name.ends_with(".json.tmp")) {
+            continue;
+        }
+        let is_stale = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| modified < cutoff);
+        if is_stale {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -2290,8 +2313,25 @@ printf 'gemini-helium\ngemini-4-neon\n'"#,
             .any(|arg| arg == "--conversation=ec33ebf9-0cba-4100-8142-c61503f6c587"));
     }
 
-    // Any process in the pane can write the state file, so an id that could
-    // read as a flag, or is not one plain token, never reaches agy.
+    fn left_in(directory: &Path) -> Vec<String> {
+        let mut left: Vec<String> = fs::read_dir(directory)
+            .expect("folder should be readable")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        left
+    }
+
+    fn write_state_file(path: &Path, modified: SystemTime) {
+        fs::write(path, "{}").expect("file should be written");
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|file| file.set_modified(modified))
+            .expect("mtime should be set");
+    }
+
     #[test]
     fn startup_sweep_removes_only_stale_agy_state_files() {
         let directory = TestDirectory::new("agy-sweep");
@@ -2299,16 +2339,96 @@ printf 'gemini-helium\ngemini-4-neon\n'"#,
             fs::write(directory.path.join(name), "{}").expect("file should be written");
         }
         fs::create_dir(directory.path.join("nested.json")).expect("folder should be created");
-        remove_stale_antigravity_state_in(&directory.path);
-        let mut left: Vec<String> = fs::read_dir(&directory.path)
-            .expect("folder should be readable")
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect();
-        left.sort();
-        assert_eq!(left, ["keep.txt", "nested.json"]);
+        let cutoff = SystemTime::now() + Duration::from_secs(60);
+        remove_stale_antigravity_state_in(&directory.path, cutoff);
+        assert_eq!(left_in(&directory.path), ["keep.txt", "nested.json"]);
         // A missing folder is not an error.
-        remove_stale_antigravity_state_in(&directory.path.join("missing"));
+        remove_stale_antigravity_state_in(&directory.path.join("missing"), cutoff);
+    }
+
+    // On macOS a pane can outlive the app in the supervisor, or belong to a
+    // second instance: its file was written after its terminal started.
+    #[test]
+    fn startup_sweep_keeps_the_state_of_a_live_supervised_pane() {
+        let directory = TestDirectory::new("agy-sweep-live");
+        let sweep_started = at("2026-12-20T12:00:00Z");
+        let live_started = "2026-12-20T11:00:00Z".to_string();
+        write_state_file(
+            &directory.path.join("dead.json"),
+            at("2026-12-20T10:59:59Z"),
+        );
+        write_state_file(
+            &directory.path.join("dead.json.tmp"),
+            at("2026-12-20T09:00:00Z"),
+        );
+        write_state_file(
+            &directory.path.join("live.json"),
+            at("2026-12-20T11:00:00Z"),
+        );
+        write_state_file(
+            &directory.path.join("live.json.tmp"),
+            at("2026-12-20T11:30:00Z"),
+        );
+        let cutoff = stale_antigravity_state_cutoff(sweep_started, &[live_started])
+            .expect("start time should parse");
+        assert_eq!(cutoff, at("2026-12-20T11:00:00Z"));
+        remove_stale_antigravity_state_in(&directory.path, cutoff);
+        assert_eq!(left_in(&directory.path), ["live.json", "live.json.tmp"]);
+    }
+
+    #[test]
+    fn startup_sweep_cutoff_is_the_oldest_live_start_or_the_sweep_start() {
+        let sweep_started = at("2026-12-20T12:00:00Z");
+        assert_eq!(
+            stale_antigravity_state_cutoff(sweep_started, &[]),
+            Some(sweep_started)
+        );
+        assert_eq!(
+            stale_antigravity_state_cutoff(
+                sweep_started,
+                &["2026-12-20T11:00:00Z".into(), "2026-12-20T10:00:00Z".into()]
+            ),
+            Some(at("2026-12-20T10:00:00Z"))
+        );
+        // A terminal started after the sweep began does not move it later.
+        assert_eq!(
+            stale_antigravity_state_cutoff(sweep_started, &["2026-12-20T13:00:00Z".into()]),
+            Some(sweep_started)
+        );
+        // An unreadable start time could hide a live pane, so nothing goes.
+        assert_eq!(
+            stale_antigravity_state_cutoff(sweep_started, &["not a time".into()]),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn startup_sweep_never_follows_a_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let root = TestDirectory::new("agy-sweep-symlink");
+        let target = root.path.join("target");
+        fs::create_dir(&target).expect("folder should be created");
+        fs::write(target.join("victim.json"), "{}").expect("file should be written");
+        fs::write(target.join("victim.json.tmp"), "{}").expect("file should be written");
+        let cutoff = SystemTime::now() + Duration::from_secs(60);
+
+        // The state folder itself is a symlink: its target is left alone.
+        let linked_folder = root.path.join("halv-agy-linked");
+        symlink(&target, &linked_folder).expect("symlink should be created");
+        remove_stale_antigravity_state_in(&linked_folder, cutoff);
+        assert_eq!(left_in(&target), ["victim.json", "victim.json.tmp"]);
+
+        // A `*.json` symlink inside a real folder: neither it nor its target goes.
+        let folder = root.path.join("halv-agy-real");
+        fs::create_dir(&folder).expect("folder should be created");
+        symlink(target.join("victim.json"), folder.join("link.json"))
+            .expect("symlink should be created");
+        symlink(&target, folder.join("link-dir.json")).expect("symlink should be created");
+        remove_stale_antigravity_state_in(&folder, cutoff);
+        assert_eq!(left_in(&folder), ["link-dir.json", "link.json"]);
+        assert_eq!(left_in(&target), ["victim.json", "victim.json.tmp"]);
     }
 
     #[test]
@@ -2321,6 +2441,8 @@ printf 'gemini-helium\ngemini-4-neon\n'"#,
         }
     }
 
+    // Any process in the pane can write the state file, so an id that could
+    // read as a flag, or is not one plain token, never reaches agy.
     #[test]
     fn an_unsafe_antigravity_id_is_never_passed_to_agy() {
         let long = "a".repeat(129);

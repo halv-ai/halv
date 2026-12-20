@@ -1,4 +1,4 @@
-use halv_supervisor::SupervisorClient;
+use halv_supervisor::{SessionStatus, SupervisorClient};
 use std::{
     ffi::{OsStr, OsString},
     fs,
@@ -246,6 +246,33 @@ pub(crate) fn is_protocol_mismatch(error: &str) -> bool {
     error.to_ascii_lowercase().contains("protocol")
 }
 
+/// The start times of the terminals that the supervisors of both build
+/// profiles keep running for `app_data_dir`. Another Halv instance, or a
+/// terminal that outlived the app, lives there. An error means that a
+/// supervisor answers but its terminals cannot be read.
+pub(crate) fn running_session_starts(
+    app_data_dir: &Path,
+    app_version: &str,
+) -> Result<Vec<String>, String> {
+    let mut starts = Vec::new();
+    for debug in [false, true] {
+        let socket = socket_path_for_profile(app_data_dir, debug);
+        let mut client = match SupervisorClient::connect(&socket, app_version) {
+            Ok(client) => client,
+            Err(error) if is_protocol_mismatch(&error) => return Err(error),
+            Err(_) => continue,
+        };
+        starts.extend(
+            client
+                .list()?
+                .into_iter()
+                .filter(|session| session.status == SessionStatus::Running)
+                .map(|session| session.started_at),
+        );
+    }
+    Ok(starts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +294,18 @@ mod tests {
         assert_eq!(
             log_path_for_profile(app_data_dir, false),
             app_data_dir.join("supervisor.log")
+        );
+    }
+
+    #[test]
+    fn no_running_supervisor_means_no_running_terminal() {
+        let app_data_dir = std::env::temp_dir().join(format!(
+            "halv-no-supervisor-{:032x}",
+            rand::random::<u128>()
+        ));
+        assert_eq!(
+            running_session_starts(&app_data_dir, "test"),
+            Ok(Vec::new())
         );
     }
 
