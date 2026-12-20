@@ -83,3 +83,14 @@ export function ignoreHeldActivationAfterFocusMove(): void {
   document.addEventListener("keydown", onKeyDown, true);
   document.addEventListener("keyup", stop, true);
 }
+
+type FocusTarget = { disabled?: boolean; focus: () => void };
+
+/** Focuses the first control that is not disabled, else `fallback`. A disabled
+ *  button cannot take the focus, which would stay behind the dialog. */
+export function focusFirstEnabled(
+  controls: ReadonlyArray<FocusTarget | null>,
+  fallback: FocusTarget | null,
+): void {
+  (controls.find((control) => control && !control.disabled) ?? fallback)?.focus();
+}

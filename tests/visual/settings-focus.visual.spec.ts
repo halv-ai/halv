@@ -31,6 +31,21 @@ test("Escape on the Settings section leaves Savings open until the next Escape",
   await expect(drawer).toBeHidden();
 });
 
+test("Escape with focus outside Settings leaves Savings open under it", async ({ page }) => {
+  await openVisualState(page, "chat-active");
+  await page.getByRole("region", { name: "Status bar" }).getByRole("button", { name: /saved/ }).click();
+  const drawer = page.locator("#savings-drawer");
+  await drawer.getByRole("button", { name: "Close savings" }).focus();
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await expect(settings).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect(page.locator("body")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeVisible();
+  await expect(drawer).toBeVisible();
+});
+
 test("Settings takes focus and returns it to the workspace menu on Escape", async ({ page }) => {
   await openVisualState(page, "chat-active");
   const menu = page.getByLabel("Workspace and application menu", { exact: true });

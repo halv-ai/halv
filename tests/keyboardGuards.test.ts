@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ignoreHeldActivationAfterFocusMove, wrapDialogTab } from "../src/keyboardGuards.ts";
+import { focusFirstEnabled, ignoreHeldActivationAfterFocusMove, wrapDialogTab } from "../src/keyboardGuards.ts";
 
 type KeyListener = (event: Pick<KeyboardEvent, "key" | "repeat" | "preventDefault" | "stopPropagation">) => void;
 
@@ -87,4 +87,16 @@ test("dialog Tab wraps at either end and otherwise leaves native navigation alon
   assert.equal(ownerDocument.activeElement, middle);
   controls.length = 0;
   assert.equal(press(false), false);
+});
+
+test("initial focus skips disabled controls and falls back to the dialog", () => {
+  const focused: string[] = [];
+  const control = (name: string, disabled: boolean) => ({ disabled, focus: () => focused.push(name) });
+  const dialog = control("dialog", false);
+
+  focusFirstEnabled([control("new", false), control("close", false)], dialog);
+  focusFirstEnabled([control("new", true), control("close", false)], dialog);
+  focusFirstEnabled([null, control("close", true)], dialog);
+
+  assert.deepEqual(focused, ["new", "close", "dialog"]);
 });

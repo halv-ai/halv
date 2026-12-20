@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { useT } from "../i18n/runtime";
 import { handleDialogKey, wrapDialogTab } from "../keyboardGuards";
 import {
@@ -25,15 +25,21 @@ export function AppDialogHost() {
   return <ActiveDialog dialog={dialog} key={dialog.id} />;
 }
 
-export function useRestoreDialogFocus(open: boolean) {
+/** `openerRef` holds the trigger when the dialog opens after an async wait:
+ *  by the time it renders, the focus may have moved elsewhere. */
+export function useRestoreDialogFocus(
+  open: boolean,
+  openerRef?: RefObject<HTMLElement | null>,
+) {
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const dialogOpenRef = useRef(false);
 
   if (open && !dialogOpenRef.current) {
     previousFocusRef.current =
-      document.activeElement instanceof HTMLElement
+      openerRef?.current ??
+      (document.activeElement instanceof HTMLElement
         ? document.activeElement
-        : null;
+        : null);
     dialogOpenRef.current = true;
   }
 
