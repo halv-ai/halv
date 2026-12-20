@@ -84,6 +84,67 @@ test("every savings drawer string is translated in every locale", async () => {
   }
 });
 
+// Labels of the session meter, the Halv Engine dashboard and the token
+// line under a reply. Their catalog values were the English source, which
+// the audit accepts, so pt-BR and es showed "Last turn" and "12K out".
+const savingsLabels: Record<string, string> = {
+  "Last turn": "../src/components/SessionSavingsMeter.tsx",
+  "0 saved": "../src/components/SessionSavingsMeter.tsx",
+  "Session total": "../src/components/SessionSavingsMeter.tsx",
+  "{count} out": "../src/components/SessionSavingsMeter.tsx",
+  "{count} cached": "../src/components/SessionSavingsMeter.tsx",
+  measured: "../src/components/SessionSavingsMeter.tsx",
+  estimated: "../src/components/SessionSavingsMeter.tsx",
+  "proxy measured": "../src/components/SessionSavingsMeter.tsx",
+  "usage estimate": "../src/components/SessionSavingsMeter.tsx",
+  "not measured": "../src/components/SessionSavingsMeter.tsx",
+  Details: "../src/components/SessionSavingsMeter.tsx",
+  "All-time saved": "../src/components/SavingsDashboard.tsx",
+  "This app run": "../src/components/SavingsDashboard.tsx",
+  "\u2193 {input} in \u00b7 {output} out \u00b7 {cached} cached":
+    "../src/components/MessageBubble.tsx",
+};
+
+// German and Dutch write "Details" the same way.
+const savingsLabelsSameAsSource: Record<string, readonly string[]> = {
+  Details: ["de", "nl"],
+};
+
+test("the savings meter and dashboard labels are translated in every locale", async () => {
+  for (const [source, file] of Object.entries(savingsLabels)) {
+    const code = await readFile(new URL(file, import.meta.url), "utf8");
+    const literal = JSON.stringify(source).replace(
+      /[\u0080-\uffff]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
+    assert.ok(
+      code.includes(`t(${JSON.stringify(source)}`) || code.includes(`t(${literal}`),
+      `${source} is no longer in ${file}`,
+    );
+  }
+  for (const { code } of catalogLocales) {
+    const entries = await catalog(code);
+    for (const source of Object.keys(savingsLabels)) {
+      assert.notEqual(entries[source], undefined, `${code}: ${source}`);
+      if (savingsLabelsSameAsSource[source]?.includes(code)) continue;
+      assert.notEqual(entries[source], source, `${code}: ${source}`);
+    }
+    // The token counts keep their placeholders.
+    for (const [source, placeholders] of [
+      ["{count} out", ["{count}"]],
+      ["{count} cached", ["{count}"]],
+      [
+        "\u2193 {input} in \u00b7 {output} out \u00b7 {cached} cached",
+        ["{input}", "{output}", "{cached}"],
+      ],
+    ] as const) {
+      for (const placeholder of placeholders) {
+        assert.ok(entries[source].includes(placeholder), `${code}: ${source}`);
+      }
+    }
+  }
+});
+
 test("the RTK note in the drawer is translated in every locale", async () => {
   for (const { code } of catalogLocales) {
     const entries = await catalog(code);

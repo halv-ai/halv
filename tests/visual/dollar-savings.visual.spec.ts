@@ -110,3 +110,123 @@ test("the drawer link opens How Halv estimates savings", async ({ page }) => {
   await expect(page.locator("#savings-drawer")).toBeHidden();
   await expect(page.locator("#savings-method")).toBeVisible();
 });
+
+async function switchLocale(page: import("@playwright/test").Page, locale: string) {
+  await page.evaluate(async (locale) => {
+    const path = "/src/i18n/runtime.tsx";
+    const { setActiveLocale } = await import(path) as Runtime;
+    setActiveLocale(locale);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, locale);
+}
+
+// The meter, the dashboard and the receipt kept "Last turn", "out",
+// "cached", "All-time saved" and an English K/M after the drawer moved to
+// the app locale (QA of #368).
+const labelLocales = [
+  {
+    locale: "pt-BR",
+    lastTurn: "Último turno",
+    sessionTotal: "Total da sessão",
+    out: "de saída",
+    cached: "em cache",
+    allTime: "Economizado no total",
+    appRun: "Desde que o app abriu",
+    share: "Compartilhar",
+  },
+  {
+    locale: "es",
+    lastTurn: "Último turno",
+    sessionTotal: "Total de la sesión",
+    out: "de salida",
+    cached: "en caché",
+    allTime: "Ahorrado en total",
+    appRun: "Desde que abriste la app",
+    share: "Compartir",
+  },
+] as const;
+
+for (const expected of labelLocales) {
+  test(`the session meter speaks the app locale (${expected.locale})`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.goto("/ux-audit.html?scenario=normal&ghostty=off");
+    await page.locator(".group button", { hasText: "Audit agent refactor" }).first().waitFor({ timeout: 30_000 });
+    // The header meters hide the Last turn and Session total rows; the
+    // session view of Agent sessions shows them in full.
+    await page.evaluate(async () => {
+      const ipcPath = "/src/ipc.ts";
+      const storePath = "/src/agentSessions.ts";
+      const { ipc } = (await import(ipcPath)) as typeof import("../../src/ipc");
+      const { agentSessionStore } = (await import(storePath)) as typeof import("../../src/agentSessions");
+      const conversations = await ipc.storage.listConversations();
+      const conversation = conversations.find((item) => item.title === "Audit agent refactor");
+      if (!conversation) throw new Error("missing fixture conversation");
+      const session = {
+        id: "gui-meter", agentKind: "codex", laneKind: "codexChatGpt", mode: "gui",
+        projectId: 1, conversationId: conversation.id, conversationTitle: conversation.title,
+        model: "gpt-5.6-sol", cwd: "/tmp/audit", pid: 41, status: "waiting_input",
+        cliSessionId: "gui-meter-thread",
+        createdAt: "2026-08-16T12:00:00Z", lastActiveAt: "2026-08-16T12:00:00Z",
+      } as Awaited<ReturnType<typeof ipc.agent.sessionList>>[number];
+      const list = ipc.agent.sessionList;
+      ipc.agent.sessionList = async (...args) => [{ ...session }, ...await list(...args)];
+      await agentSessionStore.refreshSessions();
+      agentSessionStore.select("gui-meter");
+    });
+    await page.getByLabel("Workspace and application menu", { exact: true }).click();
+    await page.getByRole("button", { name: "Agent sessions", exact: true }).click();
+    const meter = page
+      .locator(".agent-session-view")
+      .getByRole("region", { name: "Session savings meter" });
+    await expect(meter.getByText("Last turn", { exact: true })).toBeVisible();
+    await switchLocale(page, expected.locale);
+
+    for (const label of [expected.lastTurn, expected.sessionTotal]) {
+      await expect(meter.getByText(label, { exact: true })).toBeVisible();
+    }
+    await expect(meter.getByText(`0 ${expected.out}`, { exact: true }).first()).toBeVisible();
+    await expect(meter.getByText(`0 ${expected.cached}`, { exact: true }).first()).toBeVisible();
+    for (const english of ["Last turn", "Session total", "0 saved", /\d out\b/, /\d cached\b/, /\b(proxy measured|usage estimate|not measured)\b/]) {
+      await expect(meter).not.toContainText(english);
+    }
+
+    const path = testInfo.outputPath(`session-meter-${expected.locale}.png`);
+    await meter.screenshot({ path, animations: "disabled" });
+    await testInfo.attach(`session meter (${expected.locale})`, { path, contentType: "image/png" });
+  });
+
+  test(`the Halv Engine dashboard speaks the app locale (${expected.locale})`, async ({ page }, testInfo) => {
+    await openVisualState(page, "savings-dashboard");
+    const dashboard = page.locator("#savings-method").locator("..");
+    await expect(dashboard).toContainText("All-time saved");
+    await switchLocale(page, expected.locale);
+
+    await expect(dashboard).toContainText(expected.allTime);
+    await expect(dashboard).toContainText(expected.appRun);
+    await expect(dashboard).not.toContainText("All-time saved");
+    await expect(dashboard).not.toContainText("This app run");
+
+    const path = testInfo.outputPath(`engine-dashboard-${expected.locale}.png`);
+    await dashboard.screenshot({ path, animations: "disabled" });
+    await testInfo.attach(`Halv Engine dashboard (${expected.locale})`, { path, contentType: "image/png" });
+  });
+
+  test(`the savings receipt speaks the app locale (${expected.locale})`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await openVisualState(page, "chat-active");
+    await page
+      .getByRole("region", { name: "Status bar", exact: true })
+      .getByRole("button", { name: /saved/ })
+      .click();
+    const drawer = page.locator("#savings-drawer");
+    await expect(drawer).toContainText("all-time");
+    await switchLocale(page, expected.locale);
+    await drawer.getByRole("button", { name: expected.share, exact: true }).click();
+    const preview = page.getByRole("dialog").locator("canvas").first();
+    await expect(preview).toBeVisible();
+
+    const path = testInfo.outputPath(`savings-receipt-${expected.locale}.png`);
+    await preview.screenshot({ path, animations: "disabled" });
+    await testInfo.attach(`savings receipt (${expected.locale})`, { path, contentType: "image/png" });
+  });
+}
