@@ -547,6 +547,7 @@ AgentStatus {                   provisional, follows the desktop agent_status mo
 }
 ```
 
+The `hello` capabilities can be stale: a client decides to show its attention UI from the `attention.requested` events it receives, or reads the capabilities again on reconnect.
 For a device that listed `attention.v1` in `hello` and has an active `panes.subscribe`, the host starts or stops sending `attention.requested` as `mobileAttention` changes, even if the `hello` result omitted `attention.v1`.
 It sends once per pane transition, ignoring heuristic signals.
 After 1000 ms the same wait must still need approval (`approval`) or input (`question`).
