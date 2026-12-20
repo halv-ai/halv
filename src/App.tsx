@@ -257,7 +257,7 @@ import {
   type CommandRegistryEntry,
 } from "./commands";
 import type { CustomPrompt } from "./customPrompts";
-import { formatCompactTokens, hasProviderCredentials } from "./format";
+import { hasProviderCredentials } from "./format";
 import { engineReadyForSend } from "./engine";
 import {
   CONNECT_GATE_DISMISSED_STORAGE_KEY,
@@ -479,6 +479,7 @@ import {
 } from "./i18n/language";
 import {
   formatMoney,
+  formatTokens,
   getActiveLocale,
   setActiveLocale,
   subscribeActiveLocale,
@@ -10809,10 +10810,10 @@ function App() {
     const values = {
       today: formatMoney(todaySavings?.dollarsUsd ?? 0),
       allTime: formatMoney(savingsTotals?.dollarsUsd ?? 0),
-      tokens: formatCompactTokens(savingsTotals?.tokensSaved ?? 0),
+      tokens: formatTokens(savingsTotals?.tokensSaved ?? 0),
       requests: stats?.requestsTotal ?? 0,
-      input: formatCompactTokens(stats?.processInputTokens ?? 0),
-      output: formatCompactTokens(stats?.outputTokens ?? 0),
+      input: formatTokens(stats?.processInputTokens ?? 0),
+      output: formatTokens(stats?.outputTokens ?? 0),
     };
     appendTransientNotice(
       currentConversationIdRef.current ?? NEW_THREAD,

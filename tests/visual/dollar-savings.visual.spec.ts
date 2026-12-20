@@ -58,8 +58,8 @@ test("the dashboard labels the provider cache discount as not counted", async ({
 
 // The drawer once shipped English labels and ISO dates in every locale.
 const drawerLocales = [
-  { locale: "pt-BR", lastWeek: "últimos 7 dias", allTime: "no total", less: "Menos", more: "Mais" },
-  { locale: "es", lastWeek: "últimos 7 días", allTime: "en total", less: "Menos", more: "Más" },
+  { locale: "pt-BR", lastWeek: "últimos 7 dias", allTime: "no total", less: "Menos", more: "Mais", tokens: "1,9\u00a0mi" },
+  { locale: "es", lastWeek: "últimos 7 días", allTime: "en total", less: "Menos", more: "Más", tokens: "1,9\u00a0M" },
 ] as const;
 
 for (const expected of drawerLocales) {
@@ -85,6 +85,9 @@ for (const expected of drawerLocales) {
     for (const english of ["last 7 days", "all-time", "recent calls", "in the last year", "Less", "More"]) {
       await expect(drawer).not.toContainText(english);
     }
+    await expect(drawer).toContainText(expected.tokens);
+    // English compact counts glue K or M to the digits: 1.9M, 293.7K.
+    await expect(drawer).not.toContainText(/\d[KM]\b/);
     const grid = drawer.getByRole("grid");
     await expect(grid).not.toHaveAttribute("aria-label", /\d{4}-\d{2}-\d{2}/);
 

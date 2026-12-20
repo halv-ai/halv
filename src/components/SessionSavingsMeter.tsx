@@ -5,10 +5,11 @@ import {
   type AgentSessionUsage,
   type AgentSessionUsageTotals,
 } from "../agentSessions";
-import { formatCompactTokens, formatUsd } from "../format";
+import { formatUsd } from "../format";
 import {
   formatMoney,
   formatNumber,
+  formatTokens,
   useT,
   type Translate,
 } from "../i18n/runtime";
@@ -445,13 +446,13 @@ function TokenTriplet({
   return (
     <span className="agent-session-token-triplet">
       <span>
-        {t("{count} in", { count: formatCompactTokens(input) })}
+        {t("{count} in", { count: formatTokens(input) })}
       </span>
       <span>
-        {t("{count} out", { count: formatCompactTokens(output) })}
+        {t("{count} out", { count: formatTokens(output) })}
       </span>
       <span>
-        {t("{count} cached", { count: formatCompactTokens(cached) })}
+        {t("{count} cached", { count: formatTokens(cached) })}
       </span>
     </span>
   );
