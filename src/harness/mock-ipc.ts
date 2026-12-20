@@ -44,6 +44,7 @@ import type {
   AgentSession,
   AgentSessionCreateLaneKind,
   AgentSessionEvent,
+  AgentSessionTitleState,
 } from "../agentSessions";
 import type {
   WalletAccount,
@@ -3448,6 +3449,18 @@ export class FixtureTransport implements Transport {
             prompt: args.initialPrompt,
           });
         }
+        // Rust gives a resumed session the title layers of its saved pane
+        // (`apply_title_state`). Specs opt in: the resume specs written
+        // before it still expect the conversation title on a resumed pane.
+        const titleState = args.titleState as AgentSessionTitleState | undefined;
+        if ((window as HarnessTitleStateWindow).__harnessApplyTitleState && titleState) {
+          const defaultTitle = titleState.defaultTitle.trim();
+          if (defaultTitle) session.defaultTitle = defaultTitle;
+          session.generatedTitle = titleState.generatedTitle?.trim() || null;
+          session.aiVaultTitle = titleState.aiVaultTitle ?? null;
+          session.customTitle = titleState.customTitle?.trim() || null;
+          session.generation = titleState.generation;
+        }
         if (pinnedAccountId) {
           this.claudePanePins.set(session.id, pinnedAccountId);
           storage?.setItem(`${pinKey}${session.id}`, pinnedAccountId);
@@ -5760,6 +5773,10 @@ export type HarnessTerminalRestartWindow = Window & {
     conversation: ConversationSummary;
     live?: { agent: AgentSession; terminal: TerminalSession };
   };
+};
+
+export type HarnessTitleStateWindow = Window & {
+  __harnessApplyTitleState?: boolean;
 };
 
 type HarnessWalletSeedWindow = typeof window & {
