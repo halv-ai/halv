@@ -2,7 +2,11 @@ import { useState } from "react";
 import type { FirstRunVariant } from "../firstRun";
 import { SavingsSparkline } from "./SavingsPanel";
 import type { ConversationMode } from "../conversationMode";
-import type { FirstTaskGoal } from "../onboarding";
+import {
+  onboardingPayoffLabel,
+  type FirstTaskGoal,
+  type OnboardingPayoff,
+} from "../onboarding";
 import { useT, type Translate } from "../i18n/runtime";
 import { StepIndicator } from "./StepIndicator";
 import { ConsentCard } from "./AnonymousUsagePreference";
@@ -161,7 +165,7 @@ export function GuidedTaskStatus({
   onInspectSavings,
 }: {
   phase: "waiting" | "success" | "failed";
-  payoff: string;
+  payoff: OnboardingPayoff;
   error?: string | null;
   terminalFollowUp?: string;
   /** The peak moment: the saving of today and its recent replies. */
@@ -262,7 +266,7 @@ export function GuidedTaskStatus({
           {celebration && celebration.recent.length > 0 ? (
             <SavingsSparkline values={celebration.recent} />
           ) : null}
-          <span className="min-w-0 flex-1">{guidedTaskPayoffLabel(payoff, t)}</span>
+          <span className="min-w-0 flex-1">{onboardingPayoffLabel(payoff, t)}</span>
         </div>
       ) : null}
       {nextTask !== null ? (
@@ -446,45 +450,6 @@ export function PreparedFirstTask({
       </div>
     </section>
   );
-}
-
-function guidedTaskPayoffLabel(payoff: string, t: Translate) {
-  if (
-    payoff ===
-    "This reply had little context to trim. Savings grow with longer tasks."
-  ) {
-    return t(
-      "This reply had little context to trim. Savings grow with longer tasks.",
-    );
-  }
-  const reducedContext =
-    /^Halv reduced the input context for this reply by (\d+)%\.$/.exec(payoff);
-  if (reducedContext) {
-    return t("Halv reduced the input context for this reply by {percent}%.", {
-      percent: reducedContext[1],
-    });
-  }
-  const savedDollars = /^Halv has saved (.+) today at API prices\.$/.exec(payoff);
-  if (savedDollars) {
-    return t("Halv has saved {amount} today at API prices.", {
-      amount: savedDollars[1],
-    });
-  }
-  const savedToday = /^Halv has saved (.+) tokens today\.$/.exec(payoff);
-  if (savedToday) {
-    return t("Halv has saved {tokens} tokens today.", {
-      tokens: savedToday[1],
-    });
-  }
-  if (
-    payoff ===
-    "Halv is now tracking the context saved by each successful reply."
-  ) {
-    return t(
-      "Halv is now tracking the context saved by each successful reply.",
-    );
-  }
-  return payoff;
 }
 
 function connectedAgentLabel(variant: FirstRunVariant, t: Translate) {

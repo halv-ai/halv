@@ -1,5 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
+type Runtime = typeof import("../../src/i18n/runtime.tsx");
+
+async function setLocale(page: Page, locale: Parameters<Runtime["setActiveLocale"]>[0]) {
+  await page.evaluate(async (locale) => {
+    const path = "/src/i18n/runtime.tsx";
+    const { setActiveLocale } = await import(path) as Runtime;
+    setActiveLocale(locale);
+  }, locale);
+}
+
 async function prepareTask(page: Page, goal = "Understand this project") {
   await page.getByRole("radio", { name: new RegExp(goal) }).check();
   await page
@@ -96,6 +106,19 @@ test("a new user can connect, choose a task, edit it, and reach a completed repl
     pitch.getByRole("button", { name: "Keep going without it", exact: true }),
   ).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("05b-cloud-pitch.png") });
+  // The payoff line of the card follows the app language, as the rest of
+  // the card does (task #2273).
+  const payoff = page
+    .getByRole("region", { name: /Halv Cloud/ })
+    .locator(".space-y-1 > p")
+    .first();
+  const english = await payoff.innerText();
+  expect(english).toMatch(/^(Halv |This reply)/);
+  await setLocale(page, "pt-BR");
+  await expect(payoff).not.toHaveText(english);
+  await expect(payoff).toHaveText(/^(O Halv |Esta resposta)/);
+  await page.screenshot({ path: testInfo.outputPath("05c-cloud-pitch-pt-BR.png") });
+  await setLocale(page, "en");
   await pitch
     .getByRole("button", { name: "Sign in to start my trial", exact: true })
     .click();

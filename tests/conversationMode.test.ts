@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   agentKindForBackend,
   agentSessionForConversationMode,
+  conversationAgentKind,
   conversationDisplayTitle,
   conversationNamingTerminal,
   conversationNamingTitle,
@@ -191,6 +192,44 @@ test("agent rows use their layered terminal title without changing chat rows", (
     ),
     "Original conversation",
   );
+});
+
+test("a restored agent tab keeps its saved session title and agent before any pane runs", () => {
+  // After a restart no terminal runs yet. Storage still names the tab with
+  // its newest session, so it no longer reads "New conversation".
+  const restored = {
+    mode: "agent" as const,
+    title: "New conversation",
+    titleSource: "default" as const,
+    agentBackend: null,
+    agentKind: "gemini",
+    agentTitle: "Gemini 1",
+  };
+  assert.equal(conversationDisplayTitle(restored, null), "Gemini 1");
+  assert.equal(conversationAgentKind(restored), "gemini");
+  // A live terminal title still wins over the saved one.
+  assert.equal(conversationDisplayTitle(restored, "Fix the login"), "Fix the login");
+  // A manual conversation title still wins over both.
+  assert.equal(
+    conversationDisplayTitle({ ...restored, title: "Mine", titleSource: "manual" }, null),
+    "Mine",
+  );
+  // A chat conversation keeps its own title.
+  assert.equal(
+    conversationDisplayTitle({ ...restored, mode: "chat", title: "Chat" }, null),
+    "Chat",
+  );
+  // Without a saved session, the backend names the agent; an unknown kind
+  // never reaches the icon.
+  assert.equal(
+    conversationAgentKind({ agentBackend: "claude_session", agentKind: null }),
+    "claude",
+  );
+  assert.equal(
+    conversationAgentKind({ agentBackend: "codex_session", agentKind: "unknown" }),
+    "codex",
+  );
+  assert.equal(conversationAgentKind({ agentBackend: null }), null);
 });
 
 test("manual conversation title wins over agent title", () => {

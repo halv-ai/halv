@@ -419,6 +419,11 @@ export type ConversationSummary = {
   messageCount: number;
   /** The bound workspace. Null for a chat without a project. */
   workspaceId?: string | null;
+  /** The agent of the newest terminal session of the conversation. It names
+   *  the tab after a restart, before any session runs again. */
+  agentKind?: string | null;
+  /** The title of that session: custom, AI Vault, generated, then default. */
+  agentTitle?: string | null;
 };
 
 export type AgentMemory = {

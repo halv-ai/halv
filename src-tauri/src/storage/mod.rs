@@ -1044,6 +1044,11 @@ pub struct ConversationSummary {
     pub message_count: u32,
     /// The bound workspace. Null for a chat without a project.
     pub workspace_id: Option<String>,
+    /// The agent of the newest terminal session of the conversation. Kept
+    /// after the app restarts, when no session runs to name its tab.
+    pub agent_kind: Option<String>,
+    /// The title of that session: custom, AI Vault, generated, then default.
+    pub agent_title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -4706,7 +4711,7 @@ impl Storage {
 
     pub fn list_conversations(&self) -> StorageResult<Vec<ConversationSummary>> {
         let connection = self.connection.lock().expect("storage lock poisoned");
-        let mut statement = connection.prepare(
+        let mut statement = connection.prepare(&format!(
             "SELECT
                 c.id,
                 c.title,
@@ -4733,17 +4738,20 @@ impl Storage {
             c.pinned,
             c.draft,
             c.draft_only,
-            c.workspace_id, c.subscription_account_id, c.subscription_read_only
+            c.workspace_id, c.subscription_account_id, c.subscription_read_only,
+            s.agent_kind, s.agent_title
              FROM conversations c
              LEFT JOIN projects p ON p.id = c.project_id
              LEFT JOIN workspaces w ON w.id = c.workspace_id
              LEFT JOIN messages m ON m.conversation_id = c.id
+             LEFT JOIN (SELECT {AGENT_SESSION_NAMING_SQL}) s
+                    ON s.conversation_id = c.id AND s.naming_rank = 1
              GROUP BY c.id
              ORDER BY (c.archived_at IS NOT NULL) ASC,
                       c.pinned DESC,
                       c.updated_at DESC,
-                      c.created_at DESC",
-        )?;
+                      c.created_at DESC"
+        ))?;
 
         let rows = statement.query_map([], |row| {
             let fast_mode: Option<i64> = row.get(7)?;
@@ -4778,6 +4786,8 @@ impl Storage {
                 workspace_id: row.get(25)?,
                 subscription_account_id: row.get(26)?,
                 subscription_read_only: row.get(27)?,
+                agent_kind: row.get(28)?,
+                agent_title: row.get(29)?,
             })
         })?;
 
@@ -5668,12 +5678,26 @@ impl Storage {
     }
 }
 
+/// Ranks the terminal agent sessions of each conversation, newest first. The
+/// session ranked 1 names an agent tab while no session runs, such as after a
+/// restart. A GUI session does not name a tab.
+const AGENT_SESSION_NAMING_SQL: &str = "conversation_id, agent_kind,
+        COALESCE(NULLIF(TRIM(custom_title), ''), NULLIF(TRIM(ai_vault_title), ''),
+                 NULLIF(TRIM(generated_title), ''), NULLIF(TRIM(default_title), ''))
+            AS agent_title,
+        ROW_NUMBER() OVER (
+            PARTITION BY conversation_id ORDER BY created_at DESC, id DESC
+        ) AS naming_rank
+     FROM agent_sessions
+     WHERE conversation_id IS NOT NULL AND mode <> 'gui'";
+
 fn conversation_summary(
     connection: &Connection,
     conversation_id: &str,
 ) -> rusqlite::Result<ConversationSummary> {
     connection.query_row(
-        "SELECT
+        &format!(
+            "SELECT
             c.id,
             c.title,
             c.model,
@@ -5699,13 +5723,17 @@ fn conversation_summary(
                 c.pinned,
                 c.draft,
                 c.draft_only,
-                c.workspace_id, c.subscription_account_id, c.subscription_read_only
+                c.workspace_id, c.subscription_account_id, c.subscription_read_only,
+                s.agent_kind, s.agent_title
          FROM conversations c
          LEFT JOIN projects p ON p.id = c.project_id
          LEFT JOIN workspaces w ON w.id = c.workspace_id
          LEFT JOIN messages m ON m.conversation_id = c.id
+         LEFT JOIN (SELECT {AGENT_SESSION_NAMING_SQL}) s
+                ON s.conversation_id = c.id AND s.naming_rank = 1
          WHERE c.id = ?1
-        GROUP BY c.id",
+        GROUP BY c.id"
+        ),
         params![conversation_id],
         |row| {
             let fast_mode: Option<i64> = row.get(7)?;
@@ -5740,6 +5768,8 @@ fn conversation_summary(
                 workspace_id: row.get(25)?,
                 subscription_account_id: row.get(26)?,
                 subscription_read_only: row.get(27)?,
+                agent_kind: row.get(28)?,
+                agent_title: row.get(29)?,
             })
         },
     )
@@ -10644,6 +10674,108 @@ mod tests {
             )
             .expect("Ponytail migration marker should query");
         assert_eq!(marker_count, 1);
+    }
+
+    #[test]
+    fn conversation_summary_names_agent_tab_from_newest_terminal_session() {
+        let path = test_db_path("agent-tab-title");
+        let storage = Storage::open(&path).expect("storage should open");
+        let conversation_id = storage
+            .ensure_conversation(None, "New conversation", "gpt-5.5", None)
+            .expect("conversation should create");
+        let other_id = storage
+            .ensure_conversation(None, "Chat", "gpt-5.5", None)
+            .expect("conversation should create");
+        let session = |id: &str,
+                       agent_kind: &str,
+                       mode: &str,
+                       default_title: &str,
+                       custom_title: Option<&str>,
+                       created_at: &str| {
+            let id = id.to_string();
+            let agent_kind = agent_kind.to_string();
+            let mode = mode.to_string();
+            let default_title = default_title.to_string();
+            let custom_title = custom_title.map(str::to_string);
+            let created_at = created_at.to_string();
+            let conversation_id = conversation_id.clone();
+            storage
+                .upsert_agent_session(&AgentSessionRecord {
+                    id: &id,
+                    agent_kind: &agent_kind,
+                    lane: "custom",
+                    mode: &mode,
+                    ponytail_mode: None,
+                    project_id: None,
+                    conversation_id: Some(&conversation_id),
+                    cwd: "/tmp/project",
+                    cli_session_id: None,
+                    custom_title: custom_title.as_deref(),
+                    default_title: &default_title,
+                    generated_title: None,
+                    ai_vault_title: None,
+                    ai_vault_session_id: None,
+                    generation: 0,
+                    status: "exited",
+                    created_at: &created_at,
+                    last_active_at: &created_at,
+                    exit_code: None,
+                })
+                .expect("session should insert");
+        };
+
+        let summary = storage
+            .conversation_summary(&conversation_id)
+            .expect("summary should read");
+        assert_eq!(summary.agent_kind, None);
+        assert_eq!(summary.agent_title, None);
+
+        session(
+            "a",
+            "gemini",
+            "terminal_embedded",
+            "Gemini 1",
+            None,
+            "2026-12-01T10:00:00Z",
+        );
+        // A GUI session never names the tab, even when it is newer.
+        session("b", "codex", "gui", "Codex 1", None, "2026-12-01T11:00:00Z");
+        let summary = storage
+            .conversation_summary(&conversation_id)
+            .expect("summary should read");
+        assert_eq!(summary.agent_kind.as_deref(), Some("gemini"));
+        assert_eq!(summary.agent_title.as_deref(), Some("Gemini 1"));
+
+        // The newest terminal session names the tab, its custom title first.
+        session(
+            "c",
+            "antigravity",
+            "terminal_embedded",
+            "Antigravity 1",
+            Some("  Fix the login  "),
+            "2026-12-01T12:00:00Z",
+        );
+        let listed = storage.list_conversations().expect("list should read");
+        let named = listed
+            .iter()
+            .find(|item| item.id == conversation_id)
+            .expect("conversation should list");
+        assert_eq!(named.agent_kind.as_deref(), Some("antigravity"));
+        assert_eq!(named.agent_title.as_deref(), Some("Fix the login"));
+        assert_eq!(named.title, "New conversation");
+        let other = listed
+            .iter()
+            .find(|item| item.id == other_id)
+            .expect("other conversation should list");
+        assert_eq!(other.agent_kind, None);
+        assert_eq!(other.agent_title, None);
+        assert_eq!(
+            listed
+                .iter()
+                .filter(|item| item.id == conversation_id)
+                .count(),
+            1
+        );
     }
 
     #[test]

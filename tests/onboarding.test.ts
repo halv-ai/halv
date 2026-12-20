@@ -12,7 +12,8 @@ import {
   SAFE_FIRST_TASK_PROMPT,
   WELCOME_SEEN_STORAGE_KEY,
   conversationIdToRestore,
-  onboardingPayoffCopy,
+  onboardingPayoff,
+  onboardingPayoffLabel,
   onboardingReplayEnabled,
   readCloudInfoSeen,
   readConsentBannerShown,
@@ -27,6 +28,7 @@ import {
   writeOnboardingPreference,
   writeWelcomeSeen,
 } from "../src/onboarding.ts";
+import { formatMessage, translateText } from "../src/i18n/messages.ts";
 
 function memoryStorage() {
   const values = new Map<string, string>();
@@ -323,24 +325,57 @@ test("the first task is useful and explicitly read-only", () => {
   assert.match(SAFE_FIRST_TASK_PROMPT, /destructive commands/i);
 });
 
+function translatorFor(locale: "en" | "pt-BR") {
+  return (source: string, values: Record<string, string | number> = {}) =>
+    formatMessage(translateText(locale, source), values);
+}
+
 test("the completion payoff prefers turn savings and degrades clearly", () => {
+  const label = (payoff: ReturnType<typeof onboardingPayoff>) =>
+    onboardingPayoffLabel(payoff, translatorFor("en"));
   assert.equal(
-    onboardingPayoffCopy(43.6, 1_200),
+    label(onboardingPayoff(43.6, 1_200)),
     "Halv reduced the input context for this reply by 44%.",
   );
   assert.equal(
-    onboardingPayoffCopy(null, 1_200),
+    label(onboardingPayoff(null, 1_200)),
     "Halv has saved 1,200 tokens today.",
   );
   assert.equal(
-    onboardingPayoffCopy(null, 1_200, 0.42),
+    label(onboardingPayoff(null, 1_200, 0.42)),
     "Halv has saved $0.42 today at API prices.",
   );
-  assert.match(onboardingPayoffCopy(null, 0), /tracking the context saved/i);
+  assert.match(label(onboardingPayoff(null, 0)), /tracking the context saved/i);
   assert.equal(
-    onboardingPayoffCopy(0, 0),
+    label(onboardingPayoff(0, 0)),
     "This reply had little context to trim. Savings grow with longer tasks.",
   );
+});
+
+test("every payoff line is translated, the Halv Cloud card's too", () => {
+  // QA saw the Halv Cloud card say "Halv has saved $ 2,42 today at API
+  // prices." in English with the app in Portuguese.
+  const ptBR = translatorFor("pt-BR");
+  assert.equal(
+    onboardingPayoffLabel(
+      onboardingPayoff(null, 0, 2.42, () => "$ 2,42"),
+      ptBR,
+    ),
+    "O Halv economizou $ 2,42 hoje a preços de API.",
+  );
+  for (const payoff of [
+    onboardingPayoff(43.6, 0),
+    onboardingPayoff(0, 0),
+    onboardingPayoff(null, 1_200),
+    onboardingPayoff(null, 0, 0.42),
+    onboardingPayoff(null, 0),
+  ]) {
+    assert.notEqual(
+      onboardingPayoffLabel(payoff, ptBR),
+      onboardingPayoffLabel(payoff, translatorFor("en")),
+      payoff.kind,
+    );
+  }
 });
 
 test("consent is asked only while the saved answer is unset", () => {

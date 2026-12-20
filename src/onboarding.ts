@@ -1,3 +1,5 @@
+import type { Translate } from "./i18n/runtime";
+
 export type OnboardingPreference = "available" | "dismissed" | "completed";
 
 type OnboardingStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -229,28 +231,64 @@ export function writeWelcomeSeen(
   }
 }
 
-export function onboardingPayoffCopy(
+/** The result line of the first task. Each surface translates it with
+ *  `onboardingPayoffLabel`, so no card shows it in English. */
+export type OnboardingPayoff =
+  | { kind: "littleContext" }
+  | { kind: "reducedContext"; percent: number }
+  | { kind: "savedAmount"; amount: string }
+  | { kind: "savedTokens"; tokens: string }
+  | { kind: "tracking" };
+
+export function onboardingPayoff(
   turnSavingsPercent: number | null,
   tokensSavedToday: number,
   dollarsSavedToday = 0,
   formatAmount: (value: number) => string = (value) => `$${value.toFixed(2)}`,
-) {
+): OnboardingPayoff {
   if (turnSavingsPercent !== null && Number.isFinite(turnSavingsPercent)) {
-    if (turnSavingsPercent <= 0)
-      return "This reply had little context to trim. Savings grow with longer tasks.";
-    return `Halv reduced the input context for this reply by ${Math.max(
-      0,
-      Math.round(turnSavingsPercent),
-    )}%.`;
+    if (turnSavingsPercent <= 0) return { kind: "littleContext" };
+    return {
+      kind: "reducedContext",
+      percent: Math.max(0, Math.round(turnSavingsPercent)),
+    };
   }
   // Dollars lead once the dollar metric (ADR 0015) has a value.
   if (dollarsSavedToday > 0) {
-    return `Halv has saved ${formatAmount(dollarsSavedToday)} today at API prices.`;
+    return { kind: "savedAmount", amount: formatAmount(dollarsSavedToday) };
   }
   if (tokensSavedToday > 0) {
-    return `Halv has saved ${Math.round(tokensSavedToday).toLocaleString()} tokens today.`;
+    return {
+      kind: "savedTokens",
+      tokens: Math.round(tokensSavedToday).toLocaleString(),
+    };
   }
-  return "Halv is now tracking the context saved by each successful reply.";
+  return { kind: "tracking" };
+}
+
+export function onboardingPayoffLabel(payoff: OnboardingPayoff, t: Translate) {
+  switch (payoff.kind) {
+    case "littleContext":
+      return t(
+        "This reply had little context to trim. Savings grow with longer tasks.",
+      );
+    case "reducedContext":
+      return t("Halv reduced the input context for this reply by {percent}%.", {
+        percent: String(payoff.percent),
+      });
+    case "savedAmount":
+      return t("Halv has saved {amount} today at API prices.", {
+        amount: payoff.amount,
+      });
+    case "savedTokens":
+      return t("Halv has saved {tokens} tokens today.", {
+        tokens: payoff.tokens,
+      });
+    case "tracking":
+      return t(
+        "Halv is now tracking the context saved by each successful reply.",
+      );
+  }
 }
 
 function browserStorage(): OnboardingStorage | null {

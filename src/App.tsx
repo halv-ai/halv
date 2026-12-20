@@ -98,6 +98,7 @@ import { newConversationTools, settleNewConversationTools } from "./retiredProMo
 import {
   agentKindForBackend,
   agentSessionForConversationMode,
+  conversationAgentKind,
   conversationDisplayTitle,
   conversationNamingTitle,
   conversationTerminalStatus,
@@ -301,7 +302,7 @@ import {
   type FirstTaskGoal,
   conversationIdToRestore,
   onboardingReplayEnabled,
-  onboardingPayoffCopy,
+  onboardingPayoff,
   readWelcomeSeen,
   readCloudInfoSeen,
   readConsentBannerShown,
@@ -5002,8 +5003,7 @@ function App() {
         conversation.mode === "chat"
           ? "chat"
           : (bound.find((terminal) => terminal.agentKind)?.agentKind ??
-            agentKindForBackend(conversation.agentBackend) ??
-            null);
+            conversationAgentKind(conversation));
       return [
         {
           key,
@@ -12450,7 +12450,7 @@ function App() {
       todaySavings?.tokensSaved,
     ],
   );
-  const guidedTaskPayoff = onboardingPayoffCopy(
+  const guidedTaskPayoff = onboardingPayoff(
     guidedTaskRunMode === "terminal" ? null : thisTurnSavingsPercent,
     todaySavings?.tokensSaved ?? 0,
     todaySavings?.dollarsUsd ?? 0,
@@ -14046,7 +14046,7 @@ function App() {
                 !entry &&
                 terminalOpeningByConversation[conversation.id]?.phase === "opening"
                   ? agentSessionAgentLabel(
-                      agentKindForBackend(conversation.agentBackend) ?? defaultAgentKind,
+                      conversationAgentKind(conversation) ?? defaultAgentKind,
                     )
                   : null;
               return (
