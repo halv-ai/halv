@@ -784,6 +784,7 @@
   "Halv cannot read its record of continued Claude sessions, so it cannot confirm that none of them is still starting. The record is kept and the history is saved. To resume, choose Quit and Stop Agents from the Halv icon in the menu bar, then open Halv again. If this message stays, restart the computer.",
   "Halv cannot resume this session. Restart it yourself to use the new account.",
   "Halv cannot resume this session. Restart it yourself to use the new sign-in.",
+  "Halv cannot tell which Antigravity conversation this terminal had, so it cannot resume it. The saved scrollback stays here. Select Start fresh to start a new conversation.",
   "Halv cannot update itself in this folder. Move Halv to your Applications folder, then open it again.",
   "Halv closed the diff rail after an error. Retry when you are ready.",
   "Halv closes to install the update. Open terminals and agents will restart.",

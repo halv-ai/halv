@@ -10,7 +10,7 @@ const HARNESS_URL = "/ux-audit.html?scenario=normal&ghostty=off&slow=1";
 
 type SavedTerminalPanel = {
   panes?: {
-    cliSessionId?: string;
+    cliSessionId?: string | null;
     agentKind?: string;
     laneKind?: string;
     credentialProfileId?: string | null;
@@ -111,42 +111,78 @@ test("pro terminals restore their split and resume after a relaunch", async ({
   });
 });
 
-for (const agentKind of ["gemini", "antigravity"] as const) {
-  test(`a saved ${agentKind} terminal resumes after a relaunch`, async ({ page }) => {
-    await page.goto(HARNESS_URL);
-    await openFixtureConversation(page);
-    await continueInTerminal(page);
-    await page.getByPlaceholder(/describe a task|message/i).first().fill(`${agentKind} relaunch`);
-    await page.getByRole("button", { name: "Send" }).first().click();
-    await expect(page.locator(".terminal-pane")).toHaveCount(1);
-    await page.waitForFunction(() => Object.keys(localStorage).some(key => {
-      if (!key.startsWith("ux-audit.terminal-restore:")) return false;
+// Google agents run on the custom lane, which the pane saves as such.
+// Antigravity never reports the id of an interactive conversation, so its
+// saved pane has none.
+async function saveGoogleTerminal(page: Page, agentKind: "gemini" | "antigravity") {
+  await page.goto(HARNESS_URL);
+  await openFixtureConversation(page);
+  await continueInTerminal(page);
+  await page.getByPlaceholder(/describe a task|message/i).first().fill(`${agentKind} relaunch`);
+  await page.getByRole("button", { name: "Send" }).first().click();
+  await expect(page.locator(".terminal-pane")).toHaveCount(1);
+  await page.waitForFunction(() => Object.keys(localStorage).some(key => {
+    if (!key.startsWith("ux-audit.terminal-restore:")) return false;
+    const panel = JSON.parse(localStorage.getItem(key) ?? "null") as SavedTerminalPanel | null;
+    return panel?.panes?.some(pane => pane.cliSessionId);
+  }));
+  await page.evaluate((kind) => {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith("ux-audit.terminal-restore:")) continue;
       const panel = JSON.parse(localStorage.getItem(key) ?? "null") as SavedTerminalPanel | null;
-      return panel?.panes?.some(pane => pane.cliSessionId);
-    }));
-    // Google agents run on the custom lane, which the pane saves as such.
-    await page.evaluate((kind) => {
-      for (const key of Object.keys(localStorage)) {
-        if (!key.startsWith("ux-audit.terminal-restore:")) continue;
-        const panel = JSON.parse(localStorage.getItem(key) ?? "null") as SavedTerminalPanel | null;
-        for (const pane of panel?.panes ?? []) {
-          pane.agentKind = kind;
-          pane.laneKind = "custom";
-          pane.credentialProfileId = null;
-        }
-        localStorage.setItem(key, JSON.stringify(panel));
+      for (const pane of panel?.panes ?? []) {
+        pane.agentKind = kind;
+        pane.laneKind = "custom";
+        pane.credentialProfileId = null;
+        if (kind === "antigravity") pane.cliSessionId = null;
       }
-    }, agentKind);
-
-    await page.reload();
-    await openFixtureConversation(page);
-    await expect(page.locator(".terminal-pane")).toHaveCount(1, { timeout: 20_000 });
-    await expect(page.locator(".terminal-exit-card")).toHaveCount(0, { timeout: 20_000 });
-    await expect(
-      page.getByText("Reconnect this terminal lane before you resume the session."),
-    ).toHaveCount(0);
-  });
+      localStorage.setItem(key, JSON.stringify(panel));
+    }
+  }, agentKind);
 }
+
+function terminalCreateRequests(page: Page) {
+  return page.evaluate(
+    () =>
+      (window as typeof window & { __harnessTerminalCreateRequests?: Array<string | null> })
+        .__harnessTerminalCreateRequests ?? [],
+  );
+}
+
+test("a saved gemini terminal resumes after a relaunch", async ({ page }) => {
+  await saveGoogleTerminal(page, "gemini");
+
+  await page.reload();
+  await openFixtureConversation(page);
+  await expect(page.locator(".terminal-pane")).toHaveCount(1, { timeout: 20_000 });
+  await expect(page.locator(".terminal-exit-card")).toHaveCount(0, { timeout: 20_000 });
+  await expect(
+    page.getByText("Reconnect this terminal lane before you resume the session."),
+  ).toHaveCount(0);
+});
+
+test("a saved antigravity terminal without a conversation id keeps its scrollback and offers Start fresh", async ({ page }) => {
+  await saveGoogleTerminal(page, "antigravity");
+
+  await page.reload();
+  await openFixtureConversation(page);
+  const card = page.locator(".terminal-exit-card");
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  await expect(card.getByText("Saved terminal", { exact: true })).toBeVisible();
+  const requestsBefore = await terminalCreateRequests(page);
+
+  await card.getByRole("button", { name: "Resume", exact: true }).click();
+  await expect(
+    page.getByText(/cannot tell which Antigravity conversation this terminal had/).first(),
+  ).toBeVisible();
+  expect(await terminalCreateRequests(page)).toEqual(requestsBefore);
+  await expect(card).toBeVisible();
+  await expect(card.getByText("Saved terminal", { exact: true })).toBeVisible();
+
+  await card.getByRole("button", { name: "Start fresh", exact: true }).click();
+  await expect(page.locator(".terminal-exit-card")).toHaveCount(0, { timeout: 20_000 });
+  expect(await terminalCreateRequests(page)).toEqual([...requestsBefore, null]);
+});
 
 test("a launch failure preserves the saved conversation for retry", async ({ page }) => {
   await page.goto(HARNESS_URL);
