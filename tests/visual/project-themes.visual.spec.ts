@@ -33,7 +33,9 @@ async function seed(page: Page, projectThemes: Record<string, string>) {
 }
 
 function storedThemes(page: Page) {
-  return page.evaluate(() => JSON.parse(localStorage.getItem("halv.project-themes.v1") ?? "null"));
+  return page.evaluate(
+    () => JSON.parse(localStorage.getItem("halv.project-themes.v1") ?? "null") as unknown,
+  );
 }
 
 async function openTree(page: Page, theme: "dark" | "light", flags = FLAGS) {
