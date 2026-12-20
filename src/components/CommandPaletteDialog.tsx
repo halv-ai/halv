@@ -37,7 +37,6 @@ export function CommandPaletteDialog({
   const [runningId, setRunningId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const paletteCommands = useMemo<CommandRegistryEntry[]>(
     () =>
       onCreateWorktree
@@ -87,17 +86,10 @@ export function CommandPaletteDialog({
     if (!open) {
       return;
     }
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
     setQuery("");
     setSelectedIndex(0);
     setError(null);
     window.requestAnimationFrame(() => inputRef.current?.focus());
-    return () => {
-      window.requestAnimationFrame(() => previousFocusRef.current?.focus());
-    };
   }, [open]);
 
   useEffect(() => {

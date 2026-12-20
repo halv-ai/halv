@@ -123,7 +123,7 @@ import { AutomationsPanel } from "./components/AutomationsPanel";
 import { BrowserPanel } from "./components/BrowserPanel";
 import { ChatComposer } from "./components/ChatComposer";
 import { CommandPaletteDialog } from "./components/CommandPaletteDialog";
-import { AppDialogHost } from "./components/AppDialogHost";
+import { AppDialogHost, useRestoreDialogFocus } from "./components/AppDialogHost";
 import { BriefSharingPrompt } from "./components/BriefSharingPrompt";
 import { ConnectGate } from "./components/ConnectGate";
 import { copyText } from "./clipboard";
@@ -689,6 +689,11 @@ function errorMessage(error: unknown) {
 
 function closeParentDetails(element: HTMLElement) {
   element.closest("details")?.removeAttribute("open");
+}
+
+function closeMenuForPanel(element: HTMLElement) {
+  element.closest("details")?.querySelector("summary")?.focus();
+  closeParentDetails(element);
 }
 
 function storageTruncateErrorMessage(error: unknown) {
@@ -1286,6 +1291,10 @@ function App() {
   );
   const [savingsDrawerOpen, setSavingsDrawerOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  // A panel launched from the palette inherits its trigger when the search box disappears.
+  useRestoreDialogFocus(commandPaletteOpen || keyboardShortcutsOpen || importSessions !== null);
+  useRestoreDialogFocus(agentSessionsOpen);
+  useRestoreDialogFocus(localEnvironmentsOpen);
   const headerMenuRef = useRef<HTMLDetailsElement>(null);
   const [onboardingPreference, setOnboardingPreference] =
     useState<OnboardingPreference>(readOnboardingPreference);
@@ -13674,7 +13683,7 @@ function App() {
                   <button
                     className="block w-full rounded-lg px-3 py-2 text-left text-sm text-content-secondary hover:bg-surface-raised hover:text-content-primary"
                     onClick={(event) => {
-                      closeParentDetails(event.currentTarget);
+                      closeMenuForPanel(event.currentTarget);
                       void openLocalEnvironments();
                     }}
                     type="button"
@@ -13760,7 +13769,7 @@ function App() {
                 <button
                   className="block w-full rounded-lg px-3 py-2 text-left text-sm text-content-secondary hover:bg-surface-raised hover:text-content-primary"
                   onClick={(event) => {
-                    closeParentDetails(event.currentTarget);
+                    closeMenuForPanel(event.currentTarget);
                     setAgentSessionsOpen(true);
                   }}
                   type="button"
@@ -13781,7 +13790,7 @@ function App() {
                   className="block w-full rounded-lg px-3 py-2 text-left text-sm text-content-secondary hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-45"
                   disabled={!composerProject}
                   onClick={(event) => {
-                    closeParentDetails(event.currentTarget);
+                    closeMenuForPanel(event.currentTarget);
                     void openLocalEnvironments();
                   }}
                   type="button"
@@ -13792,7 +13801,7 @@ function App() {
                   className="block w-full rounded-lg px-3 py-2 text-left text-sm text-content-secondary hover:bg-surface-raised hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-45"
                   disabled={!composerProject}
                   onClick={(event) => {
-                    closeParentDetails(event.currentTarget);
+                    closeMenuForPanel(event.currentTarget);
                     openImportSessions();
                   }}
                   type="button"

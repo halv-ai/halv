@@ -358,6 +358,7 @@ export function AgentSessionsPanel({
           </div>
 
           <button
+            autoFocus
             className="agent-session-new-button"
             onClick={() => {
               setNewSessionOpen((current) => {

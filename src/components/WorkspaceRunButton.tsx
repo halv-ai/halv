@@ -141,7 +141,10 @@ export function WorkspaceRunButton({
           <div className="workspace-tab-menu-separator" role="separator" />
           <button
             className="workspace-tab-menu-item"
-            onClick={() => choose(onConfigure)}
+            onClick={() => {
+              moreRef.current?.focus();
+              choose(onConfigure);
+            }}
             role="menuitem"
             type="button"
           >
