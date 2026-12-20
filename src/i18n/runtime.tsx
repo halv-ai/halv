@@ -1,6 +1,7 @@
 import React, { useCallback, useContext, useSyncExternalStore } from "react";
 import {
   formatCompactTokens,
+  formatRelativeTimeIn,
   formatUsdCompact,
   formatUsdExact,
 } from "../format.ts";
@@ -86,6 +87,11 @@ export function formatTokens(value: number | null | undefined): string {
 /** Dollars with cents, such as an estimated cost, in the app locale. */
 export function formatMoneyExact(value: number | null | undefined): string {
   return formatUsdExact(value, getLocaleDefinition(activeLocale).intlLocale);
+}
+
+/** A time relative to now (3h ago, há 3 h) in the app locale; null when not a date. */
+export function formatRelativeTimeLabel(value: string): string | null {
+  return formatRelativeTimeIn(value, getLocaleDefinition(activeLocale).intlLocale);
 }
 
 export function formatDateTime(

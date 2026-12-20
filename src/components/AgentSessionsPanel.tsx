@@ -20,7 +20,7 @@ import {
   type AgentSessionLaneOption,
 } from "../agentSessions";
 import { agentTerminalAppStore, agentTerminalMode } from "../agentTerminalApp";
-import { useT, type Translate } from "../i18n/runtime";
+import { formatRelativeTimeLabel, useT, type Translate } from "../i18n/runtime";
 import type { KeyboardShortcutOverrides } from "../shortcuts";
 import {
   AgentSessionView,
@@ -848,74 +848,7 @@ function sessionListMetadataLabel(session: AgentSession, t: Translate) {
 }
 
 function relativeTimeLabel(value: string, t: Translate) {
-  const timestamp = Date.parse(value);
-  if (Number.isNaN(timestamp)) {
-    return t("unknown");
-  }
-
-  const diffSeconds = Math.round((Date.now() - timestamp) / 1000);
-  const absolute = Math.abs(diffSeconds);
-  const units: Array<[RelativeTimeUnit, number]> = [
-    ["y", 60 * 60 * 24 * 365],
-    ["mo", 60 * 60 * 24 * 30],
-    ["w", 60 * 60 * 24 * 7],
-    ["d", 60 * 60 * 24],
-    ["h", 60 * 60],
-    ["m", 60],
-  ];
-
-  if (absolute < 45) {
-    return t("just now");
-  }
-
-  for (const [unit, secondsInUnit] of units) {
-    if (absolute >= secondsInUnit) {
-      return relativeTimeUnitLabel(
-        unit,
-        Math.round(absolute / secondsInUnit),
-        diffSeconds >= 0,
-        t,
-      );
-    }
-  }
-
-  return t("just now");
-}
-
-type RelativeTimeUnit = "y" | "mo" | "w" | "d" | "h" | "m";
-
-function relativeTimeUnitLabel(
-  unit: RelativeTimeUnit,
-  value: number,
-  elapsed: boolean,
-  t: Translate,
-) {
-  switch (unit) {
-    case "y":
-      return elapsed
-        ? t("{value}y ago", { value })
-        : t("in {value}y", { value });
-    case "mo":
-      return elapsed
-        ? t("{value}mo ago", { value })
-        : t("in {value}mo", { value });
-    case "w":
-      return elapsed
-        ? t("{value}w ago", { value })
-        : t("in {value}w", { value });
-    case "d":
-      return elapsed
-        ? t("{value}d ago", { value })
-        : t("in {value}d", { value });
-    case "h":
-      return elapsed
-        ? t("{value}h ago", { value })
-        : t("in {value}h", { value });
-    case "m":
-      return elapsed
-        ? t("{value}m ago", { value })
-        : t("in {value}m", { value });
-  }
+  return formatRelativeTimeLabel(value) ?? t("unknown");
 }
 
 function errorMessage(error: unknown) {

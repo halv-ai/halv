@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import {
   buildReceiptData,
+  drawReceiptCard,
+  fitReceiptHeadline,
   formatReceiptPeriod,
   formatReceiptSummary,
   formatReceiptTokens,
@@ -40,6 +42,8 @@ test("receipt token counts use the app language's compact unit", () => {
   assert.equal(formatReceiptTokens(482_000, "de"), "482.000");
   // Japanese counts in 万, so the receipt takes Intl's own unit.
   assert.equal(formatReceiptTokens(482_000, "ja"), "48.2\u4e07");
+  assert.equal(formatReceiptTokens(1_234_000, "ja"), "123.4\u4e07");
+  assert.equal(formatReceiptTokens(1_234_000, "zh-CN"), "123.4\u4e07");
   assert.equal(formatReceiptTokens(950, "pt-BR"), "950");
   for (const value of [482_000, 1_234_000, 999_600]) {
     assert.doesNotMatch(formatReceiptTokens(value, "pt-BR"), /\d[KMB]$/, String(value));
@@ -235,6 +239,87 @@ test("receipt summary wraps Japanese and Chinese between characters", () => {
     assert.ok(monospace(line, layout.fontSize) <= 850, line);
     assert.ok(!line.startsWith("\u3002"), "a stop never starts a line");
   }
+});
+
+test("receipt headline keeps its size when it fits and shrinks when it does not", () => {
+  // 248 px is the full size; at half the font a character, 7 characters fit 920.
+  assert.equal(fitReceiptHeadline("48.2M", 920, monospace), 248);
+  const size = fitReceiptHeadline("48,2\u00a0Mio.", 920, monospace);
+  assert.ok(size < 248, String(size));
+  assert.ok(monospace("48,2\u00a0Mio.", size) <= 920);
+  assert.ok(monospace("48,2\u00a0Mio.", size + 1) > 920);
+});
+
+/**
+ * Draws the receipt on a stand-in canvas whose text is half the font size
+ * wide per character, and returns each headline fillText with its width.
+ */
+function drawnHeadlines(data: ReceiptData, locale: Parameters<typeof drawReceiptCard>[3]) {
+  const calls: { text: string; width: number; maxWidth: number | undefined }[] = [];
+  const fontSize = (font: string) => Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 10);
+  const gradient = { addColorStop() {} };
+  const state: Record<string, unknown> = { font: "10px sans-serif" };
+  const context = new Proxy(
+    state,
+    {
+      get(target, key) {
+        if (key === "measureText") {
+          return (text: string) => ({ width: monospace(text, fontSize(String(target.font))) });
+        }
+        if (key === "fillText") {
+          return (text: string, _x: number, _y: number, maxWidth?: number) => {
+            if (String(target.font).startsWith("700 ") && fontSize(String(target.font)) > 100) {
+              calls.push({ text, width: monospace(text, fontSize(String(target.font))), maxWidth });
+            }
+          };
+        }
+        if (key === "createRadialGradient" || key === "createLinearGradient") {
+          return () => gradient;
+        }
+        if (key in target) {
+          return target[key as string];
+        }
+        return () => {};
+      },
+      set(target, key, value) {
+        target[key as string] = value;
+        return true;
+      },
+    },
+  );
+  const canvas = { width: 0, height: 0, style: {}, getContext: () => context };
+  const globals = globalThis as { window?: unknown };
+  const previous = globals.window;
+  globals.window = { devicePixelRatio: 1 };
+  try {
+    drawReceiptCard(
+      canvas as unknown as HTMLCanvasElement,
+      data,
+      {
+        accent: "#22c55e",
+        accentContrast: "#000000",
+        bg: "#000000",
+        border: "#ffffff",
+        fg: "#ffffff",
+        muted: "#999999",
+        secondary: "#cccccc",
+      },
+      locale,
+    );
+  } finally {
+    globals.window = previous;
+  }
+  return calls;
+}
+
+test("receipt headline in German shrinks its font instead of being squeezed", () => {
+  const big = { ...twoAgentWeek, tokensSaved: 48_213_000, savingsUsd: null };
+  const [german] = drawnHeadlines(big, "de");
+  assert.equal(german.text, "48,2\u00a0Mio.");
+  assert.ok(german.width <= (german.maxWidth ?? 0), `${german.width} > ${String(german.maxWidth)}`);
+  const [english] = drawnHeadlines(big, "en");
+  assert.equal(english.text, "48.2M");
+  assert.equal(english.width, monospace("48.2M", 248));
 });
 
 function day(

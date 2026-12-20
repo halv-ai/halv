@@ -5,9 +5,9 @@ import {
   type AgentSessionUsage,
   type AgentSessionUsageTotals,
 } from "../agentSessions";
-import { formatUsd } from "../format";
 import {
   formatMoney,
+  formatMoneyExact,
   formatNumber,
   formatTokens,
   useT,
@@ -284,14 +284,14 @@ export function SessionSavingsMeter({
               {lastTurnSavings.costUsd !== null ? (
                 <span className="agent-session-savings-cost">
                   {t("{amount} last-turn cost", {
-                    amount: formatUsd(lastTurnSavings.costUsd),
+                    amount: formatMoneyExact(lastTurnSavings.costUsd),
                   })}
                 </span>
               ) : null}
               {totals.totalCostUsd > 0 ? (
                 <span className="agent-session-savings-cost">
                   {t("{amount} session cost", {
-                    amount: formatUsd(totals.totalCostUsd),
+                    amount: formatMoneyExact(totals.totalCostUsd),
                   })}
                 </span>
               ) : null}

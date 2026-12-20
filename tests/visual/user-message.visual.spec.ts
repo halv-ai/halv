@@ -380,3 +380,43 @@ test("a click outside the large image gives the focus back, so Enter does not de
   expect(await toolDecisions(page)).toEqual([]);
   await expect(approve).toBeEnabled();
 });
+
+// The message header kept "You" and "7h ago" in every language (QA of #369).
+// This reply names its model; a reply without one gets "Assistant", whose
+// catalog value the unit tests check.
+for (const expected of [
+  { locale: "pt-BR", intl: "pt-BR", you: "Você" },
+  { locale: "es", intl: "es-ES", you: "Tú" },
+  { locale: "de", intl: "de-DE", you: "Du" },
+  { locale: "ja", intl: "ja-JP", you: "あなた" },
+] as const) {
+  test(`the message header reads in the app locale (${expected.locale})`, async ({ page }, testInfo) => {
+    await openConversation(page);
+    const question = message(page, "What should a first-run checklist prioritize?");
+    const reply = message(page, "Prioritize live prerequisites in order");
+    await expect(question).toContainText("You");
+    for (const article of [question, reply]) {
+      await expect(article.locator("time").first()).toHaveText(/^\d+(m|h|d|w|mo|y) ago$/);
+    }
+    const createdAt = (await reply.locator("time").first().getAttribute("datetime"))!;
+    await page.evaluate(async (locale) => {
+      const path = "/src/i18n/runtime.tsx";
+      const { setActiveLocale } = (await import(path)) as typeof import("../../src/i18n/runtime");
+      setActiveLocale(locale);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, expected.locale);
+    const shown = await page.evaluate(async ({ createdAt, intl }) => {
+      const path = "/src/format.ts";
+      const { formatRelativeTimeIn } = (await import(path)) as typeof import("../../src/format");
+      return formatRelativeTimeIn(createdAt, intl);
+    }, { createdAt, intl: expected.intl });
+    await expect(question.locator(".chat-turn-identity")).toHaveText(expected.you);
+    await expect(reply.locator("time").first()).toHaveText(shown!);
+    for (const article of [question, reply]) {
+      await expect(article.locator("time").first()).not.toHaveText(/\bago\b|just now/);
+    }
+    const path = testInfo.outputPath(`message-header-${expected.locale}.png`);
+    await question.locator("..").screenshot({ path, animations: "disabled" });
+    await testInfo.attach(`message header (${expected.locale})`, { path, contentType: "image/png" });
+  });
+}
