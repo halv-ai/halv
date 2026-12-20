@@ -272,13 +272,27 @@ fn needs_approval(relative: &Path) -> bool {
     let names = relative
         .components()
         .filter_map(|c| match c {
-            Component::Normal(name) => Some(fold_name(&name.to_string_lossy())),
+            Component::Normal(name) => Some(fold_name(stream_owner(&name.to_string_lossy()))),
             _ => None,
         })
         .collect::<Vec<_>>();
     let is = |name: &str, list: &[&str]| list.contains(&name);
     names.iter().any(|name| is(name, ANYWHERE))
         || names.first().is_some_and(|name| is(name, TOP_LEVEL))
+}
+
+/// NTFS opens `name:stream` and `name::$DATA` as a stream of `name`, so only
+/// the part before the first colon names the file being written.
+fn stream_owner(name: &str) -> &str {
+    name.split(':').next().unwrap_or(name)
+}
+
+/// A colon past the drive letter names an NTFS alternate data stream, which
+/// would write somewhere other than the file the agent named. The whole string
+/// is checked: on Windows `a:hidden` parses as the drive `A:`, so no component
+/// would hold the colon. A path relative to the project never has a drive.
+fn names_ntfs_stream(relative: &Path) -> bool {
+    relative.as_os_str().to_string_lossy().contains(':')
 }
 
 /// A file name as a case-insensitive file system may match it. APFS and NTFS
@@ -361,6 +375,12 @@ impl State {
         if self.session.is_none() || params["sessionId"].as_str() != self.session.as_deref() {
             return Err(FsError::new(INVALID_PARAMS, "Unknown session."));
         }
+        if !self.fs_switch.load(Ordering::Relaxed) {
+            return Err(FsError::new(
+                INVALID_REQUEST,
+                "File access for ACP agents was turned off in Halv.",
+            ));
+        }
         if method == "fs/read_text_file" {
             return read_text_file(&self.cwd, params);
         }
@@ -380,6 +400,12 @@ impl State {
             return Err(FsError::new(
                 INVALID_PARAMS,
                 "The user did not approve this write.",
+            ));
+        }
+        if cfg!(windows) && names_ntfs_stream(relative) {
+            return Err(FsError::new(
+                INVALID_PARAMS,
+                "The path must not name an NTFS stream (':').",
             ));
         }
         if path.is_dir() {
@@ -409,14 +435,7 @@ impl State {
                 } else if self.client_fs
                     && (method == "fs/read_text_file" || method == "fs/write_text_file")
                 {
-                    let result = if self.fs_switch.load(Ordering::Relaxed) {
-                        self.file_request(method, params, out)
-                    } else {
-                        Err(FsError::new(
-                            INVALID_REQUEST,
-                            "File access for ACP agents was turned off in Halv.",
-                        ))
-                    };
+                    let result = self.file_request(method, params, out);
                     match result {
                         Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
                         Err(FsError { code, message }) => {
@@ -876,6 +895,11 @@ mod tests {
             ".pre-commit-conﬁg.yaml",
             "lefthook.yml",
             ".lefthook/pre-commit/run.sh",
+            ".mcp.json::$DATA",
+            "sub/.mcp.json:hidden",
+            ".vscode/tasks.json:x",
+            ".git:foo/config",
+            ".ENVRC:$DATA",
         ] {
             let path = base.join("project").join(relative);
             let (reply, events) = call(
@@ -993,6 +1017,69 @@ mod tests {
             assert_eq!(fold_name(name), folded, "{name}");
         }
         assert!(!needs_approval(Path::new("docs/.cursor/notes.md")));
+    }
+
+    #[test]
+    fn a_colon_names_an_ntfs_stream_of_the_name_before_it() {
+        for (name, owner) in [
+            (".mcp.json::$DATA", ".mcp.json"),
+            ("tasks.json:x", "tasks.json"),
+            (".git:foo", ".git"),
+            ("plain.txt", "plain.txt"),
+        ] {
+            assert_eq!(stream_owner(name), owner, "{name}");
+        }
+        for relative in [
+            "notes.txt:hidden",
+            "docs/a:b/c.md",
+            "src/main.rs::$DATA",
+            "a:hidden",
+        ] {
+            assert!(names_ntfs_stream(Path::new(relative)), "{relative}");
+        }
+        assert!(!names_ntfs_stream(Path::new("docs/notes.txt")));
+    }
+
+    #[test]
+    fn a_stopped_flag_still_checks_the_session_first() {
+        let base = project("flag-session");
+        let mut state = fs_session(&base, true, CanonicalMode::SkipAll);
+        let switch = flag(false);
+        let AdapterState::Acp(inner) = &mut state else {
+            unreachable!()
+        };
+        inner.fs_switch = switch;
+        let file = base.join("project/src/main.rs");
+        let (reply, _) = call(
+            &mut state,
+            "fs/read_text_file",
+            json!({"sessionId":"other","path":file}),
+        );
+        assert_eq!(error_code(&reply), INVALID_PARAMS, "{reply}");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn writes_to_an_ntfs_stream_are_refused_anywhere() {
+        let base = project("ntfs-stream");
+        let mut state = fs_session(&base, true, CanonicalMode::SkipAll);
+        let file = base.join("project/src/main.rs");
+        // `a:hidden` is a stream of a root file `a`; as a relative path,
+        // Windows reads it as the drive `A:`.
+        for relative in ["src/main.rs:hidden", "a:hidden"] {
+            let stream = base.join("project").join(relative);
+            let (reply, events) = call(
+                &mut state,
+                "fs/write_text_file",
+                json!({"sessionId":"abc","path":stream,"content":"x"}),
+            );
+            assert_eq!(error_code(&reply), INVALID_PARAMS, "{relative}: {reply}");
+            assert!(events.is_empty(), "{relative}");
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), MAIN_RS);
+        assert!(!base.join("project/a").exists());
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
