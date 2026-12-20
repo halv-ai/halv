@@ -29,6 +29,7 @@ export function conversationUsesAgentSurface(
 export function agentKindForBackend(
   backend: AgentBackend | null | undefined,
 ): AgentKind | null {
+  if (backend === "acp_session") return "acp";
   if (backend === "claude_session") return "claude";
   if (backend === "codex_session") return "codex";
   if (backend === "kimi_session") return "kimi";
@@ -45,7 +46,8 @@ export function terminalBackendForConversation(
   modelBackend: AgentBackend | null,
 ): AgentBackend | null {
   if (!conversation || conversation.mode === "agent") return null;
-  return conversation.agentBackend ?? modelBackend;
+  const backend = conversation.agentBackend ?? modelBackend;
+  return backend === "acp_session" ? null : backend;
 }
 
 export function conversationDisplayTitle(

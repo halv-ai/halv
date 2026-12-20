@@ -6,6 +6,7 @@
 export type AgentGlyphKind = string | "chat" | null;
 
 const AGENT_LETTERS: Record<string, string> = {
+  acp: "Ac",
   antigravity: "A",
   gemini: "Ge",
   grok: "Gr",

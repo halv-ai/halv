@@ -1831,6 +1831,7 @@ enum ConversationBackendRoute {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ConversationAgentBackend {
+    Acp,
     Claude,
     Codex,
     Kimi,
@@ -1850,6 +1851,7 @@ impl ConversationAgentBackend {
         match value {
             "claude_session" => Some(Self::Claude),
             "codex_session" => Some(Self::Codex),
+            "acp_session" => Some(Self::Acp),
             "kimi_session" => Some(Self::Kimi),
             "zai_session" => Some(Self::Zai),
             "grok_session" => Some(Self::Grok),
@@ -1861,6 +1863,7 @@ impl ConversationAgentBackend {
         match self {
             Self::Claude => "claude_session",
             Self::Codex => "codex_session",
+            Self::Acp => "acp_session",
             Self::Kimi => "kimi_session",
             Self::Zai => "zai_session",
             Self::Grok => "grok_session",
@@ -1872,6 +1875,7 @@ impl ConversationAgentBackend {
         match self {
             Self::Claude => agent_sessions::claude_conversation_model(model),
             Self::Codex => bare.starts_with("gpt-").then_some(bare),
+            Self::Acp => (model == "acp").then_some(model),
             Self::Kimi => (bare == "kimi-for-coding").then_some(bare),
             Self::Zai | Self::Grok => matches!(bare, "sonnet" | "opus" | "haiku").then_some(bare),
         }
@@ -1881,6 +1885,7 @@ impl ConversationAgentBackend {
         match self {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex CLI",
+            Self::Acp => "ACP agent (experimental)",
             Self::Kimi => "Kimi Code",
             Self::Zai => "GLM Coding Plan",
             Self::Grok => "Grok",
@@ -1942,7 +1947,7 @@ fn conversation_backend_route(
             })
         }
         Some("claude_session") => Ok(ConversationBackendRoute::Native),
-        Some("codex_session" | "kimi_session" | "zai_session" | "grok_session") => {
+        Some("acp_session" | "codex_session" | "kimi_session" | "zai_session" | "grok_session") => {
             Ok(ConversationBackendRoute::Native)
         }
         Some(backend) => Err(format!(
@@ -2251,6 +2256,7 @@ pub async fn chat_send(
                     | AgentKind::Codex
                     | AgentKind::Gemini
                     | AgentKind::Grok
+                    | AgentKind::Acp
                     | AgentKind::Kimi
                     | AgentKind::Zai => None,
                 },
@@ -2404,6 +2410,9 @@ fn conversation_agent_lane(
             AgentKind::Codex,
             SessionLane::CodexChatGpt { proxied: true },
         )),
+        ConversationAgentBackend::Acp => {
+            Ok((AgentKind::Acp, SessionLane::Custom { env: Vec::new() }))
+        }
         ConversationAgentBackend::Kimi => {
             let Some(profile_id) =
                 conversation_profile_id(storage, conversation_id, "moonshot", false)?
@@ -3068,6 +3077,7 @@ pub async fn chat_regenerate(
                 | AgentKind::Codex
                 | AgentKind::Gemini
                 | AgentKind::Grok
+                | AgentKind::Acp
                 | AgentKind::Kimi
                 | AgentKind::Zai => None,
             },
@@ -14172,6 +14182,7 @@ mod tests {
     #[test]
     fn additional_agent_backends_route_and_switch_back_to_native() {
         let cases = [
+            ("acp_session", "acp", ConversationAgentBackend::Acp),
             ("codex_session", "gpt-5.5", ConversationAgentBackend::Codex),
             (
                 "kimi_session",

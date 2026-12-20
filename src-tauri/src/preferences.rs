@@ -105,6 +105,7 @@ impl WorkerLanePreference {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentPreferences {
+    pub acp_command: String,
     pub subagent_concurrency_limit: Option<usize>,
     pub completion_notifications: CompletionNotificationMode,
     pub permission_notifications: bool,
@@ -195,6 +196,7 @@ impl Default for AgentPreferences {
             claude_subscription_proxy: false,
             memories_enabled: true,
             task_routing: true,
+            acp_command: String::new(),
             worker_lane: WorkerLanePreference::Auto,
             routing_tier_agents: TierAgentAssignments::default(),
             workflow_routing: true,
@@ -538,6 +540,20 @@ impl PreferencesManager {
         next.show_dot_shortcut = show_dot_shortcut;
         self.write_preferences(&next)
             .map_err(|error| error.to_string())?;
+        *current = next.clone();
+        Ok(next)
+    }
+
+    pub fn set_acp_command(&self, acp_command: String) -> Result<AgentPreferences, String> {
+        let mut current = self
+            .preferences
+            .write()
+            .map_err(|_| "Preferences lock is poisoned".to_string())?;
+        let mut next = current.clone();
+        next.acp_command = acp_command;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
+        crate::agent_sessions::acp::configure(&next.acp_command);
         *current = next.clone();
         Ok(next)
     }
@@ -1134,6 +1150,14 @@ pub fn preferences_set_show_dot_shortcut(
     show_dot_shortcut: bool,
 ) -> Result<AgentPreferences, String> {
     manager.set_show_dot_shortcut(show_dot_shortcut)
+}
+
+#[tauri::command]
+pub fn preferences_set_acp_command(
+    manager: tauri::State<'_, PreferencesManager>,
+    acp_command: String,
+) -> Result<AgentPreferences, String> {
+    manager.set_acp_command(acp_command)
 }
 
 #[tauri::command]

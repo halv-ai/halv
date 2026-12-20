@@ -1772,6 +1772,9 @@ export class FixtureTransport implements Transport {
       case "preferences_set_task_routing":
         this.preferences.taskRouting = Boolean(args.taskRouting);
         return clone(this.preferences);
+      case "preferences_set_acp_command":
+        this.preferences.acpCommand = String(args.acpCommand);
+        return clone(this.preferences);
       case "preferences_set_worker_lane":
         this.preferences.workerLane =
           args.workerLane as AppPreferences["workerLane"];
@@ -4379,7 +4382,7 @@ export class FixtureTransport implements Transport {
       : requestedModel;
     const persistRoute = (row: ConversationSummary) => {
       // Keep the older fixture routes for sends without an explicit account.
-      if (sessionBackend && (accountId !== null || isHandoff)) {
+      if (sessionBackend && (accountId !== null || isHandoff || requestedBackend === "acp_session")) {
         row.agentBackend = requestedBackend as ConversationSummary["agentBackend"];
         row.agentSessionModel = model;
       }
@@ -4710,6 +4713,14 @@ export class FixtureTransport implements Transport {
 
   private scheduleStream(task: ActiveStream) {
     const conversationId = task.conversationId;
+    if (this.requireConversation(conversationId).agentBackend === "acp_session") {
+      this.schedule(task, 100, () => this.emitTextDelta(task, "The project uses **TypeScript** "));
+      this.schedule(task, 300, () => this.emitTextDelta(task, "and **Rust**.\n\n"));
+      this.schedule(task, 550, () => this.emitTextDelta(task,
+        "The ACP agent asked for permission to run npm test. Halv does not grant permissions to ACP agents yet, so the request was declined."));
+      this.scheduleStreamCompletion(task, 750);
+      return;
+    }
     this.schedule(task, 120, () =>
       this.emitChatDelta({
         conversationId,
@@ -4783,7 +4794,12 @@ export class FixtureTransport implements Transport {
         "The streamed Markdown, tool lifecycle, diff summary, and usage footer all use the production rendering path.",
       ),
     );
-    this.schedule(task, 3_050, async () => {
+    this.scheduleStreamCompletion(task, 3_050);
+  }
+
+  private scheduleStreamCompletion(task: ActiveStream, delay: number) {
+    const conversationId = task.conversationId;
+    this.schedule(task, delay, async () => {
       task.persistHandoff?.();
       const rows = (this.state.messages[conversationId] ??= []);
       rows.push({
@@ -5558,6 +5574,7 @@ export const fixtureCommandHandlers: Record<
   preferences_set_ponytail: routeFixtureCommand("preferences_set_ponytail"),
   preferences_set_subagent_concurrency_limit: routeFixtureCommand("preferences_set_subagent_concurrency_limit"),
   preferences_set_task_routing: routeFixtureCommand("preferences_set_task_routing"),
+  preferences_set_acp_command: routeFixtureCommand("preferences_set_acp_command"),
   preferences_set_worker_lane: routeFixtureCommand("preferences_set_worker_lane"),
   preferences_set_workflow_routing: routeFixtureCommand("preferences_set_workflow_routing"),
   preferences_set_brief_sharing: routeFixtureCommand("preferences_set_brief_sharing"),

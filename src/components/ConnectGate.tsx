@@ -11,7 +11,7 @@ import {
   launchAgentLogin,
   probeForAgent,
   type AgentBinaryProbe,
-  type AgentKind,
+  type AgentKind as SessionAgentKind,
   type AgentSessionLaneOptions,
   type AgentSessionProbe,
 } from "../agentSessions";
@@ -63,6 +63,8 @@ type ConnectGateProps = {
 // time, so a shorter frontend timer would cancel a login that can still
 // succeed.
 const OAUTH_LOGIN_TIMEOUT_MS = 300_000;
+
+type AgentKind = Exclude<SessionAgentKind, "acp">;
 
 const agentRows: Array<{
   agentKind: AgentKind;

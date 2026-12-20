@@ -272,6 +272,7 @@ main plugins_install_local
 main plugins_set_enabled
 main plugins_uninstall
 main preferences_get
+main preferences_set_acp_command
 main preferences_set_analytics_consent
 main preferences_set_analytics_enabled
 main preferences_set_brief_sharing

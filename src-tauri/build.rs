@@ -129,6 +129,7 @@ const APP_COMMANDS: &[&str] = &[
     "preferences_set_headroom_enabled",
     "preferences_set_memories_enabled",
     "preferences_set_task_routing",
+    "preferences_set_acp_command",
     "preferences_set_worker_lane",
     "preferences_set_workflow_routing",
     "preferences_set_brief_sharing",

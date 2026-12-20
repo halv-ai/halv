@@ -328,6 +328,7 @@ fn stop_child(child: &mut Child) {
 }
 
 pub(super) enum AdapterState {
+    Acp(super::acp::State),
     Claude(claude::ClaudeAdapterState),
     Codex(codex::CodexAdapterState),
     Google(google::GoogleAdapterState),
@@ -343,11 +344,12 @@ impl AdapterState {
     }
 
     pub(super) fn has_init_timeout(&self) -> bool {
-        matches!(self, Self::Codex(state) if state.init.is_some())
+        matches!(self, Self::Acp(_)) || matches!(self, Self::Codex(state) if state.init.is_some())
     }
 
     pub(super) fn begin_init_flush(&mut self) -> bool {
         match self {
+            Self::Acp(state) => state.init.begin_flush(),
             Self::Codex(state) => state.begin_init_flush(),
             Self::Claude(_) | Self::Google(_) | Self::Kimi(_) => true,
         }
@@ -361,12 +363,16 @@ impl AdapterState {
 
     pub(super) fn next_queued_message(&mut self) -> Option<String> {
         match self {
+            Self::Acp(state) => state.init.next_queued_message(),
             Self::Codex(state) => state.next_queued_message(),
             Self::Claude(_) | Self::Google(_) | Self::Kimi(_) => None,
         }
     }
 
     pub(super) fn mark_init_failed(&mut self) {
+        if let Self::Acp(state) = self {
+            state.init.mark_failed();
+        }
         if let Self::Codex(state) = self {
             state.mark_init_failed();
         }
@@ -374,6 +380,7 @@ impl AdapterState {
 
     pub(super) fn init_started_at(&self) -> Option<Instant> {
         match self {
+            Self::Acp(state) => Some(state.init.started_at),
             Self::Codex(state) => state.init_started_at(),
             Self::Claude(_) | Self::Google(_) | Self::Kimi(_) => None,
         }
@@ -381,6 +388,7 @@ impl AdapterState {
 
     pub(super) fn init_timeout(&mut self, now: Instant) -> Option<super::CodexInitTimeout> {
         match self {
+            Self::Acp(state) => state.init.timeout(now),
             Self::Codex(state) => state.init_timeout(now),
             Self::Claude(_) | Self::Google(_) | Self::Kimi(_) => None,
         }
@@ -417,7 +425,7 @@ impl AdapterState {
     pub(super) fn pending_permissions_empty(&self) -> bool {
         match self {
             Self::Codex(state) => state.pending_permissions.is_empty(),
-            Self::Claude(_) | Self::Google(_) | Self::Kimi(_) => true,
+            Self::Acp(_) | Self::Claude(_) | Self::Google(_) | Self::Kimi(_) => true,
         }
     }
 
@@ -449,7 +457,7 @@ impl AdapterState {
     pub(super) fn active_turn_id(&self) -> Option<&str> {
         match self {
             Self::Codex(state) => state.active_turn_id.as_deref(),
-            Self::Claude(_) | Self::Google(_) | Self::Kimi(_) => None,
+            Self::Acp(_) | Self::Claude(_) | Self::Google(_) | Self::Kimi(_) => None,
         }
     }
 }

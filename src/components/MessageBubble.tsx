@@ -436,6 +436,7 @@ function TurnActions({ getActions, label }: {
 }
 
 function turnGlyphKind(model?: string | null) {
+  if (model === "acp") return "acp";
   const id = model?.toLowerCase() ?? "";
   if (/^(claude|sonnet|opus|haiku)\b/.test(id)) return "claude";
   if (/^(codex|gpt|o[134])\b/.test(id)) return "codex";

@@ -680,7 +680,11 @@ impl AgentAdapter for ClaudeAdapter {
             (_, CanonicalMode::Never) => vec!["--permission-mode", "dontAsk"],
             (_, CanonicalMode::SkipAll) => vec!["--dangerously-skip-permissions"],
             (
-                AgentKind::Antigravity | AgentKind::Codex | AgentKind::Gemini | AgentKind::Kimi,
+                AgentKind::Acp
+                | AgentKind::Antigravity
+                | AgentKind::Codex
+                | AgentKind::Gemini
+                | AgentKind::Kimi,
                 _,
             ) => return Err("Claude adapter received an incompatible agent kind".to_string()),
         };
@@ -699,7 +703,11 @@ impl AgentAdapter for ClaudeAdapter {
             AgentKind::Grok => {
                 Err("Grok does not use a CLI login. Add a Grok (xAI) API key profile.".to_string())
             }
-            AgentKind::Antigravity | AgentKind::Codex | AgentKind::Gemini | AgentKind::Kimi => {
+            AgentKind::Acp
+            | AgentKind::Antigravity
+            | AgentKind::Codex
+            | AgentKind::Gemini
+            | AgentKind::Kimi => {
                 Err("Claude adapter received an incompatible agent kind".to_string())
             }
         }

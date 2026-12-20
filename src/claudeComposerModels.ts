@@ -146,6 +146,12 @@ export function grokLaneAvailable(
   );
 }
 
+export function withAcpChatModel(models: ChatModel[], label?: string): ChatModel[] {
+  const catalog = models.filter((model) => model.agentBackend !== "acp_session");
+  if (label) catalog.push(sessionModel("acp", label, "acp_session", "ACP", ""));
+  return catalog;
+}
+
 export function composerModelsWithAgentSessions(
   nativeModels: ChatModel[],
   options: AgentSessionLaneOptions,
@@ -254,8 +260,8 @@ export function visibleComposerModels(
   }
   return availableModels.filter(
     (model) =>
-      model.agentBackend != null ||
-      agentBackendForModel(model, true) !== "codex_session",
+      (!options.inTerminal || model.agentBackend !== "acp_session") &&
+      (model.agentBackend != null || agentBackendForModel(model, true) !== "codex_session"),
   );
 }
 

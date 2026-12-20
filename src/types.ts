@@ -240,6 +240,7 @@ export type AnalyticsAttribution = { downloadId: string | null };
 export type BriefSharing = "unset" | "allowed" | "declined";
 
 export type AppPreferences = {
+  acpCommand?: string;
   subagentConcurrencyLimit: number | null;
   completionNotifications: "never" | "background" | "always";
   permissionNotifications: boolean;
@@ -384,6 +385,7 @@ export interface ProfileCooldown {
 }
 
 export type AgentBackend =
+  | "acp_session"
   | "claude_session"
   | "codex_session"
   | "kimi_session"
@@ -1304,6 +1306,7 @@ export type TerminalSession = {
   pid: number;
   executionProfile: "full_access";
   agentKind?:
+    | "acp"
     | "antigravity"
     | "claude"
     | "codex"

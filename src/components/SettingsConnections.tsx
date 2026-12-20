@@ -82,6 +82,8 @@ export function SettingsConnections(props: Props) {
     codex: t("Use your ChatGPT subscription in Codex terminals."),
     gemini: t("Use your Google account in Gemini CLI terminals."),
   };
+  const { acpProvider } = useSyncExternalStore(featureFlagStore.subscribe, featureFlagStore.getSnapshot, featureFlagStore.getSnapshot);
+  const [acpCommand, setAcpCommand] = useState<string | null>(null);
   const [probe, setProbe] = useState<AgentSessionProbe | null>(null);
   const [lanes, setLanes] = useState<AgentSessionLaneOptions>([]);
   const [loading, setLoading] = useState(true);
@@ -102,6 +104,7 @@ export function SettingsConnections(props: Props) {
     try {
       const [nextProbe, nextLanes, preferences] = await Promise.all([probeAgentSessions(), listAgentSessionLaneOptions(), ipc.preferences.get()]);
       setShortcutOverrides(preferences.keyboardShortcuts);
+      setAcpCommand(preferences.acpCommand ?? "");
       setProbe(nextProbe);
       setLanes(nextLanes);
       setError(null);
@@ -228,6 +231,31 @@ export function SettingsConnections(props: Props) {
       </div>
       <p className="text-xs leading-5 text-content-muted">{t("Your AI subscriptions are separate from your Halv plan.")}</p>
       <AccountSwitchSettings account={props.account} onAccountStatusChange={props.onAccountStatusChange} onHalvSignIn={props.onHalvSignIn} />
+      {acpProvider && acpCommand !== null ? (
+        <div className="space-y-2 text-sm">
+          <label className="block font-medium text-content-primary" htmlFor="acp-command">{t("ACP agent command")}</label>
+          <input
+            id="acp-command"
+            className="w-full rounded-lg border border-surface-border bg-transparent px-3 py-2 font-mono text-sm"
+            aria-describedby="acp-help"
+            placeholder="gemini --experimental-acp"
+            spellCheck={false}
+            value={acpCommand}
+            onChange={(event) => setAcpCommand(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (ignoreHeldActivation(event)) return;
+              if (event.key === "Enter") event.currentTarget.blur();
+            }}
+            onBlur={() => {
+              void ipc.preferences.setAcpCommand({ acpCommand }).then(() => {
+                setError(null);
+                props.onConnectionsChanged();
+              }).catch((cause) => setError(String(cause)));
+            }}
+          />
+          <p id="acp-help" className="text-xs text-content-muted">{t("Halv starts this command and talks to it over the Agent Client Protocol.")}</p>
+        </div>
+      ) : null}
       <TerminalAutoContinueSetting />
       {installer.progress ? <p className="text-xs text-content-muted" role="status">{installer.progress.line}</p> : null}
       {error || installer.error ? <p className="text-xs text-danger" role="alert">{error || installer.error?.message}</p> : null}

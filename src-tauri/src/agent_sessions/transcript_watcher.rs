@@ -39,7 +39,11 @@ impl TranscriptKind {
             AgentKind::Claude => Some(Self::Claude),
             AgentKind::Codex => Some(Self::Codex),
             AgentKind::Gemini => Some(Self::Gemini),
-            AgentKind::Antigravity | AgentKind::Grok | AgentKind::Kimi | AgentKind::Zai => None,
+            AgentKind::Acp
+            | AgentKind::Antigravity
+            | AgentKind::Grok
+            | AgentKind::Kimi
+            | AgentKind::Zai => None,
         }
     }
 }
