@@ -486,6 +486,12 @@ mod tests {
             (7, String::new(), "The halv command line is turned off. Run /labs-halv-cli in Halv’s command palette to turn it on.\n".into())
         );
         drop(lock);
+        // A child forked by a parallel test holds the inherited lock fd until it execs.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app_running(&dir.0) {
+            assert!(Instant::now() < deadline, "app lock was never released");
+            thread::yield_now();
+        }
         assert_eq!(
             invoke(&dir.0, &["panes"]),
             (
