@@ -1,5 +1,6 @@
 import { canReference, conversationContext, referencedText, textWithoutReferences } from "./conversationMentions";
 import { DotPanel } from "./components/DotPanel";
+import { afterAcpSave, chatBannerMessage, liveAcpSessions } from "./acpConversation";
 import { stopTerminalSessionForTabClose } from "./terminalClose";
 import { dismissSignInTerminal } from "./signInTerminal";
 import {
@@ -1651,7 +1652,7 @@ function App() {
   const chatError =
     chatBanner.visit === chatVisitRef.current.visit &&
     chatVisitRef.current.key === visibleChatView
-      ? chatBanner.message
+      ? chatBannerMessage(chatBanner.message, messages[messages.length - 1])
       : null;
 
   function resetChatVisit(key: string) {
@@ -3157,6 +3158,13 @@ function App() {
       // A shell tab has no agent to park.
       if (handle) await handle.closeAll({ park: parsed.kind === "conversation" });
       else await stopOwnedSessions(owns);
+      if (parsed.kind === "conversation") {
+        const conversation = conversationsRef.current.find((item) => item.id === parsed.id);
+        if (conversation?.agentBackend === "acp_session" || conversation?.model === "acp") {
+          const sessions = liveAcpSessions(await ipc.agent.sessionList(), parsed.id);
+          await Promise.all(sessions.map(({ id }) => agentSessionStore.kill(id)));
+        }
+      }
     } catch (error) {
       setTabCloseError(t("The tab could not close: {error}", { error: errorMessage(error) }));
       return false;
@@ -5983,7 +5991,14 @@ function App() {
 
   // Settings > AI connections can connect an agent (Connect, Install &
   // connect, Add account, Sign in to account), so the models reload too.
-  function refreshCredentialProfilesAfterSettingsChange() {
+  function refreshCredentialProfilesAfterSettingsChange(acpCommand?: string) {
+    if (acpCommand?.trim()) {
+      setTabCloseError((message) => afterAcpSave(message, acpHint, acpCommand));
+      setChatBanner((banner) => ({
+        ...banner,
+        message: afterAcpSave(banner.message, acpHint, acpCommand),
+      }));
+    }
     void Promise.all([refreshConnectGateAndModels(), loadConversations()]).catch(
       () => undefined,
     );

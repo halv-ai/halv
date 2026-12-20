@@ -16,7 +16,7 @@ import type {
   WorkflowMode,
 } from "./types";
 import { isThemePreference, type ThemePreference } from "./theme";
-import { featureFlagStore, type FeatureFlagName } from "./featureFlags";
+import { ACP_PROVIDER_DESCRIPTION, featureFlagStore, type FeatureFlagName } from "./featureFlags";
 import { mobileConnectStore } from "./mobileConnect";
 
 export type CommandCategory =
@@ -952,7 +952,7 @@ export const commandRegistry: CommandRegistryEntry[] = [
     id: "labs.acp_provider",
     name: "labs-acp-provider",
     argsHint: "",
-    description: "Turn the experimental ACP agent on or off.",
+    description: ACP_PROVIDER_DESCRIPTION,
     category: "Labs",
     keywords: ["labs", "experimental", "acp", "agent"],
     handler() {
@@ -1021,8 +1021,8 @@ export function commandDescriptionLabel(
   t: Translate,
 ) {
   switch (command.description) {
-    case "Turn the experimental ACP agent on or off.":
-      return t("Turn the experimental ACP agent on or off.");
+    case ACP_PROVIDER_DESCRIPTION:
+      return t("Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.");
     case "Set or clear the standing goal for this conversation.":
       return t("Set or clear the standing goal for this conversation.");
     case "Start a fresh conversation.":

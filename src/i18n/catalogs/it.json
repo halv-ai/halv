@@ -1611,7 +1611,7 @@
   "Theme name": "Nome del tema",
   "Turn agent notifications on your phone on or off.": "Attiva o disattiva le notifiche degli agenti sul telefono.",
   "Turn custom themes on or off.": "Attiva o disattiva i temi personalizzati.",
-  "Turn the experimental ACP agent on or off.": "Attiva o disattiva l’agente ACP sperimentale.",
+  "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.": "Attiva o disattiva l’agente ACP sperimentale. Halv rifiuta solo quando l’agente chiede il permesso e, in modalità predefinita, l’agente esegue alcuni comandi senza chiedere.",
   "Undo rewind": "Annulla",
   "Untitled session": "Sessione senza titolo",
   "Set the composer text aside to restore it later.": "Metti da parte il testo del compositore per ripristinarlo in seguito.",

@@ -39,6 +39,9 @@ export interface LabsFeatureFlag extends FeatureFlagCommon {
 
 export type FeatureFlagDefinition = ShippedFeatureFlag | LabsFeatureFlag;
 
+export const ACP_PROVIDER_DESCRIPTION =
+  "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.";
+
 export const FEATURE_FLAG_REGISTRY = Object.freeze({
   projectTree: {
     stage: "shipped",

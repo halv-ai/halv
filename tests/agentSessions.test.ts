@@ -1,3 +1,4 @@
+import { liveAcpSessions } from "../src/acpConversation.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -89,6 +90,18 @@ const session: AgentSession = {
   lastActiveAt: "2026-08-16T12:00:00Z",
   exitCode: null,
 };
+
+test("closing an ACP conversation targets only its live GUI sessions", () => {
+  const acp: AgentSession = { ...session, conversationId: "a", agentKind: "acp", laneKind: "custom" };
+  assert.deepEqual(liveAcpSessions([
+    acp,
+    { ...acp, agentKind: "codex" },
+    { ...acp, conversationId: "b" },
+    { ...acp, mode: "terminal_embedded" },
+    { ...acp, status: "exited" },
+    { ...acp, status: "failed" },
+  ], "a"), [acp]);
+});
 
 const laneOptions: AgentSessionLaneOptions = [
   {

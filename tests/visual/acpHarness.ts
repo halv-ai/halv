@@ -35,8 +35,10 @@ export async function answerInAcpChat(page: Page) {
     return (await api.invoke("preferences_get")).acpCommand;
   })).toBe("gemini --experimental-acp");
   await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByText("Set the ACP agent command in Settings → AI connections.")).toHaveCount(0);
   await (await showChoice(page)).click();
   const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect(box).toHaveAttribute("placeholder", /^Describe a task for /);
   await box.fill("What languages does this project use? Run the tests if you can.");
   await box.press("Enter");
   await expect(page.getByText("The project uses TypeScript and Rust.")).toBeVisible();

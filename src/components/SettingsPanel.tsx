@@ -145,7 +145,7 @@ type SettingsPanelProps = {
   onRestartSidecar: () => Promise<void>;
   onInstallHeadroom: () => Promise<SidecarStatus>;
   onUpdateHeadroom: () => Promise<SidecarStatus>;
-  onCredentialProfilesChanged: () => void;
+  onCredentialProfilesChanged: (acpCommand?: string) => void;
   // A sign-in in Connections closed its login terminal.
   onTerminalSessionsChanged?: () => void;
   credentialProfilesFocusSignal?: number;

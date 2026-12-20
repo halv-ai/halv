@@ -38,6 +38,7 @@ import {
 } from "../claudeComposerModels";
 import {
   composerModeAccessLabel,
+  usesChatPlaceholder,
   composerPrimaryAction,
   type ComposerInputRoute,
   type ComposerPrimaryAction,
@@ -274,6 +275,7 @@ function composerModeAccessLabelTranslated(chatMode: ChatMode, t: Translate) {
 }
 
 function composerPlaceholderLabel(
+  model: string,
   workflowMode: WorkflowMode,
   chatMode: ChatMode,
   projectName: string | null,
@@ -286,7 +288,7 @@ function composerPlaceholderLabel(
         })
       : t("Describe what to plan — no changes will be made");
   }
-  if (chatMode === "chat") {
+  if (usesChatPlaceholder(chatMode, model)) {
     return projectName
       ? t("Ask about {project} — switch to Agent to use tools", {
           project: projectName,
@@ -689,6 +691,7 @@ export function ChatComposer({
   const placeholder = shellMode
     ? shellPresentation.placeholder
     : composerPlaceholderLabel(
+        selectedModel,
         workflowMode,
         chatMode,
         currentProject?.name ?? null,

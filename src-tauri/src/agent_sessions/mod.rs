@@ -53,7 +53,7 @@ use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
+    process::{ChildStderr, ChildStdin, ChildStdout, Command},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc, Arc, Mutex, Weak,
@@ -2627,7 +2627,7 @@ struct ManagedAgentSession {
     codex_launch_home: Option<PathBuf>,
     permission_mode: String,
     writer: Mutex<Option<ProtocolWriter>>,
-    process: Mutex<Option<Child>>,
+    process: Mutex<Option<adapter::AdapterChild>>,
     stderr_output: Arc<Mutex<StderrTail>>,
     closing: AtomicBool,
     finishing: AtomicBool,
@@ -4303,6 +4303,19 @@ impl ManagedAgentSession {
             return Ok(snapshot);
         }
 
+        let had_process = self.request_kill()?;
+        if !had_process {
+            self.finish(app, Some(0), false);
+        } else if !self.process_waiter_spawned.load(Ordering::SeqCst) {
+            // No waiter thread exists. Reap the child here so it cannot
+            // stay a zombie, then finish the session.
+            stop_managed_child(self);
+            self.finish(app, None, false);
+        }
+        Ok(self.snapshot())
+    }
+
+    fn request_kill(&self) -> AgentSessionResult<bool> {
         self.closing.store(true, Ordering::SeqCst);
         self.writer
             .lock()
@@ -4323,15 +4336,7 @@ impl ManagedAgentSession {
                 None => false,
             }
         };
-        if !had_process {
-            self.finish(app, Some(0), false);
-        } else if !self.process_waiter_spawned.load(Ordering::SeqCst) {
-            // No waiter thread exists. Reap the child here so it cannot
-            // stay a zombie, then finish the session.
-            stop_managed_child(self);
-            self.finish(app, None, false);
-        }
-        Ok(self.snapshot())
+        Ok(had_process)
     }
 
     fn finish(&self, app: &AppHandle, exit_code: Option<i32>, failed_to_wait: bool) {
@@ -7226,7 +7231,7 @@ fn spawn_kimi_process_waiter(
     });
 }
 
-fn stop_unmanaged_child(child: &mut Child) {
+fn stop_unmanaged_child(child: &mut adapter::AdapterChild) {
     let _ = child.kill();
     let _ = child.wait();
 }
