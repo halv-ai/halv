@@ -13,6 +13,7 @@ mod browser;
 mod capability_tests;
 mod chat;
 mod checkpoints;
+pub mod cli;
 mod diagnostics;
 mod dot_webview;
 pub mod exec;
@@ -323,6 +324,9 @@ pub fn run() {
             main_window::app_hide_main_window,
             remote::remote_status,
             remote::remote_set_active,
+            cli::install::cli_install,
+            cli::install::cli_install_status,
+            cli::cli_set_enabled,
             remote::remote_set_attention,
             remote::remote_set_enabled,
             remote::remote_set_relay_url,
@@ -513,6 +517,8 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     app_update::setup(app.handle(), &app_data_dir);
     agent_status::start(app.handle(), &app_data_dir);
+    #[cfg(unix)]
+    app.manage(cli::ServerState::default());
     // The gateway stays inactive until the main window activates it (remote_set_active).
     app.manage(remote::RemoteManager::new(app.handle()));
     auth::profiles::ensure_default_credential_profiles(&app.state::<storage::Storage>());
@@ -566,6 +572,10 @@ pub(crate) fn run_exit_cleanup(app_handle: &tauri::AppHandle) {
     }
     if let Some(sidecar_manager) = app_handle.try_state::<sidecar::SidecarManager>() {
         sidecar_manager.shutdown();
+    }
+    #[cfg(unix)]
+    if let Some(server) = app_handle.try_state::<cli::ServerState>() {
+        server.stop();
     }
     // Close the host socket before the terminals stop. The phone then shows "desktop offline".
     if let Some(remote_manager) = app_handle.try_state::<remote::RemoteManager>() {

@@ -506,6 +506,7 @@ export type RemoteStatus = {
   pendingApproval: RemotePairingRequest | null;
 };
 export type RemoteSetActiveArgs = { active: boolean };
+export type CliInstallStatus = { supported: boolean; installed: boolean; path: string; onPath: boolean };
 export type RemoteSetAttentionArgs = { enabled: boolean };
 export type RemoteSetEnabledArgs = { enabled: boolean };
 export type RemoteSetRelayUrlArgs = { relayUrl: string | null };
@@ -921,6 +922,9 @@ export interface IpcContract {
   remote_pairing_respond: { args: RemotePairingRespondArgs; result: RemoteStatus };
   remote_pairing_start: { args: undefined; result: RemotePairing };
   remote_set_active: { args: RemoteSetActiveArgs; result: RemoteStatus };
+  cli_install: { args: undefined; result: CliInstallStatus };
+  cli_install_status: { args: undefined; result: CliInstallStatus };
+  cli_set_enabled: { args: { enabled: boolean }; result: void };
   remote_set_attention: { args: RemoteSetAttentionArgs; result: void };
   remote_set_enabled: { args: RemoteSetEnabledArgs; result: RemoteStatus };
   remote_set_relay_url: { args: RemoteSetRelayUrlArgs; result: RemoteStatus };
@@ -1285,6 +1289,9 @@ export const commandNames = [
   "remote_pairing_respond",
   "remote_pairing_start",
   "remote_set_active",
+  "cli_install",
+  "cli_install_status",
+  "cli_set_enabled",
   "remote_set_attention",
   "remote_set_enabled",
   "remote_set_relay_url",

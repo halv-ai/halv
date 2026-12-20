@@ -1378,6 +1378,9 @@ function App() {
     featureFlagStore.subscribe,
     featureFlagStore.getSnapshot,
   );
+  useEffect(() => {
+    void ipc.cli.setEnabled({ enabled: featureFlags.halvCli }).catch(() => undefined);
+  }, [featureFlags.halvCli]);
   const [themeLibrary, setThemeLibrary] = useState<ThemeLibrary>(() => readThemes(featureFlags.customThemes));
   const [themeSaveFailed, setThemeSaveFailed] = useState(false);
   const activeTheme = featureFlags.customThemes
