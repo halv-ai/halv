@@ -4104,6 +4104,9 @@ impl ManagedAgentSession {
         }
 
         self.prepare_savings_turn().await;
+        if self.adapter.kind() == AgentKind::Antigravity {
+            google::warm_antigravity_models().await;
+        }
         let resume_cli_session_id = self.snapshot().cli_session_id;
         let mut adapter_process = self.adapter.start_turn(
             &mut self
@@ -5541,6 +5544,9 @@ impl AgentSessionManager {
                             result = session_proxy_context(agent_kind, &lane, sidecar) => result?,
                         }
                     };
+                    if agent_kind == AgentKind::Antigravity {
+                        google::warm_antigravity_models().await;
+                    }
                     let session = self
                         .spawn_internal(
                             (*app).clone(),
@@ -8296,6 +8302,9 @@ impl SessionLauncher<'_> {
             }
             _ => req.resume_missing,
         };
+        if req.agent_kind == AgentKind::Antigravity {
+            google::warm_antigravity_models().await;
+        }
         let mut launch_spec = launch_spec(
             req.agent_kind,
             &req.lane,
