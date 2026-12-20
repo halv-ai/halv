@@ -960,6 +960,17 @@ export const commandRegistry: CommandRegistryEntry[] = [
     },
   },
   {
+    id: "labs.acp_client_fs",
+    name: "labs-acp-files",
+    argsHint: "",
+    description: "Turn file access for the experimental ACP agent on or off. It stays inside the project. On reaches new ACP sessions; off also stops running ones.",
+    category: "Labs",
+    keywords: ["labs", "experimental", "acp", "agent", "files", "read", "write"],
+    handler() {
+      featureFlagStore.toggle("acpClientFs");
+    },
+  },
+  {
     id: "labs.agent_chat",
     name: "labs-agent-chat",
     argsHint: "",
@@ -1132,6 +1143,8 @@ export function commandDescriptionLabel(
       return t("Turn agent notifications on your phone on or off.");
     case "Turn the phone remote on or off.":
       return t("Turn the phone remote on or off.");
+    case "Turn file access for the experimental ACP agent on or off. It stays inside the project. On reaches new ACP sessions; off also stops running ones.":
+      return t("Turn file access for the experimental ACP agent on or off. It stays inside the project. On reaches new ACP sessions; off also stops running ones.");
     case "Turn HTML previews in assistant replies on or off.":
       return t("Turn HTML previews in assistant replies on or off.");
     case "Turn custom themes on or off.":

@@ -1615,6 +1615,7 @@
   "Theme name": "Themanaam",
   "Turn agent notifications on your phone on or off.": "Zet meldingen van agents op je telefoon aan of uit.",
   "Turn custom themes on or off.": "Aangepaste thema’s in- of uitschakelen.",
+  "Turn file access for the experimental ACP agent on or off. It stays inside the project. On reaches new ACP sessions; off also stops running ones.": "Bestandstoegang voor de experimentele ACP-agent aan- of uitzetten. Dit blijft binnen het project. Aanzetten geldt voor nieuwe ACP-sessies; uitzetten stopt ook lopende sessies.",
   "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.": "De experimentele ACP-agent in- of uitschakelen. Halv weigert alleen als de agent om toestemming vraagt en in de standaardmodus voert de agent sommige opdrachten uit zonder toestemming te vragen.",
   "Undo rewind": "Terugspoelen ongedaan maken",
   "Untitled session": "Sessie zonder titel",

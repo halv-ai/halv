@@ -5,19 +5,55 @@ use super::{
 };
 use serde_json::{json, Value};
 use std::{
-    env,
+    env, fs,
     io::Write,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::Stdio,
-    sync::RwLock,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        RwLock,
+    },
     time::Instant,
 };
 
-pub(super) struct AcpAdapter(RwLock<String>);
-pub(super) static ADAPTER: AcpAdapter = AcpAdapter(RwLock::new(String::new()));
+pub(super) struct AcpAdapter {
+    command: RwLock<String>,
+    /// The acpClientFs feature flag of the main window. A session announces
+    /// the file methods only if it was on when the session started, and every
+    /// session checks it again on each request, so turning it off also stops
+    /// the agents that are already running.
+    client_fs: &'static AtomicBool,
+}
+
+impl AcpAdapter {
+    const fn new(command: String, client_fs: &'static AtomicBool) -> Self {
+        Self {
+            command: RwLock::new(command),
+            client_fs,
+        }
+    }
+}
+
+static CLIENT_FS: AtomicBool = AtomicBool::new(false);
+
+pub(super) static ADAPTER: AcpAdapter = AcpAdapter::new(String::new(), &CLIENT_FS);
 
 pub(crate) fn configure(command: &str) {
-    *ADAPTER.0.write().unwrap() = command.to_owned();
+    *ADAPTER.command.write().unwrap() = command.to_owned();
+}
+
+/// Turns the ACP file system methods on or off (feature flag acpClientFs in
+/// src/featureFlags.ts). Off takes effect at once, also in running sessions.
+#[tauri::command]
+pub(crate) fn agent_acp_set_client_fs(
+    webview: tauri::Webview,
+    enabled: bool,
+) -> Result<(), String> {
+    if webview.label() != "main" {
+        return Err("Only the main Halv window can change ACP settings.".into());
+    }
+    ADAPTER.client_fs.store(enabled, Ordering::Relaxed);
+    Ok(())
 }
 
 fn split(command: &str) -> AgentSessionResult<(String, Vec<String>)> {
@@ -33,7 +69,7 @@ fn split(command: &str) -> AgentSessionResult<(String, Vec<String>)> {
 
 impl AcpAdapter {
     fn command(&self) -> AgentSessionResult<(PathBuf, Vec<String>)> {
-        let (name, args) = split(&self.0.read().unwrap())?;
+        let (name, args) = split(&self.command.read().unwrap())?;
         let mut candidates = Vec::new();
         if Path::new(&name).is_absolute() {
             candidates.push(PathBuf::from(&name));
@@ -85,12 +121,15 @@ impl AcpAdapter {
         let mut process = AdapterProcess::persistent(child, "ACP agent")?;
         process.track_family()?;
         state.cwd = cwd.to_owned();
+        state.client_fs = self.client_fs.load(Ordering::Relaxed);
+        state.fs_switch = self.client_fs;
+        let fs = state.client_fs;
         let init = json!({
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": {
                 "protocolVersion": 1,
                 "clientCapabilities": {
-                    "fs": {"readTextFile": false, "writeTextFile": false},
+                    "fs": {"readTextFile": fs, "writeTextFile": fs},
                     "terminal": false
                 },
                 "clientInfo": {"name": "halv", "version": env!("CARGO_PKG_VERSION")}
@@ -107,6 +146,11 @@ impl AcpAdapter {
 pub(super) struct State {
     pub(super) init: CodexInitState,
     cwd: PathBuf,
+    mode: CanonicalMode,
+    /// The session announced fs/read_text_file and fs/write_text_file.
+    client_fs: bool,
+    /// The live acpClientFs flag. Off, the announced methods answer an error.
+    fs_switch: &'static AtomicBool,
     session: Option<String>,
     request: u64,
     pending: bool,
@@ -129,7 +173,231 @@ fn decline(params: &Value) -> Value {
         )
 }
 
+/// The most a read sends back. The agent asks for a part with line and limit.
+const READ_MAX_BYTES: u64 = 10 * 1024 * 1024;
+const INVALID_REQUEST: i64 = -32600;
+const INVALID_PARAMS: i64 = -32602;
+const INTERNAL_ERROR: i64 = -32603;
+const RESOURCE_NOT_FOUND: i64 = -32002;
+
+#[derive(Debug, PartialEq)]
+struct FsError {
+    code: i64,
+    message: String,
+}
+
+impl FsError {
+    fn new(code: i64, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// Resolves an absolute path of the agent to the real path inside `root`.
+/// Symlinks are followed before the check, so a link that leaves the project
+/// is refused like `..`. A path that does not exist yet resolves through its
+/// nearest existing parent, which must also be inside the project.
+fn resolve_in_root(root: &Path, raw: &str) -> Result<PathBuf, FsError> {
+    let path = Path::new(raw);
+    if !path.is_absolute() {
+        return Err(FsError::new(INVALID_PARAMS, "The path must be absolute."));
+    }
+    if path.components().any(|c| c == Component::ParentDir) {
+        return Err(FsError::new(
+            INVALID_PARAMS,
+            "The path must not contain '..'.",
+        ));
+    }
+    let root = root.canonicalize().map_err(|e| {
+        FsError::new(
+            INTERNAL_ERROR,
+            format!("The project folder is not available: {e}"),
+        )
+    })?;
+    let mut existing = path;
+    let mut missing = Vec::new();
+    while fs::symlink_metadata(existing).is_err() {
+        let (Some(parent), Some(name)) = (existing.parent(), existing.file_name()) else {
+            break;
+        };
+        missing.push(name);
+        existing = parent;
+    }
+    let mut resolved = existing.canonicalize().map_err(|_| outside_root())?;
+    resolved.extend(missing.into_iter().rev());
+    if resolved.starts_with(&root) {
+        Ok(resolved)
+    } else {
+        Err(outside_root())
+    }
+}
+
+fn outside_root() -> FsError {
+    FsError::new(
+        INVALID_PARAMS,
+        "The path is outside the project folder of this session.",
+    )
+}
+
+/// Files that control execution or approval: version control internals and
+/// hooks, agent and editor settings, and MCP configuration. The protocol asks
+/// the client to get the user's approval before writing them, and Halv does
+/// not grant permissions to ACP agents yet.
+fn needs_approval(relative: &Path) -> bool {
+    const ANYWHERE: &[&str] = &[".git", ".hg", ".svn", ".jj", ".mcp.json", ".envrc"];
+    const TOP_LEVEL: &[&str] = &[
+        ".claude",
+        ".codex",
+        ".gemini",
+        ".cursor",
+        ".vscode",
+        ".idea",
+        ".zed",
+        ".halv",
+        ".husky",
+        ".githooks",
+        ".lefthook",
+        "lefthook.yml",
+        "lefthook.yaml",
+        ".lefthook.yml",
+        ".lefthook.yaml",
+        "lefthook-local.yml",
+        "lefthook-local.yaml",
+        ".lefthook-local.yml",
+        ".lefthook-local.yaml",
+        ".pre-commit-config.yaml",
+    ];
+    let names = relative
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(name) => Some(fold_name(&name.to_string_lossy())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let is = |name: &str, list: &[&str]| list.contains(&name);
+    names.iter().any(|name| is(name, ANYWHERE))
+        || names.first().is_some_and(|name| is(name, TOP_LEVEL))
+}
+
+/// A file name as a case-insensitive file system may match it. APFS and NTFS
+/// fold Unicode case, so `ſ` (U+017F) opens `s`, the Kelvin sign opens `k` and
+/// `ﬁ` opens `fi`; HFS+ also skips invisible format characters, and Windows
+/// drops trailing dots and spaces. Folding more than a file system does only
+/// declines more writes.
+fn fold_name(name: &str) -> String {
+    let folded = name
+        .chars()
+        .filter(|c| {
+            !matches!(c,
+                '\u{00AD}' | '\u{034F}' | '\u{180B}'..='\u{180F}'
+                | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}')
+        })
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect::<String>();
+    folded.trim_end_matches(['.', ' ']).to_owned()
+}
+
+fn optional_count(params: &Value, key: &str, min: u64) -> Result<Option<usize>, FsError> {
+    match params.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .filter(|n| *n >= min)
+            .map(|n| Some(usize::try_from(n).unwrap_or(usize::MAX)))
+            .ok_or_else(|| {
+                FsError::new(
+                    INVALID_PARAMS,
+                    format!("'{key}' must be a whole number of at least {min}."),
+                )
+            }),
+    }
+}
+
+/// `line` is 1-based. Each line keeps its own line ending.
+fn slice_lines(text: &str, line: Option<usize>, limit: Option<usize>) -> String {
+    if line.is_none() && limit.is_none() {
+        return text.to_owned();
+    }
+    let lines = text.split_inclusive('\n').skip(line.map_or(0, |l| l - 1));
+    lines.take(limit.unwrap_or(usize::MAX)).collect()
+}
+
+fn read_text_file(root: &Path, params: &Value) -> Result<Value, FsError> {
+    let raw = params["path"]
+        .as_str()
+        .ok_or_else(|| FsError::new(INVALID_PARAMS, "'path' is required."))?;
+    let line = optional_count(params, "line", 1)?;
+    let limit = optional_count(params, "limit", 0)?;
+    let path = resolve_in_root(root, raw)?;
+    let metadata = fs::metadata(&path)
+        .map_err(|_| FsError::new(RESOURCE_NOT_FOUND, format!("File not found: {raw}")))?;
+    if !metadata.is_file() {
+        return Err(FsError::new(INVALID_PARAMS, format!("Not a file: {raw}")));
+    }
+    if metadata.len() > READ_MAX_BYTES {
+        return Err(FsError::new(
+            INVALID_PARAMS,
+            format!("The file is larger than {READ_MAX_BYTES} bytes."),
+        ));
+    }
+    let bytes = fs::read(&path)
+        .map_err(|e| FsError::new(INTERNAL_ERROR, format!("Failed to read {raw}: {e}")))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| FsError::new(INVALID_PARAMS, format!("Not a UTF-8 text file: {raw}")))?;
+    Ok(json!({"content": slice_lines(&text, line, limit)}))
+}
+
 impl State {
+    fn file_request(
+        &self,
+        method: &str,
+        params: &Value,
+        out: &mut ParsedTurn,
+    ) -> Result<Value, FsError> {
+        if self.session.is_none() || params["sessionId"].as_str() != self.session.as_deref() {
+            return Err(FsError::new(INVALID_PARAMS, "Unknown session."));
+        }
+        if method == "fs/read_text_file" {
+            return read_text_file(&self.cwd, params);
+        }
+        let raw = params["path"]
+            .as_str()
+            .ok_or_else(|| FsError::new(INVALID_PARAMS, "'path' is required."))?;
+        let content = params["content"]
+            .as_str()
+            .ok_or_else(|| FsError::new(INVALID_PARAMS, "'content' must be text."))?;
+        let path = resolve_in_root(&self.cwd, raw)?;
+        let root = self.cwd.canonicalize().map_err(|_| outside_root())?;
+        let relative = path.strip_prefix(&root).map_err(|_| outside_root())?;
+        if self.mode == CanonicalMode::ReadOnly || needs_approval(relative) {
+            out.events.push(AgentEvent::TextDelta {
+                text: format!("\n\nThe ACP agent asked to write {}. Halv does not grant permissions to ACP agents yet, so the request was declined.\n\n", relative.display()),
+            });
+            return Err(FsError::new(
+                INVALID_PARAMS,
+                "The user did not approve this write.",
+            ));
+        }
+        if path.is_dir() {
+            return Err(FsError::new(INVALID_PARAMS, format!("Not a file: {raw}")));
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| {
+                FsError::new(
+                    INTERNAL_ERROR,
+                    format!("Failed to create the folder of {raw}: {e}"),
+                )
+            })?;
+        }
+        fs::write(&path, content)
+            .map_err(|e| FsError::new(INTERNAL_ERROR, format!("Failed to write {raw}: {e}")))?;
+        Ok(json!({}))
+    }
+
     fn parse(&mut self, msg: Value, out: &mut ParsedTurn) -> AgentSessionResult<()> {
         let params = &msg["params"];
         if let Some(method) = msg["method"].as_str() {
@@ -138,6 +406,23 @@ impl State {
                     let title = params["toolCall"]["title"].as_str().unwrap_or("a tool");
                     out.events.push(AgentEvent::TextDelta { text: format!("\n\nThe ACP agent asked for permission to run {title}. Halv does not grant permissions to ACP agents yet, so the request was declined.\n\n") });
                     json!({"jsonrpc":"2.0","id":id,"result":{"outcome":decline(params)}})
+                } else if self.client_fs
+                    && (method == "fs/read_text_file" || method == "fs/write_text_file")
+                {
+                    let result = if self.fs_switch.load(Ordering::Relaxed) {
+                        self.file_request(method, params, out)
+                    } else {
+                        Err(FsError::new(
+                            INVALID_REQUEST,
+                            "File access for ACP agents was turned off in Halv.",
+                        ))
+                    };
+                    match result {
+                        Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+                        Err(FsError { code, message }) => {
+                            json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+                        }
+                    }
                 } else {
                     json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}})
                 };
@@ -251,10 +536,13 @@ impl AgentAdapter for AcpAdapter {
         };
         self.spawn(ctx.cwd, state)
     }
-    fn new_state(&self, _: bool, _: CanonicalMode, started: Instant, _: bool) -> AdapterState {
+    fn new_state(&self, _: bool, mode: CanonicalMode, started: Instant, _: bool) -> AdapterState {
         AdapterState::Acp(State {
             init: CodexInitState::new(started),
             cwd: PathBuf::new(),
+            mode,
+            client_fs: false,
+            fs_switch: self.client_fs,
             session: None,
             request: 1,
             pending: true,
@@ -355,11 +643,381 @@ mod tests {
         io::{BufRead, BufReader},
         sync::{mpsc, Arc, Mutex},
         thread,
-        time::Duration,
+        time::{Duration, SystemTime},
     };
+
+    /// A feature flag of its own, so tests never touch the shared one.
+    fn flag(on: bool) -> &'static AtomicBool {
+        Box::leak(Box::new(AtomicBool::new(on)))
+    }
 
     fn initial() -> AdapterState {
         ADAPTER.new_state(false, CanonicalMode::Ask, Instant::now(), true)
+    }
+
+    fn project(label: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = env::temp_dir().join(format!("halv-acp-{label}-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(base.join("project/src")).unwrap();
+        fs::write(base.join("outside.txt"), "secret\n").unwrap();
+        fs::write(base.join("project/src/main.rs"), "one\ntwo\nthree\nfour").unwrap();
+        base.canonicalize().unwrap()
+    }
+
+    /// A state past session/new in `base/project`, as spawn leaves it.
+    fn fs_session(base: &Path, client_fs: bool, mode: CanonicalMode) -> AdapterState {
+        let mut state = ADAPTER.new_state(false, mode, Instant::now(), true);
+        let AdapterState::Acp(inner) = &mut state else {
+            unreachable!()
+        };
+        inner.cwd = base.join("project");
+        inner.client_fs = client_fs;
+        inner.fs_switch = flag(client_fs);
+        ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"#,
+        );
+        ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"abc"}}"#,
+        );
+        state
+    }
+
+    fn call(state: &mut AdapterState, method: &str, params: Value) -> (Value, Vec<AgentEvent>) {
+        let request = json!({"jsonrpc":"2.0","id":7,"method":method,"params":params});
+        let out = ADAPTER.parse_line(state, &request.to_string());
+        let [reply] = &out.responses[..] else {
+            panic!("{out:?}")
+        };
+        let reply = serde_json::from_str::<Value>(reply).unwrap();
+        assert_eq!(reply["id"], 7);
+        (reply, out.events)
+    }
+
+    fn error_code(reply: &Value) -> i64 {
+        assert!(reply.get("result").is_none(), "{reply}");
+        reply["error"]["code"].as_i64().unwrap()
+    }
+
+    const MAIN_RS: &str = "one\ntwo\nthree\nfour";
+
+    #[test]
+    fn read_text_file_returns_the_whole_file_or_the_requested_lines() {
+        let base = project("read");
+        let mut state = fs_session(&base, true, CanonicalMode::Ask);
+        let file = base.join("project/src/main.rs");
+        let path = file.to_str().unwrap();
+        for (params, expected) in [
+            (json!({"sessionId":"abc","path":path}), MAIN_RS),
+            (
+                json!({"sessionId":"abc","path":path,"line":2}),
+                "two\nthree\nfour",
+            ),
+            (
+                json!({"sessionId":"abc","path":path,"line":2,"limit":2}),
+                "two\nthree\n",
+            ),
+            (json!({"sessionId":"abc","path":path,"limit":1}), "one\n"),
+            (json!({"sessionId":"abc","path":path,"line":9}), ""),
+            (
+                json!({"sessionId":"abc","path":path,"line":null,"limit":0}),
+                "",
+            ),
+        ] {
+            let (reply, events) = call(&mut state, "fs/read_text_file", params);
+            assert_eq!(reply["result"], json!({ "content": expected }));
+            assert!(events.is_empty());
+        }
+        let folder = base.join("project/src");
+        let missing = base.join("project/missing.rs");
+        for (params, code) in [
+            (
+                json!({"sessionId":"abc","path":path,"line":0}),
+                INVALID_PARAMS,
+            ),
+            (
+                json!({"sessionId":"abc","path":path,"limit":-1}),
+                INVALID_PARAMS,
+            ),
+            (
+                json!({"sessionId":"abc","path":"src/main.rs"}),
+                INVALID_PARAMS,
+            ),
+            (json!({"sessionId":"abc"}), INVALID_PARAMS),
+            (json!({"sessionId":"other","path":path}), INVALID_PARAMS),
+            (json!({"sessionId":"abc","path":folder}), INVALID_PARAMS),
+            (
+                json!({"sessionId":"abc","path":missing}),
+                RESOURCE_NOT_FOUND,
+            ),
+        ] {
+            let (reply, _) = call(&mut state, "fs/read_text_file", params);
+            assert_eq!(error_code(&reply), code, "{reply}");
+        }
+        let binary = base.join("project/binary");
+        fs::write(&binary, [0xff, 0xfe, 0]).unwrap();
+        let (reply, _) = call(
+            &mut state,
+            "fs/read_text_file",
+            json!({"sessionId":"abc","path":binary}),
+        );
+        assert!(reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("UTF-8"));
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn write_text_file_creates_and_replaces_files_inside_the_project() {
+        let base = project("write");
+        let mut state = fs_session(&base, true, CanonicalMode::OnRequest);
+        let existing = base.join("project/src/main.rs");
+        let created = base.join("project/new/deep/file.txt");
+        for (path, content) in [(&existing, "replaced\n"), (&created, "created")] {
+            let (reply, events) = call(
+                &mut state,
+                "fs/write_text_file",
+                json!({"sessionId":"abc","path":path,"content":content}),
+            );
+            assert_eq!(reply["result"], json!({}));
+            assert!(events.is_empty());
+            assert_eq!(fs::read_to_string(path).unwrap(), content);
+        }
+        let folder = base.join("project/src");
+        for params in [
+            json!({"sessionId":"abc","path":existing}),
+            json!({"sessionId":"abc","path":existing,"content":1}),
+            json!({"sessionId":"abc","path":"relative.txt","content":"x"}),
+            json!({"sessionId":"abc","path":folder,"content":"x"}),
+            json!({"sessionId":"other","path":existing,"content":"x"}),
+        ] {
+            let (reply, _) = call(&mut state, "fs/write_text_file", params);
+            assert_eq!(error_code(&reply), INVALID_PARAMS, "{reply}");
+        }
+        assert_eq!(fs::read_to_string(&existing).unwrap(), "replaced\n");
+        assert!(folder.is_dir());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn file_methods_refuse_paths_outside_the_project() {
+        let base = project("outside");
+        let mut state = fs_session(&base, true, CanonicalMode::SkipAll);
+        let mut escapes = vec![
+            base.join("outside.txt"),
+            base.join("project/../outside.txt"),
+            base.join("project/src/../../outside.txt"),
+            base.join("sibling/new.txt"),
+            PathBuf::from("/etc/hosts"),
+        ];
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(base.join("outside.txt"), base.join("project/link.txt")).unwrap();
+            symlink(&base, base.join("project/up")).unwrap();
+            symlink(base.join("gone.txt"), base.join("project/dangling.txt")).unwrap();
+            escapes.extend([
+                base.join("project/link.txt"),
+                base.join("project/up/outside.txt"),
+                base.join("project/up/new.txt"),
+                base.join("project/dangling.txt"),
+            ]);
+        }
+        for path in &escapes {
+            let (read, _) = call(
+                &mut state,
+                "fs/read_text_file",
+                json!({"sessionId":"abc","path":path}),
+            );
+            let (write, events) = call(
+                &mut state,
+                "fs/write_text_file",
+                json!({"sessionId":"abc","path":path,"content":"changed"}),
+            );
+            for reply in [read, write] {
+                assert_eq!(error_code(&reply), INVALID_PARAMS, "{}", path.display());
+            }
+            assert!(events.is_empty(), "{}", path.display());
+        }
+        assert_eq!(
+            fs::read_to_string(base.join("outside.txt")).unwrap(),
+            "secret\n"
+        );
+        for created in ["sibling", "gone.txt", "new.txt"] {
+            assert!(!base.join(created).exists(), "{created}");
+        }
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn writes_that_need_approval_are_declined() {
+        let base = project("approval");
+        let mut state = fs_session(&base, true, CanonicalMode::SkipAll);
+        for relative in [
+            ".git/hooks/pre-commit",
+            "vendor/lib/.git/config",
+            ".claude/settings.json",
+            ".CODEX/config.toml",
+            ".vscode/tasks.json",
+            ".husky/pre-push",
+            "sub/.mcp.json",
+            ".envrc",
+            ".curſor/mcp.json",
+            "sub/.mcp.jſon",
+            ".vſcode/tasks.json",
+            ".githooKs/pre-commit",
+            ".GIT\u{200C}/config",
+            ".git./config",
+            ".pre-commit-conﬁg.yaml",
+            "lefthook.yml",
+            ".lefthook/pre-commit/run.sh",
+        ] {
+            let path = base.join("project").join(relative);
+            let (reply, events) = call(
+                &mut state,
+                "fs/write_text_file",
+                json!({"sessionId":"abc","path":path,"content":"x"}),
+            );
+            assert_eq!(error_code(&reply), INVALID_PARAMS, "{relative}");
+            let shown = relative
+                .split('/')
+                .collect::<PathBuf>()
+                .display()
+                .to_string();
+            assert!(
+                matches!(&events[..], [AgentEvent::TextDelta { text }] if text.contains("declined") && text.contains(&shown)),
+                "{events:?}"
+            );
+            assert!(!path.exists(), "{relative}");
+        }
+        let notes = base.join("project/docs/.github-notes.md");
+        let (reply, _) = call(
+            &mut state,
+            "fs/write_text_file",
+            json!({"sessionId":"abc","path":notes,"content":"ok"}),
+        );
+        assert_eq!(reply["result"], json!({}));
+
+        let mut read_only = fs_session(&base, true, CanonicalMode::ReadOnly);
+        let file = base.join("project/src/main.rs");
+        let (reply, events) = call(
+            &mut read_only,
+            "fs/write_text_file",
+            json!({"sessionId":"abc","path":file,"content":"x"}),
+        );
+        assert_eq!(error_code(&reply), INVALID_PARAMS);
+        assert!(
+            matches!(&events[..], [AgentEvent::TextDelta { text }] if text.contains("declined"))
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), MAIN_RS);
+        let (reply, _) = call(
+            &mut read_only,
+            "fs/read_text_file",
+            json!({"sessionId":"abc","path":file}),
+        );
+        assert_eq!(reply["result"]["content"], MAIN_RS);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn file_methods_are_not_found_when_the_flag_is_off() {
+        let base = project("flag-off");
+        let mut state = fs_session(&base, false, CanonicalMode::SkipAll);
+        let file = base.join("project/src/main.rs");
+        for (method, params) in [
+            ("fs/read_text_file", json!({"sessionId":"abc","path":file})),
+            (
+                "fs/write_text_file",
+                json!({"sessionId":"abc","path":file,"content":"x"}),
+            ),
+        ] {
+            let (reply, events) = call(&mut state, method, params);
+            assert_eq!(
+                reply["error"],
+                json!({"code":-32601,"message":"Method not found"})
+            );
+            assert!(events.is_empty());
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), MAIN_RS);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn turning_the_flag_off_stops_file_methods_in_a_running_session() {
+        let base = project("flag-live");
+        let mut state = fs_session(&base, true, CanonicalMode::SkipAll);
+        let switch = flag(true);
+        let AdapterState::Acp(inner) = &mut state else {
+            unreachable!()
+        };
+        inner.fs_switch = switch;
+        let file = base.join("project/src/main.rs");
+        let read = json!({"sessionId":"abc","path":file});
+        let write = json!({"sessionId":"abc","path":file,"content":"changed"});
+        let (reply, _) = call(&mut state, "fs/read_text_file", read.clone());
+        assert_eq!(reply["result"]["content"], MAIN_RS);
+        switch.store(false, Ordering::Relaxed);
+        for (method, params) in [
+            ("fs/read_text_file", read.clone()),
+            ("fs/write_text_file", write.clone()),
+        ] {
+            let (reply, events) = call(&mut state, method, params);
+            assert_eq!(error_code(&reply), INVALID_REQUEST, "{reply}");
+            assert!(reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("turned off"));
+            assert!(events.is_empty());
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), MAIN_RS);
+        switch.store(true, Ordering::Relaxed);
+        let (reply, _) = call(&mut state, "fs/write_text_file", write);
+        assert_eq!(reply["result"], json!({}));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "changed");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn folded_names_match_the_protected_list() {
+        for (name, folded) in [
+            (".curſor", ".cursor"),
+            (".githooKs", ".githooks"),
+            (".Git\u{FEFF}. ", ".git"),
+            ("conﬁg", "config"),
+        ] {
+            assert_eq!(fold_name(name), folded, "{name}");
+        }
+        assert!(!needs_approval(Path::new("docs/.cursor/notes.md")));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn initialize_announces_file_methods_only_with_the_flag() {
+        for client_fs in [false, true] {
+            let adapter = AcpAdapter::new("cat".into(), flag(client_fs));
+            let AdapterState::Acp(mut state) = initial() else {
+                unreachable!()
+            };
+            let mut process = adapter
+                .spawn(&env::current_dir().unwrap(), &mut state)
+                .unwrap();
+            assert_eq!(state.client_fs, client_fs);
+            let mut line = String::new();
+            BufReader::new(process.stdout.take().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            process.stop();
+            let init = serde_json::from_str::<Value>(&line).unwrap();
+            assert_eq!(
+                init["params"]["clientCapabilities"],
+                json!({"fs":{"readTextFile":client_fs,"writeTextFile":client_fs},"terminal":false})
+            );
+        }
     }
 
     #[test]
@@ -380,13 +1038,14 @@ mod tests {
         for input in ["", "   ", "'' foo", "bad 'quote"] {
             assert!(split(input).is_err())
         }
-        assert!(!AcpAdapter(RwLock::default()).probe().found);
-        let adapter = AcpAdapter(RwLock::new("python3 -V".into()));
+        assert!(!AcpAdapter::new(String::new(), flag(false)).probe().found);
+        let adapter = AcpAdapter::new("python3 -V".into(), flag(false));
         assert!(adapter.probe().found);
         let binary = adapter.binary().unwrap();
-        let absolute = AcpAdapter(RwLock::new(
+        let absolute = AcpAdapter::new(
             shell_words::quote(binary.to_str().unwrap()).into_owned(),
-        ));
+            flag(false),
+        );
         assert_eq!(absolute.binary().as_ref(), Some(&binary));
     }
 
@@ -605,7 +1264,7 @@ send(id=3,result=dict(stopReason='end_turn'))
                 shell_words::quote(SCRIPT),
                 env!("CARGO_PKG_VERSION")
             );
-            let adapter = AcpAdapter(RwLock::new(command));
+            let adapter = AcpAdapter::new(command, flag(false));
             let mut state = initial();
             let AdapterState::Acp(inner) = &mut state else {
                 unreachable!()
@@ -744,7 +1403,7 @@ send(id=3,result=dict(stopReason='end_turn'))
 
     #[test]
     fn spawn_failure_is_actionable() {
-        let adapter = AcpAdapter(RwLock::new("python3".into()));
+        let adapter = AcpAdapter::new("python3".into(), flag(false));
         let AdapterState::Acp(mut state) = initial() else {
             unreachable!()
         };
