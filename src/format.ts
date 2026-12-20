@@ -131,6 +131,24 @@ export function formatUsd(value: number | null | undefined) {
 }
 
 /**
+ * Dollars with two decimals in the given Intl locale: $1.25 in en-US,
+ * $ 1,25 in pt-BR.
+ */
+export function formatUsdExact(
+  value: number | null | undefined,
+  intlLocale = "en-US",
+): string {
+  const amount = Number.isFinite(value) ? (value as number) : 0;
+  return new Intl.NumberFormat(intlLocale, {
+    style: "currency",
+    currency: "USD",
+    currencyDisplay: "narrowSymbol",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amount);
+}
+
+/**
  * Dollars saved in the compact form of ADR 0015, in the given Intl locale:
  * $0, <$0.01, $0.42, $12.3, $123, $1.2K, $1.2M. A negative value gets the
  * same rules on its absolute value. Intl gives the separators and the

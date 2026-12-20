@@ -2944,6 +2944,8 @@ export class FixtureTransport implements Transport {
               ? clone(MARKETING_CLAUDE_USAGE_WINDOWS)
               : [],
           unavailableReason: null,
+          unavailableCode: null,
+          unavailableStatus: null,
         };
       case "agent_codex_usage_windows":
         return {

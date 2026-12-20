@@ -114,7 +114,41 @@ struct Credential {
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeUsageWindowsResult {
     pub windows: Vec<ClaudeUsageWindow>,
+    /// English fallback. The app translates by `unavailable_code`, so
+    /// rewording this text never changes what a translated app shows.
     pub unavailable_reason: Option<String>,
+    pub unavailable_code: Option<UsageUnavailableCode>,
+    pub unavailable_status: Option<u16>,
+}
+
+impl ClaudeUsageWindowsResult {
+    fn available(windows: Vec<ClaudeUsageWindow>) -> Self {
+        Self {
+            windows,
+            unavailable_reason: None,
+            unavailable_code: None,
+            unavailable_status: None,
+        }
+    }
+
+    fn unavailable(windows: Vec<ClaudeUsageWindow>, error: UsageUnavailable) -> Self {
+        Self {
+            windows,
+            unavailable_reason: Some(error.user_reason()),
+            unavailable_code: Some(error.code()),
+            unavailable_status: error.status(),
+        }
+    }
+}
+
+/// Stable code the app keys its translations on (`src/planUnavailableReason.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageUnavailableCode {
+    Credential,
+    Request,
+    Http,
+    Response,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +166,22 @@ impl UsageUnavailable {
             Self::Request => "usage request failed".to_string(),
             Self::Http(status) => format!("usage request failed (HTTP {status})"),
             Self::ResponseParse => "usage response was invalid".to_string(),
+        }
+    }
+
+    fn code(self) -> UsageUnavailableCode {
+        match self {
+            Self::Credential(_) => UsageUnavailableCode::Credential,
+            Self::Request => UsageUnavailableCode::Request,
+            Self::Http(_) => UsageUnavailableCode::Http,
+            Self::ResponseParse => UsageUnavailableCode::Response,
+        }
+    }
+
+    fn status(self) -> Option<u16> {
+        match self {
+            Self::Http(status) => Some(status),
+            _ => None,
         }
     }
 }
@@ -451,10 +501,7 @@ pub(super) async fn fetch_usage_windows_live() -> ClaudeUsageWindowsResult {
         .clone()
     {
         if cached_key == account_key && cached_at.elapsed() < USAGE_CACHE_TTL {
-            return ClaudeUsageWindowsResult {
-                windows,
-                unavailable_reason: None,
-            };
+            return ClaudeUsageWindowsResult::available(windows);
         }
     }
     match fetch_usage_windows_uncached().await {
@@ -463,15 +510,9 @@ pub(super) async fn fetch_usage_windows_live() -> ClaudeUsageWindowsResult {
                 .lock()
                 .expect("claude usage cache lock poisoned") =
                 Some((account_key, std::time::Instant::now(), windows.clone()));
-            ClaudeUsageWindowsResult {
-                windows,
-                unavailable_reason: None,
-            }
+            ClaudeUsageWindowsResult::available(windows)
         }
-        Err(error) => ClaudeUsageWindowsResult {
-            windows: usage_windows(),
-            unavailable_reason: Some(error.user_reason()),
-        },
+        Err(error) => ClaudeUsageWindowsResult::unavailable(usage_windows(), error),
     }
 }
 
@@ -2432,10 +2473,10 @@ mod tests {
 
     #[test]
     fn usage_result_serializes_windows_with_a_safe_unavailable_reason() {
-        let result = ClaudeUsageWindowsResult {
-            windows: unknown_usage_windows(),
-            unavailable_reason: Some(UsageUnavailable::Http(401).user_reason()),
-        };
+        let result = ClaudeUsageWindowsResult::unavailable(
+            unknown_usage_windows(),
+            UsageUnavailable::Http(401),
+        );
 
         let value = serde_json::to_value(result).expect("usage result should serialize");
         assert!(value["windows"].is_array());
@@ -2443,6 +2484,44 @@ mod tests {
             value["unavailableReason"],
             "usage request failed (HTTP 401)"
         );
+        assert_eq!(value["unavailableCode"], "http");
+        assert_eq!(value["unavailableStatus"], 401);
+    }
+
+    // The app translates these codes (src/planUnavailableReason.ts); renaming
+    // one leaves the drawer in English, so each one is pinned here.
+    #[test]
+    fn usage_unavailable_codes_are_stable() {
+        let cases = [
+            (
+                UsageUnavailable::Credential(CredentialUnavailableReason::FileMissing),
+                json!("credential"),
+                Value::Null,
+            ),
+            (UsageUnavailable::Request, json!("request"), Value::Null),
+            (UsageUnavailable::Http(503), json!("http"), json!(503)),
+            (
+                UsageUnavailable::ResponseParse,
+                json!("response"),
+                Value::Null,
+            ),
+        ];
+        for (error, code, status) in cases {
+            let value = serde_json::to_value(ClaudeUsageWindowsResult::unavailable(
+                unknown_usage_windows(),
+                error,
+            ))
+            .expect("usage result should serialize");
+            assert_eq!(value["unavailableCode"], code, "{error:?}");
+            assert_eq!(value["unavailableStatus"], status, "{error:?}");
+        }
+
+        let value =
+            serde_json::to_value(ClaudeUsageWindowsResult::available(unknown_usage_windows()))
+                .expect("usage result should serialize");
+        assert_eq!(value["unavailableReason"], Value::Null);
+        assert_eq!(value["unavailableCode"], Value::Null);
+        assert_eq!(value["unavailableStatus"], Value::Null);
     }
 
     #[test]

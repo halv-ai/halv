@@ -7,10 +7,21 @@ import {
   type PlanProviderConnections,
   type ProviderPlanWindowGroup,
 } from "./providerPlanWindows";
+import {
+  planUnavailableCode,
+  planUnavailableStatus,
+  type PlanUnavailable,
+} from "./planUnavailableReason";
 import type { SidecarStats, UsageWindow } from "./types";
 import { useWalletSnapshot } from "./components/AccountWallet";
 
 export const CLAUDE_USAGE_REFRESH_INTERVAL_MS = 60_000;
+
+const NO_PLAN_UNAVAILABLE: PlanUnavailable = {
+  unavailableReason: null,
+  unavailableCode: null,
+  unavailableStatus: null,
+};
 
 export type PlanWindowGroupsState = {
   groups: ProviderPlanWindowGroup[];
@@ -37,9 +48,8 @@ export function usePlanWindowGroups(
 ): PlanWindowGroupsState {
   const [normalizedWindows, setNormalizedWindows] = useState<UsageWindow[]>([]);
   const [claudeWindows, setClaudeWindows] = useState<ClaudeLocalUsageWindow[]>([]);
-  const [claudeUnavailableReason, setClaudeUnavailableReason] = useState<
-    string | null
-  >(null);
+  const [claudeUnavailable, setClaudeUnavailable] =
+    useState<PlanUnavailable>(NO_PLAN_UNAVAILABLE);
   const [codexLiveUsage, setCodexLiveUsage] = useState<CodexUsageSummary>({
     planType: null,
     windows: [],
@@ -86,7 +96,7 @@ export function usePlanWindowGroups(
     let cancelled = false;
     if (!connections.claude) {
       setClaudeWindows([]);
-      setClaudeUnavailableReason(null);
+      setClaudeUnavailable(NO_PLAN_UNAVAILABLE);
       setClaudeWindowsLoadFailed(false);
       setClaudePending(false);
       return () => {
@@ -100,7 +110,11 @@ export function usePlanWindowGroups(
         .then((result) => {
           if (cancelled) return;
           setClaudeWindows(result.windows);
-          setClaudeUnavailableReason(result.unavailableReason?.trim() || null);
+          setClaudeUnavailable({
+            unavailableReason: result.unavailableReason?.trim() || null,
+            unavailableCode: planUnavailableCode(result.unavailableCode),
+            unavailableStatus: planUnavailableStatus(result.unavailableStatus),
+          });
           setClaudeWindowsLoadFailed(false);
           setClaudeWalletVersion(walletVersion);
         })
@@ -128,7 +142,9 @@ export function usePlanWindowGroups(
       buildProviderPlanWindowGroups({
         connections: { claude, codex, kimi, glm, grok },
         claudeWindows,
-        claudeUnavailableReason,
+        claudeUnavailableReason: claudeUnavailable.unavailableReason,
+        claudeUnavailableCode: claudeUnavailable.unavailableCode,
+        claudeUnavailableStatus: claudeUnavailable.unavailableStatus,
         codexWindows:
           codexLiveUsage.windows.length > 0
             ? codexLiveUsage.windows
@@ -138,7 +154,7 @@ export function usePlanWindowGroups(
         normalizedWindows,
       }),
     [
-      claudeUnavailableReason,
+      claudeUnavailable,
       claudeWindows,
       claude,
       codex,

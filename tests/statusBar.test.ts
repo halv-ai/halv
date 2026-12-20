@@ -24,7 +24,14 @@ function group(
   id: ProviderPlanWindowGroup["id"],
   windows: ProviderPlanWindowGroup["windows"],
 ): ProviderPlanWindowGroup {
-  return { id, label: id, windows, unavailableReason: null };
+  return {
+    id,
+    label: id,
+    windows,
+    unavailableReason: null,
+    unavailableCode: null,
+    unavailableStatus: null,
+  };
 }
 
 test("density steps down at 900 and 500 pixels", () => {

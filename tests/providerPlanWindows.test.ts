@@ -182,7 +182,10 @@ test("carries Claude's reason when both usage windows are unknown", () => {
     new URL("../src/usePlanWindowGroups.ts", import.meta.url),
     "utf8",
   );
-  assert.match(panel, /\{group\.unavailableReason\}/);
+  assert.match(
+    panel,
+    /translatePlanUnavailableReason\(group, t\)/,
+  );
   assert.match(hook, /CLAUDE_USAGE_REFRESH_INTERVAL_MS = 60_000/);
   assert.match(hook, /window\.clearInterval\(interval\)/);
 });

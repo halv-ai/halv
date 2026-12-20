@@ -1,5 +1,5 @@
 import React, { useCallback, useContext, useSyncExternalStore } from "react";
-import { formatUsdCompact } from "../format.ts";
+import { formatUsdCompact, formatUsdExact } from "../format.ts";
 import { getLocaleDefinition, type Locale } from "./config.ts";
 import {
   formatMessage,
@@ -69,6 +69,11 @@ export function formatNumber(
 /** Dollars saved in the compact form of ADR 0015, in the app locale. */
 export function formatMoney(value: number | null | undefined): string {
   return formatUsdCompact(value, getLocaleDefinition(activeLocale).intlLocale);
+}
+
+/** Dollars with cents, such as an estimated cost, in the app locale. */
+export function formatMoneyExact(value: number | null | undefined): string {
+  return formatUsdExact(value, getLocaleDefinition(activeLocale).intlLocale);
 }
 
 export function formatDateTime(

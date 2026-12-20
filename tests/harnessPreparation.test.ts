@@ -566,6 +566,8 @@ test("all marketing states stage the founder savings data", async () => {
     const claudeUsage = await mock.invoke<{
       windows: Array<{ label: string; usedPercent: number; resetsAt: string }>;
       unavailableReason: string | null;
+      unavailableCode: string | null;
+      unavailableStatus: number | null;
     }>("agent_claude_usage_windows");
     const codexUsage = await mock.invoke<{
       planType: string | null;
@@ -588,6 +590,8 @@ test("all marketing states stage the founder savings data", async () => {
     assert.deepEqual(claudeUsage, {
       windows: MARKETING_CLAUDE_USAGE_WINDOWS,
       unavailableReason: null,
+      unavailableCode: null,
+      unavailableStatus: null,
     });
     assert.deepEqual(codexUsage, {
       planType: null,
