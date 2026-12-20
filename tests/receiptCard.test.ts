@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import {
   buildReceiptData,
@@ -7,6 +8,7 @@ import {
   formatReceiptTokens,
   formatReceiptUsd,
   getReceiptCardLayout,
+  layoutReceiptInvitePill,
   layoutReceiptSummary,
   type ReceiptData,
 } from "../src/receiptCard.ts";
@@ -240,3 +242,38 @@ function lane(
     tokensSaved,
   };
 }
+
+test("receipt invite pill keeps the longest code inside the pill in every language", () => {
+  const layout = getReceiptCardLayout();
+  const rightEdge = layout.footer.inviteX + layout.footer.inviteWidth;
+  const catalogDir = new URL("../src/i18n/catalogs/", import.meta.url);
+  const labels: Array<readonly [string, string]> = readdirSync(catalogDir)
+    .filter((name) => name.endsWith(".json"))
+    .map((name) => {
+      const catalog = JSON.parse(
+        readFileSync(new URL(name, catalogDir), "utf8"),
+      ) as Record<string, string>;
+      return [name, catalog["Invite code"]] as const;
+    });
+  labels.push(["en", "Invite code"]);
+  assert.equal(labels.length, 11);
+  const glyph = 0.62;
+  const footerTextRight = layout.footer.x + 24 + 22 * glyph * "halv.ai/r/".length + 22 * glyph * 16;
+  for (const [name, label] of labels) {
+    for (const codeLength of [8, 11, 16, 24, 32, 48, 64, 80, 128, 400]) {
+      const text = `${label} ${"W".repeat(codeLength)}`.toLocaleUpperCase();
+      const measure = (size: number, spacing: number) =>
+        Array.from(text).length * size * glyph + (Array.from(text).length - 1) * spacing;
+      const pill = layoutReceiptInvitePill(measure, layout, footerTextRight);
+      const where = `${name} code length ${codeLength}`;
+      assert.equal(pill.x + pill.width, rightEdge, where);
+      assert.ok(
+        measure(pill.fontSize, pill.letterSpacing) <= pill.width - 40 + 1e-6,
+        `${where}: text overflows pill`,
+      );
+      assert.ok(pill.x >= 0 && pill.x + pill.width <= 1080, `${where}: pill leaves the canvas`);
+      assert.ok(pill.x >= footerTextRight + 24 - 1e-6 || pill.width === layout.footer.inviteWidth, `${where}: pill hits footer link`);
+      if (codeLength <= 11) assert.ok(pill.fontSize >= 12, where);
+    }
+  }
+});

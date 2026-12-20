@@ -477,34 +477,97 @@ export function drawReceiptCard(
     layout.footer.baseline,
   );
   if (data.inviteCode) {
+    const invite = `${translate("Invite code")} ${data.inviteCode}`.toLocaleUpperCase(
+      intlLocale,
+    );
+    const inviteFont = (size: number) =>
+      `500 ${size}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    context.font = "500 22px ui-monospace, SFMono-Regular, Menlo, monospace";
+    const footerTextRight =
+      layout.footer.x +
+      24 +
+      context.measureText(data.receiptId ? `halv.ai/r/${data.receiptId}` : "halv.ai").width;
+    const pill = layoutReceiptInvitePill(
+      (size, spacing) => {
+        context.font = inviteFont(size);
+        return letterSpacedWidth(context, invite, spacing);
+      },
+      layout,
+      footerTextRight,
+    );
     context.fillStyle = theme.accent;
     drawRoundedRectPath(
       context,
-      layout.footer.inviteX,
+      pill.x,
       layout.footer.inviteY,
-      layout.footer.inviteWidth,
+      pill.width,
       layout.footer.inviteHeight,
       layout.footer.inviteHeight / 2,
     );
     context.fill();
     context.fillStyle = theme.accentContrast;
     context.textAlign = "left";
-    const invite = `${translate("Invite code")} ${data.inviteCode}`.toLocaleUpperCase(
-      intlLocale,
-    );
-    // Longer translations shrink the type so the code stays inside the pill.
-    for (let inviteFontSize = 19; inviteFontSize >= 12; inviteFontSize -= 1) {
-      context.font = `500 ${inviteFontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-      if (letterSpacedWidth(context, invite, 2) <= layout.footer.inviteWidth - 40) break;
-    }
+    context.font = inviteFont(pill.fontSize);
     drawCenteredLetterSpacedText(
       context,
       invite,
-      layout.footer.inviteX + layout.footer.inviteWidth / 2,
+      pill.x + pill.width / 2,
       layout.footer.inviteY + 38,
-      2,
+      pill.letterSpacing,
     );
   }
+}
+
+const INVITE_PILL_MAX_FONT = 19;
+const INVITE_PILL_MIN_FONT = 12;
+const INVITE_PILL_PADDING = 40;
+const INVITE_PILL_MIN_SCALED_FONT = 6;
+const INVITE_LETTER_SPACING = 2;
+
+// Longer translations shrink the type first, then the pill grows leftward toward
+// the receipt link, and only then does the type go under the readable floor, so
+// the code is never clipped or drawn outside the pill.
+export function layoutReceiptInvitePill(
+  measure: (fontSize: number, letterSpacing: number) => number,
+  layout: ReceiptCardLayout,
+  footerTextRight: number,
+) {
+  const rightEdge = layout.footer.inviteX + layout.footer.inviteWidth;
+  const inner = layout.footer.inviteWidth - INVITE_PILL_PADDING;
+  const spacing = INVITE_LETTER_SPACING;
+  for (let size = INVITE_PILL_MAX_FONT; size >= INVITE_PILL_MIN_FONT; size -= 1) {
+    if (measure(size, spacing) <= inner) {
+      return {
+        x: layout.footer.inviteX,
+        width: layout.footer.inviteWidth,
+        fontSize: size,
+        letterSpacing: spacing,
+      };
+    }
+  }
+  const maxWidth = Math.max(layout.footer.inviteWidth, rightEdge - footerTextRight - 24);
+  const needed = measure(INVITE_PILL_MIN_FONT, spacing) + INVITE_PILL_PADDING;
+  if (needed <= maxWidth) {
+    return {
+      x: rightEdge - needed,
+      width: needed,
+      fontSize: INVITE_PILL_MIN_FONT,
+      letterSpacing: spacing,
+    };
+  }
+  // Last resort: scale the glyphs and the letter spacing together so the whole
+  // run, spacing included, fits the widest pill without cutting the code.
+  const available = maxWidth - INVITE_PILL_PADDING;
+  const scale = Math.min(
+    1,
+    available / measure(INVITE_PILL_MIN_SCALED_FONT, spacing),
+  );
+  return {
+    x: rightEdge - maxWidth,
+    width: maxWidth,
+    fontSize: INVITE_PILL_MIN_SCALED_FONT * scale,
+    letterSpacing: spacing * scale,
+  };
 }
 
 type ReceiptCardLayout = ReturnType<typeof getReceiptCardLayout>;
