@@ -132,14 +132,22 @@ impl AgentAdapter for GoogleAdapter {
                 self.cli.display_name()
             )
         })?;
-        Ok(interactive_launch_spec_with_program(
+        let capture_conversation = self.cli == GoogleCli::Antigravity
+            && ctx.agent_status
+            && cfg!(unix)
+            && antigravity_accepts_settings(&program);
+        let mut spec = interactive_launch_spec_with_program(
             self.cli,
             program,
             ctx.permission_mode,
             ctx.resume_cli_session_id,
             ctx.model,
             None,
-        ))
+        );
+        if capture_conversation {
+            add_antigravity_conversation_capture(&mut spec, ctx.project);
+        }
+        Ok(spec)
     }
 
     fn start(
@@ -403,6 +411,68 @@ fn headless_command(
     command
 }
 
+const ANTIGRAVITY_STATE_ENV: &str = "HALV_AGY_STATE";
+const ANTIGRAVITY_STATE_MAX_BYTES: u64 = 64 * 1024;
+// agy runs the title command with `sh -c` and pipes its state JSON, which
+// holds the id of the conversation on screen, to it on each state change.
+// The command prints nothing, so the pane keeps the title Halv gives it.
+const ANTIGRAVITY_TITLE_COMMAND: &str =
+    r#"cat > "$HALV_AGY_STATE.tmp" && mv -f "$HALV_AGY_STATE.tmp" "$HALV_AGY_STATE""#;
+
+/// The file where the agy of pane `session_id` writes its state.
+pub(super) fn antigravity_state_path(session_id: &str) -> PathBuf {
+    env::temp_dir()
+        .join("halv-agy")
+        .join(format!("{session_id}.json"))
+}
+
+/// Interactive agy has no flag that names a new conversation and its cache
+/// keeps only the latest id per folder, so the pane reports its own id: a
+/// title command, set with `--settings` for this session only, copies the
+/// state that agy pipes to it into the pane's state file.
+fn add_antigravity_conversation_capture(spec: &mut LaunchSpec, session_id: &str) {
+    let path = antigravity_state_path(session_id);
+    if let Some(parent) = path.parent() {
+        if super::session_files::create_private_directory(parent).is_err() {
+            return;
+        }
+    }
+    let settings = serde_json::json!({
+        "title": { "type": "command", "command": ANTIGRAVITY_TITLE_COMMAND }
+    });
+    spec.args.push("--settings".into());
+    spec.args.push(settings.to_string().into());
+    spec.env
+        .push((ANTIGRAVITY_STATE_ENV.into(), path.into_os_string()));
+}
+
+/// The conversation id in the state file of an agy pane. `None` before the
+/// first conversation starts, when agy reports an empty id.
+pub(super) fn read_antigravity_conversation_id(path: &Path) -> Option<String> {
+    let mut text = String::new();
+    fs::File::open(path)
+        .ok()?
+        .take(ANTIGRAVITY_STATE_MAX_BYTES)
+        .read_to_string(&mut text)
+        .ok()?;
+    let state: Value = serde_json::from_str(&text).ok()?;
+    let id = state.get("conversation_id")?.as_str()?.trim();
+    let valid = !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'));
+    valid.then(|| id.to_string())
+}
+
+/// Removes the state file of an agy pane and its partial copy.
+pub(super) fn remove_antigravity_state(path: &Path) {
+    let _ = fs::remove_file(path);
+    let mut partial = path.as_os_str().to_os_string();
+    partial.push(".tmp");
+    let _ = fs::remove_file(PathBuf::from(partial));
+}
+
 fn add_resume_args(args: &mut Vec<OsString>, cli: GoogleCli, session_id: Option<&str>) {
     let Some(session_id) = session_id.map(str::trim).filter(|value| !value.is_empty()) else {
         return;
@@ -485,6 +555,8 @@ const ANTIGRAVITY_MODELS_MAX_BYTES: u64 = 256 * 1024;
 
 static ANTIGRAVITY_MODELS: SharedCheck<FileFingerprint, Option<Arc<HashSet<String>>>> =
     SharedCheck::new(ANTIGRAVITY_MODELS_TTL);
+static ANTIGRAVITY_SETTINGS_FLAG: SharedCheck<FileFingerprint, bool> =
+    SharedCheck::new(ANTIGRAVITY_MODELS_TTL);
 
 /// The model slugs that `agy models` lists, or `None` when it fails or is slow.
 fn antigravity_models(binary: &Path) -> Option<Arc<HashSet<String>>> {
@@ -494,9 +566,32 @@ fn antigravity_models(binary: &Path) -> Option<Arc<HashSet<String>>> {
 }
 
 fn list_antigravity_models(binary: &Path, timeout: Duration) -> Option<HashSet<String>> {
+    let text = run_antigravity(binary, "models", timeout)?;
+    let models = parse_antigravity_models(&text);
+    (!models.is_empty()).then_some(models)
+}
+
+/// Whether `agy --help` lists `--settings`, the per-session settings
+/// override that carries the title command of a Halv pane. An agy without it
+/// exits on the unknown flag, so the launch leaves the flag out.
+fn antigravity_accepts_settings(binary: &Path) -> bool {
+    ANTIGRAVITY_SETTINGS_FLAG.get(file_fingerprint(binary), || {
+        run_antigravity(binary, "--help", ANTIGRAVITY_MODELS_TIMEOUT)
+            .is_some_and(|text| help_lists_settings_flag(&text))
+    })
+}
+
+fn help_lists_settings_flag(text: &str) -> bool {
+    strip_ansi(text)
+        .split(|character: char| character.is_whitespace() || matches!(character, ',' | '='))
+        .any(|word| word == "--settings")
+}
+
+/// The stdout of `agy <argument>`, or `None` when it fails or is slow.
+fn run_antigravity(binary: &Path, argument: &str, timeout: Duration) -> Option<String> {
     let mut command = Command::new(binary);
     command
-        .arg("models")
+        .arg(argument)
         .current_dir(env::temp_dir())
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
@@ -533,9 +628,7 @@ fn list_antigravity_models(binary: &Path, timeout: Duration) -> Option<HashSet<S
         return None;
     }
     let remaining = deadline.saturating_duration_since(Instant::now());
-    let text = receiver.recv_timeout(remaining).ok()?.ok()?;
-    let models = parse_antigravity_models(&text);
-    (!models.is_empty()).then_some(models)
+    receiver.recv_timeout(remaining).ok()?.ok()
 }
 
 // On Linux, a fork in another thread can still hold a just-written agy open
@@ -558,6 +651,7 @@ pub(super) async fn warm_antigravity_models() {
     let _ = tauri::async_runtime::spawn_blocking(|| {
         if let Some(binary) = find_binary(GoogleCli::Antigravity) {
             antigravity_models(&binary);
+            antigravity_accepts_settings(&binary);
         }
     })
     .await;
@@ -1881,5 +1975,135 @@ printf 'gemini-helium\ngemini-4-neon\n'"#,
             }
         )
         .is_err());
+    }
+    #[test]
+    fn agy_help_lists_the_settings_flag_only_as_a_whole_word() {
+        assert!(help_lists_settings_flag(
+            "Flags:\n  --settings string   Override settings.json keys for this session only\n"
+        ));
+        assert!(help_lists_settings_flag(
+            "\u{1b}[1m--settings\u{1b}[0m=<json>"
+        ));
+        assert!(!help_lists_settings_flag(
+            "  --settings-file string\n  --sandbox\n"
+        ));
+        assert!(!help_lists_settings_flag(
+            "Usage: agy [flags]\n  --conversation string\n"
+        ));
+    }
+
+    #[test]
+    fn antigravity_capture_sets_a_session_only_title_command() {
+        let mut spec = interactive_launch_spec_with_program(
+            GoogleCli::Antigravity,
+            PathBuf::from("/tmp/agy"),
+            CanonicalMode::ReadOnly,
+            None,
+            None,
+            None,
+        );
+        add_antigravity_conversation_capture(&mut spec, "pane-capture-test");
+        let args = args(&spec);
+        let flag = args
+            .iter()
+            .position(|arg| arg == "--settings")
+            .expect("the launch should pass --settings");
+        let settings: Value =
+            serde_json::from_str(&args[flag + 1]).expect("the settings should be JSON");
+        assert_eq!(settings["title"]["type"], "command");
+        assert_eq!(settings["title"]["command"], ANTIGRAVITY_TITLE_COMMAND);
+        let path = antigravity_state_path("pane-capture-test");
+        assert!(spec
+            .env
+            .iter()
+            .any(|(name, value)| name == ANTIGRAVITY_STATE_ENV && value == path.as_os_str()));
+    }
+
+    #[test]
+    fn antigravity_state_gives_only_a_plain_conversation_id() {
+        let directory = TestDirectory::new("agy-state");
+        let path = directory.path.join("state.json");
+        let read = |text: &str| {
+            fs::write(&path, text).expect("state should be written");
+            read_antigravity_conversation_id(&path)
+        };
+        assert_eq!(
+            read(r#"{"cwd":"/w","session_id":"3c587aa5-f234-4b1e-9d04-3a1f8c2b9e41","conversation_id":"3c587aa5-f234-4b1e-9d04-3a1f8c2b9e41"}"#)
+                .as_deref(),
+            Some("3c587aa5-f234-4b1e-9d04-3a1f8c2b9e41")
+        );
+        assert_eq!(read(r#"{"cwd":"/w","conversation_id":""}"#), None);
+        assert_eq!(read(r#"{"conversation_id":"--model x"}"#), None);
+        assert_eq!(read(r#"{"conversation_id":"#), None);
+        assert_eq!(read(r#"{"session_id":"only-the-old-name"}"#), None);
+        fs::remove_file(&path).expect("state should be removed");
+        assert_eq!(read_antigravity_conversation_id(&path), None);
+    }
+
+    // agy pipes its state JSON to the title command with `sh -c` and sets the
+    // title from what it prints.
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_title_command_saves_the_piped_state_and_prints_nothing() {
+        use std::io::Write;
+
+        let directory = TestDirectory::new("agy-title");
+        let path = directory.path.join("pane.json");
+        let run = |state: &str| {
+            let mut child = Command::new("sh")
+                .arg("-c")
+                .arg(ANTIGRAVITY_TITLE_COMMAND)
+                .env(ANTIGRAVITY_STATE_ENV, &path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("sh should start");
+            child
+                .stdin
+                .take()
+                .expect("stdin should be piped")
+                .write_all(state.as_bytes())
+                .expect("state should be piped");
+            let output = child.wait_with_output().expect("sh should finish");
+            assert!(output.status.success());
+            assert!(
+                output.stdout.is_empty(),
+                "the title command printed a title"
+            );
+        };
+        run(r#"{"conversation_id":""}"#);
+        assert_eq!(read_antigravity_conversation_id(&path), None);
+        run(r#"{"conversation_id":"ec33ebf9-0cba-4100-8142-c61503f6c587"}"#);
+        assert_eq!(
+            read_antigravity_conversation_id(&path).as_deref(),
+            Some("ec33ebf9-0cba-4100-8142-c61503f6c587")
+        );
+        // A /resume inside agy moves the pane to another conversation.
+        run(r#"{"conversation_id":"0f6f107f-c720-4c9a-8e12-7d4b1f9a2c08"}"#);
+        assert_eq!(
+            read_antigravity_conversation_id(&path).as_deref(),
+            Some("0f6f107f-c720-4c9a-8e12-7d4b1f9a2c08")
+        );
+        remove_antigravity_state(&path);
+        assert!(!path.exists());
+    }
+
+    // The saved id goes back to agy on a cold relaunch.
+    #[test]
+    fn a_captured_antigravity_id_resumes_with_conversation() {
+        let spec = interactive_launch_spec_with_program(
+            GoogleCli::Antigravity,
+            PathBuf::from("/tmp/agy"),
+            CanonicalMode::ReadOnly,
+            Some("ec33ebf9-0cba-4100-8142-c61503f6c587"),
+            None,
+            None,
+        );
+        let args = args(&spec);
+        let flag = args
+            .iter()
+            .position(|arg| arg == "--conversation")
+            .expect("the relaunch should pass --conversation");
+        assert_eq!(args[flag + 1], "ec33ebf9-0cba-4100-8142-c61503f6c587");
     }
 }
