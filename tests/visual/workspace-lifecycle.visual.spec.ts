@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openCommandMenu } from "./commandMenu";
 import {
   activeTab,
   focusedBodyKey,
@@ -70,11 +71,7 @@ async function invoke(page: Page, command: string, args: Record<string, unknown>
 }
 
 async function runCommand(page: Page, query: string, id: string) {
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("ControlOrMeta+k");
-  const search = page
-    .getByRole("combobox", { name: "Search commands" })
-    .or(page.getByRole("textbox", { name: "Search commands" }));
+  const search = await openCommandMenu(page);
   await search.fill(query);
   await page.locator(`[id="halv-command-option-${id}"]`).click();
 }

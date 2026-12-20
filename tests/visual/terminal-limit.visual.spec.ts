@@ -5,6 +5,7 @@ import { FIXED_VISUAL_NOW } from "../../src/harness/states.ts";
 import type { WalletState } from "../../src/accountWallet.ts";
 import type { TerminalUsageLimit } from "../../src/terminalLimitContinue.ts";
 import { openVisualState } from "./capture";
+import { openCommandMenu } from "./commandMenu";
 
 // The harness has no Rust: send the native event shapes and observe the
 // renderer and its calls to the mock IPC transport.
@@ -182,9 +183,7 @@ test("the Codex notice starts hidden until /labs-codex-limit is run", async ({ p
   await expect(notice).toHaveCount(0);
 
   const toggleNotice = async () => {
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await page.keyboard.press("ControlOrMeta+k");
-    await page.getByRole("combobox", { name: "Search commands" }).fill("labs-codex-limit");
+    await (await openCommandMenu(page)).fill("labs-codex-limit");
     await page.getByRole("option", { name: /labs-codex-limit/ }).click();
   };
   await toggleNotice();

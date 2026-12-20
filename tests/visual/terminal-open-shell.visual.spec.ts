@@ -1,3 +1,4 @@
+import { openCommandMenu } from "./commandMenu";
 import { continueInTerminal } from "./continueInTerminal";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -143,11 +144,7 @@ test("the /shell command opens a shell beside the active pane", async ({
   const { agentId } = await openAgentPane(page, "palette shell check");
 
   // Keys inside the terminal stay with the terminal, so leave it first.
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("ControlOrMeta+k");
-  const search = page.getByRole("combobox", { name: "Search commands" }).or(
-    page.getByRole("textbox", { name: "Search commands" }),
-  );
+  const search = await openCommandMenu(page);
   await expect(search).toBeVisible();
   await search.fill("shell");
   const option = page.locator('[id="halv-command-option-workspace.new_shell"]');
