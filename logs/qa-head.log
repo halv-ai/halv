@@ -1,0 +1,24 @@
+
+Running 18 tests using 1 worker
+
+  ✓   1 tests/visual/project-themes.visual.spec.ts:65:3 › the project settings show the theme choice (light) (4.2s)
+  ✓   2 tests/visual/project-themes.visual.spec.ts:65:3 › the project settings show the theme choice (dark) (1.8s)
+  ✓   3 tests/visual/project-themes.visual.spec.ts:78:1 › a project palette applies on its own workspaces only, without a stale frame (3.7s)
+  ✓   4 tests/visual/project-themes.visual.spec.ts:130:3 › a palette deleted falls back to the app theme and says so (2.3s)
+  ✓   5 tests/visual/project-themes.visual.spec.ts:130:3 › a palette without contrast falls back to the app theme and says so (2.1s)
+  ✓   6 tests/visual/project-themes.visual.spec.ts:183:3 › a project that takes a removed project's ID starts with the app theme (flag on) (5.9s)
+  ✓   7 tests/visual/project-themes.visual.spec.ts:183:3 › a project that takes a removed project's ID starts with the app theme (flag off) (2.7s)
+  ✓   8 tests/visual/project-themes.visual.spec.ts:227:1 › an ID key from before the folder key applies to no project (1.4s)
+  ✓   9 tests/visual/project-themes.visual.spec.ts:235:1 › with the flag off, the menu has no settings and the saved choice does nothing (1.5s)
+  ✓  10 tests/visual/qa-2447.visual.spec.ts:43:5 › surface light flag on (2.9s)
+  ✓  11 tests/visual/qa-2447.visual.spec.ts:43:5 › surface light flag off (3.4s)
+  ✓  12 tests/visual/qa-2447.visual.spec.ts:43:5 › surface dark flag on (4.4s)
+  ✓  13 tests/visual/qa-2447.visual.spec.ts:43:5 › surface dark flag off (1.3s)
+  ✓  14 tests/visual/qa-2447.visual.spec.ts:83:1 › head only: rename keeps the theme (1.7s)
+  ✓  15 tests/visual/qa-2447.visual.spec.ts:108:1 › head only: customThemes off falls back, on again restores (2.7s)
+  ✓  16 tests/visual/qa-2447.visual.spec.ts:130:1 › head only: System keeps following the OS after leaving a themed project (1.4s)
+  ✓  17 tests/visual/qa-2447.visual.spec.ts:155:1 › head only: pt-BR dialog (1.8s)
+  ✓  18 tests/visual/qa-2447.visual.spec.ts:170:1 › head only: conversation view (workspaceTabs off) follows the conversation's project (3.8s)
+
+  18 passed (49.6s)
+exit 0

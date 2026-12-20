@@ -1,0 +1,37 @@
+
+Running 3 tests using 1 worker
+
+menu: New worktree… | Open in Finder | Copy path | Collapse all | New group from project… | Project settings… | Remove project from Halv…
+Project settings…
+open: SELECT#_r_m_[Use the app themeL] in=true dialogs=1
+tab1: BUTTON[Cancel] in=true dialogs=1
+tab2: BUTTON[Save] in=true dialogs=1
+tab3: BODY[HalvNew task⌘NNew ] in=false dialogs=1
+tab4: BUTTON[New task⌘N] in=false dialogs=1
+tab5: BUTTON[Collapse sidebar] in=false dialogs=1
+tab6: BUTTON[New project] in=false dialogs=1
+tab7: INPUT[Search conversatio] in=false dialogs=1
+stab1: BUTTON[New project] in=false dialogs=1
+stab2: BUTTON[Collapse sidebar] in=false dialogs=1
+stab3: BUTTON[New task⌘N] in=false dialogs=1
+  ✓  1 tests/visual/qa-2447probe.visual.spec.ts:18:3 › focus Project settings… (5.9s)
+menu: New worktree… | Open in Finder | Copy path | Collapse all | New group from project… | Project settings… | Remove project from Halv…
+Remove project from Halv…
+open: BUTTON[Cancel] in=true dialogs=1
+tab1: BODY[HalvNew task⌘NNew ] in=false dialogs=1
+tab2: BUTTON[New task⌘N] in=false dialogs=1
+tab3: BUTTON[Collapse sidebar] in=false dialogs=1
+tab4: BUTTON[New project] in=false dialogs=1
+tab5: INPUT[Search conversatio] in=false dialogs=1
+tab6: BUTTON[Proxy restart inve] in=false dialogs=1
+tab7: DIV[›HHalv Desktop+…›m] in=false dialogs=1
+stab1: BUTTON[Proxy restart inve] in=false dialogs=1
+stab2: INPUT[Search conversatio] in=false dialogs=1
+stab3: BUTTON[New project] in=false dialogs=1
+  ✓  2 tests/visual/qa-2447probe.visual.spec.ts:18:3 › focus Remove project from Halv… (2.2s)
+menu: New worktree… | Open in Finder | Copy path | Collapse all | New group from project… | Project settings… | Remove project from Halv…
+no item New group…
+  ✓  3 tests/visual/qa-2447probe.visual.spec.ts:18:3 › focus New group… (2.1s)
+
+  3 passed (11.0s)
+exit 0

@@ -1,0 +1,36 @@
+
+Running 12 tests using 1 worker
+
+  ✓   1 tests/visual/qa-2447.visual.spec.ts:43:5 › surface light flag on (5.5s)
+  ✓   2 tests/visual/qa-2447.visual.spec.ts:43:5 › surface light flag off (1.6s)
+  ✓   3 tests/visual/qa-2447.visual.spec.ts:43:5 › surface dark flag on (2.0s)
+  ✓   4 tests/visual/qa-2447.visual.spec.ts:43:5 › surface dark flag off (1.6s)
+  -   5 tests/visual/qa-2447.visual.spec.ts:83:1 › head only: rename keeps the theme
+  -   6 tests/visual/qa-2447.visual.spec.ts:108:1 › head only: customThemes off falls back, on again restores
+  -   7 tests/visual/qa-2447.visual.spec.ts:130:1 › head only: System keeps following the OS after leaving a themed project
+  -   8 tests/visual/qa-2447.visual.spec.ts:155:1 › head only: pt-BR dialog
+  -   9 tests/visual/qa-2447.visual.spec.ts:170:1 › head only: conversation view (workspaceTabs off) follows the conversation's project
+menu: New worktree… | Open in Finder | Copy path | Collapse all | New group from project… | Remove project from Halv…
+no item Project settings…
+  ✓  10 tests/visual/qa-2447probe.visual.spec.ts:18:3 › focus Project settings… (1.4s)
+menu: New worktree… | Open in Finder | Copy path | Collapse all | New group from project… | Remove project from Halv…
+Remove project from Halv…
+open: BUTTON[Cancel] in=true dialogs=1
+tab1: BODY[HalvNew task⌘NNew ] in=false dialogs=1
+tab2: BUTTON[New task⌘N] in=false dialogs=1
+tab3: BUTTON[Collapse sidebar] in=false dialogs=1
+tab4: BUTTON[New project] in=false dialogs=1
+tab5: INPUT[Search conversatio] in=false dialogs=1
+tab6: BUTTON[Proxy restart inve] in=false dialogs=1
+tab7: DIV[›HHalv Desktop+…›m] in=false dialogs=1
+stab1: BUTTON[Proxy restart inve] in=false dialogs=1
+stab2: INPUT[Search conversatio] in=false dialogs=1
+stab3: BUTTON[New project] in=false dialogs=1
+  ✓  11 tests/visual/qa-2447probe.visual.spec.ts:18:3 › focus Remove project from Halv… (2.1s)
+menu: New worktree… | Open in Finder | Copy path | Collapse all | New group from project… | Remove project from Halv…
+no item New group…
+  ✓  12 tests/visual/qa-2447probe.visual.spec.ts:18:3 › focus New group… (1.4s)
+
+  5 skipped
+  7 passed (17.0s)
+exit 0

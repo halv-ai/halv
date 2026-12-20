@@ -1,0 +1,14 @@
+
+Running 8 tests using 1 worker
+
+  ✓  1 tests/visual/qa-2447b.visual.spec.ts:68:1 › switching between themed projects never leaks, app palette comes back, reload keeps it (10.9s)
+  ✓  2 tests/visual/qa-2447b.visual.spec.ts:153:1 › failed removal keeps the theme on screen and on reload; ID reuse starts on the app theme (5.3s)
+  ✓  3 tests/visual/qa-2447b.visual.spec.ts:256:3 › picker contrast and keyboard (light) (2.2s)
+  ✓  4 tests/visual/qa-2447b.visual.spec.ts:256:3 › picker contrast and keyboard (dark) (1.8s)
+  ✓  5 tests/visual/qa-2447b.visual.spec.ts:256:3 › picker contrast and keyboard (ocean-applied) (2.2s)
+  ✓  6 tests/visual/qa-2447b.visual.spec.ts:256:3 › picker contrast and keyboard (missing-palette-light) (1.8s)
+  ✓  7 tests/visual/qa-2447b.visual.spec.ts:256:3 › picker contrast and keyboard (missing-palette-dark) (1.9s)
+  ✓  8 tests/visual/qa-2447b.visual.spec.ts:290:1 › flag off: saved themes do nothing, menu has no settings, flag on again restores (2.1s)
+
+  8 passed (29.4s)
+exit 0
