@@ -114,16 +114,68 @@ export function formatCompactNumber(value: number | null | undefined) {
   return (value ?? 0).toLocaleString();
 }
 
-export function formatCompactTokens(value: number | null | undefined) {
-  const amount = value ?? 0;
+/**
+ * Token counts in a compact form, in the given Intl locale: 293.7K and 1.9M
+ * in en-US, 293,7 mil and 1,9 mi in pt-BR. The tier and the rounding are
+ * the same in every locale; only the digits and the unit follow the locale.
+ */
+export function formatCompactTokens(
+  value: number | null | undefined,
+  intlLocale = "en-US",
+): string {
+  const amount = Number.isFinite(value) ? (value as number) : 0;
   const abs = Math.abs(amount);
-  if (abs >= 1_000_000) {
-    return `${trimOneDecimal(amount / 1_000_000)}M`;
+  const tier = abs >= 1_000_000 ? 1_000_000 : abs >= 1_000 ? 1_000 : 1;
+  if (tier === 1) {
+    return new Intl.NumberFormat(intlLocale, {
+      maximumFractionDigits: 0,
+    }).format(Math.round(amount));
   }
-  if (abs >= 1_000) {
-    return `${trimOneDecimal(amount / 1_000)}K`;
+  const scaled = Number(trimOneDecimal(amount / tier));
+  const unit = compactUnit(intlLocale, tier);
+  if (unit === null) {
+    // The locale has no unit for this tier (de-DE thousands, ja-JP
+    // millions), so Intl picks the unit it does have.
+    return new Intl.NumberFormat(intlLocale, {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    }).format(scaled * tier);
   }
-  return Math.round(amount).toLocaleString();
+  const digits = new Intl.NumberFormat(intlLocale, {
+    maximumFractionDigits: 1,
+    useGrouping: false,
+  }).format(scaled);
+  return unit.before ? `${unit.text}${digits}` : `${digits}${unit.text}`;
+}
+
+type CompactUnit = { text: string; before: boolean };
+
+const compactUnits = new Map<string, CompactUnit | null>();
+
+/** The locale's compact unit for exactly one thousand or one million. */
+function compactUnit(intlLocale: string, tier: number): CompactUnit | null {
+  const key = `${intlLocale}|${tier}`;
+  const cached = compactUnits.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const parts = new Intl.NumberFormat(intlLocale, {
+    notation: "compact",
+  }).formatToParts(tier);
+  const numberIndex = parts.findIndex((part) => part.type === "integer");
+  const hasUnit = parts.some((part) => part.type === "compact");
+  let unit: CompactUnit | null = null;
+  if (hasUnit && numberIndex >= 0 && parts[numberIndex].value === "1") {
+    const unitIndex = parts.findIndex((part) => part.type === "compact");
+    const before = unitIndex < numberIndex;
+    const around = before
+      ? parts.slice(0, numberIndex)
+      : parts.slice(numberIndex + 1);
+    const text = around.map((part) => part.value).join("");
+    unit = { text, before };
+  }
+  compactUnits.set(key, unit);
+  return unit;
 }
 
 export function formatUsd(value: number | null | undefined) {

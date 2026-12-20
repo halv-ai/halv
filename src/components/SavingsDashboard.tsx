@@ -1,11 +1,15 @@
 import {
   formatCompactNumber,
-  formatCompactTokens,
   formatPercent,
   formatUsd,
   formatPlanStretch,
 } from "../format";
-import { formatDateTime, formatMoney, useT } from "../i18n/runtime";
+import {
+  formatDateTime,
+  formatMoney,
+  formatTokens,
+  useT,
+} from "../i18n/runtime";
 import type {
   SavingsToday,
   SavingsTotals,
@@ -29,7 +33,7 @@ export function SavingsDashboard({
   const t = useT();
   const tokensDetail = (tokens: number) =>
     t("{tokens} tokens kept out of context", {
-      tokens: formatCompactTokens(tokens),
+      tokens: formatTokens(tokens),
     });
   const engineVersion =
     sidecar?.state === "running" && sidecar.version

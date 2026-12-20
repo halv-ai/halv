@@ -1,5 +1,9 @@
 import React, { useCallback, useContext, useSyncExternalStore } from "react";
-import { formatUsdCompact, formatUsdExact } from "../format.ts";
+import {
+  formatCompactTokens,
+  formatUsdCompact,
+  formatUsdExact,
+} from "../format.ts";
 import { getLocaleDefinition, type Locale } from "./config.ts";
 import {
   formatMessage,
@@ -69,6 +73,14 @@ export function formatNumber(
 /** Dollars saved in the compact form of ADR 0015, in the app locale. */
 export function formatMoney(value: number | null | undefined): string {
   return formatUsdCompact(value, getLocaleDefinition(activeLocale).intlLocale);
+}
+
+/** Token counts in the compact form (293.7K, 1.9M), in the app locale. */
+export function formatTokens(value: number | null | undefined): string {
+  return formatCompactTokens(
+    value,
+    getLocaleDefinition(activeLocale).intlLocale,
+  );
 }
 
 /** Dollars with cents, such as an estimated cost, in the app locale. */

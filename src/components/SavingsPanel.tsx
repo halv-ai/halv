@@ -1,6 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
-  formatCompactTokens,
   formatPlanResetDuration,
   formatPlanStretch,
   formatSignedWholePercent,
@@ -10,6 +9,7 @@ import {
   formatMoney,
   formatMoneyExact,
   formatNumber,
+  formatTokens,
   useT,
   type Translate,
 } from "../i18n/runtime";
@@ -136,7 +136,7 @@ export function SavingsPanel({
   const weekTokens =
     weekMeasurement.tokens === null
       ? "\u2014"
-      : formatCompactTokens(weekMeasurement.tokens);
+      : formatTokens(weekMeasurement.tokens);
   const noSavingsYet =
     !liveMeasurement.active &&
     weeklyTokensSaved === 0 &&
@@ -419,7 +419,7 @@ export function SavingsPanel({
               <div className="text-right font-mono text-meta text-content-muted">
                 {t("Before {date}: {tokens} tokens saved", {
                   date: dollarsSince,
-                  tokens: formatCompactTokens(legacyTokens),
+                  tokens: formatTokens(legacyTokens),
                 })}
               </div>
             ) : null}
@@ -456,7 +456,7 @@ export function SavingsPanel({
               t("{amount} in the last year", { amount: total })
             }
             formatValue={
-              activityUnit === "dollars" ? formatMoney : formatCompactTokens
+              activityUnit === "dollars" ? formatMoney : formatTokens
             }
             title={activityUnit === "dollars" ? t("Saved") : t("Tokens saved")}
           />
@@ -557,7 +557,7 @@ function SavingsByAgentSection({ usageByLane }: { usageByLane: LaneUsage[] }) {
                 })}
                 {" \u00b7 "}
                 {t("{tokens} saved", {
-                  tokens: formatCompactTokens(row.tokensSaved),
+                  tokens: formatTokens(row.tokensSaved),
                 })}
                 {" \u00b7 "}
                 {formatNumber(Math.round(row.percent))}%
@@ -630,11 +630,11 @@ function UsageMetricRows({
   const tokens =
     summary.outputTokens === null
       ? t("{count} in", {
-          count: formatCompactTokens(summary.inputTokens),
+          count: formatTokens(summary.inputTokens),
         })
       : t("{input} in · {output} out", {
-          input: formatCompactTokens(summary.inputTokens),
-          output: formatCompactTokens(summary.outputTokens),
+          input: formatTokens(summary.inputTokens),
+          output: formatTokens(summary.outputTokens),
         });
 
   return (

@@ -61,3 +61,50 @@ test("keeps the status bar amount within seven characters in English", () => {
     assert.ok(formatUsdCompact(value).length <= 7, formatUsdCompact(value));
   }
 });
+
+import { formatCompactTokens } from "../src/format.ts";
+
+test("formats compact token counts in English as before", () => {
+  const cases: [number, string][] = [
+    [0, "0"],
+    [999, "999"],
+    [1_000, "1K"],
+    [1_500, "1.5K"],
+    [3_150, "3.1K"],
+    [293_700, "293.7K"],
+    [999_950, "1000K"],
+    [1_900_000, "1.9M"],
+    [2_500_000_000, "2500M"],
+    [-1_500, "-1.5K"],
+    [Number.NaN, "0"],
+  ];
+  for (const [value, expected] of cases) {
+    assert.equal(formatCompactTokens(value), expected, String(value));
+    assert.equal(formatCompactTokens(value, "en-US"), expected, String(value));
+  }
+  assert.equal(formatCompactTokens(null), "0");
+  assert.equal(formatCompactTokens(undefined), "0");
+});
+
+test("formats compact token counts in pt-BR", () => {
+  assert.equal(formatCompactTokens(999, "pt-BR"), "999");
+  assert.equal(formatCompactTokens(1_500, "pt-BR"), "1,5\u00a0mil");
+  assert.equal(formatCompactTokens(293_700, "pt-BR"), "293,7\u00a0mil");
+  assert.equal(formatCompactTokens(1_900_000, "pt-BR"), "1,9\u00a0mi");
+  assert.equal(formatCompactTokens(2_500_000_000, "pt-BR"), "2500\u00a0mi");
+  assert.equal(formatCompactTokens(-1_500, "pt-BR"), "-1,5\u00a0mil");
+});
+
+test("formats compact token counts in es", () => {
+  assert.equal(formatCompactTokens(999, "es-ES"), "999");
+  assert.equal(formatCompactTokens(1_500, "es-ES"), "1,5\u00a0mil");
+  assert.equal(formatCompactTokens(293_700, "es-ES"), "293,7\u00a0mil");
+  assert.equal(formatCompactTokens(1_900_000, "es-ES"), "1,9\u00a0M");
+});
+
+test("falls back to the locale's own unit when it has none for the tier", () => {
+  assert.equal(formatCompactTokens(1_500, "de-DE"), "1500");
+  assert.equal(formatCompactTokens(1_900_000, "de-DE"), "1,9\u00a0Mio.");
+  assert.equal(formatCompactTokens(293_700, "ja-JP"), "29.4万");
+  assert.equal(formatCompactTokens(1_900_000, "ja-JP"), "190万");
+});

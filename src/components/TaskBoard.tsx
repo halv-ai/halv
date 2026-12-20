@@ -1,14 +1,18 @@
 import { useEffect, useState, useSyncExternalStore, type JSX } from "react";
 import { accountStatusStore } from "../gate";
 import { cloudAccess } from "../halvCloud.ts";
-import { formatMoney, useT, type Translate } from "../i18n/runtime";
+import {
+  formatMoney,
+  formatTokens,
+  useT,
+  type Translate,
+} from "../i18n/runtime";
 import {
   routingRange,
   routingSavingsFromTotals,
   type RoutingSavings,
 } from "../savingsMethod.ts";
 import { ipc } from "../ipc.ts";
-import { formatCompactTokens } from "../format.ts";
 import {
   addTaskRouteDismissals,
   batchAgentCount,
@@ -393,10 +397,10 @@ function TaskBoardRow({
         <span className="text-xs text-content-secondary">
           {route.receipt.usageSource === "measured"
             ? t("{tokens} tokens measured", {
-                tokens: formatCompactTokens(tokens),
+                tokens: formatTokens(tokens),
               })
             : t("{tokens} tokens reported", {
-                tokens: formatCompactTokens(tokens),
+                tokens: formatTokens(tokens),
               })}
         </span>
       ) : null}
