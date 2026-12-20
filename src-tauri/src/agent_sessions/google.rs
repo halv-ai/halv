@@ -5,7 +5,8 @@ use super::{
         InteractiveTranscriptQuery, LaunchContext, ParsedTurn, PermissionFlags, TurnKind,
     },
     cli_binary::{self, HostOs},
-    AgentEvent, AgentKind, LaunchSpec, SessionLane, TurnUsage,
+    file_fingerprint, AgentEvent, AgentKind, FileFingerprint, LaunchSpec, SessionLane, SharedCheck,
+    TurnUsage,
 };
 use crate::host_env;
 use chrono::{DateTime, Utc};
@@ -19,7 +20,9 @@ use std::{
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    time::SystemTime,
+    sync::{mpsc, Arc},
+    thread,
+    time::{Duration, Instant, SystemTime},
 };
 
 #[cfg(test)]
@@ -358,7 +361,9 @@ fn interactive_launch_spec_with_program(
 ) -> LaunchSpec {
     let mut args = permission_flags(cli, permission_mode).args;
     add_resume_args(&mut args, cli, resume_cli_session_id);
-    add_model_args(&mut args, cli, model, effort);
+    add_model_args(&mut args, cli, model, effort, || {
+        antigravity_models(&program)
+    });
     LaunchSpec {
         program,
         args,
@@ -382,7 +387,7 @@ fn headless_command(
     command.args(permission_flags(cli, permission_mode).args);
     let mut args = Vec::new();
     add_resume_args(&mut args, cli, resume_cli_session_id);
-    add_model_args(&mut args, cli, model, effort);
+    add_model_args(&mut args, cli, model, effort, || antigravity_models(binary));
     command
         .args(args)
         .arg("--prompt")
@@ -415,8 +420,9 @@ fn add_model_args(
     cli: GoogleCli,
     model: Option<&str>,
     effort: Option<&str>,
+    antigravity_models: impl FnOnce() -> Option<Arc<HashSet<String>>>,
 ) {
-    if let Some(model) = google_model(cli, model) {
+    if let Some(model) = google_model(cli, model, antigravity_models) {
         args.extend(["--model".into(), model.into()]);
     }
     if cli == GoogleCli::Antigravity {
@@ -429,29 +435,138 @@ fn add_model_args(
     }
 }
 
-fn google_model(cli: GoogleCli, model: Option<&str>) -> Option<&str> {
+fn google_model(
+    cli: GoogleCli,
+    model: Option<&str>,
+    antigravity_models: impl FnOnce() -> Option<Arc<HashSet<String>>>,
+) -> Option<&str> {
     let model = model.map(str::trim).filter(|value| !value.is_empty())?;
-    let model = match cli {
-        GoogleCli::Gemini => model
-            .strip_prefix("gemini-cli/")
-            .or_else(|| model.strip_prefix("gemini/"))
-            .unwrap_or(model),
-        GoogleCli::Antigravity => model
-            .strip_prefix("antigravity/")
-            .or_else(|| model.strip_prefix("agy/"))
-            .unwrap_or(model),
-    };
     match cli {
-        GoogleCli::Gemini if model == "auto" || model.starts_with("gemini-") => Some(model),
-        GoogleCli::Antigravity
-            if model.starts_with("gemini-")
-                || model.starts_with("claude-")
-                || model.starts_with("gpt-oss-") =>
-        {
-            Some(model)
+        GoogleCli::Gemini => {
+            let model = model
+                .strip_prefix("gemini-cli/")
+                .or_else(|| model.strip_prefix("gemini/"))
+                .unwrap_or(model);
+            (model == "auto" || model.starts_with("gemini-")).then_some(model)
         }
-        _ => None,
+        GoogleCli::Antigravity => antigravity_model(model, antigravity_models),
     }
+}
+
+// `agy --model` takes only the slugs that `agy models` lists for the signed-in
+// plan, and an unknown slug makes agy exit 1. A Halv chat id such as
+// `claude-opus-5-5` may be missing from that list, so a bare id goes through
+// only when the list has it. An `antigravity/` id was chosen for agy on purpose.
+fn antigravity_model(
+    model: &str,
+    available: impl FnOnce() -> Option<Arc<HashSet<String>>>,
+) -> Option<&str> {
+    if let Some(slug) = model
+        .strip_prefix("antigravity/")
+        .or_else(|| model.strip_prefix("agy/"))
+    {
+        return is_antigravity_slug(slug).then_some(slug);
+    }
+    if !is_antigravity_slug(model) {
+        return None;
+    }
+    available()
+        .filter(|models| models.contains(model))
+        .map(|_| model)
+}
+
+fn is_antigravity_slug(model: &str) -> bool {
+    model.starts_with("gemini-") || model.starts_with("claude-") || model.starts_with("gpt-oss-")
+}
+
+const ANTIGRAVITY_MODELS_TIMEOUT: Duration = Duration::from_secs(3);
+const ANTIGRAVITY_MODELS_TTL: Duration = Duration::from_secs(5 * 60);
+const ANTIGRAVITY_MODELS_MAX_BYTES: u64 = 256 * 1024;
+
+static ANTIGRAVITY_MODELS: SharedCheck<FileFingerprint, Option<Arc<HashSet<String>>>> =
+    SharedCheck::new(ANTIGRAVITY_MODELS_TTL);
+
+/// The model slugs that `agy models` lists, or `None` when it fails or is slow.
+fn antigravity_models(binary: &Path) -> Option<Arc<HashSet<String>>> {
+    ANTIGRAVITY_MODELS.get(file_fingerprint(binary), || {
+        list_antigravity_models(binary, ANTIGRAVITY_MODELS_TIMEOUT).map(Arc::new)
+    })
+}
+
+fn list_antigravity_models(binary: &Path, timeout: Duration) -> Option<HashSet<String>> {
+    let mut command = Command::new(binary);
+    command
+        .arg("models")
+        .current_dir(env::temp_dir())
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    host_env::apply_to_command(&mut command);
+    crate::process::hide_console(&mut command);
+    let mut child = command.spawn().ok()?;
+    let stdout = child.stdout.take()?;
+    // A reader thread keeps a full pipe from stalling agy. A child that agy
+    // leaves behind may hold the pipe open, so the result is awaited with a
+    // deadline instead of a join.
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut text = String::new();
+        let read = stdout
+            .take(ANTIGRAVITY_MODELS_MAX_BYTES)
+            .read_to_string(&mut text);
+        let _ = sender.send(read.map(|_| text));
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let text = receiver.recv_timeout(remaining).ok()?.ok()?;
+    let models = parse_antigravity_models(&text);
+    (!models.is_empty()).then_some(models)
+}
+
+/// Collects every word of the `agy models` text that looks like a model slug.
+/// The format is not documented, so a table, a list or JSON all work.
+fn parse_antigravity_models(text: &str) -> HashSet<String> {
+    strip_ansi(text)
+        .split(|character: char| {
+            !(character.is_ascii_alphanumeric() || matches!(character, '-' | '.' | '_'))
+        })
+        .filter(|word| is_antigravity_slug(word))
+        .map(str::to_string)
+        .collect()
+}
+
+fn strip_ansi(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut characters = text.chars();
+    while let Some(character) = characters.next() {
+        if character != '\u{1b}' {
+            plain.push(character);
+            continue;
+        }
+        if characters.next() == Some('[') {
+            for code in characters.by_ref() {
+                if ('@'..='~').contains(&code) {
+                    break;
+                }
+            }
+        }
+    }
+    plain
 }
 
 fn discover_gemini_transcripts(
@@ -1248,6 +1363,133 @@ mod tests {
             None,
         );
         assert_eq!(args(&spec), ["--model", "claude-sonnet-4-6"]);
+    }
+
+    fn model_list(models: &[&str]) -> Option<Arc<HashSet<String>>> {
+        Some(Arc::new(
+            models.iter().map(|model| model.to_string()).collect(),
+        ))
+    }
+
+    #[test]
+    fn antigravity_drops_a_bare_model_missing_from_agy_models() {
+        assert_eq!(
+            antigravity_model("claude-opus-5-5", || model_list(&["gemini-helium"])),
+            None
+        );
+    }
+
+    #[test]
+    fn antigravity_passes_a_bare_model_listed_by_agy_models() {
+        assert_eq!(
+            antigravity_model("claude-opus-5-5", || {
+                model_list(&["gemini-helium", "claude-opus-5-5"])
+            }),
+            Some("claude-opus-5-5")
+        );
+    }
+
+    #[test]
+    fn antigravity_passes_an_explicit_prefix_without_asking_agy() {
+        for model in ["antigravity/claude-opus-5-5", "agy/claude-opus-5-5"] {
+            assert_eq!(
+                antigravity_model(model, || panic!("an explicit model needs no list")),
+                Some("claude-opus-5-5")
+            );
+        }
+        assert_eq!(
+            antigravity_model("antigravity/--yolo", || panic!("no list")),
+            None
+        );
+    }
+
+    #[test]
+    fn antigravity_drops_a_bare_model_when_agy_models_fails() {
+        assert_eq!(antigravity_model("claude-opus-5-5", || None), None);
+        assert_eq!(antigravity_model("gemini-helium", || None), None);
+    }
+
+    #[test]
+    fn agy_models_parsing_reads_tables_lists_and_json() {
+        let table = "\u{1b}[1mMODEL\u{1b}[0m            EFFORT\n\
+                     \u{1b}[32mgemini-helium\u{1b}[0m    low, medium, high, xhigh\n\
+                     claude-sonnet-5-5 (default)\n";
+        let json = r#"[{"id":"gemini-4-neon"},{"id":"gpt-oss-120b"}]"#;
+        let mut models = parse_antigravity_models(table)
+            .into_iter()
+            .chain(parse_antigravity_models(json))
+            .collect::<Vec<_>>();
+        models.sort();
+        assert_eq!(
+            models,
+            [
+                "claude-sonnet-5-5",
+                "gemini-4-neon",
+                "gemini-helium",
+                "gpt-oss-120b"
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    fn fake_agy(directory: &TestDirectory, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = directory.path.join("agy");
+        fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("fake agy should be written");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+            .expect("fake agy should be executable");
+        path
+    }
+
+    #[cfg(unix)]
+    fn antigravity_launch_args(program: PathBuf, model: &str) -> Vec<String> {
+        args(&interactive_launch_spec_with_program(
+            GoogleCli::Antigravity,
+            program,
+            CanonicalMode::Ask,
+            None,
+            Some(model),
+            None,
+        ))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_launch_checks_the_model_against_agy_models() {
+        let directory = TestDirectory::new("agy-models");
+        let program = fake_agy(
+            &directory,
+            r#"[ "$1" = models ] || exit 2
+printf 'gemini-helium\ngemini-4-neon\n'"#,
+        );
+        assert!(antigravity_launch_args(program.clone(), "claude-opus-5-5").is_empty());
+        assert_eq!(
+            antigravity_launch_args(program, "gemini-helium"),
+            ["--model", "gemini-helium"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_launch_omits_the_model_when_agy_models_fails() {
+        let directory = TestDirectory::new("agy-models-fail");
+        let failing = fake_agy(&directory, "echo claude-opus-5-5; exit 1");
+        assert!(antigravity_launch_args(failing, "claude-opus-5-5").is_empty());
+        let missing = directory.path.join("missing-agy");
+        assert!(antigravity_launch_args(missing, "claude-opus-5-5").is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_models_gives_up_after_its_timeout() {
+        let directory = TestDirectory::new("agy-models-slow");
+        let slow = fake_agy(&directory, "sleep 5; echo claude-opus-5-5");
+        let started = Instant::now();
+        assert_eq!(
+            list_antigravity_models(&slow, Duration::from_millis(200)),
+            None
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
