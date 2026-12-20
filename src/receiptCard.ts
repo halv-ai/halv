@@ -1,4 +1,10 @@
 import { formatUsdCompact } from "./format.ts";
+import { getLocaleDefinition, type Locale } from "./i18n/config.ts";
+import {
+  formatMessage,
+  translateText,
+  type MessageValues,
+} from "./i18n/messages.ts";
 import { calculateInputSavings } from "./savings.ts";
 import { buildSavingsSparkline } from "./savingsSparkline.ts";
 import type {
@@ -85,10 +91,13 @@ type BuildReceiptDataInput = {
   now: Date;
 };
 
-export function formatReceiptTokens(value: number): string {
+export function formatReceiptTokens(value: number, locale: Locale = "en"): string {
   const safeValue = finiteNonnegative(value);
+  const { intlLocale } = getLocaleDefinition(locale);
   if (safeValue < 1_000) {
-    return String(Math.round(safeValue));
+    return new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 0 }).format(
+      safeValue,
+    );
   }
 
   const units = [
@@ -99,46 +108,66 @@ export function formatReceiptTokens(value: number): string {
   const unit = units.find(({ threshold }) => safeValue >= threshold) ?? units[2];
   const scaled = safeValue / unit.threshold;
   const digits = scaled >= 100 || Number.isInteger(scaled) ? 0 : 1;
-  return `${scaled.toFixed(digits).replace(/\.0$/, "")}${unit.suffix}`;
+  const rounded = Number(scaled.toFixed(digits));
+  const number = new Intl.NumberFormat(intlLocale, {
+    maximumFractionDigits: digits,
+  }).format(rounded);
+  return `${number}${unit.suffix}`;
 }
 
-export function formatReceiptPeriod(periodStart: string, periodEnd: string) {
-  const start = dateFromKey(periodStart);
-  const end = dateFromKey(periodEnd);
-  const startText = start.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-  });
-  const endText = end.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-  });
-  return `${startText} \u2013 ${endText}`.toUpperCase();
+export function formatReceiptPeriod(
+  periodStart: string,
+  periodEnd: string,
+  locale: Locale = "en",
+) {
+  const { intlLocale } = getLocaleDefinition(locale);
+  const format = (key: string) =>
+    dateFromKey(key).toLocaleDateString(intlLocale, {
+      month: "short",
+      day: "numeric",
+    });
+  return `${format(periodStart)} \u2013 ${format(periodEnd)}`.toLocaleUpperCase(
+    intlLocale,
+  );
 }
 
-/** The receipt is a shared image in English, so it uses US formats. */
-export function formatReceiptUsd(value: number): string {
-  return formatUsdCompact(finiteNonnegative(value), "en-US");
+/** The receipt follows the app's language, so its dollars use that locale. */
+export function formatReceiptUsd(value: number, locale: Locale = "en"): string {
+  return formatUsdCompact(
+    finiteNonnegative(value),
+    getLocaleDefinition(locale).intlLocale,
+  );
 }
 
 export function receiptHasDollars(data: ReceiptData): boolean {
   return data.savingsUsd !== null && data.savingsUsd > 0;
 }
 
-export function formatReceiptSummary(data: ReceiptData) {
+export function formatReceiptSummary(data: ReceiptData, locale: Locale = "en") {
+  const translate = receiptTranslator(locale);
   const kept = receiptHasDollars(data)
-    ? `${formatReceiptTokens(data.tokensSaved)} tokens kept out of context, at API prices. `
-    : "Cached once, reused all week. ";
-  const traffic =
-    data.percentSaved === null
-      ? "My agent traffic ran through halv"
-      : `${Math.round(data.percentSaved)}% of my agent traffic ran through halv`;
+    ? translate("{tokens} tokens kept out of context, at API prices.", {
+        tokens: formatReceiptTokens(data.tokensSaved, locale),
+      })
+    : translate("Cached once, reused all week.");
   const agents = data.agents
     .slice(0, 2)
     .map((agent) => `${agent.label} ${Math.round(agent.percent)}%`)
     .join(", ");
   const breakdown = agents ? ` \u2014 ${agents}` : "";
-  return `${kept}${traffic}${breakdown}.`;
+  const traffic =
+    data.percentSaved === null
+      ? translate("My agent traffic ran through halv{breakdown}.", { breakdown })
+      : translate("{percent}% of my agent traffic ran through halv{breakdown}.", {
+          percent: Math.round(data.percentSaved),
+          breakdown,
+        });
+  return `${kept} ${traffic}`;
+}
+
+function receiptTranslator(locale: Locale) {
+  return (source: string, values: MessageValues = {}) =>
+    formatMessage(translateText(locale, source), values);
 }
 
 export function buildReceiptData({
@@ -205,7 +234,10 @@ export function drawReceiptCard(
   canvas: HTMLCanvasElement,
   data: ReceiptData,
   theme: ReceiptTheme,
+  locale: Locale = "en",
 ) {
+  const translate = receiptTranslator(locale);
+  const { intlLocale } = getLocaleDefinition(locale);
   const layout = getReceiptCardLayout();
   const ratio = Math.max(1, window.devicePixelRatio || 1);
   canvas.width = Math.round(layout.card.width * ratio);
@@ -272,7 +304,7 @@ export function drawReceiptCard(
   context.font = "500 20px ui-monospace, SFMono-Regular, Menlo, monospace";
   context.fillStyle = theme.muted;
   context.fillText(
-    formatReceiptPeriod(data.periodStart, data.periodEnd),
+    formatReceiptPeriod(data.periodStart, data.periodEnd, locale),
     layout.content.right,
     layout.header.baseline,
   );
@@ -283,8 +315,8 @@ export function drawReceiptCard(
   const dollars = receiptHasDollars(data);
   context.fillText(
     dollars
-      ? formatReceiptUsd(data.savingsUsd ?? 0)
-      : formatReceiptTokens(data.tokensSaved),
+      ? formatReceiptUsd(data.savingsUsd ?? 0, locale)
+      : formatReceiptTokens(data.tokensSaved, locale),
     layout.content.left,
     layout.headline.valueBaseline,
     layout.content.right - layout.content.left,
@@ -292,15 +324,18 @@ export function drawReceiptCard(
   context.fillStyle = theme.fg;
   context.font = "700 48px ui-sans-serif, system-ui, sans-serif";
   context.fillText(
-    dollars ? "saved with Halv this week" : "tokens saved this week",
+    dollars
+      ? translate("saved with Halv this week")
+      : translate("tokens saved this week"),
     layout.content.left,
     layout.headline.labelBaseline,
+    layout.content.right - layout.content.left,
   );
   context.fillStyle = theme.secondary;
   context.font = "400 31px ui-sans-serif, system-ui, sans-serif";
   drawWrappedText(
     context,
-    formatReceiptSummary(data),
+    formatReceiptSummary(data, locale),
     layout.content.left,
     layout.headline.summaryBaseline,
     layout.headline.summaryWidth,
@@ -312,7 +347,9 @@ export function drawReceiptCard(
     context,
     data.periodStart,
     dollars ? data.dailyUsd : data.daily,
-    dollars ? formatReceiptUsd : formatReceiptTokens,
+    (value) =>
+      dollars ? formatReceiptUsd(value, locale) : formatReceiptTokens(value, locale),
+    intlLocale,
     theme,
     layout,
   );
@@ -348,11 +385,21 @@ export function drawReceiptCard(
     );
     context.fill();
     context.fillStyle = theme.accentContrast;
-    context.font = "500 19px ui-monospace, SFMono-Regular, Menlo, monospace";
     context.textAlign = "left";
+    const invite = `${translate("Invite code")} ${data.inviteCode}`.toLocaleUpperCase(
+      intlLocale,
+    );
+    // Longer translations shrink the type so the code stays inside the pill.
+    let inviteFontSize = 19;
+    do {
+      context.font = `500 ${inviteFontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    } while (
+      letterSpacedWidth(context, invite, 2) > layout.footer.inviteWidth - 40 &&
+      --inviteFontSize > 12
+    );
     drawCenteredLetterSpacedText(
       context,
-      `INVITE CODE ${data.inviteCode.toUpperCase()}`,
+      invite,
       layout.footer.inviteX + layout.footer.inviteWidth / 2,
       layout.footer.inviteY + 38,
       2,
@@ -367,6 +414,7 @@ function drawDailyBars(
   periodStart: string,
   daily: readonly number[],
   formatValue: (value: number) => string,
+  intlLocale: string,
   theme: ReceiptTheme,
   layout: ReceiptCardLayout,
 ) {
@@ -400,8 +448,8 @@ function drawDailyBars(
     context.globalAlpha = 1;
 
     const day = addLocalDays(start, index)
-      .toLocaleDateString("en-US", { weekday: "short" })
-      .toUpperCase();
+      .toLocaleDateString(intlLocale, { weekday: "short" })
+      .toLocaleUpperCase(intlLocale);
     context.textAlign = "center";
     context.fillStyle = highlighted ? theme.accent : theme.muted;
     context.font = "500 13px ui-monospace, SFMono-Regular, Menlo, monospace";
@@ -442,12 +490,20 @@ function drawCenteredLetterSpacedText(
   y: number,
   spacing: number,
 ) {
-  const width = Array.from(text).reduce(
+  const width = letterSpacedWidth(context, text, spacing);
+  drawLetterSpacedText(context, text, centerX - width / 2, y, spacing);
+}
+
+function letterSpacedWidth(
+  context: CanvasRenderingContext2D,
+  text: string,
+  spacing: number,
+) {
+  return Array.from(text).reduce(
     (total, character, index) =>
       total + context.measureText(character).width + (index === 0 ? 0 : spacing),
     0,
   );
-  drawLetterSpacedText(context, text, centerX - width / 2, y, spacing);
 }
 
 function drawWrappedText(

@@ -110,6 +110,33 @@ test("receipt leads with the period's own dollars", () => {
   );
 });
 
+test("receipt image follows the app's language and currency format", () => {
+  const nbsp = "\u00a0";
+  assert.equal(formatReceiptUsd(3.6, "de"), `3,60${nbsp}$`);
+  assert.equal(formatReceiptUsd(3.6, "pt-BR"), `$${nbsp}3,60`);
+  assert.equal(formatReceiptUsd(3.6), "$3.60");
+  assert.equal(formatReceiptTokens(1_200_000, "de"), "1,2M");
+  assert.equal(formatReceiptPeriod("2026-08-25", "2026-08-31", "de"), "25. AUG. \u2013 31. AUG.");
+
+  const receipt = buildReceiptData({
+    dailyTokenActivity: [{ ...day("2026-08-31", 1_000, 2_000), dollarsUsd: 3.6 }],
+    usageByLane: [lane("codex_chatgpt", "openai", 1_000)],
+    weeklyTokensSaved: 1_200_000,
+    weeklyDollarsUsd: 3.6,
+    totals: null,
+    account: null,
+    now: new Date(2026, 7, 31, 23, 30),
+  });
+  assert.equal(
+    formatReceiptSummary(receipt, "pt-BR"),
+    "1,2M tokens mantidos fora do contexto, a preços de API. 100% do tráfego dos meus agentes passou pelo Halv \u2014 Codex 100%.",
+  );
+  assert.equal(
+    formatReceiptSummary(receipt),
+    "1.2M tokens kept out of context, at API prices. 100% of my agent traffic ran through halv \u2014 Codex 100%.",
+  );
+});
+
 function day(
   date: string,
   tokensSaved: number,

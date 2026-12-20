@@ -1,7 +1,7 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { copyText } from "../clipboard";
-import { useT } from "../i18n/runtime";
+import { useLocale, useT } from "../i18n/runtime";
 import { ipc, type AccountPublishReceiptResult } from "../ipc.ts";
 import { handleDialogKey, wrapDialogTab } from "../keyboardGuards";
 import {
@@ -26,6 +26,7 @@ export function ReceiptShareDialog({
   onSignIn,
 }: ReceiptShareDialogProps) {
   const t = useT();
+  const locale = useLocale();
   const closeRef = useRef<HTMLButtonElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const copiedTimerRef = useRef<number | null>(null);
@@ -47,9 +48,9 @@ export function ReceiptShareDialog({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (canvas) {
-      drawReceiptCard(canvas, receipt, receiptThemeFromDocument(canvas));
+      drawReceiptCard(canvas, receipt, receiptThemeFromDocument(canvas), locale);
     }
-  }, [receipt]);
+  }, [receipt, locale]);
 
   useEffect(
     () => () => {
