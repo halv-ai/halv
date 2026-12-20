@@ -18,28 +18,32 @@ use std::{
 
 pub(super) struct AcpAdapter {
     command: RwLock<String>,
-    /// The acpClientFs feature flag of the main window. A session reads it
-    /// once, when it starts, so it never answers a method it did not announce.
-    client_fs: AtomicBool,
+    /// The acpClientFs feature flag of the main window. A session announces
+    /// the file methods only if it was on when the session started, and every
+    /// session checks it again on each request, so turning it off also stops
+    /// the agents that are already running.
+    client_fs: &'static AtomicBool,
 }
 
 impl AcpAdapter {
-    const fn new(command: String, client_fs: bool) -> Self {
+    const fn new(command: String, client_fs: &'static AtomicBool) -> Self {
         Self {
             command: RwLock::new(command),
-            client_fs: AtomicBool::new(client_fs),
+            client_fs,
         }
     }
 }
 
-pub(super) static ADAPTER: AcpAdapter = AcpAdapter::new(String::new(), false);
+static CLIENT_FS: AtomicBool = AtomicBool::new(false);
+
+pub(super) static ADAPTER: AcpAdapter = AcpAdapter::new(String::new(), &CLIENT_FS);
 
 pub(crate) fn configure(command: &str) {
     *ADAPTER.command.write().unwrap() = command.to_owned();
 }
 
-/// Turns the ACP file system methods on or off for the sessions that start
-/// next (feature flag acpClientFs in src/featureFlags.ts).
+/// Turns the ACP file system methods on or off (feature flag acpClientFs in
+/// src/featureFlags.ts). Off takes effect at once, also in running sessions.
 #[tauri::command]
 pub(crate) fn agent_acp_set_client_fs(
     webview: tauri::Webview,
@@ -118,6 +122,7 @@ impl AcpAdapter {
         process.track_family()?;
         state.cwd = cwd.to_owned();
         state.client_fs = self.client_fs.load(Ordering::Relaxed);
+        state.fs_switch = self.client_fs;
         let fs = state.client_fs;
         let init = json!({
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -144,6 +149,8 @@ pub(super) struct State {
     mode: CanonicalMode,
     /// The session announced fs/read_text_file and fs/write_text_file.
     client_fs: bool,
+    /// The live acpClientFs flag. Off, the announced methods answer an error.
+    fs_switch: &'static AtomicBool,
     session: Option<String>,
     request: u64,
     pending: bool,
@@ -168,6 +175,7 @@ fn decline(params: &Value) -> Value {
 
 /// The most a read sends back. The agent asks for a part with line and limit.
 const READ_MAX_BYTES: u64 = 10 * 1024 * 1024;
+const INVALID_REQUEST: i64 = -32600;
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
 const RESOURCE_NOT_FOUND: i64 = -32002;
@@ -250,17 +258,47 @@ fn needs_approval(relative: &Path) -> bool {
         ".halv",
         ".husky",
         ".githooks",
+        ".lefthook",
+        "lefthook.yml",
+        "lefthook.yaml",
+        ".lefthook.yml",
+        ".lefthook.yaml",
+        "lefthook-local.yml",
+        "lefthook-local.yaml",
+        ".lefthook-local.yml",
+        ".lefthook-local.yaml",
+        ".pre-commit-config.yaml",
     ];
     let names = relative
         .components()
         .filter_map(|c| match c {
-            Component::Normal(name) => name.to_str(),
+            Component::Normal(name) => Some(fold_name(&name.to_string_lossy())),
             _ => None,
         })
         .collect::<Vec<_>>();
-    let is = |name: &str, list: &[&str]| list.iter().any(|item| name.eq_ignore_ascii_case(item));
+    let is = |name: &str, list: &[&str]| list.contains(&name);
     names.iter().any(|name| is(name, ANYWHERE))
         || names.first().is_some_and(|name| is(name, TOP_LEVEL))
+}
+
+/// A file name as a case-insensitive file system may match it. APFS and NTFS
+/// fold Unicode case, so `ſ` (U+017F) opens `s`, the Kelvin sign opens `k` and
+/// `ﬁ` opens `fi`; HFS+ also skips invisible format characters, and Windows
+/// drops trailing dots and spaces. Folding more than a file system does only
+/// declines more writes.
+fn fold_name(name: &str) -> String {
+    let folded = name
+        .chars()
+        .filter(|c| {
+            !matches!(c,
+                '\u{00AD}' | '\u{034F}' | '\u{180B}'..='\u{180F}'
+                | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}')
+        })
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect::<String>();
+    folded.trim_end_matches(['.', ' ']).to_owned()
 }
 
 fn optional_count(params: &Value, key: &str, min: u64) -> Result<Option<usize>, FsError> {
@@ -371,7 +409,15 @@ impl State {
                 } else if self.client_fs
                     && (method == "fs/read_text_file" || method == "fs/write_text_file")
                 {
-                    match self.file_request(method, params, out) {
+                    let result = if self.fs_switch.load(Ordering::Relaxed) {
+                        self.file_request(method, params, out)
+                    } else {
+                        Err(FsError::new(
+                            INVALID_REQUEST,
+                            "File access for ACP agents was turned off in Halv.",
+                        ))
+                    };
+                    match result {
                         Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
                         Err(FsError { code, message }) => {
                             json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
@@ -496,6 +542,7 @@ impl AgentAdapter for AcpAdapter {
             cwd: PathBuf::new(),
             mode,
             client_fs: false,
+            fs_switch: self.client_fs,
             session: None,
             request: 1,
             pending: true,
@@ -599,6 +646,11 @@ mod tests {
         time::{Duration, SystemTime},
     };
 
+    /// A feature flag of its own, so tests never touch the shared one.
+    fn flag(on: bool) -> &'static AtomicBool {
+        Box::leak(Box::new(AtomicBool::new(on)))
+    }
+
     fn initial() -> AdapterState {
         ADAPTER.new_state(false, CanonicalMode::Ask, Instant::now(), true)
     }
@@ -623,6 +675,7 @@ mod tests {
         };
         inner.cwd = base.join("project");
         inner.client_fs = client_fs;
+        inner.fs_switch = flag(client_fs);
         ADAPTER.parse_line(
             &mut state,
             r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"#,
@@ -814,6 +867,15 @@ mod tests {
             ".husky/pre-push",
             "sub/.mcp.json",
             ".envrc",
+            ".curſor/mcp.json",
+            "sub/.mcp.jſon",
+            ".vſcode/tasks.json",
+            ".githooKs/pre-commit",
+            ".GIT\u{200C}/config",
+            ".git./config",
+            ".pre-commit-conﬁg.yaml",
+            "lefthook.yml",
+            ".lefthook/pre-commit/run.sh",
         ] {
             let path = base.join("project").join(relative);
             let (reply, events) = call(
@@ -886,10 +948,58 @@ mod tests {
     }
 
     #[test]
+    fn turning_the_flag_off_stops_file_methods_in_a_running_session() {
+        let base = project("flag-live");
+        let mut state = fs_session(&base, true, CanonicalMode::SkipAll);
+        let switch = flag(true);
+        let AdapterState::Acp(inner) = &mut state else {
+            unreachable!()
+        };
+        inner.fs_switch = switch;
+        let file = base.join("project/src/main.rs");
+        let read = json!({"sessionId":"abc","path":file});
+        let write = json!({"sessionId":"abc","path":file,"content":"changed"});
+        let (reply, _) = call(&mut state, "fs/read_text_file", read.clone());
+        assert_eq!(reply["result"]["content"], MAIN_RS);
+        switch.store(false, Ordering::Relaxed);
+        for (method, params) in [
+            ("fs/read_text_file", read.clone()),
+            ("fs/write_text_file", write.clone()),
+        ] {
+            let (reply, events) = call(&mut state, method, params);
+            assert_eq!(error_code(&reply), INVALID_REQUEST, "{reply}");
+            assert!(reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("turned off"));
+            assert!(events.is_empty());
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), MAIN_RS);
+        switch.store(true, Ordering::Relaxed);
+        let (reply, _) = call(&mut state, "fs/write_text_file", write);
+        assert_eq!(reply["result"], json!({}));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "changed");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn folded_names_match_the_protected_list() {
+        for (name, folded) in [
+            (".curſor", ".cursor"),
+            (".githooKs", ".githooks"),
+            (".Git\u{FEFF}. ", ".git"),
+            ("conﬁg", "config"),
+        ] {
+            assert_eq!(fold_name(name), folded, "{name}");
+        }
+        assert!(!needs_approval(Path::new("docs/.cursor/notes.md")));
+    }
+
+    #[test]
     #[cfg(unix)]
     fn initialize_announces_file_methods_only_with_the_flag() {
         for client_fs in [false, true] {
-            let adapter = AcpAdapter::new("cat".into(), client_fs);
+            let adapter = AcpAdapter::new("cat".into(), flag(client_fs));
             let AdapterState::Acp(mut state) = initial() else {
                 unreachable!()
             };
@@ -928,13 +1038,13 @@ mod tests {
         for input in ["", "   ", "'' foo", "bad 'quote"] {
             assert!(split(input).is_err())
         }
-        assert!(!AcpAdapter::new(String::new(), false).probe().found);
-        let adapter = AcpAdapter::new("python3 -V".into(), false);
+        assert!(!AcpAdapter::new(String::new(), flag(false)).probe().found);
+        let adapter = AcpAdapter::new("python3 -V".into(), flag(false));
         assert!(adapter.probe().found);
         let binary = adapter.binary().unwrap();
         let absolute = AcpAdapter::new(
             shell_words::quote(binary.to_str().unwrap()).into_owned(),
-            false,
+            flag(false),
         );
         assert_eq!(absolute.binary().as_ref(), Some(&binary));
     }
@@ -1154,7 +1264,7 @@ send(id=3,result=dict(stopReason='end_turn'))
                 shell_words::quote(SCRIPT),
                 env!("CARGO_PKG_VERSION")
             );
-            let adapter = AcpAdapter::new(command, false);
+            let adapter = AcpAdapter::new(command, flag(false));
             let mut state = initial();
             let AdapterState::Acp(inner) = &mut state else {
                 unreachable!()
@@ -1293,7 +1403,7 @@ send(id=3,result=dict(stopReason='end_turn'))
 
     #[test]
     fn spawn_failure_is_actionable() {
-        let adapter = AcpAdapter::new("python3".into(), false);
+        let adapter = AcpAdapter::new("python3".into(), flag(false));
         let AdapterState::Acp(mut state) = initial() else {
             unreachable!()
         };

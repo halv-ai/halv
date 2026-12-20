@@ -1615,7 +1615,7 @@
   "Theme name": "主題名稱",
   "Turn agent notifications on your phone on or off.": "開啟或關閉手機上的代理程式通知。",
   "Turn custom themes on or off.": "開啟或關閉自訂主題。",
-  "Turn file access for the experimental ACP agent on or off. It stays inside the project and applies to new ACP sessions.": "開啟或關閉實驗性 ACP 代理的檔案存取。僅限專案內，並適用於新的 ACP 工作階段。",
+  "Turn file access for the experimental ACP agent on or off. It stays inside the project. On reaches new ACP sessions; off also stops running ones.": "開啟或關閉實驗性 ACP 代理的檔案存取。僅限專案內。開啟適用於新的 ACP 工作階段；關閉也會停止執行中的工作階段。",
   "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.": "開啟或關閉實驗性 ACP 代理程式。Halv 只會在代理程式要求權限時拒絕，而在預設模式下，代理程式會直接執行某些指令，不會先詢問。",
   "Undo rewind": "復原回退",
   "Untitled session": "未命名的工作階段",

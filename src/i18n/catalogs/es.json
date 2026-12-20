@@ -1615,7 +1615,7 @@
   "Theme name": "Nombre del tema",
   "Turn agent notifications on your phone on or off.": "Activa o desactiva las notificaciones de agentes en el móvil.",
   "Turn custom themes on or off.": "Activar o desactivar los temas personalizados.",
-  "Turn file access for the experimental ACP agent on or off. It stays inside the project and applies to new ACP sessions.": "Activa o desactiva el acceso a archivos del agente ACP experimental. Se limita al proyecto y se aplica a las nuevas sesiones de ACP.",
+  "Turn file access for the experimental ACP agent on or off. It stays inside the project. On reaches new ACP sessions; off also stops running ones.": "Activa o desactiva el acceso a archivos del agente ACP experimental. Se limita al proyecto. Activarlo se aplica a las nuevas sesiones de ACP; desactivarlo también detiene las que están en curso.",
   "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.": "Activar o desactivar el agente ACP experimental. Halv solo deniega el permiso cuando el agente lo solicita y, en su modo predeterminado, el agente ejecuta algunos comandos sin preguntar.",
   "Undo rewind": "Deshacer",
   "Untitled session": "Sesión sin título",

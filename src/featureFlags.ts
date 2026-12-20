@@ -99,8 +99,8 @@ export const FEATURE_FLAG_REGISTRY = Object.freeze({
     removeBy: "2027-03-31",
   },
   // Lets an ACP agent read and write text files in the thread's project
-  // through Halv (fs/read_text_file, fs/write_text_file). A session reads the
-  // flag when it starts.
+  // through Halv (fs/read_text_file, fs/write_text_file). On reaches sessions
+  // that start next; off also stops the ones already running.
   acpClientFs: {
     stage: "labs",
     defaultValue: false,
