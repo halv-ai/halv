@@ -1785,7 +1785,7 @@ dependencies = [
 
 [[package]]
 name = "halv"
-version = "1.9.0"
+version = "1.10.0"
 dependencies = [
  "base64 0.23.1",
  "block2",

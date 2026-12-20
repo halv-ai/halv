@@ -17,6 +17,16 @@ env:
   # GITHUB_TOKEN.
   RELEASE_REPOSITORY: ${{ github.repository }}
   RELEASE_NOTES: |
+    ## 1.10.0
+    - An Antigravity terminal you opened directly now comes back in its own conversation after you reopen Halv, and Resume continues it. Before, Halv could not tell which conversation it was and Resume refused. This works on macOS and Linux with an agy version that supports --settings.
+    - If a saved Antigravity conversation id is not valid, Halv opens a new conversation and shows a notice that says so, which you can dismiss.
+    - Gemini terminals no longer lose their session now and then after you reopen Halv.
+    - The savings drawer, the session savings meter, the Halv Engine dashboard and the share receipt are now in the app's language: labels, heatmap months and days, dates, plan usage reasons and costs.
+    - Token counts such as "1.9M tokens" use the app's language, for example "1,9 mi" in Portuguese, in the savings drawer, the status bar, the heatmap, the Halv Engine dashboard, the task board and the share receipt.
+    - A long invite code stays inside the invite pill on the share receipt. The pill grows instead of the code drawing outside it.
+    - Closing Local environments gives focus back to where it was when you opened it, even if you moved it while the list loaded. On open, focus goes to the first button you can use.
+    - Labs: closing an ACP agent tab now stops the agent and everything it started, and reopening the conversation starts a fresh agent. The "Configure ACP" hint goes away once you save a command, the message box asks for a task, and an exit error shows only once.
+
     ## 1.9.0
     - Agent tabs keep their title and icon after you reopen Halv. Before, they came back as "New conversation", and Gemini and Antigravity tabs came back with the terminal icon. The tab bar, the project tree and the classic sidebar all show the saved title and agent. A tab you renamed keeps its name.
     - Saved Gemini and Antigravity terminals resume after you reopen Halv. Before, they stayed on "Saved terminal" and Resume failed with "Reconnect this terminal lane before you resume the session."
