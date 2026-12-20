@@ -131,6 +131,7 @@ pub fn run() {
             agent_sessions::agent_claude_usage_windows,
             agent_sessions::agent_codex_usage_windows,
             agent_sessions::agent_login_launch,
+            agent_sessions::acp::agent_acp_set_client_fs,
             wallet::wallet_list,
             wallet::wallet_select,
             wallet::wallet_add_launch,

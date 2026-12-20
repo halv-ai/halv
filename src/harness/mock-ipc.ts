@@ -1848,6 +1848,7 @@ export class FixtureTransport implements Transport {
       case "cli_install_status":
         if (command === "cli_install") this.cliInstalled = true;
         return { supported: true, installed: this.cliInstalled, path: "/home/halv/.local/bin/halv", onPath: false };
+      case "agent_acp_set_client_fs":
       case "cli_set_enabled":
       case "remote_set_attention":
         booleanArg(args, "enabled");
@@ -5423,6 +5424,7 @@ export const fixtureCommandHandlers: Record<
   account_claim_referral: routeFixtureCommand("account_claim_referral"),
   account_publish_receipt: routeFixtureCommand("account_publish_receipt"),
   account_savings_queue_status: routeFixtureCommand("account_savings_queue_status"),
+  agent_acp_set_client_fs: routeFixtureCommand("agent_acp_set_client_fs"),
   agent_claude_usage_windows: routeFixtureCommand("agent_claude_usage_windows"),
   agent_cli_install: routeFixtureCommand("agent_cli_install"),
   agent_codex_usage_windows: routeFixtureCommand("agent_codex_usage_windows"),

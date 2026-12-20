@@ -1615,6 +1615,7 @@
   "Theme name": "Designname",
   "Turn agent notifications on your phone on or off.": "Schaltet Agentenbenachrichtigungen auf deinem Smartphone ein oder aus.",
   "Turn custom themes on or off.": "Eigene Designs ein- oder ausschalten.",
+  "Turn file access for the experimental ACP agent on or off. It stays inside the project and applies to new ACP sessions.": "Dateizugriff für den experimentellen ACP-Agenten ein- oder ausschalten. Er bleibt im Projekt und gilt für neue ACP-Sitzungen.",
   "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.": "Den experimentellen ACP-Agenten ein- oder ausschalten. Halv lehnt nur ab, wenn der Agent um Erlaubnis bittet, und im Standardmodus führt der Agent einige Befehle ohne Nachfrage aus.",
   "Undo rewind": "Zurückspulen rückgängig machen",
   "Untitled session": "Sitzung ohne Titel",

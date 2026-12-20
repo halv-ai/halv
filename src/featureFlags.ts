@@ -98,6 +98,16 @@ export const FEATURE_FLAG_REGISTRY = Object.freeze({
     owner: "pedr0v",
     removeBy: "2027-03-31",
   },
+  // Lets an ACP agent read and write text files in the thread's project
+  // through Halv (fs/read_text_file, fs/write_text_file). A session reads the
+  // flag when it starts.
+  acpClientFs: {
+    stage: "labs",
+    defaultValue: false,
+    reason: "risky-change",
+    owner: "pedr0v",
+    removeBy: "2027-03-31",
+  },
   // New Agent Here opens the official CLI by default. Agent chat and its
   // stop card are Labs opt-ins (#126). Automatic continuation is separate.
   agentChat: {

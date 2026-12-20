@@ -726,6 +726,7 @@ export interface IpcContract {
   account_claim_referral: { args: AccountClaimReferralArgs; result: AccountClaimReferralResult };
   account_publish_receipt: { args: AccountPublishReceiptArgs; result: AccountPublishReceiptResult };
   account_savings_queue_status: { args: undefined; result: SavingsQueueStatus };
+  agent_acp_set_client_fs: { args: { enabled: boolean }; result: void };
   agent_claude_usage_windows: { args: undefined; result: ClaudeUsageWindowsResult };
   agent_cli_install: { args: AgentCliInstallArgs; result: AgentCliInstallOutcome };
   agent_codex_usage_windows: { args: undefined; result: CodexUsageSummary };
@@ -1104,6 +1105,7 @@ export const commandNames = [
   "account_claim_referral",
   "account_publish_receipt",
   "account_savings_queue_status",
+  "agent_acp_set_client_fs",
   "agent_claude_usage_windows",
   "agent_cli_install",
   "agent_codex_usage_windows",

@@ -2084,6 +2084,7 @@
   "Turn complete",
   "Turn completion",
   "Turn custom themes on or off.",
+  "Turn file access for the experimental ACP agent on or off. It stays inside the project and applies to new ACP sessions.",
   "Turn off Mobile",
   "Turn on Halv Cloud",
   "Turn shell tabs on or off.",

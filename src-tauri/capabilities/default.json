@@ -23,6 +23,7 @@
     "allow-agent-claude-usage-windows",
     "allow-agent-codex-usage-windows",
     "allow-agent-login-launch",
+    "allow-agent-acp-set-client-fs",
     "allow-wallet-list",
     "allow-wallet-select",
     "allow-wallet-add-launch",

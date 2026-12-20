@@ -13,6 +13,7 @@ const APP_COMMANDS: &[&str] = &[
     "agent_session_lane_options",
     "agent_session_saved_totals",
     "agent_claude_usage_windows",
+    "agent_acp_set_client_fs",
     "agent_codex_usage_windows",
     "agent_login_launch",
     "wallet_list",
