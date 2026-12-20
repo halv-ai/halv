@@ -25,7 +25,26 @@ test("receipt token formatting stays compact", () => {
   assert.equal(formatReceiptTokens(Number.NaN), "0");
   assert.equal(formatReceiptTokens(999_600), "1M");
   assert.equal(formatReceiptTokens(999.6), "1K");
-  assert.equal(formatReceiptTokens(1_234_000, "de"), "1,2M");
+  assert.equal(formatReceiptTokens(1_234_000_000), "1.2B");
+});
+
+test("receipt token counts use the app language's compact unit", () => {
+  const nbsp = "\u00a0";
+  assert.equal(formatReceiptTokens(482_000, "pt-BR"), `482${nbsp}mil`);
+  assert.equal(formatReceiptTokens(1_234_000, "pt-BR"), `1,2${nbsp}mi`);
+  assert.equal(formatReceiptTokens(999_600, "pt-BR"), `1${nbsp}mi`);
+  assert.equal(formatReceiptTokens(482_000, "es"), `482${nbsp}mil`);
+  assert.equal(formatReceiptTokens(1_234_000, "es"), `1,2${nbsp}M`);
+  assert.equal(formatReceiptTokens(1_234_000, "de"), `1,2${nbsp}Mio.`);
+  // German has no unit for thousands, so Intl writes the number out.
+  assert.equal(formatReceiptTokens(482_000, "de"), "482.000");
+  // Japanese counts in 万, so the receipt takes Intl's own unit.
+  assert.equal(formatReceiptTokens(482_000, "ja"), "48.2\u4e07");
+  assert.equal(formatReceiptTokens(950, "pt-BR"), "950");
+  for (const value of [482_000, 1_234_000, 999_600]) {
+    assert.doesNotMatch(formatReceiptTokens(value, "pt-BR"), /\d[KMB]$/, String(value));
+    assert.doesNotMatch(formatReceiptTokens(value, "es"), /\d[KMB]$/, String(value));
+  }
 });
 
 test("receipt footer uses the content left padding", () => {
@@ -122,7 +141,7 @@ test("receipt image follows the app's language and currency format", () => {
   assert.equal(formatReceiptUsd(3.6, "de"), `3,60${nbsp}$`);
   assert.equal(formatReceiptUsd(3.6, "pt-BR"), `$${nbsp}3,60`);
   assert.equal(formatReceiptUsd(3.6), "$3.60");
-  assert.equal(formatReceiptTokens(1_200_000, "de"), "1,2M");
+  assert.equal(formatReceiptTokens(1_200_000, "de"), `1,2${nbsp}Mio.`);
   assert.equal(formatReceiptPeriod("2026-08-25", "2026-08-31", "de"), "25. AUG. \u2013 31. AUG.");
 
   const receipt = buildReceiptData({
@@ -136,7 +155,7 @@ test("receipt image follows the app's language and currency format", () => {
   });
   assert.equal(
     formatReceiptSummary(receipt, "pt-BR"),
-    "1,2M tokens mantidos fora do contexto, a preços de API. 100% do tráfego dos meus agentes passou pelo Halv \u2014 Codex 100%.",
+    "1,2\u00a0mi tokens mantidos fora do contexto, a preços de API. 100% do tráfego dos meus agentes passou pelo Halv \u2014 Codex 100%.",
   );
   assert.equal(
     formatReceiptSummary(receipt),

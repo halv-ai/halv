@@ -1,4 +1,4 @@
-import { formatUsdCompact } from "./format.ts";
+import { formatCompactTier, formatUsdCompact } from "./format.ts";
 import { getLocaleDefinition, type Locale } from "./i18n/config.ts";
 import {
   formatMessage,
@@ -100,23 +100,21 @@ export function formatReceiptTokens(value: number, locale: Locale = "en"): strin
     );
   }
 
-  const units = [
-    { threshold: 1_000_000_000, suffix: "B" },
-    { threshold: 1_000_000, suffix: "M" },
-    { threshold: 1_000, suffix: "K" },
-  ];
-  const found = units.findIndex(({ threshold }) => safeValue >= threshold);
-  let unitIndex = found < 0 ? units.length - 1 : found;
-  let compact = compactUnit(safeValue, units[unitIndex].threshold);
+  const tiers = [1_000_000_000, 1_000_000, 1_000];
+  const found = tiers.findIndex((threshold) => safeValue >= threshold);
+  let tierIndex = found < 0 ? tiers.length - 1 : found;
+  let compact = compactUnit(safeValue, tiers[tierIndex]);
   // 999,600 rounds to 1000K; the next unit up reads 1M.
-  if (compact.rounded >= 1_000 && unitIndex > 0) {
-    unitIndex -= 1;
-    compact = compactUnit(safeValue, units[unitIndex].threshold);
+  if (compact.rounded >= 1_000 && tierIndex > 0) {
+    tierIndex -= 1;
+    compact = compactUnit(safeValue, tiers[tierIndex]);
   }
-  const number = new Intl.NumberFormat(intlLocale, {
+  // The unit follows the app language like the rest of the receipt:
+  // 482K in English, 482 mil in pt-BR.
+  return formatCompactTier(compact.rounded, tiers[tierIndex], intlLocale, {
     maximumFractionDigits: compact.digits,
-  }).format(compact.rounded);
-  return `${number}${units[unitIndex].suffix}`;
+    useGrouping: true,
+  });
 }
 
 function compactUnit(value: number, threshold: number) {

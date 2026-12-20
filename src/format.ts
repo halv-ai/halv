@@ -132,18 +132,36 @@ export function formatCompactTokens(
     }).format(Math.round(amount));
   }
   const scaled = Number(trimOneDecimal(amount / tier));
+  return formatCompactTier(scaled, tier, intlLocale);
+}
+
+/**
+ * A count already scaled to a tier (1,000, 1,000,000 or 1,000,000,000) and
+ * rounded, written with the locale's unit for that tier: 482K in en-US,
+ * 482 mil in pt-BR. The caller picks the tier and the rounding.
+ */
+export function formatCompactTier(
+  scaled: number,
+  tier: number,
+  intlLocale = "en-US",
+  { maximumFractionDigits = 1, useGrouping = false }: {
+    maximumFractionDigits?: number;
+    useGrouping?: boolean;
+  } = {},
+): string {
   const unit = compactUnit(intlLocale, tier);
   if (unit === null) {
     // The locale has no unit for this tier (de-DE thousands, ja-JP
-    // millions), so Intl picks the unit it does have.
+    // millions), so Intl picks the unit it does have. The caller's
+    // rounding was for its own tier, so the Intl unit keeps one decimal.
     return new Intl.NumberFormat(intlLocale, {
       notation: "compact",
       maximumFractionDigits: 1,
     }).format(scaled * tier);
   }
   const digits = new Intl.NumberFormat(intlLocale, {
-    maximumFractionDigits: 1,
-    useGrouping: false,
+    maximumFractionDigits,
+    useGrouping,
   }).format(scaled);
   return unit.before ? `${unit.text}${digits}` : `${digits}${unit.text}`;
 }
