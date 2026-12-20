@@ -1,12 +1,13 @@
 //! The terminal/* client methods of ACP v1: the agent runs a command in the
 //! project and reads its output. Each command is a plain child process with
-//! pipes, like the commands of the native chat. A pseudo terminal would leave
-//! pagers and prompts waiting for a key, and the terminal supervisor keeps
-//! processes alive after Halv quits, which a session must never do.
+//! pipes, like the commands of the native chat, and runs in the same sandbox
+//! as those. A pseudo terminal would leave pagers and prompts waiting for a
+//! key, and the terminal supervisor keeps processes alive after Halv quits,
+//! which a session must never do.
 
 use super::{resolve_in_root, FsError, INTERNAL_ERROR, INVALID_PARAMS, RESOURCE_NOT_FOUND};
 use crate::agent_sessions::AgentEvent;
-use crate::exec::ProcessFamily;
+use crate::exec::{ProcessFamily, SandboxMode, WorkspaceRoots};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -14,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::Sender,
         Arc, Mutex,
     },
@@ -192,20 +193,25 @@ pub(super) fn display_command(command: &str, args: &[String]) -> String {
         .join(" ")
 }
 
-/// Without args, `command` is a shell line. With args, it is the program.
+/// Without args, `command` is a shell line. With args, it is the program,
+/// and the line quotes it and each arg.
+fn shell_line(command: &str, args: &[String]) -> String {
+    if args.is_empty() {
+        command.to_owned()
+    } else {
+        std::iter::once(shell_words::quote(command).into_owned())
+            .chain(args.iter().map(|arg| shell_words::quote(arg).into_owned()))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// The command without a sandbox, for sessions in Full access.
 fn shell_command(command: &str, args: &[String]) -> Command {
     #[cfg(unix)]
     {
-        let line = if args.is_empty() {
-            command.to_owned()
-        } else {
-            std::iter::once(shell_words::quote(command).into_owned())
-                .chain(args.iter().map(|arg| shell_words::quote(arg).into_owned()))
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
         let mut shell = Command::new("/bin/sh");
-        shell.arg("-c").arg(line);
+        shell.arg("-c").arg(shell_line(command, args));
         shell
     }
     #[cfg(windows)]
@@ -319,32 +325,54 @@ impl Terminals {
             .ok_or_else(|| error(RESOURCE_NOT_FOUND, format!("Unknown terminal: {id}")))
     }
 
-    pub(super) fn create(&self, request: Request) -> Result<Value, FsError> {
+    /// Starts the command in `sandbox`, or without one when it is
+    /// `DangerFullAccess`. The command dies when `switch` goes off.
+    pub(super) fn create(
+        &self,
+        request: Request,
+        sandbox: SandboxMode,
+        roots: &WorkspaceRoots,
+        switch: &'static AtomicBool,
+    ) -> Result<Value, FsError> {
         if self.registry.lock().unwrap().closed {
             return Err(error(INTERNAL_ERROR, "The session is closing."));
         }
-        let mut command = shell_command(&request.command, &request.args);
-        crate::process::hide_console(&mut command);
-        crate::exec::configure_process_group(&mut command);
-        crate::host_env::apply_to_command(&mut command);
-        command.envs(request.env.iter().map(|(name, value)| (name, value)));
-        let mut child = command
-            .current_dir(&request.cwd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| error(INTERNAL_ERROR, format!("Failed to start the command: {e}")))?;
-        let family = match ProcessFamily::for_agent(&child) {
-            Ok(family) => family,
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error(
-                    INTERNAL_ERROR,
-                    format!("Failed to watch the command: {e}"),
-                ));
+        let prepare = |command: &mut Command| {
+            crate::host_env::apply_to_command(command);
+            command
+                .envs(request.env.iter().map(|(name, value)| (name, value)))
+                .current_dir(&request.cwd)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+        };
+        let (mut child, family) = if sandbox == SandboxMode::DangerFullAccess {
+            let mut command = shell_command(&request.command, &request.args);
+            crate::process::hide_console(&mut command);
+            crate::exec::configure_process_group(&mut command);
+            prepare(&mut command);
+            let mut child = command
+                .spawn()
+                .map_err(|e| error(INTERNAL_ERROR, format!("Failed to start the command: {e}")))?;
+            match ProcessFamily::for_agent(&child) {
+                Ok(family) => (child, family),
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(error(
+                        INTERNAL_ERROR,
+                        format!("Failed to watch the command: {e}"),
+                    ));
+                }
             }
+        } else {
+            let line = shell_line(&request.command, &request.args);
+            crate::exec::spawn_sandboxed_shell(&line, sandbox, roots, prepare).map_err(|e| {
+                error(
+                    INTERNAL_ERROR,
+                    format!("Halv did not run the command because it could not sandbox it: {e}"),
+                )
+            })?
         };
         let id = format!("halv-term-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
         let terminal = Arc::new(Terminal {
@@ -390,7 +418,7 @@ impl Terminals {
         .flatten()
         .map(|reader| pump(reader, terminal.clone(), id.clone(), sink.clone()))
         .collect();
-        watch(child, terminal, id.clone(), sink, pumps);
+        watch(child, terminal, id.clone(), sink, pumps, switch);
         Ok(json!({ "terminalId": id }))
     }
 
@@ -486,20 +514,29 @@ fn pump(
 }
 
 /// Reaps the command, kills what it left in its process group, then answers
-/// the waiting terminal/wait_for_exit calls and closes the card.
+/// the waiting terminal/wait_for_exit calls and closes the card. Turning
+/// `switch` off kills the command, in every session.
 fn watch(
     mut child: Child,
     terminal: Arc<Terminal>,
     id: String,
     sink: Option<Sender<Late>>,
     pumps: Vec<thread::JoinHandle<()>>,
+    switch: &'static AtomicBool,
 ) {
     let started = Instant::now();
     thread::spawn(move || {
+        let mut switched_off = false;
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break Some(status),
-                Ok(None) => thread::sleep(Duration::from_millis(25)),
+                Ok(None) => {
+                    if !switched_off && !switch.load(Ordering::Relaxed) {
+                        switched_off = true;
+                        terminal.family.terminate();
+                    }
+                    thread::sleep(Duration::from_millis(25));
+                }
                 Err(_) => {
                     terminal.family.terminate();
                     break child.wait().ok();

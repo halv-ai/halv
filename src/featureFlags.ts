@@ -109,8 +109,9 @@ export const FEATURE_FLAG_REGISTRY = Object.freeze({
     removeBy: "2027-03-31",
   },
   // Lets an ACP agent run commands in the thread's project through Halv
-  // (terminal/create and the other terminal methods). On reaches sessions
-  // that start next; off refuses new commands also in the ones running.
+  // (terminal/create and the other terminal methods), in the same sandbox as
+  // chat commands. On reaches sessions that start next; off refuses new
+  // commands and kills the running ones.
   acpClientTerminal: {
     stage: "labs",
     defaultValue: false,

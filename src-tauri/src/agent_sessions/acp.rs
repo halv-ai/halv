@@ -26,8 +26,7 @@ pub(super) struct AcpAdapter {
     /// the agents that are already running.
     client_fs: &'static AtomicBool,
     /// The acpClientTerminal feature flag, read the same way. Off, running
-    /// sessions refuse new commands; the ones already running keep their
-    /// terminal until they exit or the agent stops.
+    /// sessions refuse new commands and the commands already running die.
     client_terminal: &'static AtomicBool,
 }
 
@@ -71,7 +70,7 @@ pub(crate) fn agent_acp_set_client_fs(
 
 /// Turns the ACP terminal methods on or off (feature flag acpClientTerminal in
 /// src/featureFlags.ts). Off takes effect at once: running sessions refuse new
-/// commands, and the commands already running keep going until they exit.
+/// commands, and the commands already running are killed.
 #[tauri::command]
 pub(crate) fn agent_acp_set_client_terminal(
     webview: tauri::Webview,
@@ -183,7 +182,8 @@ pub(super) struct State {
     fs_switch: &'static AtomicBool,
     /// The session announced the terminal/* methods.
     client_terminal: bool,
-    /// The live acpClientTerminal flag. Off, terminal/create answers an error.
+    /// The live acpClientTerminal flag. Off, terminal/create answers an error
+    /// and the running commands die.
     terminal_switch: &'static AtomicBool,
     pub(super) terminals: Arc<terminal::Terminals>,
     session: Option<String>,
@@ -413,6 +413,20 @@ fn read_text_file(root: &Path, params: &Value) -> Result<Value, FsError> {
     Ok(json!({"content": slice_lines(&text, line, limit)}))
 }
 
+/// The sandbox of an ACP command in each access mode, as the native chat runs
+/// a command that changes files (`shell_sandbox_mode` in chat/mod.rs): only
+/// Full access runs without one. Ask and read-only sessions need the user's
+/// approval for each command, and Halv cannot ask for it yet, so None.
+fn terminal_sandbox(mode: CanonicalMode) -> Option<crate::exec::SandboxMode> {
+    use crate::exec::SandboxMode;
+    match mode {
+        CanonicalMode::Ask | CanonicalMode::ReadOnly => None,
+        CanonicalMode::OnRequest | CanonicalMode::OnFailure => Some(SandboxMode::WorkspaceWrite),
+        CanonicalMode::Never => Some(SandboxMode::ReadOnly),
+        CanonicalMode::SkipAll => Some(SandboxMode::DangerFullAccess),
+    }
+}
+
 impl State {
     fn file_request(
         &self,
@@ -487,9 +501,7 @@ impl State {
         match method {
             "terminal/create" => {
                 let request = terminal::Request::parse(&self.cwd, params)?;
-                // Ask and read-only sessions need the user's approval for
-                // each command, and Halv cannot ask for it yet.
-                if matches!(self.mode, CanonicalMode::Ask | CanonicalMode::ReadOnly) {
+                let Some(sandbox) = terminal_sandbox(self.mode) else {
                     let shown = terminal::display_command(&request.command, &request.args);
                     out.events.push(AgentEvent::TextDelta {
                         text: format!("\n\nThe ACP agent asked to run `{shown}`. Halv does not grant permissions to ACP agents yet, so the request was declined.\n\n"),
@@ -498,8 +510,11 @@ impl State {
                         INVALID_PARAMS,
                         "The user did not approve this command.",
                     ));
-                }
-                terminals.create(request).map(Some)
+                };
+                let roots = crate::exec::WorkspaceRoots::for_cwd(&self.cwd);
+                terminals
+                    .create(request, sandbox, &roots, self.terminal_switch)
+                    .map(Some)
             }
             "terminal/output" => terminals.output(params).map(Some),
             "terminal/wait_for_exit" => terminals.wait_for_exit(params, id),
@@ -1263,7 +1278,7 @@ mod tests {
     #[cfg(unix)]
     fn terminal_runs_in_the_project_and_reports_its_exit() {
         let base = project("terminal");
-        let (mut state, late) = terminal_session(&base, CanonicalMode::OnRequest);
+        let (mut state, late) = terminal_session(&base, CanonicalMode::SkipAll);
         let id = create(
             &mut state,
             json!({"sessionId":"abc","command":"printf 'hi\\n'; pwd; exit 3"}),
@@ -1360,7 +1375,7 @@ mod tests {
     #[cfg(unix)]
     fn kill_stops_the_command_and_keeps_the_terminal_until_release() {
         let base = project("terminal-kill");
-        let (mut state, late) = terminal_session(&base, CanonicalMode::Never);
+        let (mut state, late) = terminal_session(&base, CanonicalMode::SkipAll);
         let id = create(
             &mut state,
             json!({"sessionId":"abc","command":"echo started; sleep 30"}),
@@ -1399,18 +1414,32 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
-    fn turning_the_flag_off_refuses_new_commands_in_a_running_session() {
+    fn turning_the_flag_off_refuses_new_commands_and_kills_running_ones() {
         let base = project("terminal-flag-live");
-        let (mut state, late) = terminal_session(&base, CanonicalMode::Never);
+        let (mut state, late) = terminal_session(&base, CanonicalMode::SkipAll);
         let switch = flag(true);
         let AdapterState::Acp(inner) = &mut state else {
             unreachable!()
         };
         inner.terminal_switch = switch;
-        let id = create(
+        let done = create(
             &mut state,
             json!({"sessionId":"abc","command":"echo before"}),
         );
+        let (exit, _) = wait(&mut state, &late, &done);
+        assert_eq!(exit, json!({"exitCode":0,"signal":null}));
+        let running = create(
+            &mut state,
+            json!({"sessionId":"abc","command":"echo started; sleep 30"}),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while terminal_call(&mut state, "terminal/output", &running)["result"]["output"]
+            != "started\n"
+        {
+            assert!(Instant::now() < deadline, "no output");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let started = Instant::now();
         switch.store(false, Ordering::Relaxed);
         let (reply, events) = call(
             &mut state,
@@ -1423,19 +1452,155 @@ mod tests {
             .unwrap()
             .contains("turned off"));
         assert!(events.is_empty());
-        // The command it already started can still be read and released.
-        let (exit, _) = wait(&mut state, &late, &id);
-        assert_eq!(exit, json!({"exitCode":0,"signal":null}));
+        // The running command dies with the flag, well before its 30 s.
+        let (exit, _) = wait(&mut state, &late, &running);
+        assert!(exit["signal"].is_string(), "{exit}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // Both terminals can still be read and released.
         assert_eq!(
-            terminal_call(&mut state, "terminal/output", &id)["result"]["output"],
+            terminal_call(&mut state, "terminal/output", &done)["result"]["output"],
             "before\n"
         );
-        assert_eq!(
-            terminal_call(&mut state, "terminal/release", &id)["result"],
-            json!({})
-        );
+        for id in [&done, &running] {
+            assert_eq!(
+                terminal_call(&mut state, "terminal/release", id)["result"],
+                json!({})
+            );
+        }
         assert!(!base.join("project/ran").exists());
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_command_that_exits_takes_its_background_processes_with_it() {
+        let base = project("terminal-background");
+        let (mut state, late) = terminal_session(&base, CanonicalMode::SkipAll);
+        let id = create(
+            &mut state,
+            json!({"sessionId":"abc","command":"sleep 30 & echo $!"}),
+        );
+        let (exit, events) = wait(&mut state, &late, &id);
+        assert_eq!(exit, json!({"exitCode":0,"signal":null}));
+        let pid = card_output(&events).trim().parse::<i32>().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(
+                Instant::now() < deadline,
+                "process {pid} outlived its command"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn only_full_access_runs_commands_without_a_sandbox() {
+        use crate::exec::SandboxMode;
+        assert_eq!(terminal_sandbox(CanonicalMode::Ask), None);
+        assert_eq!(terminal_sandbox(CanonicalMode::ReadOnly), None);
+        assert_eq!(
+            terminal_sandbox(CanonicalMode::OnRequest),
+            Some(SandboxMode::WorkspaceWrite)
+        );
+        assert_eq!(
+            terminal_sandbox(CanonicalMode::OnFailure),
+            Some(SandboxMode::WorkspaceWrite)
+        );
+        assert_eq!(
+            terminal_sandbox(CanonicalMode::Never),
+            Some(SandboxMode::ReadOnly)
+        );
+        assert_eq!(
+            terminal_sandbox(CanonicalMode::SkipAll),
+            Some(SandboxMode::DangerFullAccess)
+        );
+    }
+
+    /// The sandbox of the command ran: the output has no sign that the
+    /// sandbox itself failed to start (nested sandboxes, no namespaces).
+    #[cfg(unix)]
+    fn sandbox_started(output: &str) -> bool {
+        let output = output.to_ascii_lowercase();
+        !(output.contains("sandbox_apply")
+            || output.contains("creating new namespace failed")
+            || output.contains("no permissions to create new namespace"))
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn commands_outside_full_access_cannot_write_outside_the_project_or_use_the_network() {
+        use std::net::TcpListener;
+        // Outside the project and outside the temp folders, which the native
+        // chat also lets a command write.
+        let outside_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "target/halv-acp-outside-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&outside_dir).unwrap();
+        for mode in [
+            CanonicalMode::OnRequest,
+            CanonicalMode::OnFailure,
+            CanonicalMode::Never,
+            CanonicalMode::SkipAll,
+        ] {
+            let base = project(&format!("terminal-sandbox-{mode}"));
+            let outside = outside_dir.join(format!("{mode}.txt"));
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let command = format!(
+                "cd / && printf in > '{inside}'; printf out > '{outside}'; curl -s -m 1 -o /dev/null http://127.0.0.1:{port}/; exit 0",
+                inside = base.join("project/inside.txt").display(),
+                outside = outside.display(),
+            );
+            let (mut state, late) = terminal_session(&base, mode);
+            let (reply, events) = call(
+                &mut state,
+                "terminal/create",
+                json!({"sessionId":"abc","command":command}),
+            );
+            assert!(events.is_empty(), "{mode}: {events:?}");
+            let connected = |listener: &TcpListener| listener.accept().is_ok();
+            if mode == CanonicalMode::SkipAll {
+                // Full access has no sandbox, which proves the probes work.
+                let id = reply["result"]["terminalId"].as_str().unwrap().to_owned();
+                wait(&mut state, &late, &id);
+                assert!(outside.exists(), "{mode}");
+                assert!(connected(&listener), "{mode}");
+                fs::remove_dir_all(base).unwrap();
+                continue;
+            }
+            // Without a sandbox on this system the command is refused.
+            let Some(id) = reply["result"]["terminalId"].as_str().map(str::to_owned) else {
+                assert_eq!(error_code(&reply), INTERNAL_ERROR, "{mode}: {reply}");
+                assert!(
+                    reply["error"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("sandbox"),
+                    "{mode}: {reply}"
+                );
+                assert!(!outside.exists(), "{mode}");
+                fs::remove_dir_all(base).unwrap();
+                continue;
+            };
+            let (_, events) = wait(&mut state, &late, &id);
+            assert!(!outside.exists(), "{mode} wrote outside the project");
+            assert!(!connected(&listener), "{mode} used the network");
+            let inside = base.join("project/inside.txt").exists();
+            if mode == CanonicalMode::Never {
+                assert!(!inside, "{mode} wrote in the project");
+            } else if sandbox_started(&card_output(&events)) {
+                assert!(inside, "{mode} could not write in the project");
+            }
+            fs::remove_dir_all(base).unwrap();
+        }
+        fs::remove_dir_all(outside_dir).unwrap();
     }
 
     #[test]

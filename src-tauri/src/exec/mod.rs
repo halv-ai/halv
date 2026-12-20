@@ -3046,6 +3046,56 @@ fn run_shell_command_blocking(
     })
 }
 
+/// Starts a shell line that runs until it exits, in the same sandbox as the
+/// commands of the native chat. `prepare` sets the folder, the environment
+/// and the pipes. Without a sandbox on this platform the line does not run,
+/// so the caller refuses it instead of running it unsandboxed.
+pub(crate) fn spawn_sandboxed_shell(
+    line: &str,
+    sandbox_mode: SandboxMode,
+    workspace_roots: &WorkspaceRoots,
+    prepare: impl FnOnce(&mut Command),
+) -> Result<(Child, ProcessFamily), String> {
+    if matches!(sandbox_mode, SandboxMode::DangerFullAccess) {
+        return Err("full access has no sandbox; command not run".to_string());
+    }
+    if let SandboxPlatform::Unavailable(message) = sandbox_platform() {
+        return Err(message);
+    }
+    workspace_roots.validate_roots()?;
+    let plan = ExecPlan {
+        command: line.to_string(),
+        cwd: PathBuf::new(),
+        timeout_ms: 0,
+        login: false,
+        rtk_binary: None,
+        rtk_database_path: PathBuf::new(),
+    };
+    let tag = SandboxTag::new();
+    let (description, mut command) =
+        sandboxed_shell_command(&plan, sandbox_mode, workspace_roots, None, &tag)
+            .map_err(|error| error.to_string())?;
+    prepare(&mut command);
+    // The caller's environment must not bring back what the sandbox removed.
+    #[cfg(target_os = "linux")]
+    bwrap::harden_command_environment(&mut command);
+    crate::process::hide_console(&mut command);
+    configure_process_group(&mut command);
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("failed to spawn {description}: {error}"))?;
+    match ProcessFamily::attach(&child, Some(tag)) {
+        Ok(family) => Ok((child, family)),
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(format!(
+                "failed to protect the shell process family: {error}"
+            ))
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn sandboxed_shell_command(
     plan: &ExecPlan,
