@@ -4,11 +4,11 @@ import {
   formatPlanResetDuration,
   formatPlanStretch,
   formatSignedWholePercent,
-  formatUsd,
 } from "../format";
 import {
   formatDateTime,
   formatMoney,
+  formatMoneyExact,
   formatNumber,
   useT,
   type Translate,
@@ -51,6 +51,7 @@ import { translateSavingsMeasurementNote } from "./SessionSavingsMeter";
 import { TokenActivityGrid } from "./TokenActivityGrid";
 import { ReceiptShareDialog } from "./ReceiptShareDialog";
 import { usePlanWindowGroups } from "../usePlanWindowGroups";
+import { translatePlanUnavailableReason } from "../planUnavailableReason";
 
 const STORAGE_KEY = "halv.savingsPanel";
 
@@ -604,7 +605,7 @@ function ApiUsageSection({
         <UsageMetricRows providers={providers} summary={summary} />
         <MetricRow
           label={t("Estimated input cost")}
-          value={statsAvailable ? formatUsd(summary.costUsd) : "\u2014"}
+          value={statsAvailable ? formatMoneyExact(summary.costUsd) : "\u2014"}
         />
         <MetricRow label={t("Balance")} value={t("Provider console")} />
       </div>
@@ -795,7 +796,7 @@ function PlanWindowSection({ groups }: { groups: ProviderPlanWindowGroup[] }) {
             ))}
             {group.unavailableReason ? (
               <p className="text-meta leading-relaxed text-content-muted dark:text-content-muted">
-                {group.unavailableReason}
+                {translatePlanUnavailableReason(group.unavailableReason, t)}
               </p>
             ) : null}
           </div>

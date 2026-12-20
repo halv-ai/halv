@@ -23,6 +23,7 @@ import {
 } from "../accountWallet";
 import { formatMoney, formatNumber, useT } from "../i18n/runtime";
 import { handleDialogKey } from "../keyboardGuards";
+import { translatePlanUnavailableReason } from "../planUnavailableReason";
 import type {
   PlanProviderConnections,
   PlanProviderId,
@@ -545,7 +546,7 @@ function ProviderPopover({
           ))}
           {!signInAccount && group.unavailableReason ? (
             <p className="text-meta leading-relaxed text-content-muted">
-              {group.unavailableReason}
+              {translatePlanUnavailableReason(group.unavailableReason, t)}
             </p>
           ) : null}
         </div>

@@ -1,7 +1,12 @@
 import type React from "react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { getLocaleDefinition } from "../i18n/config";
+import { formatNumber, useLocale, useT } from "../i18n/runtime";
 import {
+  activityMonthName,
+  activityWeekdayName,
   buildActivityGrid,
+  formatActivityDate,
   type ActivityCell,
   type ActivityDay,
 } from "../tokenActivity";
@@ -19,7 +24,9 @@ type TokenActivityGridProps = {
 
 const WEEK_COUNT = 53;
 const GRID_GAP_PX = 3;
-const DAY_LABELS = ["", "Mon", "", "Wed", "", "Fri", ""] as const;
+// Monday, Wednesday and Friday get a label; the grid starts on Sunday.
+const LABELED_DAYS: ReadonlySet<number> = new Set([1, 3, 5]);
+const DAY_COUNT = 7;
 const LEGEND_INTENSITIES = [0.2, 0.4, 0.6, 0.8, 1] as const;
 const GRID_TEMPLATE_COLUMNS = `repeat(${WEEK_COUNT}, minmax(0, 1fr))`;
 
@@ -34,10 +41,12 @@ export function TokenActivityGrid({
   title,
   days,
   formatValue,
-  formatTotal = (formattedTotal) => `${formattedTotal} in the last year`,
+  formatTotal,
   controls = null,
   now,
 }: TokenActivityGridProps) {
+  const t = useT();
+  const { intlLocale } = getLocaleDefinition(useLocale());
   const [defaultNow] = useState(() => new Date());
   const [cellSize, setCellSize] = useState<number | null>(null);
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
@@ -52,8 +61,17 @@ export function TokenActivityGrid({
   const datedCells = grid.weeks
     .flat()
     .filter((cell) => cell.date !== null);
-  const firstDate = datedCells[0]?.date ?? "no recorded date";
-  const lastDate = datedCells[datedCells.length - 1]?.date ?? "no recorded date";
+  const firstDateKey = datedCells[0]?.date;
+  const lastDateKey = datedCells[datedCells.length - 1]?.date;
+  const firstDate = firstDateKey
+    ? formatActivityDate(firstDateKey, intlLocale)
+    : t("no recorded date");
+  const lastDate = lastDateKey
+    ? formatActivityDate(lastDateKey, intlLocale)
+    : t("no recorded date");
+  const dayLabels = Array.from({ length: DAY_COUNT }, (_, dayIndex) =>
+    LABELED_DAYS.has(dayIndex) ? activityWeekdayName(dayIndex, intlLocale) : "",
+  );
 
   useLayoutEffect(() => {
     const cellsGrid = cellsGridRef.current;
@@ -121,7 +139,11 @@ export function TokenActivityGrid({
         </h5>
         {controls}
         <span className="font-mono text-meta text-content-muted">
-          {formatTotal(formatValue(grid.total))}
+          {formatTotal
+            ? formatTotal(formatValue(grid.total))
+            : t("{amount} in the last year", {
+                amount: formatValue(grid.total),
+              })}
         </span>
       </div>
 
@@ -147,7 +169,9 @@ export function TokenActivityGrid({
                       gridRowStart: 1,
                     }}
                   >
-                    {month.label}
+                    {month.monthIndex === undefined
+                      ? month.label
+                      : activityMonthName(month.monthIndex, intlLocale)}
                   </span>
                 ))}
           </div>
@@ -160,12 +184,12 @@ export function TokenActivityGrid({
               gridTemplateRows:
                 cellSize === null
                   ? undefined
-                  : `repeat(${DAY_LABELS.length}, ${cellSize}px)`,
+                  : `repeat(${DAY_COUNT}, ${cellSize}px)`,
             }}
           >
             {cellSize === null
               ? null
-              : DAY_LABELS.map((label, dayIndex) => (
+              : dayLabels.map((label, dayIndex) => (
                   <span
                     className="flex items-center"
                     key={`${dayIndex}-${label}`}
@@ -177,8 +201,13 @@ export function TokenActivityGrid({
 
           <div
             aria-colcount={WEEK_COUNT}
-            aria-label={`${title}: ${formatValue(grid.total)} total from ${firstDate} to ${lastDate}.`}
-            aria-rowcount={DAY_LABELS.length}
+            aria-label={t("{title}: {amount} total from {start} to {end}.", {
+              title,
+              amount: formatValue(grid.total),
+              start: firstDate,
+              end: lastDate,
+            })}
+            aria-rowcount={DAY_COUNT}
             className="grid min-w-0 grid-rows-7"
             ref={cellsGridRef}
             role="grid"
@@ -188,10 +217,10 @@ export function TokenActivityGrid({
               gridTemplateRows:
                 cellSize === null
                   ? undefined
-                  : `repeat(${DAY_LABELS.length}, ${cellSize}px)`,
+                  : `repeat(${DAY_COUNT}, ${cellSize}px)`,
             }}
           >
-            {DAY_LABELS.map((_, dayIndex) =>
+            {dayLabels.map((_, dayIndex) =>
               grid.weeks.map((week, weekIndex) => {
                 const cell = week[dayIndex];
                 if (!cell?.date) {
@@ -204,7 +233,7 @@ export function TokenActivityGrid({
                   );
                 }
 
-                const label = activityLabel(cell, formatValue);
+                const label = activityLabel(cell, formatValue, intlLocale);
 
                 return (
                   <div
@@ -248,7 +277,7 @@ export function TokenActivityGrid({
       </div>
 
       <div className="mt-2 flex items-center justify-end gap-1 font-mono text-meta text-content-muted">
-        <span>Less</span>
+        <span>{t("Less")}</span>
         {LEGEND_INTENSITIES.map((intensity) => (
           <span
             aria-hidden="true"
@@ -257,7 +286,7 @@ export function TokenActivityGrid({
             style={{ backgroundColor: accentColor(intensity) }}
           />
         ))}
-        <span>More</span>
+        <span>{t("More")}</span>
       </div>
     </section>
   );
@@ -266,10 +295,12 @@ export function TokenActivityGrid({
 function activityLabel(
   cell: ActivityCell,
   formatValue: (value: number) => string,
+  intlLocale: string,
 ) {
   const exactValue =
-    cell.value >= 1000 ? ` (${cell.value.toLocaleString()})` : "";
-  return `${formatValue(cell.value)} \u00b7 ${cell.date}${exactValue}`;
+    cell.value >= 1000 ? ` (${formatNumber(cell.value)})` : "";
+  const date = cell.date ? formatActivityDate(cell.date, intlLocale) : "";
+  return `${formatValue(cell.value)} \u00b7 ${date}${exactValue}`;
 }
 
 function accentColor(intensity: number) {

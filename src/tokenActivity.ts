@@ -33,6 +33,8 @@ export type ActivityCell = {
 export type ActivityMonthLabel = {
   weekIndex: number;
   label: string;
+  /** 0 for January. The grid shows the month in the app locale. */
+  monthIndex?: number;
 };
 
 export type ActivityGrid = {
@@ -145,11 +147,38 @@ function buildMonthLabels(weeks: ActivityCell[][]): ActivityMonthLabel[] {
       labels.push({
         weekIndex,
         label: MONTH_LABELS[monthIndex] ?? "",
+        monthIndex,
       });
     }
   });
 
   return labels;
+}
+
+/** The short month name in the given Intl locale, for example "jan." in pt-BR. */
+export function activityMonthName(monthIndex: number, intlLocale: string) {
+  return new Intl.DateTimeFormat(intlLocale, { month: "short" }).format(
+    new Date(2026, monthIndex, 1, 12),
+  );
+}
+
+/**
+ * The short weekday name of a grid row in the given Intl locale. Row 0 is
+ * Sunday, as in the grid.
+ */
+export function activityWeekdayName(dayIndex: number, intlLocale: string) {
+  // 4 January 2026 is a Sunday.
+  return new Intl.DateTimeFormat(intlLocale, { weekday: "short" }).format(
+    new Date(2026, 0, 4 + dayIndex, 12),
+  );
+}
+
+/** A grid date key ("2026-08-21") as a date in the given Intl locale. */
+export function formatActivityDate(dateKey: string, intlLocale: string) {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  return new Intl.DateTimeFormat(intlLocale, { dateStyle: "medium" }).format(
+    new Date(year, month - 1, day, 12),
+  );
 }
 
 function activityIntensity(value: number, max: number) {

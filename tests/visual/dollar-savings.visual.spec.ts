@@ -54,6 +54,43 @@ test("the dashboard labels the provider cache discount as not counted", async ({
   await expect(page.getByText("provider cache discount, not counted")).toBeVisible();
 });
 
+// The drawer once shipped English labels and ISO dates in every locale.
+const drawerLocales = [
+  { locale: "pt-BR", lastWeek: "últimos 7 dias", allTime: "no total", less: "Menos", more: "Mais" },
+  { locale: "es", lastWeek: "últimos 7 días", allTime: "en total", less: "Menos", more: "Más" },
+] as const;
+
+for (const expected of drawerLocales) {
+  test(`the drawer speaks the app locale (${expected.locale})`, async ({ page }, testInfo) => {
+    await openVisualState(page, "chat-active");
+    await page
+      .getByRole("region", { name: "Status bar", exact: true })
+      .getByRole("button", { name: /saved/ })
+      .click();
+    const drawer = page.locator("#savings-drawer");
+    await expect(drawer).toContainText("all-time");
+    await page.evaluate(async (locale) => {
+      const { setActiveLocale } = await import("/src/i18n/runtime.tsx");
+      setActiveLocale(locale as Parameters<typeof setActiveLocale>[0]);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, expected.locale);
+
+    await expect(drawer).toContainText(expected.lastWeek);
+    await expect(drawer).toContainText(expected.allTime);
+    await expect(drawer).toContainText(expected.less);
+    await expect(drawer).toContainText(expected.more);
+    for (const english of ["last 7 days", "all-time", "recent calls", "in the last year", "Less", "More"]) {
+      await expect(drawer).not.toContainText(english);
+    }
+    const grid = drawer.getByRole("grid");
+    await expect(grid).not.toHaveAttribute("aria-label", /\d{4}-\d{2}-\d{2}/);
+
+    const path = testInfo.outputPath(`savings-drawer-${expected.locale}.png`);
+    await drawer.screenshot({ path, animations: "disabled" });
+    await testInfo.attach(`savings drawer (${expected.locale})`, { path, contentType: "image/png" });
+  });
+}
+
 test("the drawer link opens How Halv estimates savings", async ({ page }) => {
   await openVisualState(page, "chat-active");
   await page
