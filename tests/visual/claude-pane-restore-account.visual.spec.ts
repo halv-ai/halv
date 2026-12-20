@@ -9,6 +9,7 @@ import type { TerminalUsageLimit } from "../../src/terminalLimitContinue.ts";
 import type { TerminalPanelLayoutSnapshot } from "../../src/terminalLayout.ts";
 import type { TerminalPaneState, TerminalPanelState } from "../../src/terminalRestore.ts";
 import { openVisualState } from "./capture";
+import { openCommandMenu } from "./commandMenu";
 import { activeTab, openWorkspaceTabs, openWorkspaceTabsWithShells, strip, stripTab, tabBody, treeRow } from "./workspaceTabsProbe";
 
 test.beforeEach(async ({ context, baseURL }) => {
@@ -1033,9 +1034,7 @@ test("a scoped Claude reply cannot publish after leaving its panel", async ({ pa
   expectStartupBinding(captured.lists.find(({ delivered }) => !delivered), first.source, STARTUP_REPLACEMENT, first.pid, false);
   // Switching chats retains terminal panels. The browser surface actually
   // unmounts them, so the old scope must not publish when its read returns.
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("ControlOrMeta+k");
-  await page.getByRole("combobox", { name: "Search commands" }).fill("browser");
+  await (await openCommandMenu(page)).fill("browser");
   await page.locator('[id="halv-command-option-workspace.browser"]').click();
   await expect(page.locator(`[data-terminal-scope="${STARTUP_SCOPE}"]`)).toHaveCount(0);
   const left = await startupSnapshot(page);
