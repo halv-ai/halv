@@ -694,14 +694,32 @@ jobs:
         if: github.event_name == 'push'
         run: pnpm exec playwright install webkit
 
-      # A pull request runs the agent auto-continue visual specs. The whole
+      # A pull request runs the agent auto-continue visual specs, and the two
+      # restore specs when it touches code that resumes or restores a saved
+      # tab or terminal (the restore specs take about a minute). The whole
       # suite runs on main. Both are split across two runners to stay inside
       # the pull request CI budget.
+      - name: Pick the visual specs of a pull request
+        if: github.event_name == 'pull_request'
+        id: specs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPARE: ${{ github.repository }}/compare/${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}
+          RESTORE_PATHS: ^(src/(App\.tsx|terminal|workspace|agentSessions|accountRestart)[A-Za-z]*\.tsx?|src/components/(Terminal|Workspace)[A-Za-z]*\.tsx|src/harness/|src-tauri/src/(terminal_state|agent_sessions/)|tests/visual/(workspace-tab-restore|terminal-restore|workspaceTabsProbe|continueInTerminal))
+        run: |
+          specs="tests/visual/agent-auto-continue.visual.spec.ts"
+          changed="$(gh api "repos/$COMPARE" --paginate --jq '.files[].filename')"
+          if grep -Eq "$RESTORE_PATHS" <<< "$changed"; then
+            specs="$specs tests/visual/workspace-tab-restore.visual.spec.ts tests/visual/terminal-restore.visual.spec.ts"
+          fi
+          echo "specs=$specs" >> "$GITHUB_OUTPUT"
+
       - name: Run the visual specs of a pull request
         if: github.event_name == 'pull_request'
         env:
           HALV_VISUAL_PORT: 1495
-        run: pnpm test:visual tests/visual/agent-auto-continue.visual.spec.ts --fully-parallel --shard=${{ matrix.shard }}/2
+          SPECS: ${{ steps.specs.outputs.specs }}
+        run: pnpm test:visual $SPECS --fully-parallel --shard=${{ matrix.shard }}/2
 
       - name: Run the visual suite
         if: github.event_name == 'push'

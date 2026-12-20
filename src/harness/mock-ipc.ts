@@ -3451,18 +3451,7 @@ export class FixtureTransport implements Transport {
             prompt: args.initialPrompt,
           });
         }
-        // Rust gives a resumed session the title layers of its saved pane
-        // (`apply_title_state`). Specs opt in: the resume specs written
-        // before it still expect the conversation title on a resumed pane.
-        const titleState = args.titleState as AgentSessionTitleState | undefined;
-        if ((window as HarnessTitleStateWindow).__harnessApplyTitleState && titleState) {
-          const defaultTitle = titleState.defaultTitle.trim();
-          if (defaultTitle) session.defaultTitle = defaultTitle;
-          session.generatedTitle = titleState.generatedTitle?.trim() || null;
-          session.aiVaultTitle = titleState.aiVaultTitle ?? null;
-          session.customTitle = titleState.customTitle?.trim() || null;
-          session.generation = titleState.generation;
-        }
+        applyHarnessTitleState(session, args.titleState as AgentSessionTitleState | undefined);
         if (pinnedAccountId) {
           this.claudePanePins.set(session.id, pinnedAccountId);
           storage?.setItem(`${pinKey}${session.id}`, pinnedAccountId);
@@ -5777,9 +5766,24 @@ export type HarnessTerminalRestartWindow = Window & {
   };
 };
 
-export type HarnessTitleStateWindow = Window & {
-  __harnessApplyTitleState?: boolean;
-};
+// Mirrors Rust `apply_title_state`: a resumed session takes the title layers
+// of its saved pane, each one trimmed, and the AI Vault title only when it has
+// both a session id and a title.
+export function applyHarnessTitleState(
+  session: AgentSession,
+  titleState: AgentSessionTitleState | undefined,
+): void {
+  if (!titleState) return;
+  const defaultTitle = titleState.defaultTitle.trim();
+  if (defaultTitle) session.defaultTitle = defaultTitle;
+  session.generatedTitle = titleState.generatedTitle?.trim() || null;
+  const vaultSessionId = titleState.aiVaultTitle?.sessionId.trim();
+  const vaultTitle = titleState.aiVaultTitle?.title.trim();
+  session.aiVaultTitle =
+    vaultSessionId && vaultTitle ? { sessionId: vaultSessionId, title: vaultTitle } : null;
+  session.customTitle = titleState.customTitle?.trim() || null;
+  session.generation = titleState.generation;
+}
 
 type HarnessWalletSeedWindow = typeof window & {
   __harnessWalletState?: WalletState;

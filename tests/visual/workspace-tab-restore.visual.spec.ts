@@ -1,8 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type {
-  HarnessTerminalRestartWindow,
-  HarnessTitleStateWindow,
-} from "../../src/harness/mock-ipc.ts";
+import type { HarnessTerminalRestartWindow } from "../../src/harness/mock-ipc.ts";
 import { activeTab, openWorkspaceTabsWithShells, strip, treeRow } from "./workspaceTabsProbe";
 
 // After the app reopens, an agent tab is named and drawn from its saved
@@ -12,7 +9,7 @@ import { activeTab, openWorkspaceTabsWithShells, strip, treeRow } from "./worksp
 
 type Ipc = typeof import("../../src/ipc.ts").ipc;
 type Restart = NonNullable<HarnessTerminalRestartWindow["__harnessTerminalRestart"]>;
-type ProbeWindow = HarnessTerminalRestartWindow & HarnessTitleStateWindow & {
+type ProbeWindow = HarnessTerminalRestartWindow & {
   __installAgents: () => Promise<void>;
   __harnessTerminalCreateRequests?: Array<string | null>;
 };
@@ -26,7 +23,6 @@ const IPC_PATH = "/src/ipc.ts";
 async function reopenWithAgents(page: Page) {
   await page.addInitScript(({ restartKey, ipcPath }) => {
     const probe = window as unknown as ProbeWindow;
-    probe.__harnessApplyTitleState = true;
     const saved = sessionStorage.getItem(restartKey);
     if (saved) probe.__harnessTerminalRestart = JSON.parse(saved) as Restart;
     probe.__installAgents = async () => {
@@ -58,8 +54,20 @@ async function reopenWithAgents(page: Page) {
   });
 }
 
-for (const agentKind of ["gemini", "antigravity"] as const) {
-  test(`a reopened ${agentKind} tab keeps its session title and agent icon`, async ({ page }, testInfo) => {
+// Antigravity saves the conversation id when its CLI supports the session
+// title command (#363). An older CLI, or Windows, saves none, and the pane
+// then keeps the manual choice instead of starting a new conversation (#358).
+const CASES = [
+  { agentKind: "gemini", withoutId: false },
+  { agentKind: "antigravity", withoutId: false },
+  { agentKind: "antigravity", withoutId: true },
+] as const;
+
+for (const { agentKind, withoutId } of CASES) {
+  const name = withoutId
+    ? `a reopened ${agentKind} tab saved without a conversation id keeps its title and icon, and waits on Start fresh`
+    : `a reopened ${agentKind} tab keeps its session title and agent icon`;
+  test(name, async ({ page }, testInfo) => {
     await reopenWithAgents(page);
     await openWorkspaceTabsWithShells(page);
     await treeRow(page, "project:2").click();
@@ -79,7 +87,7 @@ for (const agentKind of ["gemini", "antigravity"] as const) {
       const panel = JSON.parse(localStorage.getItem(key) ?? "null") as SavedTerminalPanel | null;
       return panel?.panes?.some((pane) => pane.conversationId === conversationId && pane.cliSessionId);
     }), conversationId);
-    const cliSessionId = await page.evaluate(async ({ conversationId, restartKey, ipcPath, agentKind, title }) => {
+    const cliSessionId = await page.evaluate(async ({ conversationId, restartKey, ipcPath, agentKind, title, withoutId }) => {
       const { ipc } = await import(ipcPath) as { ipc: Ipc };
       const conversation = (await ipc.storage.listConversations()).find((item) => item.id === conversationId)!;
       const restart: Restart = {
@@ -94,10 +102,11 @@ for (const agentKind of ["gemini", "antigravity"] as const) {
         if (!pane) continue;
         pane.defaultTitle = title;
         resumed = pane.cliSessionId ?? null;
+        if (withoutId) pane.cliSessionId = null;
         localStorage.setItem(key, JSON.stringify(panel));
       }
       return resumed;
-    }, { conversationId, restartKey: RESTART_KEY, ipcPath: IPC_PATH, agentKind, title });
+    }, { conversationId, restartKey: RESTART_KEY, ipcPath: IPC_PATH, agentKind, title, withoutId });
     expect(cliSessionId).toBeTruthy();
 
     await page.reload();
@@ -105,18 +114,32 @@ for (const agentKind of ["gemini", "antigravity"] as const) {
     const tab = strip(page).locator(`[data-workspace-tab-key="${tabKey}"]`);
     await expect(tab).toBeVisible();
     await expect(tab).toHaveAttribute("data-active", "true");
-    // The pane resumes the saved CLI session instead of waiting on Resume.
-    await page.waitForFunction(
-      (id) => (window as unknown as ProbeWindow).__harnessTerminalCreateRequests?.includes(id) ?? false,
-      cliSessionId,
-    );
-    await expect(page.getByText("Saved terminal", { exact: true })).toHaveCount(0);
+    if (withoutId) {
+      // Without an id the pane cannot resume, so it shows the saved terminal
+      // card and launches nothing.
+      await expect(page.getByText("Saved terminal", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Resume", exact: true }).click();
+      await expect(
+        page.getByText(/cannot tell which Antigravity conversation this terminal had/).first(),
+      ).toBeVisible();
+      expect(
+        await page.evaluate(() => (window as unknown as ProbeWindow).__harnessTerminalCreateRequests ?? []),
+      ).not.toContain(cliSessionId);
+      await expect(page.getByRole("button", { name: "Start fresh", exact: true })).toBeVisible();
+    } else {
+      // The pane resumes the saved CLI session instead of waiting on Resume.
+      await page.waitForFunction(
+        (id) => (window as unknown as ProbeWindow).__harnessTerminalCreateRequests?.includes(id) ?? false,
+        cliSessionId,
+      );
+      await expect(page.getByText("Saved terminal", { exact: true })).toHaveCount(0);
+    }
     await expect(tab).toContainText(title);
     await expect(tab).not.toContainText("New conversation");
     // A shell tab is the one with the terminal icon.
     await expect(tab).toHaveAttribute("data-tab-kind", agentKind);
     await expect(tab).not.toHaveAttribute("data-shell");
-    await testInfo.attach(`reopened ${agentKind} tab`, {
+    await testInfo.attach(`reopened ${agentKind} tab${withoutId ? " without id" : ""}`, {
       body: await page.screenshot(), contentType: "image/png",
     });
   });
