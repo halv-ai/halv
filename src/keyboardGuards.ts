@@ -83,3 +83,31 @@ export function ignoreHeldActivationAfterFocusMove(): void {
   document.addEventListener("keydown", onKeyDown, true);
   document.addEventListener("keyup", stop, true);
 }
+
+type FocusTarget = { disabled?: boolean; focus: () => void };
+
+/** Focuses the first control that is not disabled, else `fallback`. A disabled
+ *  button cannot take the focus, which would stay behind the dialog. */
+export function focusFirstEnabled(
+  controls: ReadonlyArray<FocusTarget | null>,
+  fallback: FocusTarget | null,
+): void {
+  (controls.find((control) => control && !control.disabled) ?? fallback)?.focus();
+}
+
+type RestoreTarget = { isConnected: boolean; focus: () => void };
+
+/** Focuses the first candidate that is still in the page and keeps the focus.
+ *  The trigger of a dialog can leave the page while the dialog is open, and
+ *  focus() on a detached, disabled or hidden node does nothing. */
+export function focusFirstLive<T extends RestoreTarget>(
+  candidates: ReadonlyArray<T | null | undefined>,
+  active: () => unknown,
+): T | null {
+  for (const candidate of candidates) {
+    if (!candidate?.isConnected) continue;
+    candidate.focus();
+    if (active() === candidate) return candidate;
+  }
+  return null;
+}

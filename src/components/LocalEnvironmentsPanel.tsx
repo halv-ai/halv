@@ -1,6 +1,6 @@
 import { ipc } from "../ipc.ts";
-import { useEffect, useMemo, useState } from "react";
-import { handleDialogKey } from "../keyboardGuards";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { focusFirstEnabled, handleDialogKey } from "../keyboardGuards";
 import { confirmDialog } from "../dialogs";
 import { useT, type Translate } from "../i18n/runtime";
 import type {
@@ -66,6 +66,9 @@ export function LocalEnvironmentsPanel({
   const [config, setConfig] = useState<LocalEnvironmentConfig>(emptyConfig);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLElement>(null);
+  const newRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   const editingDescriptor = useMemo(
     () =>
@@ -93,6 +96,10 @@ export function LocalEnvironmentsPanel({
       setConfig(emptyConfig());
     }
   }, [open, project?.id]);
+
+  useLayoutEffect(() => {
+    if (open) focusFirstEnabled([newRef.current, closeRef.current], dialogRef.current);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -202,7 +209,9 @@ export function LocalEnvironmentsPanel({
         aria-label={t("Local environments")}
         aria-modal="true"
         className="flex h-full w-full max-w-5xl flex-col border-l border-surface-border/35 bg-surface-base shadow-2xl shadow-black/30"
+        ref={dialogRef}
         role="dialog"
+        tabIndex={-1}
       >
         <div className="flex items-center gap-4 border-b border-surface-border/30 px-5 py-4">
           <div className="min-w-0 flex-1">
@@ -217,19 +226,19 @@ export function LocalEnvironmentsPanel({
           </div>
           <button
             className="rounded-lg border border-accent/40 px-3 py-1.5 text-xs text-accent hover:bg-accent/10 disabled:opacity-50"
-            autoFocus={Boolean(project)}
             disabled={!project || busy}
             onClick={createNew}
+            ref={newRef}
             type="button"
           >
             {t("+ Environment")}
           </button>
           <button
             aria-label={t("Close local environments")}
-            autoFocus={!project}
             className="rounded-md px-2 py-1 text-xl text-content-muted hover:bg-surface-raised hover:text-content-primary"
             disabled={busy}
             onClick={onClose}
+            ref={closeRef}
             type="button"
           >
             ×

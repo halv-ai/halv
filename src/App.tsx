@@ -1297,8 +1297,14 @@ function App() {
   // A panel launched from the palette inherits its trigger when the search box disappears.
   useRestoreDialogFocus(commandPaletteOpen || keyboardShortcutsOpen || importSessions !== null);
   useRestoreDialogFocus(agentSessionsOpen);
-  useRestoreDialogFocus(localEnvironmentsOpen);
   const headerMenuRef = useRef<HTMLDetailsElement>(null);
+  const localEnvironmentsOpenerRef = useRef<HTMLElement | null>(null);
+  // The read behind Run › More can remove the last action, and Run with it.
+  const focusWorkspaceMenu = useCallback(
+    () => headerMenuRef.current?.querySelector("summary") ?? null,
+    [],
+  );
+  useRestoreDialogFocus(localEnvironmentsOpen, localEnvironmentsOpenerRef, focusWorkspaceMenu);
   const [onboardingPreference, setOnboardingPreference] =
     useState<OnboardingPreference>(readOnboardingPreference);
   const [welcomeSeen, setWelcomeSeen] = useState(readWelcomeSeen);
@@ -6193,9 +6199,13 @@ function App() {
   }
 
   async function openLocalEnvironments() {
+    // The read below can take a while; a focus moved meanwhile is not the trigger.
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     // The panel copies the selected file into its form when it opens.
     const request = await loadLocalEnvironments(composerProject?.id ?? null);
-    if (request === localEnvironmentsRequestRef.current) setLocalEnvironmentsOpen(true);
+    if (request !== localEnvironmentsRequestRef.current) return;
+    localEnvironmentsOpenerRef.current = opener;
+    setLocalEnvironmentsOpen(true);
   }
 
   async function loadWorkspaceBaseRefs(projectId: number | null) {
