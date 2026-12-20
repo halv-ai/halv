@@ -86,10 +86,15 @@ export async function openFromSearch(
     .click();
   if (options.clear === false) return;
 
-  // A pending focus transfer can steal the Delete key from fill("").
+  // The open can focus its target more than once (a composer that mounts
+  // focuses itself, then the tab focus request focuses it again), so a
+  // late focus can still take the Delete key from fill(""). The clear is
+  // retried until the search is empty.
   await expect(options.focusTarget).toBeFocused();
-  await search.fill("");
-  await expect(search).toHaveValue("");
+  await expect(async () => {
+    await search.fill("");
+    await expect(search).toHaveValue("", { timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
   await expect(page.getByRole("tree", { name: "Projects", exact: true })).toBeVisible();
 }
 
