@@ -50,7 +50,9 @@ for (const theme of ["light", "dark"] as const) {
     const select = dialog.getByLabel("Theme", { exact: true });
     await expect(select).toHaveValue("app");
     await expect(select.locator("option")).toHaveText(["Use the app theme", "Light", "Dark", "Ocean"]);
-    await expect(dialog).toHaveScreenshot(`project-settings-${theme}.png`);
+    // The native select arrow differs by about 75 px between a local Mac and
+    // the macOS runner (custom-themes and tree-new-worktree show it too).
+    await expect(dialog).toHaveScreenshot(`project-settings-${theme}.png`, { maxDiffPixels: 120 });
   });
 }
 
