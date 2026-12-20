@@ -822,7 +822,11 @@ mod tests {
                 json!({"sessionId":"abc","path":path,"content":"x"}),
             );
             assert_eq!(error_code(&reply), INVALID_PARAMS, "{relative}");
-            let shown = Path::new(relative).display().to_string();
+            let shown = relative
+                .split('/')
+                .collect::<PathBuf>()
+                .display()
+                .to_string();
             assert!(
                 matches!(&events[..], [AgentEvent::TextDelta { text }] if text.contains("declined") && text.contains(&shown)),
                 "{events:?}"
