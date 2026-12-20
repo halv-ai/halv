@@ -6325,8 +6325,12 @@ impl AgentSessionManager {
         subscription_only: bool,
         conversation: &ConversationTag,
         cli_session_id: Option<&str>,
+        spawned_at: SystemTime,
     ) -> AgentSessionResult<AgentSession> {
-        let now = Utc::now().to_rfc3339();
+        // Stamp the time the process was requested, not the time it was
+        // registered: a CLI that writes its transcript at startup would
+        // otherwise predate this timestamp and never be discovered.
+        let now = spawn_stamp(spawned_at);
         let lane_kind = lane.kind();
         let rtk_source_path = exec::rtk_session_database_path(&id);
         let crux_source_path = exec::crux_session_ledger_path(&id);
@@ -6968,6 +6972,10 @@ fn spawn_stderr_reader(
                 .push_line(&line);
         }
     })
+}
+
+fn spawn_stamp(spawned_at: SystemTime) -> String {
+    chrono::DateTime::<Utc>::from(spawned_at).to_rfc3339()
 }
 
 fn spawn_codex_init_timeout(app: AppHandle, session: Arc<ManagedAgentSession>) {
@@ -8703,6 +8711,7 @@ impl SessionLauncher<'_> {
                 .resume_cli_session_id
                 .as_deref()
                 .or(prepared.assigned_cli_session_id.as_deref()),
+            spawned_at,
         ) {
             Ok(session) => session,
             Err(error) => {
@@ -9758,6 +9767,18 @@ pub fn agent_session_forget(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn spawn_stamp_is_the_spawn_time_not_a_later_moment() {
+        let spawned_at = SystemTime::now();
+        std::thread::sleep(Duration::from_millis(5));
+        let stamp = chrono::DateTime::parse_from_rfc3339(&spawn_stamp(spawned_at))
+            .expect("stamp should be RFC 3339");
+        let stamp: SystemTime = stamp.with_timezone(&Utc).into();
+        // A CLI that writes its transcript right after the spawn must not
+        // predate the stamp, whatever delay registration adds.
+        assert!(stamp <= spawned_at + Duration::from_micros(1));
+    }
+
     use super::*;
 
     #[test]

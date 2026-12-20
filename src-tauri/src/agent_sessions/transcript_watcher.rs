@@ -1866,6 +1866,33 @@ mod tests {
     }
 
     #[test]
+    fn gemini_adopts_a_transcript_written_right_after_the_spawn() {
+        let directory = TestDirectory::new("gemini-right-after-spawn");
+        let runtime = directory.path.join(".gemini");
+        let cwd = Path::new("/work/project");
+        let cli_session_id = "22222222-2222-4222-8222-222222222222";
+        write_gemini_transcript(&runtime, cwd, cli_session_id);
+        // The session is stamped with the spawn time, so a transcript the CLI
+        // writes at startup (startTime 110 s) is not older than the session.
+        let spawned_at = 110;
+        let session = gemini_session("pane-1", cwd, None, spawned_at);
+        let roots = roots(&directory);
+        let mut watcher = TranscriptWatcherState::default();
+
+        let result = super::super::google::with_test_gemini_runtime_directory(runtime, || {
+            watcher.poll(&[session], &roots, TODAY, &filesystem_times)
+        });
+
+        assert_eq!(
+            result.adoptions,
+            [Adoption {
+                session_id: "pane-1".to_string(),
+                cli_session_id: cli_session_id.to_string(),
+            }]
+        );
+    }
+
+    #[test]
     fn gemini_replaces_a_stale_resume_id_on_first_poll() {
         let directory = TestDirectory::new("gemini-stale-resume");
         let runtime = directory.path.join(".gemini");
