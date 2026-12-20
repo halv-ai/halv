@@ -94,7 +94,7 @@ type BuildReceiptDataInput = {
 export function formatReceiptTokens(value: number, locale: Locale = "en"): string {
   const safeValue = finiteNonnegative(value);
   const { intlLocale } = getLocaleDefinition(locale);
-  if (safeValue < 1_000) {
+  if (Math.round(safeValue) < 1_000) {
     return new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 0 }).format(
       safeValue,
     );
@@ -105,14 +105,24 @@ export function formatReceiptTokens(value: number, locale: Locale = "en"): strin
     { threshold: 1_000_000, suffix: "M" },
     { threshold: 1_000, suffix: "K" },
   ];
-  const unit = units.find(({ threshold }) => safeValue >= threshold) ?? units[2];
-  const scaled = safeValue / unit.threshold;
-  const digits = scaled >= 100 || Number.isInteger(scaled) ? 0 : 1;
-  const rounded = Number(scaled.toFixed(digits));
+  const found = units.findIndex(({ threshold }) => safeValue >= threshold);
+  let unitIndex = found < 0 ? units.length - 1 : found;
+  let compact = compactUnit(safeValue, units[unitIndex].threshold);
+  // 999,600 rounds to 1000K; the next unit up reads 1M.
+  if (compact.rounded >= 1_000 && unitIndex > 0) {
+    unitIndex -= 1;
+    compact = compactUnit(safeValue, units[unitIndex].threshold);
+  }
   const number = new Intl.NumberFormat(intlLocale, {
-    maximumFractionDigits: digits,
-  }).format(rounded);
-  return `${number}${unit.suffix}`;
+    maximumFractionDigits: compact.digits,
+  }).format(compact.rounded);
+  return `${number}${units[unitIndex].suffix}`;
+}
+
+function compactUnit(value: number, threshold: number) {
+  const scaled = value / threshold;
+  const digits = scaled >= 100 || Number.isInteger(scaled) ? 0 : 1;
+  return { digits, rounded: Number(scaled.toFixed(digits)) };
 }
 
 export function formatReceiptPeriod(
@@ -145,6 +155,10 @@ export function receiptHasDollars(data: ReceiptData): boolean {
 
 export function formatReceiptSummary(data: ReceiptData, locale: Locale = "en") {
   const translate = receiptTranslator(locale);
+  const percent = new Intl.NumberFormat(getLocaleDefinition(locale).intlLocale, {
+    style: "percent",
+    maximumFractionDigits: 0,
+  });
   const kept = receiptHasDollars(data)
     ? translate("{tokens} tokens kept out of context, at API prices.", {
         tokens: formatReceiptTokens(data.tokensSaved, locale),
@@ -152,7 +166,7 @@ export function formatReceiptSummary(data: ReceiptData, locale: Locale = "en") {
     : translate("Cached once, reused all week.");
   const agents = data.agents
     .slice(0, 2)
-    .map((agent) => `${agent.label} ${Math.round(agent.percent)}%`)
+    .map((agent) => `${agent.label} ${percent.format(Math.round(agent.percent) / 100)}`)
     .join(", ");
   const breakdown = agents ? ` \u2014 ${agents}` : "";
   const traffic =
@@ -162,7 +176,90 @@ export function formatReceiptSummary(data: ReceiptData, locale: Locale = "en") {
           percent: Math.round(data.percentSaved),
           breakdown,
         });
-  return `${kept} ${traffic}`;
+  // Chinese and Japanese sentences follow a full-width stop with no space.
+  return /[\u3002\uff01\uff1f]$/u.test(kept) ? `${kept}${traffic}` : `${kept} ${traffic}`;
+}
+
+const SUMMARY_FONT_SIZE = 31;
+const SUMMARY_MIN_FONT_SIZE = 24;
+const SUMMARY_MAX_LINES = 2;
+// The tallest bar's value label starts near y=669, so a third line at the
+// smallest size (baseline 628) still clears it.
+const SUMMARY_OVERFLOW_LINES = 3;
+
+export function receiptSummaryFont(fontSize: number) {
+  return `400 ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
+}
+
+export type ReceiptSummaryLayout = {
+  fontSize: number;
+  lineHeight: number;
+  lines: string[];
+  truncated: boolean;
+};
+
+/**
+ * Translations run longer than the English copy, so the summary shrinks until
+ * it fits two lines instead of cutting the agent breakdown with an ellipsis.
+ */
+export function layoutReceiptSummary(
+  text: string,
+  maxWidth: number,
+  measure: (text: string, fontSize: number) => number,
+): ReceiptSummaryLayout {
+  const { summaryLineHeight } = getReceiptCardLayout().headline;
+  const lineHeightFor = (fontSize: number) =>
+    Math.round((fontSize * summaryLineHeight) / SUMMARY_FONT_SIZE);
+  for (let fontSize = SUMMARY_FONT_SIZE; fontSize >= SUMMARY_MIN_FONT_SIZE; fontSize -= 1) {
+    const lines = wrapText(text, maxWidth, (line) => measure(line, fontSize));
+    if (lines.length <= SUMMARY_MAX_LINES) {
+      return { fontSize, lineHeight: lineHeightFor(fontSize), lines, truncated: false };
+    }
+  }
+  const fontSize = SUMMARY_MIN_FONT_SIZE;
+  const fit = (line: string) => measure(line, fontSize);
+  const lines = wrapText(text, maxWidth, fit);
+  const truncated = lines.length > SUMMARY_OVERFLOW_LINES;
+  const visible = lines.slice(0, SUMMARY_OVERFLOW_LINES);
+  if (truncated) {
+    let last = visible[visible.length - 1] ?? "";
+    while (last && fit(`${last}\u2026`) > maxWidth) {
+      last = last.slice(0, -1).trimEnd();
+    }
+    visible[visible.length - 1] = `${last}\u2026`;
+  }
+  return { fontSize, lineHeight: lineHeightFor(fontSize), lines: visible, truncated };
+}
+
+// Han and kana have no spaces between words, so each character (with the
+// punctuation that must stay on its line) is a break opportunity.
+const WRAP_TOKEN =
+  /\s+|[\uff08\u300c\u300e]*[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff60][\u3001\u3002\uff09\uff0c\uff1a\u300d\u300f\uff01\uff1f]*|[^\s\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff60]+/gu;
+
+function wrapText(
+  text: string,
+  maxWidth: number,
+  measure: (text: string) => number,
+): string[] {
+  const lines: string[] = [];
+  let line = "";
+  let space = false;
+  for (const [token] of text.matchAll(WRAP_TOKEN)) {
+    if (/^\s+$/u.test(token)) {
+      space = line.length > 0;
+      continue;
+    }
+    const candidate = `${line}${space ? " " : ""}${token}`;
+    if (line && measure(candidate) > maxWidth) {
+      lines.push(line);
+      line = token;
+    } else {
+      line = candidate;
+    }
+    space = false;
+  }
+  if (line) lines.push(line);
+  return lines;
 }
 
 function receiptTranslator(locale: Locale) {
@@ -332,16 +429,22 @@ export function drawReceiptCard(
     layout.content.right - layout.content.left,
   );
   context.fillStyle = theme.secondary;
-  context.font = "400 31px ui-sans-serif, system-ui, sans-serif";
-  drawWrappedText(
-    context,
+  const summary = layoutReceiptSummary(
     formatReceiptSummary(data, locale),
-    layout.content.left,
-    layout.headline.summaryBaseline,
     layout.headline.summaryWidth,
-    layout.headline.summaryLineHeight,
-    2,
+    (text, fontSize) => {
+      context.font = receiptSummaryFont(fontSize);
+      return context.measureText(text).width;
+    },
   );
+  context.font = receiptSummaryFont(summary.fontSize);
+  summary.lines.forEach((line, index) => {
+    context.fillText(
+      line,
+      layout.content.left,
+      layout.headline.summaryBaseline + index * summary.lineHeight,
+    );
+  });
 
   drawDailyBars(
     context,
@@ -390,13 +493,10 @@ export function drawReceiptCard(
       intlLocale,
     );
     // Longer translations shrink the type so the code stays inside the pill.
-    let inviteFontSize = 19;
-    do {
+    for (let inviteFontSize = 19; inviteFontSize >= 12; inviteFontSize -= 1) {
       context.font = `500 ${inviteFontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    } while (
-      letterSpacedWidth(context, invite, 2) > layout.footer.inviteWidth - 40 &&
-      --inviteFontSize > 12
-    );
+      if (letterSpacedWidth(context, invite, 2) <= layout.footer.inviteWidth - 40) break;
+    }
     drawCenteredLetterSpacedText(
       context,
       invite,
@@ -506,40 +606,6 @@ function letterSpacedWidth(
   );
 }
 
-function drawWrappedText(
-  context: CanvasRenderingContext2D,
-  text: string,
-  x: number,
-  firstBaseline: number,
-  maxWidth: number,
-  lineHeight: number,
-  maxLines: number,
-) {
-  const words = text.split(/\s+/);
-  const lines: string[] = [];
-  let line = "";
-  for (const word of words) {
-    const candidate = line ? `${line} ${word}` : word;
-    if (line && context.measureText(candidate).width > maxWidth) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = candidate;
-    }
-  }
-  if (line) lines.push(line);
-  const visibleLines = lines.slice(0, maxLines);
-  if (lines.length > maxLines) {
-    let last = visibleLines[maxLines - 1] ?? "";
-    while (last && context.measureText(`${last}\u2026`).width > maxWidth) {
-      last = last.slice(0, -1).trimEnd();
-    }
-    visibleLines[maxLines - 1] = `${last}\u2026`;
-  }
-  visibleLines.forEach((visibleLine, index) => {
-    context.fillText(visibleLine, x, firstBaseline + index * lineHeight);
-  });
-}
 
 function drawRoundedRectPath(
   context: CanvasRenderingContext2D,

@@ -7,6 +7,8 @@ import {
   formatReceiptTokens,
   formatReceiptUsd,
   getReceiptCardLayout,
+  layoutReceiptSummary,
+  type ReceiptData,
 } from "../src/receiptCard.ts";
 import type {
   AccountAuthStatus,
@@ -19,6 +21,9 @@ test("receipt token formatting stays compact", () => {
   assert.equal(formatReceiptTokens(482_000), "482K");
   assert.equal(formatReceiptTokens(1_200_000), "1.2M");
   assert.equal(formatReceiptTokens(Number.NaN), "0");
+  assert.equal(formatReceiptTokens(999_600), "1M");
+  assert.equal(formatReceiptTokens(999.6), "1K");
+  assert.equal(formatReceiptTokens(1_234_000, "de"), "1,2M");
 });
 
 test("receipt footer uses the content left padding", () => {
@@ -135,6 +140,80 @@ test("receipt image follows the app's language and currency format", () => {
     formatReceiptSummary(receipt),
     "1.2M tokens kept out of context, at API prices. 100% of my agent traffic ran through halv \u2014 Codex 100%.",
   );
+});
+
+const twoAgentWeek: ReceiptData = {
+  periodStart: "2026-08-25",
+  periodEnd: "2026-08-31",
+  tokensSaved: 482_000,
+  savingsUsd: 3.6,
+  percentSaved: 96,
+  daily: [0, 0, 0, 0, 0, 0, 482_000],
+  dailyUsd: [0, 0, 0, 0, 0, 0, 3.6],
+  agents: [
+    { label: "Codex", tokensSaved: 289_200, percent: 60 },
+    { label: "Claude Code", tokensSaved: 192_800, percent: 40 },
+  ],
+  receiptId: null,
+  inviteCode: null,
+};
+
+test("receipt agent breakdown uses the language's percent format", () => {
+  const nbsp = "\u00a0";
+  assert.ok(formatReceiptSummary(twoAgentWeek, "de").endsWith(`Codex 60${nbsp}%, Claude Code 40${nbsp}%.`));
+  assert.ok(formatReceiptSummary(twoAgentWeek).endsWith("Codex 60%, Claude Code 40%."));
+});
+
+test("receipt summary has no space after a full-width stop", () => {
+  for (const locale of ["ja", "zh-CN", "zh-TW"] as const) {
+    const summary = formatReceiptSummary(twoAgentWeek, locale);
+    assert.match(summary, /\u3002\S/u, locale);
+    assert.doesNotMatch(summary, /\u3002 /u, locale);
+  }
+});
+
+// Every character is half the font size wide: a stand-in for the canvas
+// (54 characters a line at 31 px, 70 at 24 px).
+const monospace = (text: string, fontSize: number) =>
+  (Array.from(text).length * fontSize) / 2;
+
+test("receipt summary shrinks to two lines instead of cutting the agents", () => {
+  const short = layoutReceiptSummary("a".repeat(40), 850, monospace);
+  assert.equal(short.fontSize, 31);
+  assert.equal(short.lineHeight, 37);
+  assert.deepEqual(short.lines, ["a".repeat(40)]);
+
+  const text = Array.from({ length: 11 }, () => "abcdefghij").join(" ");
+  const layout = layoutReceiptSummary(text, 850, monospace);
+  assert.equal(layout.truncated, false);
+  assert.equal(layout.lines.length, 2);
+  assert.ok(layout.fontSize < 31 && layout.fontSize >= 24, String(layout.fontSize));
+  assert.equal(layout.lines.join(" "), text);
+});
+
+test("receipt summary keeps a third line at the smallest size before an ellipsis", () => {
+  const words = (count: number) => Array.from({ length: count }, () => "abcdefghij").join(" ");
+  const three = layoutReceiptSummary(words(15), 850, monospace);
+  assert.equal(three.fontSize, 24);
+  assert.equal(three.lines.length, 3);
+  assert.equal(three.truncated, false);
+
+  const four = layoutReceiptSummary(words(40), 850, monospace);
+  assert.equal(four.lines.length, 3);
+  assert.equal(four.truncated, true);
+  assert.ok(four.lines[2].endsWith("\u2026"));
+});
+
+test("receipt summary wraps Japanese and Chinese between characters", () => {
+  const text = `${"\u6f22".repeat(69)}\u3002${"\u5b57".repeat(60)}`;
+  const layout = layoutReceiptSummary(text, 850, monospace);
+  assert.equal(layout.truncated, false);
+  assert.ok(layout.lines.length > 1);
+  assert.equal(layout.lines.join(""), text);
+  for (const line of layout.lines) {
+    assert.ok(monospace(line, layout.fontSize) <= 850, line);
+    assert.ok(!line.startsWith("\u3002"), "a stop never starts a line");
+  }
 });
 
 function day(
