@@ -1,15 +1,23 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { HarnessTerminalRestartWindow } from "../../src/harness/mock-ipc.ts";
+import type {
+  HarnessTerminalRestartWindow,
+  HarnessTitleStateWindow,
+} from "../../src/harness/mock-ipc.ts";
 import { activeTab, openWorkspaceTabsWithShells, strip, treeRow } from "./workspaceTabsProbe";
 
-// After the app reopens, an agent tab has no running session: its pane
-// waits on Resume. The tab is named and drawn from its saved session, not
-// as "New conversation" with the terminal icon (task #2273).
+// After the app reopens, an agent tab is named and drawn from its saved
+// session, not as "New conversation" with the terminal icon (task #2273).
+// Gemini and Antigravity panes resume that session on their own (#355), so
+// the tab keeps the title through the resume too.
 
 type Ipc = typeof import("../../src/ipc.ts").ipc;
 type Restart = NonNullable<HarnessTerminalRestartWindow["__harnessTerminalRestart"]>;
-type ProbeWindow = HarnessTerminalRestartWindow & {
+type ProbeWindow = HarnessTerminalRestartWindow & HarnessTitleStateWindow & {
   __installAgents: () => Promise<void>;
+  __harnessTerminalCreateRequests?: Array<string | null>;
+};
+type SavedTerminalPanel = {
+  panes?: { conversationId?: string | null; cliSessionId?: string | null; defaultTitle?: string | null }[];
 };
 
 const RESTART_KEY = "tab-restore-test:restart";
@@ -18,6 +26,7 @@ const IPC_PATH = "/src/ipc.ts";
 async function reopenWithAgents(page: Page) {
   await page.addInitScript(({ restartKey, ipcPath }) => {
     const probe = window as unknown as ProbeWindow;
+    probe.__harnessApplyTitleState = true;
     const saved = sessionStorage.getItem(restartKey);
     if (saved) probe.__harnessTerminalRestart = JSON.parse(saved) as Restart;
     probe.__installAgents = async () => {
@@ -62,23 +71,46 @@ for (const agentKind of ["gemini", "antigravity"] as const) {
     // The harness database resets on reload, so the spec carries the row as
     // Rust lists it after a restart: the "+" tab's conversation title, and
     // the agent and title of its newest session (storage test).
-    await page.evaluate(async ({ conversationId, restartKey, ipcPath, agentKind }) => {
+    // The saved pane keeps the session's default title, which Rust numbers
+    // at launch and the fixture leaves empty; the resume sends it back.
+    const title = agentKind === "gemini" ? "Gemini 1" : "Antigravity 1";
+    await page.waitForFunction((conversationId) => Object.keys(localStorage).some((key) => {
+      if (!key.startsWith("ux-audit.terminal-restore:")) return false;
+      const panel = JSON.parse(localStorage.getItem(key) ?? "null") as SavedTerminalPanel | null;
+      return panel?.panes?.some((pane) => pane.conversationId === conversationId && pane.cliSessionId);
+    }), conversationId);
+    const cliSessionId = await page.evaluate(async ({ conversationId, restartKey, ipcPath, agentKind, title }) => {
       const { ipc } = await import(ipcPath) as { ipc: Ipc };
       const conversation = (await ipc.storage.listConversations()).find((item) => item.id === conversationId)!;
-      const title = `${agentKind === "gemini" ? "Gemini" : "Antigravity"} 1`;
       const restart: Restart = {
         conversation: { ...conversation, title: "New conversation", agentKind, agentTitle: title },
       };
       sessionStorage.setItem(restartKey, JSON.stringify(restart));
-    }, { conversationId, restartKey: RESTART_KEY, ipcPath: IPC_PATH, agentKind });
+      let resumed: string | null = null;
+      for (const key of Object.keys(localStorage)) {
+        if (!key.startsWith("ux-audit.terminal-restore:")) continue;
+        const panel = JSON.parse(localStorage.getItem(key) ?? "null") as SavedTerminalPanel | null;
+        const pane = panel?.panes?.find((item) => item.conversationId === conversationId);
+        if (!pane) continue;
+        pane.defaultTitle = title;
+        resumed = pane.cliSessionId ?? null;
+        localStorage.setItem(key, JSON.stringify(panel));
+      }
+      return resumed;
+    }, { conversationId, restartKey: RESTART_KEY, ipcPath: IPC_PATH, agentKind, title });
+    expect(cliSessionId).toBeTruthy();
 
     await page.reload();
     await page.locator('main[data-workspace-tabs="ready"]').waitFor();
     const tab = strip(page).locator(`[data-workspace-tab-key="${tabKey}"]`);
     await expect(tab).toBeVisible();
     await expect(tab).toHaveAttribute("data-active", "true");
-    await expect(page.getByText("Saved terminal", { exact: true })).toBeVisible();
-    const title = agentKind === "gemini" ? "Gemini 1" : "Antigravity 1";
+    // The pane resumes the saved CLI session instead of waiting on Resume.
+    await page.waitForFunction(
+      (id) => (window as unknown as ProbeWindow).__harnessTerminalCreateRequests?.includes(id) ?? false,
+      cliSessionId,
+    );
+    await expect(page.getByText("Saved terminal", { exact: true })).toHaveCount(0);
     await expect(tab).toContainText(title);
     await expect(tab).not.toContainText("New conversation");
     // A shell tab is the one with the terminal icon.
