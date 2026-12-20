@@ -291,6 +291,24 @@ mod tests {
     }
 
     #[test]
+    fn a_new_turn_forgets_the_variants_of_the_previous_one() {
+        let mut state = Attention::default();
+        let mut now = Instant::now();
+        let mut current = entry(Done);
+        for (turn, status) in [(1, Done), (2, Failed), (2, Done)] {
+            current.turn_seq = turn;
+            current.status = status;
+            state.update(&current, now);
+            now += COMPLETION_DELAY;
+            assert_eq!(
+                state.due(now, std::slice::from_ref(&current)),
+                [&current],
+                "turn {turn} {status:?} notifies"
+            );
+        }
+    }
+
+    #[test]
     fn heuristic_fallback_read_turns_and_stale_snapshots_do_not_notify() {
         let mut state = Attention::default();
         let now = Instant::now();
