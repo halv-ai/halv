@@ -105,6 +105,11 @@ pub enum ResumeMissing {
     Fail,
 }
 
+/// Removes agy state files that earlier runs left in the temp folder.
+pub(crate) fn remove_stale_antigravity_state() {
+    google::remove_stale_antigravity_state();
+}
+
 /// True when the Claude config folder `config_dir` holds the transcript of
 /// the CLI session for `cwd`, in a folder that a resume of the CLI reads.
 pub(crate) fn claude_transcript_exists(
@@ -6327,10 +6332,6 @@ impl AgentSessionManager {
         cli_session_id: Option<&str>,
         spawned_at: SystemTime,
     ) -> AgentSessionResult<AgentSession> {
-        // Stamp the time the process was requested, not the time it was
-        // registered: a CLI that writes its transcript at startup would
-        // otherwise predate this timestamp and never be discovered.
-        let now = spawn_stamp(spawned_at);
         let lane_kind = lane.kind();
         let rtk_source_path = exec::rtk_session_database_path(&id);
         let crux_source_path = exec::crux_session_ledger_path(&id);
@@ -6361,40 +6362,28 @@ impl AgentSessionManager {
         let managed = Arc::new(ManagedAgentSession {
             terminal_limit: Mutex::new(None),
             codex_limit_resume: std::sync::OnceLock::new(),
-            record: Mutex::new(AgentSession {
+            record: Mutex::new(external_session_record(ExternalSessionRecordInput {
                 id: id.clone(),
                 agent_kind,
                 lane_kind,
                 mode,
-                ponytail_mode: Some(ponytail_mode),
+                ponytail_mode,
                 project_id,
-                conversation_id: pinned_account_id.as_ref().and(conversation.id.clone()),
-                conversation_title: pinned_account_id.as_ref().and(conversation.title.clone()),
-                default_title: self.next_default_title(agent_kind),
-                generated_title: None,
-                ai_vault_title: None,
-                custom_title: None,
-                generation: 0,
-                model: None,
                 cwd,
                 pid,
-                status: "running".to_string(),
-                cli_session_id: pinned_account_id
-                    .as_ref()
-                    .and(cli_session_id.map(str::to_owned)),
-                account_id: launch_account.and_then(|account| account.id.clone()),
+                default_title: self.next_default_title(agent_kind),
                 pinned_account_id: pinned_account_id.clone(),
-                created_at: now.clone(),
-                last_active_at: now,
-                exit_code: None,
-                terminal_limit_refusal: None,
+                account_id: launch_account.and_then(|account| account.id.clone()),
+                conversation,
+                cli_session_id,
                 savings_sources: SavingsSources::from_paths(
                     &rtk_source_path,
                     &crux_source_path,
                     proxy_source,
                     rtk_instruction,
                 ),
-            }),
+                spawned_at,
+            })),
             adapter,
             adapter_state: Mutex::new(adapter_state),
             lane,
@@ -6974,8 +6963,62 @@ fn spawn_stderr_reader(
     })
 }
 
+// Stamped with the time the process was requested, not the time it was
+// registered: a CLI that writes its transcript at startup would otherwise
+// predate the stamp and never be discovered. Truncated to milliseconds
+// because transcript start times carry no finer precision.
 fn spawn_stamp(spawned_at: SystemTime) -> String {
-    chrono::DateTime::<Utc>::from(spawned_at).to_rfc3339()
+    chrono::DateTime::<Utc>::from(spawned_at).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+struct ExternalSessionRecordInput<'a> {
+    id: String,
+    agent_kind: AgentKind,
+    lane_kind: SessionLaneKind,
+    mode: SessionMode,
+    ponytail_mode: PonytailMode,
+    project_id: Option<i64>,
+    cwd: String,
+    pid: u32,
+    default_title: String,
+    pinned_account_id: Option<String>,
+    account_id: Option<String>,
+    conversation: &'a ConversationTag,
+    cli_session_id: Option<&'a str>,
+    savings_sources: SavingsSources,
+    spawned_at: SystemTime,
+}
+
+fn external_session_record(input: ExternalSessionRecordInput<'_>) -> AgentSession {
+    let stamp = spawn_stamp(input.spawned_at);
+    let pinned = input.pinned_account_id.as_ref();
+    AgentSession {
+        id: input.id,
+        agent_kind: input.agent_kind,
+        lane_kind: input.lane_kind,
+        mode: input.mode,
+        ponytail_mode: Some(input.ponytail_mode),
+        project_id: input.project_id,
+        conversation_id: pinned.and(input.conversation.id.clone()),
+        conversation_title: pinned.and(input.conversation.title.clone()),
+        default_title: input.default_title,
+        generated_title: None,
+        ai_vault_title: None,
+        custom_title: None,
+        generation: 0,
+        model: None,
+        cwd: input.cwd,
+        pid: input.pid,
+        status: "running".to_string(),
+        cli_session_id: pinned.and(input.cli_session_id.map(str::to_owned)),
+        account_id: input.account_id,
+        pinned_account_id: input.pinned_account_id.clone(),
+        created_at: stamp.clone(),
+        last_active_at: stamp,
+        exit_code: None,
+        terminal_limit_refusal: None,
+        savings_sources: input.savings_sources,
+    }
 }
 
 fn spawn_codex_init_timeout(app: AppHandle, session: Arc<ManagedAgentSession>) {
@@ -8539,6 +8582,8 @@ impl SessionLauncher<'_> {
         );
         let watch_antigravity_conversation = prepared.agent_kind == AgentKind::Antigravity
             && google::captures_antigravity_conversation(&prepared.launch_spec);
+        let resume_id_ignored = prepared.agent_kind == AgentKind::Antigravity
+            && google::antigravity_resume_id_is_ignored(prepared.resume_cli_session_id.as_deref());
         let spawned_surface = match surface_mode {
             LaunchSurfaceMode::Embedded { cols, rows } => {
                 let terminals = self
@@ -8798,6 +8843,13 @@ impl SessionLauncher<'_> {
                 PathBuf::from(&session.cwd),
                 spawned_at,
                 codex_launch_home,
+            );
+        }
+        if resume_id_ignored {
+            // The id never reached agy, so the pane is a new conversation.
+            let _ = self.app.emit(
+                AGENT_RESUME_ID_IGNORED_EVENT,
+                serde_json::json!({ "sessionId": prepared.session_id }),
             );
         }
         if watch_antigravity_conversation {
@@ -9335,6 +9387,8 @@ fn spawn_codex_session_discovery(
     });
 }
 
+const AGENT_RESUME_ID_IGNORED_EVENT: &str = "agent-resume-id-ignored";
+
 const ANTIGRAVITY_STATE_INTERVAL: Duration = Duration::from_millis(750);
 
 /// Keeps the CLI session id of an agy pane on the conversation that the pane
@@ -9834,7 +9888,47 @@ mod tests {
         let stamp: SystemTime = stamp.with_timezone(&Utc).into();
         // A CLI that writes its transcript right after the spawn must not
         // predate the stamp, whatever delay registration adds.
-        assert!(stamp <= spawned_at + Duration::from_micros(1));
+        assert!(stamp <= spawned_at + Duration::from_millis(1));
+    }
+
+    #[test]
+    fn spawn_stamp_has_millisecond_precision() {
+        let spawned_at = SystemTime::UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789);
+        assert_eq!(spawn_stamp(spawned_at), "2023-11-14T22:13:20.123Z");
+    }
+
+    #[test]
+    fn external_record_is_stamped_with_the_spawn_time() {
+        let spawned_at = SystemTime::UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789);
+        std::thread::sleep(Duration::from_millis(2));
+        let record = external_session_record(ExternalSessionRecordInput {
+            id: "pane-1".to_string(),
+            agent_kind: AgentKind::Gemini,
+            lane_kind: SessionLaneKind::Custom,
+            mode: SessionMode::TerminalEmbedded,
+            ponytail_mode: PonytailMode::default(),
+            project_id: None,
+            cwd: "/tmp".to_string(),
+            pid: 1,
+            default_title: "Gemini".to_string(),
+            pinned_account_id: None,
+            account_id: None,
+            conversation: &ConversationTag {
+                id: None,
+                title: None,
+                model: None,
+            },
+            cli_session_id: None,
+            savings_sources: SavingsSources::from_paths(
+                Path::new("/nonexistent/rtk"),
+                Path::new("/nonexistent/crux"),
+                false,
+                false,
+            ),
+            spawned_at,
+        });
+        assert_eq!(record.created_at, spawn_stamp(spawned_at));
+        assert_eq!(record.last_active_at, record.created_at);
     }
 
     use super::*;

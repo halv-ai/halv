@@ -140,6 +140,7 @@
   "Anthropic": "Anthropic",
   "Anthropic API": "Anthropic API",
   "Anthropic API key": "Anthropic API key",
+  "Antigravity could not resume the saved conversation because its id is not valid. A new conversation was opened.": "已儲存對話的 ID 無效，Antigravity 無法恢復該對話。已開啟一個新對話。",
   "App health": "App 健康狀況",
   "App updates, the proxy, and savings data.": "App 更新、代理伺服器與節省資料。",
   "App: {version} · platform {platform}": "App: {version} · platform {platform}",

@@ -590,12 +590,50 @@ pub(super) fn read_antigravity_conversation_id(path: &Path) -> Option<String> {
     is_plain_antigravity_conversation_id(id).then(|| id.to_string())
 }
 
+/// Removes the state files that earlier runs of Halv left behind, such as
+/// after a crash or a forced quit. Halv runs as one instance and a terminal
+/// does not outlive it, so at startup no file belongs to a live pane.
+pub(super) fn remove_stale_antigravity_state() {
+    let directory = antigravity_state_directory(env::var_os("XDG_RUNTIME_DIR"), env::temp_dir());
+    remove_stale_antigravity_state_in(&directory);
+}
+
+fn remove_stale_antigravity_state_in(directory: &Path) {
+    // `symlink_metadata` keeps a symlinked folder from being followed.
+    let is_plain_folder = fs::symlink_metadata(directory)
+        .map(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
+        .unwrap_or(false);
+    if !is_plain_folder {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if is_file && (name.ends_with(".json") || name.ends_with(".json.tmp")) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Removes the state file of an agy pane and its partial copy.
 pub(super) fn remove_antigravity_state(path: &Path) {
     let _ = fs::remove_file(path);
     let mut partial = path.as_os_str().to_os_string();
     partial.push(".tmp");
     let _ = fs::remove_file(PathBuf::from(partial));
+}
+
+/// Whether an agy launch asks to resume an id that agy never receives, so
+/// the pane opens a new conversation and the user must be told.
+pub(super) fn antigravity_resume_id_is_ignored(session_id: Option<&str>) -> bool {
+    session_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .is_some_and(|value| !is_plain_antigravity_conversation_id(value))
 }
 
 fn add_resume_args(args: &mut Vec<OsString>, cli: GoogleCli, session_id: Option<&str>) {
@@ -2254,6 +2292,35 @@ printf 'gemini-helium\ngemini-4-neon\n'"#,
 
     // Any process in the pane can write the state file, so an id that could
     // read as a flag, or is not one plain token, never reaches agy.
+    #[test]
+    fn startup_sweep_removes_only_stale_agy_state_files() {
+        let directory = TestDirectory::new("agy-sweep");
+        for name in ["dead-1.json", "dead-1.json.tmp", "dead-2.json", "keep.txt"] {
+            fs::write(directory.path.join(name), "{}").expect("file should be written");
+        }
+        fs::create_dir(directory.path.join("nested.json")).expect("folder should be created");
+        remove_stale_antigravity_state_in(&directory.path);
+        let mut left: Vec<String> = fs::read_dir(&directory.path)
+            .expect("folder should be readable")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["keep.txt", "nested.json"]);
+        // A missing folder is not an error.
+        remove_stale_antigravity_state_in(&directory.path.join("missing"));
+    }
+
+    #[test]
+    fn only_an_invalid_agy_resume_id_is_reported_as_ignored() {
+        assert!(!antigravity_resume_id_is_ignored(None));
+        assert!(!antigravity_resume_id_is_ignored(Some("  ")));
+        assert!(!antigravity_resume_id_is_ignored(Some("3f2a-91_b")));
+        for id in ["--model=x", "abc def", "-c"] {
+            assert!(antigravity_resume_id_is_ignored(Some(id)), "{id}");
+        }
+    }
+
     #[test]
     fn an_unsafe_antigravity_id_is_never_passed_to_agy() {
         let long = "a".repeat(129);
