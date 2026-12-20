@@ -1,5 +1,5 @@
 import { terminalActivityStore } from "../terminalActivityStore";
-import { ignoreHeldActivation } from "../keyboardGuards";
+import { handleDialogKey, ignoreHeldActivation } from "../keyboardGuards";
 import { ipc } from "../ipc.ts";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { formatRelativeTime } from "../format";
@@ -358,11 +358,8 @@ export function ThreadSidebar({
         onProjectSwitcherOpenChange(false);
       }
     };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onProjectSwitcherOpenChange(false);
-      }
-    };
+    const handleKeyDown = (event: KeyboardEvent) =>
+      handleDialogKey(event, () => onProjectSwitcherOpenChange(false));
 
     document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);

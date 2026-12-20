@@ -16,6 +16,7 @@ import {
   QUEUE_POPOVER_WIDTH_PX,
 } from "../attentionQueue.ts";
 import { useT } from "../i18n/runtime";
+import { handleDialogKey } from "../keyboardGuards";
 import { shortAge, shortAgeLabel } from "../shortAge.ts";
 import type { AttentionQueueRow } from "../useAttentionQueue.ts";
 import { AgentGlyph } from "./AgentGlyph";
@@ -218,7 +219,8 @@ function QueuePopover({
   );
 }
 
-// The popover opens above its trigger. Outside clicks and Escape close it.
+// The popover opens above its trigger. Outside clicks and Escape close it; a
+// held Enter or Space does nothing.
 // A resize keeps it over the trigger.
 function useQueuePopover(
   trigger: RefObject<HTMLElement | null>,
@@ -260,11 +262,7 @@ function useQueuePopover(
       if (trigger.current?.contains(target)) return;
       setAnchor(null);
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      close(true);
-    };
+    const onKeyDown = (event: KeyboardEvent) => handleDialogKey(event, () => close(true));
     const onResize = () => setAnchor(measure());
     // The dock's nav scrolls under the fixed portal. Close without focusing
     // the trigger, which could scroll the sidebar back to it.

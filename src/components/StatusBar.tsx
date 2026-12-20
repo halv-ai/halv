@@ -22,6 +22,7 @@ import {
   type WalletState,
 } from "../accountWallet";
 import { formatMoney, formatNumber, useT } from "../i18n/runtime";
+import { handleDialogKey } from "../keyboardGuards";
 import type {
   PlanProviderConnections,
   PlanProviderId,
@@ -160,8 +161,9 @@ export function StatusBar({
     setOpenProvider(provider);
   }
 
-  // Outside clicks and Escape close the popover. The resize handler keeps
-  // the popover over its pill when the density changes.
+  // Outside clicks and Escape close the popover; a held Enter or Space does
+  // nothing in it. The resize handler keeps the popover over its pill when
+  // the density changes.
   useEffect(() => {
     if (!openProvider) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -171,11 +173,7 @@ export function StatusBar({
       if (pillRefs.current.get(openProvider)?.contains(target)) return;
       closePopover(false);
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      closePopover(true);
-    };
+    const onKeyDown = (event: KeyboardEvent) => handleDialogKey(event, () => closePopover(true));
     const onResize = () => setAnchor(measureAnchor(openProvider));
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
