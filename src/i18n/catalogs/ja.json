@@ -2698,5 +2698,13 @@
   "HTML preview": "HTML プレビュー",
   "Visual": "プレビュー",
   "Source": "ソース",
-  "Turn HTML previews in assistant replies on or off.": "アシスタントの返信の HTML プレビューをオンまたはオフにします。"
+  "Turn HTML previews in assistant replies on or off.": "アシスタントの返信の HTML プレビューをオンまたはオフにします。",
+  "Built-in palettes": "組み込みパレット",
+  "Project settings": "プロジェクト設定",
+  "Project settings…": "プロジェクト設定…",
+  "Settings for {project} on this device.": "このデバイスでの {project} の設定です。",
+  "The app theme follows Light, Dark or System in Settings.": "アプリのテーマは、設定のライト、ダーク、システムに従います。",
+  "The palette of this project is not available. The project uses the app theme.": "このプロジェクトのパレットは使用できません。プロジェクトはアプリのテーマを使用します。",
+  "Turn project themes on or off.": "プロジェクトごとのテーマのオンとオフを切り替えます。",
+  "Use the app theme": "アプリのテーマを使用"
 }

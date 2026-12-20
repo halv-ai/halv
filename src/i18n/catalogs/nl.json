@@ -2698,5 +2698,13 @@
   "HTML preview": "HTML-voorbeeld",
   "Visual": "Voorbeeld",
   "Source": "Broncode",
-  "Turn HTML previews in assistant replies on or off.": "Schakel HTML-voorbeelden in antwoorden van de assistent in of uit."
+  "Turn HTML previews in assistant replies on or off.": "Schakel HTML-voorbeelden in antwoorden van de assistent in of uit.",
+  "Built-in palettes": "Ingebouwde paletten",
+  "Project settings": "Projectinstellingen",
+  "Project settings…": "Projectinstellingen…",
+  "Settings for {project} on this device.": "Instellingen voor {project} op dit apparaat.",
+  "The app theme follows Light, Dark or System in Settings.": "Het app-thema volgt Licht, Donker of Systeem in Instellingen.",
+  "The palette of this project is not available. The project uses the app theme.": "Het palet van dit project is niet beschikbaar. Het project gebruikt het app-thema.",
+  "Turn project themes on or off.": "Thema’s per project in- of uitschakelen.",
+  "Use the app theme": "App-thema gebruiken"
 }

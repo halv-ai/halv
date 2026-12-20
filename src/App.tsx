@@ -348,6 +348,17 @@ import {
   type TerminalOpeningState,
 } from "./terminalOpening";
 import { readThemes, writeThemes, type ThemeLibrary } from "./customThemes";
+import {
+  projectThemeChoice,
+  readProjectThemes,
+  resolveProjectTheme,
+  visibleProjectThemeChoice,
+  withProjectTheme,
+  writeProjectThemes,
+  type ProjectThemes,
+} from "./projectThemes";
+import type { CustomTheme } from "./customThemes";
+import type { ProjectTreeSettings } from "./components/ProjectTree";
 import { featureFlagStore } from "./featureFlags";
 import {
   REMOTE_FLAGS_MANIFEST_EVENT,
@@ -631,6 +642,8 @@ type WorkspaceBusyRetryRequest = {
 };
 
 type ProjectSelectionPreference = number | null | undefined;
+
+const NO_CUSTOM_PALETTES: readonly CustomTheme[] = [];
 
 function currentActionPlatform(): LocalEnvironmentAction["platform"] {
   const platform = navigator.platform.toLowerCase();
@@ -1419,6 +1432,37 @@ function App() {
     setThemeLibrary(next);
     setThemeSaveFailed(!writeThemes(next));
   }
+
+  // The theme of each project (flag perProjectTheme). The choice stays when
+  // the flag goes off, so it applies again when the flag comes back.
+  const [projectThemes, setProjectThemes] = useState<ProjectThemes>(() => readProjectThemes());
+  const customPalettes = useMemo(
+    () => (featureFlags.customThemes ? themeLibrary.themes : NO_CUSTOM_PALETTES),
+    [featureFlags.customThemes, themeLibrary.themes],
+  );
+  const projectThemesRef = useRef(projectThemes);
+  projectThemesRef.current = projectThemes;
+  const projectTreeSettings = useMemo<ProjectTreeSettings | null>(
+    () =>
+      featureFlags.perProjectTheme
+        ? {
+            customThemes: customPalettes.map(({ id, name }) => ({ id, name })),
+            themeOf: (projectId) => {
+              const stored = projectThemeChoice(projectThemesRef.current, projectId);
+              const theme = visibleProjectThemeChoice(stored, customPalettes);
+              return { theme, missingPalette: stored !== theme };
+            },
+            setTheme: (projectId, choice) => {
+              const next = withProjectTheme(projectThemesRef.current, projectId, choice);
+              projectThemesRef.current = next;
+              setProjectThemes(next);
+              // Best effort, as the app theme: the palette applies now in any case.
+              writeProjectThemes(next);
+            },
+          }
+        : null,
+    [customPalettes, featureFlags.perProjectTheme],
+  );
 
   function chooseBuiltIn(preference: ThemePreference) {
     if (activeTheme) updateThemes({ ...themeLibrary, activeId: null });
@@ -5666,10 +5710,12 @@ function App() {
               }
             },
             actions: treeActions,
+            settings: projectTreeSettings,
           }
         : null,
     [
       featureFlags.projectTree,
+      projectTreeSettings,
       projectsLoaded,
       treeActions,
       treeTabs,
@@ -5801,16 +5847,37 @@ function App() {
     ? (turnDiffsByConversation[currentConversationId] ?? [])
     : [];
 
-  useEffect(() => {
+  // The current project can replace the app theme (flag perProjectTheme).
+  const themeProjectId =
+    featureFlags.workspaceTabs && navigation.kind === "workspace"
+      ? ((workspaceOverview.find((workspace) => workspace.id === navigation.workspaceId) ??
+          workspaces.find((workspace) => workspace.id === navigation.workspaceId))?.projectId ??
+        null)
+      : currentConversation
+        ? (currentConversation.projectId ?? null)
+        : selectedProjectId;
+  const projectTheme = useMemo(
+    () =>
+      featureFlags.perProjectTheme && themeProjectId !== null
+        ? resolveProjectTheme(projectThemes[String(themeProjectId)], customPalettes)
+        : null,
+    [customPalettes, featureFlags.perProjectTheme, projectThemes, themeProjectId],
+  );
+  const appliedPalette = projectTheme ? projectTheme.palette : activeTheme;
+  const fixedAppearance = projectTheme?.appearance ?? activeTheme?.appearance;
+
+  // A layout effect: a switch to a project with its own palette paints once,
+  // with the new palette.
+  useLayoutEffect(() => {
     const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
     function syncTheme() {
-      const nextResolvedTheme = activeTheme?.appearance ?? resolveThemePreference(
+      const nextResolvedTheme = fixedAppearance ?? resolveThemePreference(
         themePreference,
         mediaQuery.matches,
       );
       setResolvedTheme(nextResolvedTheme);
-      applyDocumentTheme(themePreference, nextResolvedTheme, activeTheme);
+      applyDocumentTheme(themePreference, nextResolvedTheme, appliedPalette);
     }
 
     try {
@@ -5821,13 +5888,13 @@ function App() {
 
     syncTheme();
 
-    if (activeTheme || themePreference !== "system") {
+    if (fixedAppearance || themePreference !== "system") {
       return undefined;
     }
 
     mediaQuery.addEventListener("change", syncTheme);
     return () => mediaQuery.removeEventListener("change", syncTheme);
-  }, [themePreference, activeTheme]);
+  }, [themePreference, appliedPalette, fixedAppearance]);
 
   useEffect(() => {
     const resolved = resolveLanguagePreference(
