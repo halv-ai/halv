@@ -184,7 +184,7 @@ test("carries Claude's reason when both usage windows are unknown", () => {
   );
   assert.match(
     panel,
-    /translatePlanUnavailableReason\(group\.unavailableReason, t\)/,
+    /translatePlanUnavailableReason\(group, t\)/,
   );
   assert.match(hook, /CLAUDE_USAGE_REFRESH_INTERVAL_MS = 60_000/);
   assert.match(hook, /window\.clearInterval\(interval\)/);

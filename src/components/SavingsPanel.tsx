@@ -796,7 +796,7 @@ function PlanWindowSection({ groups }: { groups: ProviderPlanWindowGroup[] }) {
             ))}
             {group.unavailableReason ? (
               <p className="text-meta leading-relaxed text-content-muted dark:text-content-muted">
-                {translatePlanUnavailableReason(group.unavailableReason, t)}
+                {translatePlanUnavailableReason(group, t)}
               </p>
             ) : null}
           </div>

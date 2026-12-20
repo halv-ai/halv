@@ -1,4 +1,5 @@
 import type { ConnectGateConnections } from "./connectGate";
+import type { PlanUnavailableCode } from "./planUnavailableReason";
 import type {
   AnthropicCredentialStatus,
   AuthStatus,
@@ -19,6 +20,8 @@ export type ClaudeLocalUsageWindow = {
 export type ClaudeUsageWindowsResult = {
   windows: ClaudeLocalUsageWindow[];
   unavailableReason: string | null;
+  unavailableCode: string | null;
+  unavailableStatus: number | null;
 };
 
 // Live Codex windows include a duration. Headroom fallback resets use epochs.
@@ -45,6 +48,8 @@ export type ProviderPlanWindowGroup = {
   label: string;
   windows: ProviderPlanWindow[];
   unavailableReason: string | null;
+  unavailableCode: PlanUnavailableCode | null;
+  unavailableStatus: number | null;
 };
 
 const PROVIDER_ORDER: PlanProviderId[] = [
@@ -116,6 +121,8 @@ export function buildProviderPlanWindowGroups({
   connections,
   claudeWindows,
   claudeUnavailableReason = null,
+  claudeUnavailableCode = null,
+  claudeUnavailableStatus = null,
   codexWindows,
   codexPlanType = null,
   normalizedWindows,
@@ -124,6 +131,8 @@ export function buildProviderPlanWindowGroups({
   connections: PlanProviderConnections;
   claudeWindows: ClaudeLocalUsageWindow[];
   claudeUnavailableReason?: string | null;
+  claudeUnavailableCode?: PlanUnavailableCode | null;
+  claudeUnavailableStatus?: number | null;
   codexWindows: CodexUsageWindow[];
   codexPlanType?: string | null;
   normalizedWindows: UsageWindow[];
@@ -137,11 +146,13 @@ export function buildProviderPlanWindowGroups({
       normalizedWindows,
       nowMs,
     );
-    const unavailableReason =
+    const unavailable =
       provider === "claude" &&
-      windows.every((window) => window.remainingPercent === null)
-        ? claudeUnavailableReason?.trim() || null
-        : null;
+      windows.every((window) => window.remainingPercent === null);
+    const unavailableReason = unavailable
+      ? claudeUnavailableReason?.trim() || null
+      : null;
+    const unavailableCode = unavailable ? claudeUnavailableCode : null;
     return {
       id: provider,
       label:
@@ -150,6 +161,8 @@ export function buildProviderPlanWindowGroups({
           : PROVIDER_LABELS[provider],
       windows,
       unavailableReason,
+      unavailableCode,
+      unavailableStatus: unavailableCode ? claudeUnavailableStatus : null,
     };
   });
 }

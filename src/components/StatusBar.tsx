@@ -546,7 +546,7 @@ function ProviderPopover({
           ))}
           {!signInAccount && group.unavailableReason ? (
             <p className="text-meta leading-relaxed text-content-muted">
-              {translatePlanUnavailableReason(group.unavailableReason, t)}
+              {translatePlanUnavailableReason(group, t)}
             </p>
           ) : null}
         </div>

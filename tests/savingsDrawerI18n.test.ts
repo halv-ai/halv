@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { localeDefinitions } from "../src/i18n/config.ts";
 import { formatMessage } from "../src/i18n/messages.ts";
-import { translatePlanUnavailableReason } from "../src/planUnavailableReason.ts";
+import {
+  PLAN_UNAVAILABLE_CODES,
+  planUnavailableCode,
+  planUnavailableStatus,
+  translatePlanUnavailableReason,
+  type PlanUnavailableCode,
+} from "../src/planUnavailableReason.ts";
 import {
   activityMonthName,
   activityWeekdayName,
@@ -91,25 +98,79 @@ function catalogTranslate(entries: Record<string, string>) {
   };
 }
 
+function reason(
+  unavailableCode: PlanUnavailableCode | null,
+  unavailableStatus: number | null = null,
+  unavailableReason: string | null = "English text from the native side",
+) {
+  return { unavailableReason, unavailableCode, unavailableStatus };
+}
+
 test("the plan window reasons from the native side are shown in the app locale", async () => {
   const t = catalogTranslate(await catalog("pt-BR"));
   assert.equal(
-    translatePlanUnavailableReason("no readable Claude credential", t),
+    translatePlanUnavailableReason(reason("credential"), t),
     "nenhuma credencial do Claude legível",
   );
   assert.equal(
-    translatePlanUnavailableReason("usage request failed (HTTP 401)", t),
+    translatePlanUnavailableReason(reason("request"), t),
+    "a consulta de uso falhou",
+  );
+  assert.equal(
+    translatePlanUnavailableReason(reason("http", 401), t),
     "a consulta de uso falhou (HTTP 401)",
   );
   assert.equal(
-    translatePlanUnavailableReason("usage response was invalid", t),
+    translatePlanUnavailableReason(reason("http"), t),
+    "a consulta de uso falhou",
+  );
+  assert.equal(
+    translatePlanUnavailableReason(reason("response"), t),
     "a resposta de uso veio inválida",
   );
-  // A reason the app does not know is shown as it came.
+  // Without a known code, the reason is shown as it came.
   assert.equal(
-    translatePlanUnavailableReason("something new", t),
+    translatePlanUnavailableReason(reason(null, null, "something new"), t),
     "something new",
   );
+});
+
+test("every plan window reason code is translated in every locale", async () => {
+  for (const { code: locale } of catalogLocales) {
+    const t = catalogTranslate(await catalog(locale));
+    for (const code of PLAN_UNAVAILABLE_CODES) {
+      const text = translatePlanUnavailableReason(reason(code, 503, null), t);
+      const english = translatePlanUnavailableReason(
+        reason(code, 503, null),
+        (source, values) => (values ? formatMessage(source, values) : source),
+      );
+      assert.ok(text.length > 0, `${locale} ${code}`);
+      assert.notEqual(text, english, `${locale} ${code}`);
+    }
+  }
+});
+
+test("the plan window reason codes match the ones the native side sends", () => {
+  const rust = readFileSync(
+    new URL("../src-tauri/src/agent_sessions/claude.rs", import.meta.url),
+    "utf8",
+  );
+  const body = /pub enum UsageUnavailableCode \{([^}]*)\}/.exec(rust)?.[1];
+  assert.ok(body, "UsageUnavailableCode not found in claude.rs");
+  assert.match(rust, /#\[serde\(rename_all = "snake_case"\)\]\npub enum UsageUnavailableCode/);
+  const variants = [...body.matchAll(/^\s*([A-Z][A-Za-z]*),?\s*$/gm)].map(
+    ([, name]) => name.replace(/(?<!^)([A-Z])/g, "_$1").toLowerCase(),
+  );
+  assert.deepEqual(variants.sort(), [...PLAN_UNAVAILABLE_CODES].sort());
+});
+
+test("the native usage result is read with its code and status", () => {
+  assert.equal(planUnavailableCode("http"), "http");
+  assert.equal(planUnavailableCode("Http"), null);
+  assert.equal(planUnavailableCode(undefined), null);
+  assert.equal(planUnavailableStatus(401), 401);
+  assert.equal(planUnavailableStatus(42), null);
+  assert.equal(planUnavailableStatus("401"), null);
 });
 
 test("the activity grid names months, weekdays and dates in the app locale", () => {
