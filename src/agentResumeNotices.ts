@@ -30,18 +30,58 @@ export function subscribeSessionNotice(
   };
 }
 
+/**
+ * A session with a launch notice. `listed` is true once Halv listed the
+ * pane of the session, so a later absence means that the pane closed.
+ */
+export type NoticeSession = {
+  readonly sessionId: string;
+  readonly listed: boolean;
+};
+
+/** Adds a session once. A notice without a session id has no pane to show. */
 export function addNoticeSession(
-  current: readonly string[],
+  current: readonly NoticeSession[],
   sessionId: string,
-): readonly string[] {
-  return current.includes(sessionId) ? current : [...current, sessionId];
+): readonly NoticeSession[] {
+  if (!sessionId || current.some((notice) => notice.sessionId === sessionId)) return current;
+  return [...current, { sessionId, listed: false }];
+}
+
+/**
+ * Keeps the noticed sessions in step with the panes that Halv lists. A
+ * listed session is marked. A marked session that is no longer listed had
+ * its pane closed or its conversation deleted, so its notice goes. A session
+ * that was never listed stays, because its notice can come before the list.
+ * Returns `current` when nothing changed.
+ */
+export function syncNoticeSessions(
+  current: readonly NoticeSession[],
+  isListed: (sessionId: string) => boolean,
+): readonly NoticeSession[] {
+  let changed = false;
+  const next: NoticeSession[] = [];
+  for (const notice of current) {
+    if (isListed(notice.sessionId)) {
+      if (notice.listed) next.push(notice);
+      else {
+        changed = true;
+        next.push({ ...notice, listed: true });
+      }
+    } else if (notice.listed) {
+      changed = true;
+    } else {
+      next.push(notice);
+    }
+  }
+  return changed ? next : current;
 }
 
 /**
  * The noticed sessions that belong to the conversation on screen. A session
  * of another conversation stays hidden until the user opens that
- * conversation. A session whose conversation is not known shows everywhere,
- * so the warning never gets lost.
+ * conversation. A session whose conversation is not known yet shows
+ * everywhere, so the warning never gets lost.
  */
 export function noticeSessionsInView(
   sessionIds: readonly string[],

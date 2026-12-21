@@ -508,8 +508,10 @@ import {
   addNoticeSession,
   AGENT_RESUME_ID_IGNORED_EVENT,
   AGENT_RESUME_UNCAPTURED_EVENT,
+  type NoticeSession,
   noticeSessionsInView,
   subscribeSessionNotice,
+  syncNoticeSessions,
 } from "./agentResumeNotices";
 import {
   readAgentAccounts,
@@ -3103,7 +3105,7 @@ function App() {
   const [resumeIdNotice, setResumeIdNotice] = useState(false);
   // Agent sessions whose agy launch could not save its conversation id.
   const [resumeUncapturedSessions, setResumeUncapturedSessions] =
-    useState<readonly string[]>([]);
+    useState<readonly NoticeSession[]>([]);
 
   // Stops the processes of an owner that has no mounted panel: the shells
   // of a hidden chat tab or shell tab, or every session before a delete.
@@ -4425,8 +4427,20 @@ function App() {
   const acpComposerSessionId = acpComposer?.sessionId ?? null;
   // The "may not resume" notice names "this tab", so it shows only in the
   // conversation of the agy pane that could not save its id.
+  const isNoticeSessionListed = useCallback(
+    (sessionId: string) =>
+      agentSessionsState.entries.some((entry) => entry.session.id === sessionId) ||
+      terminalSessions.some((session) => session.id === sessionId),
+    [agentSessionsState.entries, terminalSessions],
+  );
+  // A closed pane takes its notice with it. The render reads the synced list
+  // too, so the notice never shows for one frame in another conversation.
+  useEffect(() => {
+    setResumeUncapturedSessions((current) => syncNoticeSessions(current, isNoticeSessionListed));
+  }, [isNoticeSessionListed, resumeUncapturedSessions]);
   const resumeUncapturedInView = noticeSessionsInView(
-    resumeUncapturedSessions,
+    syncNoticeSessions(resumeUncapturedSessions, isNoticeSessionListed)
+      .map((notice) => notice.sessionId),
     (sessionId) =>
       agentSessionsState.entries.find((entry) => entry.session.id === sessionId)
         ?.session.conversationId ??
@@ -14208,7 +14222,7 @@ function App() {
                 aria-label={t("Dismiss")}
                 className="-my-[5px] -mr-[5px] inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded text-content-secondary hover:text-content-primary"
                 onClick={() => setResumeUncapturedSessions((current) =>
-                  current.filter((sessionId) => !resumeUncapturedInView.includes(sessionId)))}
+                  current.filter((notice) => !resumeUncapturedInView.includes(notice.sessionId)))}
                 type="button"
               >
                 ×

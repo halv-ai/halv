@@ -8,6 +8,7 @@ import {
   AGENT_RESUME_UNCAPTURED_EVENT,
   noticeSessionsInView,
   subscribeSessionNotice,
+  syncNoticeSessions,
 } from "../src/agentResumeNotices.ts";
 
 type Handler = (payload: unknown) => void;
@@ -99,9 +100,37 @@ test("a failed subscription goes to the error handler", async () => {
 
 test("a session is noticed once", () => {
   const once = addNoticeSession([], "pane-1");
-  assert.deepEqual(once, ["pane-1"]);
+  assert.deepEqual(once, [{ sessionId: "pane-1", listed: false }]);
   assert.equal(addNoticeSession(once, "pane-1"), once);
-  assert.deepEqual(addNoticeSession(once, "pane-2"), ["pane-1", "pane-2"]);
+  assert.deepEqual(addNoticeSession(once, "pane-2").map((notice) => notice.sessionId), ["pane-1", "pane-2"]);
+});
+
+test("a notice without a session id is ignored", () => {
+  const none: ReturnType<typeof addNoticeSession> = [];
+  assert.equal(addNoticeSession(none, ""), none);
+});
+
+test("a closed pane takes its notice with it", () => {
+  const listed = new Set(["pane-1"]);
+  const isListed = (id: string) => listed.has(id);
+  const noticed = addNoticeSession([], "pane-1");
+  const synced = syncNoticeSessions(noticed, isListed);
+  assert.deepEqual(synced, [{ sessionId: "pane-1", listed: true }]);
+  assert.equal(syncNoticeSessions(synced, isListed), synced, "no change keeps the same list");
+  // The pane closes, or its conversation is deleted: Halv forgets the session.
+  listed.clear();
+  assert.deepEqual(syncNoticeSessions(synced, isListed), []);
+});
+
+test("a notice that comes before the pane list stays until the pane is listed and closed", () => {
+  const listed = new Set<string>();
+  const isListed = (id: string) => listed.has(id);
+  const early = addNoticeSession([], "pane-1");
+  assert.equal(syncNoticeSessions(early, isListed), early);
+  listed.add("pane-1");
+  const synced = syncNoticeSessions(early, isListed);
+  listed.delete("pane-1");
+  assert.deepEqual(syncNoticeSessions(synced, isListed), []);
 });
 
 test("the notice shows only in the conversation of the noticed pane", () => {
@@ -136,6 +165,9 @@ test("App subscribes to both launch notices through the helper and returns its c
   assert.doesNotMatch(app, /listen<[^>]*>\("agent-resume-/, "App has no hand-written notice listener");
   // The notice shows only for the panes of the conversation on screen.
   assert.match(app, /\{resumeUncapturedInView\.length > 0 \? \(/);
+  // A closed pane drops its notice, in the state and in the render.
+  assert.match(app, /setResumeUncapturedSessions\(\(current\) => syncNoticeSessions\(current, isNoticeSessionListed\)\)/);
+  assert.match(app, /noticeSessionsInView\(\s*syncNoticeSessions\(resumeUncapturedSessions, isNoticeSessionListed\)/);
 });
 
 test("the launcher emits both launch notices after a successful spawn", () => {
