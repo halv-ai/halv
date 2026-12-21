@@ -6747,15 +6747,22 @@ impl AgentSessionManager {
     /// receiver gets the answer of the agent.
     pub fn acp_set_mode(&self, id: &str, mode: &str) -> AgentSessionResult<acp::ModeReply> {
         let session = self.get(id)?;
-        let (line, reply) = match &mut *session
-            .adapter_state
-            .lock()
-            .expect("agent adapter state lock poisoned")
-        {
+        let state = || {
+            session
+                .adapter_state
+                .lock()
+                .expect("agent adapter state lock poisoned")
+        };
+        let (request, line, reply) = match &mut *state() {
             AdapterState::Acp(state) => state.set_mode(mode)?,
             _ => return Err("only ACP agents have modes".into()),
         };
-        session.write_protocol_line(&line)?;
+        if let Err(error) = session.write_protocol_line(&line) {
+            if let AdapterState::Acp(state) = &mut *state() {
+                state.forget_mode_request(request);
+            }
+            return Err(error);
+        }
         Ok(reply)
     }
 
