@@ -903,7 +903,6 @@ impl SessionLane {
             | Self::GrokApiKey { .. }
             | Self::KimiApiKey { .. }
             | Self::KimiSubscription => true,
-            Self::Custom { .. } if agent_kind == AgentKind::Acp => false,
             Self::Custom { env } => {
                 !matches!(
                     agent_kind,
@@ -9916,6 +9915,7 @@ async fn session_proxy_context(
                     | SessionLane::ZaiGlm { .. }
                     | SessionLane::Custom { .. }
             ) | (AgentKind::Grok, SessionLane::GrokApiKey { .. })
+                | (AgentKind::Acp, SessionLane::Custom { .. })
         );
     if !sidecar.is_enabled() {
         // The Halv Engine is off: no engine starts, Kimi's isolated engine
@@ -15246,6 +15246,7 @@ mod tests {
                 },
             ),
             (AgentKind::Claude, SessionLane::Custom { env: Vec::new() }),
+            (AgentKind::Acp, SessionLane::Custom { env: Vec::new() }),
         ];
         for (agent_kind, lane) in shared_lanes {
             let context =
@@ -15322,6 +15323,7 @@ mod tests {
         assert!(!SessionLane::Custom { env: Vec::new() }.uses_proxy(AgentKind::Codex, false));
         assert!(!SessionLane::Custom { env: Vec::new() }.uses_proxy(AgentKind::Gemini, false));
         assert!(!SessionLane::Custom { env: Vec::new() }.uses_proxy(AgentKind::Antigravity, false));
+        assert!(SessionLane::Custom { env: Vec::new() }.uses_proxy(AgentKind::Acp, false));
     }
 
     #[test]
