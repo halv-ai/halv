@@ -323,6 +323,8 @@ impl GatewayBackend {
     /// `attention.requested` goes through here, so `mobileAttention` and the
     /// kinds that the user turned off in Settings > Mobile apply to all of them.
     /// Both are read now, so a change applies without a reconnect.
+    /// Turning `mobileAttention` off hides the switches but keeps the saved
+    /// kinds: they are the user's choice and apply again when the flag returns.
     fn broadcast_attention(&self, request: AttentionRequested) {
         if !self.attention_enabled()
             || self.attention.receiver_count() == 0
@@ -940,6 +942,89 @@ pub(crate) mod tests {
                 ),
             }
         }
+    }
+
+    #[test]
+    fn a_saved_kind_choice_outlives_the_flag_going_off_and_on() {
+        use crate::agent_status::{AgentStatus, StatusSource};
+
+        struct Status(Mutex<AgentStatusEntry>);
+
+        impl AgentStatusSource for Status {
+            fn available(&self) -> bool {
+                true
+            }
+
+            fn snapshot(&self) -> Vec<AgentStatusEntry> {
+                vec![self.0.lock().unwrap().clone()]
+            }
+
+            fn subscribe(&self) -> Option<broadcast::Receiver<AgentStatusEntry>> {
+                None
+            }
+        }
+
+        let terminals = Arc::new(FakeTerminals::default());
+        terminals.add(session("pane", Some("codex")));
+        let status = Arc::new(Status(Mutex::new(AgentStatusEntry {
+            session_id: "pane".into(),
+            status: AgentStatus::NeedsApproval,
+            reason: None,
+            updated_at: 0,
+            unread: true,
+            wait_seq: 1,
+            turn_seq: 1,
+            source: StatusSource::Hook,
+            prompt: None,
+            stop_failure: None,
+        })));
+        let enabled = Arc::new(AtomicBool::new(true));
+        // Saved while the flag was on: approvals and questions off.
+        let saved = RemoteAttentionKinds {
+            approvals_and_questions: false,
+            finished_turns: true,
+            failed_turns: true,
+        };
+        let settings = Arc::new(KindSettings(Mutex::new(saved)));
+        let backend = GatewayBackend::new(
+            terminals,
+            status.clone(),
+            Arc::new(NoChatStatus),
+            enabled.clone(),
+            settings.clone(),
+            Arc::new(RecordingActivity::default()),
+            host_info(),
+        );
+        let mut receiver = backend.attention().unwrap();
+        let mut attention = Attention::default();
+        let mut send = |status_now: AgentStatus| {
+            {
+                let mut entry = status.0.lock().unwrap();
+                entry.status = status_now;
+                entry.wait_seq += 1;
+                entry.turn_seq += 1;
+            }
+            attention.update(
+                &status.snapshot()[0],
+                Instant::now() - Duration::from_secs(2),
+            );
+            backend.send_due_attention(&mut attention);
+            receiver.try_recv().ok().map(|request| request.kind)
+        };
+
+        // Flag off: nothing reaches the phone, whatever the kind.
+        enabled.store(false, Ordering::Relaxed);
+        assert_eq!(send(AgentStatus::NeedsApproval), None);
+        assert_eq!(send(AgentStatus::Done), None);
+        // The backend never rewrites the saved choice.
+        assert_eq!(settings.attention_kinds(), saved);
+
+        // Flag back on: the saved "off" still filters, the rest still sends.
+        enabled.store(true, Ordering::Relaxed);
+        assert_eq!(send(AgentStatus::NeedsApproval), None);
+        assert_eq!(send(AgentStatus::NeedsInput), None);
+        assert_eq!(send(AgentStatus::Done), Some(AttentionKind::TurnDone));
+        assert_eq!(send(AgentStatus::Failed), Some(AttentionKind::Failed));
     }
 
     mod chat {
