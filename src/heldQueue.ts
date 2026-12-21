@@ -33,14 +33,16 @@ export function parseHeldQueue(conversationId: string, raw: string): QueuedMessa
 
 /**
  * The queue text to save for each conversation that needs one. A queue is
- * saved only while its conversation is held, so a queue that is sending is not.
+ * saved while its conversation is held, and after the user sends again until
+ * every message of it is accepted, so a crash in between keeps it.
  */
 export function heldQueuesToSave(
   queued: readonly QueuedMessage[],
   heldConversationIds: ReadonlySet<string>,
+  releasingConversationIds: ReadonlySet<string> = new Set(),
 ) {
   const byConversation = new Map<string, string>();
-  for (const conversationId of heldConversationIds) {
+  for (const conversationId of new Set([...heldConversationIds, ...releasingConversationIds])) {
     const items = queued.filter((item) => item.conversationId === conversationId);
     if (items.length > 0) byConversation.set(conversationId, serializeHeldQueue(items));
   }
@@ -51,6 +53,11 @@ export function heldQueuesToSave(
 export type HeldQueueState = {
   /** Conversations whose queue waits for the user to send again. */
   held: ReadonlySet<string>;
+  /**
+   * Conversations the user sent again, whose queue is going out message by
+   * message. Storage keeps their queue until each message is accepted.
+   */
+  releasing: ReadonlySet<string>;
   /** The queue text each conversation has in storage, as last written. */
   saved: ReadonlyMap<string, string>;
 };
@@ -60,14 +67,17 @@ export type HeldQueueWrite = { conversationId: string; queue: string | null };
 
 export type HeldQueueStep = { state: HeldQueueState; writes: HeldQueueWrite[] };
 
-export const emptyHeldQueueState: HeldQueueState = { held: new Set(), saved: new Map() };
+export const emptyHeldQueueState: HeldQueueState = { held: new Set(), releasing: new Set(), saved: new Map() };
 
 /** The storage changes that make storage match `queued` and `state.held`. */
 export function syncHeldQueues(
   state: HeldQueueState,
   queued: readonly QueuedMessage[],
 ): HeldQueueStep {
-  const wanted = heldQueuesToSave(queued, state.held);
+  const releasing = new Set(
+    [...state.releasing].filter((id) => queued.some((item) => item.conversationId === id)),
+  );
+  const wanted = heldQueuesToSave(queued, state.held, releasing);
   const saved = new Map(state.saved);
   const writes: HeldQueueWrite[] = [];
   for (const [conversationId, queue] of wanted) {
@@ -81,7 +91,7 @@ export function syncHeldQueues(
     writes.push({ conversationId, queue: null });
     saved.delete(conversationId);
   }
-  return { state: { held: state.held, saved }, writes };
+  return { state: { held: state.held, releasing, saved }, writes };
 }
 
 /** Marks a conversation as held or released, then syncs storage. */
@@ -93,9 +103,15 @@ export function setConversationHeld(
 ): HeldQueueStep {
   if (state.held.has(conversationId) === held) return { state, writes: [] };
   const next = new Set(state.held);
-  if (held) next.add(conversationId);
-  else next.delete(conversationId);
-  return syncHeldQueues({ held: next, saved: state.saved }, queued);
+  const releasing = new Set(state.releasing);
+  if (held) {
+    next.add(conversationId);
+    releasing.delete(conversationId);
+  } else {
+    next.delete(conversationId);
+    releasing.add(conversationId);
+  }
+  return syncHeldQueues({ held: next, releasing, saved: state.saved }, queued);
 }
 
 /**
@@ -123,7 +139,7 @@ export function restoreHeldQueues(
     saved.set(conversationId, queue);
   }
   if (restored.length === 0) return { state, writes, queued };
-  const next = syncHeldQueues({ held, saved }, [...restored, ...queued]);
+  const next = syncHeldQueues({ held, releasing: state.releasing, saved }, [...restored, ...queued]);
   return { state: next.state, writes: [...writes, ...next.writes], queued: [...restored, ...queued] };
 }
 

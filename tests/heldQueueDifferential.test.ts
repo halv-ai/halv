@@ -106,6 +106,9 @@ function createSystem(impl: Impl) {
 
 type OracleMessage = { id: string; failedFirst: boolean };
 type OracleConversation = {
+  /** Whether the queue waits for the user to send again. It can outlive an emptied queue. */
+  held: boolean;
+  /** Whether storage has a row: the queue is waiting or going out one by one. */
   row: "none" | "held" | "releasing";
   unsent: OracleMessage[];
   sent: string[];
@@ -115,7 +118,7 @@ type OracleConversation = {
 
 function createOracle() {
   const conversations = new Map<string, OracleConversation>(
-    CONVERSATIONS.map((id) => [id, { row: "none", unsent: [], sent: [], expected: [], inFlight: null }]),
+    CONVERSATIONS.map((id) => [id, { held: false, row: "none", unsent: [], sent: [], expected: [], inFlight: null }]),
   );
   return conversations;
 }
@@ -157,6 +160,7 @@ function runSequence(impl: Impl, choices: readonly Choice[]): string | null {
         if (model.row !== "none" || model.unsent.length > 0) continue;
         const messageId = fresh();
         model.row = "held";
+        model.held = true;
         model.unsent = [{ id: messageId, failedFirst: true }];
         model.expected.push(messageId);
         system.firstSendFailed(id, messageId);
@@ -180,6 +184,7 @@ function runSequence(impl: Impl, choices: readonly Choice[]): string | null {
           model.inFlight = model.unsent[0].id;
         }
         model.row = "releasing";
+        model.held = false;
         system.sendAgain(id, messageId);
         break;
       }
@@ -202,7 +207,10 @@ function runSequence(impl: Impl, choices: readonly Choice[]): string | null {
         if (model.inFlight === null) continue;
         const failed = model.unsent.find((entry) => entry.id === model.inFlight);
         model.inFlight = null;
-        if (failed?.failedFirst) model.row = "held";
+        if (failed?.failedFirst) {
+          model.row = "held";
+          model.held = true;
+        }
         system.sendFailed(id);
         break;
       }
@@ -223,6 +231,7 @@ function runSequence(impl: Impl, choices: readonly Choice[]): string | null {
         for (const conversation of oracle.values()) {
           conversation.inFlight = null;
           conversation.row = conversation.unsent.length > 0 ? "held" : "none";
+          conversation.held = conversation.unsent.length > 0;
         }
         system.crashAndReopen();
         break;
@@ -260,7 +269,7 @@ function compare(system: ReturnType<typeof createSystem>, oracle: Map<string, Or
         return `${id}: storage holds [${onDisk}] but the oracle expects [${unsentIds}]`;
       }
     }
-    if (system.held.has(id) !== (model.row === "held")) {
+    if (system.held.has(id) !== model.held) {
       return `${id}: held is ${system.held.has(id)} but the oracle says ${model.row}`;
     }
     const flying = system.inFlight.get(id) ?? null;
