@@ -2251,6 +2251,17 @@ impl ConversationTransport<'_> {
         }
     }
 
+    /// The memories that the first prompt of a conversation carries.
+    fn memory_instructions(&self, storage: &Storage, conversation_id: &str) -> Option<String> {
+        match self {
+            Self::Desktop { app, .. } => {
+                chat::memory_instructions_for_conversation(app, storage, conversation_id)
+            }
+            #[cfg(test)]
+            Self::InMemory(fixture) => fixture.memories.map(str::to_owned),
+        }
+    }
+
     fn close(&self, session: &ManagedAgentSession) -> AgentSessionResult<()> {
         match self {
             Self::Desktop { app, .. } => session.kill(app).map(|_| ()),
@@ -2999,6 +3010,30 @@ impl ManagedAgentSession {
             .lock()
             .expect("agent adapter state lock poisoned")
             .remember_protocol_error(message);
+    }
+
+    /// Arms the memories of the first prompt. Both transports call it, so
+    /// the tests launch through the same flags as the desktop.
+    fn arm_memory_prefix(&self, prefix: MemoryPrefix) {
+        self.memory_prefix_pending
+            .store(prefix.pending, Ordering::SeqCst);
+        self.memory_prefix_after_reset
+            .store(prefix.after_reset, Ordering::SeqCst);
+    }
+
+    /// The part of `handle_event` for SessionInit that needs no app. When
+    /// the agent started over without the resumed context, the memories go
+    /// out and `emit_reset` gets the conversation.
+    fn on_session_init(
+        &self,
+        memory_instructions: impl FnOnce() -> Option<String>,
+        emit_reset: impl FnOnce(&str),
+    ) {
+        if self.take_native_context_reset(memory_instructions) {
+            if let Some(id) = self.snapshot().conversation_id.as_deref() {
+                emit_reset(id);
+            }
+        }
     }
 
     /// True once after the agent started a session without the context of
@@ -3881,16 +3916,15 @@ impl ManagedAgentSession {
         if persist_session {
             self.persist(app);
         }
-        if session_init_id.is_some()
-            && self.take_native_context_reset(|| {
-                let storage = app.try_state::<Storage>()?;
-                let conversation_id = self.snapshot().conversation_id?;
-                chat::memory_instructions_for_conversation(app, &storage, &conversation_id)
-            })
-        {
-            if let Some(id) = self.snapshot().conversation_id.as_deref() {
-                emit_native_context_reset(app, id);
-            }
+        if session_init_id.is_some() {
+            self.on_session_init(
+                || {
+                    let storage = app.try_state::<Storage>()?;
+                    let conversation_id = self.snapshot().conversation_id?;
+                    chat::memory_instructions_for_conversation(app, &storage, &conversation_id)
+                },
+                |id| emit_native_context_reset(app, id),
+            );
         }
         self.refresh_savings_sources(app);
         let has_message_snapshot = self.handle_conversation_event(
@@ -5909,14 +5943,10 @@ impl AgentSessionManager {
                     }
                     *session.claude_restart_resume.lock().unwrap() =
                         ClaudeRestartResume::at_launch(agent_kind, restored.native_id().is_some());
-                    let memory_prefix =
-                        MemoryPrefix::at_launch(launch, restored.native_id().is_some());
-                    session
-                        .memory_prefix_pending
-                        .store(memory_prefix.pending, Ordering::SeqCst);
-                    session
-                        .memory_prefix_after_reset
-                        .store(memory_prefix.after_reset, Ordering::SeqCst);
+                    session.arm_memory_prefix(MemoryPrefix::at_launch(
+                        launch,
+                        restored.native_id().is_some(),
+                    ));
                     session
                 }
             }
@@ -5987,9 +6017,7 @@ impl AgentSessionManager {
             text.to_string()
         } else {
             prefix_memories_for_first_turn(&managed.memory_prefix_pending, text, || {
-                app.and_then(|app| {
-                    chat::memory_instructions_for_conversation(app, storage, conversation_id)
-                })
+                transport.memory_instructions(storage, conversation_id)
             })
         };
         if stopped_before_prompt() {
@@ -6410,12 +6438,8 @@ impl AgentSessionManager {
         let resume_cli_session_id = resume_cli_session_id.or(restored_id);
         let spawn_started_at = Instant::now();
         let extension_manager = app.state::<extensions::ExtensionManager>().inner().clone();
-        // Unreadable preferences keep the subscription out of the engine
-        // without failing the launch of the lanes that never read this.
-        let claude_subscription_proxy = app
-            .try_state::<PreferencesManager>()
-            .and_then(|preferences| preferences.effective_claude_subscription_proxy().ok())
-            .unwrap_or(false);
+        let claude_subscription_proxy =
+            launch_claude_subscription_proxy(app.try_state::<PreferencesManager>().as_deref());
         let adapter = adapter_for(agent_kind);
         let mut adapter_state = adapter.new_state(
             resume_cli_session_id.is_some(),
@@ -6548,8 +6572,8 @@ impl AgentSessionManager {
             proxy_source,
             rtk_instruction,
             memory_generation_effort: effort.unwrap_or_else(|| chat::DEFAULT_EFFORT.to_string()),
-            memory_prefix_pending: AtomicBool::new(memory_prefix.pending),
-            memory_prefix_after_reset: AtomicBool::new(memory_prefix.after_reset),
+            memory_prefix_pending: AtomicBool::new(false),
+            memory_prefix_after_reset: AtomicBool::new(false),
             conversation_turn: Mutex::new(None),
             handoff_stop_won: AtomicBool::new(false),
             handoff_native_id: Mutex::new(if chat.is_some_and(|chat| chat.handoff) {
@@ -6564,6 +6588,7 @@ impl AgentSessionManager {
             )),
             pending_usage_window: Mutex::new(None),
         });
+        managed.arm_memory_prefix(memory_prefix);
 
         if let Err(error) = managed.persist_with_storage_and_savings_paths(storage) {
             stop_managed_child(&managed);
@@ -10050,7 +10075,10 @@ async fn session_proxy_context(
     if let Some(upstream) = session_upstream {
         sidecar.register_upstream(upstream);
     }
-    let port = shared_proxy_port_from_status(agent_kind, sidecar.ensure_ready().await)?;
+    let Some(port) = shared_proxy_port_or_direct(agent_kind, sidecar.ensure_ready().await)? else {
+        eprintln!("The Halv Engine is not ready; the ACP agent starts direct");
+        return Ok(Some(SessionProxyContext::direct()));
+    };
     if session_upstream.is_some_and(|upstream| !sidecar.admits_upstream(upstream)) {
         eprintln!(
             "The Halv Engine does not accept the base URL of this session yet; \
@@ -10069,6 +10097,30 @@ async fn session_proxy_context(
 #[cfg(test)]
 fn kimi_isolated_upstream(lane: &SessionLane) -> Option<&'static str> {
     adapter_for(AgentKind::Kimi).isolated_proxy_upstream(lane)
+}
+
+/// The subscription opt-in a launch passes to its adapter. Missing or
+/// unreadable preferences keep the subscription out of the engine without
+/// failing the launch of the lanes that never read this.
+fn launch_claude_subscription_proxy(preferences: Option<&PreferencesManager>) -> bool {
+    preferences
+        .and_then(|preferences| preferences.effective_claude_subscription_proxy().ok())
+        .unwrap_or(false)
+}
+
+/// The engine port of a shared lane, or `None` when the lane starts direct.
+/// An ACP agent may speak neither the Anthropic nor the OpenAI format (e.g.
+/// `gemini --experimental-acp`), and it started direct before the engine
+/// routed ACP. A broken or unready engine must not stop it from starting.
+fn shared_proxy_port_or_direct(
+    agent_kind: AgentKind,
+    status: SidecarStatus,
+) -> AgentSessionResult<Option<u16>> {
+    match shared_proxy_port_from_status(agent_kind, status) {
+        Ok(port) => Ok(Some(port)),
+        Err(_) if agent_kind == AgentKind::Acp => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn shared_proxy_port_from_status(
@@ -11165,7 +11217,7 @@ mod tests {
             assert!(row.launch_options.is_none());
         }
         let manager = AgentSessionManager::default();
-        let transport = subscription_tests::FakeTransport::default();
+        let transport = subscription_tests::FakeTransport::with_memories();
         let launch = ConversationLaunch {
             fresh_session: config.fresh_session,
             ..ConversationLaunch::default()
@@ -13231,6 +13283,108 @@ mod tests {
         .expect_err("agent credentials must never use a foreign listener");
 
         assert!(error.contains("unmanaged listener"));
+    }
+
+    #[test]
+    fn an_acp_agent_starts_direct_while_the_engine_is_not_ready() {
+        let not_ready = [
+            SidecarStatus::NotInstalled {
+                install_hint: "install the engine".to_string(),
+                port: 4204,
+            },
+            SidecarStatus::Error {
+                message: "the engine crashed".to_string(),
+                port: 4204,
+            },
+            SidecarStatus::Starting { port: 4204 },
+            SidecarStatus::Installing { port: 4204 },
+            running_sidecar_status(false, false, 4204),
+        ];
+        for status in not_ready {
+            assert_eq!(
+                shared_proxy_port_or_direct(AgentKind::Acp, status.clone()),
+                Ok(None),
+                "{status:?}"
+            );
+            assert!(
+                shared_proxy_port_or_direct(AgentKind::Claude, status.clone()).is_err(),
+                "the other shared lanes still refuse to start: {status:?}"
+            );
+        }
+        assert_eq!(
+            shared_proxy_port_or_direct(AgentKind::Acp, running_sidecar_status(true, false, 4205)),
+            Ok(Some(4205))
+        );
+        assert_eq!(
+            shared_proxy_port_or_direct(
+                AgentKind::Claude,
+                running_sidecar_status(false, true, 4206)
+            ),
+            Ok(Some(4206))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_engine_leaves_the_acp_agent_a_direct_context() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let resources =
+            std::env::temp_dir().join(format!("halv-acp-broken-engine-{}", rand::random::<u64>()));
+        let runtime = resources.join("headroom-runtime").join("headroom-runtime");
+        std::fs::create_dir_all(runtime.parent().unwrap()).unwrap();
+        std::fs::write(&runtime, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sidecar = SidecarManager::new(0);
+        sidecar.set_resource_dir(resources.clone());
+        sidecar.set_enabled(true);
+
+        let acp = tauri::async_runtime::block_on(session_proxy_context(
+            AgentKind::Acp,
+            &SessionLane::Custom { env: Vec::new() },
+            &sidecar,
+        ))
+        .expect("a broken engine must not stop an ACP agent from starting")
+        .expect("the ACP lane keeps a context");
+        assert!(acp.port.is_none());
+        assert!(!acp.routed());
+        assert!(acp.savings_meter("session-acp").is_none());
+
+        let claude = tauri::async_runtime::block_on(session_proxy_context(
+            AgentKind::Claude,
+            &SessionLane::Custom { env: Vec::new() },
+            &sidecar,
+        ));
+        assert!(
+            claude.is_err(),
+            "the Claude lane still needs a ready engine"
+        );
+        sidecar.shutdown();
+        let _ = std::fs::remove_dir_all(resources);
+    }
+
+    #[test]
+    fn a_launch_reads_the_subscription_opt_in_from_the_preferences() {
+        assert!(!launch_claude_subscription_proxy(None));
+
+        let directory = std::env::temp_dir().join(format!(
+            "halv-launch-subscription-proxy-{}",
+            rand::random::<u64>()
+        ));
+        let preferences = PreferencesManager::open(&directory).expect("open preferences");
+        preferences.set_headroom_enabled(true).unwrap();
+        preferences.set_claude_subscription_proxy(false).unwrap();
+        assert!(!launch_claude_subscription_proxy(Some(&preferences)));
+
+        preferences.set_claude_subscription_proxy(true).unwrap();
+        assert!(launch_claude_subscription_proxy(Some(&preferences)));
+
+        preferences.set_headroom_enabled(false).unwrap();
+        assert!(
+            !launch_claude_subscription_proxy(Some(&preferences)),
+            "the opt-in needs the engine switch on too"
+        );
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     fn spec_args(spec: &LaunchSpec) -> Vec<String> {

@@ -16,6 +16,9 @@ pub(super) struct FakeTransport {
     /// The savings meter of new sessions. A held sidecar keeps the send
     /// before its prompt reaches the CLI.
     pub(super) savings: Mutex<Option<crate::sidecar::SidecarManager>>,
+    /// What the memory loader returns for every conversation, both for the
+    /// first prompt and after the agent starts over without its context.
+    pub(super) memories: Option<&'static str>,
 }
 
 impl Default for FakeTransport {
@@ -26,6 +29,7 @@ impl Default for FakeTransport {
             cancel_grace: tokio::sync::Notify::new(),
             events: Mutex::new(Vec::new()),
             savings: Mutex::new(None),
+            memories: None,
         }
     }
 }
@@ -34,12 +38,20 @@ struct Connection {
     session: Arc<ManagedAgentSession>,
     wire: mpsc::Receiver<String>,
     resumed: Option<String>,
+    memories: Option<&'static str>,
 }
 
-/// The memories that the fake desktop holds for every conversation.
+/// The memories of a fixture desktop that has some.
 pub(super) const FIXTURE_MEMORIES: &str = "Fixture memory";
 
 impl FakeTransport {
+    pub(super) fn with_memories() -> Self {
+        Self {
+            memories: Some(FIXTURE_MEMORIES),
+            ..Self::default()
+        }
+    }
+
     /// Answers the ACP handshake of the restarted chat: initialize with
     /// `capabilities`, then session/load (`load` as its answer) or
     /// session/new. Returns the first prompt that reaches the agent.
@@ -206,6 +218,7 @@ impl FakeTransport {
             session: session.clone(),
             wire,
             resumed: resume_id.map(str::to_string),
+            memories: self.memories,
         });
         Ok(session)
     }
@@ -234,7 +247,7 @@ impl Connection {
                 if let AgentEvent::SessionInit { cli_session_id, .. } = &event {
                     session.set_cli_session_id(cli_session_id);
                     let flush = session.begin_codex_init_flush();
-                    session.take_native_context_reset(|| Some(FIXTURE_MEMORIES.to_owned()));
+                    session.on_session_init(|| self.memories.map(str::to_owned), |_| {});
                     if flush {
                         session.flush_codex_init_messages(cli_session_id).unwrap();
                     }
