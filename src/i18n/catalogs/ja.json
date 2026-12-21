@@ -2708,5 +2708,15 @@
   "The app theme follows Light, Dark or System in Settings.": "アプリのテーマは、設定のライト、ダーク、システムに従います。",
   "The palette of this project is not available. The project uses the app theme.": "このプロジェクトのパレットは使用できません。プロジェクトはアプリのテーマを使用します。",
   "Turn project themes on or off.": "プロジェクトごとのテーマのオンとオフを切り替えます。",
-  "Use the app theme": "アプリのテーマを使用"
+  "Use the app theme": "アプリのテーマを使用",
+  "Phone notifications": "スマートフォンへの通知",
+  "Choose which alerts Halv sends to your paired phones.": "Halv がペアリング済みのスマートフォンに送る通知を選択します。",
+  "Approvals and questions": "承認と質問",
+  "An agent needs your approval or asks you something.": "エージェントがあなたの承認を必要としているか、質問しています。",
+  "Finished turns": "完了したターン",
+  "An agent finished its turn.": "エージェントがターンを完了しました。",
+  "Failed turns": "失敗したターン",
+  "An agent's turn ended with an error.": "エージェントのターンがエラーで終了しました。",
+  "Halv could not load the phone notifications.": "Halv はスマートフォンへの通知設定を読み込めませんでした。",
+  "Halv could not save the phone notifications: {error}": "Halv はスマートフォンへの通知設定を保存できませんでした: {error}"
 }

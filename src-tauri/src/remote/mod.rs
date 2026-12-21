@@ -31,7 +31,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
 
-use crate::preferences::{AgentPreferences, PreferencesManager};
+use crate::preferences::{AgentPreferences, PreferencesManager, RemoteAttentionKinds};
 use crate::storage::Storage;
 use crate::terminal::TerminalManager;
 use agent_bridge::DesktopAgentStatus;
@@ -166,6 +166,14 @@ impl RemoteSettings for PreferenceSettings {
             .ok_or_else(|| "Preferences are not available".to_string())?
             .set_remote_enabled(enabled)
             .map(|_| ())
+    }
+
+    fn attention_kinds(&self) -> RemoteAttentionKinds {
+        self.0
+            .try_state::<PreferencesManager>()
+            .and_then(|preferences| preferences.get().ok())
+            .map(|preferences| preferences.remote_attention_kinds)
+            .unwrap_or_default()
     }
 
     fn set_relay_url(&self, relay_url: Option<String>) -> Result<(), String> {

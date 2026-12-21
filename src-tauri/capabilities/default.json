@@ -145,6 +145,7 @@
     "allow-preferences-set-brief-sharing",
     "allow-preferences-set-claude-ultracode",
     "allow-preferences-set-show-dot-shortcut",
+    "allow-preferences-set-remote-attention-kinds",
     "allow-preferences-set-routing-tier-agents",
     "allow-preferences-set-analytics-enabled",
     "allow-preferences-set-analytics-consent",

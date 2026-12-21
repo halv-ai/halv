@@ -287,6 +287,7 @@ main preferences_set_memories_enabled
 main preferences_set_notifications
 main preferences_set_personality
 main preferences_set_ponytail
+main preferences_set_remote_attention_kinds
 main preferences_set_routing_tier_agents
 main preferences_set_show_dot_shortcut
 main preferences_set_subagent_concurrency_limit

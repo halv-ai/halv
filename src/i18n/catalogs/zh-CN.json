@@ -2708,5 +2708,15 @@
   "The app theme follows Light, Dark or System in Settings.": "应用主题跟随设置中的浅色、深色或系统。",
   "The palette of this project is not available. The project uses the app theme.": "此项目的配色不可用。项目使用应用主题。",
   "Turn project themes on or off.": "开启或关闭按项目设置的主题。",
-  "Use the app theme": "使用应用主题"
+  "Use the app theme": "使用应用主题",
+  "Phone notifications": "手机通知",
+  "Choose which alerts Halv sends to your paired phones.": "选择 Halv 向已配对的手机发送哪些提醒。",
+  "Approvals and questions": "审批和提问",
+  "An agent needs your approval or asks you something.": "有代理需要你的审批或向你提问。",
+  "Finished turns": "已完成的轮次",
+  "An agent finished its turn.": "代理已完成其轮次。",
+  "Failed turns": "失败的轮次",
+  "An agent's turn ended with an error.": "代理的轮次因错误而结束。",
+  "Halv could not load the phone notifications.": "Halv 无法加载手机通知设置。",
+  "Halv could not save the phone notifications: {error}": "Halv 无法保存手机通知设置：{error}"
 }

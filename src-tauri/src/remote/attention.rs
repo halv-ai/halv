@@ -5,6 +5,7 @@ use halv_remote::rpc::{AttentionKind, AttentionRequested};
 
 use crate::agent_status::notify::{clip, MAX_BODY_CHARS, MAX_TITLE_CHARS};
 use crate::agent_status::{AgentStatus, AgentStatusEntry, PromptDetail, StatusSource};
+use crate::preferences::RemoteAttentionKinds;
 
 const WAIT_DELAY: Duration = Duration::from_millis(1_000);
 const COMPLETION_DELAY: Duration = Duration::from_millis(1_500);
@@ -136,6 +137,17 @@ impl Attention {
             }
         }
         due
+    }
+}
+
+/// Returns true when the user wants this kind on the phone. A kind that this
+/// version does not know passes, so a newer source still reaches the phone.
+pub(super) fn allowed(kinds: &RemoteAttentionKinds, kind: &AttentionKind) -> bool {
+    match kind {
+        AttentionKind::Approval | AttentionKind::Question => kinds.approvals_and_questions,
+        AttentionKind::TurnDone => kinds.finished_turns,
+        AttentionKind::Failed => kinds.failed_turns,
+        AttentionKind::Other(_) => true,
     }
 }
 
@@ -348,6 +360,39 @@ mod tests {
         state.forget("other");
         state.update(&other, now);
         assert_eq!(state.next_deadline(), Some(now + WAIT_DELAY));
+    }
+
+    #[test]
+    fn each_switch_covers_its_kinds_and_unknown_kinds_pass() {
+        let kinds = [
+            AttentionKind::Approval,
+            AttentionKind::Question,
+            AttentionKind::TurnDone,
+            AttentionKind::Failed,
+            AttentionKind::from("future"),
+        ];
+        let all = RemoteAttentionKinds::default();
+        assert!(kinds.iter().all(|kind| allowed(&all, kind)));
+        let none = RemoteAttentionKinds {
+            approvals_and_questions: false,
+            finished_turns: false,
+            failed_turns: false,
+        };
+        let passed: Vec<_> = kinds.iter().filter(|kind| allowed(&none, kind)).collect();
+        assert_eq!(passed, [&AttentionKind::from("future")]);
+        for (switches, expected) in [
+            ((true, false, false), [true, true, false, false]),
+            ((false, true, false), [false, false, true, false]),
+            ((false, false, true), [false, false, false, true]),
+        ] {
+            let only = RemoteAttentionKinds {
+                approvals_and_questions: switches.0,
+                finished_turns: switches.1,
+                failed_turns: switches.2,
+            };
+            let got: Vec<bool> = kinds[..4].iter().map(|kind| allowed(&only, kind)).collect();
+            assert_eq!(got, expected, "{only:?}");
+        }
     }
 
     #[test]

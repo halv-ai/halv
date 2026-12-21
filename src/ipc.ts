@@ -444,6 +444,9 @@ export type BriefSharingArgs = {
 };
 export type ClaudeUltracodeArgs = { claudeUltracode: boolean };
 export type ShowDotShortcutArgs = { showDotShortcut: boolean };
+export type RemoteAttentionKindsArgs = {
+  remoteAttentionKinds: AppPreferences["remoteAttentionKinds"];
+};
 export type WorkerLaneArgs = { workerLane: AppPreferences["workerLane"] };
 export type RoutingTierAgentsArgs = {
   routingTierAgents: AppPreferences["routingTierAgents"];
@@ -889,6 +892,7 @@ export interface IpcContract {
   preferences_set_brief_sharing: { args: BriefSharingArgs; result: AppPreferences };
   preferences_set_claude_ultracode: { args: ClaudeUltracodeArgs; result: AppPreferences };
   preferences_set_show_dot_shortcut: { args: ShowDotShortcutArgs; result: AppPreferences };
+  preferences_set_remote_attention_kinds: { args: RemoteAttentionKindsArgs; result: AppPreferences };
   preferences_set_routing_tier_agents: { args: RoutingTierAgentsArgs; result: AppPreferences };
   project_add_local: { args: ProjectPathArgs; result: Project };
   project_adoption_root: { args: ProjectPathArgs; result: string | null };
@@ -1265,6 +1269,7 @@ export const commandNames = [
   "preferences_set_brief_sharing",
   "preferences_set_claude_ultracode",
   "preferences_set_show_dot_shortcut",
+  "preferences_set_remote_attention_kinds",
   "preferences_set_routing_tier_agents",
   "project_add_local",
   "project_adoption_root",

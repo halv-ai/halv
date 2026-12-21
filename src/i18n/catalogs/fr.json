@@ -2708,5 +2708,15 @@
   "The app theme follows Light, Dark or System in Settings.": "Le thème de l’app suit Clair, Sombre ou Système dans les Réglages.",
   "The palette of this project is not available. The project uses the app theme.": "La palette de ce projet n’est pas disponible. Le projet utilise le thème de l’app.",
   "Turn project themes on or off.": "Activer ou désactiver les thèmes par projet.",
-  "Use the app theme": "Utiliser le thème de l’app"
+  "Use the app theme": "Utiliser le thème de l’app",
+  "Phone notifications": "Notifications sur le téléphone",
+  "Choose which alerts Halv sends to your paired phones.": "Choisissez les alertes que Halv envoie à vos téléphones jumelés.",
+  "Approvals and questions": "Approbations et questions",
+  "An agent needs your approval or asks you something.": "Un agent a besoin de votre approbation ou vous pose une question.",
+  "Finished turns": "Tours terminés",
+  "An agent finished its turn.": "Un agent a terminé son tour.",
+  "Failed turns": "Tours en échec",
+  "An agent's turn ended with an error.": "Le tour d’un agent s’est terminé par une erreur.",
+  "Halv could not load the phone notifications.": "Halv n’a pas pu charger les notifications du téléphone.",
+  "Halv could not save the phone notifications: {error}": "Halv n’a pas pu enregistrer les notifications du téléphone : {error}"
 }

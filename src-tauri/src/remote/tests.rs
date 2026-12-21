@@ -25,6 +25,7 @@ use super::identity::tests::FakeKeychain;
 use super::store::tests::{new_device, TestDatabase, HOST_A};
 use super::store::SqliteDeviceStore;
 use super::{RemoteConnection, RemotePairingRequest, RemoteStatus};
+use crate::preferences::RemoteAttentionKinds;
 
 const WAIT: Duration = Duration::from_secs(15);
 
@@ -50,6 +51,9 @@ impl RemoteSettings for MemorySettings {
     fn set_relay_url(&self, relay_url: Option<String>) -> Result<(), String> {
         *self.relay_url.lock().unwrap() = relay_url;
         Ok(())
+    }
+    fn attention_kinds(&self) -> RemoteAttentionKinds {
+        RemoteAttentionKinds::default()
     }
 }
 

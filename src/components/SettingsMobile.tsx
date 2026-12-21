@@ -8,10 +8,12 @@ import {
 } from "react";
 import { copyText } from "../clipboard";
 import { confirmDialog } from "../dialogs";
+import { featureFlagStore } from "../featureFlags";
 import { getLocaleDefinition } from "../i18n/config";
 import { formatDateTime, useLocale, useT, type Translate } from "../i18n/runtime";
-import type { RemoteDevice, RemotePairingRequest, RemoteStatus } from "../ipc";
+import { ipc, type RemoteDevice, type RemotePairingRequest, type RemoteStatus } from "../ipc";
 import { handleDialogKey, ignoreHeldActivationAfterFocusMove, wrapDialogTab } from "../keyboardGuards";
+import { remoteAttentionKinds } from "../preferences";
 import {
   formatConfirmationCode,
   formatCountdown,
@@ -21,6 +23,7 @@ import {
   remotePlatformLabel,
   remoteStore,
 } from "../remoteStore";
+import type { RemoteAttentionKinds } from "../types";
 
 type RemoteAction =
   | "toggle"
@@ -511,6 +514,8 @@ export function SettingsMobile() {
         </section>
       ) : null}
 
+      <PhoneNotificationKinds />
+
       <details className="group border-t border-surface-border/25 pt-5 text-xs text-content-muted">
         <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 font-medium text-content-secondary hover:text-content-primary">
           <svg
@@ -621,6 +626,170 @@ export function SettingsMobile() {
         </section>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Chooses which notifications go to paired phones. It shows only while the
+ * mobileAttention flag is on. The host reads the saved choice before each
+ * notification, so a change applies without a reconnect.
+ */
+function PhoneNotificationKinds() {
+  const attention = useSyncExternalStore(
+    featureFlagStore.subscribe,
+    () => featureFlagStore.getSnapshot().mobileAttention,
+  );
+  if (!attention) return null;
+  return <PhoneNotificationKindsInner />;
+}
+
+function PhoneNotificationKindsInner() {
+  const t = useT();
+  const titleId = useId();
+  const [kinds, setKinds] = useState<RemoteAttentionKinds | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    ipc.preferences
+      .get()
+      .then((preferences) => {
+        if (active) setKinds(remoteAttentionKinds(preferences.remoteAttentionKinds));
+      })
+      .catch(() => {
+        if (active) setLoadFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function save(key: keyof RemoteAttentionKinds, on: boolean) {
+    if (!kinds || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      const preferences = await ipc.preferences.setRemoteAttentionKinds({
+        remoteAttentionKinds: { ...kinds, [key]: on },
+      });
+      setKinds(remoteAttentionKinds(preferences.remoteAttentionKinds));
+    } catch (cause) {
+      setError(
+        t("Halv could not save the phone notifications: {error}", {
+          error: remoteErrorText(cause),
+        }),
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const switches: {
+    key: keyof RemoteAttentionKinds;
+    label: string;
+    description: string;
+  }[] = [
+    {
+      key: "approvalsAndQuestions",
+      label: t("Approvals and questions"),
+      description: t("An agent needs your approval or asks you something."),
+    },
+    {
+      key: "finishedTurns",
+      label: t("Finished turns"),
+      description: t("An agent finished its turn."),
+    },
+    {
+      key: "failedTurns",
+      label: t("Failed turns"),
+      description: t("An agent's turn ended with an error."),
+    },
+  ];
+
+  return (
+    <section
+      aria-labelledby={titleId}
+      className="space-y-3 border-t border-surface-border/25 pt-5"
+      data-testid="phone-notification-kinds"
+    >
+      <div>
+        <h4 className="text-sm font-medium text-content-primary" id={titleId}>
+          {t("Phone notifications")}
+        </h4>
+        <p className="mt-1 text-xs leading-5 text-content-muted">
+          {t("Choose which alerts Halv sends to your paired phones.")}
+        </p>
+      </div>
+      <ul className="space-y-2">
+        {switches.map((item) => (
+          <NotificationKindSwitch
+            checked={kinds?.[item.key] ?? true}
+            description={item.description}
+            disabled={kinds === null}
+            key={item.key}
+            label={item.label}
+            onChange={(on) => void save(item.key, on)}
+          />
+        ))}
+      </ul>
+      {loadFailed ? (
+        <p className="text-xs text-danger" role="alert">
+          {t("Halv could not load the phone notifications.")}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="text-xs text-danger" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function NotificationKindSwitch({
+  checked,
+  description,
+  disabled,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  description: string;
+  disabled: boolean;
+  label: string;
+  onChange: (on: boolean) => void;
+}) {
+  const descriptionId = useId();
+  return (
+    <li className="flex items-center justify-between gap-4 rounded-xl border border-surface-border/40 bg-surface-base/55 px-4 py-3">
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-content-primary">{label}</p>
+        <p className="mt-0.5 text-xs leading-5 text-content-muted" id={descriptionId}>
+          {description}
+        </p>
+      </div>
+      <button
+        aria-checked={checked}
+        aria-describedby={descriptionId}
+        aria-label={label}
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60 ${
+          checked ? "bg-accent" : "bg-surface-border/50"
+        }`}
+        disabled={disabled}
+        onClick={() => onChange(!checked)}
+        role="switch"
+        type="button"
+      >
+        <span
+          aria-hidden="true"
+          className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+            checked ? "translate-x-[22px]" : "translate-x-0.5"
+          }`}
+        />
+      </button>
+    </li>
   );
 }
 

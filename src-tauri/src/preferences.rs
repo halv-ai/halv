@@ -13,6 +13,7 @@ const PREFERENCES_FILE_NAME: &str = "preferences.json";
 /// when Halv cannot write the preferences file (ADR 0023). Each reader of
 /// the answer treats it as `Declined`.
 const BRIEF_SHARING_DECLINED_FILE_NAME: &str = "brief-sharing-declined";
+const REMOTE_ATTENTION_KINDS_KEY: &str = "remoteAttentionKinds";
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -21,6 +22,26 @@ pub enum CompletionNotificationMode {
     #[default]
     Background,
     Always,
+}
+
+/// The kinds of mobile notifications that go to paired phones. A file
+/// without a key reads `true` for it.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RemoteAttentionKinds {
+    pub approvals_and_questions: bool,
+    pub finished_turns: bool,
+    pub failed_turns: bool,
+}
+
+impl Default for RemoteAttentionKinds {
+    fn default() -> Self {
+        Self {
+            approvals_and_questions: true,
+            finished_turns: true,
+            failed_turns: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -158,6 +179,8 @@ pub struct AgentPreferences {
     /// Each build profile reads only its own key, so a development relay URL never
     /// reaches a release build.
     pub remote_relay_url_dev: Option<String>,
+    /// The mobile notifications that the host sends to paired phones.
+    pub remote_attention_kinds: RemoteAttentionKinds,
     /// Shows the Dot pin in the sidebar and the Dot entries in the command
     /// palette. Off until the user turns it on. A missing key reads `false`.
     pub show_dot_shortcut: bool,
@@ -216,6 +239,7 @@ impl Default for AgentPreferences {
             remote_enabled: false,
             remote_relay_url: None,
             remote_relay_url_dev: None,
+            remote_attention_kinds: RemoteAttentionKinds::default(),
             show_dot_shortcut: false,
         }
     }
@@ -706,6 +730,22 @@ impl PreferencesManager {
         Ok(next)
     }
 
+    pub fn set_remote_attention_kinds(
+        &self,
+        remote_attention_kinds: RemoteAttentionKinds,
+    ) -> Result<AgentPreferences, String> {
+        let mut current = self
+            .preferences
+            .write()
+            .map_err(|_| "Preferences lock is poisoned".to_string())?;
+        let mut next = current.clone();
+        next.remote_attention_kinds = remote_attention_kinds;
+        self.write_preferences(&next)
+            .map_err(|error| error.to_string())?;
+        *current = next.clone();
+        Ok(next)
+    }
+
     // The remote gateway validates the URL before it calls this setter.
     pub fn set_remote_relay_url(
         &self,
@@ -833,6 +873,16 @@ fn parse_preferences(mut value: serde_json::Value) -> serde_json::Result<AgentPr
             if !valid {
                 object.remove(key);
             }
+        }
+        // A damaged notification switch reads its default, on.
+        match object.get_mut(REMOTE_ATTENTION_KINDS_KEY) {
+            Some(serde_json::Value::Object(kinds)) => {
+                kinds.retain(|_, value| value.is_boolean());
+            }
+            Some(_) => {
+                object.remove(REMOTE_ATTENTION_KINDS_KEY);
+            }
+            None => {}
         }
         // A damaged task brief answer reads `Unset`, so Halv asks again and
         // sends nothing until then (ADR 0023).
@@ -1152,6 +1202,16 @@ pub fn preferences_set_show_dot_shortcut(
     manager.set_show_dot_shortcut(show_dot_shortcut)
 }
 
+/// Saves which mobile notifications go to paired phones. The gateway reads
+/// the preference before each notification, so the change applies at once.
+#[tauri::command]
+pub fn preferences_set_remote_attention_kinds(
+    manager: tauri::State<'_, PreferencesManager>,
+    remote_attention_kinds: RemoteAttentionKinds,
+) -> Result<AgentPreferences, String> {
+    manager.set_remote_attention_kinds(remote_attention_kinds)
+}
+
 #[tauri::command]
 pub fn preferences_set_acp_command(
     manager: tauri::State<'_, PreferencesManager>,
@@ -1338,6 +1398,61 @@ mod tests {
                 serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             assert_eq!(disk.get("accounts"), Some(&accounts));
         }
+    }
+
+    #[test]
+    fn remote_attention_kinds_default_on_and_damaged_values_read_as_on() {
+        let all_on = RemoteAttentionKinds::default();
+        assert!(all_on.approvals_and_questions && all_on.finished_turns && all_on.failed_turns);
+        for contents in [
+            r#"{}"#,
+            r#"{"remoteAttentionKinds":null}"#,
+            r#"{"remoteAttentionKinds":"off"}"#,
+            r#"{"remoteAttentionKinds":{"finishedTurns":"no","failedTurns":7}}"#,
+        ] {
+            let parsed = parse_preferences(contents.as_bytes()).unwrap();
+            assert_eq!(parsed.remote_attention_kinds, all_on, "{contents}");
+        }
+        let parsed =
+            parse_preferences(br#"{"remoteAttentionKinds":{"finishedTurns":false,"x":1}}"#)
+                .unwrap();
+        assert_eq!(
+            parsed.remote_attention_kinds,
+            RemoteAttentionKinds {
+                finished_turns: false,
+                ..all_on
+            }
+        );
+    }
+
+    #[test]
+    fn remote_attention_kinds_setter_persists_the_choice() {
+        let dir = TestDirectory::new("remote-attention-kinds");
+        let manager = PreferencesManager::open(&dir.0).unwrap();
+        let choice = RemoteAttentionKinds {
+            approvals_and_questions: true,
+            finished_turns: false,
+            failed_turns: false,
+        };
+        assert_eq!(
+            manager
+                .set_remote_attention_kinds(choice)
+                .unwrap()
+                .remote_attention_kinds,
+            choice
+        );
+        let disk: serde_json::Value =
+            serde_json::from_slice(&fs::read(preferences_path(&dir.0)).unwrap()).unwrap();
+        assert_eq!(
+            disk["remoteAttentionKinds"],
+            serde_json::json!({
+                "approvalsAndQuestions": true,
+                "finishedTurns": false,
+                "failedTurns": false
+            })
+        );
+        let reopened = PreferencesManager::open(&dir.0).unwrap();
+        assert_eq!(reopened.get().unwrap().remote_attention_kinds, choice);
     }
 
     #[test]

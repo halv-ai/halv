@@ -35,6 +35,7 @@ use super::qr::qr_svg_data_uri;
 use super::relay_url;
 use super::store::{HostDevices, SqliteDeviceStore};
 use super::{RemoteConnection, RemoteDevice, RemotePairing, RemotePairingRequest, RemoteStatus};
+use crate::preferences::RemoteAttentionKinds;
 
 /// The monitor reads the connected devices and the offer expiry this often.
 const MONITOR_INTERVAL: Duration = Duration::from_secs(2);
@@ -54,6 +55,9 @@ pub(crate) trait RemoteSettings: Send + Sync + 'static {
     fn set_enabled(&self, enabled: bool) -> Result<(), String>;
     /// Stores the relay URL preference of this build profile. `None` selects the default.
     fn set_relay_url(&self, relay_url: Option<String>) -> Result<(), String>;
+    /// Returns the kinds of mobile notifications that go to the phones.
+    /// The backend reads it before each notification.
+    fn attention_kinds(&self) -> RemoteAttentionKinds;
 }
 
 /// The events of the gateway for the main webview.
@@ -707,6 +711,7 @@ impl Gateway {
             self.shared.deps.terminals.clone(),
             self.shared.deps.agent_status.clone(),
             self.attention.clone(),
+            self.shared.deps.settings.clone(),
             self.shared.deps.conversations.clone(),
             HostInfo {
                 name: host_name,
