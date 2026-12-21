@@ -271,6 +271,7 @@ export type ChatRegenerateArgs = ConversationIdArgs & {
   subscriptionOnly?: boolean;
 };
 export type ChatRunShellArgs = {
+  heldQueueId?: string;
   conversationId: string | null;
   command: string;
   model: string;
@@ -281,6 +282,7 @@ export type ChatRunShellArgs = {
   fastMode: boolean;
 };
 export type ChatSendArgs = {
+  heldQueueId?: string;
   conversationId: string | null;
   text: string;
   model: string;

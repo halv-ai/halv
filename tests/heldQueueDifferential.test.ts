@@ -18,6 +18,8 @@ type Impl = Pick<
   | "restoreHeldQueues"
   | "setConversationHeld"
   | "syncHeldQueues"
+  | "queuedAdmission"
+  | "markFailedHead"
   | "withFailedFirst"
   | "withMessageAfterFailedFirst"
 >;
@@ -35,6 +37,7 @@ function createSystem(impl: Impl) {
   let state = impl.emptyHeldQueueState;
   const disk = new Map<string, string>();
   const inFlight = new Map<string, string>();
+  const admissions = new Map<string, ReturnType<typeof real.queuedAdmission>>();
   const apply = (step: Step) => {
     state = step.state;
     for (const { conversationId, queue } of step.writes) {
@@ -51,7 +54,15 @@ function createSystem(impl: Impl) {
   const dispatch = (conversationId: string) => {
     if (state.held.has(conversationId) || inFlight.has(conversationId)) return;
     const next = queued.find((item) => item.conversationId === conversationId);
-    if (next) inFlight.set(conversationId, next.id);
+    if (!next) return;
+    const admission = impl.queuedAdmission(
+      state.releasing.has(conversationId),
+      () => queued.includes(next),
+      () => inFlight.set(conversationId, next.id),
+      () => replace(queued.filter((item) => item !== next)),
+    );
+    admissions.set(conversationId, admission);
+    admission.admit();
   };
   return {
     get queued() { return queued; },
@@ -73,21 +84,32 @@ function createSystem(impl: Impl) {
     },
     dispatchNext: dispatch,
     accept(conversationId: string) {
-      const id = inFlight.get(conversationId);
+      admissions.get(conversationId)?.accept();
+      admissions.delete(conversationId);
       inFlight.delete(conversationId);
-      replace(queued.filter((item) => item.id !== id));
     },
-    sendFailed(conversationId: string) {
-      const id = inFlight.get(conversationId);
-      inFlight.delete(conversationId);
-      if (queued.find((item) => item.id === id)?.failedFirstSend) setHeld(conversationId, true);
+    commitWithoutAck(conversationId: string) {
+      const row = disk.get(conversationId);
+      assert.ok(row);
+      const [head, ...tail] = real.parseHeldQueue(conversationId, row);
+      assert.equal(head.id, inFlight.get(conversationId));
+      if (tail.length) disk.set(conversationId, real.serializeHeldQueue(tail));
+      else disk.delete(conversationId);
     },
-    stop(conversationId: string) {
+    interrupt(conversationId: string) {
+      const item = queued.find((entry) => entry.id === inFlight.get(conversationId));
       inFlight.delete(conversationId);
+      admissions.delete(conversationId);
+      if (!item) return;
+      setHeld(conversationId, true);
+      replace(impl.markFailedHead(queued, item));
     },
     remove(id: string) {
       for (const [conversationId, inflightId] of inFlight) {
-        if (inflightId === id) inFlight.delete(conversationId);
+        if (inflightId === id) {
+          inFlight.delete(conversationId);
+          admissions.delete(conversationId);
+        }
       }
       replace(queued.filter((item) => item.id !== id));
     },
@@ -96,6 +118,7 @@ function createSystem(impl: Impl) {
       queued = [];
       state = impl.emptyHeldQueueState;
       inFlight.clear();
+      admissions.clear();
       const rows = [...disk].map(([conversationId, queue]) => ({ conversationId, queue }));
       const restored = impl.restoreHeldQueues(state, queued, rows, new Set(CONVERSATIONS));
       apply(restored);
@@ -135,6 +158,7 @@ const KINDS = [
   "stop",
   "remove",
   "crash",
+  "ambiguousCrash",
 ] as const;
 
 const choiceArbitrary: fc.Arbitrary<Choice> = fc.record({
@@ -178,11 +202,10 @@ function runSequence(impl: Impl, choices: readonly Choice[]): string | null {
         if (model.row !== "held") continue;
         const messageId = fresh();
         const at = model.unsent.findIndex((entry) => entry.failedFirst);
-        if (at !== -1) {
-          model.unsent.splice(at + 1, 0, { id: messageId, failedFirst: false });
-          model.expected.push(messageId);
-          model.inFlight = model.unsent[0].id;
-        }
+        const position = at === -1 ? 0 : at + 1;
+        model.unsent.splice(position, 0, { id: messageId, failedFirst: false });
+        model.expected.splice(model.sent.length + position, 0, messageId);
+        model.inFlight = model.unsent[0].id;
         model.row = "releasing";
         model.held = false;
         system.sendAgain(id, messageId);
@@ -203,31 +226,32 @@ function runSequence(impl: Impl, choices: readonly Choice[]): string | null {
         system.accept(id);
         break;
       }
-      case "sendFailed": {
-        if (model.inFlight === null) continue;
-        const failed = model.unsent.find((entry) => entry.id === model.inFlight);
-        model.inFlight = null;
-        if (failed?.failedFirst) {
-          model.row = "held";
-          model.held = true;
-        }
-        system.sendFailed(id);
-        break;
-      }
+      case "sendFailed":
       case "stop": {
         if (model.inFlight === null) continue;
+        model.unsent[0].failedFirst = true;
         model.inFlight = null;
-        system.stop(id);
+        model.row = "held";
+        model.held = true;
+        system.interrupt(id);
         break;
       }
       case "remove": {
         if (model.unsent.length === 0) continue;
         const [removed] = model.unsent.splice(choice.pick % model.unsent.length, 1);
+        model.expected = model.expected.filter((entry) => entry !== removed.id);
         if (model.inFlight === removed.id) model.inFlight = null;
         system.remove(removed.id);
         break;
       }
+      case "ambiguousCrash":
       case "crash": {
+        if (choice.kind === "ambiguousCrash") {
+          if (model.inFlight === null) continue;
+          model.sent.push(model.inFlight);
+          model.unsent.shift();
+          system.commitWithoutAck(id);
+        }
         for (const conversation of oracle.values()) {
           conversation.inFlight = null;
           conversation.row = conversation.unsent.length > 0 ? "held" : "none";
@@ -254,26 +278,30 @@ function compare(system: ReturnType<typeof createSystem>, oracle: Map<string, Or
     // sent followed by held is everything that was expected, with no repeats.
     const accounted = [...model.sent, ...unsentIds];
     if (new Set(accounted).size !== accounted.length) return `${id}: a message is both sent and waiting, or twice in one`;
-    if (accounted.some((messageId) => !model.expected.includes(messageId))) return `${id}: a message nobody created`;
+    if (accounted.join() !== model.expected.join()) return `${id}: lost or reordered user input`;
+    const flags = system.queued.filter((item) => item.conversationId === id && item.failedFirstSend);
+    if (flags.map((item) => item.id).join() !== model.unsent.filter((item) => item.failedFirst).map((item) => item.id).join()) {
+      return `${id}: incorrect retry position`;
+    }
     if (memory.join() !== unsentIds.join()) {
-      return `${id}: memory queue [${memory}] but the oracle expects [${unsentIds}]`;
+      return `${id}: memory queue [${memory.join()}] but the oracle expects [${unsentIds.join()}]`;
     }
     const row = system.disk.get(id);
     if (unsentIds.length > 0 && row === undefined) {
-      return `${id}: [${unsentIds}] are waiting but storage has no row`;
+      return `${id}: [${unsentIds.join()}] are waiting but storage has no row`;
     }
     if (unsentIds.length === 0 && row !== undefined) return `${id}: storage keeps a row for an empty queue`;
     if (row !== undefined) {
       const onDisk = (JSON.parse(row) as QueuedMessage[]).map((item) => item.id);
       if (onDisk.join() !== unsentIds.join()) {
-        return `${id}: storage holds [${onDisk}] but the oracle expects [${unsentIds}]`;
+        return `${id}: storage holds [${onDisk.join()}] but the oracle expects [${unsentIds.join()}]`;
       }
     }
     if (system.held.has(id) !== model.held) {
-      return `${id}: held is ${system.held.has(id)} but the oracle says ${model.row}`;
+      return `${id}: held is ${String(system.held.has(id))} but the oracle says ${model.row}`;
     }
     const flying = system.inFlight.get(id) ?? null;
-    if (flying !== model.inFlight) return `${id}: in flight ${flying} but the oracle says ${model.inFlight}`;
+    if (flying !== model.inFlight) return `${id}: in flight ${flying ?? "none"} but the oracle says ${model.inFlight ?? "none"}`;
   }
   return null;
 }
@@ -285,7 +313,13 @@ async function check(impl: Impl, runs = RUNS) {
       const divergence = runSequence(impl, choices);
       if (divergence) throw new Error(divergence);
     }),
-    { seed: SEED, numRuns: runs },
+    {
+      seed: SEED, numRuns: runs,
+      examples: [
+        ["firstSendFailed", "enqueue", "sendAgain", "accept", "dispatchNext", "sendFailed", "crash"],
+        ["firstSendFailed", "enqueue", "sendAgain", "ambiguousCrash"],
+      ].map((steps): [Choice[]] => [steps.map((kind) => ({ kind, conversation: 0, pick: 0 }))]),
+    },
   );
 }
 
@@ -311,7 +345,7 @@ test("storage and memory stay equal after each accepted message", () => {
   system.enqueue("c1", "b");
   system.sendAgain("c1", "c");
   system.accept("c1");
-  assert.deepEqual(JSON.parse(system.disk.get("c1")!).map((item: QueuedMessage) => item.id), ["c", "b"]);
+  assert.deepEqual((JSON.parse(system.disk.get("c1")!) as QueuedMessage[]).map((item) => item.id), ["c", "b"]);
   system.dispatchNext("c1");
   system.accept("c1");
   system.dispatchNext("c1");
@@ -321,6 +355,14 @@ test("storage and memory stay equal after each accepted message", () => {
 
 // Each mutant breaks one rule of the module. The suite has to notice.
 const mutants: Record<string, Impl> = {
+  "consumes at admission before the ack": {
+    ...real,
+    queuedAdmission: (_durable, current, hide, consume) => real.queuedAdmission(false, current, hide, consume),
+  },
+  "forgets the failed head": {
+    ...real,
+    markFailedHead: (queued) => queued,
+  },
   "loses a line": {
     ...real,
     syncHeldQueues: (state, queued) => {

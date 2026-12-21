@@ -2644,6 +2644,11 @@ impl Storage {
     /// conversation that does not exist keeps no queue.
     pub fn set_held_queue(&self, conversation_id: &str, queue: Option<&str>) -> StorageResult<()> {
         let connection = self.connection.lock().expect("storage lock poisoned");
+        // An edit can send an older snapshot after the message transaction commits.
+        let filtered = queue
+            .map(|raw| filter_accepted_items(&connection, conversation_id, raw))
+            .transpose()?;
+        let queue = filtered.as_deref().filter(|row| !row.is_empty());
         match queue {
             Some(queue) => {
                 connection.execute(
@@ -3641,7 +3646,7 @@ impl Storage {
         message: NewMessage<'_>,
         ponytail_mode: Option<PonytailMode>,
     ) -> StorageResult<StoredMessage> {
-        self.insert_message_row(Some(id), message, &[], ponytail_mode)
+        self.insert_message_row(Some(id), message, &[], ponytail_mode, None)
     }
 
     pub fn insert_message_with_attachments(
@@ -3658,7 +3663,19 @@ impl Storage {
         attachments: &[NewMessageAttachment],
         ponytail_mode: Option<PonytailMode>,
     ) -> StorageResult<StoredMessage> {
-        self.insert_message_row(None, message, attachments, ponytail_mode)
+        self.insert_message_row(None, message, attachments, ponytail_mode, None)
+    }
+
+    pub(crate) fn insert_queued_message(
+        &self,
+        message: NewMessage<'_>,
+        attachments: &[NewMessageAttachment],
+        queue_id: Option<&str>,
+    ) -> StorageResult<StoredMessage> {
+        if queue_id.is_none() {
+            return self.insert_message_with_attachments(message, attachments);
+        }
+        self.insert_message_row(None, message, attachments, None, queue_id)
     }
 
     fn insert_message_row(
@@ -3667,6 +3684,7 @@ impl Storage {
         message: NewMessage<'_>,
         attachments: &[NewMessageAttachment],
         ponytail_mode: Option<PonytailMode>,
+        queue_id: Option<&str>,
     ) -> StorageResult<StoredMessage> {
         let id = id.map_or_else(new_uuid_v4, ToString::to_string);
         let created_at = now_string();
@@ -3704,6 +3722,9 @@ impl Storage {
             ],
         )?;
         let sequence = transaction.last_insert_rowid();
+        if let Some(queue_id) = queue_id {
+            consume_held_head(&transaction, message.conversation_id, queue_id)?;
+        }
         for (position, (stored, attachment)) in
             stored_attachments.iter().zip(attachments).enumerate()
         {
@@ -7210,9 +7231,72 @@ fn apply_conversation_draft_migration(connection: &Connection) -> StorageResult<
     Ok(())
 }
 
-/// The table is idempotent, so it needs no version row. Deleting a
-/// conversation deletes its queue.
+fn filter_accepted_items(
+    connection: &Connection,
+    conversation_id: &str,
+    raw: &str,
+) -> StorageResult<String> {
+    let Ok(mut items) = serde_json::from_str::<Vec<serde_json::Value>>(raw) else {
+        return Ok(raw.to_owned());
+    };
+    let mut accepted = connection.prepare(
+        "SELECT 1 FROM held_queue_receipts WHERE conversation_id = ?1 AND queue_id = ?2",
+    )?;
+    let count = items.len();
+    let mut pending = Vec::with_capacity(count);
+    for item in items.drain(..) {
+        if let Some(id) = item["id"].as_str() {
+            if accepted.exists(params![conversation_id, id])? {
+                continue;
+            }
+        }
+        pending.push(item);
+    }
+    if pending.len() == count {
+        return Ok(raw.to_owned());
+    }
+    if pending.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(serde_json::Value::Array(pending).to_string())
+}
+
+fn consume_held_head(
+    tx: &rusqlite::Transaction<'_>,
+    conversation_id: &str,
+    queue_id: &str,
+) -> StorageResult<()> {
+    let updated = tx.execute(
+        "UPDATE held_queues SET queue = json_remove(queue, '$[0]')
+         WHERE conversation_id = ?1 AND json_extract(queue, '$[0].id') = ?2
+         AND json_extract(queue, '$[0].conversationId') = ?1",
+        params![conversation_id, queue_id],
+    )?;
+    if updated != 1 {
+        return Err(StorageError::Validation(
+            "The held queue head changed".to_owned(),
+        ));
+    }
+    tx.execute(
+        "DELETE FROM held_queues WHERE conversation_id = ?1 AND queue = '[]'",
+        [conversation_id],
+    )?;
+    tx.execute(
+        "INSERT INTO held_queue_receipts (conversation_id, queue_id) VALUES (?1, ?2)",
+        params![conversation_id, queue_id],
+    )?;
+    Ok(())
+}
+
 fn apply_held_queues_table(connection: &Connection) -> StorageResult<()> {
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS held_queue_receipts (
+            conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+            queue_id TEXT NOT NULL,
+            PRIMARY KEY (conversation_id, queue_id)
+        ) WITHOUT ROWID",
+        [],
+    )?;
     connection.execute(
         "CREATE TABLE IF NOT EXISTS held_queues (
             conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
@@ -14388,6 +14472,95 @@ mod tests {
             0
         );
 
+        drop(storage);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn held_queue_commit_survives_a_lost_ack_and_a_stale_write() {
+        let path = test_db_path("held-queue-ack");
+        let storage = Storage::open(&path).unwrap();
+        let id = storage
+            .ensure_conversation(None, "RETRY", "model", None)
+            .unwrap();
+        let other = storage
+            .ensure_conversation(None, "other", "model", None)
+            .unwrap();
+        let row = |cid: &str| {
+            serde_json::json!([
+                {"conversationId":cid, "id":"first", "text":"FIRST", "failedFirstSend":true},
+                {"conversationId":cid, "id":"retry", "text":"RETRY"},
+                {"conversationId":cid, "id":"tail", "text":"TAIL"}
+            ])
+            .to_string()
+        };
+        let original = row(&id);
+        storage.set_held_queue(&id, Some(&original)).unwrap();
+        storage.set_held_queue(&other, Some(&row(&other))).unwrap();
+        let message = || NewMessage {
+            conversation_id: &id,
+            role: "user",
+            content: "FIRST",
+            model: None,
+            input_tokens: None,
+            output_tokens: None,
+            error: false,
+            mentions: None,
+        };
+        let read = |db: &Storage, cid: &str| {
+            let rows = db.list_held_queues().unwrap();
+            let raw = rows.iter().find(|(key, _)| key == cid).unwrap();
+            let items: Vec<serde_json::Value> = serde_json::from_str(&raw.1).unwrap();
+            items
+                .into_iter()
+                .map(|item| item["id"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert!(storage
+            .insert_queued_message(message(), &[], Some("retry"))
+            .is_err());
+        assert!(storage.get_messages(&id).unwrap().is_empty());
+        assert_eq!(read(&storage, &id), ["first", "retry", "tail"]);
+        storage
+            .insert_queued_message(message(), &[], Some("first"))
+            .unwrap();
+        drop(storage);
+        let storage = Storage::open(&path).unwrap();
+        assert_eq!(read(&storage, &id), ["retry", "tail"]);
+        storage.set_held_queue(&id, Some(&original)).unwrap();
+        assert_eq!(read(&storage, &id), ["retry", "tail"]);
+        assert_eq!(read(&storage, &other), ["first", "retry", "tail"]);
+        assert!(storage
+            .insert_queued_message(message(), &[], Some("first"))
+            .is_err());
+        assert_eq!(storage.get_messages(&id).unwrap().len(), 1);
+        for (key, text) in [("retry", "RETRY"), ("tail", "TAIL")] {
+            storage
+                .insert_queued_message(
+                    NewMessage {
+                        content: text,
+                        ..message()
+                    },
+                    &[],
+                    Some(key),
+                )
+                .unwrap();
+        }
+        storage.set_held_queue(&id, Some(&original)).unwrap();
+        assert!(storage
+            .list_held_queues()
+            .unwrap()
+            .iter()
+            .all(|(cid, _)| cid != &id));
+        assert_eq!(
+            storage
+                .get_messages(&id)
+                .unwrap()
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>(),
+            ["FIRST", "RETRY", "TAIL"]
+        );
         drop(storage);
         let _ = fs::remove_file(path);
     }

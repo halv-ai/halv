@@ -1,18 +1,24 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { readFile, writeFile, rm } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import { compileFunction } from "node:vm";
 import { conversationSendRoute } from "../src/conversationTurnRouting.ts";
-import { withMessageAfterFailedFirst } from "../src/heldQueue.ts";
+import { createChatDispatch } from "../src/chatDispatch.ts";
+import {
+  createHeldQueueWriter, emptyHeldQueueState, markFailedHead, parseHeldQueue, queuedAdmission as createQueuedAdmission,
+  restoreHeldQueues as restoreHeldQueuesFromStorage, setConversationHeld, syncHeldQueues,
+  withMessageAfterFailedFirst, type HeldQueueWrite,
+} from "../src/heldQueue.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
 import type { QueuedMessage } from "../src/types.ts";
 
 const NEW_THREAD = "new-thread";
-const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
-function queueItem(conversationId: string | null, id = `item:${conversationId}`): QueuedMessage {
+function queueItem(conversationId: string | null, id = `item:${conversationId ?? "null"}`): QueuedMessage {
   return {
     id, conversationId, text: `  Fixture text for ${id}  `, origin: "goal",
     mentions: ["fixture.ts"],
@@ -21,9 +27,8 @@ function queueItem(conversationId: string | null, id = `item:${conversationId}`)
   };
 }
 
-// Exercise the App's drain and send preflight together. The synthetic sink
-// replaces all turn execution (including terminal creation and chat IPC).
-function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
+// Disk tests execute all of sendMessage with fake IPC. Other tests stop after preflight.
+function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: string) {
   const source = (name: string) => {
     const start = app.search(new RegExp(`\\n  (?:async )?function ${name}\\(`));
     assert.notEqual(start, -1, `App defines ${name}`);
@@ -41,7 +46,25 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
   const notices: string[] = [];
   const referenceProjects: (number | null)[] = [];
   const held = new Set<string | null>();
-  const heldQueueStateRef = { current: { held: new Set<string>(), saved: new Map<string, string>() } };
+  const heldQueueStateRef = { current: { ...emptyHeldQueueState, held: new Set<string>() } };
+
+  const calls: Array<{ heldQueueId?: string; text: string; conversationId: string; result: ReturnType<typeof deferred<{ conversationId: string }>> }> = [];
+  const dispatches = new Map<string, ReturnType<typeof createChatDispatch>>();
+  const cancelled = new Set<string>();
+  const remoteStops: string[] = [];
+  const storage = {
+    listHeldQueues() {
+      if (!profile) return Promise.resolve([]);
+      return Promise.resolve([{ conversationId: "a", queue: readFileSync(`${profile}/a`, "utf8") }]);
+    },
+    setHeldQueue: async ({ conversationId, queue }: HeldQueueWrite) => {
+      if (!profile) return;
+      const path = [profile, conversationId].join("/");
+      if (queue === null) await rm(path, { force: true });
+      else await writeFile(path, queue);
+    },
+  };
+  const heldQueueWriter = createHeldQueueWriter((change) => storage.setHeldQueue(change));
   const running = new Set<string>();
   const replaying = { current: new Set<string>() };
   const reattachedHandoffs = { current: new Set<string>() };
@@ -50,7 +73,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
   const flushes: string[] = [];
   const gates = new Map<string, Promise<unknown>>();
   const flush = (id: string) => {
-    const gate = Promise.withResolvers<void>();
+    const gate = deferred<void>();
     gates.set(id, gate.promise);
     return gate;
   };
@@ -59,30 +82,64 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
   const composerDrafts = new Map<string, string>([["a", "Typed text"]]);
   const clearedComposers: (string | null)[] = [];
   let queuedIds = 0;
+  const workspace = { result: Promise.resolve(null) };
   const scope = {
     NEW_THREAD, queuedRef, sendMessageRef, held, replaying, reattachedHandoffs,
     draftsByConversationRef: { current: composerDrafts },
     clearComposerDraftLocally: (id: string | null) => { clearedComposers.push(id); },
     setReferenceIds: noOp,
     queuedMessageId: () => `queued-${++queuedIds}`,
-    setQueueHeld: (id: string, next: boolean) => {
-      if (next) heldQueueStateRef.current.held.add(id);
-      else heldQueueStateRef.current.held.delete(id);
+    createQueuedAdmission, heldQueueWriter, sendingHeldRef: { current: new Set<QueuedMessage>() },
+    markFailedHead, parseHeldQueue, setDraftSaveFailed: noOp, syncHeldQueues, restoreHeldQueuesFromStorage, setConversationHeld,
+    setHeldQueueConversationIds: noOp, createChatDispatch,
+    ipc: { storage, chat: { send({ conversationId, text, heldQueueId }: { conversationId: string; text: string; heldQueueId?: string }) {
+      const result = deferred<{ conversationId: string }>();
+      calls.push({ conversationId, text, heldQueueId, result });
+      return result.promise;
+    } } },
+    selectedProjectIdRef: { current: 1 }, selectedWorkspaceIdRef: { current: null },
+    isSessionBackend: () => false, navigationIsCurrent: () => false,
+    conversationRequestSettingsRef: { current: new Map() },
+    firstSendsInFlightRef: { current: new Map() },
+    deletedConversationIdsRef: { current: new Set() },
+    setConversationRunning(id: string, active: boolean) {
+      if (active) running.add(id);
+      else running.delete(id);
     },
+    setReasoningByConversation: noOp, setToolCallsByConversation: noOp, setTaskPlansByConversation: noOp,
+    setPendingApprovals: noOp, setMessages: noOp, setTranscriptScrollSignal: noOp,
+    workspaceIdForConversation: () => workspace.result,
+    applyFastResponseMetadata: noOp, appendSkippedMentionNotices: noOp,
+    loadConversations: () => Promise.resolve([]), refreshStatus: () => Promise.resolve(),
+    refreshSavingsTotals: () => Promise.resolve(), clearConversationTurnState: noOp,
+    WORKSPACE_BUSY_ERROR_TEXT: "busy", errorMessage: String,
     queuedAdmissionsRef: { current: new Map() },
     heldQueueStateRef, withMessageAfterFailedFirst,
     queuedReviewResults,
     setQueuedMessages: noOp,
-    saveHeldQueues: noOp,
     loadTurnIntoComposer: (message: unknown) => { composer.push(message); },
     projectIdForQueuedTarget: () => liveProjectId,
     loadReferenceContext: (_ids: string[], projectId: number | null) => {
+      if (_ids.includes("missing")) return Promise.reject(new Error("missing reference"));
       referenceProjects.push(projectId);
       return Promise.resolve("Fixture context");
     },
     conversationTurnKey: (id: string | null) => id ?? NEW_THREAD,
-    conversationTurnStore: { getSnapshot: () => ({ runningConversationIds: running }) },
-    conversationTurnState: (id: string | null) => ({ cancelAndRevertPending: reverting.has(id) }),
+    conversationTurnStore: {
+      setConversationTurnState(id: string, turn: { chatDispatch: ReturnType<typeof createChatDispatch> }) {
+        dispatches.set(id, turn.chatDispatch);
+      },
+      setStreamBuffer: noOp, deleteStreamBuffer: noOp, getSnapshot: () => ({ runningConversationIds: running }) },
+    conversationTurnState: (id: string | null) => ({
+      cancelAndRevertPending: reverting.has(id), cancelRequested: id !== null && cancelled.has(id),
+      chatDispatch: id === null ? undefined : dispatches.get(id),
+    }),
+    guidedTaskPhase: "idle",
+    runningTurnKeyForView: (id: string) => running.has(id) ? id : null,
+    updateConversationTurnState: (id: string, update: { cancelRequested?: boolean }) => {
+      if (update.cancelRequested) cancelled.add(id);
+    },
+    requestChatCancel: (id: string) => { remoteStops.push(id); return Promise.resolve(); },
     liveHandoffStopFor: (id: string | null) => liveHandoffs.has(id), conversationSendRoute,
     chatRouteIsHeld: (id: string | null) => held.has(id),
     conversationTargetForNewInput: () => "a", currentChatVisit: () => 0,
@@ -110,20 +167,31 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
       return delivery.result;
     },
   };
-  const handlers = compileFunction(`${stripTypeScriptTypes([
+  const buildHandlers = compileFunction(`${stripTypeScriptTypes([
+    "handleCancel", "applyHeldQueueStep", "restoreHeldQueues", "saveHeldQueues", "setQueueHeld",
     "replaceQueuedMessages", "handleRemoveQueued", "handleEditQueued", "queuedMessageTarget", "chatSendIsHandoffBlocked", "chatSendIsPending",
     "findQueuedMessage", "dispatchQueuedMessage", "dispatchQueuedNewThreadMessage", "dispatchNextQueuedMessage",
-  ].map(source).concat(`${send.slice(0, execution)}    return submit(startingConversationId, trimmedText, options);\n  }`).join("\n"))}
+  ].map(source).concat(profile ? send : `${send.slice(0, execution)}    const delivered = await submit(startingConversationId, trimmedText, options);
+    if (queuedAdmission?.durable && delivered !== false) queuedAdmission.accept();
+    return delivered;\n  }`).join("\n"))}
     sendMessageRef.current = sendMessage;
-    return { sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
-  `, Object.keys(scope))(...Object.values(scope)) as {
+    return { handleCancel, restoreHeldQueues, setQueueHeld, sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
+  `, Object.keys(scope)) as (...args: unknown[]) => {
+    handleCancel: () => Promise<void>;
+    restoreHeldQueues: (rows: HeldQueueWrite[], ids: Set<string>) => void;
+    setQueueHeld: (id: string, held: boolean) => void;
     sendMessage: (text: string, id: string | null, options?: object) => Promise<unknown>;
     dispatchNextQueuedMessage: (id: string | null) => boolean;
     dispatchQueuedNewThreadMessage: () => boolean;
     handleRemoveQueued: (id: string) => void;
     handleEditQueued: (id: string) => void;
   };
-  return { ...handlers, clearedComposers, queuedRef, queuedReviewResults, composer, delivery, started, notices, referenceProjects, held, heldQueues: heldQueueStateRef.current.held, running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags };
+  return {
+    ...buildHandlers(...Object.values(scope)), scope, workspace, calls, storage, remoteStops, heldQueueWriter,
+    clearedComposers, queuedRef, queuedReviewResults, composer, delivery, started, notices, referenceProjects,
+    held, get heldQueues() { return heldQueueStateRef.current.held; },
+    running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags,
+  };
 }
 
 for (const refusal of ["route hold", "flush failure", "running turn", "replay", "live handoff", "reattached handoff", "stop and revert"] as const) {
@@ -138,6 +206,7 @@ for (const refusal of ["route hold", "flush failure", "running turn", "replay", 
     assert.strictEqual(queue.queuedRef.current, items, "selection does not detach the item");
     assert.deepEqual(queue.flushes, ["a"], "same-conversation input keeps priority");
     switch (refusal) {
+      case "flush failure": break;
       case "route hold": queue.held.add("a"); break;
       case "running turn": queue.running.add("a"); break;
       case "replay": queue.replaying.current.add("a"); break;
@@ -260,6 +329,7 @@ test("a send to a held conversation without a failed first message goes out dire
   const queue = queueFixture([later]);
   queue.heldQueues.add("a");
   await queue.sendMessage("Typed text", "a", { clearComposerDraft: true });
+  await setImmediate();
   assert.deepEqual(queue.started.map(([id, text]) => [id, text]), [["a", "Typed text"]]);
   assert.deepEqual(queue.queuedRef.current, [later]);
 });
@@ -305,7 +375,7 @@ test("a queued review settles only after delivery, including when delivery fails
     const item = queueItem("a");
     const queue = queueFixture([item]);
     const settlement: boolean[] = [];
-    const gate = Promise.withResolvers<boolean>();
+    const gate = deferred<boolean>();
     queue.delivery.result = gate.promise;
     queue.queuedReviewResults.current.set(item.id, (sent) => settlement.push(sent));
     queue.running.add("a");
@@ -322,4 +392,236 @@ test("a queued review settles only after delivery, including when delivery fails
     await setImmediate();
     assert.deepEqual(settlement, [delivered]);
   }
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((accept, fail) => { resolve = accept; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+function retryProfile(t: test.TestContext) {
+  const profile = mkdtempSync(".held-20261221-");
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const items = ["1", "2"].map((text) => ({
+    id: text, text, conversationId: "a", failedFirstSend: text === "1",
+  }));
+  const app = queueFixture(items, 1, profile);
+  app.setQueueHeld("a", true);
+  const flush = async () => {
+    await setImmediate();
+    await app.heldQueueWriter.flush("a");
+    await setImmediate();
+    await app.heldQueueWriter.flush("a");
+  };
+  const reopen = async () => {
+    const fresh = queueFixture([], 1, profile);
+    fresh.restoreHeldQueues([{ conversationId: "a", queue: await readFile(`${profile}/a`, "utf8") }], new Set(["a"]));
+    assert.equal(fresh.dispatchNextQueuedMessage("a"), false);
+    assert.equal(fresh.calls.length, 0);
+    return fresh.queuedRef.current.map((item) => item.text);
+  };
+  return { app, flush, reopen, profile };
+}
+
+test("seed 20261221: crash with Retry blocked at chat.send restores the complete queue", async (t) => {
+  const { app, flush, reopen } = retryProfile(t);
+  await flush();
+  await app.sendMessage("3", "a", { clearComposerDraft: true });
+  await flush();
+  assert.deepEqual(app.calls.map((call) => call.text), ["1"]);
+  assert.deepEqual(await reopen(), ["1", "3", "2"]);
+});
+
+test("ack drains the next item, then a partial failure holds the suffix exactly once", async (t) => {
+  const { app, flush, reopen } = retryProfile(t);
+  await app.sendMessage("3", "a");
+  await flush();
+  app.calls[0].result.resolve({ conversationId: "a" });
+  await flush();
+  assert.deepEqual(app.calls.map((call) => call.text), ["1", "3"]);
+  assert.deepEqual(await reopen(), ["3", "2"]);
+  app.calls[1].result.reject(new Error("refused"));
+  await flush();
+  assert.equal(app.heldQueues.has("a"), true);
+  assert.equal(app.dispatchNextQueuedMessage("a"), false);
+  assert.deepEqual(app.queuedRef.current.map((item) => [item.text, !!item.failedFirstSend]), [["3", true], ["2", false]]);
+  assert.deepEqual(await reopen(), ["3", "2"]);
+  assert.equal(app.calls.length, 2);
+});
+
+test("Stop during preparation keeps the failed draft in the queue only", async (t) => {
+  const { app, flush, reopen } = retryProfile(t);
+  Object.assign(app.scope.conversationsRef.current[0], { draftOnly: true });
+  const workspace = deferred<null>();
+  app.workspace.result = workspace.promise;
+  await app.sendMessage("3", "a");
+  await flush();
+  await app.handleCancel();
+  assert.deepEqual(app.remoteStops, []);
+  await flush();
+  assert.equal(app.calls.length, 0);
+  assert.equal(app.dispatchNextQueuedMessage("a"), false);
+  assert.deepEqual(await reopen(), ["1", "3", "2"]);
+});
+
+test("Stop at chat.send holds a cancelled retry even when finally requests another drain", async (t) => {
+  const { app, flush, reopen } = retryProfile(t);
+  Object.assign(app.scope.conversationsRef.current[0], { draftOnly: true });
+  await app.sendMessage("3", "a", { clearComposerDraft: true });
+  await flush();
+  await app.handleCancel();
+  assert.deepEqual(app.remoteStops, ["a"]);
+  app.calls[0].result.reject(new Error("cancelled"));
+  await flush();
+  assert.deepEqual(app.calls.map((call) => call.text), ["1"]);
+  assert.equal(app.dispatchNextQueuedMessage("a"), false);
+  assert.deepEqual(await reopen(), ["1", "3", "2"]);
+});
+
+test("a committed user message survives a lost ACK without a second delivery", async (t) => {
+  const { app, flush, reopen, profile } = retryProfile(t);
+  await app.sendMessage("3", "a");
+  await flush();
+  const first = app.calls[0];
+  assert.equal(first.heldQueueId, "1");
+  const row = JSON.parse(await readFile(`${profile}/a`, "utf8")) as QueuedMessage[];
+  assert.equal(row[0].id, first.heldQueueId);
+  // The native transaction stores FIRST and removes its queue ID before IPC returns.
+  await writeFile(`${profile}/transcript`, first.text);
+  await writeFile(`${profile}/a`, JSON.stringify(row.slice(1)));
+  assert.deepEqual(await reopen(), ["3", "2"]);
+  first.result.reject(new Error("ACK lost"));
+  await flush();
+  assert.deepEqual(app.queuedRef.current.map((item) => item.text), ["3", "2"]);
+  assert.equal(app.dispatchNextQueuedMessage("a"), false);
+  assert.deepEqual(await reopen(), ["3", "2"]);
+  assert.equal(await readFile(`${profile}/transcript`, "utf8"), "1");
+  assert.equal(app.calls.length, 1);
+});
+
+test("a failed save keeps the composer draft and prevents dispatch", async (t) => {
+  const { app, flush, reopen } = retryProfile(t);
+  await flush();
+  app.storage.setHeldQueue = () => Promise.reject(new Error("disk full"));
+  await app.sendMessage("Typed text", "a", { clearComposerDraft: true });
+  await flush();
+  assert.deepEqual(app.clearedComposers, []);
+  assert.deepEqual(app.calls, []);
+  assert.deepEqual(await reopen(), ["1", "2"]);
+  assert.deepEqual(app.queuedRef.current.map((item) => item.text), ["1", "2"]);
+});
+
+test("a failed reference lookup holds the same retry ahead of the tail", async (t) => {
+  const { app, flush, reopen } = retryProfile(t);
+  await app.sendMessage("3", "a", { referenceIds: ["missing"] });
+  await flush();
+  app.calls[0].result.resolve({ conversationId: "a" });
+  await flush();
+  assert.equal(app.calls.length, 1);
+  assert.equal(app.heldQueues.has("a"), true);
+  assert.equal(app.queuedRef.current[0].id, "queued-1");
+  assert.deepEqual(await reopen(), ["3", "2"]);
+});
+
+test("a blocked save in a does not block b or permit early delivery in a", async (t) => {
+  const { app, flush, reopen } = retryProfile(t);
+  await flush();
+  const gate = deferred<void>();
+  const write = app.storage.setHeldQueue;
+  app.storage.setHeldQueue = async (change) => {
+    if (change.conversationId === "a") await gate.promise;
+    await write(change);
+  };
+  await app.sendMessage("3", "a");
+  app.queuedRef.current.push({ id: "b1", text: "b1", conversationId: "b", failedFirstSend: true });
+  app.setQueueHeld("b", true);
+  await app.sendMessage("b2", "b");
+  await app.heldQueueWriter.flush("b");
+  await setImmediate();
+  assert.deepEqual(app.calls.map((call) => call.text), ["b1"]);
+  assert.deepEqual(await reopen(), ["1", "2"]);
+  gate.resolve();
+  await flush();
+  assert.deepEqual(app.calls.map((call) => call.text), ["b1", "1"]);
+  assert.deepEqual(await reopen(), ["1", "3", "2"]);
+});
+
+test("failed writes block transport and retry the same snapshot on the next sync", async (t) => {
+  const { app, flush, reopen } = retryProfile(t);
+  await flush();
+  const write = app.storage.setHeldQueue;
+  app.storage.setHeldQueue = () => Promise.reject(new Error("disk full"));
+  await app.sendMessage("3", "a");
+  await flush();
+  assert.equal(app.heldQueues.has("a"), true);
+  assert.equal(app.calls.length, 0);
+  assert.deepEqual(await reopen(), ["1", "2"]);
+  app.storage.setHeldQueue = write;
+  app.handleRemoveQueued("absent");
+  await flush();
+  assert.deepEqual(await reopen(), ["1", "3", "2"]);
+});
+
+test("a transient failed delete retries and the final ack removes the row", async (t) => {
+  const { app, flush, profile } = retryProfile(t);
+  const write = app.storage.setHeldQueue;
+  let deletes = 0;
+  app.storage.setHeldQueue = async (change) => {
+    if (change.queue === null && ++deletes === 1) throw new Error("busy");
+    await write(change);
+  };
+  await app.sendMessage("3", "a");
+  for (const index of [0, 1, 2]) {
+    await flush();
+    app.calls[index].result.resolve({ conversationId: "a" });
+  }
+  await flush();
+  assert.deepEqual(app.calls.map((call) => call.text), ["1", "3", "2"]);
+  assert.equal(deletes, 2);
+  assert.deepEqual(app.queuedRef.current, []);
+  await assert.rejects(readFile(`${profile}/a`), { code: "ENOENT" });
+});
+
+test("a failed ack write holds the suffix and never dispatches against a stale row", async (t) => {
+  const { app, flush, reopen } = retryProfile(t);
+  await app.sendMessage("3", "a");
+  await flush();
+  const write = app.storage.setHeldQueue;
+  const suffix = app.queuedRef.current.slice(1);
+  await write({ conversationId: "a", queue: JSON.stringify(suffix) });
+  app.storage.setHeldQueue = () => Promise.reject(new Error("disk full"));
+  app.calls[0].result.resolve({ conversationId: "a" });
+  await flush();
+  assert.deepEqual(app.calls.map((call) => call.text), ["1"]);
+  assert.deepEqual(app.queuedRef.current.map((item) => item.text), ["3", "2"]);
+  assert.equal(app.heldQueues.has("a"), true);
+  assert.deepEqual(await reopen(), ["3", "2"]);
+  app.storage.setHeldQueue = write;
+  app.handleRemoveQueued("absent");
+  await flush();
+  assert.deepEqual(await reopen(), ["3", "2"]);
+  assert.equal(app.calls.length, 1);
+});
+
+test("a pending Retry save cannot clear a newer draft or enqueue twice", async (t) => {
+  const { app, flush, reopen } = retryProfile(t);
+  await flush();
+  const gate = deferred<void>();
+  const write = app.storage.setHeldQueue;
+  app.storage.setHeldQueue = async (change) => {
+    await gate.promise;
+    await write(change);
+  };
+  const retry = app.sendMessage("Typed text", "a", { clearComposerDraft: true });
+  await app.sendMessage("Typed text", "a", { clearComposerDraft: true });
+  app.scope.draftsByConversationRef.current.set("a", "A newer draft");
+  assert.equal(app.calls.length, 0);
+  gate.resolve();
+  await retry;
+  await flush();
+  assert.deepEqual(app.clearedComposers, []);
+  assert.deepEqual(await reopen(), ["1", "Typed text", "2"]);
+  assert.equal(app.calls.length, 1);
 });

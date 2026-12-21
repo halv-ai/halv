@@ -2052,6 +2052,7 @@ pub async fn chat_send(
     subscription_only: Option<bool>,
     handoff_request_id: Option<Uuid>,
     dispatch_id: Option<Uuid>,
+    held_queue_id: Option<String>,
 ) -> Result<ChatSendResponse, ChatSendError> {
     // Keep the IPC field for compatibility. Sends no longer use a local counter.
     let _ = user_initiated;
@@ -2231,6 +2232,7 @@ pub async fn chat_send(
                 conversation_context.as_deref(),
                 !attachments.is_empty(),
                 runtime.project.as_ref(),
+                held_queue_id.as_deref(),
                 &launch,
             )
             .await;
@@ -2280,6 +2282,7 @@ pub async fn chat_send(
                 conversation_context.as_deref(),
                 !attachments.is_empty(),
                 runtime.project.as_ref(),
+                held_queue_id.as_deref(),
                 &launch,
             )
             .await;
@@ -2320,7 +2323,7 @@ pub async fn chat_send(
         chat.clear_request(&conversation_id, &request);
         return Err(error.into());
     }
-    let user_message = match storage.insert_message_with_attachments(
+    let user_message = match storage.insert_queued_message(
         NewMessage {
             conversation_id: &conversation_id,
             role: "user",
@@ -2332,6 +2335,7 @@ pub async fn chat_send(
             mentions: (!mentions.is_empty()).then_some(mentions.as_slice()),
         },
         &attachments,
+        held_queue_id.as_deref(),
     ) {
         Ok(message) => message,
         Err(error) => {
@@ -2531,6 +2535,7 @@ async fn run_agent_session_chat_turn(
     conversation_context: Option<&str>,
     has_attachments: bool,
     project: Option<&storage::Project>,
+    held_queue_id: Option<&str>,
     launch: &agent_sessions::ConversationLaunch,
 ) -> Result<ChatSendResponse, ChatSendError> {
     if has_attachments {
@@ -2550,16 +2555,20 @@ async fn run_agent_session_chat_turn(
     let preview_only = preview_only_agent_turn(launch.fresh_session, text);
     if persist_user_message && handoff_backend.is_none() {
         storage
-            .insert_message(NewMessage {
-                conversation_id,
-                role: "user",
-                content: text,
-                model: Some(model),
-                input_tokens: None,
-                output_tokens: None,
-                error: false,
-                mentions: (!mentions.is_empty()).then_some(mentions),
-            })
+            .insert_queued_message(
+                NewMessage {
+                    conversation_id,
+                    role: "user",
+                    content: text,
+                    model: Some(model),
+                    input_tokens: None,
+                    output_tokens: None,
+                    error: false,
+                    mentions: (!mentions.is_empty()).then_some(mentions),
+                },
+                &[],
+                held_queue_id,
+            )
             .map_err(|error| error.to_string())?;
     }
 
@@ -2687,6 +2696,7 @@ pub async fn chat_run_shell(
     agent_mode: Option<bool>,
     approval_policy: Option<String>,
     fast_mode: Option<bool>,
+    held_queue_id: Option<String>,
 ) -> Result<ChatSendResponse, String> {
     let command = command.trim().to_string();
     if command.is_empty() {
@@ -2736,6 +2746,7 @@ pub async fn chat_run_shell(
         &user_content,
         &model,
         Some(&project.root_path),
+        held_queue_id.as_deref(),
     )?;
 
     run_registered_shell_turn(
@@ -2770,6 +2781,7 @@ fn register_direct_shell_request(
         user_content,
         model,
         None,
+        None,
     )
 }
 
@@ -2780,19 +2792,24 @@ fn register_direct_shell_request_in_workspace(
     user_content: &str,
     model: &str,
     workspace_root: Option<&str>,
+    held_queue_id: Option<&str>,
 ) -> Result<(String, Arc<InFlightRequest>), String> {
     let request =
         chat.try_register_request_for_workspace(conversation_id, None, workspace_root, None)?;
-    let user_message = match storage.insert_message(NewMessage {
-        conversation_id,
-        role: "user",
-        content: user_content,
-        model: Some(model),
-        input_tokens: None,
-        output_tokens: None,
-        error: false,
-        mentions: None,
-    }) {
+    let user_message = match storage.insert_queued_message(
+        NewMessage {
+            conversation_id,
+            role: "user",
+            content: user_content,
+            model: Some(model),
+            input_tokens: None,
+            output_tokens: None,
+            error: false,
+            mentions: None,
+        },
+        &[],
+        held_queue_id,
+    ) {
         Ok(message) => message,
         Err(error) => {
             chat.clear_request(conversation_id, &request);
@@ -3105,6 +3122,7 @@ pub async fn chat_regenerate(
             None,
             false,
             runtime.project.as_ref(),
+            None,
             &launch,
         )
         .await
@@ -19407,6 +19425,7 @@ mod tests {
                 text,
                 DEFAULT_MODEL,
                 workspace.as_deref(),
+                None,
             )
             .unwrap()
         };
@@ -19489,6 +19508,7 @@ mod tests {
             "QA_CONTROL change control.txt",
             DEFAULT_MODEL,
             workspace.as_deref(),
+            None,
         )
         .unwrap();
         run_in_flight_edit(
@@ -19512,6 +19532,7 @@ mod tests {
             "QA_RETRY change retry.txt",
             DEFAULT_MODEL,
             workspace.as_deref(),
+            None,
         )
         .unwrap();
         run_in_flight_edit(
@@ -19655,6 +19676,7 @@ mod tests {
             "QA_RETRY change retry.txt",
             DEFAULT_MODEL,
             workspace.as_deref(),
+            None,
         )
         .unwrap();
         finish_turn_with_error(&emitter, &storage, &conversation, None, "first failure");

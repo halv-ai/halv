@@ -503,6 +503,10 @@ import {
 import { mergeStatus } from "./statusState";
 import { applyUiFontSize, readUiFontSize } from "./uiFontSize";
 import {
+  createHeldQueueWriter,
+  queuedAdmission as createQueuedAdmission,
+  markFailedHead,
+  parseHeldQueue,
   emptyHeldQueueState,
   restoreHeldQueues as restoreHeldQueuesFromStorage,
   setConversationHeld,
@@ -631,10 +635,7 @@ type HandoffSend = {
   returning?: boolean;
 };
 
-type QueuedAdmission = {
-  isCurrent: () => boolean;
-  consume: () => void;
-};
+type QueuedAdmission = ReturnType<typeof createQueuedAdmission>;
 
 type SendMessageOptions = {
   handoff?: HandoffSend;
@@ -1985,10 +1986,10 @@ function App() {
   const firstSendsInFlightRef = useRef(new Map<string, Promise<void>>());
   // Draft conversations whose first message failed. Their queue waits until
   // the user sends again, so it never goes out before that message.
-  // With what storage holds for each held queue; the chain below keeps its
-  // writes in order. A quit or a crash then keeps the queue.
+  // Keep the saved order while a released message waits for the transport.
   const heldQueueStateRef = useRef<HeldQueueState>(emptyHeldQueueState);
-  const heldQueueWritesRef = useRef<Promise<void>>(Promise.resolve());
+  const [heldQueueWriter] = useState(() => createHeldQueueWriter((change) => ipc.storage.setHeldQueue(change)));
+  const sendingHeldRef = useRef(new Set<QueuedMessage>());
   const draftAttachmentsRef = useRef<ImageAttachment[]>([]);
   const draftAttachmentsByConversationRef = useRef(
     new Map<string, ImageAttachment[]>(),
@@ -8480,11 +8481,7 @@ function App() {
 
   function applyHeldQueueStep(step: HeldQueueStep) {
     heldQueueStateRef.current = step.state;
-    for (const { conversationId, queue } of step.writes) {
-      heldQueueWritesRef.current = heldQueueWritesRef.current
-        .then(() => ipc.storage.setHeldQueue({ conversationId, queue }))
-        .catch(() => undefined);
-    }
+    heldQueueWriter.apply(step.writes);
   }
 
   function setQueueHeld(conversationId: string, held: boolean) {
@@ -8506,7 +8503,7 @@ function App() {
       settle(false);
     }
     queuedRef.current = next;
-    setQueuedMessages(next);
+    setQueuedMessages(next.filter((item) => !sendingHeldRef.current.has(item)));
     saveHeldQueues();
   }
 
@@ -8788,7 +8785,21 @@ function App() {
   ) {
     const targetConversationId = queuedMessageTarget(queuedMessage, fallbackConversationId);
     queuedAdmissionsRef.current.set(queuedMessage, targetConversationId);
+    const durable = targetConversationId !== null && queuedMessage.conversationId === targetConversationId &&
+      heldQueueStateRef.current.releasing.has(targetConversationId);
     let consumed = false;
+    const consume = () => {
+      consumed = true;
+      queuedReviewResults.current.delete(queuedMessage.id);
+      queuedAdmissionsRef.current.delete(queuedMessage);
+      sendingHeldRef.current.delete(queuedMessage);
+      replaceQueuedMessages(queuedRef.current.filter((item) => item !== queuedMessage));
+    };
+    const admission = createQueuedAdmission(durable, () => queuedRef.current.includes(queuedMessage), () => {
+      // Hide the active item but keep its position in the saved queue.
+      sendingHeldRef.current.add(queuedMessage);
+      setQueuedMessages(queuedRef.current.filter((item) => !sendingHeldRef.current.has(item)));
+    }, consume, queuedMessage.id);
     const settleReview = queuedReviewResults.current.get(queuedMessage.id);
     let sent = false;
     try {
@@ -8807,17 +8818,17 @@ function App() {
           : {}),
         ...(queuedMessage.editableText !== undefined ? { editableText: queuedMessage.editableText } : {}),
         ...(settleReview ? { waitForDelivery: true } : {}),
-      }, {
-        isCurrent: () => queuedRef.current.includes(queuedMessage),
-        consume: () => {
-          consumed = true;
-          queuedReviewResults.current.delete(queuedMessage.id);
-          queuedAdmissionsRef.current.delete(queuedMessage);
-          replaceQueuedMessages(queuedRef.current.filter((item) => item !== queuedMessage));
-        },
-      })) === true;
+      }, admission)) === true;
     } finally {
-      if (consumed) settleReview?.(sent);
+      sendingHeldRef.current.delete(queuedMessage);
+      if (durable && !consumed && admission.isCurrent()) {
+        setQueueHeld(targetConversationId, true);
+        replaceQueuedMessages(markFailedHead(queuedRef.current, queuedMessage));
+      }
+      if (consumed || durable) {
+        queuedReviewResults.current.delete(queuedMessage.id);
+        settleReview?.(sent);
+      }
       queuedAdmissionsRef.current.delete(queuedMessage);
     }
     if (consumed) return;
@@ -8854,7 +8865,7 @@ function App() {
     const trimmedText = text.trim();
     const attachments = options.attachments ?? [];
     if (!trimmedText && attachments.length === 0) {
-      queuedAdmission?.consume();
+      queuedAdmission?.reject();
       return;
     }
     const startingConversationId =
@@ -8862,11 +8873,11 @@ function App() {
         ? targetConversationId
         : conversationTargetForNewInput();
     if (chatSendIsHandoffBlocked(startingConversationId, options.handoff)) return;
-    const retryQueue =
+    const retryItem: QueuedMessage | null =
       startingConversationId && !queuedAdmission && !options.handoff && !options.waitForDelivery &&
       options.origin !== "goal" && heldQueueStateRef.current.held.has(startingConversationId) &&
       !chatSendIsPending(startingConversationId)
-        ? withMessageAfterFailedFirst(queuedRef.current, startingConversationId, {
+        ? {
             id: queuedMessageId(),
             text: trimmedText,
             conversationId: startingConversationId,
@@ -8877,14 +8888,30 @@ function App() {
             editableText: options.clearComposerDraft
               ? draftsByConversationRef.current.get(startingConversationId) ?? trimmedText
               : options.editableText,
-          })
+          }
         : null;
-    if (startingConversationId && retryQueue) {
-      // The first message that did not send goes before this one.
+    const retryQueue = startingConversationId && retryItem
+      ? withMessageAfterFailedFirst(queuedRef.current, startingConversationId, retryItem)
+      : null;
+    if (startingConversationId && retryQueue && retryItem) {
+      if (heldQueueWriter.savingDraft.has(startingConversationId)) return;
+      const draft = draftsByConversationRef.current.get(startingConversationId);
       replaceQueuedMessages(retryQueue);
       if (options.clearComposerDraft) {
-        clearComposerDraftLocally(startingConversationId);
-        if (options.referenceIds?.length) setReferenceIds([]);
+        heldQueueWriter.savingDraft.add(startingConversationId);
+        const saved = await heldQueueWriter.flush(startingConversationId);
+        heldQueueWriter.savingDraft.delete(startingConversationId);
+        if (!queuedRef.current.includes(retryItem)) return;
+        const unchanged = draftsByConversationRef.current.get(startingConversationId) === draft;
+        if (!saved) {
+          if (unchanged) replaceQueuedMessages(queuedRef.current.filter((item) => item !== retryItem));
+          if (currentConversationIdRef.current === startingConversationId) setDraftSaveFailed(true);
+          return;
+        }
+        if (unchanged) {
+          clearComposerDraftLocally(startingConversationId);
+          if (options.referenceIds?.length && currentConversationIdRef.current === startingConversationId) setReferenceIds([]);
+        }
       }
       setQueueHeld(startingConversationId, false);
       dispatchNextQueuedMessage(startingConversationId);
@@ -8934,7 +8961,7 @@ function App() {
         context = await loadReferenceContext(options.referenceIds, sourceProject, startingConversationId);
       } catch (error) {
         reportChatError(errorMessage(error));
-        queuedAdmission?.consume();
+        queuedAdmission?.reject();
         return;
       }
       if (chatSendIsPending(startingConversationId) || (queuedAdmission && !queuedAdmission.isCurrent())) return;
@@ -8942,6 +8969,7 @@ function App() {
     let savedDraftSummary: ConversationSummary | null = null;
     if (startingConversationId) {
       try {
+        if (queuedAdmission?.durable && !await heldQueueWriter.flush(startingConversationId)) return;
         savedDraftSummary = await flushConversationDraft(
           startingConversationId,
         );
@@ -8986,7 +9014,7 @@ function App() {
     );
     if (context && requestProjectId !== sourceProject) {
       reportChatError(t("Conversation is no longer available."));
-      queuedAdmission?.consume();
+      queuedAdmission?.reject();
       return;
     }
     let responseConversationId: string | null = null;
@@ -9064,7 +9092,7 @@ function App() {
         const model = launch && modelsRef.current.find((model) => model.agentBackend === launch.agentBackend && requestModelForChatModel(model, model.id) === launch.model);
         if (!launch || !model) {
           // An unavailable subscription is a send error, not a held route.
-          queuedAdmission?.consume();
+          queuedAdmission?.reject();
           reportChatError(t("No connected subscription is available. Check the usage limits in AI connections."));
           return;
         }
@@ -9093,14 +9121,14 @@ function App() {
         ? ({ kind: "chat" } as const)
         : resolveInputRoute(trimmedText, requestProjectId);
     if (inputRoute.kind === "blocked_shell") {
-      queuedAdmission?.consume();
+      queuedAdmission?.reject();
       if (inputRoute.reason === "project_required") {
         reportChatError(t("Shell mode requires a project."));
       }
       return;
     }
     if (inputRoute.kind === "shell" && attachments.length > 0) {
-      queuedAdmission?.consume();
+      queuedAdmission?.reject();
       reportChatError(
         t("Image attachments are only available for chat messages, not shell commands."),
       );
@@ -9114,7 +9142,7 @@ function App() {
       return;
     }
     // The route and draft checks are complete. This send now owns the item.
-    queuedAdmission?.consume();
+    queuedAdmission?.admit();
     let finishFirstSubscriptionAttempt: () => void = () => {};
     if (firstSubscriptionId) {
       const attempt = new Promise<void>((resolve) => { finishFirstSubscriptionAttempt = resolve; });
@@ -9172,7 +9200,7 @@ function App() {
         projectId: requestProjectId,
         workspaceId: newConversationWorkspaceId,
         draftApprovalPolicy: requestDraftApprovalPolicy,
-        waitForDelivery: options.waitForDelivery,
+        waitForDelivery: queuedAdmission?.durable || options.waitForDelivery,
         permissionMode: options.guidedTask ? "read_only" : effectivePolicy(
           (startingConversation
             ? startingConversation.approvalPolicyOverride
@@ -9186,6 +9214,7 @@ function App() {
       if (terminalDelivery === "failed" && options.clearComposerDraft && options.referenceIds?.length) {
         setReferenceIds(options.referenceIds);
       }
+      if (terminalDelivery === "sent") queuedAdmission?.accept();
       if (terminalDelivery !== "unavailable") return terminalDelivery === "sent";
     }
     const optimisticConversationId = startingConversationId ?? "pending";
@@ -9383,7 +9412,9 @@ function App() {
         handoffDispatched = true;
         handoff.outcome.sent = true;
       }
+      const queueArgs = queuedAdmission?.heldQueueId ? { heldQueueId: queuedAdmission.heldQueueId } : {};
       const sendChat = () => ipc.chat.send({
+        ...queueArgs,
         conversationId: firstSubscriptionId ?? startingConversationId,
         ...(chatDispatch ? { dispatchId: chatDispatch.id } : {}),
         text: trimmedText,
@@ -9416,6 +9447,7 @@ function App() {
       });
       const transport = inputRoute.kind === "shell"
         ? ipc.chat.runShell({
+            ...queueArgs,
             conversationId: startingConversationId,
             command: inputRoute.command,
             model: requestModel,
@@ -9441,6 +9473,8 @@ function App() {
         },
       ) : transport);
       responseConversationId = response.conversationId;
+      // Release the reservation before the finally block drains the next item.
+      queuedAdmission?.accept();
       if (options.guidedTask) {
         guidedChatConversationIdRef.current = response.conversationId;
       }
@@ -9487,7 +9521,16 @@ function App() {
     } catch (error) {
       if (handoffStop?.stopped && !handoffDispatched) return;
       turnFailed = true;
-      const firstSendFailed = Boolean(startingConversationId && startingConversation?.draftOnly);
+      // A provider can fail after SQLite commits the user message and removes its queue ID.
+      if (queuedAdmission?.heldQueueId && startingConversationId && !responseConversationId) {
+        const rows = await ipc.storage.listHeldQueues().catch(() => null);
+        const row = rows?.find((entry) => entry.conversationId === startingConversationId);
+        const items = row && parseHeldQueue(startingConversationId, row.queue);
+        if (rows && (!row || (items?.length && !items.some((item) => item.id === queuedAdmission.heldQueueId)))) {
+          queuedAdmission.accept();
+        }
+      }
+      const firstSendFailed = Boolean(!queuedAdmission?.durable && startingConversationId && startingConversation?.draftOnly);
       if (startingConversationId && firstSendFailed) setQueueHeld(startingConversationId, true);
       const rejection = handoff?.automatic && handoffDispatched ? parsePreSubmitRejection(error) : null;
       if (handoff) {
@@ -9703,6 +9746,10 @@ function App() {
           !wasCancelRequested && !wasCancelAndRevert && inputRoute.kind === "chat" && !opensTerminalForSend &&
           featureFlagStore.getSnapshot().agentChat && autoContinueSetting.getSnapshot().enabled) {
         void continueAutomatically(drainConversationId, newStop);
+      }
+      if (queuedAdmission?.durable && !responseConversationId && startingConversationId &&
+          queuedRef.current.some((item) => item.conversationId === startingConversationId)) {
+        setQueueHeld(startingConversationId, true);
       }
       if (!firstSubscriptionId && cancelAndRevertDrain) {
         dispatchNextQueuedMessage(drainConversationId);

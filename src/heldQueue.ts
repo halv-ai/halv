@@ -58,7 +58,7 @@ export type HeldQueueState = {
    * message. Storage keeps their queue until each message is accepted.
    */
   releasing: ReadonlySet<string>;
-  /** The queue text each conversation has in storage, as last written. */
+  /** The queue text each conversation has in storage, as last scheduled. */
   saved: ReadonlyMap<string, string>;
 };
 
@@ -150,8 +150,7 @@ export function withFailedFirst(queued: readonly QueuedMessage[], item: QueuedMe
 
 /**
  * The queue after the user sends again while a conversation is held: the new
- * message goes right after the first one that did not send. `null` when the
- * conversation has no such message.
+ * message follows the failed one. Without a failed item, send the new message first.
  */
 export function withMessageAfterFailedFirst(
   queued: readonly QueuedMessage[],
@@ -161,8 +160,74 @@ export function withMessageAfterFailedFirst(
   const index = queued.findIndex(
     (entry) => entry.conversationId === conversationId && entry.failedFirstSend,
   );
-  if (index === -1) return null;
+  if (index === -1 && !queued.some((entry) => entry.conversationId === conversationId)) return null;
   const next = [...queued];
   next.splice(index + 1, 0, item);
   return next;
+}
+
+/** Serialize writes per conversation. Keep failed snapshots for the next sync. */
+export function createHeldQueueWriter(write: (change: HeldQueueWrite) => Promise<void>) {
+  const pending = new Map<string, Promise<void>>();
+  const failed = new Map<string, HeldQueueWrite>();
+  const savingDraft = new Set<string>();
+  function schedule(change: HeldQueueWrite) {
+    const id = change.conversationId;
+    failed.delete(id);
+    const task = (pending.get(id) ?? Promise.resolve()).then(async () => {
+      try {
+        await write(change);
+      } catch {
+        // A newer snapshot supersedes this one. Otherwise retry once now.
+        if (pending.get(id) !== task) return;
+        try {
+          await write(change);
+        } catch {
+          if (pending.get(id) === task) failed.set(id, change);
+        }
+      }
+    }).finally(() => {
+      if (pending.get(id) === task) pending.delete(id);
+    });
+    pending.set(id, task);
+  }
+  return {
+    savingDraft,
+    apply(writes: readonly HeldQueueWrite[]) {
+      const changes = new Map(failed);
+      for (const change of writes) changes.set(change.conversationId, change);
+      for (const change of changes.values()) schedule(change);
+    },
+    async flush(id: string) {
+      while (pending.has(id)) await pending.get(id);
+      return !failed.has(id);
+    },
+  };
+}
+
+/** Keep the same payload and ID when a released message fails or stops. */
+export function markFailedHead(queued: QueuedMessage[], item: QueuedMessage) {
+  return queued.map((entry) => entry === item ? { ...entry, failedFirstSend: true } : entry);
+}
+
+/** Normal queues leave at admission. A released queue waits for the transport response. */
+export function queuedAdmission(
+  durable: boolean,
+  isCurrent: () => boolean,
+  hide: () => void,
+  consume: () => void,
+  queueId?: string,
+) {
+  return {
+    heldQueueId: durable ? queueId : undefined,
+    durable,
+    isCurrent,
+    reject() {
+      if (!durable) consume();
+    },
+    admit: durable ? hide : consume,
+    accept() {
+      if (durable) consume();
+    },
+  };
 }
