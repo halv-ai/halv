@@ -16,6 +16,14 @@ const exitCardMessages = [
   "Resume failed",
   "Terminal failed",
   "Saved scrollback is read-only until the terminal resumes.",
+  "The resumed process exited with code {exitCode}.",
+  "Process exited ({exitCode})",
+  "Retry connection",
+  "Close pane",
+  "Stop and close pane",
+  "Close {title}",
+  // The notice of an agy launch that could not save its conversation id.
+  "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.",
 ];
 
 for (const { code } of catalogLocales) {

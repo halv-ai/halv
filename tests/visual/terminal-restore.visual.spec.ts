@@ -232,5 +232,76 @@ test("the saved terminal card is translated in pt-BR", async ({ page }, testInfo
   await expect(card.getByText("Terminal salvo", { exact: true })).toBeVisible();
   await expect(card.getByRole("button", { name: "Retomar", exact: true })).toBeVisible();
   await expect(card.getByRole("button", { name: "Começar do zero", exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Fechar painel", exact: true })).toBeVisible();
   await card.screenshot({ path: testInfo.outputPath("saved-terminal-card-pt-BR.png") });
+});
+
+test("the agy may-not-resume notice shows only in the conversation of its pane", async ({ page }, testInfo) => {
+  await page.goto(HARNESS_URL);
+  await openFixtureConversation(page);
+  await continueInTerminal(page);
+  await page.getByPlaceholder(/describe a task|message/i).first().fill("agy without --settings");
+  await page.getByRole("button", { name: "Send" }).first().click();
+  await expect(page.locator(".terminal-pane")).toHaveCount(1);
+
+  const sessionId = await page.evaluate(async () => {
+    const path = "/src/ipc.ts";
+    const { ipc } = await import(path) as typeof import("../../src/ipc.ts");
+    const rows = await ipc.terminal.list();
+    return rows.find((row) => row.status === "running" && row.conversationId)?.id ?? null;
+  });
+  expect(sessionId).not.toBeNull();
+  await page.evaluate(async (id) => {
+    const path = "/src/harness/mock-ipc.ts";
+    const { emitHarnessEvent } = await import(path) as typeof import("../../src/harness/mock-ipc.ts");
+    await emitHarnessEvent("agent-resume-uncaptured", { sessionId: id });
+  }, sessionId);
+
+  const notice = page.getByRole("status").filter({ hasText: "Antigravity opened without saving its conversation" });
+  await expect(notice).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("agy-notice-own-conversation.png") });
+
+  await page.locator(".group button", { hasText: "Streaming markdown polish" }).first().click();
+  await expect(page.locator("strong[title=\"Streaming markdown polish\"]")).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("agy-notice-other-conversation.png") });
+
+  await openFixtureConversation(page);
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await expect(notice).toHaveCount(0);
+});
+
+test("closing the agy pane takes its may-not-resume notice away in every conversation", async ({ page }) => {
+  await page.goto(HARNESS_URL);
+  await openFixtureConversation(page);
+  await continueInTerminal(page);
+  await page.getByPlaceholder(/describe a task|message/i).first().fill("agy pane to close");
+  await page.getByRole("button", { name: "Send" }).first().click();
+  const pane = page.locator(".terminal-pane");
+  await expect(pane).toHaveCount(1);
+
+  const sessionId = await page.evaluate(async () => {
+    const path = "/src/ipc.ts";
+    const { ipc } = await import(path) as typeof import("../../src/ipc.ts");
+    const rows = await ipc.terminal.list();
+    return rows.find((row) => row.status === "running" && row.conversationId)?.id ?? null;
+  });
+  expect(sessionId).not.toBeNull();
+  await page.evaluate(async (id) => {
+    const path = "/src/harness/mock-ipc.ts";
+    const { emitHarnessEvent } = await import(path) as typeof import("../../src/harness/mock-ipc.ts");
+    await emitHarnessEvent("agent-resume-uncaptured", { sessionId: id });
+  }, sessionId);
+  const notice = page.getByRole("status").filter({ hasText: "Antigravity opened without saving its conversation" });
+  await expect(notice).toBeVisible();
+
+  await pane.getByRole("button", { name: /^Close / }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(pane).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+
+  await page.locator(".group button", { hasText: "Streaming markdown polish" }).first().click();
+  await expect(page.locator("strong[title=\"Streaming markdown polish\"]")).toBeVisible();
+  await expect(notice).toHaveCount(0);
 });
