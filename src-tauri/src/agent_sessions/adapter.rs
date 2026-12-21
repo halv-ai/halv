@@ -160,6 +160,9 @@ pub(super) struct LaunchContext<'a> {
     pub verified_claude_token: Option<&'a str>,
     pub automatic_continuation: bool,
     pub restart_resume: bool,
+    /// Both engine switches are on. Only ACP reads it: the Claude lane keeps
+    /// its subscription out of the engine in the GUI.
+    pub claude_subscription_proxy: bool,
 }
 
 pub(super) struct InteractiveLaunchContext<'a> {

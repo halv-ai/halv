@@ -39,6 +39,8 @@ struct StoredResult<K, V> {
     key: K,
     value: V,
     stored_at: Instant,
+    // How long later calls reuse this result.
+    keep_for: Duration,
     // The number of the run that gave this result.
     run: u64,
 }
@@ -60,6 +62,18 @@ impl<K: PartialEq, V: Clone> SharedCheck<K, V> {
 
     /// Returns a shared result for `key`, or runs `check` for all callers.
     pub(super) fn get(&self, key: K, check: impl FnOnce() -> V) -> V {
+        let ttl = self.ttl;
+        self.get_keeping(key, check, |_| ttl)
+    }
+
+    /// Like `get`, but `keep_for` says how long a result is reused. A failure
+    /// of the check itself can then be kept for less time than an answer.
+    pub(super) fn get_keeping(
+        &self,
+        key: K,
+        check: impl FnOnce() -> V,
+        keep_for: impl FnOnce(&V) -> Duration,
+    ) -> V {
         let mut state = self.lock();
         // A run with a higher number started after this call, so its result
         // is fresh enough for any `ttl`.
@@ -68,7 +82,7 @@ impl<K: PartialEq, V: Clone> SharedCheck<K, V> {
             if let Some(stored) = &state.stored {
                 let started_after_call = stored.run > runs_before_call;
                 if stored.key == key
-                    && (started_after_call || stored.stored_at.elapsed() < self.ttl)
+                    && (started_after_call || stored.stored_at.elapsed() < stored.keep_for)
                 {
                     return stored.value.clone();
                 }
@@ -96,7 +110,8 @@ impl<K: PartialEq, V: Clone> SharedCheck<K, V> {
 
         let running = RunningCheck { check: self };
         let value = check();
-        running.finish(run, key, value.clone());
+        let keep_for = keep_for(&value);
+        running.finish(run, key, value.clone(), keep_for);
         value
     }
 
@@ -116,12 +131,13 @@ struct RunningCheck<'a, K: PartialEq, V: Clone> {
 }
 
 impl<K: PartialEq, V: Clone> RunningCheck<'_, K, V> {
-    fn finish(self, run: u64, key: K, value: V) {
+    fn finish(self, run: u64, key: K, value: V, keep_for: Duration) {
         let mut state = self.check.lock();
         state.stored = Some(StoredResult {
             key,
             value,
             stored_at: Instant::now(),
+            keep_for,
             run,
         });
         // `drop(self)` below clears `running` and wakes the callers that wait.
@@ -274,6 +290,23 @@ mod tests {
         assert_eq!(check.get("claude", run), 1);
         assert_eq!(check.get("claude", run), 1);
         assert_eq!(runs.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_result_is_reused_for_its_own_keep_time() {
+        let check = SharedCheck::<&str, bool>::new(LONG_TTL);
+        let runs = AtomicUsize::new(0);
+        let run = |keep_for: Duration| {
+            check.get_keeping(
+                "agy",
+                || runs.fetch_add(1, Ordering::SeqCst) > 0,
+                |_| keep_for,
+            )
+        };
+        assert!(!run(Duration::ZERO));
+        assert!(run(LONG_TTL));
+        assert!(run(LONG_TTL));
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
     }
 
     #[test]

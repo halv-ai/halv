@@ -912,7 +912,6 @@ impl SessionLane {
             | Self::GrokApiKey { .. }
             | Self::KimiApiKey { .. }
             | Self::KimiSubscription => true,
-            Self::Custom { .. } if agent_kind == AgentKind::Acp => false,
             Self::Custom { env } => {
                 !matches!(
                     agent_kind,
@@ -6411,6 +6410,12 @@ impl AgentSessionManager {
         let resume_cli_session_id = resume_cli_session_id.or(restored_id);
         let spawn_started_at = Instant::now();
         let extension_manager = app.state::<extensions::ExtensionManager>().inner().clone();
+        // Unreadable preferences keep the subscription out of the engine
+        // without failing the launch of the lanes that never read this.
+        let claude_subscription_proxy = app
+            .try_state::<PreferencesManager>()
+            .and_then(|preferences| preferences.effective_claude_subscription_proxy().ok())
+            .unwrap_or(false);
         let adapter = adapter_for(agent_kind);
         let mut adapter_state = adapter.new_state(
             resume_cli_session_id.is_some(),
@@ -6438,6 +6443,7 @@ impl AgentSessionManager {
                 subscription_only: launch.restricts_billing(),
                 verified_claude_token: claude_token.as_deref(),
                 automatic_continuation: launch.fresh_session && launch.restricts_billing(),
+                claude_subscription_proxy,
             },
             &mut adapter_state,
         )?;
@@ -9989,6 +9995,7 @@ async fn session_proxy_context(
                     | SessionLane::ZaiGlm { .. }
                     | SessionLane::Custom { .. }
             ) | (AgentKind::Grok, SessionLane::GrokApiKey { .. })
+                | (AgentKind::Acp, SessionLane::Custom { .. })
         );
     if !sidecar.is_enabled() {
         // The Halv Engine is off: no engine starts, Kimi's isolated engine
@@ -15391,6 +15398,7 @@ mod tests {
                 },
             ),
             (AgentKind::Claude, SessionLane::Custom { env: Vec::new() }),
+            (AgentKind::Acp, SessionLane::Custom { env: Vec::new() }),
         ];
         for (agent_kind, lane) in shared_lanes {
             let context =
@@ -15467,6 +15475,7 @@ mod tests {
         assert!(!SessionLane::Custom { env: Vec::new() }.uses_proxy(AgentKind::Codex, false));
         assert!(!SessionLane::Custom { env: Vec::new() }.uses_proxy(AgentKind::Gemini, false));
         assert!(!SessionLane::Custom { env: Vec::new() }.uses_proxy(AgentKind::Antigravity, false));
+        assert!(SessionLane::Custom { env: Vec::new() }.uses_proxy(AgentKind::Acp, false));
     }
 
     #[test]

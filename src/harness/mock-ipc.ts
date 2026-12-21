@@ -1889,10 +1889,18 @@ export class FixtureTransport implements Transport {
         if (!session?.acpModes?.availableModes.some((mode) => mode.id === modeId)) {
           throw new Error(`it has no mode '${modeId}'`);
         }
-        const refusal = (window as Window & { __harnessAcpSetModeError?: string }).__harnessAcpSetModeError;
-        if (refusal) throw new Error(refusal);
-        this.switchAcpMode(session, modeId);
-        return null;
+        const harness = window as Window & {
+          __harnessAcpSetModeError?: string;
+          __harnessAcpSetModeHold?: Promise<unknown>;
+        };
+        // The refusal is read when the held reply goes, as the agent decides then.
+        const answer = () => {
+          const refusal = harness.__harnessAcpSetModeError;
+          if (refusal) throw new Error(refusal);
+          this.switchAcpMode(session, modeId);
+          return null;
+        };
+        return harness.__harnessAcpSetModeHold ? harness.__harnessAcpSetModeHold.then(answer) : answer();
       }
       case "agent_acp_set_client_fs":
       case "agent_acp_set_client_terminal":

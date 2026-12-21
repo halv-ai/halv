@@ -1710,11 +1710,18 @@ fn apply_lane_environment(
 /// The upstream of the Claude subscription lane: `ANTHROPIC_BASE_URL` of the
 /// Halv process, else the Anthropic API.
 fn claude_subscription_upstream() -> String {
-    env::var("ANTHROPIC_BASE_URL")
-        .ok()
-        .map(|value| value.trim().to_string())
+    anthropic_upstream(env::var("ANTHROPIC_BASE_URL").ok().as_deref())
+}
+
+/// The upstream for an `ANTHROPIC_BASE_URL` value: the value, else the
+/// Anthropic API. The ACP agents use it with the variable of the Halv process,
+/// which `engine_upstreams` already admits.
+pub(super) fn anthropic_upstream(base_url: Option<&str>) -> String {
+    base_url
+        .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| ANTHROPIC_DEFAULT_BASE_URL.to_string())
+        .unwrap_or(ANTHROPIC_DEFAULT_BASE_URL)
+        .to_string()
 }
 
 /// The upstream of the Claude API key lane: the base URL of the session,
@@ -1740,7 +1747,7 @@ pub(super) fn engine_upstreams() -> Vec<String> {
 
 /// Points an Anthropic-format lane at the session prefix of the Halv Engine.
 /// No port means the engine is off, so the lane goes direct to `upstream`.
-fn apply_anthropic_route(
+pub(super) fn apply_anthropic_route(
     command: &mut Command,
     proxy_port: Option<u16>,
     project: &str,

@@ -384,7 +384,19 @@ fn google_interactive_spec(
     if capture_conversation {
         add_antigravity_conversation_capture(&mut spec, launch.session_id);
     }
+    if cli == GoogleCli::Antigravity && launch.agent_status {
+        add_antigravity_status_reports(&mut spec);
+    }
     spec
+}
+
+const ANTIGRAVITY_STATUS_ENV: &str = "AGY_CLI_OSC7501";
+
+/// agy reports its state with OSC 7501 only to a terminal that answers its
+/// `ESC ] 7501 ; ?` probe. xterm.js does not answer it, so the pane turns the
+/// reports on with the variable that agy reads in place of the answer.
+fn add_antigravity_status_reports(spec: &mut LaunchSpec) {
+    spec.env.push((ANTIGRAVITY_STATUS_ENV.into(), "on".into()));
 }
 
 fn interactive_launch_spec_with_program(
@@ -742,12 +754,16 @@ fn is_antigravity_slug(model: &str) -> bool {
 }
 
 const ANTIGRAVITY_MODELS_TIMEOUT: Duration = Duration::from_secs(3);
+// A cold agy start can take longer than `agy models` does once it is warm.
+const ANTIGRAVITY_HELP_TIMEOUT: Duration = Duration::from_secs(6);
+const ANTIGRAVITY_HELP_ATTEMPTS: usize = 2;
+const ANTIGRAVITY_HELP_FAILURE_TTL: Duration = Duration::from_secs(30);
 const ANTIGRAVITY_MODELS_TTL: Duration = Duration::from_secs(5 * 60);
 const ANTIGRAVITY_MODELS_MAX_BYTES: u64 = 256 * 1024;
 
 static ANTIGRAVITY_MODELS: SharedCheck<FileFingerprint, Option<Arc<HashSet<String>>>> =
     SharedCheck::new(ANTIGRAVITY_MODELS_TTL);
-static ANTIGRAVITY_SETTINGS_FLAG: SharedCheck<FileFingerprint, bool> =
+static ANTIGRAVITY_SETTINGS_FLAG: SharedCheck<FileFingerprint, Option<bool>> =
     SharedCheck::new(ANTIGRAVITY_MODELS_TTL);
 
 /// The model slugs that `agy models` lists, or `None` when it fails or is slow.
@@ -766,11 +782,37 @@ fn list_antigravity_models(binary: &Path, timeout: Duration) -> Option<HashSet<S
 /// Whether `agy --help` lists `--settings`, the per-session settings
 /// override that carries the title command of a Halv pane. An agy without it
 /// exits on the unknown flag, so the launch leaves the flag out.
+///
+/// A failed or slow run says nothing about the flag, so it is kept only for a
+/// short time: the launch right after the warm reuses it instead of running
+/// agy again on the runtime thread, and a later pane tries again. A completed
+/// answer is kept for the full TTL.
 fn antigravity_accepts_settings(binary: &Path) -> bool {
-    ANTIGRAVITY_SETTINGS_FLAG.get(file_fingerprint(binary), || {
-        run_antigravity(binary, "--help", ANTIGRAVITY_MODELS_TIMEOUT)
-            .is_some_and(|text| help_lists_settings_flag(&text))
-    })
+    antigravity_accepts_settings_with(&ANTIGRAVITY_SETTINGS_FLAG, binary)
+}
+
+fn antigravity_accepts_settings_with(
+    cache: &SharedCheck<FileFingerprint, Option<bool>>,
+    binary: &Path,
+) -> bool {
+    cache
+        .get_keeping(
+            file_fingerprint(binary),
+            || {
+                (0..ANTIGRAVITY_HELP_ATTEMPTS).find_map(|_| {
+                    run_antigravity(binary, "--help", ANTIGRAVITY_HELP_TIMEOUT)
+                        .map(|text| help_lists_settings_flag(&text))
+                })
+            },
+            |answer| {
+                if answer.is_some() {
+                    ANTIGRAVITY_MODELS_TTL
+                } else {
+                    ANTIGRAVITY_HELP_FAILURE_TTL
+                }
+            },
+        )
+        .unwrap_or(false)
 }
 
 fn help_lists_settings_flag(text: &str) -> bool {
@@ -779,12 +821,24 @@ fn help_lists_settings_flag(text: &str) -> bool {
         .any(|word| word == "--settings")
 }
 
+/// The directory agy runs its checks in. The temporary directory can be
+/// missing, and a spawn in a missing directory fails before agy starts.
+fn antigravity_working_directory() -> PathBuf {
+    let temporary = env::temp_dir();
+    if temporary.is_dir() {
+        return temporary;
+    }
+    home_directory()
+        .filter(|home| home.is_dir())
+        .unwrap_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR_STR))
+}
+
 /// The stdout of `agy <argument>`, or `None` when it fails or is slow.
 fn run_antigravity(binary: &Path, argument: &str, timeout: Duration) -> Option<String> {
     let mut command = Command::new(binary);
     command
         .arg(argument)
-        .current_dir(env::temp_dir())
+        .current_dir(antigravity_working_directory())
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1839,6 +1893,70 @@ printf 'gemini-helium\ngemini-4-neon\n'"#,
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 
+    #[cfg(unix)]
+    fn agy_failing_help_times(directory: &TestDirectory, failures: usize) -> PathBuf {
+        let counter = directory.path.join("help-runs");
+        fake_agy(
+            directory,
+            &format!(
+                r#"[ "$1" = --help ] || exit 2
+echo run >> '{counter}'
+runs=$(wc -l < '{counter}')
+[ "$runs" -gt {failures} ] || exit 1
+echo '  --settings string   Override settings'"#,
+                counter = counter.display(),
+            ),
+        )
+    }
+
+    #[cfg(unix)]
+    fn agy_help_runs(directory: &TestDirectory) -> usize {
+        fs::read_to_string(directory.path.join("help-runs")).map_or(0, |runs| runs.lines().count())
+    }
+
+    #[cfg(unix)]
+    fn settings_cache() -> SharedCheck<FileFingerprint, Option<bool>> {
+        SharedCheck::new(ANTIGRAVITY_MODELS_TTL)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_help_check_retries_a_failed_run() {
+        let directory = TestDirectory::new("agy-help-retry");
+        let program = agy_failing_help_times(&directory, 1);
+        assert!(antigravity_accepts_settings_with(
+            &settings_cache(),
+            &program
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_help_check_runs_once_between_the_warm_and_the_launch_when_it_fails() {
+        let directory = TestDirectory::new("agy-help-failure");
+        let program = agy_failing_help_times(&directory, usize::MAX);
+        let cache = settings_cache();
+        assert!(!antigravity_accepts_settings_with(&cache, &program));
+        assert!(!antigravity_accepts_settings_with(&cache, &program));
+        assert_eq!(agy_help_runs(&directory), ANTIGRAVITY_HELP_ATTEMPTS);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_help_check_remembers_a_completed_answer() {
+        let directory = TestDirectory::new("agy-help-answer");
+        let program = agy_failing_help_times(&directory, 0);
+        let cache = settings_cache();
+        assert!(antigravity_accepts_settings_with(&cache, &program));
+        assert!(antigravity_accepts_settings_with(&cache, &program));
+        assert_eq!(agy_help_runs(&directory), 1);
+    }
+
+    #[test]
+    fn agy_checks_run_in_a_directory_that_exists() {
+        assert!(antigravity_working_directory().is_dir());
+    }
+
     #[test]
     fn gemini_uses_the_documented_interactive_prompt_flag() {
         assert_eq!(
@@ -2534,6 +2652,37 @@ printf 'gemini-helium\ngemini-4-neon\n'"#,
             .iter()
             .any(|arg| arg == "--conversation=ec33ebf9-0cba-4100-8142-c61503f6c587"));
         assert!(captures_antigravity_conversation(&resumed));
+    }
+
+    #[cfg(unix)]
+    fn reports_status(spec: &LaunchSpec) -> bool {
+        spec.env
+            .iter()
+            .any(|(name, value)| name == ANTIGRAVITY_STATUS_ENV && value == "on")
+    }
+
+    // Agent status reads the OSC 7501 reports of agy, which agy writes only
+    // with the variable set (or to a terminal that answers its probe).
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_pane_launch_turns_on_status_reports_with_agent_status() {
+        assert!(reports_status(&antigravity_pane_spec(None, true, true)));
+        // agy without `--settings` still reports its state.
+        assert!(reports_status(&antigravity_pane_spec(None, true, false)));
+        assert!(!reports_status(&antigravity_pane_spec(None, false, true)));
+        let gemini = google_interactive_spec(
+            GoogleCli::Gemini,
+            PathBuf::from("/tmp/gemini"),
+            GooglePaneLaunch {
+                permission_mode: CanonicalMode::Ask,
+                resume_cli_session_id: None,
+                model: None,
+                session_id: "pane-gemini-test",
+                agent_status: true,
+            },
+            |_| true,
+        );
+        assert!(!reports_status(&gemini));
     }
 
     #[cfg(unix)]
