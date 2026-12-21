@@ -3094,6 +3094,7 @@ function App() {
   );
   const [tabCloseError, setTabCloseError] = useState<string | null>(null);
   const [resumeIdNotice, setResumeIdNotice] = useState(false);
+  const [resumeUncapturedNotice, setResumeUncapturedNotice] = useState(false);
 
   // Stops the processes of an owner that has no mounted panel: the shells
   // of a hidden chat tab or shell tab, or every session before a delete.
@@ -4606,6 +4607,19 @@ function App() {
       if (disposed) cleanup();
       else unlisten = cleanup;
     }).catch((error) => console.error("Resume notice subscription failed", error));
+    return () => { disposed = true; unlisten?.(); };
+  }, []);
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
+    // An agy launch that could not confirm --settings does not save its
+    // conversation id, so the tab may not come back after Halv reopens.
+    void ipc.events.listen<{ sessionId: string }>("agent-resume-uncaptured", () => {
+      if (!disposed) setResumeUncapturedNotice(true);
+    }).then((cleanup) => {
+      if (disposed) cleanup();
+      else unlisten = cleanup;
+    }).catch((error) => console.error("Resume uncaptured subscription failed", error));
     return () => { disposed = true; unlisten?.(); };
   }, []);
   useEffect(() => {
@@ -14168,6 +14182,23 @@ function App() {
                 aria-label={t("Dismiss")}
                 className="-my-[5px] -mr-[5px] inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded text-content-secondary hover:text-content-primary"
                 onClick={() => setResumeIdNotice(false)}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+
+          {resumeUncapturedNotice ? (
+            <div
+              className="mt-3 flex items-start gap-2 rounded-md border border-accent/25 bg-accent/10 px-3 py-2 text-xs text-content-secondary"
+              role="status"
+            >
+              <span className="min-w-0 flex-1">{t("Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.")}</span>
+              <button
+                aria-label={t("Dismiss")}
+                className="-my-[5px] -mr-[5px] inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded text-content-secondary hover:text-content-primary"
+                onClick={() => setResumeUncapturedNotice(false)}
                 type="button"
               >
                 ×

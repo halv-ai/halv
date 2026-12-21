@@ -216,3 +216,21 @@ test("a launch failure preserves the saved conversation for retry", async ({ pag
   const allCalls = await page.evaluate(() => (window as unknown as { __harnessTerminalCreateRequests: string[] }).__harnessTerminalCreateRequests);
   expect(allCalls).toEqual([failedCalls[0], failedCalls[0]]);
 });
+
+test("the saved terminal card is translated in pt-BR", async ({ page }, testInfo) => {
+  await saveGoogleTerminal(page, "antigravity");
+
+  await page.reload();
+  await openFixtureConversation(page);
+  const card = page.locator(".terminal-exit-card");
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  await page.evaluate(async () => {
+    const path = "/src/i18n/runtime.tsx";
+    const { setActiveLocale } = await import(path) as typeof import("../../src/i18n/runtime.tsx");
+    setActiveLocale("pt-BR");
+  });
+  await expect(card.getByText("Terminal salvo", { exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Retomar", exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Começar do zero", exact: true })).toBeVisible();
+  await card.screenshot({ path: testInfo.outputPath("saved-terminal-card-pt-BR.png") });
+});

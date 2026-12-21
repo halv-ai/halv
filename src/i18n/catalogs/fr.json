@@ -143,6 +143,7 @@
   "Anthropic API": "Anthropic API",
   "Anthropic API key": "Anthropic API key",
   "Antigravity could not resume the saved conversation because its id is not valid. A new conversation was opened.": "Antigravity n’a pas pu reprendre la conversation enregistrée, car son identifiant n’est pas valide. Une nouvelle conversation a été ouverte.",
+  "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.": "Antigravity s'est ouvert sans enregistrer sa conversation : cet onglet risque de ne pas reprendre quand vous rouvrirez Halv.",
   "App health": "État de l’app",
   "App updates, the proxy, and savings data.": "Mises à jour de l’app, proxy et données d’économies.",
   "App: {version} · platform {platform}": "App: {version} · platform {platform}",

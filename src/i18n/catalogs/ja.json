@@ -143,6 +143,7 @@
   "Anthropic API": "Anthropic API",
   "Anthropic API key": "Anthropic API key",
   "Antigravity could not resume the saved conversation because its id is not valid. A new conversation was opened.": "保存された会話の ID が無効なため、Antigravity は会話を再開できませんでした。新しい会話を開きました。",
+  "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.": "Antigravity は会話を保存せずに開いたため、Halv を再び開いたときにこのタブが再開されない場合があります。",
   "App health": "アプリの状態",
   "App updates, the proxy, and savings data.": "アプリのアップデート、プロキシ、節約データ。",
   "App: {version} · platform {platform}": "App: {version} · platform {platform}",
