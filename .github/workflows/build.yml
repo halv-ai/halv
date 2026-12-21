@@ -17,6 +17,16 @@ env:
   # GITHUB_TOKEN.
   RELEASE_REPOSITORY: ${{ github.repository }}
   RELEASE_NOTES: |
+    ## 1.12.0
+    - Antigravity tabs now show what agy is doing. A tab no longer stays on Working while agy waits at its prompt, and it shows when agy needs you to sign in, finished its turn or failed. Before, Halv guessed from the terminal title.
+    - If Halv opens Antigravity without being able to save its conversation, such as when the agy check fails or is slow, the tab now shows a notice that it may not resume after you reopen Halv, which you can dismiss. The notice shows only in the conversation of that tab. Before, the conversation was lost without a word.
+    - A slow or failing agy check no longer runs again every time you open a tab: Halv keeps the answer for a short time, so new Antigravity tabs open without waiting for it.
+    - The saved terminal card (Saved terminal, Resume, Start fresh, Resuming, Resume failed and Terminal failed), the read-only history message and the pane close labels are now translated in all nine other languages. Before, they were in English.
+    - Labs: an ACP agent conversation now resumes the agent's own session after you reopen Halv, when the agent supports it. If it cannot restore the session, Halv starts a new one and tells you the context was reset.
+    - Labs: the conversation of an ACP agent shows its tool calls, plan and thoughts as cards, with file changes as diffs.
+    - Labs: the composer shows the session modes an ACP agent offers, and you can switch between them.
+    - Labs: ACP agents get the Halv savings tools, and their model traffic goes through the Halv Engine savings proxy when the Engine is on.
+
     ## 1.11.0
     - In a project you have not marked as trusted, a conversation with no access chosen for it or for its project now starts in Ask first, and the composer shows Ask first. Before, the composer could show Auto while the chat already ran in Ask first, and agent terminals started in Auto or with your global default. A Read-only default still applies to the composer and agent terminals.
     - Opening a conversation now shows the access it really has, such as a locked Read-only, also when it was changed while another conversation was open.
