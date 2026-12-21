@@ -505,6 +505,13 @@ import { applyUiFontSize, readUiFontSize } from "./uiFontSize";
 import { heldQueuesToSave, parseHeldQueue } from "./heldQueue";
 import { browserDraftStashStorage, draftStashScope, writeDraftStash } from "./draftStash";
 import {
+  addNoticeSession,
+  AGENT_RESUME_ID_IGNORED_EVENT,
+  AGENT_RESUME_UNCAPTURED_EVENT,
+  noticeSessionsInView,
+  subscribeSessionNotice,
+} from "./agentResumeNotices";
+import {
   readAgentAccounts,
   readFocusRefresh,
   readModelInputs,
@@ -3094,7 +3101,9 @@ function App() {
   );
   const [tabCloseError, setTabCloseError] = useState<string | null>(null);
   const [resumeIdNotice, setResumeIdNotice] = useState(false);
-  const [resumeUncapturedNotice, setResumeUncapturedNotice] = useState(false);
+  // Agent sessions whose agy launch could not save its conversation id.
+  const [resumeUncapturedSessions, setResumeUncapturedSessions] =
+    useState<readonly string[]>([]);
 
   // Stops the processes of an owner that has no mounted panel: the shells
   // of a hidden chat tab or shell tab, or every session before a delete.
@@ -4414,6 +4423,16 @@ function App() {
     [agentSessionsState.entries, currentConversationId, featureFlags.acpProvider],
   );
   const acpComposerSessionId = acpComposer?.sessionId ?? null;
+  // The "may not resume" notice names "this tab", so it shows only in the
+  // conversation of the agy pane that could not save its id.
+  const resumeUncapturedInView = noticeSessionsInView(
+    resumeUncapturedSessions,
+    (sessionId) =>
+      agentSessionsState.entries.find((entry) => entry.session.id === sessionId)
+        ?.session.conversationId ??
+      terminalSessions.find((session) => session.id === sessionId)?.conversationId,
+    currentConversationId,
+  );
   // The composer shows the mode the agent reports back, so nothing changes
   // here until the agent accepts.
   const changeAcpMode = useCallback(
@@ -4596,32 +4615,22 @@ function App() {
       unlisten?.();
     };
   }, [refreshTerminalSessions]);
-  useEffect(() => {
-    let disposed = false;
-    let unlisten: UnlistenFn | undefined;
-    // An agy launch whose saved conversation id is not valid opens a new
-    // conversation, so the user hears it instead of losing the history unseen.
-    void ipc.events.listen<{ sessionId: string }>("agent-resume-id-ignored", () => {
-      if (!disposed) setResumeIdNotice(true);
-    }).then((cleanup) => {
-      if (disposed) cleanup();
-      else unlisten = cleanup;
-    }).catch((error) => console.error("Resume notice subscription failed", error));
-    return () => { disposed = true; unlisten?.(); };
-  }, []);
-  useEffect(() => {
-    let disposed = false;
-    let unlisten: UnlistenFn | undefined;
-    // An agy launch that could not confirm --settings does not save its
-    // conversation id, so the tab may not come back after Halv reopens.
-    void ipc.events.listen<{ sessionId: string }>("agent-resume-uncaptured", () => {
-      if (!disposed) setResumeUncapturedNotice(true);
-    }).then((cleanup) => {
-      if (disposed) cleanup();
-      else unlisten = cleanup;
-    }).catch((error) => console.error("Resume uncaptured subscription failed", error));
-    return () => { disposed = true; unlisten?.(); };
-  }, []);
+  // An agy launch whose saved conversation id is not valid opens a new
+  // conversation, so the user hears it instead of losing the history unseen.
+  useEffect(() => subscribeSessionNotice(
+    ipc.events.listen,
+    AGENT_RESUME_ID_IGNORED_EVENT,
+    () => setResumeIdNotice(true),
+    (error) => console.error("Resume notice subscription failed", error),
+  ), []);
+  // An agy launch that could not confirm --settings does not save its
+  // conversation id, so the tab may not come back after Halv reopens.
+  useEffect(() => subscribeSessionNotice(
+    ipc.events.listen,
+    AGENT_RESUME_UNCAPTURED_EVENT,
+    (sessionId) => setResumeUncapturedSessions((current) => addNoticeSession(current, sessionId)),
+    (error) => console.error("Resume uncaptured subscription failed", error),
+  ), []);
   useEffect(() => {
     let disposed = false;
     let unlisten: UnlistenFn | undefined;
@@ -14189,7 +14198,7 @@ function App() {
             </div>
           ) : null}
 
-          {resumeUncapturedNotice ? (
+          {resumeUncapturedInView.length > 0 ? (
             <div
               className="mt-3 flex items-start gap-2 rounded-md border border-accent/25 bg-accent/10 px-3 py-2 text-xs text-content-secondary"
               role="status"
@@ -14198,7 +14207,8 @@ function App() {
               <button
                 aria-label={t("Dismiss")}
                 className="-my-[5px] -mr-[5px] inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded text-content-secondary hover:text-content-primary"
-                onClick={() => setResumeUncapturedNotice(false)}
+                onClick={() => setResumeUncapturedSessions((current) =>
+                  current.filter((sessionId) => !resumeUncapturedInView.includes(sessionId)))}
                 type="button"
               >
                 ×
