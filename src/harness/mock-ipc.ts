@@ -664,7 +664,8 @@ function createHarnessRuntime(selection: HarnessSelection) {
 }
 
 // A spec can pin a conversation's access before the app loads, as a guided
-// task pins its conversation read-only (#832).
+// task pins its conversation read-only (#832), and set a project's trust
+// with no stored project policy.
 function applyHarnessApprovalPolicies(state: HarnessFixtureState) {
   if (typeof window === "undefined") return;
   const policies = (
@@ -672,6 +673,21 @@ function applyHarnessApprovalPolicies(state: HarnessFixtureState) {
       __harnessConversationApprovalPolicies?: Record<string, unknown>;
     }
   ).__harnessConversationApprovalPolicies;
+  const projectTrust = (
+    window as Window & {
+      __harnessProjectTrust?: Record<string, "trusted" | "untrusted" | null>;
+    }
+  ).__harnessProjectTrust;
+  if (projectTrust) {
+    for (const project of state.projects) {
+      if (!Object.prototype.hasOwnProperty.call(projectTrust, String(project.id))) continue;
+      project.trustLevel = projectTrust[String(project.id)];
+      project.approvalPolicy = null;
+      for (const conversation of state.conversations) {
+        if (conversation.projectId === project.id) conversation.projectTrustLevel = project.trustLevel;
+      }
+    }
+  }
   if (!policies) return;
   for (const conversation of state.conversations) {
     if (Object.prototype.hasOwnProperty.call(policies, conversation.id)) {

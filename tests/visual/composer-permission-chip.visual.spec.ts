@@ -192,6 +192,66 @@ test("a read-only guided conversation shows its access locked", async ({ page })
   ).toBeVisible();
 });
 
+test("a read-only access stored outside the view shows when the conversation opens", async ({ page }, testInfo) => {
+  await openHarness(page);
+  await conversationRow(page, "Audit agent refactor").click();
+  await expect(accessChip(page)).toHaveAccessibleName("Agent access: Ask first");
+
+  // The backend applies the stored policy, so the composer must show it,
+  // not the mode picked last in this view.
+  await invoke(page, "storage_set_conversation_approval_policy", {
+    conversationId: "audit-proxy",
+    policy: "read_only",
+  });
+  await conversationRow(page, "Proxy restart investigation").click();
+  const chip = accessChip(page);
+  await expect(chip).toHaveAccessibleName("Agent access: Read-only");
+  await expect(chip).toHaveAttribute("data-access-mode", "locked");
+  const target = page.locator("button[data-access-mode]").locator("xpath=ancestor::*[.//textarea][1]");
+  await target.screenshot({ path: testInfo.outputPath("composer-stored-read-only-en.png") });
+  await page.evaluate(async () => {
+    const path = "/src/i18n/runtime.tsx";
+    const { setActiveLocale } = await import(path) as typeof import("../../src/i18n/runtime.tsx");
+    setActiveLocale("pt-BR");
+  });
+  await expect(page.locator("button[data-access-mode]")).toHaveAccessibleName("Acesso do agente: Somente leitura");
+  await target.screenshot({ path: testInfo.outputPath("composer-stored-read-only-pt-BR.png") });
+});
+
+for (const trust of [null, "untrusted"] as const) {
+  test(`a project with trust ${trust ?? "never set"} shows the Ask access the backend applies`, async ({ page }, testInfo) => {
+    await page.addInitScript((trustLevel) => {
+      const harness = window as Window & {
+        __harnessConversationApprovalPolicies?: Record<string, string | null>;
+        __harnessProjectTrust?: Record<string, string | null>;
+      };
+      harness.__harnessProjectTrust = { "1": trustLevel };
+      harness.__harnessConversationApprovalPolicies = { "audit-proxy": null };
+    }, trust);
+    await openHarness(page);
+    await conversationRow(page, "Proxy restart investigation").click();
+    // Without a stored policy the backend runs a project that is not
+    // trusted in Ask; Auto here would promise commands it then declines.
+    const chip = accessChip(page);
+    await expect(chip).toHaveAccessibleName("Agent access: Ask first");
+    await expect(chip).toHaveAttribute("data-access-mode", "ask");
+    expect(await defaultApprovalPolicy(page)).toBeNull();
+    if (trust === null) {
+      // The composer box, found from the chip so it holds in any locale.
+      const target = page.locator("button[data-access-mode]").locator("xpath=ancestor::*[.//textarea][1]");
+      await target.screenshot({ path: testInfo.outputPath("composer-trust-unset-en.png") });
+      await page.evaluate(async () => {
+        const path = "/src/i18n/runtime.tsx";
+        const { setActiveLocale } = await import(path) as typeof import("../../src/i18n/runtime.tsx");
+        setActiveLocale("pt-BR");
+      });
+      const translated = page.locator("button[data-access-mode]");
+      await expect(translated).toHaveAccessibleName("Acesso do agente: Perguntar primeiro");
+      await target.screenshot({ path: testInfo.outputPath("composer-trust-unset-pt-BR.png") });
+    }
+  });
+}
+
 test("without the sandbox, Agent access is disabled with the reason", async ({ page }) => {
   const reason = "Sandbox unavailable: bubblewrap is not installed.";
   await page.addInitScript((message) => {

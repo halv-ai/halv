@@ -69,17 +69,13 @@ export function effectivePolicy(
   if (stored) {
     return stored;
   }
-  if (
-    globalDefault &&
-    trustLevel !== "trusted" &&
-    (globalDefault === "skip_all" || globalDefault === "never")
-  ) {
-    return "on_request";
+  if (trustLevel === "trusted") {
+    return globalDefault ?? "on_request";
   }
-  if (globalDefault) {
-    return globalDefault;
-  }
-  return "on_request";
+  // Mirrors ApprovalPolicy::from_storage in Rust: a project that is not
+  // trusted, or whose trust was never set, runs in Ask whatever the global
+  // default says. Only a stricter read-only default stays.
+  return globalDefault === "read_only" ? "read_only" : "ask";
 }
 
 export function chatModeLabel(mode: ChatMode) {
