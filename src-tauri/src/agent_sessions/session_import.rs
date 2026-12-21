@@ -24,6 +24,51 @@ const CODEX_PEEK_BYTES: u64 = 1024 * 1024;
 const CODEX_MAX_DIRECTORY_DEPTH: usize = 4;
 const TITLE_CHARACTERS: usize = 80;
 
+/// The work that makes the list slow. Tests count it, so the speed of the
+/// list is checked without a clock that a busy machine slows down.
+#[derive(Clone, Copy)]
+enum ReadWork {
+    FileOpened,
+    LineParsed,
+    PathResolved,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ReadWorkCount {
+    files_opened: usize,
+    lines_parsed: usize,
+    paths_resolved: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    static READ_WORK: std::cell::Cell<ReadWorkCount> =
+        const {
+            std::cell::Cell::new(ReadWorkCount {
+                files_opened: 0,
+                lines_parsed: 0,
+                paths_resolved: 0,
+            })
+        };
+}
+
+/// Outside tests, the function does nothing.
+fn count(work: ReadWork) {
+    #[cfg(test)]
+    READ_WORK.with(|count| {
+        let mut current = count.get();
+        match work {
+            ReadWork::FileOpened => current.files_opened += 1,
+            ReadWork::LineParsed => current.lines_parsed += 1,
+            ReadWork::PathResolved => current.paths_resolved += 1,
+        }
+        count.set(current);
+    });
+    #[cfg(not(test))]
+    let _ = work;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ImportAgent {
@@ -167,6 +212,7 @@ struct ProjectDirectory<'a> {
 
 impl<'a> ProjectDirectory<'a> {
     fn new(path: &'a Path) -> Self {
+        count(ReadWork::PathResolved);
         Self {
             path,
             real: fs::canonicalize(path).ok(),
@@ -180,6 +226,7 @@ impl<'a> ProjectDirectory<'a> {
         }
         let matches = Path::new(recorded) == self.path
             || self.real.as_deref().is_some_and(|real| {
+                count(ReadWork::PathResolved);
                 fs::canonicalize(recorded).is_ok_and(|recorded| recorded == real)
             });
         self.matches.insert(recorded.to_string(), matches);
@@ -258,6 +305,7 @@ struct SessionHeader {
 /// a JSON object.
 fn read_claude(path: &Path) -> Option<SessionHeader> {
     let file = File::open(path).ok()?;
+    count(ReadWork::FileOpened);
     let reader = BufReader::new(file.take(CLAUDE_PEEK_BYTES));
     let mut header = SessionHeader::default();
     let mut recognized = false;
@@ -265,6 +313,7 @@ fn read_claude(path: &Path) -> Option<SessionHeader> {
         let Ok(line) = line else {
             break;
         };
+        count(ReadWork::LineParsed);
         let Ok(value) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
@@ -440,7 +489,9 @@ type RolloutLines = std::io::Split<BufReader<std::io::Take<File>>>;
 
 fn read_codex_meta(path: &Path) -> Option<(RolloutLines, SessionHeader)> {
     let file = File::open(path).ok()?;
+    count(ReadWork::FileOpened);
     let mut lines = BufReader::new(file.take(CODEX_PEEK_BYTES)).split(b'\n');
+    count(ReadWork::LineParsed);
     let first = serde_json::from_slice::<Value>(&lines.next()?.ok()?).ok()?;
     let payload = first.get("payload")?;
     let cwd = payload.get("cwd").and_then(Value::as_str)?;
@@ -462,6 +513,7 @@ fn read_codex_prompt(lines: RolloutLines, mut header: SessionHeader) -> SessionH
         let Ok(line) = line else {
             break;
         };
+        count(ReadWork::LineParsed);
         let Ok(value) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
@@ -544,6 +596,12 @@ mod tests {
                 "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}
             })
             .to_string(),
+            // The reply after the prompt is not read.
+            serde_json::json!({
+                "type": "assistant", "cwd": cwd,
+                "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}]}
+            })
+            .to_string(),
         ]
     }
 
@@ -564,6 +622,11 @@ mod tests {
             serde_json::json!({
                 "type": "event_msg",
                 "payload": {"type": "user_message", "message": prompt}
+            })
+            .to_string(),
+            serde_json::json!({
+                "type": "event_msg",
+                "payload": {"type": "agent_message", "message": "Done."}
             })
             .to_string(),
         ]
@@ -877,8 +940,9 @@ mod tests {
         assert_eq!(title_from("short"), "short");
     }
 
-    #[test]
-    fn lists_500_sessions_in_under_500_ms() {
+    /// 250 Claude and 250 Codex sessions of the project, and 250 Codex
+    /// rollouts of another project in the same tree.
+    fn fixture_with_500_sessions() -> Fixture {
         let fixture = Fixture::new("perf");
         for index in 0..250 {
             fixture.add_claude(
@@ -896,6 +960,52 @@ mod tests {
         for index in 0..250 {
             fixture.add_codex(&fixture.other_project, &uuid(2000 + index), "Elsewhere");
         }
+        fixture
+    }
+
+    /// The list of #200 must stay fast with 500 sessions. A clock limit
+    /// failed on busy CI runners, so the test counts the work instead: each
+    /// file is opened once, read only up to its first prompt (a rollout of
+    /// another project only up to its header line), and each recorded folder
+    /// is resolved once. Reading whole transcripts, or resolving the folder
+    /// of every session, changes these numbers.
+    #[test]
+    fn lists_500_sessions_reading_each_file_once_up_to_its_first_prompt() {
+        let fixture = fixture_with_500_sessions();
+        READ_WORK.with(|work| work.set(ReadWorkCount::default()));
+
+        let list = list_sessions(&fixture.roots, &fixture.project, &HashMap::new());
+
+        assert_eq!(list.sessions.len(), 500);
+        assert_eq!(list.skipped, 0);
+        let mut titles = list
+            .sessions
+            .iter()
+            .filter_map(|session| session.title.clone())
+            .collect::<Vec<_>>();
+        titles.sort();
+        titles.dedup();
+        assert_eq!(titles.len(), 500);
+        assert_eq!(
+            READ_WORK.with(std::cell::Cell::get),
+            ReadWorkCount {
+                // 250 transcripts, 250 rollouts of the project, 250 of another.
+                files_opened: 750,
+                // 3 lines up to the prompt in each file of the project, and
+                // the header line of each rollout of the other project.
+                lines_parsed: 250 * 3 + 250 * 3 + 250,
+                // The project, then the other project's folder once.
+                paths_resolved: 2,
+            }
+        );
+    }
+
+    /// Wall-clock check of the same list, run by hand on a quiet machine:
+    /// `cargo test --release --lib session_import -- --ignored`.
+    #[test]
+    #[ignore = "wall-clock benchmark; CI runners are too noisy for a time limit"]
+    fn lists_500_sessions_in_under_500_ms() {
+        let fixture = fixture_with_500_sessions();
 
         let started = Instant::now();
         let list = list_sessions(&fixture.roots, &fixture.project, &HashMap::new());
