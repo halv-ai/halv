@@ -1686,6 +1686,88 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn stopping_the_session_kills_its_terminals_while_it_still_holds_them() {
+        let base = project("terminal-stop");
+        let (mut state, _late) = terminal_session(&base, CanonicalMode::SkipAll);
+        let id = create(
+            &mut state,
+            json!({"sessionId":"abc","command":"sleep 30 & echo $$ $!; wait"}),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let pids = loop {
+            let output = terminal_call(&mut state, "terminal/output", &id)["result"]["output"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            if output.ends_with('\n') {
+                break output
+                    .split_whitespace()
+                    .map(|pid| pid.parse::<i32>().unwrap())
+                    .collect::<Vec<_>>();
+            }
+            assert!(Instant::now() < deadline, "no output");
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(pids.len(), 2);
+        let session = super::super::tests::gui_session_for_stop_tests(
+            AgentKind::Acp,
+            super::super::SessionLane::Custom { env: Vec::new() },
+            None,
+        );
+        std::mem::swap(&mut *session.adapter_state.lock().unwrap(), &mut state);
+        // Only the stop runs: no request_kill before it, and the session
+        // keeps its state, so the Drop of the state does not kill anything.
+        super::super::stop_managed_child(&session);
+        for pid in pids {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while unsafe { libc::kill(pid, 0) } == 0 {
+                assert!(Instant::now() < deadline, "process {pid} survived the stop");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        assert!(matches!(
+            &*session.adapter_state.lock().unwrap(),
+            AdapterState::Acp(_)
+        ));
+        drop(session);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn terminal_create_is_refused_past_the_cap_until_a_terminal_is_released() {
+        let base = project("terminal-cap");
+        let (mut state, late) = terminal_session(&base, CanonicalMode::SkipAll);
+        let params = json!({"sessionId":"abc","command":"echo hi"});
+        let ids = (0..terminal::MAX_OPEN_TERMINALS)
+            .map(|_| create(&mut state, params.clone()))
+            .collect::<Vec<_>>();
+        let refused = |state: &mut AdapterState| {
+            let (reply, events) = call(state, "terminal/create", params.clone());
+            assert!(events.is_empty(), "{events:?}");
+            assert!(reply.get("result").is_none(), "{reply}");
+            assert_eq!(reply["error"]["code"], INVALID_REQUEST);
+            let message = reply["error"]["message"].as_str().unwrap();
+            assert!(message.contains("8 terminals"), "{message}");
+            assert!(message.contains("terminal/release"), "{message}");
+        };
+        refused(&mut state);
+        // A terminal that exited keeps its place until it is released.
+        let (exit, _) = wait(&mut state, &late, &ids[0]);
+        assert_eq!(exit["exitCode"], 0);
+        refused(&mut state);
+        assert_eq!(
+            terminal_call(&mut state, "terminal/release", &ids[0])["result"],
+            json!({})
+        );
+        let id = create(&mut state, params.clone());
+        assert!(!ids.contains(&id));
+        refused(&mut state);
+        drop(state);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn terminal_create_is_refused_outside_the_project_or_without_approval() {
         let base = project("terminal-refused");
         let marker = base.join("project/ran");

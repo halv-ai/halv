@@ -5,17 +5,19 @@
 //! key, and the terminal supervisor keeps processes alive after Halv quits,
 //! which a session must never do.
 
-use super::{resolve_in_root, FsError, INTERNAL_ERROR, INVALID_PARAMS, RESOURCE_NOT_FOUND};
+use super::{
+    resolve_in_root, FsError, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, RESOURCE_NOT_FOUND,
+};
 use crate::agent_sessions::AgentEvent;
 use crate::exec::{ProcessFamily, SandboxMode, WorkspaceRoots};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::Sender,
         Arc, Mutex,
     },
@@ -33,6 +35,22 @@ pub(in crate::agent_sessions) enum Late {
 
 /// The most output a terminal keeps, whatever outputByteLimit asks.
 const OUTPUT_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// The most terminals a session keeps before terminal/release. A terminal
+/// that exited still counts: it keeps its output until the agent releases it.
+pub(super) const MAX_OPEN_TERMINALS: usize = 8;
+
+/// The card gets the output in pieces of at least this many bytes, or of
+/// what came in `BATCH_DELAY`, whichever comes first.
+const BATCH_BYTES: usize = 8 * 1024;
+const BATCH_DELAY: Duration = Duration::from_millis(50);
+
+/// How long a reader waits for its pipe before it checks whether to stop.
+const READ_POLL: Duration = Duration::from_millis(50);
+
+/// How long the readers may drain the pipes after the command exited. A
+/// process that left the family can hold a pipe open for ever.
+const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(500);
 
 /// Ids are unique in the app, so two sessions of one conversation never
 /// share a command card.
@@ -52,7 +70,31 @@ struct Registry {
 
 struct Terminal {
     family: ProcessFamily,
+    stream: Arc<Stream>,
+}
+
+/// What the readers of a terminal fill.
+struct Stream {
     output: Mutex<Output>,
+    card: Mutex<Card>,
+    /// Tells the readers to stop, whether or not the pipes are closed.
+    stop: AtomicBool,
+    /// The readers still running.
+    readers: AtomicUsize,
+}
+
+/// The output events of a command card. The lock also orders the sends.
+struct Card {
+    id: String,
+    sink: Option<Sender<Late>>,
+    batch: Batch,
+}
+
+/// Output text that waits to be sent to the card.
+#[derive(Default)]
+struct Batch {
+    text: String,
+    since: Option<Instant>,
 }
 
 struct Output {
@@ -103,6 +145,80 @@ fn signal_name(signal: i32) -> String {
         libc::SIGALRM => "SIGALRM".into(),
         libc::SIGTERM => "SIGTERM".into(),
         other => other.to_string(),
+    }
+}
+
+impl Batch {
+    /// Adds text and returns what is due.
+    fn push(&mut self, text: &str, now: Instant) -> Option<String> {
+        if !text.is_empty() {
+            self.since.get_or_insert(now);
+            self.text.push_str(text);
+        }
+        self.due(now)
+    }
+
+    /// The waiting text, once it is big or old enough.
+    fn due(&mut self, now: Instant) -> Option<String> {
+        let ready = self.text.len() >= BATCH_BYTES
+            || self
+                .since
+                .is_some_and(|since| now.saturating_duration_since(since) >= BATCH_DELAY);
+        if ready {
+            self.take()
+        } else {
+            None
+        }
+    }
+
+    /// All the waiting text.
+    fn take(&mut self) -> Option<String> {
+        self.since = None;
+        (!self.text.is_empty()).then(|| std::mem::take(&mut self.text))
+    }
+}
+
+impl Card {
+    fn send(&mut self, pick: impl FnOnce(&mut Batch) -> Option<String>) {
+        if let Some(text) = pick(&mut self.batch) {
+            send(
+                &self.sink,
+                Late::Event(AgentEvent::CommandOutput {
+                    call_id: self.id.clone(),
+                    text,
+                }),
+            );
+        }
+    }
+}
+
+impl Stream {
+    fn new(id: String, sink: Option<Sender<Late>>, limit: usize) -> Self {
+        Self {
+            output: Mutex::new(Output {
+                bytes: Vec::new(),
+                limit,
+                truncated: false,
+                exit: None,
+                waiters: Vec::new(),
+            }),
+            card: Mutex::new(Card {
+                id,
+                sink,
+                batch: Batch::default(),
+            }),
+            stop: AtomicBool::new(false),
+            readers: AtomicUsize::new(0),
+        }
+    }
+
+    fn send_due(&self) {
+        let now = Instant::now();
+        self.card.lock().unwrap().send(|batch| batch.due(now));
+    }
+
+    fn send_rest(&self) {
+        self.card.lock().unwrap().send(Batch::take);
     }
 }
 
@@ -308,8 +424,24 @@ impl Terminals {
             std::mem::take(&mut registry.open)
         };
         for terminal in open.into_values() {
-            terminal.kill();
+            terminal.release();
         }
+    }
+
+    /// Refuses a new terminal when the session is closing or full.
+    fn check_room(registry: &Registry) -> Result<(), FsError> {
+        if registry.closed {
+            return Err(error(INTERNAL_ERROR, "The session is closing."));
+        }
+        if registry.open.len() >= MAX_OPEN_TERMINALS {
+            return Err(error(
+                INVALID_REQUEST,
+                format!(
+                    "This session already has {MAX_OPEN_TERMINALS} terminals, the most Halv allows. Release one with terminal/release before creating another."
+                ),
+            ));
+        }
+        Ok(())
     }
 
     fn get(&self, params: &Value) -> Result<Arc<Terminal>, FsError> {
@@ -334,9 +466,7 @@ impl Terminals {
         roots: &WorkspaceRoots,
         switch: &'static AtomicBool,
     ) -> Result<Value, FsError> {
-        if self.registry.lock().unwrap().closed {
-            return Err(error(INTERNAL_ERROR, "The session is closing."));
-        }
+        Self::check_room(&self.registry.lock().unwrap())?;
         let prepare = |command: &mut Command| {
             crate::host_env::apply_to_command(command);
             command
@@ -375,27 +505,23 @@ impl Terminals {
             })?
         };
         let id = format!("halv-term-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
+        let sink = self.sink.lock().unwrap().clone();
         let terminal = Arc::new(Terminal {
             family,
-            output: Mutex::new(Output {
-                bytes: Vec::new(),
-                limit: request.limit,
-                truncated: false,
-                exit: None,
-                waiters: Vec::new(),
-            }),
+            stream: Arc::new(Stream::new(id.clone(), sink.clone(), request.limit)),
         });
         {
+            // Another create may have taken the last place while this one
+            // started its command.
             let mut registry = self.registry.lock().unwrap();
-            if registry.closed {
+            if let Err(refused) = Self::check_room(&registry) {
                 drop(registry);
                 terminal.family.terminate();
                 let _ = child.wait();
-                return Err(error(INTERNAL_ERROR, "The session is closing."));
+                return Err(refused);
             }
             registry.open.insert(id.clone(), terminal.clone());
         }
-        let sink = self.sink.lock().unwrap().clone();
         send(
             &sink,
             Late::Event(AgentEvent::CommandStarted {
@@ -405,18 +531,12 @@ impl Terminals {
             }),
         );
         let pumps = [
-            child
-                .stdout
-                .take()
-                .map(|r| Box::new(r) as Box<dyn Read + Send>),
-            child
-                .stderr
-                .take()
-                .map(|r| Box::new(r) as Box<dyn Read + Send>),
+            child.stdout.take().map(|r| Box::new(r) as Box<dyn Pipe>),
+            child.stderr.take().map(|r| Box::new(r) as Box<dyn Pipe>),
         ]
         .into_iter()
         .flatten()
-        .map(|reader| pump(reader, terminal.clone(), id.clone(), sink.clone()))
+        .map(|reader| pump(reader, terminal.stream.clone()))
         .collect();
         watch(child, terminal, id.clone(), sink, pumps, switch);
         Ok(json!({ "terminalId": id }))
@@ -424,7 +544,7 @@ impl Terminals {
 
     pub(super) fn output(&self, params: &Value) -> Result<Value, FsError> {
         let terminal = self.get(params)?;
-        let output = terminal.output.lock().unwrap();
+        let output = terminal.stream.output.lock().unwrap();
         let mut result = json!({
             "output": String::from_utf8_lossy(&output.bytes),
             "truncated": output.truncated,
@@ -442,7 +562,7 @@ impl Terminals {
         request_id: &Value,
     ) -> Result<Option<Value>, FsError> {
         let terminal = self.get(params)?;
-        let mut output = terminal.output.lock().unwrap();
+        let mut output = terminal.stream.output.lock().unwrap();
         match &output.exit {
             Some(exit) => Ok(Some(exit.to_json())),
             None => {
@@ -461,7 +581,7 @@ impl Terminals {
         let terminal = self.get(params)?;
         let id = params["terminalId"].as_str().unwrap_or_default();
         self.registry.lock().unwrap().open.remove(id);
-        terminal.kill();
+        terminal.release();
         Ok(json!({}))
     }
 }
@@ -469,47 +589,121 @@ impl Terminals {
 impl Terminal {
     fn kill(&self) {
         // After the exit the process id may belong to another process.
-        if self.output.lock().unwrap().exit.is_none() {
+        if self.stream.output.lock().unwrap().exit.is_none() {
             self.family.terminate();
+        }
+    }
+
+    /// Kills the command and stops reading its output, even when a process
+    /// outside the family still holds a pipe open.
+    fn release(&self) {
+        self.stream.stop.store(true, Ordering::SeqCst);
+        self.kill();
+    }
+}
+
+/// A pipe of the command that a reader can wait on without blocking for ever.
+trait Pipe: Read + Send {
+    /// Whether a read would return at once. False when `timeout` passed first.
+    fn ready(&self, timeout: Duration) -> io::Result<bool>;
+}
+
+#[cfg(unix)]
+impl<T: Read + Send + std::os::fd::AsRawFd> Pipe for T {
+    fn ready(&self, timeout: Duration) -> io::Result<bool> {
+        let mut poll = libc::pollfd {
+            fd: self.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let millis = libc::c_int::try_from(timeout.as_millis()).unwrap_or(libc::c_int::MAX);
+        // SAFETY: `poll` points to one pollfd that lives for the call.
+        match unsafe { libc::poll(&mut poll, 1, millis) } {
+            0 => Ok(false),
+            n if n > 0 => Ok(true),
+            _ => {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    Ok(false)
+                } else {
+                    Err(error)
+                }
+            }
         }
     }
 }
 
-fn pump(
-    mut reader: Box<dyn Read + Send>,
-    terminal: Arc<Terminal>,
-    id: String,
-    sink: Option<Sender<Late>>,
-) -> thread::JoinHandle<()> {
+#[cfg(windows)]
+impl<T: Read + Send + std::os::windows::io::AsRawHandle> Pipe for T {
+    fn ready(&self, timeout: Duration) -> io::Result<bool> {
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+        // Anonymous pipes cannot be waited on, so this looks at the pipe
+        // until data comes or the time is up.
+        let deadline = Instant::now() + timeout;
+        loop {
+            let mut available = 0u32;
+            // SAFETY: the handle is the open pipe of `self`, and the only
+            // pointer written is `available`, which lives for the call.
+            let ok = unsafe {
+                PeekNamedPipe(
+                    self.as_raw_handle(),
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null_mut(),
+                    &mut available,
+                    std::ptr::null_mut(),
+                )
+            };
+            // A closed or broken pipe is ready too: the read reports it.
+            if ok == 0 || available > 0 {
+                return Ok(true);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Ok(false);
+            }
+            thread::sleep((deadline - now).min(Duration::from_millis(10)));
+        }
+    }
+}
+
+/// Reads a pipe of the command into the terminal output and the card,
+/// until the pipe closes or the stream stops.
+fn pump(mut reader: Box<dyn Pipe>, stream: Arc<Stream>) -> thread::JoinHandle<()> {
+    stream.readers.fetch_add(1, Ordering::SeqCst);
     thread::spawn(move || {
         let mut buffer = [0u8; 8192];
         let mut carry = Vec::new();
-        loop {
-            let read = match reader.read(&mut buffer) {
-                Ok(0) | Err(_) => break,
-                Ok(read) => read,
-            };
-            terminal.output.lock().unwrap().push(&buffer[..read]);
-            let text = decode(&mut carry, &buffer[..read]);
-            if !text.is_empty() {
-                send(
-                    &sink,
-                    Late::Event(AgentEvent::CommandOutput {
-                        call_id: id.clone(),
-                        text,
-                    }),
-                );
+        while !stream.stop.load(Ordering::SeqCst) {
+            match reader.ready(READ_POLL) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(_) => break,
             }
+            let read = match reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            stream.output.lock().unwrap().push(&buffer[..read]);
+            let text = decode(&mut carry, &buffer[..read]);
+            let now = Instant::now();
+            stream
+                .card
+                .lock()
+                .unwrap()
+                .send(|batch| batch.push(&text, now));
         }
         if !carry.is_empty() {
-            send(
-                &sink,
-                Late::Event(AgentEvent::CommandOutput {
-                    call_id: id,
-                    text: String::from_utf8_lossy(&carry).into_owned(),
-                }),
-            );
+            let text = String::from_utf8_lossy(&carry).into_owned();
+            stream
+                .card
+                .lock()
+                .unwrap()
+                .send(|batch| batch.push(&text, Instant::now()));
         }
+        stream.readers.fetch_sub(1, Ordering::SeqCst);
     })
 }
 
@@ -535,6 +729,7 @@ fn watch(
                         switched_off = true;
                         terminal.family.terminate();
                     }
+                    terminal.stream.send_due();
                     thread::sleep(Duration::from_millis(25));
                 }
                 Err(_) => {
@@ -544,19 +739,21 @@ fn watch(
             }
         };
         terminal.family.terminate();
-        // A process outside the group may still hold a pipe open.
-        let deadline = Instant::now() + Duration::from_millis(500);
-        for pump in pumps {
-            while !pump.is_finished() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(5));
-            }
-            if pump.is_finished() {
-                let _ = pump.join();
-            }
+        // A process outside the family may still hold a pipe open. The
+        // readers drain what the command wrote, then stop.
+        let deadline = Instant::now() + DRAIN_AFTER_EXIT;
+        while pumps.iter().any(|pump| !pump.is_finished()) && Instant::now() < deadline {
+            terminal.stream.send_due();
+            thread::sleep(Duration::from_millis(5));
         }
+        terminal.stream.stop.store(true, Ordering::SeqCst);
+        for pump in pumps {
+            let _ = pump.join();
+        }
+        terminal.stream.send_rest();
         let exit = Exit::of(status);
         let (waiters, truncated) = {
-            let mut output = terminal.output.lock().unwrap();
+            let mut output = terminal.stream.output.lock().unwrap();
             output.exit = Some(exit.clone());
             (std::mem::take(&mut output.waiters), output.truncated)
         };
@@ -580,6 +777,214 @@ fn watch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{io::Write, sync::mpsc};
+
+    fn folder(label: &str) -> PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "halv-acp-terminal-{label}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.canonicalize().unwrap()
+    }
+
+    /// Runs `command` in Full access and returns the terminals, what they send
+    /// late and the terminal id.
+    fn run(dir: &Path, command: &str) -> (Terminals, mpsc::Receiver<Late>, String) {
+        static ON: AtomicBool = AtomicBool::new(true);
+        let terminals = Terminals::default();
+        let (sink, late) = mpsc::channel();
+        terminals.set_sink(sink);
+        let request = Request::parse(dir, &json!({ "command": command })).unwrap();
+        let reply = terminals
+            .create(
+                request,
+                SandboxMode::DangerFullAccess,
+                &WorkspaceRoots::for_cwd(dir),
+                &ON,
+            )
+            .unwrap();
+        let id = reply["terminalId"].as_str().unwrap().to_owned();
+        (terminals, late, id)
+    }
+
+    /// The card events of the terminal, up to its end.
+    fn card_events(late: &mpsc::Receiver<Late>) -> Vec<AgentEvent> {
+        let mut events = Vec::new();
+        loop {
+            match late
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the terminal did not finish")
+            {
+                Late::Event(event) => {
+                    let done = matches!(event, AgentEvent::CommandFinished { .. });
+                    events.push(event);
+                    if done {
+                        return events;
+                    }
+                }
+                Late::Reply(reply) => panic!("unexpected reply {reply}"),
+            }
+        }
+    }
+
+    fn outputs(events: &[AgentEvent]) -> Vec<&str> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::CommandOutput { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn batch_sends_after_the_delay_or_the_size_in_order() {
+        let start = Instant::now();
+        let mut batch = Batch::default();
+        assert_eq!(batch.push("a", start), None);
+        assert_eq!(batch.push("", start + Duration::from_millis(10)), None);
+        assert_eq!(batch.push("b", start + Duration::from_millis(49)), None);
+        assert_eq!(batch.due(start + Duration::from_millis(49)), None);
+        assert_eq!(
+            batch.due(start + BATCH_DELAY).as_deref(),
+            Some("ab"),
+            "the delay counts from the first text of the batch"
+        );
+        assert_eq!(batch.due(start + Duration::from_secs(1)), None);
+        let later = start + Duration::from_secs(2);
+        assert_eq!(batch.push("c", later), None);
+        let big = "x".repeat(BATCH_BYTES);
+        assert_eq!(
+            batch.push(&big, later).as_deref(),
+            Some(format!("c{big}").as_str())
+        );
+        assert_eq!(batch.push("d", later), None);
+        assert_eq!(batch.take().as_deref(), Some("d"));
+        assert_eq!(batch.take(), None);
+    }
+
+    #[test]
+    fn a_reader_stops_while_the_pipe_is_still_open() {
+        let (reader, mut writer) = io::pipe().unwrap();
+        let (sink, late) = mpsc::channel();
+        let stream = Arc::new(Stream::new("t".into(), Some(sink), 1024));
+        let handle = pump(Box::new(reader), stream.clone());
+        writer.write_all(b"one ").unwrap();
+        writer.write_all(b"two").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while stream.output.lock().unwrap().bytes != b"one two" {
+            assert!(Instant::now() < deadline, "the reader read nothing");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(stream.readers.load(Ordering::SeqCst), 1);
+        // The writer stays open, as with a process that left the family.
+        stream.stop.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !handle.is_finished() {
+            assert!(Instant::now() < deadline, "the reader outlived its stop");
+            thread::sleep(Duration::from_millis(5));
+        }
+        handle.join().unwrap();
+        assert_eq!(stream.readers.load(Ordering::SeqCst), 0);
+        stream.send_rest();
+        drop(stream);
+        let sent = late
+            .try_iter()
+            .map(|late| match late {
+                Late::Event(AgentEvent::CommandOutput { text, .. }) => text,
+                other => panic!("{other:?}"),
+            })
+            .collect::<String>();
+        assert_eq!(sent, "one two");
+        drop(writer);
+    }
+
+    #[test]
+    fn fast_output_reaches_the_card_whole_in_few_events() {
+        let dir = folder("batch");
+        #[cfg(unix)]
+        let command = "i=0; while [ $i -lt 3000 ]; do echo $i; i=$((i+1)); done";
+        #[cfg(windows)]
+        let command = "for /L %i in (0,1,2999) do @echo %i";
+        let started = Instant::now();
+        let (_terminals, late, _) = run(&dir, command);
+        let events = card_events(&late);
+        let elapsed = started.elapsed();
+        let expected = (0..3000).map(|i| format!("{i}\n")).collect::<String>();
+        let texts = outputs(&events);
+        assert_eq!(texts.concat().replace("\r\n", "\n"), expected);
+        // Each event holds BATCH_BYTES or what came in BATCH_DELAY, plus the
+        // rest at the end.
+        let most = usize::try_from(elapsed.as_millis() / BATCH_DELAY.as_millis()).unwrap()
+            + texts.concat().len() / BATCH_BYTES
+            + 2;
+        assert!(
+            texts.len() <= most,
+            "{} output events in {elapsed:?}, at most {most}",
+            texts.len()
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn readers_end_with_the_command_when_an_escaped_process_holds_the_pipe() {
+        let dir = folder("escape");
+        // The python process leaves the process group, keeps the pipes and
+        // outlives the command.
+        let (terminals, late, id) = run(
+            &dir,
+            "python3 -c 'import os, time; os.setsid(); open(\"ready\", \"w\").close(); time.sleep(30)' & \
+             while [ ! -e ready ]; do sleep 0.05; done; echo $!",
+        );
+        let terminal = terminals.get(&json!({ "terminalId": id })).unwrap();
+        let started = Instant::now();
+        let events = card_events(&late);
+        let pid = outputs(&events).concat().trim().parse::<i32>().unwrap();
+        let escaped = unsafe { libc::kill(pid, 0) } == 0;
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        assert!(escaped, "process {pid} did not outlive the command");
+        assert!(matches!(
+            events.last(),
+            Some(AgentEvent::CommandFinished {
+                exit_code: Some(0),
+                ..
+            })
+        ));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(terminal.stream.readers.load(Ordering::SeqCst), 0);
+        terminals.release(&json!({ "terminalId": id })).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn release_stops_the_readers_of_a_running_command() {
+        let dir = folder("release");
+        let (terminals, late, id) = run(&dir, "echo started; sleep 30");
+        let terminal = terminals.get(&json!({ "terminalId": id })).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while terminal.stream.output.lock().unwrap().bytes != b"started\n" {
+            assert!(Instant::now() < deadline, "no output");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(terminal.stream.readers.load(Ordering::SeqCst), 2);
+        terminals.release(&json!({ "terminalId": id })).unwrap();
+        assert!(terminals.get(&json!({ "terminalId": id })).is_err());
+        let events = card_events(&late);
+        assert_eq!(outputs(&events).concat(), "started\n");
+        assert_eq!(terminal.stream.readers.load(Ordering::SeqCst), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn output_keeps_the_end_from_a_character() {
