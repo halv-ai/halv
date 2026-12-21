@@ -124,7 +124,12 @@ impl AcpAdapter {
         Ok((program, args))
     }
 
-    fn spawn(&self, cwd: &Path, state: &mut State) -> AgentSessionResult<AdapterProcess> {
+    fn spawn(
+        &self,
+        cwd: &Path,
+        state: &mut State,
+        route: Option<SavingsRoute<'_>>,
+    ) -> AgentSessionResult<AdapterProcess> {
         let (program, args) = self.command()?;
         let launch = cli_binary::launch_for(&program);
         // Windows implicitly runs unresolved batch files through cmd.exe.
@@ -140,6 +145,9 @@ impl AcpAdapter {
         crate::process::hide_console(&mut command);
         crate::exec::configure_process_group(&mut command);
         crate::host_env::apply_to_command(&mut command);
+        if let Some(route) = route {
+            route.apply(&mut command, |name| env::var(name).ok());
+        }
         let child = command
             .args(args)
             .current_dir(cwd)
@@ -173,6 +181,71 @@ impl AcpAdapter {
         }
         Ok(process)
     }
+}
+
+/// The Halv Engine port and session prefix of an ACP agent. There is none
+/// while the engine is off, and the agent then keeps its environment as is.
+#[derive(Clone, Copy)]
+struct SavingsRoute<'a> {
+    port: u16,
+    project: &'a str,
+    claude_subscription_proxy: bool,
+}
+
+const OPENAI_DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+
+impl SavingsRoute<'_> {
+    /// Points the Anthropic and OpenAI formats of the agent at the engine, as
+    /// the Claude and Codex lanes do. `inherited` reads the environment that
+    /// the agent would get without Halv.
+    fn apply(
+        self,
+        command: &mut std::process::Command,
+        inherited: impl Fn(&str) -> Option<String>,
+    ) {
+        // Halv cannot tell whether the agent signs in with a Claude
+        // subscription, so without an Anthropic key it routes that format only
+        // when the user opted the subscription into the engine.
+        let anthropic_key = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
+            .iter()
+            .any(|name| inherited(name).is_some_and(|value| !value.trim().is_empty()));
+        if anthropic_key || self.claude_subscription_proxy {
+            let upstream =
+                super::claude::anthropic_upstream(inherited("ANTHROPIC_BASE_URL").as_deref());
+            super::claude::apply_anthropic_route(command, Some(self.port), self.project, &upstream);
+            command.env(
+                "ANTHROPIC_CUSTOM_HEADERS",
+                custom_headers(inherited("ANTHROPIC_CUSTOM_HEADERS").as_deref(), &upstream),
+            );
+        }
+        // The engine sends the OpenAI format only to its own OpenAI target, so
+        // an agent with another OpenAI base URL keeps going there direct.
+        let openai = inherited("OPENAI_BASE_URL").unwrap_or_default();
+        let openai = openai.trim().trim_end_matches('/');
+        if openai.is_empty() || openai == OPENAI_DEFAULT_BASE_URL {
+            command.env(
+                "OPENAI_BASE_URL",
+                super::codex::headroom_openai_base_url(self.port, self.project),
+            );
+        }
+        command.env("HEADROOM_PROJECT", self.project);
+    }
+}
+
+/// The user's `ANTHROPIC_CUSTOM_HEADERS` lines with the engine upstream added.
+/// A line of the user for the same header gives way to the one of Halv.
+fn custom_headers(user: Option<&str>, upstream: &str) -> String {
+    let mut lines = user
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| {
+            let name = line.split(':').next().unwrap_or_default().trim();
+            !line.trim().is_empty() && !name.eq_ignore_ascii_case("X-Headroom-Base-Url")
+        })
+        .collect::<Vec<_>>();
+    let halv = format!("X-Headroom-Base-Url: {upstream}");
+    lines.push(&halv);
+    lines.join("\n")
 }
 
 /// One mode the agent announced in session/new.
@@ -996,7 +1069,12 @@ impl AgentAdapter for AcpAdapter {
             return Err("Invalid ACP state".into());
         };
         state.mcp_servers = savings_servers(savings_launch(ctx.savings_database_path, ctx.project));
-        self.spawn(ctx.cwd, state)
+        let route = ctx.proxy_port.map(|port| SavingsRoute {
+            port,
+            project: ctx.project,
+            claude_subscription_proxy: ctx.claude_subscription_proxy,
+        });
+        self.spawn(ctx.cwd, state, route)
     }
     fn new_state(&self, _: bool, mode: CanonicalMode, started: Instant, _: bool) -> AdapterState {
         AdapterState::Acp(State {
@@ -2195,7 +2273,7 @@ mod tests {
                 unreachable!()
             };
             let mut process = adapter
-                .spawn(&env::current_dir().unwrap(), &mut state)
+                .spawn(&env::current_dir().unwrap(), &mut state, None)
                 .unwrap();
             assert_eq!(
                 (state.client_fs, state.client_terminal),
@@ -2983,6 +3061,295 @@ mod tests {
         fs::remove_dir_all(base).unwrap();
     }
 
+    const ROUTE_VARIABLES: [&str; 4] = [
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "OPENAI_BASE_URL",
+        "HEADROOM_PROJECT",
+    ];
+
+    /// What the agent reads for each route variable: the value Halv sets, else
+    /// the one it inherits.
+    fn routed_environment(
+        route: Option<SavingsRoute<'_>>,
+        inherited: &[(&str, &str)],
+    ) -> HashMap<String, Option<String>> {
+        let lookup = |name: &str| {
+            inherited
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_string())
+        };
+        let mut command = std::process::Command::new("agent");
+        if let Some(route) = route {
+            route.apply(&mut command, lookup);
+        }
+        let set = command
+            .get_envs()
+            .filter_map(|(name, value)| {
+                Some((name.to_str()?.to_string(), value?.to_str()?.to_string()))
+            })
+            .collect::<HashMap<_, _>>();
+        ROUTE_VARIABLES
+            .iter()
+            .map(|name| {
+                let value = set.get(*name).cloned().or_else(|| lookup(name));
+                ((*name).to_string(), value)
+            })
+            .collect()
+    }
+
+    /// The user opted the Claude subscription into the engine.
+    const ROUTE: SavingsRoute<'static> = SavingsRoute {
+        port: 9123,
+        project: "session-123",
+        claude_subscription_proxy: true,
+    };
+
+    const SUBSCRIPTION_OFF: SavingsRoute<'static> = SavingsRoute {
+        claude_subscription_proxy: false,
+        ..ROUTE
+    };
+
+    fn some(value: &str) -> Option<String> {
+        Some(value.to_string())
+    }
+
+    #[test]
+    fn savings_route_sends_both_formats_through_the_engine() {
+        let env = routed_environment(Some(ROUTE), &[]);
+        assert_eq!(
+            env["ANTHROPIC_BASE_URL"],
+            some("http://127.0.0.1:9123/p/session-123")
+        );
+        assert_eq!(
+            env["ANTHROPIC_CUSTOM_HEADERS"],
+            some("X-Headroom-Base-Url: https://api.anthropic.com")
+        );
+        assert_eq!(
+            env["OPENAI_BASE_URL"],
+            some("http://127.0.0.1:9123/p/session-123/v1")
+        );
+        assert_eq!(env["HEADROOM_PROJECT"], some("session-123"));
+
+        // The Anthropic base URL of the user becomes the engine upstream.
+        let env = routed_environment(
+            Some(ROUTE),
+            &[("ANTHROPIC_BASE_URL", " https://gateway.example/anthropic ")],
+        );
+        assert_eq!(
+            env["ANTHROPIC_BASE_URL"],
+            some("http://127.0.0.1:9123/p/session-123")
+        );
+        assert_eq!(
+            env["ANTHROPIC_CUSTOM_HEADERS"],
+            some("X-Headroom-Base-Url: https://gateway.example/anthropic")
+        );
+    }
+
+    #[test]
+    fn savings_route_keeps_an_openai_base_url_the_engine_cannot_reach() {
+        for default in [
+            "https://api.openai.com/v1",
+            "https://api.openai.com/v1/",
+            " ",
+        ] {
+            let env = routed_environment(Some(ROUTE), &[("OPENAI_BASE_URL", default)]);
+            assert_eq!(
+                env["OPENAI_BASE_URL"],
+                some("http://127.0.0.1:9123/p/session-123/v1"),
+                "{default:?}"
+            );
+        }
+        let env = routed_environment(
+            Some(ROUTE),
+            &[("OPENAI_BASE_URL", "https://openrouter.example/api/v1")],
+        );
+        assert_eq!(
+            env["OPENAI_BASE_URL"],
+            some("https://openrouter.example/api/v1")
+        );
+    }
+
+    #[test]
+    fn savings_route_adds_its_header_to_the_users_custom_headers() {
+        let env = routed_environment(
+            Some(ROUTE),
+            &[
+                ("ANTHROPIC_BASE_URL", "https://gateway.example"),
+                (
+                    "ANTHROPIC_CUSTOM_HEADERS",
+                    "X-Team: platform\nx-headroom-base-url: https://stale.example\n\nX-Trace: on",
+                ),
+            ],
+        );
+        assert_eq!(
+            env["ANTHROPIC_CUSTOM_HEADERS"],
+            some("X-Team: platform\nX-Trace: on\nX-Headroom-Base-Url: https://gateway.example")
+        );
+    }
+
+    #[test]
+    fn engine_off_leaves_the_agent_environment_as_it_is() {
+        let inherited = [
+            ("ANTHROPIC_BASE_URL", "https://gateway.example"),
+            ("ANTHROPIC_CUSTOM_HEADERS", "X-Team: platform"),
+            ("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+        ];
+        let env = routed_environment(None, &inherited);
+        for (name, value) in inherited {
+            assert_eq!(env[name], some(value), "{name}");
+        }
+        assert_eq!(env["HEADROOM_PROJECT"], None);
+        // Without a base URL of the user, Halv does not add the default one.
+        let env = routed_environment(None, &[]);
+        assert!(env.values().all(Option::is_none), "{env:?}");
+    }
+
+    #[test]
+    fn savings_route_keeps_a_subscription_out_of_the_engine_unless_opted_in() {
+        let inherited = [
+            ("ANTHROPIC_BASE_URL", "https://gateway.example"),
+            ("ANTHROPIC_CUSTOM_HEADERS", "X-Team: platform"),
+        ];
+        for blank_key in [vec![], vec![("ANTHROPIC_API_KEY", " ")]] {
+            let inherited = [&inherited[..], &blank_key[..]].concat();
+            let env = routed_environment(Some(SUBSCRIPTION_OFF), &inherited);
+            assert_eq!(
+                env["ANTHROPIC_BASE_URL"],
+                some("https://gateway.example"),
+                "{blank_key:?}"
+            );
+            assert_eq!(env["ANTHROPIC_CUSTOM_HEADERS"], some("X-Team: platform"));
+            assert_eq!(
+                env["OPENAI_BASE_URL"],
+                some("http://127.0.0.1:9123/p/session-123/v1")
+            );
+            assert_eq!(env["HEADROOM_PROJECT"], some("session-123"));
+        }
+        let env = routed_environment(Some(SUBSCRIPTION_OFF), &[]);
+        assert_eq!(env["ANTHROPIC_BASE_URL"], None);
+        assert_eq!(env["ANTHROPIC_CUSTOM_HEADERS"], None);
+    }
+
+    #[test]
+    fn savings_route_sends_an_anthropic_key_through_the_engine_without_the_opt_in() {
+        for key in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] {
+            let env = routed_environment(
+                Some(SUBSCRIPTION_OFF),
+                &[
+                    (key, "key"),
+                    ("ANTHROPIC_BASE_URL", "https://gateway.example"),
+                ],
+            );
+            assert_eq!(
+                env["ANTHROPIC_BASE_URL"],
+                some("http://127.0.0.1:9123/p/session-123"),
+                "{key}"
+            );
+            assert_eq!(
+                env["ANTHROPIC_CUSTOM_HEADERS"],
+                some("X-Headroom-Base-Url: https://gateway.example"),
+                "{key}"
+            );
+        }
+    }
+
+    /// The route variables as the started agent process reads them.
+    #[cfg(unix)]
+    fn agent_process_environment(
+        proxy_port: Option<u16>,
+        claude_subscription_proxy: bool,
+    ) -> HashMap<String, Option<String>> {
+        let names = ROUTE_VARIABLES.join(" ");
+        let adapter = AcpAdapter::new(
+            format!(
+                "python3 -c 'import json, os, sys; print(json.dumps({{name: os.environ.get(name) \
+                 for name in sys.argv[1:]}}), flush=True); sys.stdin.read()' {names}"
+            ),
+            flag(false),
+            flag(false),
+        );
+        let database = env::temp_dir().join("halv-acp-route-savings.sqlite");
+        let lane = super::super::SessionLane::Custom { env: Vec::new() };
+        let extensions = crate::extensions::ExtensionManager::default();
+        let cwd = env::current_dir().unwrap();
+        let mut state = adapter.new_state(false, CanonicalMode::Ask, Instant::now(), true);
+        let mut process = adapter
+            .start(
+                &LaunchContext {
+                    cwd: &cwd,
+                    lane: &lane,
+                    permission_mode: CanonicalMode::Ask,
+                    resume_cli_session_id: None,
+                    proxy_port,
+                    project: "session-123",
+                    savings_database_path: &database,
+                    model: None,
+                    effort: None,
+                    nested_codex_home: None,
+                    ponytail_mode: crate::ponytail::PonytailMode::Off,
+                    extension_manager: &extensions,
+                    account_environment: None,
+                    require_codex_subscription: false,
+                    subscription_only: false,
+                    verified_claude_token: None,
+                    automatic_continuation: false,
+                    restart_resume: false,
+                    claude_subscription_proxy,
+                },
+                &mut state,
+            )
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(process.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        process.stop();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn started_agent_reads_the_engine_route_only_while_the_engine_is_on() {
+        let inherited = ROUTE_VARIABLES
+            .iter()
+            .chain(&["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])
+            .filter_map(|name| Some((*name, env::var(name).ok()?)))
+            .collect::<Vec<_>>();
+        let inherited = inherited
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+
+        let on = agent_process_environment(Some(9123), true);
+        assert_eq!(on, routed_environment(Some(ROUTE), &inherited));
+        assert_eq!(
+            on["ANTHROPIC_BASE_URL"],
+            some("http://127.0.0.1:9123/p/session-123")
+        );
+        let headers = on["ANTHROPIC_CUSTOM_HEADERS"].clone().unwrap();
+        let upstream = super::super::claude::anthropic_upstream(
+            env::var("ANTHROPIC_BASE_URL").ok().as_deref(),
+        );
+        assert!(
+            headers.ends_with(&format!("X-Headroom-Base-Url: {upstream}")),
+            "{headers}"
+        );
+
+        let off = agent_process_environment(None, true);
+        assert_eq!(off, routed_environment(None, &inherited));
+        for name in ROUTE_VARIABLES {
+            assert_eq!(off[name], env::var(name).ok(), "{name}");
+        }
+
+        let opted_out = agent_process_environment(Some(9123), false);
+        assert_eq!(
+            opted_out,
+            routed_environment(Some(SUBSCRIPTION_OFF), &inherited)
+        );
+    }
+
     #[test]
     #[cfg(unix)]
     fn start_hands_the_savings_server_of_its_launch_to_session_new() {
@@ -3014,6 +3381,7 @@ mod tests {
                     verified_claude_token: None,
                     automatic_continuation: false,
                     restart_resume: false,
+                    claude_subscription_proxy: false,
                 },
                 &mut state,
             )
@@ -3111,7 +3479,9 @@ send(id=3,result=dict(stopReason='end_turn'))
                 args: vec!["--mcp-savings".into(), "--session".into(), "p".into()],
                 env: [("DBUS_SESSION_BUS_ADDRESS".into(), "unix:path=/bus".into())].into(),
             }));
-            let mut process = adapter.spawn(&env::current_dir().unwrap(), inner).unwrap();
+            let mut process = adapter
+                .spawn(&env::current_dir().unwrap(), inner, None)
+                .unwrap();
             let tail = Arc::new(Mutex::new(super::super::StderrTail::new(512)));
             let stderr =
                 super::super::spawn_stderr_reader(tail.clone(), process.stderr.take().unwrap());
@@ -3307,7 +3677,7 @@ send(id=3,result=dict(stopReason='end_turn'))
         let AdapterState::Acp(mut state) = initial() else {
             unreachable!()
         };
-        let result = adapter.spawn(Path::new("/nonexistent-acp-worktree"), &mut state);
+        let result = adapter.spawn(Path::new("/nonexistent-acp-worktree"), &mut state, None);
         assert!(matches!(result,Err(message) if message.contains("Failed to start ACP agent")));
     }
 }

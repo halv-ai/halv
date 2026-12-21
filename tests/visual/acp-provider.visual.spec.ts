@@ -86,7 +86,27 @@ type AcpModesWindow = typeof window & {
   __harnessAcpModes?: unknown;
   __harnessAcpAgentMode?: (modeId: string) => void;
   __harnessAcpSetModeError?: string;
+  __harnessAcpSetModeHold?: Promise<unknown>;
+  __releaseAcpSetMode?: () => void;
 };
+
+/** Holds the next set_mode replies until the spec releases them. */
+async function holdSetMode(page: Page) {
+  await page.evaluate(() => {
+    const harness = window as AcpModesWindow;
+    harness.__harnessAcpSetModeHold = new Promise<void>((resolve) => {
+      harness.__releaseAcpSetMode = resolve;
+    });
+  });
+}
+
+async function releaseSetMode(page: Page) {
+  await page.evaluate(() => {
+    const harness = window as AcpModesWindow;
+    delete harness.__harnessAcpSetModeHold;
+    harness.__releaseAcpSetMode?.();
+  });
+}
 
 /** Opens an ACP chat whose agent announced three modes, Ask the current one. */
 async function openModesChat(page: Page, testInfo: TestInfo) {
@@ -252,6 +272,77 @@ test("the ACP mode list works from the keyboard and drops a refusal the agent la
   await expect(chip).toBeFocused();
   await expect(page.getByRole("alert").filter({ hasText: "O agente ACP não trocou de modo" })).toBeVisible();
   await shot("acp-modes-timeout-pt-BR.png");
+});
+
+test("the ACP mode chip keeps the keyboard focus while a switch waits for the agent", async ({ page }, testInfo) => {
+  const { shot, mode, menu } = await openModesChat(page, testInfo);
+  await holdSetMode(page);
+  await mode("Ask").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("option", { name: /^Code/ })).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  // While the agent has not answered, the chip stays focused and does nothing.
+  const chip = mode("Ask");
+  await expect(chip).toHaveAttribute("aria-busy", "true");
+  await expect(chip).toHaveAttribute("aria-disabled", "true");
+  await expect(chip).toHaveJSProperty("disabled", false);
+  await expect(chip).toBeFocused();
+  for (const key of ["ArrowDown", "ArrowUp", "Enter", "Space"]) {
+    await page.keyboard.press(key);
+    await expect(menu).toHaveCount(0);
+    await expect(chip).toBeFocused();
+  }
+  await shot("acp-modes-pending-en.png");
+
+  await releaseSetMode(page);
+  await expect(mode("Code")).toHaveAttribute("aria-busy", "false");
+  await expect(mode("Code")).toHaveAttribute("aria-disabled", "false");
+  await expect(mode("Code")).toBeFocused();
+});
+
+test("a set_mode failure that arrives after the agent reported the mode shows no notice", async ({ page }, testInfo) => {
+  const { mode, menu } = await openModesChat(page, testInfo);
+  const notice = page.getByRole("alert").filter({ hasText: "did not switch modes" });
+  // Notes the late failure if it reaches the page at all, even for a moment.
+  await page.evaluate(() => {
+    const harness = window as typeof window & { __lateModeNoticeSeen?: boolean };
+    harness.__lateModeNoticeSeen = false;
+    new MutationObserver(() => {
+      if (Array.from(document.querySelectorAll("[role=alert]"))
+        .some((alert) => alert.textContent?.includes("within 10 seconds"))) {
+        harness.__lateModeNoticeSeen = true;
+      }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+
+  // An older refusal is on screen when the next switch starts.
+  await page.evaluate(() => {
+    (window as AcpModesWindow).__harnessAcpSetModeError = "the mode is locked during a review";
+  });
+  await mode("Ask").click();
+  await menu.getByRole("option", { name: /^Code/ }).click();
+  await expect(notice).toContainText("the mode is locked during a review");
+
+  // The next request waits; the agent reports the mode, then the request fails.
+  await holdSetMode(page);
+  await page.evaluate(() => {
+    (window as AcpModesWindow).__harnessAcpSetModeError = "it did not answer within 10 seconds";
+  });
+  await mode("Ask").click();
+  await menu.getByRole("option", { name: /^Architect/ }).click();
+  await expect(mode("Ask")).toHaveAttribute("aria-busy", "true");
+  await expect(notice).toHaveCount(0);
+  await page.evaluate(() => (window as AcpModesWindow).__harnessAcpAgentMode?.("architect"));
+  await expect(mode("Architect")).toBeVisible();
+  await releaseSetMode(page);
+
+  // The chip shows the mode the agent reported, and no notice comes back.
+  await expect(mode("Architect")).toHaveAttribute("aria-busy", "false");
+  await expect(notice).toHaveCount(0);
+  expect(await page.evaluate(() => (window as typeof window & { __lateModeNoticeSeen?: boolean }).__lateModeNoticeSeen)).toBe(false);
+  await page.evaluate(() => delete (window as AcpModesWindow).__harnessAcpSetModeError);
 });
 
 test("the tool calls, plan and thoughts of an ACP agent show in its turn and update in place", async ({ page }, testInfo) => {
