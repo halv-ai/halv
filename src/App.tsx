@@ -4618,7 +4618,7 @@ function App() {
   // An agy launch whose saved conversation id is not valid opens a new
   // conversation, so the user hears it instead of losing the history unseen.
   useEffect(() => subscribeSessionNotice(
-    ipc.events.listen,
+    (event, handler) => ipc.events.listen(event, handler),
     AGENT_RESUME_ID_IGNORED_EVENT,
     () => setResumeIdNotice(true),
     (error) => console.error("Resume notice subscription failed", error),
@@ -4626,7 +4626,7 @@ function App() {
   // An agy launch that could not confirm --settings does not save its
   // conversation id, so the tab may not come back after Halv reopens.
   useEffect(() => subscribeSessionNotice(
-    ipc.events.listen,
+    (event, handler) => ipc.events.listen(event, handler),
     AGENT_RESUME_UNCAPTURED_EVENT,
     (sessionId) => setResumeUncapturedSessions((current) => addNoticeSession(current, sessionId)),
     (error) => console.error("Resume uncaptured subscription failed", error),

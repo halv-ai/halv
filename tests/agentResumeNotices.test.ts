@@ -18,15 +18,15 @@ function fakeBus() {
   const handlers = new Map<string, Set<Handler>>();
   const pending: Array<() => void> = [];
   let unlistened = 0;
-  const listen = <T>(event: string, handler: (payload: T) => void) =>
+  const listen = (event: string, handler: Handler) =>
     new Promise<() => void>((resolveListen) => {
       pending.push(() => {
         const set = handlers.get(event) ?? new Set<Handler>();
-        set.add(handler as Handler);
+        set.add(handler);
         handlers.set(event, set);
         resolveListen(() => {
           unlistened += 1;
-          set.delete(handler as Handler);
+          set.delete(handler);
         });
       });
     });
@@ -129,7 +129,7 @@ test("App subscribes to both launch notices through the helper and returns its c
   for (const event of ["AGENT_RESUME_ID_IGNORED_EVENT", "AGENT_RESUME_UNCAPTURED_EVENT"]) {
     assert.match(
       app,
-      new RegExp(`useEffect\\(\\(\\) => subscribeSessionNotice\\(\\s*ipc\\.events\\.listen,\\s*${event},`),
+      new RegExp(`useEffect\\(\\(\\) => subscribeSessionNotice\\(\\s*\\(event, handler\\) => ipc\\.events\\.listen\\(event, handler\\),\\s*${event},`),
       `App subscribes to ${event} and returns the cleanup`,
     );
   }

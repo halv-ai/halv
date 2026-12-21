@@ -1,7 +1,7 @@
 export const AGENT_RESUME_ID_IGNORED_EVENT = "agent-resume-id-ignored";
 export const AGENT_RESUME_UNCAPTURED_EVENT = "agent-resume-uncaptured";
 
-type Listen = <T>(event: string, handler: (payload: T) => void) => Promise<() => void>;
+type Listen = (event: string, handler: (payload: unknown) => void) => Promise<() => void>;
 
 /**
  * Subscribes to a launch notice that names an agent session. The returned
@@ -16,9 +16,10 @@ export function subscribeSessionNotice(
 ): () => void {
   let disposed = false;
   let unlisten: (() => void) | undefined;
-  void listen<{ sessionId?: unknown }>(event, (payload) => {
+  void listen(event, (payload) => {
     if (disposed) return;
-    onSession(typeof payload?.sessionId === "string" ? payload.sessionId : "");
+    const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId;
+    onSession(typeof sessionId === "string" ? sessionId : "");
   }).then((cleanup) => {
     if (disposed) cleanup();
     else unlisten = cleanup;
