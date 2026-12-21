@@ -36,7 +36,47 @@ struct Connection {
     resumed: Option<String>,
 }
 
+/// The memories that the fake desktop holds for every conversation.
+pub(super) const FIXTURE_MEMORIES: &str = "Fixture memory";
+
 impl FakeTransport {
+    /// Answers the ACP handshake of the restarted chat: initialize with
+    /// `capabilities`, then session/load (`load` as its answer) or
+    /// session/new. Returns the first prompt that reaches the agent.
+    pub(super) fn acp_restart_first_prompt(&self, capabilities: Value, load: Value) -> String {
+        let connections = self.connections.lock().unwrap();
+        let connection = &connections[0];
+        connection.empty();
+        connection.reply(json!({"jsonrpc": "2.0", "id": 1, "result": {
+            "protocolVersion": 1, "agentCapabilities": capabilities
+        }}));
+        let mut request = connection.receive();
+        if request["method"] == "session/load" {
+            let mut answer = load;
+            answer["jsonrpc"] = json!("2.0");
+            answer["id"] = request["id"].clone();
+            let failed = answer.get("error").is_some();
+            connection.reply(answer);
+            if !failed {
+                return connection.receive()["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+            }
+            request = connection.receive();
+        }
+        assert_eq!(request["method"], "session/new", "{request}");
+        connection.reply(
+            json!({"jsonrpc": "2.0", "id": request["id"], "result": {"sessionId": "fresh"}}),
+        );
+        let prompt = connection.receive();
+        assert_eq!(prompt["method"], "session/prompt", "{prompt}");
+        prompt["params"]["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
     pub(super) fn restart_startup_lines(&self, cwd: &Path) -> Vec<String> {
         let connections = self.connections.lock().unwrap();
         assert_eq!(connections.len(), 1, "expected one restart launch");
@@ -45,6 +85,10 @@ impl FakeTransport {
         let snapshot = session.snapshot();
         if snapshot.agent_kind == AgentKind::Codex {
             return connection.wire.try_iter().collect();
+        }
+        // An ACP agent gets the ID at launch and loads it after initialize.
+        if snapshot.agent_kind == AgentKind::Acp {
+            return connection.resumed.iter().cloned().collect();
         }
         // Inspect the real argv builder with the ID supplied by the manager.
         // Never spawn the program or read its config.
@@ -128,6 +172,10 @@ impl FakeTransport {
             Instant::now(),
             true,
         );
+        if let AdapterState::Acp(state) = state {
+            // As `start` does; the fake agent answers initialize itself.
+            state.resume = resume_id.map(str::to_owned);
+        }
         let (sender, wire) = mpsc::sync_channel(PROTOCOL_WRITE_QUEUE_CAPACITY);
         *managed.writer.get_mut().unwrap() = Some(ProtocolWriter {
             sender,
@@ -185,7 +233,9 @@ impl Connection {
                 let (event, turn_id) = split_codex_turn_event(event);
                 if let AgentEvent::SessionInit { cli_session_id, .. } = &event {
                     session.set_cli_session_id(cli_session_id);
-                    if session.begin_codex_init_flush() {
+                    let flush = session.begin_codex_init_flush();
+                    session.take_native_context_reset(|| Some(FIXTURE_MEMORIES.to_owned()));
+                    if flush {
                         session.flush_codex_init_messages(cli_session_id).unwrap();
                     }
                 }

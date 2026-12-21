@@ -248,7 +248,7 @@ fn custom_headers(user: Option<&str>, upstream: &str) -> String {
     lines.join("\n")
 }
 
-/// One mode the agent announced in session/new.
+/// One mode the agent announced in session/new or session/load.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpMode {
@@ -258,7 +258,7 @@ pub struct AcpMode {
     pub description: Option<String>,
 }
 
-/// The modes of the agent itself (session/new `modes`), not the access that
+/// The modes of the agent itself (`modes` of session/new or session/load), not the access that
 /// Halv applies. `revision` grows with each change, so the window keeps the
 /// newest state when a session list and an event cross.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -336,8 +336,17 @@ pub(super) struct State {
     /// and the running commands die.
     terminal_switch: &'static AtomicBool,
     pub(super) terminals: Arc<terminal::Terminals>,
-    /// The MCP servers that session/new hands to the agent.
+    /// The MCP servers that session/new and session/load hand to the agent.
     mcp_servers: Vec<Value>,
+    /// The agent session of the conversation, saved from an earlier launch.
+    pub(super) resume: Option<String>,
+    /// The session that session/load is opening. It becomes `session` only
+    /// when the load answers, so the history that the agent replays meanwhile
+    /// is not shown again: the conversation already has it.
+    loading: Option<String>,
+    /// The conversation had a saved session, but session/new started over
+    /// without its context: the agent cannot load sessions or the load failed.
+    context_lost: bool,
     session: Option<String>,
     request: u64,
     pending: bool,
@@ -765,6 +774,20 @@ impl State {
             return Ok(());
         }
         self.pending = false;
+        if let (Some(id), Some(error)) = (&self.loading, msg.get("error")) {
+            // The agent lost the session or cannot load it: start a new one,
+            // and the window says that the earlier context is gone.
+            eprintln!(
+                "ACP agent could not load session {id}, starting a new one: {}",
+                error["message"].as_str().unwrap_or("request failed")
+            );
+            self.loading = None;
+            self.context_lost = true;
+            self.request = 3;
+            self.pending = true;
+            out.responses.push(self.new_session().to_string());
+            return Ok(());
+        }
         if let Some(error) = msg.get("error") {
             return Err(format!(
                 "ACP agent error: {}",
@@ -782,21 +805,37 @@ impl State {
                 }
                 self.request = 2;
                 self.pending = true;
-                let new_session = json!({
-                    "jsonrpc": "2.0", "id": 2, "method": "session/new",
-                    "params": {"cwd": self.cwd, "mcpServers": self.mcp_servers}
-                });
-                out.responses.push(new_session.to_string());
+                let saved = self.resume.take();
+                let resume = saved
+                    .clone()
+                    .filter(|_| result["agentCapabilities"]["loadSession"] == true);
+                self.context_lost = saved.is_some() && resume.is_none();
+                let open = match resume {
+                    Some(id) => {
+                        let load = json!({
+                            "jsonrpc": "2.0", "id": 2, "method": "session/load",
+                            "params": {"sessionId": id, "cwd": self.cwd, "mcpServers": self.mcp_servers}
+                        });
+                        self.loading = Some(id);
+                        load
+                    }
+                    None => self.new_session(),
+                };
+                out.responses.push(open.to_string());
             }
-            2 => {
-                let id = result["sessionId"]
-                    .as_str()
-                    .filter(|id| !id.is_empty())
-                    .ok_or("ACP agent did not return a session ID.")?;
-                self.session = Some(id.to_owned());
+            _ if self.session.is_none() => {
+                let id = match self.loading.take() {
+                    Some(id) => id,
+                    None => result["sessionId"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .ok_or("ACP agent did not return a session ID.")?
+                        .to_owned(),
+                };
+                self.session = Some(id.clone());
                 self.modes = AcpModes::parse(&result["modes"]);
                 out.events.push(AgentEvent::SessionInit {
-                    cli_session_id: id.to_owned(),
+                    cli_session_id: id,
                     model: "acp".into(),
                 });
                 if let Some(modes) = &self.modes {
@@ -815,6 +854,20 @@ impl State {
 }
 
 impl State {
+    /// The session/new request, with the id of the request being answered.
+    fn new_session(&self) -> Value {
+        json!({
+            "jsonrpc": "2.0", "id": self.request, "method": "session/new",
+            "params": {"cwd": self.cwd, "mcpServers": self.mcp_servers}
+        })
+    }
+
+    /// True once, after a saved session was not loaded and the new session
+    /// started.
+    pub(super) fn take_context_lost(&mut self) -> bool {
+        self.session.is_some() && std::mem::take(&mut self.context_lost)
+    }
+
     /// The id and line of the session/set_mode request for `mode`, and where
     /// its answer comes. The current mode changes only when the agent accepts.
     /// Errors are the reason alone; the window says that the agent did not
@@ -1069,6 +1122,7 @@ impl AgentAdapter for AcpAdapter {
             return Err("Invalid ACP state".into());
         };
         state.mcp_servers = savings_servers(savings_launch(ctx.savings_database_path, ctx.project));
+        state.resume = ctx.resume_cli_session_id.map(str::to_owned);
         let route = ctx.proxy_port.map(|port| SavingsRoute {
             port,
             project: ctx.project,
@@ -1087,6 +1141,9 @@ impl AgentAdapter for AcpAdapter {
             terminal_switch: self.client_terminal,
             terminals: Arc::default(),
             mcp_servers: Vec::new(),
+            resume: None,
+            loading: None,
+            context_lost: false,
             session: None,
             request: 1,
             pending: true,
@@ -2429,6 +2486,176 @@ mod tests {
         );
     }
 
+    /// A state whose conversation saved the agent session `saved`, past an
+    /// initialize answer with `capabilities`. Returns the request that opens
+    /// the session.
+    fn resumed_session(capabilities: Value) -> (AdapterState, Value) {
+        let mut state = initial();
+        let AdapterState::Acp(inner) = &mut state else {
+            unreachable!()
+        };
+        inner.cwd = PathBuf::from("/work/project");
+        inner.mcp_servers = vec![json!({"name": "halv-savings"})];
+        inner.resume = Some("saved".into());
+        let answer = json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":capabilities}});
+        let out = ADAPTER.parse_line(&mut state, &answer.to_string());
+        let [request] = &out.responses[..] else {
+            panic!("{out:?}")
+        };
+        let request = serde_json::from_str(request).unwrap();
+        (state, request)
+    }
+
+    fn session_update_line(session: &str, update: Value) -> String {
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session,"update":update}}).to_string()
+    }
+
+    fn prompt_id(state: &mut AdapterState) -> Value {
+        let prompt = ADAPTER
+            .encode_user_message(
+                state,
+                "next",
+                TurnKind::Queued {
+                    cli_session_id: "x",
+                },
+            )
+            .unwrap()
+            .unwrap();
+        serde_json::from_str::<Value>(&prompt).unwrap()["id"].clone()
+    }
+
+    #[test]
+    fn a_saved_session_is_loaded_when_the_agent_can_load_sessions() {
+        let (mut state, request) = resumed_session(json!({"loadSession": true}));
+        assert_eq!(
+            request,
+            json!({"jsonrpc":"2.0","id":2,"method":"session/load","params":{
+                "sessionId":"saved","cwd":"/work/project","mcpServers":[{"name":"halv-savings"}]}})
+        );
+        // The load answers without a session ID; the session keeps its own.
+        let modes = json!({"currentModeId":"ask","availableModes":[{"id":"ask","name":"Ask"},{"id":"code","name":"Code"}]});
+        let out = ADAPTER.parse_line(
+            &mut state,
+            &json!({"jsonrpc":"2.0","id":2,"result":{"modes":modes}}).to_string(),
+        );
+        let [AgentEvent::SessionInit { cli_session_id, .. }, AgentEvent::AcpModesChanged { modes }] =
+            &out.events[..]
+        else {
+            panic!("{out:?}")
+        };
+        assert_eq!(cli_session_id, "saved");
+        assert_eq!(modes.current_mode_id, "ask");
+        assert!(out.responses.is_empty(), "{out:?}");
+        assert!(!state.take_native_context_reset());
+        assert_eq!(prompt_id(&mut state), 3);
+    }
+
+    #[test]
+    fn a_new_session_starts_without_load_support_or_a_saved_session() {
+        let fresh = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fresh"}}"#;
+        for capabilities in [json!({}), json!({"loadSession": false}), json!(null)] {
+            let (mut state, request) = resumed_session(capabilities.clone());
+            assert_eq!(request["method"], "session/new", "{capabilities}");
+            assert_eq!(request["id"], 2);
+            assert!(request["params"].get("sessionId").is_none(), "{request}");
+            // The saved context is gone as when a load fails.
+            assert!(!state.take_native_context_reset());
+            ADAPTER.parse_line(&mut state, fresh);
+            assert!(state.take_native_context_reset(), "{capabilities}");
+            assert!(!state.take_native_context_reset());
+        }
+        let mut state = initial();
+        let out = ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}"#,
+        );
+        let request = serde_json::from_str::<Value>(&out.responses[0]).unwrap();
+        assert_eq!(request["method"], "session/new");
+        // Without a saved session nothing was lost.
+        ADAPTER.parse_line(&mut state, fresh);
+        assert!(!state.take_native_context_reset());
+    }
+
+    #[test]
+    fn the_history_replayed_by_session_load_is_not_shown_again() {
+        let (mut state, request) = resumed_session(json!({"loadSession": true}));
+        assert_eq!(request["method"], "session/load");
+        let replay = [
+            json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Fix the bug"}}),
+            json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Looking"}}),
+            json!({"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read main.rs","kind":"read","status":"completed"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed"}),
+            json!({"sessionUpdate":"plan","entries":[{"content":"Fix it","status":"completed","priority":"high"}]}),
+            json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Fixed."}}),
+            json!({"sessionUpdate":"current_mode_update","currentModeId":"code"}),
+        ];
+        for item in &replay {
+            let out = ADAPTER.parse_line(&mut state, &session_update_line("saved", item.clone()));
+            assert_eq!(out, ParsedTurn::default(), "{item}");
+        }
+        let out = ADAPTER.parse_line(&mut state, r#"{"jsonrpc":"2.0","id":2,"result":null}"#);
+        assert!(
+            matches!(&out.events[..], [AgentEvent::SessionInit { cli_session_id, .. }] if cli_session_id == "saved"),
+            "{out:?}"
+        );
+        // Updates of the next turn show as usual.
+        prompt_id(&mut state);
+        let out = ADAPTER.parse_line(&mut state, &session_update_line("saved", replay[5].clone()));
+        assert_eq!(
+            out.events,
+            [AgentEvent::TextDelta {
+                text: "Fixed.".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_failed_session_load_starts_a_new_session_and_says_the_context_is_gone() {
+        let (mut state, _) = resumed_session(json!({"loadSession": true}));
+        let out = ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32002,"message":"Session not found"}}"#,
+        );
+        assert!(out.events.is_empty(), "{out:?}");
+        let [request] = &out.responses[..] else {
+            panic!("{out:?}")
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(request).unwrap(),
+            json!({"jsonrpc":"2.0","id":3,"method":"session/new","params":{
+                "cwd":"/work/project","mcpServers":[{"name":"halv-savings"}]}})
+        );
+        // The notice waits for the new session.
+        assert!(!state.take_native_context_reset());
+        let out = ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":3,"result":{"sessionId":"fresh"}}"#,
+        );
+        assert!(
+            matches!(&out.events[..], [AgentEvent::SessionInit { cli_session_id, .. }] if cli_session_id == "fresh"),
+            "{out:?}"
+        );
+        assert!(state.take_native_context_reset());
+        assert!(!state.take_native_context_reset());
+        assert_eq!(prompt_id(&mut state), 4);
+
+        // A failed new session after it is an error, as without a load.
+        let (mut state, _) = resumed_session(json!({"loadSession": true}));
+        ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":2,"error":{"message":"Session not found"}}"#,
+        );
+        let out = ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":3,"error":{"message":"no auth"}}"#,
+        );
+        assert!(
+            matches!(&out.events[..], [AgentEvent::ProtocolError { message }] if message.contains("no auth")),
+            "{out:?}"
+        );
+        assert!(!state.take_native_context_reset());
+    }
+
     #[test]
     fn rejects_wrong_versions_and_correlates_errors() {
         let mut state = initial();
@@ -3392,6 +3619,52 @@ mod tests {
         assert_eq!(expected.len(), 1, "{expected:?}");
         let request = session_new(&mut state);
         assert_eq!(request["params"]["mcpServers"], json!(expected));
+    }
+
+    #[test]
+    fn start_hands_the_saved_session_of_its_launch_to_session_load() {
+        let adapter = AcpAdapter::new("cat".into(), flag(false), flag(false));
+        let database = env::temp_dir().join("halv-acp-start-load.sqlite");
+        let lane = super::super::SessionLane::Custom { env: Vec::new() };
+        let extensions = crate::extensions::ExtensionManager::default();
+        let cwd = env::current_dir().unwrap();
+        let mut state = adapter.new_state(true, CanonicalMode::Ask, Instant::now(), true);
+        let mut process = adapter
+            .start(
+                &LaunchContext {
+                    cwd: &cwd,
+                    lane: &lane,
+                    permission_mode: CanonicalMode::Ask,
+                    resume_cli_session_id: Some("saved"),
+                    proxy_port: None,
+                    project: "project-1",
+                    savings_database_path: &database,
+                    model: None,
+                    effort: None,
+                    nested_codex_home: None,
+                    ponytail_mode: crate::ponytail::PonytailMode::Off,
+                    extension_manager: &extensions,
+                    account_environment: None,
+                    require_codex_subscription: false,
+                    subscription_only: false,
+                    verified_claude_token: None,
+                    automatic_continuation: false,
+                    restart_resume: true,
+                    claude_subscription_proxy: false,
+                },
+                &mut state,
+            )
+            .unwrap();
+        process.stop();
+
+        let out = ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}"#,
+        );
+        let request = serde_json::from_str::<Value>(&out.responses[0]).unwrap();
+        assert_eq!(request["method"], "session/load");
+        assert_eq!(request["params"]["sessionId"], "saved");
+        assert_eq!(request["params"]["cwd"], json!(cwd));
     }
 
     #[cfg(unix)]

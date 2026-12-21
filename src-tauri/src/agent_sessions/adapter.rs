@@ -395,6 +395,7 @@ impl AdapterState {
     pub(super) fn take_native_context_reset(&mut self) -> bool {
         match self {
             Self::Codex(state) => state.take_native_context_reset(),
+            Self::Acp(state) => state.take_context_lost(),
             _ => false,
         }
     }
@@ -421,6 +422,15 @@ impl AdapterState {
         match self {
             Self::Acp(state) => state.init.next_queued_message(),
             Self::Codex(state) => state.next_queued_message(),
+            Self::Claude(_) | Self::Google(_) | Self::Kimi(_) => None,
+        }
+    }
+
+    /// The first prompt still waiting for the session to start.
+    pub(super) fn first_queued_message(&mut self) -> Option<&mut String> {
+        match self {
+            Self::Acp(state) => state.init.first_queued_message(),
+            Self::Codex(state) => state.first_queued_message(),
             Self::Claude(_) | Self::Google(_) | Self::Kimi(_) => None,
         }
     }

@@ -479,3 +479,30 @@ test("an ACP update replaces repeated locations and an empty plan removes the ta
   expect(keyWarnings).toEqual([]);
   await page.locator("main").screenshot({ path: testInfo.outputPath("acp-locations-replaced-plan-cleared-en.png") });
 });
+
+test("an ACP agent that could not load the saved session says the earlier context is gone", async ({ page }, testInfo) => {
+  await openAcpChoice(page, true);
+  await answerInAcpChat(page);
+  const notice = "The agent could not restore the previous context after restart. Your chat history is still here.";
+  await expect(page.getByText(notice)).toHaveCount(0);
+  // The delta the Rust manager sends when session/load fails and
+  // session/new starts over.
+  await page.evaluate(async () => {
+    const sends = (window as typeof window & { __harnessChatSends?: { conversationId: string }[] }).__harnessChatSends ?? [];
+    const conversationId = sends.at(-1)?.conversationId;
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const harness = await import(modulePath) as Harness;
+    await harness.emitHarnessEvent("chat_delta", { conversationId, kind: "delta", nativeContextReset: true });
+  });
+  const status = page.getByRole("status").filter({ hasText: notice });
+  await expect(status).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("acp-load-failed-notice-en.png") });
+
+  await page.evaluate(async () => {
+    const path = "/src/i18n/runtime.tsx";
+    const { setActiveLocale } = await import(path) as typeof import("../../src/i18n/runtime.tsx");
+    setActiveLocale("pt-BR");
+  });
+  await expect(page.getByRole("status").filter({ hasText: "O agente não conseguiu" })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("acp-load-failed-notice-pt-BR.png") });
+});
