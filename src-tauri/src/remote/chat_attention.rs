@@ -78,6 +78,37 @@ struct Conversation {
     entry: AgentStatusEntry,
     /// The tool call that waits for the user.
     waiting: Option<String>,
+    /// The `wait_seq` of the last wait that the user saw in a focused window.
+    seen_wait: u64,
+}
+
+impl Conversation {
+    /// Returns true when the user saw the current wait. It stays seen after a blur
+    /// and while its call repeats: the phone has nothing new to say about it.
+    fn wait_seen(&self) -> bool {
+        self.waiting.is_some() && self.seen_wait == self.entry.wait_seq
+    }
+
+    /// Marks the current wait as seen. Returns true when it was not seen yet.
+    fn see_wait(&mut self) -> bool {
+        let unseen = self.waiting.is_some() && !self.wait_seen();
+        if unseen {
+            self.seen_wait = self.entry.wait_seq;
+        }
+        unseen
+    }
+
+    /// The entry that the gateway reads. A seen wait rests as `Working`,
+    /// so `Attention` cancels its pending request and never sends it.
+    fn view(&self) -> AgentStatusEntry {
+        let mut entry = self.entry.clone();
+        if self.wait_seen() {
+            entry.status = AgentStatus::Working;
+            entry.reason = None;
+            entry.prompt = None;
+        }
+        entry
+    }
 }
 
 #[derive(Default)]
@@ -137,10 +168,14 @@ impl ChatStatus {
                         stop_failure: None,
                     },
                     waiting: None,
+                    seen_wait: 0,
                 });
-            apply(conversation, event, reading).then(|| {
+            let changed = apply(conversation, event, reading);
+            // A wait that starts in the read conversation is seen at once.
+            let seen = reading && conversation.see_wait();
+            (changed || seen).then(|| {
                 conversation.entry.updated_at = now;
-                conversation.entry.clone()
+                conversation.view()
             })
         };
         if let Some(entry) = changed {
@@ -149,7 +184,8 @@ impl ChatStatus {
     }
 
     /// Names the conversation that the user reads in a focused window, or none.
-    /// A turn that ends there, or that ended there before, is not unread.
+    /// A turn that ends there, or that ended there before, is not unread, and a
+    /// wait that the user sees there does not ask the phone, even after a blur.
     pub(crate) fn set_reading(&self, conversation_id: Option<String>, now: u64) {
         let changed = {
             let mut state = self.state();
@@ -157,11 +193,13 @@ impl ChatStatus {
             let reading = state.reading.clone();
             reading
                 .and_then(|id| state.conversations.get_mut(&id))
-                .filter(|conversation| conversation.entry.unread)
-                .map(|conversation| {
-                    conversation.entry.unread = false;
-                    conversation.entry.updated_at = now;
-                    conversation.entry.clone()
+                .and_then(|conversation| {
+                    let read = std::mem::take(&mut conversation.entry.unread);
+                    let seen = conversation.see_wait();
+                    (read || seen).then(|| {
+                        conversation.entry.updated_at = now;
+                        conversation.view()
+                    })
                 })
         };
         if let Some(entry) = changed {
@@ -267,7 +305,7 @@ impl ChatStatusSource for ChatStatus {
         self.state()
             .conversations
             .values()
-            .map(|conversation| conversation.entry.clone())
+            .map(Conversation::view)
             .collect()
     }
 
@@ -499,6 +537,46 @@ mod tests {
         chat.set_reading(Some("c1".into()), 6);
         let read = changes.try_recv().unwrap();
         assert_eq!((read.status, read.unread, read.turn_seq), (Done, false, 2));
+    }
+
+    #[test]
+    fn a_wait_seen_in_the_read_conversation_rests_as_working() {
+        // Seen before it started: the read conversation.
+        let chat = status();
+        chat.set_reading(Some("c1".into()), 1);
+        chat.observe(&approval("call-1"), 2);
+        let seen = entry(&chat);
+        assert_eq!(
+            (seen.status, seen.wait_seq, seen.prompt),
+            (Working, 1, None)
+        );
+
+        // Seen while it waits, then a blur and the same call again.
+        let chat = status();
+        let mut changes = chat.subscribe().unwrap();
+        chat.observe(&approval("call-1"), 1);
+        assert_eq!(changes.try_recv().unwrap().status, NeedsApproval);
+        chat.set_reading(Some("c1".into()), 2);
+        assert_eq!(changes.try_recv().unwrap().status, Working);
+        chat.set_reading(None, 3);
+        chat.observe(&approval("call-1"), 4);
+        chat.set_reading(Some("c1".into()), 5);
+        assert!(changes.try_recv().is_err(), "the seen wait does not move");
+        assert_eq!(entry(&chat).status, Working);
+
+        // Its answer still ends it, and the next call waits again.
+        chat.set_reading(None, 6);
+        chat.observe(
+            &ChatEvent {
+                call_id: Some("call-1"),
+                status: Some("approved"),
+                ..event("tool_result")
+            },
+            7,
+        );
+        chat.observe(&approval("call-2"), 8);
+        let next = entry(&chat);
+        assert_eq!((next.status, next.wait_seq), (NeedsApproval, 2));
     }
 
     #[test]

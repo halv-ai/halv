@@ -1010,6 +1010,51 @@ pub(crate) mod tests {
             fn send_due(&mut self) {
                 self.backend.send_due_attention(&mut self.attention);
             }
+
+            /// Feeds the snapshot to `Attention` as the change loop would at `at`.
+            fn feed(&mut self, at: Instant) {
+                for entry in self.chats.snapshot() {
+                    self.attention.update(&entry, at);
+                }
+            }
+
+            /// Applies an event that the change loop gets at `at`.
+            fn observe_at(&mut self, event: ChatEvent<'_>, at: Instant) {
+                self.chats.0.observe(&event, 0);
+                self.feed(at);
+            }
+
+            /// The user reads `conversation` in a focused window from `at` on.
+            fn read_at(&mut self, conversation: Option<&str>, at: Instant) {
+                self.chats.0.set_reading(conversation.map(str::to_owned), 0);
+                self.feed(at);
+            }
+        }
+
+        /// A wait at 0 ms, checked at 2000 ms: the deadline is over at `send_due`.
+        fn timeline() -> (Instant, Duration) {
+            (
+                Instant::now() - Duration::from_millis(2_000),
+                Duration::from_millis(500),
+            )
+        }
+
+        type Wait = fn(&str) -> ChatEvent<'_>;
+
+        /// The two waits of a chat, with the kind that the phone gets for each.
+        fn waits() -> [(Wait, AttentionKind); 2] {
+            [
+                (approval, AttentionKind::Approval),
+                (question, AttentionKind::Question),
+            ]
+        }
+
+        fn question(call_id: &str) -> ChatEvent<'_> {
+            ChatEvent {
+                tool_kind: Some("mcp_elicitation"),
+                command: Some("github: Which repository?"),
+                ..approval(call_id)
+            }
         }
 
         fn event(kind: &str) -> ChatEvent<'_> {
@@ -1134,6 +1179,61 @@ pub(crate) mod tests {
             }
             chat.send_due();
             assert!(sent(&mut receiver).is_empty(), "the user looked first");
+        }
+
+        #[test]
+        fn opening_the_chat_before_the_delay_cancels_a_wait() {
+            for (wait, _) in waits() {
+                let mut chat = Harness::new();
+                let mut receiver = chat.backend.attention().unwrap();
+                let (start, half) = timeline();
+                chat.observe_at(wait("call-1"), start);
+                chat.read_at(Some("c1"), start + half);
+                chat.send_due();
+                assert!(sent(&mut receiver).is_empty(), "the user saw the wait");
+            }
+        }
+
+        #[test]
+        fn a_wait_that_starts_in_the_read_chat_is_not_sent() {
+            for (wait, _) in waits() {
+                let mut chat = Harness::new();
+                let mut receiver = chat.backend.attention().unwrap();
+                let (start, half) = timeline();
+                chat.read_at(Some("c1"), start);
+                chat.observe_at(wait("call-1"), start + half);
+                chat.read_at(None, start + half * 2);
+                chat.send_due();
+                assert!(sent(&mut receiver).is_empty(), "the user saw the wait");
+            }
+        }
+
+        #[test]
+        fn a_seen_wait_stays_quiet_after_a_blur_and_a_repeat() {
+            for (wait, kind) in waits() {
+                let mut chat = Harness::new();
+                let mut receiver = chat.backend.attention().unwrap();
+                let (start, half) = timeline();
+                chat.observe_at(wait("call-1"), start);
+                chat.read_at(Some("c1"), start + half);
+                chat.read_at(None, start + half * 2);
+                chat.observe_at(wait("call-1"), start + half * 2);
+                chat.send_due();
+                chat.feed(start);
+                chat.send_due();
+                assert!(sent(&mut receiver).is_empty(), "the same wait, seen before");
+
+                // A new call is a new wait: the phone hears of it.
+                chat.observe_at(wait("call-2"), start);
+                chat.send_due();
+                let sent = sent(&mut receiver);
+                assert_eq!(sent.len(), 1, "{sent:?}");
+                assert_eq!(sent[0].session, "chat:c1");
+                assert_eq!(
+                    sent[0].kind, kind,
+                    "the kind that Settings > Mobile filters"
+                );
+            }
         }
 
         #[test]

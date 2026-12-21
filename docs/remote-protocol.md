@@ -565,6 +565,7 @@ A chat `session` is not in `panes.list`, and `terminal.subscribe` does not accep
 - `turnDone` and `failed`: the turn ended while the user did not read the conversation in a focused desktop window.
   A turn that the user stopped sends nothing.
 - An answer on the desktop before the delay cancels the pending event, as does opening the conversation.
+  A wait that the user saw, because it started or was still pending while the conversation was open in a focused window, sends nothing later, even after the window loses focus or the agent repeats the same request. A new request is a new wait.
 
 ### 8.7 Error codes
 
