@@ -2136,6 +2136,13 @@ fn persisted_gui_native_session(
     Ok(GuiChatResume::Resume(id))
 }
 
+/// Sends a `chat_delta` event. The remote gateway follows it, so that the chat
+/// can ask the paired phone for attention.
+fn emit_chat_delta(app: &AppHandle, payload: serde_json::Value) {
+    crate::remote::observe_chat_json(app, &payload);
+    let _ = app.emit("chat_delta", payload);
+}
+
 fn native_context_reset_delta(conversation_id: &str) -> serde_json::Value {
     serde_json::json!({
         "conversationId": conversation_id, "kind": "delta", "nativeContextReset": true,
@@ -2143,7 +2150,7 @@ fn native_context_reset_delta(conversation_id: &str) -> serde_json::Value {
 }
 
 fn emit_native_context_reset(app: &AppHandle, conversation_id: &str) {
-    let _ = app.emit("chat_delta", native_context_reset_delta(conversation_id));
+    emit_chat_delta(app, native_context_reset_delta(conversation_id));
 }
 
 fn gui_conversation_session_is_live(snapshot: &AgentSession) -> bool {
@@ -2217,7 +2224,7 @@ impl ConversationTransport<'_> {
     fn emit_delta(&self, payload: serde_json::Value) {
         match self {
             Self::Desktop { app, .. } => {
-                let _ = app.emit("chat_delta", payload);
+                emit_chat_delta(app, payload);
             }
             #[cfg(test)]
             Self::InMemory(fixture) => fixture.events.lock().unwrap().push(payload),
@@ -3258,7 +3265,7 @@ impl ManagedAgentSession {
             };
             if let Some(conversation_id) = live.or_else(|| self.snapshot().conversation_id) {
                 delta["conversationId"] = conversation_id.into();
-                let _ = app.emit("chat_delta", delta);
+                emit_chat_delta(app, delta);
             }
             return false;
         }
@@ -3267,8 +3274,8 @@ impl ManagedAgentSession {
                 let Some(conversation_id) = self.append_conversation_delta(&text) else {
                     return false;
                 };
-                let _ = app.emit(
-                    "chat_delta",
+                emit_chat_delta(
+                    app,
                     serde_json::json!({
                         "conversationId": conversation_id,
                         "kind": "delta",
@@ -3290,8 +3297,8 @@ impl ManagedAgentSession {
                 );
                 match result {
                     Ok(has_message_snapshot) => {
-                        let _ = app.emit(
-                            "chat_delta",
+                        emit_chat_delta(
+                            app,
                             serde_json::json!({
                                 "conversationId": turn.conversation_id,
                                 "kind": "done",
@@ -3439,7 +3446,7 @@ impl ManagedAgentSession {
                 Some(usage),
                 None,
                 |payload| {
-                    let _ = app.emit("chat_delta", payload);
+                    emit_chat_delta(app, payload);
                 },
             )?
             .expect("a completed turn always stores a reply");
@@ -3576,7 +3583,7 @@ impl ManagedAgentSession {
     ) {
         let storage = app.try_state::<Storage>();
         self.finish_conversation_error_through(storage.as_deref(), message, cause, |payload| {
-            let _ = app.emit("chat_delta", payload);
+            emit_chat_delta(app, payload);
         });
     }
 

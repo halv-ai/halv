@@ -227,6 +227,7 @@
     "allow-cli-install-status",
     "allow-cli-set-enabled",
     "allow-remote-set-attention",
+    "allow-remote-set-reading-conversation",
     "allow-remote-set-enabled",
     "allow-remote-set-relay-url",
     "allow-remote-pairing-start",

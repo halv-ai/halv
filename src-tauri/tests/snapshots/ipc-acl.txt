@@ -328,6 +328,7 @@ main remote_pairing_start
 main remote_set_active
 main remote_set_attention
 main remote_set_enabled
+main remote_set_reading_conversation
 main remote_set_relay_url
 main remote_status
 main route_task

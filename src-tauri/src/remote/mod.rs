@@ -3,6 +3,7 @@
 //! The gateway connects the host engine of `crates/halv-remote` to the app:
 //!
 //! - `backend`: the panes, the terminal output, and the input of `TerminalManager`.
+//! - `chat_attention`: the status of chat conversations, for `attention.requested`.
 //! - `store`: the device registry in the SQLite table `remote_devices`.
 //! - `identity`: the host identity in the keychain.
 //! - `gateway`: the lifetime of the engine, pairing, revoke, reset, and the status.
@@ -16,6 +17,7 @@ pub(crate) use backend::pane_from_session;
 mod agent_bridge;
 mod attention;
 mod backend;
+mod chat_attention;
 mod gateway;
 mod host_name;
 mod identity;
@@ -29,13 +31,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, Webview};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, Webview};
 
 use crate::preferences::{AgentPreferences, PreferencesManager, RemoteAttentionKinds};
 use crate::storage::Storage;
 use crate::terminal::TerminalManager;
 use agent_bridge::DesktopAgentStatus;
 use backend::ConversationActivity;
+pub(crate) use chat_attention::ChatEvent;
+use chat_attention::{chat_agent_kind, ChatInfo, ChatStatus};
 use gateway::{Gateway, GatewayDeps, RemoteEvents, RemoteSettings};
 use identity::Keychain;
 use store::SqliteDeviceStore;
@@ -219,9 +223,22 @@ impl RemoteEvents for WebviewEvents {
     }
 }
 
+/// Names a chat conversation for a notification, from the storage.
+fn describe_conversation(app: &AppHandle, conversation_id: &str) -> Option<ChatInfo> {
+    let storage = app.try_state::<Storage>()?;
+    let summary = storage.conversation_summary(conversation_id).ok()?;
+    let title = summary.title.trim();
+    Some(ChatInfo {
+        agent_kind: chat_agent_kind(summary.agent_backend.as_deref(), &summary.model).to_string(),
+        title: if title.is_empty() { "Chat" } else { title }.to_string(),
+    })
+}
+
 /// The gateway in the Tauri state.
 pub(crate) struct RemoteManager {
     gateway: Arc<Gateway>,
+    /// Follows the chat conversations from app start, whether the gateway runs or not.
+    chat_status: Arc<ChatStatus>,
 }
 
 impl RemoteManager {
@@ -231,6 +248,10 @@ impl RemoteManager {
         let terminals = Arc::new(app.state::<TerminalManager>().inner().clone());
         let default_relay_url =
             relay_url::default_relay_url(std::env::var(relay_url::RELAY_URL_ENV).ok().as_deref());
+        let describe_app = app.clone();
+        let chat_status = Arc::new(ChatStatus::new(move |conversation_id| {
+            describe_conversation(&describe_app, conversation_id)
+        }));
         let deps = GatewayDeps {
             settings: Arc::new(PreferenceSettings(app.clone())),
             events: Arc::new(WebviewEvents(app.clone())),
@@ -238,6 +259,7 @@ impl RemoteManager {
             store: Arc::new(SqliteDeviceStore::new(database_path)),
             terminals,
             agent_status: Arc::new(DesktopAgentStatus::new(app.clone())),
+            chat_status: chat_status.clone(),
             conversations: Arc::new(AppConversationActivity(app.clone())),
             default_relay_url,
             host_name: Arc::new(host_name::computer_name),
@@ -245,6 +267,7 @@ impl RemoteManager {
         };
         RemoteManager {
             gateway: Arc::new(Gateway::new(deps)),
+            chat_status,
         }
     }
 
@@ -304,6 +327,38 @@ pub(crate) fn remote_set_attention(
 ) -> Result<(), String> {
     require_main(&webview)?;
     remote.gateway.set_attention(enabled);
+    Ok(())
+}
+
+/// Follows a `chat_delta` event, so that a chat conversation can ask for attention.
+/// Every emitter of `chat_delta` calls it with the payload that it sends.
+pub(crate) fn observe_chat_event<R: Runtime>(app: &AppHandle<R>, event: &ChatEvent<'_>) {
+    if let Some(remote) = app.try_state::<RemoteManager>() {
+        remote
+            .chat_status
+            .observe(event, halv_remote::unix_time_ms());
+    }
+}
+
+/// Follows a `chat_delta` event that `agent_sessions` builds as JSON.
+pub(crate) fn observe_chat_json<R: Runtime>(app: &AppHandle<R>, payload: &serde_json::Value) {
+    if let Some(event) = ChatEvent::from_json(payload) {
+        observe_chat_event(app, &event);
+    }
+}
+
+/// Names the chat conversation that the user reads in a focused window, or none.
+/// A turn that ends there does not ask the phone for attention.
+#[tauri::command]
+pub(crate) fn remote_set_reading_conversation(
+    webview: Webview,
+    remote: State<'_, RemoteManager>,
+    conversation_id: Option<String>,
+) -> Result<(), String> {
+    require_main(&webview)?;
+    remote
+        .chat_status
+        .set_reading(conversation_id, halv_remote::unix_time_ms());
     Ok(())
 }
 

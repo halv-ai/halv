@@ -63,6 +63,11 @@ function windowFocusedNow() {
   return document.hasFocus() && document.visibilityState === "visible";
 }
 
+/** True while the window has focus and shows on screen. */
+export function useWindowFocused() {
+  return useSyncExternalStore(subscribeWindowFocus, windowFocusedNow, () => false);
+}
+
 function glyphOf(kind: AttentionItem["kind"]): AgentPaneGlyph {
   return kind === "approval" || kind === "input" ? "attention" : kind;
 }
@@ -85,11 +90,7 @@ export function useAttentionQueue(input: {
   readingConversationId: string | null;
 }): AttentionQueueRow[] {
   const t = useT();
-  const windowFocused = useSyncExternalStore(
-    subscribeWindowFocus,
-    windowFocusedNow,
-    () => false,
-  );
+  const windowFocused = useWindowFocused();
   const ledgerRef = useRef<QueueLedger>(EMPTY_LEDGER);
   const {
     terminals,

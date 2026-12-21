@@ -511,6 +511,7 @@ export type RemoteStatus = {
 export type RemoteSetActiveArgs = { active: boolean };
 export type CliInstallStatus = { supported: boolean; installed: boolean; path: string; onPath: boolean };
 export type RemoteSetAttentionArgs = { enabled: boolean };
+export type RemoteSetReadingConversationArgs = { conversationId: string | null };
 export type RemoteSetEnabledArgs = { enabled: boolean };
 export type RemoteSetRelayUrlArgs = { relayUrl: string | null };
 export type RemotePairingRespondArgs = { requestId: string; allow: boolean };
@@ -933,6 +934,7 @@ export interface IpcContract {
   cli_install_status: { args: undefined; result: CliInstallStatus };
   cli_set_enabled: { args: { enabled: boolean }; result: void };
   remote_set_attention: { args: RemoteSetAttentionArgs; result: void };
+  remote_set_reading_conversation: { args: RemoteSetReadingConversationArgs; result: void };
   remote_set_enabled: { args: RemoteSetEnabledArgs; result: RemoteStatus };
   remote_set_relay_url: { args: RemoteSetRelayUrlArgs; result: RemoteStatus };
   remote_status: { args: undefined; result: RemoteStatus };
@@ -1304,6 +1306,7 @@ export const commandNames = [
   "cli_install_status",
   "cli_set_enabled",
   "remote_set_attention",
+  "remote_set_reading_conversation",
   "remote_set_enabled",
   "remote_set_relay_url",
   "remote_status",

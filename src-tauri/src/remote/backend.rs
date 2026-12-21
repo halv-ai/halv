@@ -22,6 +22,7 @@ use tokio::sync::{broadcast, mpsc};
 
 use super::agent_bridge::remote_status;
 use super::attention::{allowed, notification, Attention};
+use super::chat_attention::{ChatStatusSource, CHAT_SESSION_PREFIX};
 use super::gateway::RemoteSettings;
 use crate::agent_status::AgentStatusEntry;
 use crate::terminal::{
@@ -117,6 +118,25 @@ impl AgentStatusSource for NoAgentStatus {
     }
 
     fn subscribe(&self) -> Option<broadcast::Receiver<AgentStatusEntry>> {
+        None
+    }
+}
+
+/// A chat status source that reports nothing. Tests use it.
+#[cfg(test)]
+pub(crate) struct NoChatStatus;
+
+#[cfg(test)]
+impl ChatStatusSource for NoChatStatus {
+    fn snapshot(&self) -> Vec<AgentStatusEntry> {
+        Vec::new()
+    }
+
+    fn subscribe(&self) -> Option<broadcast::Receiver<AgentStatusEntry>> {
+        None
+    }
+
+    fn describe(&self, _conversation_id: &str) -> Option<super::chat_attention::ChatInfo> {
         None
     }
 }
@@ -218,6 +238,8 @@ struct Activity {
 pub(crate) struct GatewayBackend {
     terminals: Arc<dyn TerminalSource>,
     agent_status: Arc<dyn AgentStatusSource>,
+    /// The status of chat conversations, keyed `chat:<conversationId>`.
+    chat_status: Arc<dyn ChatStatusSource>,
     attention_enabled: Arc<AtomicBool>,
     /// Holds the kinds of notifications that the user wants on the phone.
     settings: Arc<dyn RemoteSettings>,
@@ -236,6 +258,7 @@ impl GatewayBackend {
     pub(crate) fn new(
         terminals: Arc<dyn TerminalSource>,
         agent_status: Arc<dyn AgentStatusSource>,
+        chat_status: Arc<dyn ChatStatusSource>,
         attention_enabled: Arc<AtomicBool>,
         settings: Arc<dyn RemoteSettings>,
         conversations: Arc<dyn ConversationActivity>,
@@ -251,6 +274,7 @@ impl GatewayBackend {
             removed,
             terminals,
             agent_status,
+            chat_status,
             conversations,
             host_info,
             output,
@@ -258,20 +282,37 @@ impl GatewayBackend {
             activity: Mutex::new(HashMap::new()),
             conversation_touches: Mutex::new(HashMap::new()),
         });
-        if let Some(changes) = backend.agent_status.subscribe() {
-            forward_agent_status_changes(Arc::downgrade(&backend), changes, removals);
+        let changes = backend.agent_status.subscribe();
+        let chat_changes = backend.chat_status.subscribe();
+        if changes.is_some() || chat_changes.is_some() {
+            forward_agent_status_changes(Arc::downgrade(&backend), changes, chat_changes, removals);
         }
         backend
     }
 
+    /// Sends the due notifications of the panes and the chat conversations.
+    /// It is the only place that broadcasts `attention.requested`.
     fn send_due_attention(&self, attention: &mut Attention) {
-        let entries = self.agent_status.snapshot();
+        let mut entries = self.agent_status.snapshot();
+        entries.extend(self.chat_status.snapshot());
         for entry in attention.due(Instant::now(), &entries) {
-            if let Some(pane) = self.terminals.find_session(&entry.session_id) {
+            let target = match entry.session_id.strip_prefix(CHAT_SESSION_PREFIX) {
+                Some(conversation_id) => self
+                    .chat_status
+                    .describe(conversation_id)
+                    .map(|chat| (chat.agent_kind, chat.title)),
+                None => self.terminals.find_session(&entry.session_id).map(|pane| {
+                    (
+                        pane.agent_kind.clone().unwrap_or_default(),
+                        pane_title(&pane),
+                    )
+                }),
+            };
+            if let Some((agent_kind, title)) = target {
                 self.broadcast_attention(notification(
                     entry,
-                    pane.agent_kind.as_deref().unwrap_or_default(),
-                    &pane_title(&pane),
+                    &agent_kind,
+                    &title,
                     halv_remote::unix_time_ms(),
                 ));
             }
@@ -415,9 +456,20 @@ impl GatewayBackend {
     }
 }
 
+/// Waits for the next change of a source. A source without changes never resolves.
+async fn next_change(
+    changes: &mut Option<broadcast::Receiver<AgentStatusEntry>>,
+) -> Result<AgentStatusEntry, broadcast::error::RecvError> {
+    match changes {
+        Some(changes) => changes.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
 fn forward_agent_status_changes(
     backend: Weak<GatewayBackend>,
-    mut changes: broadcast::Receiver<AgentStatusEntry>,
+    mut changes: Option<broadcast::Receiver<AgentStatusEntry>>,
+    mut chat_changes: Option<broadcast::Receiver<AgentStatusEntry>>,
     mut removals: mpsc::UnboundedReceiver<String>,
 ) {
     tokio::spawn(async move {
@@ -429,7 +481,7 @@ fn forward_agent_status_changes(
                     Some(id) => attention.forget(&id),
                     None => return,
                 },
-                change = changes.recv() => {
+                change = next_change(&mut changes) => {
                     let Some(backend) = backend.upgrade() else { return };
                     backend.notify_panes();
                     match change {
@@ -440,6 +492,19 @@ fn forward_agent_status_changes(
                             }
                         }
                         Err(broadcast::error::RecvError::Closed) => return,
+                    }
+                }
+                // A chat conversation is no pane, so the pane list stays.
+                change = next_change(&mut chat_changes) => {
+                    let Some(backend) = backend.upgrade() else { return };
+                    match change {
+                        Ok(entry) => attention.update(&entry, Instant::now()),
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            for entry in backend.chat_status.snapshot() {
+                                attention.update(&entry, Instant::now());
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Closed) => chat_changes = None,
                     }
                 }
                 () = async {
@@ -716,6 +781,7 @@ pub(crate) mod tests {
         let backend = GatewayBackend::new(
             terminals.clone(),
             Arc::new(NoAgentStatus),
+            Arc::new(NoChatStatus),
             Arc::new(AtomicBool::new(false)),
             Arc::new(KindSettings::default()),
             activity.clone(),
@@ -797,6 +863,7 @@ pub(crate) mod tests {
         let backend = GatewayBackend::new(
             terminals,
             status.clone(),
+            Arc::new(NoChatStatus),
             enabled.clone(),
             settings.clone(),
             Arc::new(RecordingActivity::default()),
@@ -872,6 +939,412 @@ pub(crate) mod tests {
                     "{status_now:?} with {a} {b} {c}"
                 ),
             }
+        }
+    }
+
+    mod chat {
+        use super::*;
+        use crate::remote::chat_attention::{ChatEvent, ChatInfo, ChatStatus};
+        use halv_remote::rpc::AttentionKind;
+
+        /// The real chat status, without the change loop: the test drives `Attention`.
+        struct Chats(ChatStatus);
+
+        impl ChatStatusSource for Chats {
+            fn snapshot(&self) -> Vec<AgentStatusEntry> {
+                self.0.snapshot()
+            }
+
+            fn subscribe(&self) -> Option<broadcast::Receiver<AgentStatusEntry>> {
+                None
+            }
+
+            fn describe(&self, conversation_id: &str) -> Option<ChatInfo> {
+                self.0.describe(conversation_id)
+            }
+        }
+
+        fn describe(conversation_id: &str) -> Option<ChatInfo> {
+            (conversation_id == "c1").then(|| ChatInfo {
+                agent_kind: "claude".into(),
+                title: "Fix login".into(),
+            })
+        }
+
+        struct Harness {
+            chats: Arc<Chats>,
+            enabled: Arc<AtomicBool>,
+            settings: Arc<KindSettings>,
+            backend: Arc<GatewayBackend>,
+            attention: Attention,
+        }
+
+        impl Harness {
+            fn new() -> Harness {
+                let chats = Arc::new(Chats(ChatStatus::new(describe)));
+                let enabled = Arc::new(AtomicBool::new(true));
+                let settings = Arc::new(KindSettings::default());
+                let backend = GatewayBackend::new(
+                    Arc::new(FakeTerminals::default()),
+                    Arc::new(NoAgentStatus),
+                    chats.clone(),
+                    enabled.clone(),
+                    settings.clone(),
+                    Arc::new(RecordingActivity::default()),
+                    host_info(),
+                );
+                Harness {
+                    chats,
+                    enabled,
+                    settings,
+                    backend,
+                    attention: Attention::default(),
+                }
+            }
+
+            fn set_kinds(
+                &self,
+                approvals_and_questions: bool,
+                finished_turns: bool,
+                failed_turns: bool,
+            ) {
+                *self.settings.0.lock().unwrap() = RemoteAttentionKinds {
+                    approvals_and_questions,
+                    finished_turns,
+                    failed_turns,
+                };
+            }
+
+            /// Applies an event, as the change loop does, with its delay already over.
+            fn observe(&mut self, event: ChatEvent<'_>) {
+                self.chats.0.observe(&event, 0);
+                for entry in self.chats.snapshot() {
+                    self.attention
+                        .update(&entry, Instant::now() - Duration::from_secs(2));
+                }
+            }
+
+            fn send_due(&mut self) {
+                self.backend.send_due_attention(&mut self.attention);
+            }
+
+            /// Feeds the snapshot to `Attention` as the change loop would at `at`.
+            fn feed(&mut self, at: Instant) {
+                for entry in self.chats.snapshot() {
+                    self.attention.update(&entry, at);
+                }
+            }
+
+            /// Applies an event that the change loop gets at `at`.
+            fn observe_at(&mut self, event: ChatEvent<'_>, at: Instant) {
+                self.chats.0.observe(&event, 0);
+                self.feed(at);
+            }
+
+            /// The user reads `conversation` in a focused window from `at` on.
+            fn read_at(&mut self, conversation: Option<&str>, at: Instant) {
+                self.chats.0.set_reading(conversation.map(str::to_owned), 0);
+                self.feed(at);
+            }
+        }
+
+        /// A wait at 0 ms, checked at 2000 ms: the deadline is over at `send_due`.
+        fn timeline() -> (Instant, Duration) {
+            (
+                Instant::now() - Duration::from_millis(2_000),
+                Duration::from_millis(500),
+            )
+        }
+
+        type Wait = fn(&str) -> ChatEvent<'_>;
+
+        /// The two waits of a chat, with the kind that the phone gets for each.
+        fn waits() -> [(Wait, AttentionKind); 2] {
+            [
+                (approval, AttentionKind::Approval),
+                (question, AttentionKind::Question),
+            ]
+        }
+
+        fn question(call_id: &str) -> ChatEvent<'_> {
+            ChatEvent {
+                tool_kind: Some("mcp_elicitation"),
+                command: Some("github: Which repository?"),
+                ..approval(call_id)
+            }
+        }
+
+        fn event(kind: &str) -> ChatEvent<'_> {
+            ChatEvent {
+                conversation_id: "c1",
+                kind,
+                ..ChatEvent::default()
+            }
+        }
+
+        fn approval(call_id: &str) -> ChatEvent<'_> {
+            ChatEvent {
+                call_id: Some(call_id),
+                status: Some("awaiting_approval"),
+                tool_kind: Some("shell"),
+                command: Some("rm -rf build"),
+                ..event("tool_call")
+            }
+        }
+
+        fn sent(receiver: &mut broadcast::Receiver<AttentionRequested>) -> Vec<AttentionRequested> {
+            std::iter::from_fn(|| receiver.try_recv().ok()).collect()
+        }
+
+        #[test]
+        fn an_approval_notifies_once() {
+            let mut chat = Harness::new();
+            let mut receiver = chat.backend.attention().unwrap();
+            chat.observe(approval("call-1"));
+            chat.send_due();
+            chat.observe(approval("call-1"));
+            chat.send_due();
+            let sent = sent(&mut receiver);
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            assert_eq!(sent[0].session, "chat:c1");
+            assert_eq!(sent[0].kind, AttentionKind::Approval);
+            assert_eq!(sent[0].title, "Claude Code needs your approval");
+            assert_eq!(sent[0].body, "Fix login · rm -rf build");
+        }
+
+        #[test]
+        fn a_question_notifies_as_a_question() {
+            let mut chat = Harness::new();
+            let mut receiver = chat.backend.attention().unwrap();
+            chat.observe(ChatEvent {
+                tool_kind: Some("mcp_elicitation"),
+                command: Some("github: Which repository?"),
+                ..approval("call-1:elicitation:0")
+            });
+            chat.send_due();
+            let sent = sent(&mut receiver);
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            assert_eq!(sent[0].kind, AttentionKind::Question);
+            assert_eq!(sent[0].title, "Claude Code has a question");
+            assert_eq!(sent[0].body, "Fix login · github: Which repository?");
+        }
+
+        #[test]
+        fn each_turn_end_notifies_once() {
+            let mut chat = Harness::new();
+            let mut receiver = chat.backend.attention().unwrap();
+            chat.observe(event("done"));
+            chat.send_due();
+            chat.observe(event("conversation_updated"));
+            chat.observe(event("done"));
+            chat.send_due();
+            let done = sent(&mut receiver);
+            assert_eq!(done.len(), 2, "two turns: {done:?}");
+            assert!(done.iter().all(|sent| sent.kind == AttentionKind::TurnDone));
+            assert_eq!(done[0].title, "Claude Code finished");
+            assert_eq!(done[0].body, "Fix login");
+
+            // The same turn end, read again, is no new turn.
+            chat.send_due();
+            for entry in chat.chats.snapshot() {
+                chat.attention
+                    .update(&entry, Instant::now() - Duration::from_secs(2));
+            }
+            chat.send_due();
+            assert!(sent(&mut receiver).is_empty());
+
+            chat.observe(ChatEvent {
+                text: Some("Rate limit reached"),
+                ..event("error")
+            });
+            chat.send_due();
+            let failed = sent(&mut receiver);
+            assert_eq!(failed.len(), 1, "{failed:?}");
+            assert_eq!(failed[0].kind, AttentionKind::Failed);
+            assert_eq!(failed[0].title, "Claude Code failed");
+        }
+
+        #[test]
+        fn a_user_stop_sends_nothing() {
+            let mut chat = Harness::new();
+            let mut receiver = chat.backend.attention().unwrap();
+            chat.observe(ChatEvent {
+                text: Some(crate::chat::CHAT_CANCELLED_MESSAGE),
+                ..event("error")
+            });
+            chat.send_due();
+            assert!(sent(&mut receiver).is_empty());
+        }
+
+        #[test]
+        fn an_answer_or_a_look_before_the_delay_cancels() {
+            let mut chat = Harness::new();
+            let mut receiver = chat.backend.attention().unwrap();
+            chat.observe(approval("call-1"));
+            chat.observe(ChatEvent {
+                call_id: Some("call-1"),
+                status: Some("completed"),
+                ..event("tool_result")
+            });
+            chat.send_due();
+            assert!(sent(&mut receiver).is_empty(), "the answer came first");
+
+            chat.observe(event("done"));
+            chat.chats.0.set_reading(Some("c1".into()), 0);
+            for entry in chat.chats.snapshot() {
+                chat.attention.update(&entry, Instant::now());
+            }
+            chat.send_due();
+            assert!(sent(&mut receiver).is_empty(), "the user looked first");
+        }
+
+        #[test]
+        fn opening_the_chat_before_the_delay_cancels_a_wait() {
+            for (wait, _) in waits() {
+                let mut chat = Harness::new();
+                let mut receiver = chat.backend.attention().unwrap();
+                let (start, half) = timeline();
+                chat.observe_at(wait("call-1"), start);
+                chat.read_at(Some("c1"), start + half);
+                chat.send_due();
+                assert!(sent(&mut receiver).is_empty(), "the user saw the wait");
+            }
+        }
+
+        #[test]
+        fn a_wait_that_starts_in_the_read_chat_is_not_sent() {
+            for (wait, _) in waits() {
+                let mut chat = Harness::new();
+                let mut receiver = chat.backend.attention().unwrap();
+                let (start, half) = timeline();
+                chat.read_at(Some("c1"), start);
+                chat.observe_at(wait("call-1"), start + half);
+                chat.read_at(None, start + half * 2);
+                chat.send_due();
+                assert!(sent(&mut receiver).is_empty(), "the user saw the wait");
+            }
+        }
+
+        #[test]
+        fn a_seen_wait_stays_quiet_after_a_blur_and_a_repeat() {
+            for (wait, kind) in waits() {
+                let mut chat = Harness::new();
+                let mut receiver = chat.backend.attention().unwrap();
+                let (start, half) = timeline();
+                chat.observe_at(wait("call-1"), start);
+                chat.read_at(Some("c1"), start + half);
+                chat.read_at(None, start + half * 2);
+                chat.observe_at(wait("call-1"), start + half * 2);
+                chat.send_due();
+                chat.feed(start);
+                chat.send_due();
+                assert!(sent(&mut receiver).is_empty(), "the same wait, seen before");
+
+                // A new call is a new wait: the phone hears of it.
+                chat.observe_at(wait("call-2"), start);
+                chat.send_due();
+                let sent = sent(&mut receiver);
+                assert_eq!(sent.len(), 1, "{sent:?}");
+                assert_eq!(sent[0].session, "chat:c1");
+                assert_eq!(
+                    sent[0].kind, kind,
+                    "the kind that Settings > Mobile filters"
+                );
+            }
+        }
+
+        #[test]
+        fn a_chat_notification_of_a_kind_turned_off_is_not_sent() {
+            type Make = fn() -> ChatEvent<'static>;
+            type Kinds = (bool, bool, bool);
+            let failure = || ChatEvent {
+                text: Some("Rate limit reached"),
+                ..event("error")
+            };
+            // Each chat notification, with only its own kind turned off.
+            let cases: [(Make, Kinds, AttentionKind); 4] = [
+                (
+                    || approval("call-1"),
+                    (false, true, true),
+                    AttentionKind::Approval,
+                ),
+                (
+                    || question("call-1"),
+                    (false, true, true),
+                    AttentionKind::Question,
+                ),
+                (
+                    || event("done"),
+                    (true, false, true),
+                    AttentionKind::TurnDone,
+                ),
+                (failure, (true, true, false), AttentionKind::Failed),
+            ];
+            for (make, (a, b, c), kind) in cases {
+                let mut chat = Harness::new();
+                let mut receiver = chat.backend.attention().unwrap();
+                chat.set_kinds(a, b, c);
+                chat.observe(make());
+                chat.send_due();
+                assert!(sent(&mut receiver).is_empty(), "{kind:?} is turned off");
+
+                // The switch applies live: the next one of the same kind goes out.
+                chat.set_kinds(true, true, true);
+                chat.observe(event("conversation_updated"));
+                chat.observe(match kind {
+                    AttentionKind::Approval => approval("call-2"),
+                    AttentionKind::Question => question("call-2"),
+                    _ => make(),
+                });
+                chat.send_due();
+                let sent = sent(&mut receiver);
+                assert_eq!(sent.len(), 1, "{kind:?}: {sent:?}");
+                assert_eq!(sent[0].session, "chat:c1");
+                assert_eq!(sent[0].kind, kind);
+            }
+        }
+
+        #[test]
+        fn nothing_is_sent_with_the_flag_off_or_without_a_device() {
+            let mut chat = Harness::new();
+            chat.observe(approval("call-1"));
+            chat.send_due();
+
+            // A device that connects later does not get the old request.
+            let mut receiver = chat.backend.attention().unwrap();
+            chat.send_due();
+            assert!(sent(&mut receiver).is_empty());
+
+            chat.enabled.store(false, Ordering::Relaxed);
+            chat.observe(approval("call-2"));
+            chat.send_due();
+            assert!(sent(&mut receiver).is_empty());
+        }
+
+        #[tokio::test]
+        async fn the_change_loop_broadcasts_chat_attention() {
+            let chats = Arc::new(ChatStatus::new(describe));
+            let backend = GatewayBackend::new(
+                Arc::new(FakeTerminals::default()),
+                Arc::new(NoAgentStatus),
+                chats.clone(),
+                Arc::new(AtomicBool::new(true)),
+                Arc::new(KindSettings::default()),
+                Arc::new(RecordingActivity::default()),
+                host_info(),
+            );
+            let mut receiver = backend.attention().unwrap();
+            let mut panes = backend.pane_changes();
+            chats.observe(&approval("call-1"), 0);
+            let sent = tokio::time::timeout(Duration::from_secs(5), receiver.recv())
+                .await
+                .expect("the wait delay ends")
+                .unwrap();
+            assert_eq!(
+                (sent.session.as_str(), sent.kind),
+                ("chat:c1", AttentionKind::Approval)
+            );
+            assert!(panes.try_recv().is_err(), "a chat is no pane");
         }
     }
 

@@ -30,6 +30,7 @@ use halv_remote::{unix_time_ms, DeviceId, HostIdentity, UpgradeError};
 use tokio::sync::oneshot;
 
 use super::backend::{AgentStatusSource, ConversationActivity, GatewayBackend, TerminalSource};
+use super::chat_attention::ChatStatusSource;
 use super::identity::{self, Keychain};
 use super::qr::qr_svg_data_uri;
 use super::relay_url;
@@ -79,6 +80,8 @@ pub(crate) struct GatewayDeps {
     pub(crate) store: Arc<SqliteDeviceStore>,
     pub(crate) terminals: Arc<dyn TerminalSource>,
     pub(crate) agent_status: Arc<dyn AgentStatusSource>,
+    /// The status of chat conversations, for `attention.requested`.
+    pub(crate) chat_status: Arc<dyn ChatStatusSource>,
     /// Updates the conversation time after remote input.
     pub(crate) conversations: Arc<dyn ConversationActivity>,
     /// The relay URL when the preference is not set.
@@ -710,6 +713,7 @@ impl Gateway {
         let backend = GatewayBackend::new(
             self.shared.deps.terminals.clone(),
             self.shared.deps.agent_status.clone(),
+            self.shared.deps.chat_status.clone(),
             self.attention.clone(),
             self.shared.deps.settings.clone(),
             self.shared.deps.conversations.clone(),

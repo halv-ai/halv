@@ -528,7 +528,7 @@ Pane {
 }
 
 AttentionRequested {
-  session: text                 terminal session id
+  session: text                 terminal session id, or "chat:" + conversation id for a chat
   kind:    "approval" | "question" | "turnDone" | "failed" | text
   title:   text
   body:    text
@@ -554,6 +554,18 @@ After 1000 ms the same wait must still need approval (`approval`) or input (`que
 After 1500 ms the same turn must still be unread and done (`turnDone`) or failed (`failed`).
 A new transition replaces the pending event. Removing a pane clears its notification history.
 Just before sending, the host drops the kinds the user turned off in Settings › Mobile › Phone notifications: `approval` and `question` share one switch, `turnDone` and `failed` have one each. The host reads this choice for each event, so a change applies without reconnecting. A dropped event is not sent later. A kind the host does not know is always sent.
+
+Chat conversations of the desktop (Claude and Codex in the chat, other agent sessions, ACP) send the same events with the same delays.
+Their `session` is `chat:` followed by the conversation id, for example `chat:8f14e45f-ceea-467f-a8f9-5b6c1d0a2e11`.
+A terminal session id never starts with `chat:`, so a client tells a conversation from a pane by this prefix.
+A chat `session` is not in `panes.list`, and `terminal.subscribe` does not accept it.
+
+- `approval`: a tool call of the chat waits for the user. The body names the command.
+- `question`: an MCP server asks the user for input. The body holds its message.
+- `turnDone` and `failed`: the turn ended while the user did not read the conversation in a focused desktop window.
+  A turn that the user stopped sends nothing.
+- An answer on the desktop before the delay cancels the pending event, as does opening the conversation.
+  A wait that the user saw, because it started or was still pending while the conversation was open in a focused window, sends nothing later, even after the window loses focus or the agent repeats the same request. A new request is a new wait.
 
 ### 8.7 Error codes
 
