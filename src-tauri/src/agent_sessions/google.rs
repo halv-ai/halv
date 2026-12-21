@@ -384,7 +384,19 @@ fn google_interactive_spec(
     if capture_conversation {
         add_antigravity_conversation_capture(&mut spec, launch.session_id);
     }
+    if cli == GoogleCli::Antigravity && launch.agent_status {
+        add_antigravity_status_reports(&mut spec);
+    }
     spec
+}
+
+const ANTIGRAVITY_STATUS_ENV: &str = "AGY_CLI_OSC7501";
+
+/// agy reports its state with OSC 7501 only to a terminal that answers its
+/// `ESC ] 7501 ; ?` probe. xterm.js does not answer it, so the pane turns the
+/// reports on with the variable that agy reads in place of the answer.
+fn add_antigravity_status_reports(spec: &mut LaunchSpec) {
+    spec.env.push((ANTIGRAVITY_STATUS_ENV.into(), "on".into()));
 }
 
 fn interactive_launch_spec_with_program(
@@ -2534,6 +2546,37 @@ printf 'gemini-helium\ngemini-4-neon\n'"#,
             .iter()
             .any(|arg| arg == "--conversation=ec33ebf9-0cba-4100-8142-c61503f6c587"));
         assert!(captures_antigravity_conversation(&resumed));
+    }
+
+    #[cfg(unix)]
+    fn reports_status(spec: &LaunchSpec) -> bool {
+        spec.env
+            .iter()
+            .any(|(name, value)| name == ANTIGRAVITY_STATUS_ENV && value == "on")
+    }
+
+    // Agent status reads the OSC 7501 reports of agy, which agy writes only
+    // with the variable set (or to a terminal that answers its probe).
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_pane_launch_turns_on_status_reports_with_agent_status() {
+        assert!(reports_status(&antigravity_pane_spec(None, true, true)));
+        // agy without `--settings` still reports its state.
+        assert!(reports_status(&antigravity_pane_spec(None, true, false)));
+        assert!(!reports_status(&antigravity_pane_spec(None, false, true)));
+        let gemini = google_interactive_spec(
+            GoogleCli::Gemini,
+            PathBuf::from("/tmp/gemini"),
+            GooglePaneLaunch {
+                permission_mode: CanonicalMode::Ask,
+                resume_cli_session_id: None,
+                model: None,
+                session_id: "pane-gemini-test",
+                agent_status: true,
+            },
+            |_| true,
+        );
+        assert!(!reports_status(&gemini));
     }
 
     #[cfg(unix)]
