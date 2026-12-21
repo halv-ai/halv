@@ -657,6 +657,22 @@ test("an ACP tool call updates its card in place and keeps the fields an update 
   assert.equal(failed[0]?.wallTimeMs, undefined);
 });
 
+test("an empty plan clears the task card of its conversation only", () => {
+  const otherConversationId = "conversation-other-plan";
+  const plan = [{ step: "Build the project", status: "in_progress" }];
+  let state = emptyConversationTurnStoreState();
+  for (const id of [conversationId, otherConversationId]) {
+    state = reduceChatDelta(state, { conversationId: id, kind: "task_list", plan }, context()).state;
+  }
+
+  const cleared = reduceChatDelta(state, { conversationId, kind: "task_list", plan: [] }, context()).state;
+  assert.equal(conversationId in cleared.taskPlansByConversation, false);
+  assert.deepEqual(cleared.taskPlansByConversation[otherConversationId]?.plan, plan);
+
+  const again = reduceChatDelta(cleared, { conversationId, kind: "task_list", plan: [] }, context()).state;
+  assert.equal(again, cleared);
+});
+
 test("a native context reset is one notice for its conversation and has no turn effects", () => {
   const state = emptyConversationTurnStoreState();
   const resetConversationId = "conversation-reset";

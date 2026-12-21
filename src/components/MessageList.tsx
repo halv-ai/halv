@@ -2161,11 +2161,12 @@ function AcpToolCallDetails({ toolCall }: { toolCall: ToolCallUi }) {
         <div className="grid gap-1 text-xs text-content-muted sm:grid-cols-[4rem_1fr]">
           <span>{t("Locations")}</span>
           <div className="grid min-w-0 gap-0.5">
-            {toolCall.locations.map((location) => (
+            {toolCall.locations.map((location, index) => (
+              // An agent may report the same location twice.
               <code
                 className="min-w-0 truncate font-mono text-content-secondary"
                 data-acp-location=""
-                key={location}
+                key={`${index}:${location}`}
               >
                 {location}
               </code>

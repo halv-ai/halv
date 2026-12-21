@@ -671,6 +671,18 @@ export function reduceChatDelta(
     if (!delta.plan) {
       return { state: nextState, effects };
     }
+    // An empty plan clears the card: a Tasks 0/0 card says nothing.
+    if (delta.plan.length === 0) {
+      if (!(delta.conversationId in nextState.taskPlansByConversation)) {
+        return { state: nextState, effects };
+      }
+      const { [delta.conversationId]: _cleared, ...taskPlansByConversation } =
+        nextState.taskPlansByConversation;
+      return {
+        state: { ...nextState, taskPlansByConversation },
+        effects,
+      };
+    }
     return {
       state: {
         ...nextState,

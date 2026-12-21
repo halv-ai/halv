@@ -123,7 +123,12 @@ test("the tool calls, plan and thoughts of an ACP agent show in its turn and upd
   await expect(plan).toContainText("1/3");
   await expect(plan.locator("li")).toHaveText(["✓Fix the greeting", "•Build the project", "○Report the result"]);
   await expect(plan).not.toContainText("Read the old greeting");
-  await expect(page.getByText("The greeting has a typo; fix it, then build.")).toHaveCount(1);
+  // With no choice saved, an ACP thought starts as a closed summary.
+  const thought = page.getByText("The greeting has a typo; fix it, then build.");
+  await expect(thought).toHaveCount(0);
+  await page.getByRole("button", { name: /Reasoning summary/ }).click();
+  await expect(thought).toHaveCount(1);
+  expect(await page.evaluate(() => localStorage.getItem("halv.reasoning-summary-open"))).toBe("true");
 
   const edit = page.locator('[data-acp-tool-call="acp-edit"]');
   const build = page.locator('[data-acp-tool-call="acp-build"]');
@@ -157,4 +162,55 @@ test("the tool calls, plan and thoughts of an ACP agent show in its turn and upd
   await expect(search.locator("[data-acp-status=running]")).toHaveText("em andamento");
   await expect(edit.locator("[data-acp-kind=edit]")).toHaveText("edição");
   await page.locator("main").screenshot({ path: testInfo.outputPath("acp-tool-calls-plan-pt-BR.png") });
+});
+
+test("an ACP update replaces repeated locations and an empty plan removes the task card", async ({ page }, testInfo) => {
+  const keyWarnings: string[] = [];
+  page.on("console", (message) => {
+    if (message.text().includes("same key")) keyWarnings.push(message.text());
+  });
+  await page.addInitScript(() => localStorage.setItem("halv.reasoning-summary-open", "true"));
+  await openAcpChoice(page, true);
+  await answerInAcpChat(page);
+  await page.evaluate(() => {
+    (window as typeof window & { __harnessHoldOrdinaryChat?: boolean }).__harnessHoldOrdinaryChat = true;
+  });
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await box.fill("Move the helper.");
+  await box.press("Enter");
+  await expect.poll(() => page.evaluate(() =>
+    (window as typeof window & { __harnessChatSends?: unknown[] }).__harnessChatSends?.length,
+  )).toBe(2);
+  const emit = (deltas: Record<string, unknown>[]) => page.evaluate(async (items) => {
+    const sends = (window as typeof window & { __harnessChatSends?: { conversationId: string }[] }).__harnessChatSends ?? [];
+    const conversationId = sends.at(-1)?.conversationId;
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const harness = await import(modulePath) as Harness;
+    for (const delta of items) await harness.emitHarnessEvent("chat_delta", { conversationId, ...delta });
+  }, deltas);
+
+  await emit([
+    { kind: "task_list", plan: [
+      { step: "Move the helper", status: "in_progress" },
+      { step: "Update the imports", status: "pending" },
+    ] },
+    { kind: "reasoning", text: "Move it next to its only caller." },
+    { kind: "tool_call", callId: "edit", toolKind: "acp", command: "Move the helper", acpKind: "edit", status: "running", locations: ["src/old.ts:1", "src/old.ts:1"] },
+  ]);
+  const plan = page.getByRole("region", { name: "Task progress" });
+  await expect(plan).toContainText("0/2");
+  // A choice the person saved wins over the closed ACP default.
+  await expect(page.getByText("Move it next to its only caller.")).toHaveCount(1);
+  const edit = page.locator('[data-acp-tool-call="edit"]');
+  await edit.locator("> summary").click();
+  await expect(edit.locator("[data-acp-location]")).toHaveText(["src/old.ts:1", "src/old.ts:1"]);
+
+  await emit([
+    { kind: "task_list", plan: [] },
+    { kind: "tool_call", callId: "edit", toolKind: "acp", locations: ["src/new.ts:7"] },
+  ]);
+  await expect(edit.locator("[data-acp-location]")).toHaveText(["src/new.ts:7"]);
+  await expect(plan).toHaveCount(0);
+  expect(keyWarnings).toEqual([]);
+  await page.locator("main").screenshot({ path: testInfo.outputPath("acp-locations-replaced-plan-cleared-en.png") });
 });

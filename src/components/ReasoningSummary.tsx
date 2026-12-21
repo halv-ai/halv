@@ -8,12 +8,17 @@ import { MarkdownMessage } from "./MarkdownMessage";
 
 type ReasoningSummaryProps = {
   text: string;
+  // Used only until the person opens or closes a summary.
+  defaultOpen?: boolean;
 };
 
-export function ReasoningSummary({ text }: ReasoningSummaryProps) {
+export function ReasoningSummary({
+  text,
+  defaultOpen = true,
+}: ReasoningSummaryProps) {
   const t = useT();
   const [open, setOpen] = useState(() =>
-    readReasoningSummaryOpen(reasoningSummaryStorage()),
+    readReasoningSummaryOpen(reasoningSummaryStorage(), defaultOpen),
   );
   const fragments = useMemo(() => reasoningFragments(text), [text]);
 
