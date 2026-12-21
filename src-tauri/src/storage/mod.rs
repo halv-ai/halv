@@ -14454,6 +14454,206 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Random held queue sequences against an in-memory model of the rules:
+    /// a missing row keeps no queue, a deleted row drops its queue, and the
+    /// startup prune keeps an empty draft row that holds a queue.
+    mod held_queue_props {
+        use super::*;
+        use proptest::prelude::*;
+
+        const SLOTS: usize = 3;
+
+        #[derive(Clone, Debug)]
+        enum Op {
+            Create(usize),
+            Hold(usize, u8),
+            Release(usize),
+            SaveDraft {
+                slot: usize,
+                empty: bool,
+                keep: bool,
+            },
+            Send(usize),
+            Delete(usize),
+            Reopen {
+                prune: bool,
+            },
+        }
+
+        #[derive(Clone, Debug)]
+        struct Row {
+            draft_only: bool,
+            draft_empty: bool,
+            queue: Option<String>,
+        }
+
+        fn op() -> impl Strategy<Value = Op> {
+            let slot = 0..SLOTS;
+            prop_oneof![
+                3 => slot.clone().prop_map(Op::Create),
+                4 => (slot.clone(), any::<u8>()).prop_map(|(slot, n)| Op::Hold(slot, n)),
+                3 => slot.clone().prop_map(Op::Release),
+                3 => (slot.clone(), any::<bool>(), any::<bool>())
+                    .prop_map(|(slot, empty, keep)| Op::SaveDraft { slot, empty, keep }),
+                1 => slot.clone().prop_map(Op::Send),
+                1 => slot.prop_map(Op::Delete),
+                1 => any::<bool>().prop_map(|prune| Op::Reopen { prune }),
+            ]
+        }
+
+        fn run(ops: &[Op]) -> Result<(), TestCaseError> {
+            let path = test_db_path("held-queue-props");
+            let mut storage = Some(Storage::open(&path).expect("storage should open"));
+            let mut ids: Vec<Option<String>> = vec![None; SLOTS];
+            let mut rows: Vec<Option<Row>> = vec![None; SLOTS];
+            for op in ops {
+                let store = storage.as_ref().expect("storage is open");
+                match op.clone() {
+                    Op::Create(slot) => {
+                        if rows[slot].is_some() {
+                            continue;
+                        }
+                        let id = store
+                            .ensure_conversation(None, "task", "gpt-5.6-sol", None)
+                            .expect("conversation should insert");
+                        store
+                            .set_conversation_draft(&id, "task", true)
+                            .expect("draft should save")
+                            .expect("draft row should remain");
+                        ids[slot] = Some(id);
+                        rows[slot] = Some(Row {
+                            draft_only: true,
+                            draft_empty: false,
+                            queue: None,
+                        });
+                    }
+                    Op::Hold(slot, n) => {
+                        let queue = format!("[{{\"id\":\"{n}\"}}]");
+                        // A deleted or never created slot writes to a missing row.
+                        let id = ids[slot]
+                            .clone()
+                            .unwrap_or_else(|| format!("missing-{slot}"));
+                        store
+                            .set_held_queue(&id, Some(&queue))
+                            .expect("queue should save");
+                        if let Some(row) = rows[slot].as_mut() {
+                            row.queue = Some(queue);
+                        }
+                    }
+                    Op::Release(slot) => {
+                        let id = ids[slot]
+                            .clone()
+                            .unwrap_or_else(|| format!("missing-{slot}"));
+                        store.set_held_queue(&id, None).expect("queue should clear");
+                        if let Some(row) = rows[slot].as_mut() {
+                            row.queue = None;
+                        }
+                    }
+                    Op::SaveDraft { slot, empty, keep } => {
+                        let Some(row) = rows[slot].as_mut() else {
+                            continue;
+                        };
+                        let id = ids[slot].clone().expect("a live row has an id");
+                        let draft = if empty { "" } else { "edited" };
+                        let saved = store
+                            .save_conversation_draft(&id, draft, false, keep)
+                            .expect("draft should save");
+                        let deleted = empty && !keep && row.draft_only;
+                        prop_assert_eq!(saved.is_none(), deleted, "draft save of {:?}", op);
+                        if deleted {
+                            rows[slot] = None;
+                        } else {
+                            row.draft_empty = empty;
+                        }
+                    }
+                    Op::Send(slot) => {
+                        let Some(row) = rows[slot].as_mut() else {
+                            continue;
+                        };
+                        let id = ids[slot].clone().expect("a live row has an id");
+                        store
+                            .consume_conversation_draft(&id)
+                            .expect("draft should consume");
+                        row.draft_only = false;
+                        row.draft_empty = true;
+                    }
+                    Op::Delete(slot) => {
+                        if rows[slot].is_none() {
+                            continue;
+                        }
+                        let id = ids[slot].clone().expect("a live row has an id");
+                        store
+                            .delete_conversation(&id)
+                            .expect("conversation should delete");
+                        rows[slot] = None;
+                    }
+                    Op::Reopen { prune } => {
+                        drop(storage.take());
+                        let reopened = Storage::open(&path).expect("storage should reopen");
+                        if prune {
+                            let pruned = reopened
+                                .prune_orphan_draft_conversations()
+                                .expect("prune should run");
+                            let mut expected = 0;
+                            for row in rows.iter_mut() {
+                                let orphan = row.as_ref().is_some_and(|row| {
+                                    row.draft_only && row.draft_empty && row.queue.is_none()
+                                });
+                                if orphan {
+                                    *row = None;
+                                    expected += 1;
+                                }
+                            }
+                            prop_assert_eq!(pruned, expected);
+                        }
+                        storage = Some(reopened);
+                    }
+                }
+
+                let store = storage.as_ref().expect("storage is open");
+                let mut stored = store.list_held_queues().expect("queues should list");
+                stored.sort();
+                let mut expected: Vec<(String, String)> = ids
+                    .iter()
+                    .zip(&rows)
+                    .filter_map(|(id, row)| {
+                        let queue = row.as_ref()?.queue.clone()?;
+                        Some((id.clone()?, queue))
+                    })
+                    .collect();
+                expected.sort();
+                prop_assert_eq!(&stored, &expected, "after {:?}", op);
+                for (id, row) in ids.iter().zip(&rows) {
+                    if let Some(id) = id {
+                        prop_assert_eq!(
+                            store.conversation_summary(id).is_ok(),
+                            row.is_some(),
+                            "row of {} after {:?}",
+                            id,
+                            op
+                        );
+                    }
+                }
+            }
+            drop(storage);
+            let _ = fs::remove_file(path);
+            Ok(())
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig {
+                cases: 32,
+                failure_persistence: None,
+                ..ProptestConfig::default()
+            })]
+
+            #[test]
+            fn held_queues_match_the_model(ops in prop::collection::vec(op(), 1..40)) {
+                run(&ops)?;
+            }
+        }
+    }
+
     #[test]
     fn touch_conversation_updates_activity_and_accepts_unknown_id() {
         let path = test_db_path("touch-conversation");
