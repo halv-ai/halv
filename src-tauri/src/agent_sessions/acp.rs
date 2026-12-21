@@ -262,6 +262,8 @@ pub(super) struct State {
     /// and the running commands die.
     terminal_switch: &'static AtomicBool,
     pub(super) terminals: Arc<terminal::Terminals>,
+    /// The MCP servers that session/new hands to the agent.
+    mcp_servers: Vec<Value>,
     session: Option<String>,
     request: u64,
     pending: bool,
@@ -715,7 +717,7 @@ impl State {
                 self.pending = true;
                 let new_session = json!({
                     "jsonrpc": "2.0", "id": 2, "method": "session/new",
-                    "params": {"cwd": self.cwd, "mcpServers": []}
+                    "params": {"cwd": self.cwd, "mcpServers": self.mcp_servers}
                 });
                 out.responses.push(new_session.to_string());
             }
@@ -770,6 +772,47 @@ impl State {
     }
 }
 
+/// The Halv savings MCP server of the session, launched as the Claude and
+/// Codex chat sessions launch it: same session ID and database, routing off.
+fn savings_launch(
+    database_path: &Path,
+    project: &str,
+) -> Result<crate::savings_mcp::SavingsMcpLaunchConfig, String> {
+    crate::savings_mcp::launch_config(
+        database_path,
+        project,
+        None,
+        None,
+        Default::default(),
+        Default::default(),
+        false,
+        false,
+    )
+}
+
+/// The savings server in the stdio form of session/new. Without a launch
+/// configuration the session starts with no MCP server instead of failing.
+fn savings_servers(
+    launch: Result<crate::savings_mcp::SavingsMcpLaunchConfig, String>,
+) -> Vec<Value> {
+    match launch {
+        Ok(savings) => vec![json!({
+            "name": "halv-savings",
+            "command": savings.command,
+            "args": savings.args,
+            "env": savings
+                .env
+                .into_iter()
+                .map(|(name, value)| json!({"name": name, "value": value}))
+                .collect::<Vec<_>>(),
+        })],
+        Err(error) => {
+            eprintln!("ACP session starts without the Halv savings MCP server: {error}");
+            Vec::new()
+        }
+    }
+}
+
 impl AgentAdapter for AcpAdapter {
     fn kind(&self) -> AgentKind {
         AgentKind::Acp
@@ -812,6 +855,7 @@ impl AgentAdapter for AcpAdapter {
         let AdapterState::Acp(state) = state else {
             return Err("Invalid ACP state".into());
         };
+        state.mcp_servers = savings_servers(savings_launch(ctx.savings_database_path, ctx.project));
         self.spawn(ctx.cwd, state)
     }
     fn new_state(&self, _: bool, mode: CanonicalMode, started: Instant, _: bool) -> AdapterState {
@@ -824,6 +868,7 @@ impl AgentAdapter for AcpAdapter {
             client_terminal: false,
             terminal_switch: self.client_terminal,
             terminals: Arc::default(),
+            mcp_servers: Vec::new(),
             session: None,
             request: 1,
             pending: true,
@@ -2063,6 +2108,109 @@ mod tests {
         assert_eq!(absolute.binary().as_ref(), Some(&binary));
     }
 
+    /// The session/new request that follows the initialize answer.
+    fn session_new(state: &mut AdapterState) -> Value {
+        let out = ADAPTER.parse_line(
+            state,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"#,
+        );
+        let [request] = &out.responses[..] else {
+            panic!("{out:?}")
+        };
+        serde_json::from_str(request).unwrap()
+    }
+
+    #[test]
+    fn session_new_hands_the_halv_savings_server_to_the_agent() {
+        let database = env::temp_dir().join("halv-acp-savings.sqlite");
+        let servers = savings_servers(savings_launch(&database, "project-1"));
+        let [server] = &servers[..] else {
+            panic!("{servers:?}")
+        };
+        assert_eq!(server["name"], "halv-savings");
+        assert_eq!(
+            server["command"],
+            env::current_exe().unwrap().to_str().unwrap()
+        );
+        let args: Vec<&str> = server["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arg| arg.as_str().unwrap())
+            .collect();
+        assert_eq!(args[0], "--mcp-savings");
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--database", database.to_str().unwrap()]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--session", "project-1"]));
+        // Routing stays off, as in the Claude and Codex chat sessions.
+        assert!(!args.iter().any(|arg| arg.starts_with("--coordinator")));
+        // The spec wants env as a list of name/value pairs, also when empty.
+        assert!(server["env"].is_array(), "{server}");
+
+        let mut state = initial();
+        let AdapterState::Acp(inner) = &mut state else {
+            unreachable!()
+        };
+        inner.mcp_servers = servers.clone();
+        let request = session_new(&mut state);
+        assert_eq!(request["method"], "session/new");
+        assert_eq!(request["params"]["mcpServers"], json!(servers));
+    }
+
+    #[test]
+    fn savings_environment_becomes_name_value_pairs() {
+        let servers = savings_servers(Ok(crate::savings_mcp::SavingsMcpLaunchConfig {
+            command: "halv".into(),
+            args: vec!["--mcp-savings".into()],
+            env: [
+                ("XDG_RUNTIME_DIR".into(), "/run/user/1000".into()),
+                ("DBUS_SESSION_BUS_ADDRESS".into(), "unix:path=/bus".into()),
+            ]
+            .into(),
+        }));
+        assert_eq!(
+            servers,
+            [json!({
+                "name": "halv-savings",
+                "command": "halv",
+                "args": ["--mcp-savings"],
+                "env": [
+                    {"name": "DBUS_SESSION_BUS_ADDRESS", "value": "unix:path=/bus"},
+                    {"name": "XDG_RUNTIME_DIR", "value": "/run/user/1000"},
+                ],
+            })]
+        );
+    }
+
+    #[test]
+    fn a_failed_savings_launch_starts_the_session_without_mcp_servers() {
+        // An empty session ID is one way launch_config fails.
+        let launch = savings_launch(&env::temp_dir().join("halv-acp-savings.sqlite"), " ");
+        assert!(launch.is_err());
+        let servers = savings_servers(launch);
+        assert!(servers.is_empty());
+
+        let mut state = initial();
+        let AdapterState::Acp(inner) = &mut state else {
+            unreachable!()
+        };
+        inner.mcp_servers = servers;
+        let request = session_new(&mut state);
+        assert_eq!(request["params"]["mcpServers"], json!([]));
+        // The conversation goes on: the agent answers and the session starts.
+        let out = ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"abc"}}"#,
+        );
+        assert!(
+            matches!(&out.events[..], [AgentEvent::SessionInit { cli_session_id, .. }] if cli_session_id == "abc"),
+            "{out:?}"
+        );
+    }
+
     #[test]
     fn rejects_wrong_versions_and_correlates_errors() {
         let mut state = initial();
@@ -2413,7 +2561,8 @@ assert read() == dict(jsonrpc='2.0',id=1,method='initialize',params=dict(
     protocolVersion=1,clientInfo=dict(name='halv',version=sys.argv[1]),
     clientCapabilities=dict(fs=dict(readTextFile=False,writeTextFile=False),terminal=sys.argv[2]=='terminal')))
 send(id=1,result=dict(protocolVersion=1,agentCapabilities={}))
-assert read() == dict(jsonrpc='2.0',id=2,method='session/new',params=dict(cwd=os.getcwd(),mcpServers=[]))
+assert read() == dict(jsonrpc='2.0',id=2,method='session/new',params=dict(cwd=os.getcwd(),mcpServers=[dict(
+    name='halv-savings',command='/opt/halv',args=['--mcp-savings','--session','p'],env=[dict(name='DBUS_SESSION_BUS_ADDRESS',value='unix:path=/bus')])]))
 modes = dict(currentModeId='ask',availableModes=[dict(id='ask',name='Ask'),dict(id='code',name='Code')])
 send(id=2,result=dict(sessionId='s',**(dict(modes=modes) if sys.argv[2]=='modes' else {})))
 assert read() == dict(jsonrpc='2.0',id=3,method='session/prompt',params=dict(sessionId='s',prompt=[dict(type='text',text='hello')]))
@@ -2479,6 +2628,11 @@ send(id=3,result=dict(stopReason='end_turn'))
             let AdapterState::Acp(inner) = &mut state else {
                 unreachable!()
             };
+            inner.mcp_servers = savings_servers(Ok(crate::savings_mcp::SavingsMcpLaunchConfig {
+                command: "/opt/halv".into(),
+                args: vec!["--mcp-savings".into(), "--session".into(), "p".into()],
+                env: [("DBUS_SESSION_BUS_ADDRESS".into(), "unix:path=/bus".into())].into(),
+            }));
             let mut process = adapter.spawn(&env::current_dir().unwrap(), inner).unwrap();
             let tail = Arc::new(Mutex::new(super::super::StderrTail::new(512)));
             let stderr =
