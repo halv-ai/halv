@@ -369,10 +369,8 @@ fn google_interactive_spec(
     launch: GooglePaneLaunch<'_>,
     accepts_settings: impl FnOnce(&Path) -> bool,
 ) -> LaunchSpec {
-    let capture_conversation = cli == GoogleCli::Antigravity
-        && launch.agent_status
-        && cfg!(unix)
-        && accepts_settings(&program);
+    let wants_capture = cli == GoogleCli::Antigravity && launch.agent_status && cfg!(unix);
+    let capture_conversation = wants_capture && accepts_settings(&program);
     let mut spec = interactive_launch_spec_with_program(
         cli,
         program,
@@ -383,6 +381,13 @@ fn google_interactive_spec(
     );
     if capture_conversation {
         add_antigravity_conversation_capture(&mut spec, launch.session_id);
+    }
+    if wants_capture && !captures_antigravity_conversation(&spec) {
+        eprintln!(
+            "agy opens without --settings: its conversation id will not be saved, so the pane may not resume after Halv reopens"
+        );
+        spec.env
+            .push((ANTIGRAVITY_UNCAPTURED_ENV.into(), "1".into()));
     }
     if cli == GoogleCli::Antigravity && launch.agent_status {
         add_antigravity_status_reports(&mut spec);
@@ -452,6 +457,9 @@ fn headless_command(
 }
 
 const ANTIGRAVITY_STATE_ENV: &str = "HALV_AGY_STATE";
+// Marks a Halv pane whose agy opens without the capture, so the launcher can
+// tell the user that the conversation may not resume.
+const ANTIGRAVITY_UNCAPTURED_ENV: &str = "HALV_AGY_UNCAPTURED";
 const ANTIGRAVITY_STATE_MAX_BYTES: u64 = 64 * 1024;
 // agy runs the title command with `sh -c` and pipes its state JSON, which
 // holds the id of the conversation on screen, to it on each state change.
@@ -574,6 +582,14 @@ pub(super) fn captures_antigravity_conversation(spec: &LaunchSpec) -> bool {
     spec.env
         .iter()
         .any(|(name, _)| name == ANTIGRAVITY_STATE_ENV)
+}
+
+/// Whether a Halv pane launch wanted the conversation capture but agy opens
+/// without it, so the saved conversation may not come back on reopen.
+pub(super) fn antigravity_launch_is_uncaptured(spec: &LaunchSpec) -> bool {
+    spec.env
+        .iter()
+        .any(|(name, _)| name == ANTIGRAVITY_UNCAPTURED_ENV)
 }
 
 /// Any process in the pane can write the state file, and the id goes back to
@@ -2645,7 +2661,27 @@ echo '  --settings string   Override settings'"#,
             assert!(!args(&spec).iter().any(|arg| arg == "--settings"));
             assert!(!captures_antigravity_conversation(&spec));
         }
+    }
 
+    // A Halv pane that wants the capture but cannot confirm `--settings` owes
+    // the user a notice; a pane that never asked for it, or that has it, does not.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_wanted_but_missing_capture_is_flagged_as_uncaptured() {
+        assert!(antigravity_launch_is_uncaptured(&antigravity_pane_spec(
+            None, true, false
+        )));
+        assert!(!antigravity_launch_is_uncaptured(&antigravity_pane_spec(
+            None, true, true
+        )));
+        assert!(!antigravity_launch_is_uncaptured(&antigravity_pane_spec(
+            None, false, false
+        )));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_pane_launch_keeps_the_resume_flag_with_capture() {
         let resumed =
             antigravity_pane_spec(Some("ec33ebf9-0cba-4100-8142-c61503f6c587"), true, true);
         assert!(args(&resumed)

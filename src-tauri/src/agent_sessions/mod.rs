@@ -8876,6 +8876,11 @@ impl SessionLauncher<'_> {
             prepared.resume_cli_session_id.as_deref(),
             &prepared.session_id,
         );
+        let uncaptured_notice = resume_uncaptured_notice(
+            prepared.agent_kind,
+            &prepared.launch_spec,
+            &prepared.session_id,
+        );
         let spawned_surface = match surface_mode {
             LaunchSurfaceMode::Embedded { cols, rows } => {
                 let terminals = self
@@ -9138,6 +9143,9 @@ impl SessionLauncher<'_> {
             );
         }
         if let Some(notice) = resume_id_notice {
+            let _ = self.app.emit(notice.event, notice.payload);
+        }
+        if let Some(notice) = uncaptured_notice {
             let _ = self.app.emit(notice.event, notice.payload);
         }
         if watch_antigravity_conversation {
@@ -9700,6 +9708,22 @@ fn resume_id_ignored_notice(
     })
 }
 
+const AGENT_RESUME_UNCAPTURED_EVENT: &str = "agent-resume-uncaptured";
+
+/// The notice an agy launch owes the user when it opens without `--settings`,
+/// so the conversation id is not saved and the pane may not resume later.
+fn resume_uncaptured_notice(
+    agent_kind: AgentKind,
+    launch_spec: &LaunchSpec,
+    session_id: &str,
+) -> Option<ResumeIdIgnoredNotice> {
+    (agent_kind == AgentKind::Antigravity && google::antigravity_launch_is_uncaptured(launch_spec))
+        .then(|| ResumeIdIgnoredNotice {
+            event: AGENT_RESUME_UNCAPTURED_EVENT,
+            payload: serde_json::json!({ "sessionId": session_id }),
+        })
+}
+
 const ANTIGRAVITY_STATE_INTERVAL: Duration = Duration::from_millis(750);
 
 /// Keeps the CLI session id of an agy pane on the conversation that the pane
@@ -10253,6 +10277,32 @@ mod tests {
         );
         assert_eq!(
             resume_id_ignored_notice(AgentKind::Gemini, Some("--model=x"), "pane-1"),
+            None
+        );
+    }
+
+    #[test]
+    fn an_uncaptured_agy_launch_owes_the_resume_uncaptured_notice() {
+        let mut spec = LaunchSpec {
+            program: PathBuf::from("/tmp/agy"),
+            args: Vec::new(),
+            env: Vec::new(),
+            env_remove: Vec::new(),
+        };
+        assert_eq!(
+            resume_uncaptured_notice(AgentKind::Antigravity, &spec, "pane-1"),
+            None
+        );
+        spec.env.push(("HALV_AGY_UNCAPTURED".into(), "1".into()));
+        assert_eq!(
+            resume_uncaptured_notice(AgentKind::Antigravity, &spec, "pane-1"),
+            Some(ResumeIdIgnoredNotice {
+                event: "agent-resume-uncaptured",
+                payload: serde_json::json!({ "sessionId": "pane-1" }),
+            })
+        );
+        assert_eq!(
+            resume_uncaptured_notice(AgentKind::Gemini, &spec, "pane-1"),
             None
         );
     }
