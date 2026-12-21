@@ -1665,6 +1665,32 @@ mod tests {
         assert!(!changed[0].unread);
     }
 
+    // agy run inside another agent's pane, or a file printed there, can
+    // leave a report in its scrollback. Only an Antigravity pane reads it.
+    #[test]
+    fn a_scrollback_report_does_not_seed_another_kind_of_pane() {
+        let store = AgentStatusStore::default();
+        let mut resting = pane("claude", "claude", 99);
+        resting.title_seed = Some("\u{2733} Fix the parser".to_string());
+        resting.program_seed = osc::parse_program_status("state=working:app=antigravity");
+        let now = 1_000_000 + PANE_START_MS;
+        let changed = store.observe(&[resting], now, &DiskFiles, &Vec::new);
+        assert_eq!(changed[0].status, AgentStatus::Idle);
+        assert_eq!(changed[0].source, StatusSource::Title);
+        assert_eq!(changed[0].turn_seq, 0);
+        // The pane still follows its title.
+        store.note_input("claude", key("\r"), now + 50);
+        let entry = output(
+            &store,
+            "claude",
+            &osc_title("\u{25d0} Fix the parser"),
+            now + 100,
+        )
+        .expect("the title starts the turn");
+        assert_eq!(entry.status, AgentStatus::Working);
+        assert_eq!(entry.source, StatusSource::Title);
+    }
+
     #[test]
     fn a_title_in_a_codex_pane_shows_its_approval_wait() {
         let store = AgentStatusStore::default();

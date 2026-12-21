@@ -37,9 +37,8 @@ pub(crate) enum OscEvent {
     ProgramStatus(ProgramStatus),
 }
 
-/// The protocol caps the base64 `msg` at this size, and its text at 2048
-/// bytes.
-const MAX_MESSAGE_BASE64_BYTES: usize = 2732;
+/// The protocol caps the text of `msg` at 2048 bytes (2732 base64 bytes).
+/// The OSC body cap already bounds the base64 text that gets decoded.
 const MAX_MESSAGE_BYTES: usize = 2048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,8 +146,11 @@ impl OscScanner {
 /// answer start with `?` and give `None`, as do a report with an unknown or
 /// missing state, a report about a record with an `id` (a subtask; the root
 /// record is the program), and a report whose `msg` is not valid. A pair
-/// that is not `key=value` is skipped, and the last value of a key wins.
+/// that is not `key=value` or has an unknown key is skipped, and the last
+/// value of a key wins. Only the exact state and kind names count, so a
+/// value is not checked further; `msg` is checked when it is decoded.
 pub(crate) fn parse_program_status(text: &str) -> Option<ProgramStatus> {
+    // A probe answer lists the states it supports and is never a report.
     if text.starts_with('?') {
         return None;
     }
@@ -157,13 +159,6 @@ pub(crate) fn parse_program_status(text: &str) -> Option<ProgramStatus> {
         let Some((key, value)) = pair.split_once('=') else {
             continue;
         };
-        let key_ok = !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_lowercase());
-        let value_ok = value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_.,+/=-".contains(&byte));
-        if !key_ok || !value_ok {
-            continue;
-        }
         match key {
             "state" => state = Some(value),
             "kind" => kind = Some(value),
@@ -202,9 +197,6 @@ pub(crate) fn parse_program_status(text: &str) -> Option<ProgramStatus> {
 /// The text of a base64 `msg`. A message that is too long, is not UTF-8, or
 /// holds a control character makes the whole report invalid.
 fn decode_program_message(encoded: &str) -> Option<String> {
-    if encoded.len() > MAX_MESSAGE_BASE64_BYTES {
-        return None;
-    }
     let bytes = STANDARD.decode(encoded).ok()?;
     if bytes.len() > MAX_MESSAGE_BYTES {
         return None;
@@ -392,6 +384,13 @@ mod tests {
             "state=sleeping",
             "state=Working",
             "state=working:id=subagent-1",
+            // A probe answer, even one that holds a state pair.
+            "?:state=working",
+            // Names are exact: no other case, no space, no control character.
+            "STATE=working",
+            "state=working ",
+            "state=working\u{0}",
+            "state =working",
         ] {
             assert_eq!(parse_program_status(text), None, "{text}");
         }
@@ -408,11 +407,21 @@ mod tests {
         assert_eq!(parse_program_status("state=blocked:msg=abc"), None);
         // Bytes that are not UTF-8.
         assert_eq!(parse_program_status("state=blocked:msg=/w=="), None);
+        // A message that is not base64 drops the whole report, not only the
+        // message.
+        assert_eq!(parse_program_status("state=working:msg=a b"), None);
+        assert_eq!(parse_program_status("state=working:msg=YQ==\u{1b}"), None);
         let long = STANDARD.encode("x".repeat(MAX_MESSAGE_BYTES + 1));
         assert_eq!(
             parse_program_status(&format!("state=blocked:msg={long}")),
             None
         );
+        // The longest message the OSC body cap lets through is still dropped.
+        let longest = STANDARD.encode("x".repeat(3 * (MAX_OSC_BYTES - 32) / 4));
+        let report = format!("7501;state=blocked:msg={longest}");
+        assert!(report.len() <= MAX_OSC_BYTES);
+        let mut scanner = OscScanner::default();
+        assert!(scanner.feed(&format!("\u{1b}]{report}\u{7}")).is_empty());
         // An empty message is no message.
         assert_eq!(
             parse_program_status("state=done:msg="),

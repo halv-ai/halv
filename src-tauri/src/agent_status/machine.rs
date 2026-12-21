@@ -915,6 +915,9 @@ impl PaneStatusMachine {
                 self.enter_wait(AgentStatus::NeedsInput, "input", question(message), now);
             }
             ProgramState::Done if self.in_turn() => self.settle(AgentStatus::Done, now, focused),
+            // A repeated error while the pane rests as failed is the same
+            // news: it opens no turn and does not notify again.
+            ProgramState::Error if self.status == AgentStatus::Failed && !self.in_turn() => {}
             ProgramState::Error => {
                 // An error with no turn, such as one at start, is news too.
                 if !self.in_turn() {
@@ -2241,6 +2244,32 @@ mod tests {
         // A done with no turn is not news.
         assert!(machine.mark_viewed());
         assert!(!report(&mut machine, ProgramState::Done, None, 10));
+    }
+
+    #[test]
+    fn an_error_with_no_turn_is_news_once() {
+        let mut machine = PaneStatusMachine::new(0);
+        report(&mut machine, ProgramState::Idle, None, 1);
+        assert!(report(&mut machine, ProgramState::Error, None, 2));
+        let entry = machine.entry("pane");
+        assert_eq!(entry.status, AgentStatus::Failed);
+        assert_eq!(entry.reason.as_deref(), Some("error"));
+        assert_eq!(entry.turn_seq, 1);
+        assert!(entry.unread);
+
+        assert!(machine.mark_viewed());
+        assert!(!report(&mut machine, ProgramState::Error, None, 3));
+        let entry = machine.entry("pane");
+        assert_eq!(entry.status, AgentStatus::Failed);
+        assert_eq!(entry.turn_seq, 1);
+        assert!(!entry.unread);
+
+        // A new turn that fails is news again.
+        report(&mut machine, ProgramState::Working, None, 4);
+        assert!(report(&mut machine, ProgramState::Error, None, 5));
+        let entry = machine.entry("pane");
+        assert_eq!(entry.turn_seq, 2);
+        assert!(entry.unread);
     }
 
     #[test]
