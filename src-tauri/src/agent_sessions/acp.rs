@@ -742,10 +742,11 @@ impl State {
 }
 
 impl State {
-    /// The session/set_mode request for `mode`, and where its answer comes.
-    /// The current mode changes only when the agent accepts. Errors are the
-    /// reason alone; the window says that the agent did not switch.
-    pub(super) fn set_mode(&mut self, mode: &str) -> AgentSessionResult<(String, ModeReply)> {
+    /// The id and line of the session/set_mode request for `mode`, and where
+    /// its answer comes. The current mode changes only when the agent accepts.
+    /// Errors are the reason alone; the window says that the agent did not
+    /// switch.
+    pub(super) fn set_mode(&mut self, mode: &str) -> AgentSessionResult<(u64, String, ModeReply)> {
         if let Some(error) = &self.failure {
             return Err(error.clone());
         }
@@ -762,7 +763,12 @@ impl State {
         });
         let (sender, reply) = mpsc::channel();
         self.mode_requests.insert(id, (mode.to_owned(), sender));
-        Ok((line.to_string(), reply))
+        Ok((id, line.to_string(), reply))
+    }
+
+    /// Drops a set_mode request that never reached the agent.
+    pub(super) fn forget_mode_request(&mut self, id: u64) {
+        self.mode_requests.remove(&id);
     }
 }
 
@@ -2721,9 +2727,11 @@ mod tests {
         let AdapterState::Acp(inner) = state else {
             unreachable!()
         };
-        inner
-            .set_mode(mode)
-            .map(|(line, reply)| (serde_json::from_str(&line).unwrap(), reply))
+        inner.set_mode(mode).map(|(id, line, reply)| {
+            let line: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(line["id"], id);
+            (line, reply)
+        })
     }
 
     fn current_mode(events: &[AgentEvent]) -> Option<(&str, u64)> {
@@ -2867,6 +2875,155 @@ mod tests {
             let error = set_mode(&mut state, "ask").err().unwrap();
             assert!(error.contains("announced no modes"), "{error}");
         }
+    }
+
+    fn two_modes() -> AdapterState {
+        session_with_modes(json!({
+            "currentModeId": "ask",
+            "availableModes": [{"id": "ask", "name": "Ask"}, {"id": "code", "name": "Code"}]
+        }))
+        .0
+    }
+
+    #[test]
+    fn a_prompt_ends_while_a_mode_request_waits_and_neither_answer_counts_for_the_other() {
+        let mut state = two_modes();
+        let start = TurnKind::Start {
+            cli_session_id: Some("abc"),
+        };
+        let prompt = ADAPTER
+            .encode_user_message(&mut state, "hi", start)
+            .unwrap()
+            .unwrap();
+        let prompt_id = serde_json::from_str::<Value>(&prompt).unwrap()["id"].clone();
+        let (request, accepted) = set_mode(&mut state, "code").unwrap();
+
+        // The agent ends the turn before it answers the mode request.
+        let out = ADAPTER.parse_line(
+            &mut state,
+            &json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"end_turn"}}).to_string(),
+        );
+        assert!(
+            matches!(&out.events[..], [AgentEvent::TurnCompleted { .. }]),
+            "{out:?}"
+        );
+        assert_eq!(accepted.try_recv(), Err(mpsc::TryRecvError::Empty));
+
+        let out = ADAPTER.parse_line(
+            &mut state,
+            &json!({"jsonrpc":"2.0","id":request["id"],"result":{}}).to_string(),
+        );
+        assert_eq!(current_mode(&out.events), Some(("code", 2)));
+        assert_eq!(accepted.try_recv(), Ok(Ok(())));
+    }
+
+    #[test]
+    fn a_mode_request_that_never_reached_the_agent_is_forgotten() {
+        let session = super::super::tests::gui_session_for_stop_tests(
+            AgentKind::Acp,
+            super::super::SessionLane::Custom { env: Vec::new() },
+            None,
+        );
+        *session.adapter_state.lock().unwrap() = two_modes();
+        // No writer: the input of the agent is closed.
+        assert!(session.writer.lock().unwrap().is_none());
+        let manager = super::super::AgentSessionManager::default();
+        let id = session.snapshot().id;
+        manager
+            .sessions
+            .lock()
+            .unwrap()
+            .insert(id.clone(), session.clone());
+
+        let error = manager.acp_set_mode(&id, "code").err().unwrap();
+        assert!(error.contains("input is closed"), "{error}");
+        let AdapterState::Acp(state) = &*session.adapter_state.lock().unwrap() else {
+            unreachable!()
+        };
+        assert!(state.mode_requests.is_empty());
+    }
+
+    #[test]
+    fn tool_calls_plans_and_thoughts_between_turns_are_dropped() {
+        let base = project("between-turns");
+        let mut state = fs_session(&base, false, CanonicalMode::Ask);
+        assert!(state.begin_init_flush());
+        assert_eq!(state.next_queued_message(), None);
+        let updates = [
+            json!({"sessionUpdate":"tool_call","toolCallId":"call_1","title":"Read main.rs","kind":"read"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"call_1","status":"completed"}),
+            json!({"sessionUpdate":"plan","entries":[{"content":"Read the code","priority":"high","status":"pending"}]}),
+            json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Thinking"}}),
+        ];
+        let shown = |state: &mut AdapterState| {
+            updates
+                .iter()
+                .map(|line| !update(state, line.clone()).is_empty())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(shown(&mut state), [false; 4], "before the first turn");
+        let start = TurnKind::Start {
+            cli_session_id: Some("abc"),
+        };
+        ADAPTER
+            .encode_user_message(&mut state, "go", start)
+            .unwrap()
+            .unwrap();
+        assert_eq!(shown(&mut state), [true; 4], "during the turn");
+        let out = ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#,
+        );
+        assert!(matches!(
+            &out.events[..],
+            [AgentEvent::TurnCompleted { .. }]
+        ));
+        assert_eq!(shown(&mut state), [false; 4], "after the turn");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn start_hands_the_savings_server_of_its_launch_to_session_new() {
+        // Any program that stays up; the test reads the state, not its output.
+        let adapter = AcpAdapter::new("cat".into(), flag(false), flag(false));
+        let database = env::temp_dir().join("halv-acp-start-savings.sqlite");
+        let lane = super::super::SessionLane::Custom { env: Vec::new() };
+        let extensions = crate::extensions::ExtensionManager::default();
+        let cwd = env::current_dir().unwrap();
+        let mut state = adapter.new_state(false, CanonicalMode::Ask, Instant::now(), true);
+        let mut process = adapter
+            .start(
+                &LaunchContext {
+                    cwd: &cwd,
+                    lane: &lane,
+                    permission_mode: CanonicalMode::Ask,
+                    resume_cli_session_id: None,
+                    proxy_port: None,
+                    project: "project-1",
+                    savings_database_path: &database,
+                    model: None,
+                    effort: None,
+                    nested_codex_home: None,
+                    ponytail_mode: crate::ponytail::PonytailMode::Off,
+                    extension_manager: &extensions,
+                    account_environment: None,
+                    require_codex_subscription: false,
+                    subscription_only: false,
+                    verified_claude_token: None,
+                    automatic_continuation: false,
+                    restart_resume: false,
+                },
+                &mut state,
+            )
+            .unwrap();
+        process.stop();
+
+        let expected = savings_servers(savings_launch(&database, "project-1"));
+        assert_eq!(expected.len(), 1, "{expected:?}");
+        let request = session_new(&mut state);
+        assert_eq!(request["params"]["mcpServers"], json!(expected));
     }
 
     #[cfg(unix)]
@@ -3046,7 +3203,7 @@ send(id=3,result=dict(stopReason='end_turn'))
                             let AdapterState::Acp(inner) = &mut state else {
                                 unreachable!()
                             };
-                            let (line, reply) = inner.set_mode("ask").unwrap();
+                            let (_, line, reply) = inner.set_mode("ask").unwrap();
                             writer.enqueue_line(&line).unwrap();
                             mode_replies.push(reply);
                         }

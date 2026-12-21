@@ -131,6 +131,7 @@
 
 .chat-composer .chat-composer__chip:disabled,
 .chat-composer .chat-composer__control:disabled,
+.chat-composer .chat-composer__control[aria-disabled="true"],
 .chat-composer .chat-composer__segments button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
