@@ -974,6 +974,7 @@ pub(crate) mod tests {
         struct Harness {
             chats: Arc<Chats>,
             enabled: Arc<AtomicBool>,
+            settings: Arc<KindSettings>,
             backend: Arc<GatewayBackend>,
             attention: Attention,
         }
@@ -982,20 +983,36 @@ pub(crate) mod tests {
             fn new() -> Harness {
                 let chats = Arc::new(Chats(ChatStatus::new(describe)));
                 let enabled = Arc::new(AtomicBool::new(true));
+                let settings = Arc::new(KindSettings::default());
                 let backend = GatewayBackend::new(
                     Arc::new(FakeTerminals::default()),
                     Arc::new(NoAgentStatus),
                     chats.clone(),
                     enabled.clone(),
+                    settings.clone(),
                     Arc::new(RecordingActivity::default()),
                     host_info(),
                 );
                 Harness {
                     chats,
                     enabled,
+                    settings,
                     backend,
                     attention: Attention::default(),
                 }
+            }
+
+            fn set_kinds(
+                &self,
+                approvals_and_questions: bool,
+                finished_turns: bool,
+                failed_turns: bool,
+            ) {
+                *self.settings.0.lock().unwrap() = RemoteAttentionKinds {
+                    approvals_and_questions,
+                    finished_turns,
+                    failed_turns,
+                };
             }
 
             /// Applies an event, as the change loop does, with its delay already over.
@@ -1237,6 +1254,57 @@ pub(crate) mod tests {
         }
 
         #[test]
+        fn a_chat_notification_of_a_kind_turned_off_is_not_sent() {
+            type Make = fn() -> ChatEvent<'static>;
+            type Kinds = (bool, bool, bool);
+            let failure = || ChatEvent {
+                text: Some("Rate limit reached"),
+                ..event("error")
+            };
+            // Each chat notification, with only its own kind turned off.
+            let cases: [(Make, Kinds, AttentionKind); 4] = [
+                (
+                    || approval("call-1"),
+                    (false, true, true),
+                    AttentionKind::Approval,
+                ),
+                (
+                    || question("call-1"),
+                    (false, true, true),
+                    AttentionKind::Question,
+                ),
+                (
+                    || event("done"),
+                    (true, false, true),
+                    AttentionKind::TurnDone,
+                ),
+                (failure, (true, true, false), AttentionKind::Failed),
+            ];
+            for (make, (a, b, c), kind) in cases {
+                let mut chat = Harness::new();
+                let mut receiver = chat.backend.attention().unwrap();
+                chat.set_kinds(a, b, c);
+                chat.observe(make());
+                chat.send_due();
+                assert!(sent(&mut receiver).is_empty(), "{kind:?} is turned off");
+
+                // The switch applies live: the next one of the same kind goes out.
+                chat.set_kinds(true, true, true);
+                chat.observe(event("conversation_updated"));
+                chat.observe(match kind {
+                    AttentionKind::Approval => approval("call-2"),
+                    AttentionKind::Question => question("call-2"),
+                    _ => make(),
+                });
+                chat.send_due();
+                let sent = sent(&mut receiver);
+                assert_eq!(sent.len(), 1, "{kind:?}: {sent:?}");
+                assert_eq!(sent[0].session, "chat:c1");
+                assert_eq!(sent[0].kind, kind);
+            }
+        }
+
+        #[test]
         fn nothing_is_sent_with_the_flag_off_or_without_a_device() {
             let mut chat = Harness::new();
             chat.observe(approval("call-1"));
@@ -1261,6 +1329,7 @@ pub(crate) mod tests {
                 Arc::new(NoAgentStatus),
                 chats.clone(),
                 Arc::new(AtomicBool::new(true)),
+                Arc::new(KindSettings::default()),
                 Arc::new(RecordingActivity::default()),
                 host_info(),
             );
