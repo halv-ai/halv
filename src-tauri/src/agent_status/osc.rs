@@ -7,8 +7,15 @@
 //! these sequences in the live PTY output. `ESC \` can end a sequence in
 //! place of BEL. The scanner keeps its state across chunk borders, because a
 //! sequence can arrive in two reads.
+//!
+//! Antigravity (agy) reports its state with the OSC 7501 program status
+//! protocol: `ESC ] 7501 ; state=working:app=antigravity BEL`, with `kind`
+//! for a blocked state and a base64 `msg`. Halv starts agy with
+//! `AGY_CLI_OSC7501=on`, because xterm.js does not answer the `ESC ] 7501 ; ?`
+//! probe that turns the reports on.
 
-use super::machine::TerminalNotice;
+use super::machine::{BlockKind, ProgramState, ProgramStatus, TerminalNotice};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use halv_supervisor::agent_hook::{preview, PREVIEW_CHARS};
 
 const ESC: char = '\u{1b}';
@@ -26,7 +33,14 @@ pub(crate) enum OscEvent {
     Notification(String),
     /// The text of an OSC 0 or OSC 2 title.
     Title(String),
+    /// An OSC 7501 report about the root record of the program.
+    ProgramStatus(ProgramStatus),
 }
+
+/// The protocol caps the base64 `msg` at this size, and its text at 2048
+/// bytes.
+const MAX_MESSAGE_BASE64_BYTES: usize = 2732;
+const MAX_MESSAGE_BYTES: usize = 2048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -121,17 +135,98 @@ impl OscScanner {
             }
         } else if let Some(text) = body.strip_prefix("0;").or_else(|| body.strip_prefix("2;")) {
             found.push(OscEvent::Title(text.to_string()));
+        } else if let Some(text) = body.strip_prefix("7501;") {
+            if let Some(status) = parse_program_status(text) {
+                found.push(OscEvent::ProgramStatus(status));
+            }
         }
     }
 }
 
-/// The last complete title in `data`, such as the scrollback of a pane. The
-/// scan goes in slices, so a long scrollback with many spinner frames never
-/// holds all of its titles at once.
-pub(crate) fn last_title(data: &str) -> Option<String> {
+/// Reads the body of an OSC 7501 report after `7501;`. The probe and its
+/// answer start with `?` and give `None`, as do a report with an unknown or
+/// missing state, a report about a record with an `id` (a subtask; the root
+/// record is the program), and a report whose `msg` is not valid. A pair
+/// that is not `key=value` is skipped, and the last value of a key wins.
+pub(crate) fn parse_program_status(text: &str) -> Option<ProgramStatus> {
+    if text.starts_with('?') {
+        return None;
+    }
+    let (mut state, mut kind, mut id, mut message) = (None, None, None, None);
+    for pair in text.split(':') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        let key_ok = !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_lowercase());
+        let value_ok = value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.,+/=-".contains(&byte));
+        if !key_ok || !value_ok {
+            continue;
+        }
+        match key {
+            "state" => state = Some(value),
+            "kind" => kind = Some(value),
+            "id" => id = Some(value),
+            "msg" => message = Some(value),
+            _ => {}
+        }
+    }
+    if id.is_some_and(|id| !id.is_empty()) {
+        return None;
+    }
+    let state = match state? {
+        "idle" => ProgramState::Idle,
+        "working" => ProgramState::Working,
+        "done" => ProgramState::Done,
+        "error" => ProgramState::Error,
+        "clear" => ProgramState::Clear,
+        "blocked" => ProgramState::Blocked(match kind {
+            Some("permission") => BlockKind::Permission,
+            Some("question") => BlockKind::Question,
+            Some("auth") => BlockKind::Auth,
+            _ => BlockKind::Other,
+        }),
+        _ => return None,
+    };
+    let message = match message.filter(|message| !message.is_empty()) {
+        Some(encoded) => Some(decode_program_message(encoded)?),
+        None => None,
+    };
+    Some(ProgramStatus {
+        state,
+        message: message.and_then(|message| preview(&message, PREVIEW_CHARS)),
+    })
+}
+
+/// The text of a base64 `msg`. A message that is too long, is not UTF-8, or
+/// holds a control character makes the whole report invalid.
+fn decode_program_message(encoded: &str) -> Option<String> {
+    if encoded.len() > MAX_MESSAGE_BASE64_BYTES {
+        return None;
+    }
+    let bytes = STANDARD.decode(encoded).ok()?;
+    if bytes.len() > MAX_MESSAGE_BYTES {
+        return None;
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    (!text.chars().any(char::is_control)).then_some(text)
+}
+
+/// The last complete title and program status report of a scrollback.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LastSignals {
+    pub(crate) title: Option<String>,
+    pub(crate) program: Option<ProgramStatus>,
+}
+
+/// The last complete title and program status report in `data`, such as the
+/// scrollback of a pane. The scan goes in slices, so a long scrollback with
+/// many spinner frames never holds all of its titles at once.
+pub(crate) fn last_signals(data: &str) -> LastSignals {
     const SLICE_BYTES: usize = 64 * 1024;
     let mut scanner = OscScanner::default();
-    let mut last = None;
+    let mut last = LastSignals::default();
     let mut rest = data;
     while !rest.is_empty() {
         let mut end = rest.len().min(SLICE_BYTES);
@@ -140,8 +235,10 @@ pub(crate) fn last_title(data: &str) -> Option<String> {
         }
         let (slice, tail) = rest.split_at(end);
         for event in scanner.feed(slice) {
-            if let OscEvent::Title(title) = event {
-                last = Some(title);
+            match event {
+                OscEvent::Title(title) => last.title = Some(title),
+                OscEvent::ProgramStatus(status) => last.program = Some(status),
+                OscEvent::Notification(_) => {}
             }
         }
         rest = tail;
@@ -203,6 +300,142 @@ mod tests {
 
     fn title(text: &str) -> OscEvent {
         OscEvent::Title(text.to_string())
+    }
+
+    fn last_title(data: &str) -> Option<String> {
+        last_signals(data).title
+    }
+
+    fn program(state: ProgramState, message: Option<&str>) -> ProgramStatus {
+        ProgramStatus {
+            state,
+            message: message.map(str::to_string),
+        }
+    }
+
+    // Reports that agy 1.6.1 wrote in a pty, with `AGY_CLI_OSC7501=on`: the
+    // sign-in screen and the exit after Ctrl-C. `U2lnbiBpbiByZXF1aXJlZA==` is
+    // "Sign in required".
+    #[test]
+    fn reads_the_program_status_reports_of_agy() {
+        let mut scanner = OscScanner::default();
+        let found = scanner.feed(
+            "\u{1b}]7501;?\u{7}\u{1b}]11;?\u{7}\u{1b}]7501;state=blocked:kind=auth:app=antigravity:msg=U2lnbiBpbiByZXF1aXJlZA==\u{7}screen\u{1b}]7501;state=idle:app=antigravity\u{7}",
+        );
+        assert_eq!(
+            found,
+            [
+                OscEvent::ProgramStatus(program(
+                    ProgramState::Blocked(BlockKind::Auth),
+                    Some("Sign in required")
+                )),
+                OscEvent::ProgramStatus(program(ProgramState::Idle, None)),
+            ]
+        );
+        // ST ends a report too, and a report can span two chunks.
+        assert!(scanner.feed("\u{1b}]7501;state=wor").is_empty());
+        assert_eq!(
+            scanner.feed("king:app=antigravity\u{1b}\\"),
+            [OscEvent::ProgramStatus(program(
+                ProgramState::Working,
+                None
+            ))]
+        );
+    }
+
+    #[test]
+    fn parses_each_program_state_and_kind() {
+        let parse = |text: &str| parse_program_status(text).map(|status| status.state);
+        assert_eq!(parse("state=idle"), Some(ProgramState::Idle));
+        assert_eq!(parse("state=working"), Some(ProgramState::Working));
+        assert_eq!(parse("state=done"), Some(ProgramState::Done));
+        assert_eq!(parse("state=error"), Some(ProgramState::Error));
+        assert_eq!(parse("state=clear"), Some(ProgramState::Clear));
+        assert_eq!(
+            parse("state=blocked:kind=permission"),
+            Some(ProgramState::Blocked(BlockKind::Permission))
+        );
+        assert_eq!(
+            parse("kind=question:state=blocked"),
+            Some(ProgramState::Blocked(BlockKind::Question))
+        );
+        assert_eq!(
+            parse("state=blocked"),
+            Some(ProgramState::Blocked(BlockKind::Other))
+        );
+        assert_eq!(
+            parse("state=blocked:kind=later"),
+            Some(ProgramState::Blocked(BlockKind::Other))
+        );
+        // The last value of a key wins, and a bad pair is skipped.
+        assert_eq!(
+            parse("state=idle:state=working"),
+            Some(ProgramState::Working)
+        );
+        assert_eq!(
+            parse("bogus:STATE=idle:state=done:x=a b"),
+            Some(ProgramState::Done)
+        );
+        assert_eq!(
+            parse("state=working:progress=40:future=1"),
+            Some(ProgramState::Working)
+        );
+    }
+
+    #[test]
+    fn ignores_probes_subtasks_and_unknown_states() {
+        for text in [
+            "?",
+            "?:states=idle,working,done,blocked,error,clear:kinds=permission,question,auth",
+            "",
+            "app=antigravity",
+            "state=sleeping",
+            "state=Working",
+            "state=working:id=subagent-1",
+        ] {
+            assert_eq!(parse_program_status(text), None, "{text}");
+        }
+        assert_eq!(
+            parse_program_status("state=working:id="),
+            Some(program(ProgramState::Working, None))
+        );
+    }
+
+    #[test]
+    fn drops_a_report_with_a_bad_message() {
+        // "a\nb" holds a control character.
+        assert_eq!(parse_program_status("state=blocked:msg=YQpi"), None);
+        assert_eq!(parse_program_status("state=blocked:msg=abc"), None);
+        // Bytes that are not UTF-8.
+        assert_eq!(parse_program_status("state=blocked:msg=/w=="), None);
+        let long = STANDARD.encode("x".repeat(MAX_MESSAGE_BYTES + 1));
+        assert_eq!(
+            parse_program_status(&format!("state=blocked:msg={long}")),
+            None
+        );
+        // An empty message is no message.
+        assert_eq!(
+            parse_program_status("state=done:msg="),
+            Some(program(ProgramState::Done, None))
+        );
+        // A long message is cut for the status entry.
+        let text = "y".repeat(MAX_MESSAGE_BYTES);
+        let status = parse_program_status(&format!(
+            "state=blocked:kind=question:msg={}",
+            STANDARD.encode(&text)
+        ))
+        .expect("a message at the limit is valid");
+        assert_eq!(status.message, preview(&text, PREVIEW_CHARS));
+    }
+
+    #[test]
+    fn the_last_program_status_of_a_scrollback_wins() {
+        let signals = last_signals(
+            "\u{1b}]7501;state=working:app=antigravity\u{7}\u{1b}]0;agy\u{7}\u{1b}]7501;state=idle:app=antigravity\u{7}\u{1b}]7501;state=done",
+        );
+        assert_eq!(signals.title.as_deref(), Some("agy"));
+        assert_eq!(signals.program, Some(program(ProgramState::Idle, None)));
+        assert_eq!(last_signals("plain output"), LastSignals::default());
     }
 
     #[test]
