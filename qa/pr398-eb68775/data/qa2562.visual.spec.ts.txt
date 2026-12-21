@@ -1,0 +1,358 @@
+// QA-only spec for PR #398 (not committed). Writes evidence to QA_OUT.
+import { expect, test, type Page } from "@playwright/test";
+import { openVisualState } from "./capture";
+import { continueInTerminal } from "./continueInTerminal";
+
+const OUT = process.env.QA_OUT ?? "/tmp/qa2562";
+const report: Record<string, unknown> = {};
+const fs = await import("node:fs");
+const put = (k: string, v: unknown) => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const f = `${OUT}/report-${process.env.QA_TAG ?? "x"}.json`;
+  const cur = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : {};
+  cur[k] = v;
+  fs.writeFileSync(f, JSON.stringify(cur, null, 2));
+};
+void report;
+
+const EN = "Antigravity opened without saving its conversation";
+const PT = "O Antigravity abriu sem salvar a conversa";
+
+async function setLocale(page: Page, locale: string) {
+  await page.evaluate(async (l) => {
+    const path = "/src/i18n/runtime.tsx";
+    const { setActiveLocale } = await import(path);
+    setActiveLocale(l);
+  }, locale);
+}
+async function emit(page: Page, event: string, sessionId: string) {
+  await page.evaluate(async ({ event, sessionId }) => {
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const { emitHarnessEvent } = await import(modulePath);
+    await emitHarnessEvent(event, { sessionId });
+  }, { event, sessionId });
+}
+const uncaptured = (page: Page) =>
+  page.getByRole("status").filter({ hasText: new RegExp(`${EN}|${PT}`) });
+
+async function headerShot(page: Page, name: string) {
+  await page.locator("[data-app-header]").screenshot({ path: `${OUT}/${name}.png` });
+}
+
+for (const locale of ["en", "pt-BR"]) {
+  test(`notice ${locale}: text, dismiss target, keyboard, no auto-return`, async ({ page }) => {
+    await openVisualState(page, "agent-status-dark");
+    if (locale !== "en") await setLocale(page, locale);
+    await page.waitForTimeout(500);
+    await expect(uncaptured(page)).toHaveCount(0);
+    await headerShot(page, `notice-${locale}-0-before`);
+    await emit(page, "agent-resume-uncaptured", "pane-1");
+    const n = uncaptured(page);
+    await expect(n).toHaveCount(1);
+    const text = (await n.innerText()).trim();
+    await n.screenshot({ path: `${OUT}/notice-${locale}-1-shown.png` });
+    await headerShot(page, `notice-${locale}-1-header`);
+    await page.screenshot({ path: `${OUT}/notice-${locale}-1-full.png` });
+    const btn = n.getByRole("button");
+    const label = await btn.getAttribute("aria-label");
+    const box = await btn.boundingBox();
+    const nbox = await n.boundingBox();
+    const overflow = await n.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+    // keyboard: focus the button, then Enter
+    await btn.focus();
+    const focused = await btn.evaluate((el) => document.activeElement === el);
+    const outline = await btn.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { outlineStyle: s.outlineStyle, outlineWidth: s.outlineWidth, boxShadow: s.boxShadow };
+    });
+    await n.screenshot({ path: `${OUT}/notice-${locale}-2-focus.png` });
+    // Is the button reachable by Tab from the previous focusable?
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    const tabReach = await btn.evaluate((el) => document.activeElement === el);
+    await page.keyboard.press("Enter");
+    await expect(uncaptured(page)).toHaveCount(0);
+    await page.waitForTimeout(3000);
+    const after3s = await uncaptured(page).count();
+    await headerShot(page, `notice-${locale}-3-dismissed`);
+    put(`notice-${locale}`, { text, label, box, nbox, overflow, focused, outline, tabReach, after3s });
+    expect(box!.width).toBeGreaterThanOrEqual(24);
+    expect(box!.height).toBeGreaterThanOrEqual(24);
+    expect(after3s).toBe(0);
+  });
+}
+
+test("notice: two panes, repeat events and re-show after dismiss", async ({ page }) => {
+  await openVisualState(page, "agent-status-dark");
+  await emit(page, "agent-resume-uncaptured", "pane-1");
+  await emit(page, "agent-resume-uncaptured", "pane-2");
+  await page.waitForTimeout(300);
+  const twoEvents = await uncaptured(page).count();
+  await headerShot(page, "two-panes-1-both-events");
+  // Mouse dismiss
+  await uncaptured(page).getByRole("button").click();
+  await page.waitForTimeout(300);
+  const afterDismiss = await uncaptured(page).count();
+  // A later launch in another pane shows it again
+  await emit(page, "agent-resume-uncaptured", "pane-2");
+  await page.waitForTimeout(300);
+  const afterNewEvent = await uncaptured(page).count();
+  await headerShot(page, "two-panes-2-after-new-event");
+  // Coexists with the older id-ignored notice
+  await emit(page, "agent-resume-id-ignored", "pane-3");
+  await page.waitForTimeout(300);
+  const ignored = await page.getByRole("status").filter({ hasText: "Antigravity could not resume" }).count();
+  const both = await uncaptured(page).count();
+  await headerShot(page, "two-panes-3-with-id-ignored");
+  put("two-panes", { twoEvents, afterDismiss, afterNewEvent, ignored, uncapturedWithIgnored: both });
+  expect(twoEvents).toBe(1);
+  expect(afterDismiss).toBe(0);
+});
+
+test("notice absent without the event (other events, idle)", async ({ page }) => {
+  await openVisualState(page, "agent-status-dark");
+  await emit(page, "agent-resume-id-ignored", "pane-1");
+  await page.waitForTimeout(1500);
+  const c = await uncaptured(page).count();
+  put("absent-other-events", { count: c });
+  expect(c).toBe(0);
+});
+
+const HARNESS_URL = "/ux-audit.html?scenario=normal&ghostty=off&slow=1";
+async function openFixture(page: Page) {
+  const row = page.locator(".group button", { hasText: "Audit agent refactor" }).first();
+  await row.waitFor({ timeout: 30_000 });
+  await row.click();
+}
+async function listTerminals(page: Page) {
+  return page.evaluate(async () => {
+    const p = "/src/ipc.ts";
+    const { ipc } = await import(p);
+    const rows = await ipc.terminal.list();
+    return rows.map((r: { id: string; agentKind?: string; status: string }) => ({ id: r.id, agentKind: r.agentKind ?? null, status: r.status }));
+  });
+}
+
+test("notice absent for real agent terminal launches (claude, then agy-marked pane)", async ({ page }) => {
+  await page.goto(HARNESS_URL);
+  await openFixture(page);
+  await continueInTerminal(page);
+  await page.getByPlaceholder(/describe a task|message/i).first().fill("qa2562 launch");
+  await page.getByRole("button", { name: "Send" }).first().click();
+  await expect(page.locator(".terminal-pane")).toHaveCount(1, { timeout: 20_000 });
+  await page.waitForTimeout(2000);
+  const afterLaunch = await uncaptured(page).count();
+  // split → second pane
+  await page.locator('summary[aria-label="Split terminal right"]').click();
+  await page.locator(".terminal-split-menu-popover button", { hasText: "Duplicate" }).first().click();
+  await expect(page.locator(".terminal-pane")).toHaveCount(2, { timeout: 20_000 });
+  await page.waitForTimeout(1500);
+  const afterSplit = await uncaptured(page).count();
+  await page.screenshot({ path: `${OUT}/absent-two-panes-no-event.png` });
+  // Now one of the two panes reports uncaptured: notice appears once.
+  const terms = await listTerminals(page);
+  await emit(page, "agent-resume-uncaptured", terms[0].id);
+  await expect(uncaptured(page)).toHaveCount(1);
+  await page.screenshot({ path: `${OUT}/two-real-panes-notice-en.png` });
+  await setLocale(page, "pt-BR");
+  await expect(uncaptured(page)).toHaveCount(1);
+  await page.screenshot({ path: `${OUT}/two-real-panes-notice-pt-BR.png` });
+  const ptText = (await uncaptured(page).innerText()).trim();
+  // Switching to another conversation: is the notice still in the header?
+  await page.locator(".group button").filter({ hasNotText: "Audit agent refactor" }).first().click().catch(() => {});
+  await page.waitForTimeout(1000);
+  const onOtherConversation = await uncaptured(page).count();
+  await page.screenshot({ path: `${OUT}/notice-other-conversation-pt-BR.png` });
+  put("real-panes", { afterLaunch, afterSplit, terms, ptText, onOtherConversation });
+  expect(afterLaunch).toBe(0);
+  expect(afterSplit).toBe(0);
+});
+
+async function saveGoogleTerminal(page: Page, agentKind: "gemini" | "antigravity") {
+  await page.goto(HARNESS_URL);
+  await openFixture(page);
+  await continueInTerminal(page);
+  await page.getByPlaceholder(/describe a task|message/i).first().fill(`${agentKind} relaunch`);
+  await page.getByRole("button", { name: "Send" }).first().click();
+  await expect(page.locator(".terminal-pane")).toHaveCount(1);
+  await page.waitForFunction(() => Object.keys(localStorage).some((key) => {
+    if (!key.startsWith("ux-audit.terminal-restore:")) return false;
+    const panel = JSON.parse(localStorage.getItem(key) ?? "null");
+    return panel?.panes?.some((pane: { cliSessionId?: string }) => pane.cliSessionId);
+  }));
+  await page.evaluate((kind) => {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith("ux-audit.terminal-restore:")) continue;
+      const panel = JSON.parse(localStorage.getItem(key) ?? "null");
+      for (const pane of panel?.panes ?? []) {
+        pane.agentKind = kind;
+        pane.laneKind = "custom";
+        pane.credentialProfileId = null;
+        if (kind === "antigravity") pane.cliSessionId = null;
+      }
+      localStorage.setItem(key, JSON.stringify(panel));
+    }
+  }, agentKind);
+}
+
+async function cardInfo(page: Page) {
+  const card = page.locator(".terminal-exit-card").first();
+  return card.evaluate((el) => {
+    const heading = el.querySelector(".terminal-exit-heading strong")?.textContent ?? null;
+    const message = el.querySelector(".terminal-exit-message")?.textContent ?? null;
+    const buttons = [...el.querySelectorAll("button")].map((b) => ({
+      text: b.textContent,
+      sw: b.scrollWidth,
+      cw: b.clientWidth,
+      sh: b.scrollHeight,
+      ch: b.clientHeight,
+      w: b.getBoundingClientRect().width,
+    }));
+    const r = el.getBoundingClientRect();
+    return { heading, message, buttons, card: { w: r.width, sw: el.scrollWidth, cw: el.clientWidth } };
+  });
+}
+
+for (const locale of ["pt-BR", "ja", "de"]) {
+  for (const width of [1280]) {
+    test(`saved terminal card ${locale} @${width}: saved, read-only message, buttons`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await saveGoogleTerminal(page, "antigravity");
+      await page.reload();
+      await openFixture(page);
+      const card = page.locator(".terminal-exit-card");
+      await expect(card).toBeVisible({ timeout: 20_000 });
+      const en = await cardInfo(page);
+      if (locale === "pt-BR" && width === 1280) await card.screenshot({ path: `${OUT}/card-en-saved-${width}.png` });
+      await setLocale(page, locale);
+      await page.waitForTimeout(400);
+      const loc = await cardInfo(page);
+      await card.screenshot({ path: `${OUT}/card-${locale}-saved-${width}.png` });
+      await page.screenshot({ path: `${OUT}/card-${locale}-saved-${width}-full.png` });
+      put(`card-${locale}-${width}`, { en, loc });
+    });
+  }
+}
+
+for (const locale of ["pt-BR", "ja"]) {
+  test(`resume failed / resuming / terminal failed ${locale}`, async ({ page }) => {
+    // A gemini pane auto-resumes after reload; exiting it at once makes a resume failure.
+    await saveGoogleTerminal(page, "gemini");
+    await page.reload();
+    await openFixture(page);
+    await setLocale(page, locale);
+    await expect(page.locator(".terminal-pane")).toHaveCount(1, { timeout: 20_000 });
+    let terms: Array<{ id: string; status: string }> = [];
+    for (let i = 0; i < 100 && !terms.some((t) => t.status === "running"); i++) {
+      await page.waitForTimeout(100);
+      terms = await listTerminals(page);
+    }
+    const running = terms.filter((t: { status: string }) => t.status === "running");
+    const id = running[running.length - 1]?.id ?? terms[terms.length - 1].id;
+    await page.evaluate(async (sessionId) => {
+      const p = "/src/harness/mock-ipc.ts";
+      const { exitHarnessTerminal } = await import(p);
+      await exitHarnessTerminal(sessionId, { exitCode: 1, continueInShell: false });
+    }, id);
+    const card = page.locator(".terminal-exit-card");
+    await expect(card).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(500);
+    const failed = await cardInfo(page);
+    await card.screenshot({ path: `${OUT}/card-${locale}-resume-failed.png` });
+    // Retry → Resuming… while slow=1 creates the session
+    const retry = card.getByRole("button").first();
+    await retry.click();
+    let resuming = null as null | Awaited<ReturnType<typeof cardInfo>>;
+    for (let i = 0; i < 40; i++) {
+      const info = await cardInfo(page).catch(() => null);
+      if (info && info.buttons.some((b) => b.text && /…/.test(b.text))) {
+        resuming = info;
+        await card.screenshot({ path: `${OUT}/card-${locale}-resuming.png` }).catch(() => {});
+        break;
+      }
+      await page.waitForTimeout(25);
+    }
+    put(`states-${locale}`, { failed, resuming, terms });
+  });
+}
+
+test("terminal failed heading (fresh agent pane exits non-zero)", async ({ page }) => {
+  await page.goto(HARNESS_URL);
+  await openFixture(page);
+  await continueInTerminal(page);
+  await page.getByPlaceholder(/describe a task|message/i).first().fill("qa2562 fail");
+  await page.getByRole("button", { name: "Send" }).first().click();
+  await expect(page.locator(".terminal-pane")).toHaveCount(1, { timeout: 20_000 });
+  await setLocale(page, "pt-BR");
+  const terms = await listTerminals(page);
+  const id = terms.filter((t: { status: string }) => t.status === "running").pop()?.id;
+  await page.evaluate(async (sessionId) => {
+    const p = "/src/harness/mock-ipc.ts";
+    const { emitHarnessEvent } = await import(p);
+    await emitHarnessEvent("terminal_event", { sessionId, sequence: 1_000_000, kind: "error", exitCode: 1, message: "qa: simulated spawn error" });
+  }, id);
+  const card = page.locator(".terminal-exit-card");
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(500);
+  const info = await cardInfo(page);
+  await card.screenshot({ path: `${OUT}/card-pt-BR-terminal-failed.png` });
+  put("terminal-failed-pt-BR", { info, terms });
+});
+
+test("catalog lookups for the 8 strings in pt-BR and ja", async ({ page }) => {
+  await openVisualState(page, "agent-status-dark");
+  const keys = [
+    "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.",
+    "Saved terminal", "Resume", "Start fresh", "Resuming…", "Resume failed", "Terminal failed",
+    "Saved scrollback is read-only until the terminal resumes.", "Dismiss", "Retry",
+  ];
+  const out: Record<string, Record<string, string>> = {};
+  for (const l of ["pt-BR", "ja", "de", "es", "fr", "it", "ko", "nl", "zh-CN", "zh-TW"]) {
+    out[l] = await page.evaluate(async ({ l, keys }) => {
+      const mod = await import(/* @vite-ignore */ `/src/i18n/catalogs/${l}.json`);
+      const cat = (mod.default ?? mod) as Record<string, string>;
+      return Object.fromEntries(keys.map((k) => [k, cat[k]]));
+    }, { l, keys });
+  }
+  put("catalog", out);
+});
+
+test("notice after switching to another conversation", async ({ page }) => {
+  await page.goto(HARNESS_URL);
+  await openFixture(page);
+  await emit(page, "agent-resume-uncaptured", "pane-x");
+  await expect(uncaptured(page)).toHaveCount(1);
+  const before = (await page.locator("[data-app-header]").innerText()).split("\n")[0];
+  await page.locator(".group button", { hasText: "Streaming markdown" }).first().click();
+  await page.waitForTimeout(1200);
+  const after = (await page.locator("[data-app-header]").innerText()).split("\n")[0];
+  const count = await uncaptured(page).count();
+  await page.screenshot({ path: `${OUT}/notice-after-switch-conversation-en.png` });
+  put("switch-conversation", { before, after, count });
+});
+
+for (const ev of ["agent-resume-uncaptured", "agent-resume-id-ignored"]) {
+  test(`header geometry in a chat conversation: ${ev}`, async ({ page }) => {
+    await page.goto(HARNESS_URL);
+    await openFixture(page);
+    await page.locator(".group button", { hasText: "Streaming markdown" }).first().click();
+    await page.waitForTimeout(800);
+    await emit(page, ev, "pane-x");
+    const n = page.getByRole("status").filter({ hasText: /Antigravity/ });
+    await expect(n).toHaveCount(1);
+    await page.waitForTimeout(500);
+    const geo = await n.evaluate((el) => {
+      const h = el.closest("header")!;
+      const r = el.getBoundingClientRect();
+      const hr = h.getBoundingClientRect();
+      const hs = getComputedStyle(h);
+      const next = h.nextElementSibling?.getBoundingClientRect();
+      return { notice: { top: r.top, bottom: r.bottom, h: r.height, sh: el.scrollHeight, ch: el.clientHeight },
+        header: { top: hr.top, bottom: hr.bottom, h: hr.height, overflow: hs.overflow, height: hs.height, maxHeight: hs.maxHeight },
+        nextTop: next?.top ?? null };
+    });
+    await page.locator("[data-app-header]").screenshot({ path: `${OUT}/chat-header-${ev}.png` });
+    await page.screenshot({ path: `${OUT}/chat-full-${ev}.png`, clip: { x: 240, y: 0, width: 1040, height: 220 } });
+    put(`chat-geo-${ev}`, geo);
+  });
+}

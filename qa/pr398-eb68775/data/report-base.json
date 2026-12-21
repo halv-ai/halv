@@ -1,0 +1,189 @@
+{
+  "card-pt-BR-1280": {
+    "en": {
+      "heading": "Saved terminal",
+      "message": "Saved scrollback is read-only until the terminal resumes.",
+      "buttons": [
+        {
+          "text": "Resume",
+          "sw": 61,
+          "cw": 61,
+          "sh": 27,
+          "ch": 27,
+          "w": 62.890625
+        },
+        {
+          "text": "Start fresh",
+          "sw": 76,
+          "cw": 76,
+          "sh": 27,
+          "ch": 27,
+          "w": 78.171875
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    },
+    "loc": {
+      "heading": "Saved terminal",
+      "message": "Saved scrollback is read-only until the terminal resumes.",
+      "buttons": [
+        {
+          "text": "Resume",
+          "sw": 61,
+          "cw": 61,
+          "sh": 27,
+          "ch": 27,
+          "w": 62.890625
+        },
+        {
+          "text": "Start fresh",
+          "sw": 76,
+          "cw": 76,
+          "sh": 27,
+          "ch": 27,
+          "w": 78.171875
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    }
+  },
+  "states-pt-BR": {
+    "failed": {
+      "heading": "Resume failed",
+      "message": "The resumed process exited with code 1.",
+      "buttons": [
+        {
+          "text": "Tentar de novo",
+          "sw": 98,
+          "cw": 98,
+          "sh": 27,
+          "ch": 27,
+          "w": 100.234375
+        },
+        {
+          "text": "Start fresh",
+          "sw": 76,
+          "cw": 76,
+          "sh": 27,
+          "ch": 27,
+          "w": 78.171875
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    },
+    "resuming": {
+      "heading": "Saved terminal",
+      "message": "Saved scrollback is read-only until the terminal resumes.",
+      "buttons": [
+        {
+          "text": "Resuming…",
+          "sw": 81,
+          "cw": 81,
+          "sh": 27,
+          "ch": 27,
+          "w": 83.25
+        },
+        {
+          "text": "Start fresh",
+          "sw": 76,
+          "cw": 76,
+          "sh": 27,
+          "ch": 27,
+          "w": 78.171875
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    },
+    "terms": [
+      {
+        "id": "73f496dd-9419-42a9-9378-45b0913adf9e",
+        "agentKind": "gemini",
+        "status": "running"
+      }
+    ]
+  },
+  "terminal-failed-pt-BR": {
+    "info": {
+      "heading": "Terminal failed",
+      "message": null,
+      "buttons": [
+        {
+          "text": "Abrir shell aqui",
+          "sw": 100,
+          "cw": 100,
+          "sh": 27,
+          "ch": 27,
+          "w": 101.921875
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    },
+    "terms": [
+      {
+        "id": "65a18d55-59d5-46a4-b53d-2db2fd14ed0c",
+        "agentKind": "codex",
+        "status": "running"
+      }
+    ]
+  }
+}

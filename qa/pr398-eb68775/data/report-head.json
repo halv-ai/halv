@@ -1,0 +1,659 @@
+{
+  "notice-en": {
+    "text": "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.\n×",
+    "label": "Dismiss",
+    "box": {
+      "x": 1239,
+      "y": 85.25,
+      "width": 24,
+      "height": 24
+    },
+    "nbox": {
+      "x": 270.5,
+      "y": 82.25,
+      "width": 999,
+      "height": 30
+    },
+    "overflow": {
+      "sw": 997,
+      "cw": 997
+    },
+    "focused": true,
+    "outline": {
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "boxShadow": "none"
+    },
+    "tabReach": true,
+    "after3s": 0
+  },
+  "notice-pt-BR": {
+    "text": "O Antigravity abriu sem salvar a conversa, então esta aba pode não voltar quando você reabrir o Halv.\n×",
+    "label": "Dispensar",
+    "box": {
+      "x": 1239,
+      "y": 85.25,
+      "width": 24,
+      "height": 24
+    },
+    "nbox": {
+      "x": 270.5,
+      "y": 82.25,
+      "width": 999,
+      "height": 30
+    },
+    "overflow": {
+      "sw": 997,
+      "cw": 997
+    },
+    "focused": true,
+    "outline": {
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "boxShadow": "none"
+    },
+    "tabReach": true,
+    "after3s": 0
+  },
+  "two-panes": {
+    "twoEvents": 1,
+    "afterDismiss": 0,
+    "afterNewEvent": 1,
+    "ignored": 1,
+    "uncapturedWithIgnored": 1
+  },
+  "absent-other-events": {
+    "count": 0
+  },
+  "real-panes": {
+    "afterLaunch": 0,
+    "afterSplit": 0,
+    "terms": [
+      {
+        "id": "1871e0b4-bd4e-4a37-ae7b-92a1e03ecdc4",
+        "agentKind": "codex",
+        "status": "running"
+      },
+      {
+        "id": "65257bc3-0dc8-4459-8825-96e82030f204",
+        "agentKind": "codex",
+        "status": "running"
+      }
+    ],
+    "ptText": "O Antigravity abriu sem salvar a conversa, então esta aba pode não voltar quando você reabrir o Halv.\n×",
+    "onOtherConversation": 1
+  },
+  "card-pt-BR-1280": {
+    "en": {
+      "heading": "Saved terminal",
+      "message": "Saved scrollback is read-only until the terminal resumes.",
+      "buttons": [
+        {
+          "text": "Resume",
+          "sw": 61,
+          "cw": 61,
+          "sh": 27,
+          "ch": 27,
+          "w": 62.890625
+        },
+        {
+          "text": "Start fresh",
+          "sw": 76,
+          "cw": 76,
+          "sh": 27,
+          "ch": 27,
+          "w": 78.171875
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    },
+    "loc": {
+      "heading": "Terminal salvo",
+      "message": "O histórico salvo é somente leitura até o terminal ser retomado.",
+      "buttons": [
+        {
+          "text": "Retomar",
+          "sw": 64,
+          "cw": 64,
+          "sh": 27,
+          "ch": 27,
+          "w": 65.578125
+        },
+        {
+          "text": "Começar do zero",
+          "sw": 110,
+          "cw": 110,
+          "sh": 27,
+          "ch": 27,
+          "w": 112.125
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    }
+  },
+  "card-ja-1280": {
+    "en": {
+      "heading": "Saved terminal",
+      "message": "Saved scrollback is read-only until the terminal resumes.",
+      "buttons": [
+        {
+          "text": "Resume",
+          "sw": 61,
+          "cw": 61,
+          "sh": 27,
+          "ch": 27,
+          "w": 62.890625
+        },
+        {
+          "text": "Start fresh",
+          "sw": 76,
+          "cw": 76,
+          "sh": 27,
+          "ch": 27,
+          "w": 78.171875
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    },
+    "loc": {
+      "heading": "保存済みターミナル",
+      "message": "保存されたスクロールバックは、ターミナルが再開するまで読み取り専用です。",
+      "buttons": [
+        {
+          "text": "再開",
+          "sw": 38,
+          "cw": 38,
+          "sh": 27,
+          "ch": 27,
+          "w": 40.484375
+        },
+        {
+          "text": "新しく始める",
+          "sw": 82,
+          "cw": 82,
+          "sh": 27,
+          "ch": 27,
+          "w": 83.734375
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    }
+  },
+  "card-de-1280": {
+    "en": {
+      "heading": "Saved terminal",
+      "message": "Saved scrollback is read-only until the terminal resumes.",
+      "buttons": [
+        {
+          "text": "Resume",
+          "sw": 61,
+          "cw": 61,
+          "sh": 27,
+          "ch": 27,
+          "w": 62.890625
+        },
+        {
+          "text": "Start fresh",
+          "sw": 76,
+          "cw": 76,
+          "sh": 27,
+          "ch": 27,
+          "w": 78.171875
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    },
+    "loc": {
+      "heading": "Gespeichertes Terminal",
+      "message": "Der gespeicherte Verlauf ist schreibgeschützt, bis das Terminal fortgesetzt wird.",
+      "buttons": [
+        {
+          "text": "Fortsetzen",
+          "sw": 76,
+          "cw": 76,
+          "sh": 27,
+          "ch": 27,
+          "w": 78.328125
+        },
+        {
+          "text": "Neu starten",
+          "sw": 82,
+          "cw": 82,
+          "sh": 27,
+          "ch": 27,
+          "w": 83.578125
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    }
+  },
+  "states-pt-BR": {
+    "failed": {
+      "heading": "Falha ao retomar",
+      "message": "The resumed process exited with code 1.",
+      "buttons": [
+        {
+          "text": "Tentar de novo",
+          "sw": 98,
+          "cw": 98,
+          "sh": 27,
+          "ch": 27,
+          "w": 100.234375
+        },
+        {
+          "text": "Começar do zero",
+          "sw": 110,
+          "cw": 110,
+          "sh": 27,
+          "ch": 27,
+          "w": 112.125
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    },
+    "resuming": {
+      "heading": "Terminal salvo",
+      "message": "O histórico salvo é somente leitura até o terminal ser retomado.",
+      "buttons": [
+        {
+          "text": "Retomando…",
+          "sw": 89,
+          "cw": 89,
+          "sh": 27,
+          "ch": 27,
+          "w": 91.46875
+        },
+        {
+          "text": "Começar do zero",
+          "sw": 110,
+          "cw": 110,
+          "sh": 27,
+          "ch": 27,
+          "w": 112.125
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    },
+    "terms": [
+      {
+        "id": "852835b2-d5a3-4b80-8bdd-ce7d3f25a0eb",
+        "agentKind": "gemini",
+        "status": "running"
+      }
+    ]
+  },
+  "states-ja": {
+    "failed": {
+      "heading": "再開に失敗しました",
+      "message": "The resumed process exited with code 1.",
+      "buttons": [
+        {
+          "text": "再試行",
+          "sw": 49,
+          "cw": 49,
+          "sh": 27,
+          "ch": 27,
+          "w": 51.046875
+        },
+        {
+          "text": "新しく始める",
+          "sw": 82,
+          "cw": 82,
+          "sh": 27,
+          "ch": 27,
+          "w": 83.734375
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    },
+    "resuming": {
+      "heading": "保存済みターミナル",
+      "message": "保存されたスクロールバックは、ターミナルが再開するまで読み取り専用です。",
+      "buttons": [
+        {
+          "text": "再開中…",
+          "sw": 59,
+          "cw": 59,
+          "sh": 27,
+          "ch": 27,
+          "w": 61.0625
+        },
+        {
+          "text": "新しく始める",
+          "sw": 82,
+          "cw": 82,
+          "sh": 27,
+          "ch": 27,
+          "w": 83.734375
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    },
+    "terms": [
+      {
+        "id": "ea341e3e-4742-4249-8463-b4ff9ecf54bb",
+        "agentKind": "gemini",
+        "status": "running"
+      }
+    ]
+  },
+  "terminal-failed-pt-BR": {
+    "info": {
+      "heading": "Falha no terminal",
+      "message": null,
+      "buttons": [
+        {
+          "text": "Abrir shell aqui",
+          "sw": 100,
+          "cw": 100,
+          "sh": 27,
+          "ch": 27,
+          "w": 101.921875
+        },
+        {
+          "text": "Close pane",
+          "sw": 78,
+          "cw": 78,
+          "sh": 27,
+          "ch": 27,
+          "w": 79.921875
+        }
+      ],
+      "card": {
+        "w": 350,
+        "sw": 348,
+        "cw": 348
+      }
+    },
+    "terms": [
+      {
+        "id": "7b829557-d659-4f31-a0bd-44f6801847fe",
+        "agentKind": "codex",
+        "status": "running"
+      }
+    ]
+  },
+  "catalog": {
+    "pt-BR": {
+      "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.": "O Antigravity abriu sem salvar a conversa, então esta aba pode não voltar quando você reabrir o Halv.",
+      "Saved terminal": "Terminal salvo",
+      "Resume": "Retomar",
+      "Start fresh": "Começar do zero",
+      "Resuming…": "Retomando…",
+      "Resume failed": "Falha ao retomar",
+      "Terminal failed": "Falha no terminal",
+      "Saved scrollback is read-only until the terminal resumes.": "O histórico salvo é somente leitura até o terminal ser retomado.",
+      "Dismiss": "Dispensar",
+      "Retry": "Tentar de novo"
+    },
+    "ja": {
+      "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.": "Antigravity は会話を保存せずに開いたため、Halv を再び開いたときにこのタブが再開されない場合があります。",
+      "Saved terminal": "保存済みターミナル",
+      "Resume": "再開",
+      "Start fresh": "新しく始める",
+      "Resuming…": "再開中…",
+      "Resume failed": "再開に失敗しました",
+      "Terminal failed": "ターミナルが失敗しました",
+      "Saved scrollback is read-only until the terminal resumes.": "保存されたスクロールバックは、ターミナルが再開するまで読み取り専用です。",
+      "Dismiss": "閉じる",
+      "Retry": "再試行"
+    },
+    "de": {
+      "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.": "Antigravity wurde ohne Speichern der Unterhaltung geöffnet, daher wird dieser Tab nach dem erneuten Öffnen von Halv möglicherweise nicht fortgesetzt.",
+      "Saved terminal": "Gespeichertes Terminal",
+      "Resume": "Fortsetzen",
+      "Start fresh": "Neu starten",
+      "Resuming…": "Wird fortgesetzt…",
+      "Resume failed": "Fortsetzen fehlgeschlagen",
+      "Terminal failed": "Terminal fehlgeschlagen",
+      "Saved scrollback is read-only until the terminal resumes.": "Der gespeicherte Verlauf ist schreibgeschützt, bis das Terminal fortgesetzt wird.",
+      "Dismiss": "Ausblenden",
+      "Retry": "Erneut versuchen"
+    },
+    "es": {
+      "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.": "Antigravity se abrió sin guardar su conversación, así que esta pestaña puede no reanudarse al reabrir Halv.",
+      "Saved terminal": "Terminal guardado",
+      "Resume": "Reanudar",
+      "Start fresh": "Empezar de cero",
+      "Resuming…": "Reanudando…",
+      "Resume failed": "Error al reanudar",
+      "Terminal failed": "Error del terminal",
+      "Saved scrollback is read-only until the terminal resumes.": "El historial guardado es de solo lectura hasta que se reanude el terminal.",
+      "Dismiss": "Descartar",
+      "Retry": "Reintentar"
+    },
+    "fr": {
+      "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.": "Antigravity s'est ouvert sans enregistrer sa conversation : cet onglet risque de ne pas reprendre quand vous rouvrirez Halv.",
+      "Saved terminal": "Terminal enregistré",
+      "Resume": "Reprendre",
+      "Start fresh": "Repartir de zéro",
+      "Resuming…": "Reprise…",
+      "Resume failed": "Échec de la reprise",
+      "Terminal failed": "Échec du terminal",
+      "Saved scrollback is read-only until the terminal resumes.": "L'historique enregistré est en lecture seule jusqu'à la reprise du terminal.",
+      "Dismiss": "Ignorer",
+      "Retry": "Réessayer"
+    },
+    "it": {
+      "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.": "Antigravity si è aperto senza salvare la conversazione, quindi questa scheda potrebbe non riprendere quando riapri Halv.",
+      "Saved terminal": "Terminale salvato",
+      "Resume": "Riprendi",
+      "Start fresh": "Ricomincia da capo",
+      "Resuming…": "Ripresa in corso…",
+      "Resume failed": "Ripresa non riuscita",
+      "Terminal failed": "Terminale non riuscito",
+      "Saved scrollback is read-only until the terminal resumes.": "La cronologia salvata è di sola lettura finché il terminale non riprende.",
+      "Dismiss": "Ignora",
+      "Retry": "Riprova"
+    },
+    "ko": {
+      "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.": "Antigravity가 대화를 저장하지 않은 채 열렸으므로 Halv를 다시 열 때 이 탭이 재개되지 않을 수 있습니다.",
+      "Saved terminal": "저장된 터미널",
+      "Resume": "다시 시작",
+      "Start fresh": "새로 시작",
+      "Resuming…": "다시 시작하는 중…",
+      "Resume failed": "다시 시작 실패",
+      "Terminal failed": "터미널 실패",
+      "Saved scrollback is read-only until the terminal resumes.": "저장된 스크롤백은 터미널이 다시 시작될 때까지 읽기 전용입니다.",
+      "Dismiss": "닫기",
+      "Retry": "다시 시도"
+    },
+    "nl": {
+      "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.": "Antigravity is geopend zonder het gesprek op te slaan, dus dit tabblad wordt mogelijk niet hervat wanneer je Halv opnieuw opent.",
+      "Saved terminal": "Opgeslagen terminal",
+      "Resume": "Hervatten",
+      "Start fresh": "Opnieuw beginnen",
+      "Resuming…": "Bezig met hervatten…",
+      "Resume failed": "Hervatten mislukt",
+      "Terminal failed": "Terminal mislukt",
+      "Saved scrollback is read-only until the terminal resumes.": "De opgeslagen geschiedenis is alleen-lezen totdat de terminal wordt hervat.",
+      "Dismiss": "Sluiten",
+      "Retry": "Opnieuw proberen"
+    },
+    "zh-CN": {
+      "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.": "Antigravity 在未保存对话的情况下打开，因此重新打开 Halv 后此标签页可能无法恢复。",
+      "Saved terminal": "已保存的终端",
+      "Resume": "恢复",
+      "Start fresh": "重新开始",
+      "Resuming…": "正在恢复…",
+      "Resume failed": "恢复失败",
+      "Terminal failed": "终端失败",
+      "Saved scrollback is read-only until the terminal resumes.": "在终端恢复之前，已保存的滚动记录为只读。",
+      "Dismiss": "关闭",
+      "Retry": "重试"
+    },
+    "zh-TW": {
+      "Antigravity opened without saving its conversation, so this tab may not resume after you reopen Halv.": "Antigravity 在未儲存對話的情況下開啟，因此重新開啟 Halv 後此分頁可能無法恢復。",
+      "Saved terminal": "已儲存的終端機",
+      "Resume": "恢復",
+      "Start fresh": "重新開始",
+      "Resuming…": "正在恢復…",
+      "Resume failed": "恢復失敗",
+      "Terminal failed": "終端機失敗",
+      "Saved scrollback is read-only until the terminal resumes.": "在終端機恢復之前，已儲存的捲動紀錄為唯讀。",
+      "Dismiss": "關閉",
+      "Retry": "重試"
+    }
+  },
+  "switch-conversation": {
+    "before": "Halv Desktop",
+    "after": "No project",
+    "count": 1
+  },
+  "chat-geo-agent-resume-uncaptured": {
+    "notice": {
+      "top": 72.25,
+      "bottom": 93.75,
+      "h": 21.5,
+      "sh": 26,
+      "ch": 20
+    },
+    "header": {
+      "top": 31.5,
+      "bottom": 71.5,
+      "h": 40,
+      "overflow": "visible",
+      "height": "40px",
+      "maxHeight": "none"
+    },
+    "nextTop": 71.5
+  },
+  "chat-geo-agent-resume-id-ignored": {
+    "notice": {
+      "top": 72.25,
+      "bottom": 93.75,
+      "h": 21.5,
+      "sh": 26,
+      "ch": 20
+    },
+    "header": {
+      "top": 31.5,
+      "bottom": 71.5,
+      "h": 40,
+      "overflow": "visible",
+      "height": "40px",
+      "maxHeight": "none"
+    },
+    "nextTop": 71.5
+  }
+}
