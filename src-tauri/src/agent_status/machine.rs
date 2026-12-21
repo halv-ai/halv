@@ -10,10 +10,14 @@
 //! or failed) and the detail of a wait. Without a presence file, the hooks
 //! also drive the live state.
 //!
+//! An Antigravity pane reports its state with OSC 7501 program status
+//! reports, which drive the pane once the first one comes.
+//!
 //! The terminal title is the fallback of every pane. It applies only while
-//! the pane has no fresh signal: no presence file, and no hook or rollout
-//! event in the last 30 minutes. A spinner title starts a turn only after a
-//! prompt. Without a prompt it shows work that has no result.
+//! the pane has no fresh signal: no presence file, no OSC 7501 report, and
+//! no hook or rollout event in the last 30 minutes. A spinner title starts a
+//! turn only after a prompt. Without a prompt it shows work that has no
+//! result.
 
 use halv_supervisor::agent_hook::HookRecord;
 use serde::{Deserialize, Serialize};
@@ -177,6 +181,37 @@ pub(crate) enum TerminalNotice {
     Plan(String),
 }
 
+/// The state of an OSC 7501 program status report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProgramState {
+    Idle,
+    Working,
+    Done,
+    Blocked(BlockKind),
+    Error,
+    /// The program removed its record: it stopped reporting.
+    Clear,
+}
+
+/// What a blocked program waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockKind {
+    Permission,
+    Question,
+    /// The program needs the user to sign in.
+    Auth,
+    /// No kind, or one that the protocol may add later.
+    Other,
+}
+
+/// One OSC 7501 report about the program of a pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProgramStatus {
+    pub(crate) state: ProgramState,
+    /// The short text of `msg`.
+    pub(crate) message: Option<String>,
+}
+
 /// The agent state in a terminal title (OSC 0 or OSC 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TitleStatus {
@@ -210,6 +245,8 @@ pub(crate) enum PaneInput {
         at: u64,
     },
     Terminal(TerminalNotice),
+    /// The program reported its state with OSC 7501.
+    Program(ProgramStatus),
     /// The terminal title changed to show this state.
     Title(TitleStatus),
     /// The user pressed Enter, which can send a prompt. Work in the title
@@ -289,6 +326,9 @@ pub(crate) struct PaneStatusMachine {
     wait_since: u64,
     /// A presence file drives the live state of this pane.
     presence_active: bool,
+    /// The program reports its state with OSC 7501, so the title does not
+    /// drive the pane.
+    program_active: bool,
     /// The hooks of this pane run. A hooked turn always ends with a Stop or
     /// StopFailure event unless the user stops it.
     hooks_seen: bool,
@@ -357,6 +397,7 @@ impl PaneStatusMachine {
             escape_at: None,
             wait_since: 0,
             presence_active: false,
+            program_active: false,
             hooks_seen: false,
             turn_outcome: None,
             stop_failure: None,
@@ -465,6 +506,7 @@ impl PaneStatusMachine {
                 }
             }
             PaneInput::Terminal(notice) => self.apply_terminal_notice(notice, now),
+            PaneInput::Program(status) => self.apply_program_status(status, now, focused),
             PaneInput::Title(title) => {
                 self.title = Some(title);
                 self.apply_title(title, now, focused);
@@ -491,7 +533,13 @@ impl PaneStatusMachine {
                     AnswerKey::Submit => true,
                     AnswerKey::Choice => self.status == AgentStatus::NeedsApproval,
                 };
-                if self.source == StatusSource::Terminal && self.needs_user() && answers {
+                // A program that reports with OSC 7501 tells the end of its
+                // wait itself.
+                if self.source == StatusSource::Terminal
+                    && !self.program_active
+                    && self.needs_user()
+                    && answers
+                {
                     self.enter_working(now);
                 }
             }
@@ -830,11 +878,78 @@ impl PaneStatusMachine {
         self.enter_wait(status, reason, detail, now);
     }
 
+    /// Applies an OSC 7501 report. The program reports each change of its
+    /// state, so the report drives the pane and the title no longer does.
+    fn apply_program_status(&mut self, status: ProgramStatus, now: u64, focused: bool) {
+        if status.state == ProgramState::Clear {
+            self.program_active = false;
+            return;
+        }
+        self.program_active = true;
+        self.source = StatusSource::Terminal;
+        let message = status.message;
+        let question = |text: Option<String>| {
+            text.map(|text| PromptDetail::Question {
+                text,
+                options: None,
+            })
+        };
+        match status.state {
+            ProgramState::Working => self.enter_working(now),
+            ProgramState::Blocked(BlockKind::Permission) => {
+                let detail = PromptDetail::Approval {
+                    tool_name: String::new(),
+                    command: None,
+                    file_path: None,
+                    message,
+                };
+                self.enter_wait(AgentStatus::NeedsApproval, "permission", Some(detail), now);
+            }
+            ProgramState::Blocked(BlockKind::Question) => {
+                self.enter_wait(AgentStatus::NeedsInput, "question", question(message), now);
+            }
+            ProgramState::Blocked(BlockKind::Auth) => {
+                self.enter_wait(AgentStatus::NeedsInput, "auth", question(message), now);
+            }
+            ProgramState::Blocked(BlockKind::Other) => {
+                self.enter_wait(AgentStatus::NeedsInput, "input", question(message), now);
+            }
+            ProgramState::Done if self.in_turn() => self.settle(AgentStatus::Done, now, focused),
+            ProgramState::Error => {
+                // An error with no turn, such as one at start, is news too.
+                if !self.in_turn() {
+                    self.begin_turn();
+                }
+                self.settle(AgentStatus::Failed, now, focused);
+            }
+            // A sign-in is not a turn: the program is ready, with no result.
+            ProgramState::Idle if self.reason.as_deref() == Some("auth") => {
+                self.viewed_turn_seq = self.settled_turn_seq;
+                self.set_status(AgentStatus::Idle, None, now);
+            }
+            // The program reports idle when the user stops a turn. A wait
+            // that ends at rest was denied or cancelled.
+            ProgramState::Idle if self.in_turn() => {
+                let outcome = if self.needs_user() || self.escape_recent(now) {
+                    AgentStatus::Interrupted
+                } else {
+                    AgentStatus::Done
+                };
+                self.settle(outcome, now, focused);
+            }
+            ProgramState::Idle => {
+                self.end_title_work(now);
+            }
+            ProgramState::Done | ProgramState::Clear => {}
+        }
+    }
+
     /// True while a signal other than the title drives the pane: a presence
-    /// file, or a recent hook or rollout event. Orca: a fresh hook row is
-    /// the authority, and the title is the fallback.
+    /// file, an OSC 7501 report, or a recent hook or rollout event. Orca: a
+    /// fresh hook row is the authority, and the title is the fallback.
     fn signal_fresh(&self, now: u64) -> bool {
         self.presence_active
+            || self.program_active
             || self
                 .signal_at
                 .is_some_and(|at| now.saturating_sub(at) < SIGNAL_STALE_AFTER_MS)
@@ -2059,6 +2174,86 @@ mod tests {
 
     fn title(machine: &mut PaneStatusMachine, status: TitleStatus, now: u64) -> bool {
         machine.apply(PaneInput::Title(status), now, false)
+    }
+
+    fn report(
+        machine: &mut PaneStatusMachine,
+        state: ProgramState,
+        message: Option<&str>,
+        now: u64,
+    ) -> bool {
+        let status = ProgramStatus {
+            state,
+            message: message.map(str::to_string),
+        };
+        machine.apply(PaneInput::Program(status), now, false)
+    }
+
+    #[test]
+    fn a_sign_in_wait_rests_as_idle_with_nothing_to_read() {
+        let mut machine = PaneStatusMachine::new(0);
+        let auth = ProgramState::Blocked(BlockKind::Auth);
+        assert!(report(&mut machine, auth, Some("Sign in required"), 1));
+        let entry = machine.entry("pane");
+        assert_eq!(entry.status, AgentStatus::NeedsInput);
+        assert_eq!(entry.reason.as_deref(), Some("auth"));
+        assert_eq!(entry.source, StatusSource::Terminal);
+        assert!(report(&mut machine, ProgramState::Idle, None, 2));
+        let entry = machine.entry("pane");
+        assert_eq!(entry.status, AgentStatus::Idle);
+        assert!(!entry.unread);
+    }
+
+    #[test]
+    fn a_program_wait_ends_only_with_a_report() {
+        let mut machine = PaneStatusMachine::new(0);
+        let permission = ProgramState::Blocked(BlockKind::Permission);
+        report(&mut machine, ProgramState::Working, None, 1);
+        report(&mut machine, permission, Some("Run npm test?"), 2);
+        let entry = machine.entry("pane");
+        assert_eq!(entry.status, AgentStatus::NeedsApproval);
+        assert_eq!(
+            entry.prompt,
+            Some(PromptDetail::Approval {
+                tool_name: String::new(),
+                command: None,
+                file_path: None,
+                message: Some("Run npm test?".to_string()),
+            })
+        );
+        assert!(!machine.apply(PaneInput::Answer(AnswerKey::Choice), 3, false));
+        // Rest after a wait: the user denied or cancelled it.
+        report(&mut machine, ProgramState::Idle, None, 4);
+        assert_eq!(machine.status(), AgentStatus::Interrupted);
+
+        // An Esc press just before the rest stops the turn.
+        report(&mut machine, ProgramState::Working, None, 5);
+        machine.apply(PaneInput::Escape, 6, false);
+        report(&mut machine, ProgramState::Idle, None, 7);
+        assert_eq!(machine.status(), AgentStatus::Interrupted);
+
+        report(&mut machine, ProgramState::Working, None, 8);
+        report(&mut machine, ProgramState::Error, None, 9);
+        let entry = machine.entry("pane");
+        assert_eq!(entry.status, AgentStatus::Failed);
+        assert_eq!(entry.reason.as_deref(), Some("error"));
+        assert!(entry.unread);
+        // A done with no turn is not news.
+        assert!(machine.mark_viewed());
+        assert!(!report(&mut machine, ProgramState::Done, None, 10));
+    }
+
+    #[test]
+    fn a_cleared_report_gives_the_pane_back_to_its_title() {
+        let mut machine = PaneStatusMachine::new(0);
+        report(&mut machine, ProgramState::Idle, None, 1);
+        machine.apply(PaneInput::Prompt, 2, false);
+        assert!(!title(&mut machine, TitleStatus::Working, 3));
+        assert_eq!(machine.status(), AgentStatus::Idle);
+        report(&mut machine, ProgramState::Clear, None, 4);
+        assert!(title(&mut machine, TitleStatus::Working, 5));
+        assert_eq!(machine.status(), AgentStatus::Working);
+        assert_eq!(machine.entry("pane").source, StatusSource::Title);
     }
 
     #[test]

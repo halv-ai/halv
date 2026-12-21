@@ -32,7 +32,7 @@ pub use machine::{
 use halv_supervisor::agent_hook::{SESSION_ID_ENV, STATUS_DIR_ENV};
 use hooks::{HookRecord, JournalTail};
 use launch::ConfigDirRegistry;
-use machine::{AnswerKey, PaneInput, PaneStatusMachine, TitleStatus};
+use machine::{AnswerKey, PaneInput, PaneStatusMachine, ProgramStatus, TitleStatus};
 use osc::{OscEvent, OscScanner};
 use presence::{DiskFiles, PresenceFiles, PresenceProbe, PresenceRead};
 use std::{
@@ -106,6 +106,8 @@ struct PaneObservation {
     /// It seeds the title state of an adopted pane, which can rest with no
     /// new title for a long time.
     title_seed: Option<String>,
+    /// The last OSC 7501 report in the same scrollback.
+    program_seed: Option<ProgramStatus>,
 }
 
 /// Gives the folders to try for a pane with no recorded config folder. The
@@ -194,6 +196,23 @@ impl PaneTracker {
         changed
     }
 
+    /// Applies the last OSC 7501 report from the scrollback of a new
+    /// Antigravity pane. Like a seeded title, it is the current state: a
+    /// finished turn counts as read. After it, the title does not drive the
+    /// pane.
+    fn seed_program(&mut self, status: Option<&ProgramStatus>, now: u64) -> bool {
+        let Some(status) = status.filter(|_| self.agent == PaneAgent::Antigravity) else {
+            return false;
+        };
+        let changed = self
+            .machine
+            .apply(PaneInput::Program(status.clone()), now, false);
+        if changed {
+            self.machine.mark_viewed();
+        }
+        changed
+    }
+
     fn poll_presence(
         &mut self,
         session_id: &str,
@@ -272,6 +291,10 @@ impl PaneScanner {
                     }
                 }
                 OscEvent::Notification(_) => {}
+                OscEvent::ProgramStatus(status) if self.agent == PaneAgent::Antigravity => {
+                    inputs.push(PaneInput::Program(status));
+                }
+                OscEvent::ProgramStatus(_) => {}
                 OscEvent::Title(text) => {
                     let Some(status) = title::classify_title(self.agent, &text) else {
                         continue;
@@ -418,6 +441,7 @@ impl AgentStatusStore {
             }
             if created && pane.running {
                 let started_long_ago = now.saturating_sub(pane.started_at) >= PANE_START_MS;
+                updated |= tracker.seed_program(pane.program_seed.as_ref(), now);
                 updated |= tracker.seed_title(pane.title_seed.as_deref(), started_long_ago, now);
             }
             if updated {
@@ -598,12 +622,13 @@ fn observations(app: &AppHandle, store: &AgentStatusStore) -> Vec<PaneObservatio
             let running = session.status == "running";
             // Only a pane that the store does not track yet needs its seed.
             // The read copies the scrollback once, outside the store lock.
-            let title_seed = (running
+            let seed = (running
                 && PaneAgent::from_agent_kind(session.agent_kind.as_deref()).is_some()
                 && !store.tracks(&session.id))
             .then(|| terminals.remote_ring_snapshot(&session.id))
             .flatten()
-            .and_then(|ring| osc::last_title(&ring.data));
+            .map(|ring| osc::last_signals(&ring.data))
+            .unwrap_or_default();
             PaneObservation {
                 running,
                 failed: session.status == "failed",
@@ -611,7 +636,8 @@ fn observations(app: &AppHandle, store: &AgentStatusStore) -> Vec<PaneObservatio
                 id: session.id,
                 agent_kind: session.agent_kind,
                 pid: session.pid,
-                title_seed,
+                title_seed: seed.title,
+                program_seed: seed.program,
             }
         })
         .collect()
@@ -991,6 +1017,7 @@ mod tests {
             failed: false,
             started_at: 1_000_000,
             title_seed: None,
+            program_seed: None,
         }
     }
 
@@ -1559,6 +1586,83 @@ mod tests {
         assert_eq!(entry.status, AgentStatus::Done);
         assert!(entry.unread);
         assert_eq!(entry.source, StatusSource::Title);
+    }
+
+    fn agy_report(body: &str) -> String {
+        format!("\u{1b}]7501;{body}:app=antigravity\u{7}")
+    }
+
+    // The bug: agy rests at its prompt, but a spinner frame in its title
+    // kept the pane in Working. The OSC 7501 report of agy now drives it.
+    #[test]
+    fn agy_reports_drive_an_antigravity_pane_over_its_title() {
+        let store = AgentStatusStore::default();
+        let panes = [pane("agy", "antigravity", 97)];
+        store.observe(&panes, 1_000, &DiskFiles, &Vec::new);
+        store.note_input("agy", key("\r"), 1_050);
+        let entry = output(&store, "agy", &osc_title("\u{280b} agy"), 1_100)
+            .expect("the title starts the turn");
+        assert_eq!(entry.status, AgentStatus::Working);
+        assert_eq!(entry.source, StatusSource::Title);
+
+        let entry = output(&store, "agy", &agy_report("state=working"), 1_200)
+            .expect("the report takes over");
+        assert_eq!(entry.status, AgentStatus::Working);
+        assert_eq!(entry.source, StatusSource::Terminal);
+        assert_eq!(entry.turn_seq, 1);
+
+        let entry = output(&store, "agy", &agy_report("state=idle"), 5_000)
+            .expect("agy rests at its prompt");
+        assert_eq!(entry.status, AgentStatus::Done);
+        assert!(entry.unread);
+        // Titles that come later do not change the pane.
+        assert!(output(&store, "agy", &osc_title("agy"), 5_050).is_none());
+        assert!(output(&store, "agy", &osc_title("\u{2819} agy"), 5_100).is_none());
+        assert_eq!(store.snapshot()[0].status, AgentStatus::Done);
+
+        // A question shows its text, and only agy ends the wait.
+        let question = "state=blocked:kind=question:msg=V2hpY2ggYnJhbmNoPw==";
+        let entry = output(&store, "agy", &agy_report(question), 6_000).expect("the wait");
+        assert_eq!(entry.status, AgentStatus::NeedsInput);
+        assert_eq!(entry.reason.as_deref(), Some("question"));
+        assert_eq!(
+            entry.prompt,
+            Some(PromptDetail::Question {
+                text: "Which branch?".to_string(),
+                options: None,
+            })
+        );
+        assert!(store.note_input("agy", key("\r"), 6_100).is_none());
+        let entry = output(&store, "agy", &agy_report("state=working"), 6_200).expect("work");
+        assert_eq!(entry.status, AgentStatus::Working);
+        assert_eq!(entry.turn_seq, 2);
+        let entry = output(&store, "agy", &agy_report("state=done"), 7_000).expect("done");
+        assert_eq!(entry.status, AgentStatus::Done);
+
+        // A report of another program in another kind of pane is ignored.
+        store.observe(
+            &[pane("agy", "antigravity", 97), pane("gemini", "gemini", 98)],
+            7_100,
+            &DiskFiles,
+            &Vec::new,
+        );
+        assert!(store
+            .scan_output("gemini", &agy_report("state=working"))
+            .is_empty());
+    }
+
+    #[test]
+    fn the_scrollback_report_seeds_an_adopted_antigravity_pane() {
+        let store = AgentStatusStore::default();
+        let mut resting = pane("agy", "antigravity", 99);
+        // The title still shows a spinner, but agy last reported idle.
+        resting.title_seed = Some("\u{280b} agy".to_string());
+        resting.program_seed = osc::parse_program_status("state=idle:app=antigravity");
+        let now = 1_000_000 + PANE_START_MS;
+        let changed = store.observe(&[resting], now, &DiskFiles, &Vec::new);
+        assert_eq!(changed[0].status, AgentStatus::Idle);
+        assert_eq!(changed[0].source, StatusSource::Terminal);
+        assert!(!changed[0].unread);
     }
 
     #[test]
