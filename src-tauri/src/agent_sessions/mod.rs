@@ -6410,12 +6410,8 @@ impl AgentSessionManager {
         let resume_cli_session_id = resume_cli_session_id.or(restored_id);
         let spawn_started_at = Instant::now();
         let extension_manager = app.state::<extensions::ExtensionManager>().inner().clone();
-        // Unreadable preferences keep the subscription out of the engine
-        // without failing the launch of the lanes that never read this.
-        let claude_subscription_proxy = app
-            .try_state::<PreferencesManager>()
-            .and_then(|preferences| preferences.effective_claude_subscription_proxy().ok())
-            .unwrap_or(false);
+        let claude_subscription_proxy =
+            launch_claude_subscription_proxy(app.try_state::<PreferencesManager>().as_deref());
         let adapter = adapter_for(agent_kind);
         let mut adapter_state = adapter.new_state(
             resume_cli_session_id.is_some(),
@@ -10050,7 +10046,10 @@ async fn session_proxy_context(
     if let Some(upstream) = session_upstream {
         sidecar.register_upstream(upstream);
     }
-    let port = shared_proxy_port_from_status(agent_kind, sidecar.ensure_ready().await)?;
+    let Some(port) = shared_proxy_port_or_direct(agent_kind, sidecar.ensure_ready().await)? else {
+        eprintln!("The Halv Engine is not ready; the ACP agent starts direct");
+        return Ok(Some(SessionProxyContext::direct()));
+    };
     if session_upstream.is_some_and(|upstream| !sidecar.admits_upstream(upstream)) {
         eprintln!(
             "The Halv Engine does not accept the base URL of this session yet; \
@@ -10069,6 +10068,30 @@ async fn session_proxy_context(
 #[cfg(test)]
 fn kimi_isolated_upstream(lane: &SessionLane) -> Option<&'static str> {
     adapter_for(AgentKind::Kimi).isolated_proxy_upstream(lane)
+}
+
+/// The subscription opt-in a launch passes to its adapter. Missing or
+/// unreadable preferences keep the subscription out of the engine without
+/// failing the launch of the lanes that never read this.
+fn launch_claude_subscription_proxy(preferences: Option<&PreferencesManager>) -> bool {
+    preferences
+        .and_then(|preferences| preferences.effective_claude_subscription_proxy().ok())
+        .unwrap_or(false)
+}
+
+/// The engine port of a shared lane, or `None` when the lane starts direct.
+/// An ACP agent may speak neither the Anthropic nor the OpenAI format (e.g.
+/// `gemini --experimental-acp`), and it started direct before the engine
+/// routed ACP. A broken or unready engine must not stop it from starting.
+fn shared_proxy_port_or_direct(
+    agent_kind: AgentKind,
+    status: SidecarStatus,
+) -> AgentSessionResult<Option<u16>> {
+    match shared_proxy_port_from_status(agent_kind, status) {
+        Ok(port) => Ok(Some(port)),
+        Err(_) if agent_kind == AgentKind::Acp => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn shared_proxy_port_from_status(
@@ -13231,6 +13254,108 @@ mod tests {
         .expect_err("agent credentials must never use a foreign listener");
 
         assert!(error.contains("unmanaged listener"));
+    }
+
+    #[test]
+    fn an_acp_agent_starts_direct_while_the_engine_is_not_ready() {
+        let not_ready = [
+            SidecarStatus::NotInstalled {
+                install_hint: "install the engine".to_string(),
+                port: 4204,
+            },
+            SidecarStatus::Error {
+                message: "the engine crashed".to_string(),
+                port: 4204,
+            },
+            SidecarStatus::Starting { port: 4204 },
+            SidecarStatus::Installing { port: 4204 },
+            running_sidecar_status(false, false, 4204),
+        ];
+        for status in not_ready {
+            assert_eq!(
+                shared_proxy_port_or_direct(AgentKind::Acp, status.clone()),
+                Ok(None),
+                "{status:?}"
+            );
+            assert!(
+                shared_proxy_port_or_direct(AgentKind::Claude, status.clone()).is_err(),
+                "the other shared lanes still refuse to start: {status:?}"
+            );
+        }
+        assert_eq!(
+            shared_proxy_port_or_direct(AgentKind::Acp, running_sidecar_status(true, false, 4205)),
+            Ok(Some(4205))
+        );
+        assert_eq!(
+            shared_proxy_port_or_direct(
+                AgentKind::Claude,
+                running_sidecar_status(false, true, 4206)
+            ),
+            Ok(Some(4206))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_engine_leaves_the_acp_agent_a_direct_context() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let resources =
+            std::env::temp_dir().join(format!("halv-acp-broken-engine-{}", rand::random::<u64>()));
+        let runtime = resources.join("headroom-runtime").join("headroom-runtime");
+        std::fs::create_dir_all(runtime.parent().unwrap()).unwrap();
+        std::fs::write(&runtime, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sidecar = SidecarManager::new(0);
+        sidecar.set_resource_dir(resources.clone());
+        sidecar.set_enabled(true);
+
+        let acp = tauri::async_runtime::block_on(session_proxy_context(
+            AgentKind::Acp,
+            &SessionLane::Custom { env: Vec::new() },
+            &sidecar,
+        ))
+        .expect("a broken engine must not stop an ACP agent from starting")
+        .expect("the ACP lane keeps a context");
+        assert!(acp.port.is_none());
+        assert!(!acp.routed());
+        assert!(acp.savings_meter("session-acp").is_none());
+
+        let claude = tauri::async_runtime::block_on(session_proxy_context(
+            AgentKind::Claude,
+            &SessionLane::Custom { env: Vec::new() },
+            &sidecar,
+        ));
+        assert!(
+            claude.is_err(),
+            "the Claude lane still needs a ready engine"
+        );
+        sidecar.shutdown();
+        let _ = std::fs::remove_dir_all(resources);
+    }
+
+    #[test]
+    fn a_launch_reads_the_subscription_opt_in_from_the_preferences() {
+        assert!(!launch_claude_subscription_proxy(None));
+
+        let directory = std::env::temp_dir().join(format!(
+            "halv-launch-subscription-proxy-{}",
+            rand::random::<u64>()
+        ));
+        let preferences = PreferencesManager::open(&directory).expect("open preferences");
+        preferences.set_headroom_enabled(true).unwrap();
+        preferences.set_claude_subscription_proxy(false).unwrap();
+        assert!(!launch_claude_subscription_proxy(Some(&preferences)));
+
+        preferences.set_claude_subscription_proxy(true).unwrap();
+        assert!(launch_claude_subscription_proxy(Some(&preferences)));
+
+        preferences.set_headroom_enabled(false).unwrap();
+        assert!(
+            !launch_claude_subscription_proxy(Some(&preferences)),
+            "the opt-in needs the engine switch on too"
+        );
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     fn spec_args(spec: &LaunchSpec) -> Vec<String> {
