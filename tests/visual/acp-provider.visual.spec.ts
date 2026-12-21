@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { answerInAcpChat, checkComposerChoice, connections, openAcpChoice, showChoice } from "./acpHarness";
 
 type Harness = typeof import("../../src/harness/mock-ipc.ts");
@@ -88,7 +88,8 @@ type AcpModesWindow = typeof window & {
   __harnessAcpSetModeError?: string;
 };
 
-test("the ACP agent's own modes show in the composer, switch, and follow the agent", async ({ page }, testInfo) => {
+/** Opens an ACP chat whose agent announced three modes, Ask the current one. */
+async function openModesChat(page: Page, testInfo: TestInfo) {
   await openAcpChoice(page, true);
   await page.evaluate(() => {
     (window as AcpModesWindow).__harnessAcpModes = {
@@ -104,14 +105,6 @@ test("the ACP agent's own modes show in the composer, switch, and follow the age
   const access = page.locator("[data-access-mode]");
   const accessBefore = await access.count() ? await access.first().getAttribute("data-access-mode") : null;
   await answerInAcpChat(page);
-
-  const control = page.getByRole("button", { name: "The agent's own mode: Ask", exact: true });
-  await expect(control).toBeVisible();
-  await control.click();
-  const menu = page.getByRole("listbox", { name: "Modes of the ACP agent" });
-  await expect(menu.getByRole("option")).toHaveCount(3);
-  await expect(menu.getByRole("option", { name: /^Ask/ })).toHaveAttribute("aria-selected", "true");
-  await expect(menu).toContainText("Plans the change without touching files.");
   const composer = page.locator(".chat-composer").first();
   const shot = async (name: string) => {
     const box = (await composer.boundingBox())!;
@@ -120,6 +113,19 @@ test("the ACP agent's own modes show in the composer, switch, and follow the age
       clip: { x: box.x, y: Math.max(0, box.y - 230), width: box.width, height: box.height + 230 },
     });
   };
+  const mode = (name: string) => page.getByRole("button", { name: `The agent's own mode: ${name}`, exact: true });
+  return { access, accessBefore, shot, mode, menu: page.getByRole("listbox", { name: "Modes of the ACP agent" }) };
+}
+
+test("the ACP agent's own modes show in the composer, switch, and follow the agent", async ({ page }, testInfo) => {
+  const { access, accessBefore, shot, menu } = await openModesChat(page, testInfo);
+
+  const control = page.getByRole("button", { name: "The agent's own mode: Ask", exact: true });
+  await expect(control).toBeVisible();
+  await control.click();
+  await expect(menu.getByRole("option")).toHaveCount(3);
+  await expect(menu.getByRole("option", { name: /^Ask/ })).toHaveAttribute("aria-selected", "true");
+  await expect(menu).toContainText("Plans the change without touching files.");
   await shot("acp-modes-menu-en.png");
 
   // Switching sends session/set_mode; the composer follows the agent's answer.
@@ -156,6 +162,96 @@ test("the ACP agent's own modes show in the composer, switch, and follow the age
   await translated.click();
   await expect(page.getByRole("listbox", { name: "Modos do agente ACP" })).toBeVisible();
   await shot("acp-modes-menu-pt-BR.png");
+});
+
+test("the ACP mode list works from the keyboard and drops a refusal the agent later took back", async ({ page }, testInfo) => {
+  const { shot, mode, menu } = await openModesChat(page, testInfo);
+  const option = (name: string) => menu.getByRole("option", { name: new RegExp(`^${name}`) });
+
+  // Enter opens the list on the current mode; the arrows move and wrap.
+  await mode("Ask").focus();
+  await page.keyboard.press("Enter");
+  await expect(option("Ask")).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(option("Architect")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(option("Ask")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(option("Code")).toBeFocused();
+  await shot("acp-modes-keyboard-en.png");
+
+  // Enter picks the mode and gives the focus back to the chip.
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveCount(0);
+  await expect(mode("Code")).toBeFocused();
+
+  // Tab closes the list without picking, the focus on the chip.
+  await page.keyboard.press("ArrowDown");
+  await expect(option("Code")).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(option("Architect")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(menu).toHaveCount(0);
+  await expect(mode("Code")).toBeFocused();
+
+  // Escape does the same.
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Home");
+  await expect(option("Ask")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(mode("Code")).toBeFocused();
+
+  // Halv stops waiting after 10 seconds and says the agent did not switch...
+  await page.evaluate(() => {
+    (window as AcpModesWindow).__harnessAcpSetModeError = "it did not answer within 10 seconds";
+  });
+  await page.keyboard.press("Enter");
+  await option("Architect").click();
+  const notice = page.getByRole("alert").filter({ hasText: "did not switch modes" });
+  await expect(notice).toContainText("The ACP agent did not switch modes: it did not answer within 10 seconds");
+  await expect(mode("Code")).toBeVisible();
+  await expect(mode("Code")).toBeFocused();
+  await shot("acp-modes-timeout-en.png");
+
+  // ...but the agent accepted late: the notice goes once it reports the mode.
+  await page.evaluate(() => {
+    const harness = window as AcpModesWindow;
+    delete harness.__harnessAcpSetModeError;
+    harness.__harnessAcpAgentMode?.("architect");
+  });
+  await expect(mode("Architect")).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await shot("acp-modes-late-accept-en.png");
+
+  // A mode the agent reports that was not the one refused keeps the notice.
+  await page.evaluate(() => {
+    (window as AcpModesWindow).__harnessAcpSetModeError = "it did not answer within 10 seconds";
+  });
+  await mode("Architect").click();
+  await option("Ask").click();
+  await expect(notice).toBeVisible();
+  await page.evaluate(() => (window as AcpModesWindow).__harnessAcpAgentMode?.("code"));
+  await expect(mode("Code")).toBeVisible();
+  await expect(notice).toBeVisible();
+
+  await page.evaluate(async () => {
+    const path = "/src/i18n/runtime.tsx";
+    const { setActiveLocale } = await import(path) as typeof import("../../src/i18n/runtime.tsx");
+    setActiveLocale("pt-BR");
+  });
+  const chip = page.getByRole("button", { name: "Modo do próprio agente: Code", exact: true });
+  await chip.focus();
+  await page.keyboard.press("ArrowDown");
+  const list = page.getByRole("listbox", { name: "Modos do agente ACP" });
+  await expect(list.getByRole("option", { name: /^Code/ })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(list.getByRole("option", { name: /^Architect/ })).toBeFocused();
+  await shot("acp-modes-keyboard-pt-BR.png");
+  await page.keyboard.press("Enter");
+  await expect(chip).toBeFocused();
+  await expect(page.getByRole("alert").filter({ hasText: "O agente ACP não trocou de modo" })).toBeVisible();
+  await shot("acp-modes-timeout-pt-BR.png");
 });
 
 test("the tool calls, plan and thoughts of an ACP agent show in its turn and update in place", async ({ page }, testInfo) => {
