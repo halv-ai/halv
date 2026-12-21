@@ -5,6 +5,9 @@ node_modules/
 # Frontend build output
 dist/
 dist-ssr/
+*.tsbuildinfo
+/vite.config.d.ts
+/vite.config.js
 
 # Tauri and Rust build output
 src-tauri/target/
