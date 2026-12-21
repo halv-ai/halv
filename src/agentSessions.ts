@@ -103,6 +103,17 @@ export type AgentSessionAgentOptions = {
 
 export type AgentSessionLaneOptions = AgentSessionAgentOptions[];
 
+// The modes an ACP agent announced for its own session (session/new). This is
+// the agent's setting, not the access Halv applies to its tools.
+type AcpSessionMode = { id: string; name: string; description?: string };
+
+export type AcpSessionModes = {
+  currentModeId: string;
+  availableModes: AcpSessionMode[];
+  // Grows with each change; the newest wins when a list and an event cross.
+  revision: number;
+};
+
 export type AgentSession = {
   id: string;
   accountId?: string;
@@ -131,6 +142,7 @@ export type AgentSession = {
   // Old saved sessions and test data do not have this field. Live Rust
   // sessions always include it.
   savingsSources?: AgentSessionSavingsSources;
+  acpModes?: AcpSessionModes;
 };
 
 export type AgentSessionCheckpoint = {
@@ -251,6 +263,7 @@ export type AgentSessionEvent =
       type: "savingsSourcesChanged";
       savingsSources: AgentSessionSavingsSources;
     }
+  | { type: "acpModesChanged"; modes: AcpSessionModes }
   | { type: "sessionExited"; code: number | null }
   | { type: "protocolError"; message: string }
   // A structured usage limit signal (#126). The chat reads the typed stop
@@ -944,6 +957,16 @@ export function sessionSavingsDisplay(
   };
 }
 
+function newestAcpModes(
+  current: AcpSessionModes | undefined,
+  incoming: AcpSessionModes | undefined,
+) {
+  if (!current || !incoming) {
+    return incoming ?? current;
+  }
+  return incoming.revision >= current.revision ? incoming : current;
+}
+
 export function reduceAgentSessionEvent(
   state: AgentSessionsState,
   payload: AgentSessionEventPayload,
@@ -986,10 +1009,16 @@ export function upsertAgentSession(
   const existingIndex = state.entries.findIndex(
     (entry) => entry.session.id === session.id,
   );
-  let entry =
-    existingIndex >= 0
-      ? { ...state.entries[existingIndex], session }
-      : createAgentSessionEntry(session);
+  const existing = existingIndex >= 0 ? state.entries[existingIndex] : null;
+  let entry = existing
+    ? {
+        ...existing,
+        session: {
+          ...session,
+          acpModes: newestAcpModes(existing.session.acpModes, session.acpModes),
+        },
+      }
+    : createAgentSessionEntry(session);
   let nextItemId = state.nextItemId;
   const pendingEvents = state.pendingEventsBySessionId[session.id] ?? [];
   for (const event of pendingEvents) {
@@ -1395,7 +1424,13 @@ export class AgentSessionStore {
           return;
         }
         this.commit(reduceAgentSessionEvent(this.state, payload));
-        if (payload.event.type === "sessionExited") {
+        if (
+          payload.event.type === "sessionExited" ||
+          // An ACP chat starts its session in Rust; fetch it so the composer
+          // can show the modes the agent just announced.
+          (payload.event.type === "acpModesChanged" &&
+            !this.state.entries.some((entry) => entry.session.id === payload.sessionId))
+        ) {
           void this.refreshSessions().catch(() => undefined);
         }
       });
@@ -1785,6 +1820,15 @@ function applyEventToEntry(
       };
       break;
     }
+    case "acpModesChanged":
+      next = {
+        ...next,
+        session: {
+          ...next.session,
+          acpModes: newestAcpModes(next.session.acpModes, event.modes),
+        },
+      };
+      break;
     case "savingsSourcesChanged":
       next = {
         ...next,

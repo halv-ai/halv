@@ -218,6 +218,43 @@ test("updates live savings source availability from the event stream", () => {
   });
 });
 
+test("ACP modes follow the agent and a stale session list never rolls them back", () => {
+  const modes = (currentModeId: string, revision: number) => ({
+    currentModeId,
+    revision,
+    availableModes: [
+      { id: "ask", name: "Ask", description: "Asks before changes" },
+      { id: "code", name: "Code" },
+    ],
+  });
+  let state = replaceAgentSessions(emptyAgentSessionsState(), [session]);
+  assert.equal(state.entries[0].session.acpModes, undefined);
+  state = reduceAgentSessionEvent(
+    state,
+    event({ type: "acpModesChanged", modes: modes("ask", 1) }),
+  );
+  state = reduceAgentSessionEvent(
+    state,
+    event({ type: "acpModesChanged", modes: modes("code", 2) }),
+  );
+  assert.deepEqual(state.entries[0].session.acpModes, modes("code", 2));
+
+  // A list fetched before the change lands after it.
+  state = replaceAgentSessions(state, [{ ...session, acpModes: modes("ask", 1) }]);
+  assert.equal(state.entries[0].session.acpModes?.currentModeId, "code");
+  state = replaceAgentSessions(state, [{ ...session, acpModes: modes("ask", 3) }]);
+  assert.equal(state.entries[0].session.acpModes?.currentModeId, "ask");
+
+  // An event for a session the window does not know yet waits for its snapshot.
+  let pending = emptyAgentSessionsState();
+  pending = reduceAgentSessionEvent(
+    pending,
+    event({ type: "acpModesChanged", modes: modes("code", 2) }),
+  );
+  pending = replaceAgentSessions(pending, [{ ...session, acpModes: modes("ask", 1) }]);
+  assert.equal(pending.entries[0].session.acpModes?.currentModeId, "code");
+});
+
 test("embedded turn lifecycle does not replace process status", () => {
   const embeddedSession: AgentSession = {
     ...session,
