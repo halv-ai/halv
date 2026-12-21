@@ -132,8 +132,15 @@ test("the sidecar notice stays independent of the selected chat", async ({ page 
     await expect(details).toHaveJSProperty("open", false);
     // Blurring the composer moves the summary between pointerdown and pointerup.
     // Enter activates the native disclosure without that layout shift.
-    await details.locator("summary").press("Enter");
-    await expect(details).toHaveJSProperty("open", true);
+    // The new tab asks for composer focus more than once, some frames apart.
+    // A late request can take the focus between press() focusing the summary
+    // and the Enter key, so press again only while the details stay closed.
+    await expect(async () => {
+      if (!(await details.evaluate((element) => (element as HTMLDetailsElement).open))) {
+        await details.locator("summary").press("Enter");
+      }
+      await expect(details).toHaveJSProperty("open", true, { timeout: 1_000 });
+    }).toPass({ timeout: 10_000 });
     await expect(details.getByText(SIDECAR, { exact: true })).toBeVisible();
   }
 
