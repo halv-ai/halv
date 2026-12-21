@@ -1,0 +1,2186 @@
+{
+  "pr-dark-en-1200": {
+    "initial": {
+      "present": true,
+      "items": [
+        {
+          "tag": "H4",
+          "text": "Phone notifications",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Choose which alerts Halv sends to your paired phones.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 18
+        },
+        {
+          "tag": "LI",
+          "text": "Approvals and questionsAn agent needs your approval or asks ",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Approvals and questions",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 281,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "An agent needs your approval or asks you something.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 281,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Approvals and questions",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Finished turnsAn agent finished its turn.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Finished turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 135,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "An agent finished its turn.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 135,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Finished turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Failed turnsAn agent's turn ended with an error.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Failed turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 189,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "An agent's turn ended with an error.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 189,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Failed turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        }
+      ],
+      "switches": [
+        {
+          "label": "Approvals and questions",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Finished turns",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Failed turns",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        }
+      ]
+    },
+    "steps": [
+      {
+        "key": "focus first",
+        "role": "switch",
+        "label": "Approvals and questions",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": false,
+        "outline": "none 3px rgb(240, 237, 228)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Finished turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Finished turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Approvals and questions",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Finished turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      }
+    ],
+    "saved": {
+      "approvalsAndQuestions": true,
+      "finishedTurns": true,
+      "failedTurns": true
+    }
+  },
+  "pr-dark-en-900": {
+    "initial": {
+      "present": true,
+      "items": [
+        {
+          "tag": "H4",
+          "text": "Phone notifications",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Choose which alerts Halv sends to your paired phones.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 18
+        },
+        {
+          "tag": "LI",
+          "text": "Approvals and questionsAn agent needs your approval or asks ",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Approvals and questions",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 281,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "An agent needs your approval or asks you something.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 281,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Approvals and questions",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Finished turnsAn agent finished its turn.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Finished turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 135,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "An agent finished its turn.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 135,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Finished turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Failed turnsAn agent's turn ended with an error.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Failed turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 189,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "An agent's turn ended with an error.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 189,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Failed turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        }
+      ],
+      "switches": [
+        {
+          "label": "Approvals and questions",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Finished turns",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Failed turns",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        }
+      ]
+    },
+    "steps": [
+      {
+        "key": "focus first",
+        "role": "switch",
+        "label": "Approvals and questions",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": false,
+        "outline": "none 3px rgb(240, 237, 228)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Finished turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Finished turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Approvals and questions",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Finished turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      }
+    ],
+    "saved": {
+      "approvalsAndQuestions": true,
+      "finishedTurns": true,
+      "failedTurns": true
+    }
+  },
+  "pr-dark-pt-BR-1200": {
+    "initial": {
+      "present": true,
+      "items": [
+        {
+          "tag": "H4",
+          "text": "Avisos no celular",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Escolha quais avisos o Halv envia aos seus celulares pareado",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 18
+        },
+        {
+          "tag": "LI",
+          "text": "Aprovações e perguntasUm agente precisa da sua aprovação ou ",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Aprovações e perguntas",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 366,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Um agente precisa da sua aprovação ou tem uma pergunta para ",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 366,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Aprovações e perguntas",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Turnos terminadosUm agente terminou o turno.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Turnos terminados",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 151,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Um agente terminou o turno.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 151,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Turnos terminados",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Turnos com falhaO turno de um agente terminou com erro.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Turnos com falha",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 218,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "O turno de um agente terminou com erro.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 218,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Turnos com falha",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        }
+      ],
+      "switches": [
+        {
+          "label": "Aprovações e perguntas",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Turnos terminados",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Turnos com falha",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        }
+      ]
+    },
+    "steps": [
+      {
+        "key": "focus first",
+        "role": "switch",
+        "label": "Aprovações e perguntas",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": false,
+        "outline": "none 3px rgb(240, 237, 228)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos terminados",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Turnos terminados",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Aprovações e perguntas",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos terminados",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      }
+    ],
+    "saved": {
+      "approvalsAndQuestions": true,
+      "finishedTurns": true,
+      "failedTurns": true
+    }
+  },
+  "pr-dark-pt-BR-900": {
+    "initial": {
+      "present": true,
+      "items": [
+        {
+          "tag": "H4",
+          "text": "Avisos no celular",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Escolha quais avisos o Halv envia aos seus celulares pareado",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 18
+        },
+        {
+          "tag": "LI",
+          "text": "Aprovações e perguntasUm agente precisa da sua aprovação ou ",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Aprovações e perguntas",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 366,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Um agente precisa da sua aprovação ou tem uma pergunta para ",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 366,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Aprovações e perguntas",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Turnos terminadosUm agente terminou o turno.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Turnos terminados",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 151,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Um agente terminou o turno.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 151,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Turnos terminados",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Turnos com falhaO turno de um agente terminou com erro.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Turnos com falha",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 218,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "O turno de um agente terminou com erro.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 218,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Turnos com falha",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        }
+      ],
+      "switches": [
+        {
+          "label": "Aprovações e perguntas",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Turnos terminados",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Turnos com falha",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        }
+      ]
+    },
+    "steps": [
+      {
+        "key": "focus first",
+        "role": "switch",
+        "label": "Aprovações e perguntas",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": false,
+        "outline": "none 3px rgb(240, 237, 228)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos terminados",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Turnos terminados",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Aprovações e perguntas",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos terminados",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(220, 114, 87)",
+        "boxShadow": "none"
+      }
+    ],
+    "saved": {
+      "approvalsAndQuestions": true,
+      "finishedTurns": true,
+      "failedTurns": true
+    }
+  },
+  "pr-light-en-1200": {
+    "initial": {
+      "present": true,
+      "items": [
+        {
+          "tag": "H4",
+          "text": "Phone notifications",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Choose which alerts Halv sends to your paired phones.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 18
+        },
+        {
+          "tag": "LI",
+          "text": "Approvals and questionsAn agent needs your approval or asks ",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Approvals and questions",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 281,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "An agent needs your approval or asks you something.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 281,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Approvals and questions",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Finished turnsAn agent finished its turn.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Finished turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 135,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "An agent finished its turn.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 135,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Finished turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Failed turnsAn agent's turn ended with an error.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Failed turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 189,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "An agent's turn ended with an error.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 189,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Failed turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        }
+      ],
+      "switches": [
+        {
+          "label": "Approvals and questions",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Finished turns",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Failed turns",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        }
+      ]
+    },
+    "steps": [
+      {
+        "key": "focus first",
+        "role": "switch",
+        "label": "Approvals and questions",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": false,
+        "outline": "none 3px rgb(34, 32, 27)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Finished turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Finished turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Approvals and questions",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Finished turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      }
+    ],
+    "saved": {
+      "approvalsAndQuestions": true,
+      "finishedTurns": true,
+      "failedTurns": true
+    }
+  },
+  "pr-light-en-900": {
+    "initial": {
+      "present": true,
+      "items": [
+        {
+          "tag": "H4",
+          "text": "Phone notifications",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Choose which alerts Halv sends to your paired phones.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 18
+        },
+        {
+          "tag": "LI",
+          "text": "Approvals and questionsAn agent needs your approval or asks ",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Approvals and questions",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 281,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "An agent needs your approval or asks you something.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 281,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Approvals and questions",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Finished turnsAn agent finished its turn.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Finished turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 135,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "An agent finished its turn.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 135,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Finished turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Failed turnsAn agent's turn ended with an error.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Failed turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 189,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "An agent's turn ended with an error.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 189,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Failed turns",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        }
+      ],
+      "switches": [
+        {
+          "label": "Approvals and questions",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Finished turns",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Failed turns",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        }
+      ]
+    },
+    "steps": [
+      {
+        "key": "focus first",
+        "role": "switch",
+        "label": "Approvals and questions",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": false,
+        "outline": "none 3px rgb(34, 32, 27)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Finished turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Finished turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Approvals and questions",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Finished turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Failed turns",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      }
+    ],
+    "saved": {
+      "approvalsAndQuestions": true,
+      "finishedTurns": true,
+      "failedTurns": true
+    }
+  },
+  "pr-light-pt-BR-1200": {
+    "initial": {
+      "present": true,
+      "items": [
+        {
+          "tag": "H4",
+          "text": "Avisos no celular",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Escolha quais avisos o Halv envia aos seus celulares pareado",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 18
+        },
+        {
+          "tag": "LI",
+          "text": "Aprovações e perguntasUm agente precisa da sua aprovação ou ",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Aprovações e perguntas",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 366,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Um agente precisa da sua aprovação ou tem uma pergunta para ",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 366,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Aprovações e perguntas",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Turnos terminadosUm agente terminou o turno.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Turnos terminados",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 151,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Um agente terminou o turno.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 151,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Turnos terminados",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Turnos com falhaO turno de um agente terminou com erro.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 607,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Turnos com falha",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 218,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "O turno de um agente terminou com erro.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 218,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Turnos com falha",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        }
+      ],
+      "switches": [
+        {
+          "label": "Aprovações e perguntas",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Turnos terminados",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Turnos com falha",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        }
+      ]
+    },
+    "steps": [
+      {
+        "key": "focus first",
+        "role": "switch",
+        "label": "Aprovações e perguntas",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": false,
+        "outline": "none 3px rgb(34, 32, 27)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos terminados",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Turnos terminados",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Aprovações e perguntas",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos terminados",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      }
+    ],
+    "saved": {
+      "approvalsAndQuestions": true,
+      "finishedTurns": true,
+      "failedTurns": true
+    }
+  },
+  "pr-light-pt-BR-900": {
+    "initial": {
+      "present": true,
+      "items": [
+        {
+          "tag": "H4",
+          "text": "Avisos no celular",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Escolha quais avisos o Halv envia aos seus celulares pareado",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 18
+        },
+        {
+          "tag": "LI",
+          "text": "Aprovações e perguntasUm agente precisa da sua aprovação ou ",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Aprovações e perguntas",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 366,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Um agente precisa da sua aprovação ou tem uma pergunta para ",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 366,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Aprovações e perguntas",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Turnos terminadosUm agente terminou o turno.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Turnos terminados",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 151,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "Um agente terminou o turno.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 151,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Turnos terminados",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        },
+        {
+          "tag": "LI",
+          "text": "Turnos com falhaO turno de um agente terminou com erro.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 583,
+          "height": 60
+        },
+        {
+          "tag": "P",
+          "text": "Turnos com falha",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 218,
+          "height": 18
+        },
+        {
+          "tag": "P",
+          "text": "O turno de um agente terminou com erro.",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 218,
+          "height": 18
+        },
+        {
+          "tag": "BUTTON",
+          "text": "Turnos com falha",
+          "overflowX": false,
+          "overflowY": false,
+          "outsideDialog": false,
+          "width": 39,
+          "height": 21
+        }
+      ],
+      "switches": [
+        {
+          "label": "Aprovações e perguntas",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Turnos terminados",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        },
+        {
+          "label": "Turnos com falha",
+          "checked": "true",
+          "disabled": false,
+          "w": 39,
+          "h": 21
+        }
+      ]
+    },
+    "steps": [
+      {
+        "key": "focus first",
+        "role": "switch",
+        "label": "Aprovações e perguntas",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": false,
+        "outline": "none 3px rgb(34, 32, 27)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos terminados",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Turnos terminados",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Shift+Tab",
+        "role": "switch",
+        "label": "Aprovações e perguntas",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos terminados",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Tab",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Space",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "false",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      },
+      {
+        "key": "Enter",
+        "role": "switch",
+        "label": "Turnos com falha",
+        "checked": "true",
+        "inSection": true,
+        "focusVisible": true,
+        "outline": "solid 2px rgb(168, 72, 47)",
+        "boxShadow": "none"
+      }
+    ],
+    "saved": {
+      "approvalsAndQuestions": true,
+      "finishedTurns": true,
+      "failedTurns": true
+    }
+  }
+}
