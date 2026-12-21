@@ -60,7 +60,14 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 pub(in crate::agent_sessions) struct Terminals {
     registry: Mutex<Registry>,
     sink: Mutex<Option<Sender<Late>>>,
+    /// Runs once between the room check before the spawn and the one at the
+    /// insert, so a test can fill the session in that window.
+    #[cfg(test)]
+    before_insert: Mutex<Option<InsertHook>>,
 }
+
+#[cfg(test)]
+type InsertHook = Box<dyn FnOnce(&Terminals) + Send>;
 
 #[derive(Default)]
 struct Registry {
@@ -510,6 +517,13 @@ impl Terminals {
             family,
             stream: Arc::new(Stream::new(id.clone(), sink.clone(), request.limit)),
         });
+        #[cfg(test)]
+        {
+            let hook = self.before_insert.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook(self);
+            }
+        }
         {
             // Another create may have taken the last place while this one
             // started its command.
@@ -983,6 +997,181 @@ mod tests {
         let events = card_events(&late);
         assert_eq!(outputs(&events).concat(), "started\n");
         assert_eq!(terminal.stream.readers.load(Ordering::SeqCst), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn release_stops_the_readers_before_the_drain_when_an_escaped_process_holds_the_pipe() {
+        let dir = folder("release-escape");
+        // The subshell exits at once, so the python process is no longer a
+        // descendant of the running command when the release kills it.
+        let (terminals, late, id) = run(
+            &dir,
+            "(python3 -c 'import os, time; os.setsid(); open(\"pid\", \"w\").write(str(os.getpid())); os.rename(\"pid\", \"ready\"); time.sleep(30)' &); \
+             while [ ! -e ready ]; do sleep 0.05; done; cat ready; echo; sleep 30",
+        );
+        let terminal = terminals.get(&json!({ "terminalId": id })).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let pid = loop {
+            let text =
+                String::from_utf8_lossy(&terminal.stream.output.lock().unwrap().bytes).into_owned();
+            if text.ends_with('\n') {
+                break text.trim().parse::<i32>().unwrap();
+            }
+            assert!(Instant::now() < deadline, "no pid");
+            thread::sleep(Duration::from_millis(5));
+        };
+        let released = Instant::now();
+        terminals.release(&json!({ "terminalId": id })).unwrap();
+        let events = card_events(&late);
+        let elapsed = released.elapsed();
+        let escaped = unsafe { libc::kill(pid, 0) } == 0;
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        assert!(escaped, "process {pid} did not outlive the release");
+        assert_eq!(terminal.stream.readers.load(Ordering::SeqCst), 0);
+        // Without the stop from the release, the readers would only end when
+        // the drain after the exit runs out.
+        assert!(
+            elapsed < DRAIN_AFTER_EXIT,
+            "the card finished {elapsed:?} after the release"
+        );
+        assert!(matches!(
+            events.last(),
+            Some(AgentEvent::CommandFinished { .. })
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_full_session_refuses_a_terminal_before_starting_its_command() {
+        static ON: AtomicBool = AtomicBool::new(true);
+        let dir = folder("cap-before-spawn");
+        let terminals = Terminals::default();
+        let (sink, late) = mpsc::channel();
+        terminals.set_sink(sink);
+        let create = |cwd: &Path| {
+            let request = Request::parse(cwd, &json!({ "command": "echo hi" })).unwrap();
+            terminals.create(
+                request,
+                SandboxMode::DangerFullAccess,
+                &WorkspaceRoots::for_cwd(cwd),
+                &ON,
+            )
+        };
+        for _ in 0..MAX_OPEN_TERMINALS {
+            create(&dir).unwrap();
+        }
+        // A command started in a folder that no longer exists fails to
+        // start, so the cap error proves that nothing was started.
+        let gone = dir.join("gone");
+        std::fs::create_dir(&gone).unwrap();
+        let request = Request::parse(&gone, &json!({ "command": "echo hi" })).unwrap();
+        std::fs::remove_dir(&gone).unwrap();
+        let refused = terminals
+            .create(
+                request,
+                SandboxMode::DangerFullAccess,
+                &WorkspaceRoots::for_cwd(&dir),
+                &ON,
+            )
+            .unwrap_err();
+        assert_eq!(refused.code, INVALID_REQUEST, "{}", refused.message);
+        assert!(
+            refused.message.contains("terminal/release"),
+            "{}",
+            refused.message
+        );
+        // On Windows a running command holds its folder.
+        let mut finished = 0;
+        while finished < MAX_OPEN_TERMINALS {
+            if let Late::Event(AgentEvent::CommandFinished { .. }) =
+                late.recv_timeout(Duration::from_secs(10)).unwrap()
+            {
+                finished += 1;
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_insert_refuses_a_terminal_when_another_create_took_the_last_place() {
+        static ON: AtomicBool = AtomicBool::new(true);
+        let dir = folder("cap-at-insert");
+        let terminals = Terminals::default();
+        let (sink, late) = mpsc::channel();
+        terminals.set_sink(sink);
+        let create = |terminals: &Terminals, cwd: &Path| {
+            let request = Request::parse(cwd, &json!({ "command": "echo hi" })).unwrap();
+            terminals.create(
+                request,
+                SandboxMode::DangerFullAccess,
+                &WorkspaceRoots::for_cwd(cwd),
+                &ON,
+            )
+        };
+        for _ in 0..MAX_OPEN_TERMINALS - 1 {
+            create(&terminals, &dir).unwrap();
+        }
+        // The last place is free when this create checks before its spawn,
+        // and taken by another create before it inserts.
+        let other_dir = dir.clone();
+        *terminals.before_insert.lock().unwrap() = Some(Box::new(move |terminals| {
+            create(terminals, &other_dir).unwrap();
+        }));
+        let refused = create(&terminals, &dir).unwrap_err();
+        assert!(terminals.before_insert.lock().unwrap().is_none());
+        assert_eq!(refused.code, INVALID_REQUEST, "{}", refused.message);
+        assert!(
+            refused.message.contains("terminal/release"),
+            "{}",
+            refused.message
+        );
+        assert_eq!(
+            terminals.registry.lock().unwrap().open.len(),
+            MAX_OPEN_TERMINALS
+        );
+        let mut started = 0;
+        let mut finished = 0;
+        while finished < MAX_OPEN_TERMINALS {
+            match late.recv_timeout(Duration::from_secs(10)).unwrap() {
+                Late::Event(AgentEvent::CommandStarted { .. }) => started += 1,
+                Late::Event(AgentEvent::CommandFinished { .. }) => finished += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(
+            started, MAX_OPEN_TERMINALS,
+            "the refused command got a card"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn output_reaches_the_card_while_the_command_still_runs() {
+        let dir = folder("periodic");
+        #[cfg(unix)]
+        let command = "echo started; sleep 30";
+        #[cfg(windows)]
+        let command = "echo started& ping -n 31 127.0.0.1 >nul";
+        let (terminals, late, id) = run(&dir, command);
+        let terminal = terminals.get(&json!({ "terminalId": id })).unwrap();
+        // Nothing more comes for 30 s, so without the sends while the command
+        // runs, "started" would wait in the batch until the exit.
+        let text = loop {
+            match late
+                .recv_timeout(Duration::from_secs(10))
+                .expect("no output while the command runs")
+            {
+                Late::Event(AgentEvent::CommandStarted { .. }) => {}
+                Late::Event(AgentEvent::CommandOutput { text, .. }) => break text,
+                other => panic!("{other:?} before the output"),
+            }
+        };
+        assert!(text.contains("started"), "{text:?}");
+        assert!(terminal.stream.output.lock().unwrap().exit.is_none());
+        terminals.release(&json!({ "terminalId": id })).unwrap();
+        card_events(&late);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
