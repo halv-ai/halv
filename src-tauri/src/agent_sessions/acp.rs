@@ -1763,6 +1763,18 @@ mod tests {
         let id = create(&mut state, params.clone());
         assert!(!ids.contains(&id));
         refused(&mut state);
+        // On Windows a command still running holds its working folder, so
+        // the folder cannot be removed until every command has exited.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for open in ids[1..].iter().chain([&id]) {
+            while terminal_call(&mut state, "terminal/output", open)["result"]
+                .get("exitStatus")
+                .is_none()
+            {
+                assert!(Instant::now() < deadline, "{open} did not exit");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
         drop(state);
         fs::remove_dir_all(base).unwrap();
     }
