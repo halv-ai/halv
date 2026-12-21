@@ -1881,6 +1881,8 @@ export class FixtureTransport implements Transport {
       case "remote_set_attention":
         booleanArg(args, "enabled");
         return null;
+      case "remote_set_reading_conversation":
+        return null;
       case "remote_set_enabled": {
         const enabled = booleanArg(args, "enabled");
         if (enabled && !this.remote.hostId) {
@@ -5664,6 +5666,7 @@ export const fixtureCommandHandlers: Record<
   cli_install_status: routeFixtureCommand("cli_install_status"),
   cli_set_enabled: routeFixtureCommand("cli_set_enabled"),
   remote_set_attention: routeFixtureCommand("remote_set_attention"),
+  remote_set_reading_conversation: routeFixtureCommand("remote_set_reading_conversation"),
   remote_set_enabled: routeFixtureCommand("remote_set_enabled"),
   remote_set_relay_url: routeFixtureCommand("remote_set_relay_url"),
   remote_status: routeFixtureCommand("remote_status"),

@@ -214,6 +214,7 @@ import {
   NEXT_IN_QUEUE_SHORTCUT,
   useAttentionQueue,
   useQueueNextShortcut,
+  useWindowFocused,
   type AttentionQueueRow,
 } from "./useAttentionQueue";
 import type { SettingsConnectionsRequest } from "./components/SettingsConnections";
@@ -4914,6 +4915,20 @@ function App() {
   const shellTabVisible =
     shellTabsOn &&
     parseTabKey(navigationTabKey(navigation, workspaceTabsSnapshot))?.kind === "shell";
+  // The chat that the user reads, or null when a surface covers the chat.
+  const readingConversationId =
+    dotOpen || settingsOpen || workspaceView !== "chat" || shellTabVisible
+      ? null
+      : currentConversationId;
+  // A chat turn that ends where the user reads does not ask the phone for
+  // attention, as with the focused pane.
+  const windowFocused = useWindowFocused();
+  const viewedConversationId = windowFocused ? readingConversationId : null;
+  useEffect(() => {
+    void ipc.remote
+      .setReadingConversation({ conversationId: viewedConversationId })
+      .catch(() => undefined);
+  }, [viewedConversationId]);
   // The attention queue: agents that wait for the user, and results that
   // the user did not view. The oldest item comes first. A click opens the
   // exact pane or chat. The item leaves when the user answers or views it.
@@ -4923,10 +4938,7 @@ function App() {
     unviewedConversationIds,
     pendingApprovals,
     focusedSessionId: terminalActivitySnapshot.focusedSessionId,
-    readingConversationId:
-      dotOpen || settingsOpen || workspaceView !== "chat" || shellTabVisible
-        ? null
-        : currentConversationId,
+    readingConversationId,
   });
   const lastOpenedQueueKeyRef = useRef<string | null>(null);
   function markQueueRowRead(row: AttentionQueueRow) {

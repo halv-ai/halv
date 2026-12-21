@@ -335,6 +335,7 @@ pub fn run() {
             cli::install::cli_install_status,
             cli::cli_set_enabled,
             remote::remote_set_attention,
+            remote::remote_set_reading_conversation,
             remote::remote_set_enabled,
             remote::remote_set_relay_url,
             remote::remote_pairing_start,

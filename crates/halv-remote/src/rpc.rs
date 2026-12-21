@@ -1026,11 +1026,11 @@ open_text_enum!(
     }
 );
 
-/// A delayed notification for one pane (section 8.6).
+/// A delayed notification for one pane or chat conversation (section 8.6).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttentionRequested {
-    /// The terminal session id.
+    /// The terminal session id, or `chat:` and the conversation id for a chat.
     pub session: String,
     /// The reason for the notification.
     pub kind: AttentionKind,

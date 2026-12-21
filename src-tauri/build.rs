@@ -219,6 +219,7 @@ const APP_COMMANDS: &[&str] = &[
     "cli_install_status",
     "cli_set_enabled",
     "remote_set_attention",
+    "remote_set_reading_conversation",
     "remote_set_enabled",
     "remote_set_relay_url",
     "remote_pairing_start",

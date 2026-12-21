@@ -1379,6 +1379,20 @@ impl<R: tauri::Runtime> ChatDeltaEmitter for AppHandle<R> {
         {
             chat.record_tool_event(&storage, &payload);
         }
+        if let Ok(Value::String(kind)) = serde_json::to_value(&payload.kind) {
+            crate::remote::observe_chat_event(
+                self,
+                &crate::remote::ChatEvent {
+                    conversation_id: &payload.conversation_id,
+                    kind: &kind,
+                    call_id: payload.call_id.as_deref(),
+                    status: payload.status.as_deref(),
+                    tool_kind: payload.tool_kind.as_deref(),
+                    command: payload.command.as_deref(),
+                    text: payload.text.as_deref(),
+                },
+            );
+        }
         self.emit(CHAT_DELTA_EVENT, payload)
             .map_err(|error| format!("failed to emit chat_delta: {error}"))
     }
@@ -3592,7 +3606,7 @@ fn insert_assistant_message(
     }
 }
 
-const CHAT_CANCELLED_MESSAGE: &str = "Chat request cancelled";
+pub(crate) const CHAT_CANCELLED_MESSAGE: &str = "Chat request cancelled";
 
 #[allow(clippy::too_many_arguments)]
 fn persist_error_before_terminal_delta(

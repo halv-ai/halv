@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 use halv_remote::host::DeviceStore;
 
 use super::backend::tests::{session, FakeTerminals, RecordingActivity};
-use super::backend::NoAgentStatus;
+use super::backend::{NoAgentStatus, NoChatStatus};
 use super::gateway::{Gateway, GatewayDeps, RemoteEvents, RemoteSettings};
 use super::identity::tests::FakeKeychain;
 use super::store::tests::{new_device, TestDatabase, HOST_A};
@@ -120,6 +120,7 @@ impl Harness {
             store: store.clone(),
             terminals: terminals.clone(),
             agent_status: Arc::new(NoAgentStatus),
+            chat_status: Arc::new(NoChatStatus),
             conversations: activity.clone(),
             default_relay_url: "wss://relay.halv.ai".to_string(),
             host_name: Arc::new(|| "Studio Mac".to_string()),
