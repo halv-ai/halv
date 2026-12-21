@@ -72,3 +72,10 @@ test("a setup failure without a failed test is infrastructure", async t => {
   assert.equal(row.sha, "branch");
   assert.equal(row.base_sha, "main");
 });
+
+test("probe a single transient failure", () => {
+  assert.equal(process.env.CI_ATTEMPT, "2");
+});
+test("probe a persistent failure", () => {
+  assert.fail("Diagnostic probe only");
+});
