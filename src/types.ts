@@ -1272,7 +1272,13 @@ export type ChatDeltaPayload = {
     | "mcp_elicitation"
     | "subagent"
     | "browser"
-    | "web";
+    | "web"
+    | "acp";
+  // The kind of an ACP tool call (read, edit, execute…), its file locations
+  // relative to the project, and its text output, which replaces the card's.
+  acpKind?: string;
+  locations?: string[];
+  output?: string;
   cwd?: string;
   status?: string;
   justification?: string;
@@ -1466,10 +1472,15 @@ export type ToolCallUi = {
     | "mcp_elicitation"
     | "subagent"
     | "browser"
-    | "web";
+    | "web"
+    | "acp";
   command: string;
   cwd: string;
   status: string;
+  acpKind?: string;
+  locations?: string[];
+  // The Git diff of the files an ACP tool call changed.
+  diff?: string;
   justification?: string;
   tail: string;
   // Count complete lines that left the output window during this call.

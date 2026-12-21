@@ -1,7 +1,8 @@
 use super::{
     adapter::{InteractiveLaunchContext, LaunchContext, ParsedTurn, PermissionFlags, TurnKind},
-    cli_binary, AdapterProcess, AdapterState, AgentAdapter, AgentEvent, AgentKind, AgentProbe,
-    AgentSessionResult, CanonicalMode, CodexInitState, CodexMessageDisposition, LaunchSpec,
+    cli_binary, AcpPlanEntry, AdapterProcess, AdapterState, AgentAdapter, AgentEvent, AgentKind,
+    AgentProbe, AgentSessionResult, CanonicalMode, CodexInitState, CodexMessageDisposition,
+    LaunchSpec,
 };
 pub(super) mod terminal;
 
@@ -564,16 +565,8 @@ impl State {
                 && self.session.is_some()
                 && params["sessionId"].as_str() == self.session.as_deref()
             {
-                let update = &params["update"];
-                if update["sessionUpdate"] == "agent_message_chunk"
-                    && update["content"]["type"] == "text"
-                {
-                    if let Some(text) = update["content"]["text"].as_str() {
-                        out.events.push(AgentEvent::TextDelta {
-                            text: text.to_owned(),
-                        });
-                    }
-                }
+                out.events
+                    .extend(session_update(&self.cwd, &params["update"]));
             }
             return Ok(());
         }
@@ -622,6 +615,146 @@ impl State {
         }
         Ok(())
     }
+}
+
+/// The chat event of a session/update that Halv shows, if any.
+fn session_update(cwd: &Path, update: &Value) -> Option<AgentEvent> {
+    let text = || {
+        (update["content"]["type"] == "text")
+            .then(|| update["content"]["text"].as_str())
+            .flatten()
+            .map(str::to_owned)
+    };
+    match update["sessionUpdate"].as_str()? {
+        "agent_message_chunk" => text().map(|text| AgentEvent::TextDelta { text }),
+        "agent_thought_chunk" => text().map(|text| AgentEvent::AcpThought { text }),
+        "tool_call" => tool_call(cwd, update, true),
+        "tool_call_update" => tool_call(cwd, update, false),
+        "plan" => Some(AgentEvent::AcpPlan {
+            entries: update["entries"]
+                .as_array()?
+                .iter()
+                .filter_map(|entry| {
+                    Some(AcpPlanEntry {
+                        step: entry["content"].as_str()?.to_owned(),
+                        status: match entry["status"].as_str()? {
+                            status @ ("pending" | "in_progress" | "completed") => status.to_owned(),
+                            _ => return None,
+                        },
+                    })
+                })
+                .collect(),
+        }),
+        _ => None,
+    }
+}
+
+/// The most text output a tool call card gets. The chat keeps less.
+const TOOL_OUTPUT_MAX_BYTES: usize = 64 * 1024;
+
+/// A `tool_call` (`created`) or a `tool_call_update`. The spec gives a new
+/// call the status pending and the kind other, and an update changes only the
+/// fields it has. New `content` replaces the output and the diffs.
+fn tool_call(cwd: &Path, update: &Value, created: bool) -> Option<AgentEvent> {
+    let call_id = update["toolCallId"].as_str().filter(|id| !id.is_empty())?;
+    let field = |key: &str, default: &str| {
+        update[key]
+            .as_str()
+            .or(created.then_some(default))
+            .map(str::to_owned)
+    };
+    let status = match update["status"].as_str() {
+        Some("pending") => Some("pending"),
+        Some("in_progress") => Some("running"),
+        Some("completed") => Some("completed"),
+        Some("failed") => Some("failed"),
+        _ => created.then_some("pending"),
+    };
+    let locations = update["locations"].as_array().map(|locations| {
+        locations
+            .iter()
+            .filter_map(|location| {
+                let path = project_path(cwd, location["path"].as_str()?);
+                Some(match location["line"].as_u64() {
+                    Some(line) => format!("{path}:{line}"),
+                    None => path,
+                })
+            })
+            .collect()
+    });
+    let (diff, output) = match update["content"].as_array() {
+        Some(content) => {
+            let mut diffs = Vec::new();
+            let mut texts = Vec::new();
+            for item in content {
+                match item["type"].as_str() {
+                    Some("diff") => diffs.extend(content_diff(cwd, item)),
+                    Some("content") if item["content"]["type"] == "text" => {
+                        texts.extend(item["content"]["text"].as_str());
+                    }
+                    _ => {}
+                }
+            }
+            let mut output = texts.join("\n");
+            if output.len() > TOOL_OUTPUT_MAX_BYTES {
+                let mut cut = output.len() - TOOL_OUTPUT_MAX_BYTES;
+                while !output.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                output.drain(..cut);
+            }
+            (Some(diffs.concat()), Some(output))
+        }
+        None if created => (Some(String::new()), Some(String::new())),
+        None => (None, None),
+    };
+    Some(AgentEvent::AcpToolCall {
+        call_id: call_id.to_owned(),
+        title: field("title", ""),
+        tool_kind: field("kind", "other"),
+        status: status.map(str::to_owned),
+        locations: locations.or_else(|| created.then(Vec::new)),
+        diff,
+        output,
+    })
+}
+
+/// A path the agent reported, relative to the project when it is inside it.
+fn project_path(cwd: &Path, raw: &str) -> String {
+    let path = Path::new(raw);
+    let canonical = cwd.canonicalize().ok();
+    let relative = path
+        .strip_prefix(cwd)
+        .ok()
+        .or_else(|| path.strip_prefix(canonical.as_deref()?).ok());
+    match relative {
+        Some(relative) if relative.as_os_str().is_empty() => ".".into(),
+        Some(relative) => relative.to_string_lossy().replace('\\', "/"),
+        None => raw.to_owned(),
+    }
+}
+
+/// A `diff` content item as a Git diff of one file, as the turn diff shows it.
+fn content_diff(cwd: &Path, item: &Value) -> Option<String> {
+    let path = item["path"].as_str()?;
+    let after = item["newText"].as_str()?;
+    let snapshot = crate::exec::apply_patch::FileSnapshot {
+        display_path: project_path(cwd, path),
+        absolute_path: PathBuf::from(path),
+        before: item["oldText"]
+            .as_str()
+            .map(|text| text.as_bytes().to_vec()),
+        after_exists: None,
+        after_sha256: None,
+    };
+    Some(crate::exec::apply_patch::render_file_diff(
+        cwd,
+        &snapshot,
+        Some(after.as_bytes()),
+        true,
+        false,
+        crate::exec::apply_patch::diff_deadline(),
+    ))
 }
 
 impl AgentAdapter for AcpAdapter {
@@ -1972,8 +2105,10 @@ mod tests {
             json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"abc","prompt":[{"type":"text","text":"a\nb"}]}})
         );
         for (id, kind) in [
+            ("abc", "available_commands_update"),
+            // A tool call without a toolCallId has nothing to update later.
             ("abc", "tool_call"),
-            ("abc", "agent_thought_chunk"),
+            ("other", "agent_thought_chunk"),
             ("other", "agent_message_chunk"),
         ] {
             let update = json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":id,"update":{"sessionUpdate":kind,"content":{"type":"text","text":"ignored"}}}});
@@ -2036,6 +2171,191 @@ mod tests {
                 json!({"outcome":"cancelled"})
             );
         }
+    }
+
+    /// A session in `base/project` with a prompt running.
+    fn prompting(base: &Path) -> AdapterState {
+        let mut state = fs_session(base, false, CanonicalMode::Ask);
+        assert!(state.begin_init_flush());
+        assert_eq!(state.next_queued_message(), None);
+        let start = TurnKind::Start {
+            cli_session_id: Some("abc"),
+        };
+        ADAPTER
+            .encode_user_message(&mut state, "go", start)
+            .unwrap()
+            .unwrap();
+        state
+    }
+
+    fn update(state: &mut AdapterState, update: Value) -> Vec<AgentEvent> {
+        let line = json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"abc","update":update}});
+        ADAPTER.parse_line(state, &line.to_string()).events
+    }
+
+    #[test]
+    fn tool_calls_start_pending_and_updates_change_only_their_fields() {
+        let base = project("tool-calls");
+        let mut state = prompting(&base);
+        let main = base.join("project/src/main.rs");
+        assert_eq!(
+            update(
+                &mut state,
+                json!({"sessionUpdate":"tool_call","toolCallId":"call_1","title":"Read main.rs","kind":"read","locations":[{"path":main,"line":3},{"path":base.join("outside.txt")}]})
+            ),
+            [AgentEvent::AcpToolCall {
+                call_id: "call_1".into(),
+                title: Some("Read main.rs".into()),
+                tool_kind: Some("read".into()),
+                status: Some("pending".into()),
+                locations: Some(vec![
+                    "src/main.rs:3".into(),
+                    base.join("outside.txt").display().to_string(),
+                ]),
+                diff: Some(String::new()),
+                output: Some(String::new()),
+            }]
+        );
+        // A call without title and kind gets the defaults of the spec.
+        assert!(matches!(
+            &update(&mut state, json!({"sessionUpdate":"tool_call","toolCallId":"call_2"}))[..],
+            [AgentEvent::AcpToolCall { title: Some(title), tool_kind: Some(kind), status: Some(status), .. }]
+                if title.is_empty() && kind == "other" && status == "pending"
+        ));
+        let status = |status: &str| json!({"sessionUpdate":"tool_call_update","toolCallId":"call_1","status":status});
+        for (sent, shown) in [
+            ("in_progress", "running"),
+            ("completed", "completed"),
+            ("failed", "failed"),
+            ("pending", "pending"),
+        ] {
+            assert_eq!(
+                update(&mut state, status(sent)),
+                [AgentEvent::AcpToolCall {
+                    call_id: "call_1".into(),
+                    title: None,
+                    tool_kind: None,
+                    status: Some(shown.into()),
+                    locations: None,
+                    diff: None,
+                    output: None,
+                }]
+            );
+        }
+        // An unknown status changes nothing but the fields the update has.
+        assert!(matches!(
+            &update(&mut state, json!({"sessionUpdate":"tool_call_update","toolCallId":"call_1","status":"paused","title":"Read lib.rs"}))[..],
+            [AgentEvent::AcpToolCall { title: Some(title), status: None, .. }] if title == "Read lib.rs"
+        ));
+        // New content replaces the output: text joins, other items are skipped.
+        assert!(matches!(
+            &update(&mut state, json!({"sessionUpdate":"tool_call_update","toolCallId":"call_1","content":[
+                {"type":"content","content":{"type":"text","text":"one"}},
+                {"type":"terminal","terminalId":"halv-term-1"},
+                {"type":"content","content":{"type":"image","data":"","mimeType":"image/png"}},
+                {"type":"content","content":{"type":"text","text":"two"}}
+            ]}))[..],
+            [AgentEvent::AcpToolCall { output: Some(output), diff: Some(diff), status: None, .. }]
+                if output == "one\ntwo" && diff.is_empty()
+        ));
+        // The card keeps the end of a long output.
+        let long = format!("{}end", "é".repeat(TOOL_OUTPUT_MAX_BYTES));
+        let events = update(
+            &mut state,
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"call_1","content":[{"type":"content","content":{"type":"text","text":long}}]}),
+        );
+        let [AgentEvent::AcpToolCall {
+            output: Some(output),
+            ..
+        }] = &events[..]
+        else {
+            panic!("{events:?}")
+        };
+        assert!(output.len() <= TOOL_OUTPUT_MAX_BYTES && output.ends_with("éend"));
+        assert!(update(
+            &mut state,
+            json!({"sessionUpdate":"tool_call_update","status":"completed"})
+        )
+        .is_empty());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn diff_content_shows_as_a_git_diff_relative_to_the_project() {
+        let base = project("tool-diff");
+        let mut state = prompting(&base);
+        let events = update(
+            &mut state,
+            json!({"sessionUpdate":"tool_call","toolCallId":"edit_1","title":"Edit main.rs","kind":"edit","status":"in_progress","content":[
+                {"type":"diff","path":base.join("project/src/main.rs"),"oldText":"one\ntwo\n","newText":"one\n2\n"},
+                {"type":"diff","path":base.join("project/src/new.rs"),"newText":"fn main() {}\n"}
+            ]}),
+        );
+        let [AgentEvent::AcpToolCall {
+            diff: Some(diff),
+            output: Some(output),
+            status: Some(status),
+            ..
+        }] = &events[..]
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(status, "running");
+        assert!(output.is_empty());
+        assert_eq!(
+            diff,
+            "diff --git a/src/main.rs b/src/main.rs\n--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1,2 +1,2 @@\n one\n-two\n+2\n\
+             diff --git a/src/new.rs b/src/new.rs\n--- /dev/null\n+++ b/src/new.rs\n@@ -0,0 +1 @@\n+fn main() {}\n"
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_plan_replaces_the_whole_plan_and_thoughts_stream() {
+        let base = project("plan");
+        let mut state = prompting(&base);
+        assert_eq!(
+            update(
+                &mut state,
+                json!({"sessionUpdate":"plan","entries":[
+                    {"content":"Read the code","priority":"high","status":"completed"},
+                    {"content":"Fix the bug","priority":"medium","status":"in_progress"},
+                    {"content":"Unknown status","priority":"low","status":"skipped"},
+                    {"content":"Run the tests","priority":"low","status":"pending"}
+                ]})
+            ),
+            [AgentEvent::AcpPlan {
+                entries: vec![
+                    AcpPlanEntry {
+                        step: "Read the code".into(),
+                        status: "completed".into()
+                    },
+                    AcpPlanEntry {
+                        step: "Fix the bug".into(),
+                        status: "in_progress".into()
+                    },
+                    AcpPlanEntry {
+                        step: "Run the tests".into(),
+                        status: "pending".into()
+                    },
+                ],
+            }]
+        );
+        // An empty plan clears the one before.
+        assert_eq!(
+            update(&mut state, json!({"sessionUpdate":"plan","entries":[]})),
+            [AgentEvent::AcpPlan { entries: vec![] }]
+        );
+        assert_eq!(
+            update(
+                &mut state,
+                json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Thinking"}})
+            ),
+            [AgentEvent::AcpThought {
+                text: "Thinking".into()
+            }]
+        );
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
