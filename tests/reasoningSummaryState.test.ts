@@ -28,6 +28,13 @@ test("reasoning summary defaults to open", () => {
   assert.equal(readReasoningSummaryOpen(null), true);
 });
 
+test("a caller can start the summary closed until the person chooses", () => {
+  assert.equal(readReasoningSummaryOpen(memoryStorage().storage, false), false);
+  assert.equal(readReasoningSummaryOpen(null, false), false);
+  assert.equal(readReasoningSummaryOpen(memoryStorage("true").storage, false), true);
+  assert.equal(readReasoningSummaryOpen(memoryStorage("false").storage, true), false);
+});
+
 test("reasoning summary restores the saved closed state", () => {
   assert.equal(readReasoningSummaryOpen(memoryStorage("false").storage), false);
 });

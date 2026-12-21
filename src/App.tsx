@@ -14787,7 +14787,13 @@ function App() {
         {selectedSendPending && reasoningText.trim().length > 0 ? (
           <div className="flex-none bg-surface-base px-5 pt-2">
             <div className="mx-auto max-w-5xl">
-              <ReasoningSummary text={reasoningText} />
+              <ReasoningSummary
+                defaultOpen={
+                  currentConversation?.agentBackend !== "acp_session" &&
+                  currentConversation?.model !== "acp"
+                }
+                text={reasoningText}
+              />
             </div>
           </div>
         ) : null}

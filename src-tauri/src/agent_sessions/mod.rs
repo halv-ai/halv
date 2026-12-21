@@ -1589,6 +1589,34 @@ pub enum AgentEvent {
         wall_time_ms: u64,
         truncated: bool,
     },
+    /// A tool call of an ACP agent (session/update `tool_call` or
+    /// `tool_call_update`). A field that an update leaves out is `None` and
+    /// keeps its value on the chat card; `Some("")` clears the output or diff.
+    AcpToolCall {
+        call_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tool_kind: Option<String>,
+        /// pending, running, completed or failed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        status: Option<String>,
+        /// Paths relative to the project, with `:line` when the agent gave one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        locations: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        diff: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+    },
+    /// The whole plan of an ACP agent. Each update replaces the one before.
+    AcpPlan {
+        entries: Vec<AcpPlanEntry>,
+    },
+    /// A thought of an ACP agent (`agent_thought_chunk`).
+    AcpThought {
+        text: String,
+    },
     #[allow(dead_code)]
     PermissionRequest {
         request_id: String,
@@ -1637,6 +1665,13 @@ pub enum AgentEvent {
         turn_id: String,
         event: Box<AgentEvent>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AcpPlanEntry {
+    pub step: String,
+    /// pending, in_progress or completed, as in the task list of the chat.
+    pub status: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -2592,8 +2627,9 @@ fn map_agent_event_to_conversation(
     }
 }
 
-/// The chat_delta of the command card of an ACP terminal, without its
-/// conversationId. The card is live only: it is not saved with the turn.
+/// The chat_delta of the command card of an ACP terminal, or of a tool call,
+/// plan or thought of an ACP agent, without its conversationId. These are live
+/// only: they are not saved with the turn.
 fn command_card_delta(event: &AgentEvent) -> Option<serde_json::Value> {
     Some(match event {
         AgentEvent::CommandStarted {
@@ -2630,6 +2666,44 @@ fn command_card_delta(event: &AgentEvent) -> Option<serde_json::Value> {
             "exitCode": exit_code,
             "wallTimeMs": wall_time_ms,
             "truncatedOutput": truncated,
+        }),
+        AgentEvent::AcpToolCall {
+            call_id,
+            title,
+            tool_kind,
+            status,
+            locations,
+            diff,
+            output,
+        } => {
+            let mut delta = serde_json::json!({
+                "kind": "tool_call",
+                "callId": call_id,
+                "toolKind": "acp",
+            });
+            for (key, value) in [
+                ("command", title),
+                ("acpKind", tool_kind),
+                ("status", status),
+                ("diff", diff),
+                ("output", output),
+            ] {
+                if let Some(value) = value {
+                    delta[key] = value.clone().into();
+                }
+            }
+            if let Some(locations) = locations {
+                delta["locations"] = locations.clone().into();
+            }
+            delta
+        }
+        AgentEvent::AcpPlan { entries } => serde_json::json!({
+            "kind": "task_list",
+            "plan": entries,
+        }),
+        AgentEvent::AcpThought { text } => serde_json::json!({
+            "kind": "reasoning",
+            "text": text,
         }),
         _ => return None,
     })
@@ -15410,6 +15484,64 @@ mod tests {
         );
         let mut activity = turn_stop::TurnActivity::default();
         activity.note(&started);
+        assert!(activity.saw_tool);
+    }
+
+    #[test]
+    fn acp_tool_calls_plans_and_thoughts_drive_live_chat_deltas() {
+        let created = AgentEvent::AcpToolCall {
+            call_id: "call_1".into(),
+            title: Some("Edit main.rs".into()),
+            tool_kind: Some("edit".into()),
+            status: Some("pending".into()),
+            locations: Some(vec!["src/main.rs:3".into()]),
+            diff: Some("diff --git a/src/main.rs b/src/main.rs\n".into()),
+            output: Some(String::new()),
+        };
+        assert_eq!(
+            command_card_delta(&created),
+            Some(serde_json::json!({
+                "kind":"tool_call","callId":"call_1","toolKind":"acp","command":"Edit main.rs",
+                "acpKind":"edit","status":"pending","locations":["src/main.rs:3"],
+                "diff":"diff --git a/src/main.rs b/src/main.rs\n","output":""
+            }))
+        );
+        assert_eq!(
+            map_agent_event_to_conversation(AgentKind::Acp, &created),
+            ConversationEventMapping::Ignore
+        );
+        // An update sends only what it changes, so the card keeps the rest.
+        assert_eq!(
+            command_card_delta(&AgentEvent::AcpToolCall {
+                call_id: "call_1".into(),
+                title: None,
+                tool_kind: None,
+                status: Some("failed".into()),
+                locations: None,
+                diff: None,
+                output: None,
+            }),
+            Some(
+                serde_json::json!({"kind":"tool_call","callId":"call_1","toolKind":"acp","status":"failed"})
+            )
+        );
+        assert_eq!(
+            command_card_delta(&AgentEvent::AcpPlan {
+                entries: vec![AcpPlanEntry {
+                    step: "Fix the bug".into(),
+                    status: "in_progress".into(),
+                }],
+            }),
+            Some(
+                serde_json::json!({"kind":"task_list","plan":[{"step":"Fix the bug","status":"in_progress"}]})
+            )
+        );
+        assert_eq!(
+            command_card_delta(&AgentEvent::AcpThought { text: "Hmm".into() }),
+            Some(serde_json::json!({"kind":"reasoning","text":"Hmm"}))
+        );
+        let mut activity = turn_stop::TurnActivity::default();
+        activity.note(&created);
         assert!(activity.saw_tool);
     }
 

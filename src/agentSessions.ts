@@ -237,6 +237,20 @@ export type AgentSessionEvent =
       wallTimeMs: number;
       truncated: boolean;
     }
+  // A tool call, plan or thought of an ACP agent. The chat reads the
+  // matching `chat_delta` instead; the session view ignores these.
+  | {
+      type: "acpToolCall";
+      callId: string;
+      title?: string;
+      toolKind?: string;
+      status?: string;
+      locations?: string[];
+      diff?: string;
+      output?: string;
+    }
+  | { type: "acpPlan"; entries: { step: string; status: string }[] }
+  | { type: "acpThought"; text: string }
   | {
       type: "permissionRequest";
       requestId: string;

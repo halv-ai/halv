@@ -1,6 +1,7 @@
 import { markConversationUnviewed, migrateConversationUnviewed } from "./conversationUnviewed.ts";
 import { upsertStreamingAssistant } from "./messageStream.ts";
 import { shouldAdoptPendingNewTurn } from "./conversationTurnRouting.ts";
+import { isOpenToolCallStatus } from "./turnToolCalls.ts";
 import {
   NEW_THREAD,
   type BranchStatus,
@@ -196,18 +197,32 @@ export function upsertToolCall(
     (toolCall) => toolCall.callId === payload.callId,
   );
   const status = payload.status ?? existing?.status ?? "running";
+  const toolKind = payload.toolKind ?? existing?.toolKind ?? "shell";
+  const startedAt =
+    existing?.startedAt ?? (status === "running" ? now : undefined);
   const next: ToolCallUi = {
     callId: payload.callId,
-    toolKind: payload.toolKind ?? existing?.toolKind ?? "shell",
+    toolKind,
     command: payload.command ?? existing?.command ?? "",
     cwd: payload.cwd ?? existing?.cwd ?? "",
     status,
     justification: payload.justification ?? existing?.justification,
-    tail: existing?.tail ?? "",
+    // An ACP tool call sends its whole output again when it changes.
+    tail:
+      payload.output !== undefined
+        ? payload.output.slice(-TOOL_OUTPUT_TAIL_LIMIT)
+        : (existing?.tail ?? ""),
     droppedOutputLines: existing?.droppedOutputLines ?? 0,
-    startedAt: existing?.startedAt ?? (status === "running" ? now : undefined),
+    startedAt,
     exitCode: existing?.exitCode,
-    wallTimeMs: existing?.wallTimeMs,
+    // An ACP tool call reports no time: it ran from its first running update.
+    wallTimeMs:
+      existing?.wallTimeMs ??
+      (toolKind === "acp" &&
+      startedAt !== undefined &&
+      !isOpenToolCallStatus(status)
+        ? Math.max(0, now - startedAt)
+        : undefined),
     truncatedOutput: existing?.truncatedOutput,
     rtkRoute: payload.rtkRoute ?? existing?.rtkRoute,
     fileChanges: payload.fileChanges ?? existing?.fileChanges,
@@ -215,6 +230,13 @@ export function upsertToolCall(
     elicitationMode: payload.elicitationMode ?? existing?.elicitationMode,
     elicitationSchema: payload.elicitationSchema ?? existing?.elicitationSchema,
     elicitationUrl: payload.elicitationUrl ?? existing?.elicitationUrl,
+    ...(toolKind === "acp"
+      ? {
+          acpKind: payload.acpKind ?? existing?.acpKind,
+          locations: payload.locations ?? existing?.locations,
+          diff: payload.diff ?? existing?.diff,
+        }
+      : {}),
   };
   // An update keeps the place of its card. With parallel calls, the cards
   // would otherwise change places under the reader.
@@ -648,6 +670,18 @@ export function reduceChatDelta(
   if (delta.kind === "task_list") {
     if (!delta.plan) {
       return { state: nextState, effects };
+    }
+    // An empty plan clears the card: a Tasks 0/0 card says nothing.
+    if (delta.plan.length === 0) {
+      if (!(delta.conversationId in nextState.taskPlansByConversation)) {
+        return { state: nextState, effects };
+      }
+      const { [delta.conversationId]: _cleared, ...taskPlansByConversation } =
+        nextState.taskPlansByConversation;
+      return {
+        state: { ...nextState, taskPlansByConversation },
+        effects,
+      };
     }
     return {
       state: {

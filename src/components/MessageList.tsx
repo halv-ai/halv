@@ -1968,6 +1968,7 @@ function ToolCallCard({
   return (
     <details
       className="group/tool overflow-hidden rounded-lg border border-surface-border/20 bg-surface-panel/35 text-sm"
+      data-acp-tool-call={toolCall.toolKind === "acp" ? toolCall.callId : undefined}
       data-tool-running={running ? "" : undefined}
     >
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-content-secondary transition-colors hover:bg-surface-raised/55">
@@ -1982,6 +1983,9 @@ function ToolCallCard({
         <code className="min-w-0 flex-1 truncate font-mono text-xs text-content-secondary">
           {toolReceiptLabel(toolCall, t)}
         </code>
+        {toolCall.toolKind === "acp" ? (
+          <AcpToolCallBadges toolCall={toolCall} />
+        ) : null}
         {toolCall.toolKind === "shell" && toolCall.rtkRoute ? (
           <span
             className="shrink-0 rounded-full border border-accent/25 bg-accent/5 px-1.5 py-0.5 text-meta uppercase tracking-wide text-accent"
@@ -2048,7 +2052,9 @@ function ToolCallCard({
             </>
           ) : null}
         </div>
-        {toolCall.fileChanges?.length ? (
+        {toolCall.toolKind === "acp" ? (
+          <AcpToolCallDetails toolCall={toolCall} />
+        ) : toolCall.fileChanges?.length ? (
           <div className="grid gap-1">
             {toolCall.fileChanges.map((change) => (
               <div
@@ -2077,7 +2083,113 @@ function ToolCallCard({
   );
 }
 
+function acpToolKindLabel(kind: string | undefined, t: Translate) {
+  switch (kind) {
+    case "read":
+      return t("read");
+    case "edit":
+      return t("edit");
+    case "delete":
+      return t("remove");
+    case "move":
+      return t("move");
+    case "search":
+      return t("search");
+    case "execute":
+      return t("execute");
+    case "think":
+      return t("think");
+    case "fetch":
+      return t("fetch");
+    case "switch_mode":
+      return t("switch mode");
+    default:
+      return t("other");
+  }
+}
+
+// The kind and, while it is not done, the status of an ACP tool call. The
+// icon before the title already marks a completed call.
+function AcpToolCallBadges({ toolCall }: { toolCall: ToolCallUi }) {
+  const t = useT();
+  const status = toolCall.status.toLowerCase();
+  const statusLabel =
+    status === "pending"
+      ? t("pending")
+      : status === "running"
+        ? t("in progress")
+        : status === "failed"
+          ? t("failed")
+          : null;
+  return (
+    <>
+      <span
+        className="shrink-0 rounded-full border border-surface-border/25 px-1.5 py-0.5 font-mono text-meta text-content-muted"
+        data-acp-kind={toolCall.acpKind ?? "other"}
+      >
+        {acpToolKindLabel(toolCall.acpKind, t)}
+      </span>
+      {statusLabel ? (
+        <span
+          className={`shrink-0 font-mono text-meta ${
+            status === "failed" ? "text-danger" : "text-warning"
+          }`}
+          data-acp-status={status}
+        >
+          {statusLabel}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+function AcpToolCallDetails({ toolCall }: { toolCall: ToolCallUi }) {
+  const t = useT();
+  const diffCards = useMemo(
+    () =>
+      toolCall.diff
+        ? splitDiffPayload(toolCall.diff, 0, t).map((card) => {
+            const runs = diffRuns(card.diff);
+            return { ...card, runs, counts: turnDiffCounts(card.diff, runs) };
+          })
+        : [],
+    [toolCall.diff, t],
+  );
+  return (
+    <>
+      {toolCall.locations?.length ? (
+        <div className="grid gap-1 text-xs text-content-muted sm:grid-cols-[4rem_1fr]">
+          <span>{t("Locations")}</span>
+          <div className="grid min-w-0 gap-0.5">
+            {toolCall.locations.map((location, index) => (
+              // An agent may report the same location twice.
+              <code
+                className="min-w-0 truncate font-mono text-content-secondary"
+                data-acp-location=""
+                key={`${index}:${location}`}
+              >
+                {location}
+              </code>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {diffCards.map((card) => (
+        <FileDiffDetails counts={card.counts} key={card.id} label={card.label}>
+          <DiffRunsText runs={card.runs} />
+        </FileDiffDetails>
+      ))}
+      {toolCall.tail || diffCards.length === 0 ? (
+        <CommandOutput toolCall={toolCall} />
+      ) : null}
+    </>
+  );
+}
+
 function toolReceiptLabel(toolCall: ToolCallUi, t: Translate) {
+  if (toolCall.toolKind === "acp") {
+    return toolCall.command || acpToolKindLabel(toolCall.acpKind, t);
+  }
   if (toolCall.toolKind === "apply_patch" && toolCall.fileChanges?.length) {
     const first = toolCall.fileChanges[0];
     const remainder = toolCall.fileChanges.length - 1;

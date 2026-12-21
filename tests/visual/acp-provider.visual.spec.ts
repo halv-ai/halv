@@ -157,3 +157,138 @@ test("the ACP agent's own modes show in the composer, switch, and follow the age
   await expect(page.getByRole("listbox", { name: "Modos do agente ACP" })).toBeVisible();
   await shot("acp-modes-menu-pt-BR.png");
 });
+
+test("the tool calls, plan and thoughts of an ACP agent show in its turn and update in place", async ({ page }, testInfo) => {
+  await openAcpChoice(page, true);
+  await answerInAcpChat(page);
+  await page.evaluate(() => {
+    (window as typeof window & { __harnessHoldOrdinaryChat?: boolean }).__harnessHoldOrdinaryChat = true;
+  });
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await box.fill("Fix the greeting and check the build.");
+  await box.press("Enter");
+  await expect.poll(() => page.evaluate(() =>
+    (window as typeof window & { __harnessChatSends?: unknown[] }).__harnessChatSends?.length,
+  )).toBe(2);
+  const emit = (deltas: Record<string, unknown>[]) => page.evaluate(async (items) => {
+    const sends = (window as typeof window & { __harnessChatSends?: { conversationId: string }[] }).__harnessChatSends ?? [];
+    const conversationId = sends.at(-1)?.conversationId;
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const harness = await import(modulePath) as Harness;
+    for (const delta of items) await harness.emitHarnessEvent("chat_delta", { conversationId, ...delta });
+  }, deltas);
+
+  // The deltas are those the Rust ACP adapter sends for tool_call,
+  // tool_call_update, plan and agent_thought_chunk.
+  const diff = "diff --git a/src/greeting.ts b/src/greeting.ts\n--- a/src/greeting.ts\n+++ b/src/greeting.ts\n@@ -1 +1 @@\n-export const greeting = \"helo\";\n+export const greeting = \"hello\";\n";
+  await emit([
+    { kind: "task_list", plan: [{ step: "Read the old greeting", status: "in_progress" }] },
+    { kind: "task_list", plan: [
+      { step: "Fix the greeting", status: "completed" },
+      { step: "Build the project", status: "in_progress" },
+      { step: "Report the result", status: "pending" },
+    ] },
+    { kind: "reasoning", text: "The greeting has a typo; fix it, then build." },
+    { kind: "tool_call", callId: "acp-edit", toolKind: "acp", command: "Fix the greeting", acpKind: "edit", status: "pending", output: "" },
+    { kind: "tool_call", callId: "acp-edit", toolKind: "acp", status: "running", locations: ["src/greeting.ts:1"] },
+    { kind: "tool_call", callId: "acp-edit", toolKind: "acp", status: "completed", diff },
+    { kind: "tool_call", callId: "acp-build", toolKind: "acp", command: "npm run build", acpKind: "execute", status: "pending", output: "" },
+    { kind: "tool_call", callId: "acp-build", toolKind: "acp", status: "failed", output: "src/main.ts:4:1 - error TS2304: Cannot find name 'greet'.\n" },
+    { kind: "tool_call", callId: "acp-search", toolKind: "acp", command: "Search for greet", acpKind: "search", status: "running", output: "" },
+  ]);
+
+  const plan = page.getByRole("region", { name: "Task progress" });
+  await expect(plan).toContainText("1/3");
+  await expect(plan.locator("li")).toHaveText(["✓Fix the greeting", "•Build the project", "○Report the result"]);
+  await expect(plan).not.toContainText("Read the old greeting");
+  // With no choice saved, an ACP thought starts as a closed summary.
+  const thought = page.getByText("The greeting has a typo; fix it, then build.");
+  await expect(thought).toHaveCount(0);
+  await page.getByRole("button", { name: /Reasoning summary/ }).click();
+  await expect(thought).toHaveCount(1);
+  expect(await page.evaluate(() => localStorage.getItem("halv.reasoning-summary-open"))).toBe("true");
+
+  const edit = page.locator('[data-acp-tool-call="acp-edit"]');
+  const build = page.locator('[data-acp-tool-call="acp-build"]');
+  const search = page.locator('[data-acp-tool-call="acp-search"]');
+  await expect(page.locator("[data-acp-tool-call]")).toHaveCount(3);
+  await expect(edit.locator("summary code").first()).toHaveText("Fix the greeting");
+  await expect(edit.locator("[data-acp-kind=edit]")).toHaveText("edit");
+  await expect(edit.locator("[data-acp-status]")).toHaveCount(0);
+  await expect(build.locator("[data-acp-kind=execute]")).toHaveText("execute");
+  await expect(build.locator("[data-acp-status=failed]")).toHaveText("failed");
+  await expect(search.locator("[data-acp-status=running]")).toHaveText("in progress");
+
+  await edit.locator("> summary").click();
+  await expect(edit.locator("[data-acp-location]")).toHaveText("src/greeting.ts:1");
+  const file = edit.locator("details", { has: page.locator("summary", { hasText: "src/greeting.ts" }) });
+  if (!(await file.evaluate((node) => (node as HTMLDetailsElement).open))) await file.locator("summary").click();
+  await expect(file).toContainText('export const greeting = "hello";');
+  await build.locator("> summary").click();
+  await expect(build).toContainText("Cannot find name 'greet'");
+  // The plan stays on top of the turn and would cover the first card: a
+  // taller window shows the plan and every card at once.
+  await page.setViewportSize({ width: 1280, height: 1500 });
+  await page.locator("main").screenshot({ path: testInfo.outputPath("acp-tool-calls-plan-en.png") });
+
+  await page.evaluate(async () => {
+    const path = "/src/i18n/runtime.tsx";
+    const { setActiveLocale } = await import(path) as typeof import("../../src/i18n/runtime.tsx");
+    setActiveLocale("pt-BR");
+  });
+  await expect(build.locator("[data-acp-status=failed]")).toHaveText("falhou");
+  await expect(search.locator("[data-acp-status=running]")).toHaveText("em andamento");
+  await expect(edit.locator("[data-acp-kind=edit]")).toHaveText("edição");
+  await page.locator("main").screenshot({ path: testInfo.outputPath("acp-tool-calls-plan-pt-BR.png") });
+});
+
+test("an ACP update replaces repeated locations and an empty plan removes the task card", async ({ page }, testInfo) => {
+  const keyWarnings: string[] = [];
+  page.on("console", (message) => {
+    if (message.text().includes("same key")) keyWarnings.push(message.text());
+  });
+  await page.addInitScript(() => localStorage.setItem("halv.reasoning-summary-open", "true"));
+  await openAcpChoice(page, true);
+  await answerInAcpChat(page);
+  await page.evaluate(() => {
+    (window as typeof window & { __harnessHoldOrdinaryChat?: boolean }).__harnessHoldOrdinaryChat = true;
+  });
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await box.fill("Move the helper.");
+  await box.press("Enter");
+  await expect.poll(() => page.evaluate(() =>
+    (window as typeof window & { __harnessChatSends?: unknown[] }).__harnessChatSends?.length,
+  )).toBe(2);
+  const emit = (deltas: Record<string, unknown>[]) => page.evaluate(async (items) => {
+    const sends = (window as typeof window & { __harnessChatSends?: { conversationId: string }[] }).__harnessChatSends ?? [];
+    const conversationId = sends.at(-1)?.conversationId;
+    const modulePath = "/src/harness/mock-ipc.ts";
+    const harness = await import(modulePath) as Harness;
+    for (const delta of items) await harness.emitHarnessEvent("chat_delta", { conversationId, ...delta });
+  }, deltas);
+
+  await emit([
+    { kind: "task_list", plan: [
+      { step: "Move the helper", status: "in_progress" },
+      { step: "Update the imports", status: "pending" },
+    ] },
+    { kind: "reasoning", text: "Move it next to its only caller." },
+    { kind: "tool_call", callId: "edit", toolKind: "acp", command: "Move the helper", acpKind: "edit", status: "running", locations: ["src/old.ts:1", "src/old.ts:1"] },
+  ]);
+  const plan = page.getByRole("region", { name: "Task progress" });
+  await expect(plan).toContainText("0/2");
+  // A choice the person saved wins over the closed ACP default.
+  await expect(page.getByText("Move it next to its only caller.")).toHaveCount(1);
+  const edit = page.locator('[data-acp-tool-call="edit"]');
+  await edit.locator("> summary").click();
+  await expect(edit.locator("[data-acp-location]")).toHaveText(["src/old.ts:1", "src/old.ts:1"]);
+
+  await emit([
+    { kind: "task_list", plan: [] },
+    { kind: "tool_call", callId: "edit", toolKind: "acp", locations: ["src/new.ts:7"] },
+  ]);
+  await expect(edit.locator("[data-acp-location]")).toHaveText(["src/new.ts:7"]);
+  await expect(plan).toHaveCount(0);
+  expect(keyWarnings).toEqual([]);
+  await page.locator("main").screenshot({ path: testInfo.outputPath("acp-locations-replaced-plan-cleared-en.png") });
+});

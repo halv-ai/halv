@@ -8,6 +8,7 @@ import {
   type ConversationTurnEffects,
   type PendingNewTurn,
   type TurnState,
+  upsertToolCall,
 } from "../src/conversationTurnStore.ts";
 import type {
   BranchStatus,
@@ -615,6 +616,61 @@ test("reduces every chat delta kind", async (t) => {
       plan,
     });
   });
+});
+
+test("an ACP tool call updates its card in place and keeps the fields an update leaves out", () => {
+  const acp = { conversationId, kind: "tool_call", toolKind: "acp", callId: "acp-1" } as const;
+  let calls = upsertToolCall([], { ...acp, command: "Read file", acpKind: "read", status: "pending", output: "" }, 1_000);
+  assert.equal(calls[0]?.startedAt, undefined);
+
+  calls = upsertToolCall(calls, { ...acp, status: "running", locations: ["src/main.rs:3"], output: "first" }, 2_000);
+  calls = upsertToolCall(calls, { ...acp, output: "second" }, 2_500);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.tail, "second");
+  assert.equal(calls[0]?.startedAt, 2_000);
+  assert.equal(calls[0]?.wallTimeMs, undefined);
+
+  calls = upsertToolCall(calls, { ...acp, status: "completed", diff: "diff --git a/src/main.rs b/src/main.rs\n" }, 5_000);
+  assert.deepEqual(
+    {
+      command: calls[0]?.command,
+      acpKind: calls[0]?.acpKind,
+      locations: calls[0]?.locations,
+      tail: calls[0]?.tail,
+      status: calls[0]?.status,
+      wallTimeMs: calls[0]?.wallTimeMs,
+      diff: calls[0]?.diff,
+    },
+    {
+      command: "Read file",
+      acpKind: "read",
+      locations: ["src/main.rs:3"],
+      tail: "second",
+      status: "completed",
+      wallTimeMs: 3_000,
+      diff: "diff --git a/src/main.rs b/src/main.rs\n",
+    },
+  );
+
+  const failed = upsertToolCall([], { ...acp, callId: "acp-2", status: "failed" }, 6_000);
+  assert.equal(failed[0]?.status, "failed");
+  assert.equal(failed[0]?.wallTimeMs, undefined);
+});
+
+test("an empty plan clears the task card of its conversation only", () => {
+  const otherConversationId = "conversation-other-plan";
+  const plan = [{ step: "Build the project", status: "in_progress" }];
+  let state = emptyConversationTurnStoreState();
+  for (const id of [conversationId, otherConversationId]) {
+    state = reduceChatDelta(state, { conversationId: id, kind: "task_list", plan }, context()).state;
+  }
+
+  const cleared = reduceChatDelta(state, { conversationId, kind: "task_list", plan: [] }, context()).state;
+  assert.equal(conversationId in cleared.taskPlansByConversation, false);
+  assert.deepEqual(cleared.taskPlansByConversation[otherConversationId]?.plan, plan);
+
+  const again = reduceChatDelta(cleared, { conversationId, kind: "task_list", plan: [] }, context()).state;
+  assert.equal(again, cleared);
 });
 
 test("a native context reset is one notice for its conversation and has no turn effects", () => {

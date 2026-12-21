@@ -175,6 +175,7 @@ impl TurnActivity {
             | AgentEvent::CommandStarted { .. }
             | AgentEvent::CommandOutput { .. }
             | AgentEvent::CommandFinished { .. }
+            | AgentEvent::AcpToolCall { .. }
             | AgentEvent::PermissionRequest { .. }
             | AgentEvent::PermissionResolved { .. } => {
                 self.saw_tool = true;

@@ -5,16 +5,21 @@ export type ReasoningSummaryStorage = {
   setItem: (key: string, value: string) => void;
 };
 
+// A choice the person made wins; with none, the caller's default holds.
 export function readReasoningSummaryOpen(
   storage: ReasoningSummaryStorage | null,
+  defaultOpen = true,
 ) {
   if (!storage) {
-    return true;
+    return defaultOpen;
   }
   try {
-    return storage.getItem(REASONING_SUMMARY_STORAGE_KEY) !== "false";
+    const stored = storage.getItem(REASONING_SUMMARY_STORAGE_KEY);
+    if (stored === "false") return false;
+    if (stored === "true") return true;
+    return defaultOpen;
   } catch {
-    return true;
+    return defaultOpen;
   }
 }
 
