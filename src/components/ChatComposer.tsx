@@ -76,6 +76,8 @@ import type {
   QueuedMessage,
   WorkflowMode,
 } from "../types";
+import type { AcpSessionModes } from "../agentSessions.ts";
+import { AcpModeControl } from "./AcpModeControl";
 import "./ChatComposer.css";
 
 type ChatComposerProps = {
@@ -175,6 +177,10 @@ type ChatComposerProps = {
     credentialProfileId: string | null,
     conversation?: ConversationSummary,
   ) => void;
+  /** The modes the live ACP agent of this conversation announced. */
+  acpModes?: AcpSessionModes | null;
+  /** Settles once the agent switched, or rejects with its refusal. */
+  onAcpModeChange?: (modeId: string) => Promise<void>;
 };
 
 type SlashDraft = {
@@ -507,6 +513,8 @@ export function ChatComposer({
   onCancel,
   onCancelAndRevert,
   onCredentialProfileChange,
+  acpModes = null,
+  onAcpModeChange,
 }: ChatComposerProps) {
   const t = useT();
   const [selectedPaletteIndex, setSelectedPaletteIndex] = useState(0);
@@ -525,6 +533,7 @@ export function ChatComposer({
   >(null);
   const [credentialProfilePending, setCredentialProfilePending] =
     useState(false);
+  const [acpModeError, setAcpModeError] = useState<string | null>(null);
   const [dictationListening, setDictationListening] = useState(false);
   const dictationRef = useRef<DictationRecognition | null>(null);
   const dictationBaseRef = useRef("");
@@ -1062,6 +1071,7 @@ export function ChatComposer({
 
   useEffect(() => {
     setCredentialProfileError(null);
+    setAcpModeError(null);
   }, [currentConversationId]);
 
   useEffect(() => {
@@ -2271,7 +2281,8 @@ export function ChatComposer({
             dictationError ||
             steerError ||
             stashError ||
-            credentialProfileError) ? (
+            credentialProfileError ||
+            acpModeError) ? (
             <div className="space-y-1.5 px-3 pb-1">
               {commandError ? (
                 <ComposerErrorNotice
@@ -2307,6 +2318,12 @@ export function ChatComposer({
                 <ComposerErrorNotice
                   message={credentialProfileError}
                   onDismiss={() => setCredentialProfileError(null)}
+                />
+              ) : null}
+              {acpModeError ? (
+                <ComposerErrorNotice
+                  message={acpModeError}
+                  onDismiss={() => setAcpModeError(null)}
                 />
               ) : null}
             </div>
@@ -2533,6 +2550,15 @@ export function ChatComposer({
                     ) : null}
                   </div>
                 )
+              ) : null}
+
+              {!shellMode && acpModes && acpModes.availableModes.length > 0 && onAcpModeChange ? (
+                <AcpModeControl
+                  key={currentConversationId ?? ""}
+                  modes={acpModes}
+                  onChange={onAcpModeChange}
+                  onError={setAcpModeError}
+                />
               ) : null}
 
               {!shellMode && selectedModelInfo && responseOptionsLabel !== null ? (

@@ -133,6 +133,7 @@ pub fn run() {
             agent_sessions::agent_login_launch,
             agent_sessions::acp::agent_acp_set_client_fs,
             agent_sessions::acp::agent_acp_set_client_terminal,
+            agent_sessions::agent_acp_set_mode,
             wallet::wallet_list,
             wallet::wallet_select,
             wallet::wallet_add_launch,
