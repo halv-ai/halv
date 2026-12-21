@@ -987,6 +987,100 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn release_stops_the_readers_before_the_drain_when_an_escaped_process_holds_the_pipe() {
+        let dir = folder("release-escape");
+        // The subshell exits at once, so the python process is no longer a
+        // descendant of the running command when the release kills it.
+        let (terminals, late, id) = run(
+            &dir,
+            "(python3 -c 'import os, time; os.setsid(); open(\"pid\", \"w\").write(str(os.getpid())); os.rename(\"pid\", \"ready\"); time.sleep(30)' &); \
+             while [ ! -e ready ]; do sleep 0.05; done; cat ready; echo; sleep 30",
+        );
+        let terminal = terminals.get(&json!({ "terminalId": id })).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let pid = loop {
+            let text =
+                String::from_utf8_lossy(&terminal.stream.output.lock().unwrap().bytes).into_owned();
+            if text.ends_with('\n') {
+                break text.trim().parse::<i32>().unwrap();
+            }
+            assert!(Instant::now() < deadline, "no pid");
+            thread::sleep(Duration::from_millis(5));
+        };
+        let released = Instant::now();
+        terminals.release(&json!({ "terminalId": id })).unwrap();
+        let events = card_events(&late);
+        let elapsed = released.elapsed();
+        let escaped = unsafe { libc::kill(pid, 0) } == 0;
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        assert!(escaped, "process {pid} did not outlive the release");
+        assert_eq!(terminal.stream.readers.load(Ordering::SeqCst), 0);
+        // Without the stop from the release, the readers would only end when
+        // the drain after the exit runs out.
+        assert!(
+            elapsed < DRAIN_AFTER_EXIT,
+            "the card finished {elapsed:?} after the release"
+        );
+        assert!(matches!(
+            events.last(),
+            Some(AgentEvent::CommandFinished { .. })
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_full_session_refuses_a_terminal_before_starting_its_command() {
+        static ON: AtomicBool = AtomicBool::new(true);
+        let dir = folder("cap-before-spawn");
+        let terminals = Terminals::default();
+        let (sink, late) = mpsc::channel();
+        terminals.set_sink(sink);
+        let create = |cwd: &Path| {
+            let request = Request::parse(cwd, &json!({ "command": "echo hi" })).unwrap();
+            terminals.create(
+                request,
+                SandboxMode::DangerFullAccess,
+                &WorkspaceRoots::for_cwd(cwd),
+                &ON,
+            )
+        };
+        for _ in 0..MAX_OPEN_TERMINALS {
+            create(&dir).unwrap();
+        }
+        // A command started in a folder that no longer exists fails to
+        // start, so the cap error proves that nothing was started.
+        let gone = dir.join("gone");
+        std::fs::create_dir(&gone).unwrap();
+        let request = Request::parse(&gone, &json!({ "command": "echo hi" })).unwrap();
+        std::fs::remove_dir(&gone).unwrap();
+        let refused = terminals
+            .create(
+                request,
+                SandboxMode::DangerFullAccess,
+                &WorkspaceRoots::for_cwd(&dir),
+                &ON,
+            )
+            .unwrap_err();
+        assert_eq!(refused.code, INVALID_REQUEST, "{}", refused.message);
+        assert!(
+            refused.message.contains("terminal/release"),
+            "{}",
+            refused.message
+        );
+        // On Windows a running command holds its folder.
+        let mut finished = 0;
+        while finished < MAX_OPEN_TERMINALS {
+            if let Late::Event(AgentEvent::CommandFinished { .. }) =
+                late.recv_timeout(Duration::from_secs(10)).unwrap()
+            {
+                finished += 1;
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn output_keeps_the_end_from_a_character() {
         let mut output = Output {
             bytes: Vec::new(),
