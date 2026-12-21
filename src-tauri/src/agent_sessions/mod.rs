@@ -268,6 +268,15 @@ impl CodexInitState {
         }
     }
 
+    fn first_queued_message(&mut self) -> Option<&mut String> {
+        match &mut self.phase {
+            CodexInitPhase::Initializing(messages) | CodexInitPhase::Flushing(messages) => {
+                messages.front_mut()
+            }
+            _ => None,
+        }
+    }
+
     fn remember_protocol_error(&mut self, message: &str) {
         self.last_protocol_error = Some(message.to_string());
     }
@@ -2839,6 +2848,9 @@ struct ManagedAgentSession {
     rtk_instruction: bool,
     memory_generation_effort: String,
     memory_prefix_pending: AtomicBool,
+    /// Set when a resumed session started without the memories. If the agent
+    /// starts over without that session's context, they go out after all.
+    memory_prefix_after_reset: AtomicBool,
     conversation_turn: Mutex<Option<ConversationTurnBridge>>,
     handoff_stop_won: AtomicBool,
     handoff_native_id: Mutex<HandoffNativeId>,
@@ -2875,6 +2887,25 @@ pub(crate) fn maybe_schedule_conversation_memories(
         schedule(&user_message);
     }
     Ok(())
+}
+
+/// Whether the first prompt of a new session carries the memories.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MemoryPrefix {
+    pending: bool,
+    /// A resumed session already has them, unless the agent starts over
+    /// without its context.
+    after_reset: bool,
+}
+
+impl MemoryPrefix {
+    fn at_launch(launch: &ConversationLaunch, restart_resume: bool) -> Self {
+        let memories = launch.memory_prefix_pending().into_inner();
+        Self {
+            pending: memories && !restart_resume,
+            after_reset: memories && restart_resume,
+        }
+    }
 }
 
 fn prefix_memories_for_first_turn(
@@ -2969,6 +3000,35 @@ impl ManagedAgentSession {
             .lock()
             .expect("agent adapter state lock poisoned")
             .remember_protocol_error(message);
+    }
+
+    /// True once after the agent started a session without the context of
+    /// the one it was asked to resume. The memories that the resumed launch
+    /// left out then go with the first prompt, also one queued meanwhile.
+    fn take_native_context_reset(
+        &self,
+        memory_instructions: impl FnOnce() -> Option<String>,
+    ) -> bool {
+        let reset = self
+            .adapter_state
+            .lock()
+            .expect("agent adapter state lock poisoned")
+            .take_native_context_reset();
+        if reset && self.memory_prefix_after_reset.swap(false, Ordering::SeqCst) {
+            self.memory_prefix_pending.store(true, Ordering::SeqCst);
+            // Load outside the adapter lock: it reads preferences and storage.
+            let instructions = memory_instructions();
+            let mut state = self
+                .adapter_state
+                .lock()
+                .expect("agent adapter state lock poisoned");
+            if let Some(text) = state.first_queued_message() {
+                *text = prefix_memories_for_first_turn(&self.memory_prefix_pending, text, || {
+                    instructions
+                });
+            }
+        }
+        reset
     }
 
     fn flush_codex_init_messages(&self, cli_session_id: &str) -> AgentSessionResult<()> {
@@ -3823,11 +3883,11 @@ impl ManagedAgentSession {
             self.persist(app);
         }
         if session_init_id.is_some()
-            && self
-                .adapter_state
-                .lock()
-                .expect("agent adapter state lock poisoned")
-                .take_native_context_reset()
+            && self.take_native_context_reset(|| {
+                let storage = app.try_state::<Storage>()?;
+                let conversation_id = self.snapshot().conversation_id?;
+                chat::memory_instructions_for_conversation(app, &storage, &conversation_id)
+            })
         {
             if let Some(id) = self.snapshot().conversation_id.as_deref() {
                 emit_native_context_reset(app, id);
@@ -4979,6 +5039,7 @@ fn build_rehydrated_managed_session(
         rtk_instruction,
         memory_generation_effort: chat::DEFAULT_EFFORT.to_string(),
         memory_prefix_pending: AtomicBool::new(true),
+        memory_prefix_after_reset: AtomicBool::new(false),
         conversation_turn: Mutex::new(None),
         handoff_stop_won: AtomicBool::new(false),
         handoff_native_id: Mutex::default(),
@@ -5849,6 +5910,14 @@ impl AgentSessionManager {
                     }
                     *session.claude_restart_resume.lock().unwrap() =
                         ClaudeRestartResume::at_launch(agent_kind, restored.native_id().is_some());
+                    let memory_prefix =
+                        MemoryPrefix::at_launch(launch, restored.native_id().is_some());
+                    session
+                        .memory_prefix_pending
+                        .store(memory_prefix.pending, Ordering::SeqCst);
+                    session
+                        .memory_prefix_after_reset
+                        .store(memory_prefix.after_reset, Ordering::SeqCst);
                     session
                 }
             }
@@ -6338,6 +6407,7 @@ impl AgentSessionManager {
             _ => None,
         };
         let restart_resume = restored_id.is_some();
+        let memory_prefix = MemoryPrefix::at_launch(launch, restart_resume);
         let resume_cli_session_id = resume_cli_session_id.or(restored_id);
         let spawn_started_at = Instant::now();
         let extension_manager = app.state::<extensions::ExtensionManager>().inner().clone();
@@ -6472,11 +6542,8 @@ impl AgentSessionManager {
             proxy_source,
             rtk_instruction,
             memory_generation_effort: effort.unwrap_or_else(|| chat::DEFAULT_EFFORT.to_string()),
-            memory_prefix_pending: if restart_resume {
-                AtomicBool::new(false)
-            } else {
-                launch.memory_prefix_pending()
-            },
+            memory_prefix_pending: AtomicBool::new(memory_prefix.pending),
+            memory_prefix_after_reset: AtomicBool::new(memory_prefix.after_reset),
             conversation_turn: Mutex::new(None),
             handoff_stop_won: AtomicBool::new(false),
             handoff_native_id: Mutex::new(if chat.is_some_and(|chat| chat.handoff) {
@@ -6639,6 +6706,7 @@ impl AgentSessionManager {
             rtk_instruction,
             memory_generation_effort: chat::DEFAULT_EFFORT.to_string(),
             memory_prefix_pending: AtomicBool::new(true),
+            memory_prefix_after_reset: AtomicBool::new(false),
             conversation_turn: Mutex::new(None),
             handoff_stop_won: AtomicBool::new(false),
             handoff_native_id: Mutex::default(),
@@ -10930,6 +10998,20 @@ mod tests {
         model: &str,
         config: ChatRestartFixture<'_>,
     ) -> Vec<String> {
+        restart_chat_with(kind, lane, model, config, |transport, cwd| {
+            transport.restart_startup_lines(cwd)
+        })
+    }
+
+    /// Restarts the manager over a saved chat and sends its third prompt;
+    /// `inspect` sees the agent's side while that prompt is in flight.
+    fn restart_chat_with<T>(
+        kind: AgentKind,
+        lane: SessionLane,
+        model: &str,
+        config: ChatRestartFixture<'_>,
+        inspect: impl FnOnce(&subscription_tests::FakeTransport, &Path) -> T,
+    ) -> T {
         use std::{
             future::Future,
             task::{Context, Poll, Waker},
@@ -11054,7 +11136,7 @@ mod tests {
             ));
             let poll = turn.as_mut().poll(&mut Context::from_waker(Waker::noop()));
             assert!(matches!(poll, Poll::Pending), "startup failed: {poll:?}");
-            let lines = transport.restart_startup_lines(Path::new(cwd));
+            let lines = inspect(&transport, Path::new(cwd));
             if config.latest_is_legacy {
                 let messages = storage.get_messages(&conversation).unwrap();
                 assert_eq!(messages.len(), 1);
@@ -11120,6 +11202,41 @@ mod tests {
             },
         );
         assert!(resumed.is_empty(), "{resumed:?}");
+    }
+
+    /// The first prompt that a restarted ACP chat sends, when its agent
+    /// announces `capabilities` and answers session/load with `load`.
+    fn acp_restart_first_prompt(
+        capabilities: serde_json::Value,
+        load: serde_json::Value,
+    ) -> String {
+        restart_chat_with(
+            AgentKind::Acp,
+            SessionLane::Custom { env: Vec::new() },
+            "acp",
+            ChatRestartFixture::default(),
+            |transport, _| transport.acp_restart_first_prompt(capabilities, load),
+        )
+    }
+
+    #[test]
+    fn a_restarted_acp_chat_sends_the_memories_when_its_session_is_not_loaded() {
+        use serde_json::{json, Value};
+        let with_memories = format!(
+            "<halv-memories>\n{}\n</halv-memories>\n\nThird prompt",
+            subscription_tests::FIXTURE_MEMORIES
+        );
+        // The loaded session already has them.
+        let loaded = acp_restart_first_prompt(json!({"loadSession": true}), json!({"result": {}}));
+        assert_eq!(loaded, "Third prompt");
+        // The agent cannot load sessions: it starts a new one without them.
+        let unsupported = acp_restart_first_prompt(json!({}), Value::Null);
+        assert_eq!(unsupported, with_memories);
+        let failed = acp_restart_first_prompt(
+            json!({"loadSession": true}),
+            json!({"error": {"code": -32002, "message": "Session not found"}}),
+        );
+        assert_eq!(failed, with_memories);
     }
 
     fn assert_cold_chat_permission(kind: AgentKind, lane: SessionLane, model: &str) {

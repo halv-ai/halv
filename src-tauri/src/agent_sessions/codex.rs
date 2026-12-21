@@ -1044,6 +1044,12 @@ impl CodexAdapterState {
             .and_then(CodexInitState::next_queued_message)
     }
 
+    pub(super) fn first_queued_message(&mut self) -> Option<&mut String> {
+        self.init
+            .as_mut()
+            .and_then(CodexInitState::first_queued_message)
+    }
+
     pub(super) fn mark_init_failed(&mut self) {
         if let Some(init) = &mut self.init {
             init.mark_failed();

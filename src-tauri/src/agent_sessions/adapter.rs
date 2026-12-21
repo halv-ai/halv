@@ -423,6 +423,15 @@ impl AdapterState {
         }
     }
 
+    /// The first prompt still waiting for the session to start.
+    pub(super) fn first_queued_message(&mut self) -> Option<&mut String> {
+        match self {
+            Self::Acp(state) => state.init.first_queued_message(),
+            Self::Codex(state) => state.first_queued_message(),
+            Self::Claude(_) | Self::Google(_) | Self::Kimi(_) => None,
+        }
+    }
+
     pub(super) fn mark_init_failed(&mut self) {
         if let Self::Acp(state) = self {
             state.init.mark_failed();

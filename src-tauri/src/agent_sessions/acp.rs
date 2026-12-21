@@ -266,12 +266,13 @@ pub(super) struct State {
     /// The MCP servers that session/new and session/load hand to the agent.
     mcp_servers: Vec<Value>,
     /// The agent session of the conversation, saved from an earlier launch.
-    resume: Option<String>,
+    pub(super) resume: Option<String>,
     /// The session that session/load is opening. It becomes `session` only
     /// when the load answers, so the history that the agent replays meanwhile
     /// is not shown again: the conversation already has it.
     loading: Option<String>,
-    /// session/load failed and session/new started over without the context.
+    /// The conversation had a saved session, but session/new started over
+    /// without its context: the agent cannot load sessions or the load failed.
     context_lost: bool,
     session: Option<String>,
     request: u64,
@@ -731,10 +732,11 @@ impl State {
                 }
                 self.request = 2;
                 self.pending = true;
-                let resume = self
-                    .resume
-                    .take()
+                let saved = self.resume.take();
+                let resume = saved
+                    .clone()
                     .filter(|_| result["agentCapabilities"]["loadSession"] == true);
+                self.context_lost = saved.is_some() && resume.is_none();
                 let open = match resume {
                     Some(id) => {
                         let load = json!({
@@ -787,7 +789,8 @@ impl State {
         })
     }
 
-    /// True once, after session/load failed and the new session started.
+    /// True once, after a saved session was not loaded and the new session
+    /// started.
     pub(super) fn take_context_lost(&mut self) -> bool {
         self.session.is_some() && std::mem::take(&mut self.context_lost)
     }
@@ -2471,11 +2474,17 @@ mod tests {
 
     #[test]
     fn a_new_session_starts_without_load_support_or_a_saved_session() {
+        let fresh = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fresh"}}"#;
         for capabilities in [json!({}), json!({"loadSession": false}), json!(null)] {
-            let (_, request) = resumed_session(capabilities.clone());
+            let (mut state, request) = resumed_session(capabilities.clone());
             assert_eq!(request["method"], "session/new", "{capabilities}");
             assert_eq!(request["id"], 2);
             assert!(request["params"].get("sessionId").is_none(), "{request}");
+            // The saved context is gone as when a load fails.
+            assert!(!state.take_native_context_reset());
+            ADAPTER.parse_line(&mut state, fresh);
+            assert!(state.take_native_context_reset(), "{capabilities}");
+            assert!(!state.take_native_context_reset());
         }
         let mut state = initial();
         let out = ADAPTER.parse_line(
@@ -2484,6 +2493,9 @@ mod tests {
         );
         let request = serde_json::from_str::<Value>(&out.responses[0]).unwrap();
         assert_eq!(request["method"], "session/new");
+        // Without a saved session nothing was lost.
+        ADAPTER.parse_line(&mut state, fresh);
+        assert!(!state.take_native_context_reset());
     }
 
     #[test]
