@@ -161,7 +161,7 @@ test("a saved gemini terminal resumes after a relaunch", async ({ page }) => {
   ).toHaveCount(0);
 });
 
-test("a saved antigravity terminal without a conversation id keeps its scrollback and offers Start fresh", async ({ page }) => {
+test("a saved antigravity terminal without a conversation id keeps its scrollback and offers Start fresh", async ({ page }, testInfo) => {
   await saveGoogleTerminal(page, "antigravity");
 
   await page.reload();
@@ -179,6 +179,7 @@ test("a saved antigravity terminal without a conversation id keeps its scrollbac
   await expect(card).toBeVisible();
   await expect(card.getByText("Saved terminal", { exact: true })).toBeVisible();
 
+  await page.screenshot({ path: testInfo.outputPath("antigravity-resume-en.png") });
   await card.getByRole("button", { name: "Start fresh", exact: true }).click();
   await expect(page.locator(".terminal-exit-card")).toHaveCount(0, { timeout: 20_000 });
   expect(await terminalCreateRequests(page)).toEqual([...requestsBefore, null]);
@@ -234,6 +235,14 @@ test("the saved terminal card is translated in pt-BR", async ({ page }, testInfo
   await expect(card.getByRole("button", { name: "Começar do zero", exact: true })).toBeVisible();
   await expect(card.getByRole("button", { name: "Fechar painel", exact: true })).toBeVisible();
   await card.screenshot({ path: testInfo.outputPath("saved-terminal-card-pt-BR.png") });
+
+  const requestsBefore = await terminalCreateRequests(page);
+  await card.getByRole("button", { name: "Retomar", exact: true }).click();
+  await expect(page.getByText(/O Halv não consegue identificar a conversa do Antigravity/).first()).toBeVisible();
+  await expect(page.getByText(/cannot tell which Antigravity conversation/)).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Começar do zero", exact: true })).toBeVisible();
+  expect(await terminalCreateRequests(page)).toEqual(requestsBefore);
+  await page.screenshot({ path: testInfo.outputPath("antigravity-resume-pt-BR.png") });
 });
 
 test("the agy may-not-resume notice shows only in the conversation of its pane", async ({ page }, testInfo) => {
