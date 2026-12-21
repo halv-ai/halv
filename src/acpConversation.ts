@@ -16,3 +16,15 @@ export function liveAcpSessions(sessions: AgentSession[], conversationId: string
     session.agentKind === "acp" && session.status !== "failed" && session.status !== "exited",
   );
 }
+
+/**
+ * The live ACP agent of a conversation and the modes it announced, or null
+ * when it announced none (the composer then shows no mode selector).
+ */
+export function acpComposerModes(sessions: AgentSession[], conversationId: string) {
+  const session = liveAcpSessions(sessions, conversationId)[0];
+  const modes = session?.acpModes;
+  return session && modes && modes.availableModes.length > 0
+    ? { sessionId: session.id, modes }
+    : null;
+}

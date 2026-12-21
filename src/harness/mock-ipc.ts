@@ -45,6 +45,7 @@ import type {
   AgentSessionCreateLaneKind,
   AgentSessionEvent,
   AgentSessionTitleState,
+  AcpSessionModes,
 } from "../agentSessions";
 import type {
   WalletAccount,
@@ -1064,6 +1065,13 @@ export class FixtureTransport implements Transport {
         const refusal = refusals?.[session.id];
         if (refusal && session.status === "running") session.terminalLimitRefusal = refusal;
       }
+      // A spec can switch the ACP agent's own mode (current_mode_update).
+      (window as Window & {
+        __harnessAcpAgentMode?: (modeId: string) => void;
+      }).__harnessAcpAgentMode = (modeId) => {
+        const session = this.agentSessions.find((candidate) => candidate.acpModes);
+        if (session) this.switchAcpMode(session, modeId);
+      };
       // A spec can move a pane to another agent state, as Rust would.
       (window as Window & {
         __harnessSetAgentStatus?: (entry: AgentStatusEntry) => void;
@@ -1875,6 +1883,17 @@ export class FixtureTransport implements Transport {
       case "cli_install_status":
         if (command === "cli_install") this.cliInstalled = true;
         return { supported: true, installed: this.cliInstalled, path: "/home/halv/.local/bin/halv", onPath: false };
+      case "agent_acp_set_mode": {
+        const session = this.agentSessions.find((candidate) => candidate.id === stringArg(args, "sessionId"));
+        const modeId = stringArg(args, "modeId");
+        if (!session?.acpModes?.availableModes.some((mode) => mode.id === modeId)) {
+          throw new Error(`it has no mode '${modeId}'`);
+        }
+        const refusal = (window as Window & { __harnessAcpSetModeError?: string }).__harnessAcpSetModeError;
+        if (refusal) throw new Error(refusal);
+        this.switchAcpMode(session, modeId);
+        return null;
+      }
       case "agent_acp_set_client_fs":
       case "agent_acp_set_client_terminal":
       case "cli_set_enabled":
@@ -4746,9 +4765,52 @@ export class FixtureTransport implements Transport {
     });
   }
 
+  private switchAcpMode(session: AgentSession, modeId: string) {
+    const modes = session.acpModes;
+    if (!modes || modes.currentModeId === modeId) return;
+    session.acpModes = { ...modes, currentModeId: modeId, revision: modes.revision + 1 };
+    void this.emit("agent-session-event", {
+      sessionId: session.id,
+      event: { type: "acpModesChanged", modes: clone(session.acpModes) },
+    });
+  }
+
+  // Rust starts one ACP agent per conversation and keeps it between turns; its
+  // session/new answer carries the modes a spec sets in __harnessAcpModes.
+  private startAcpAgent(conversationId: string) {
+    if (this.agentSessions.some((session) =>
+      session.agentKind === "acp" && session.conversationId === conversationId && session.status !== "exited")) {
+      return;
+    }
+    const now = new Date().toISOString();
+    const modes = (window as Window & { __harnessAcpModes?: AcpSessionModes }).__harnessAcpModes;
+    const session: AgentSession = {
+      id: `acp-${conversationId}`,
+      agentKind: "acp",
+      laneKind: "custom",
+      mode: "gui",
+      conversationId,
+      model: "acp",
+      cwd: "/Users/auditor/Projects/halv",
+      pid: 4242,
+      status: "running",
+      createdAt: now,
+      lastActiveAt: now,
+      ...(modes ? { acpModes: clone(modes) } : {}),
+    };
+    this.agentSessions.push(session);
+    if (modes) {
+      void this.emit("agent-session-event", {
+        sessionId: session.id,
+        event: { type: "acpModesChanged", modes: clone(modes) },
+      });
+    }
+  }
+
   private scheduleStream(task: ActiveStream) {
     const conversationId = task.conversationId;
     if (this.requireConversation(conversationId).agentBackend === "acp_session") {
+      this.startAcpAgent(conversationId);
       this.schedule(task, 100, () => this.emitTextDelta(task, "The project uses **TypeScript** "));
       this.schedule(task, 300, () => this.emitTextDelta(task, "and **Rust**.\n\n"));
       // A command the agent runs through terminal/create, as Rust sends it.
@@ -5470,6 +5532,7 @@ export const fixtureCommandHandlers: Record<
   account_savings_queue_status: routeFixtureCommand("account_savings_queue_status"),
   agent_acp_set_client_fs: routeFixtureCommand("agent_acp_set_client_fs"),
   agent_acp_set_client_terminal: routeFixtureCommand("agent_acp_set_client_terminal"),
+  agent_acp_set_mode: routeFixtureCommand("agent_acp_set_mode"),
   agent_claude_usage_windows: routeFixtureCommand("agent_claude_usage_windows"),
   agent_cli_install: routeFixtureCommand("agent_cli_install"),
   agent_codex_usage_windows: routeFixtureCommand("agent_codex_usage_windows"),

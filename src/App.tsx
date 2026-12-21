@@ -1,6 +1,6 @@
 import { canReference, conversationContext, referencedText, textWithoutReferences } from "./conversationMentions";
 import { DotPanel } from "./components/DotPanel";
-import { afterAcpSave, chatBannerMessage, liveAcpSessions } from "./acpConversation";
+import { acpComposerModes, afterAcpSave, chatBannerMessage, liveAcpSessions } from "./acpConversation";
 import { stopTerminalSessionForTabClose } from "./terminalClose";
 import { dismissSignInTerminal } from "./signInTerminal";
 import {
@@ -4401,6 +4401,27 @@ function App() {
   const agentSessionsState = useSyncExternalStore(
     agentSessionStore.subscribe,
     agentSessionStore.getSnapshot,
+  );
+  const acpComposer = useMemo(
+    () =>
+      featureFlags.acpProvider && currentConversationId
+        ? acpComposerModes(
+            agentSessionsState.entries.map((entry) => entry.session),
+            currentConversationId,
+          )
+        : null,
+    [agentSessionsState.entries, currentConversationId, featureFlags.acpProvider],
+  );
+  const acpComposerSessionId = acpComposer?.sessionId ?? null;
+  // The composer shows the mode the agent reports back, so nothing changes
+  // here until the agent accepts.
+  const changeAcpMode = useCallback(
+    async (modeId: string) => {
+      if (acpComposerSessionId) {
+        await ipc.agent.acpSetMode({ sessionId: acpComposerSessionId, modeId });
+      }
+    },
+    [acpComposerSessionId],
   );
   const diffRailState = useSyncExternalStore(
     diffRailStore.subscribe,
@@ -14833,6 +14854,8 @@ function App() {
           onCancel={() => void handleCancel()}
           onCancelAndRevert={() => void handleCancelAndRevert()}
           onCredentialProfileChange={handleCredentialProfileChange}
+          acpModes={acpComposer?.modes ?? null}
+          onAcpModeChange={acpComposer ? changeAcpMode : undefined}
           onDraftChange={setDraft}
           readPromptHistory={() => promptHistory(messages)}
           onAttachmentsChange={setDraftAttachments}

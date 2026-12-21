@@ -6,15 +6,17 @@ use super::{
 };
 pub(super) mod terminal;
 
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     env, fs,
     io::Write,
     path::{Component, Path, PathBuf},
     process::Stdio,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, RwLock,
+        mpsc, Arc, RwLock,
     },
     time::Instant,
 };
@@ -173,6 +175,80 @@ impl AcpAdapter {
     }
 }
 
+/// One mode the agent announced in session/new.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpMode {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// The modes of the agent itself (session/new `modes`), not the access that
+/// Halv applies. `revision` grows with each change, so the window keeps the
+/// newest state when a session list and an event cross.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpModes {
+    pub current_mode_id: String,
+    pub available_modes: Vec<AcpMode>,
+    pub revision: u64,
+}
+
+impl AcpModes {
+    /// None when the agent announced no modes or a current mode it did not list.
+    fn parse(value: &Value) -> Option<Self> {
+        let available_modes = value["availableModes"]
+            .as_array()?
+            .iter()
+            .filter_map(|mode| {
+                let id = mode["id"].as_str().filter(|id| !id.is_empty())?;
+                Some(AcpMode {
+                    id: id.to_owned(),
+                    name: mode["name"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or(id)
+                        .to_owned(),
+                    description: mode["description"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_owned),
+                })
+            })
+            .collect::<Vec<_>>();
+        let current_mode_id = value["currentModeId"].as_str()?.to_owned();
+        available_modes
+            .iter()
+            .any(|mode| mode.id == current_mode_id)
+            .then_some(Self {
+                current_mode_id,
+                available_modes,
+                revision: 1,
+            })
+    }
+
+    /// False when the mode is already current or the agent never listed it.
+    fn switch_to(&mut self, id: &str) -> bool {
+        if self.current_mode_id == id || !self.available_modes.iter().any(|mode| mode.id == id) {
+            return false;
+        }
+        self.current_mode_id = id.to_owned();
+        self.revision += 1;
+        true
+    }
+}
+
+/// The ids of session/set_mode requests start far above the prompt ids, so a
+/// mode change never answers for a prompt or the other way round.
+const MODE_REQUEST_IDS: u64 = 1 << 40;
+
+/// What a session/set_mode request sends back to the window that asked.
+pub(super) type ModeReply = mpsc::Receiver<Result<(), String>>;
+
 pub(super) struct State {
     pub(super) init: CodexInitState,
     cwd: PathBuf,
@@ -191,6 +267,10 @@ pub(super) struct State {
     request: u64,
     pending: bool,
     pub(super) failure: Option<String>,
+    modes: Option<AcpModes>,
+    /// session/set_mode requests waiting for the agent, by request id.
+    mode_requests: HashMap<u64, (String, mpsc::Sender<Result<(), String>>)>,
+    next_mode_request: u64,
 }
 
 impl Drop for State {
@@ -561,13 +641,49 @@ impl State {
                 };
                 out.responses.extend(reply.map(|reply| reply.to_string()));
             } else if method == "session/update"
-                && self.pending
                 && self.session.is_some()
                 && params["sessionId"].as_str() == self.session.as_deref()
             {
-                out.events
-                    .extend(session_update(&self.cwd, &params["update"]));
+                let update = &params["update"];
+                // The agent may change its own mode at any time, also between turns.
+                if update["sessionUpdate"] == "current_mode_update" {
+                    if let (Some(modes), Some(id)) =
+                        (self.modes.as_mut(), update["currentModeId"].as_str())
+                    {
+                        if modes.switch_to(id) {
+                            out.events.push(AgentEvent::AcpModesChanged {
+                                modes: modes.clone(),
+                            });
+                        }
+                    }
+                } else if self.pending {
+                    out.events.extend(session_update(&self.cwd, update));
+                }
             }
+            return Ok(());
+        }
+        if let Some((mode, reply)) = msg["id"]
+            .as_u64()
+            .and_then(|id| self.mode_requests.remove(&id))
+        {
+            let result = match msg.get("error") {
+                Some(error) => Err(error["message"]
+                    .as_str()
+                    .unwrap_or("the request failed")
+                    .to_owned()),
+                None => {
+                    if let Some(modes) = self.modes.as_mut() {
+                        if modes.switch_to(&mode) {
+                            out.events.push(AgentEvent::AcpModesChanged {
+                                modes: modes.clone(),
+                            });
+                        }
+                    }
+                    Ok(())
+                }
+            };
+            // The window may have stopped waiting; the mode still counts.
+            let _ = reply.send(result);
             return Ok(());
         }
         if !self.pending || msg["id"].as_u64() != Some(self.request) {
@@ -603,10 +719,16 @@ impl State {
                     .filter(|id| !id.is_empty())
                     .ok_or("ACP agent did not return a session ID.")?;
                 self.session = Some(id.to_owned());
+                self.modes = AcpModes::parse(&result["modes"]);
                 out.events.push(AgentEvent::SessionInit {
                     cli_session_id: id.to_owned(),
                     model: "acp".into(),
                 });
+                if let Some(modes) = &self.modes {
+                    out.events.push(AgentEvent::AcpModesChanged {
+                        modes: modes.clone(),
+                    });
+                }
             }
             _ if result["stopReason"].is_string() => out.events.push(AgentEvent::TurnCompleted {
                 usage: Default::default(),
@@ -614,6 +736,31 @@ impl State {
             _ => return Err("ACP prompt response is missing stopReason.".into()),
         }
         Ok(())
+    }
+}
+
+impl State {
+    /// The session/set_mode request for `mode`, and where its answer comes.
+    /// The current mode changes only when the agent accepts. Errors are the
+    /// reason alone; the window says that the agent did not switch.
+    pub(super) fn set_mode(&mut self, mode: &str) -> AgentSessionResult<(String, ModeReply)> {
+        if let Some(error) = &self.failure {
+            return Err(error.clone());
+        }
+        let session = self.session.as_deref().ok_or("it has not started yet")?;
+        let modes = self.modes.as_ref().ok_or("it announced no modes")?;
+        if !modes.available_modes.iter().any(|m| m.id == mode) {
+            return Err(format!("it has no mode '{mode}'"));
+        }
+        let id = MODE_REQUEST_IDS + self.next_mode_request;
+        self.next_mode_request += 1;
+        let line = json!({
+            "jsonrpc": "2.0", "id": id, "method": "session/set_mode",
+            "params": {"sessionId": session, "modeId": mode}
+        });
+        let (sender, reply) = mpsc::channel();
+        self.mode_requests.insert(id, (mode.to_owned(), sender));
+        Ok((line.to_string(), reply))
     }
 }
 
@@ -815,6 +962,9 @@ impl AgentAdapter for AcpAdapter {
             request: 1,
             pending: true,
             failure: None,
+            modes: None,
+            mode_requests: HashMap::new(),
+            next_mode_request: 0,
         })
     }
     fn parse_line(&self, state: &mut AdapterState, line: &str) -> ParsedTurn {
@@ -2401,6 +2551,176 @@ mod tests {
         );
     }
 
+    /// A state past session/new whose result carried `modes`.
+    fn session_with_modes(modes: Value) -> (AdapterState, Vec<AgentEvent>) {
+        let mut state = initial();
+        ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"#,
+        );
+        let new = json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"abc","modes":modes}});
+        let events = ADAPTER.parse_line(&mut state, &new.to_string()).events;
+        assert!(state.begin_init_flush());
+        assert_eq!(state.next_queued_message(), None);
+        (state, events)
+    }
+
+    fn mode_update(session: &str, mode: &str) -> String {
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session,"update":{"sessionUpdate":"current_mode_update","currentModeId":mode}}}).to_string()
+    }
+
+    fn set_mode(state: &mut AdapterState, mode: &str) -> AgentSessionResult<(Value, ModeReply)> {
+        let AdapterState::Acp(inner) = state else {
+            unreachable!()
+        };
+        inner
+            .set_mode(mode)
+            .map(|(line, reply)| (serde_json::from_str(&line).unwrap(), reply))
+    }
+
+    fn current_mode(events: &[AgentEvent]) -> Option<(&str, u64)> {
+        match events {
+            [AgentEvent::AcpModesChanged { modes }] => {
+                Some((modes.current_mode_id.as_str(), modes.revision))
+            }
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn session_new_modes_are_announced_and_follow_the_agent() {
+        let (mut state, events) = session_with_modes(json!({
+            "currentModeId": "ask",
+            "availableModes": [
+                {"id": "ask", "name": "Ask", "description": " Asks before changes "},
+                {"id": "code", "name": "Code"},
+                {"id": "plan"},
+                {"id": "", "name": "Nameless"}
+            ]
+        }));
+        let [AgentEvent::SessionInit { cli_session_id, .. }, AgentEvent::AcpModesChanged { modes }] =
+            &events[..]
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(cli_session_id, "abc");
+        assert_eq!(
+            serde_json::to_value(modes).unwrap(),
+            json!({"currentModeId":"ask","revision":1,"availableModes":[
+                {"id":"ask","name":"Ask","description":"Asks before changes"},
+                {"id":"code","name":"Code"},
+                {"id":"plan","name":"plan"}
+            ]})
+        );
+
+        // Between turns the agent may switch on its own.
+        let out = ADAPTER.parse_line(&mut state, &mode_update("abc", "code"));
+        assert_eq!(current_mode(&out.events), Some(("code", 2)));
+        assert!(out.responses.is_empty());
+        for line in [
+            mode_update("abc", "code"),
+            mode_update("abc", "missing"),
+            mode_update("other", "ask"),
+        ] {
+            assert_eq!(ADAPTER.parse_line(&mut state, &line), ParsedTurn::default());
+        }
+
+        // And during a turn, without ending it.
+        let start = TurnKind::Start {
+            cli_session_id: Some("abc"),
+        };
+        ADAPTER
+            .encode_user_message(&mut state, "hi", start)
+            .unwrap()
+            .unwrap();
+        let out = ADAPTER.parse_line(&mut state, &mode_update("abc", "plan"));
+        assert_eq!(current_mode(&out.events), Some(("plan", 3)));
+        let chunk = json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"abc","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"still here"}}}});
+        assert!(matches!(
+            &ADAPTER.parse_line(&mut state, &chunk.to_string()).events[..],
+            [AgentEvent::TextDelta { text }] if text == "still here"
+        ));
+    }
+
+    #[test]
+    fn set_mode_switches_only_when_the_agent_accepts() {
+        let (mut state, _) = session_with_modes(json!({
+            "currentModeId": "ask",
+            "availableModes": [{"id": "ask", "name": "Ask"}, {"id": "code", "name": "Code"}]
+        }));
+        let start = TurnKind::Start {
+            cli_session_id: Some("abc"),
+        };
+        ADAPTER
+            .encode_user_message(&mut state, "hi", start)
+            .unwrap()
+            .unwrap();
+
+        let (request, accepted) = set_mode(&mut state, "code").unwrap();
+        assert_eq!(
+            request,
+            json!({"jsonrpc":"2.0","id":MODE_REQUEST_IDS,"method":"session/set_mode","params":{"sessionId":"abc","modeId":"code"}})
+        );
+        let (second, refused) = set_mode(&mut state, "ask").unwrap();
+        assert_eq!(second["id"], MODE_REQUEST_IDS + 1);
+        assert!(accepted.try_recv().is_err());
+
+        let out = ADAPTER.parse_line(
+            &mut state,
+            &json!({"jsonrpc":"2.0","id":MODE_REQUEST_IDS,"result":{}}).to_string(),
+        );
+        assert_eq!(current_mode(&out.events), Some(("code", 2)));
+        assert_eq!(accepted.try_recv().unwrap(), Ok(()));
+
+        let out = ADAPTER.parse_line(
+            &mut state,
+            &json!({"jsonrpc":"2.0","id":MODE_REQUEST_IDS + 1,"error":{"code":-32603,"message":"locked"}})
+                .to_string(),
+        );
+        assert_eq!(out, ParsedTurn::default());
+        let error = refused.try_recv().unwrap().unwrap_err();
+        assert!(error.contains("locked"), "{error}");
+
+        // The prompt is still the one pending: a mode answer never ends it.
+        let out = ADAPTER.parse_line(
+            &mut state,
+            r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#,
+        );
+        assert!(matches!(
+            &out.events[..],
+            [AgentEvent::TurnCompleted { .. }]
+        ));
+
+        let error = set_mode(&mut state, "missing").err().unwrap();
+        assert!(error.contains("no mode 'missing'"), "{error}");
+        let out = ADAPTER.parse_line(&mut state, &mode_update("abc", "ask"));
+        assert_eq!(current_mode(&out.events), Some(("ask", 3)));
+    }
+
+    #[test]
+    fn agents_without_valid_modes_have_no_mode_selector() {
+        let before = set_mode(&mut initial(), "ask").err().unwrap();
+        assert!(before.contains("not started"), "{before}");
+        for modes in [
+            Value::Null,
+            json!({"currentModeId": "ask", "availableModes": []}),
+            json!({"currentModeId": "gone", "availableModes": [{"id": "ask", "name": "Ask"}]}),
+            json!({"availableModes": [{"id": "ask", "name": "Ask"}]}),
+        ] {
+            let (mut state, events) = session_with_modes(modes.clone());
+            assert!(
+                matches!(&events[..], [AgentEvent::SessionInit { .. }]),
+                "{modes}: {events:?}"
+            );
+            assert_eq!(
+                ADAPTER.parse_line(&mut state, &mode_update("abc", "ask")),
+                ParsedTurn::default()
+            );
+            let error = set_mode(&mut state, "ask").err().unwrap();
+            assert!(error.contains("announced no modes"), "{error}");
+        }
+    }
+
     #[cfg(unix)]
     const SCRIPT: &str = r#"
 import json, os, signal, sys
@@ -2415,8 +2735,16 @@ assert read() == dict(jsonrpc='2.0',id=1,method='initialize',params=dict(
     clientCapabilities=dict(fs=dict(readTextFile=False,writeTextFile=False),terminal=sys.argv[2]=='terminal')))
 send(id=1,result=dict(protocolVersion=1,agentCapabilities={}))
 assert read() == dict(jsonrpc='2.0',id=2,method='session/new',params=dict(cwd=os.getcwd(),mcpServers=[]))
-send(id=2,result=dict(sessionId='s'))
+modes = dict(currentModeId='ask',availableModes=[dict(id='ask',name='Ask'),dict(id='code',name='Code')])
+send(id=2,result=dict(sessionId='s',**(dict(modes=modes) if sys.argv[2]=='modes' else {})))
 assert read() == dict(jsonrpc='2.0',id=3,method='session/prompt',params=dict(sessionId='s',prompt=[dict(type='text',text='hello')]))
+if sys.argv[2]=='modes':
+    send(method='session/update',params=dict(sessionId='s',update=dict(sessionUpdate='current_mode_update',currentModeId='code')))
+    request = read()
+    assert request == dict(jsonrpc='2.0',id=request['id'],method='session/set_mode',params=dict(sessionId='s',modeId='ask')), request
+    send(id=request['id'],result={})
+    send(id=3,result=dict(stopReason='end_turn'))
+    sys.exit(0)
 if sys.argv[2]=='child':
     import subprocess
     child = subprocess.Popen(['sleep', '6'], stderr=subprocess.DEVNULL)
@@ -2488,6 +2816,7 @@ send(id=3,result=dict(stopReason='end_turn'))
                 .unwrap()
                 .is_none());
             let mut events = vec![];
+            let mut mode_replies = vec![];
             for line in BufReader::new(process.stdout.take().unwrap()).lines() {
                 let line = line.unwrap();
                 // The fixture prints the process ids that must not outlive the stop.
@@ -2557,6 +2886,17 @@ send(id=3,result=dict(stopReason='end_turn'))
                             writer.enqueue_line(&line).unwrap();
                         }
                     }
+                    // When the agent switches to "code", the window asks for "ask" back.
+                    if let AgentEvent::AcpModesChanged { modes } = &event {
+                        if modes.current_mode_id == "code" {
+                            let AdapterState::Acp(inner) = &mut state else {
+                                unreachable!()
+                            };
+                            let (line, reply) = inner.set_mode("ask").unwrap();
+                            writer.enqueue_line(&line).unwrap();
+                            mode_replies.push(reply);
+                        }
+                    }
                     events.push(event);
                 }
                 for reply in out.responses {
@@ -2565,6 +2905,9 @@ send(id=3,result=dict(stopReason='end_turn'))
             }
             let status = process.child.take().unwrap().wait().unwrap();
             stderr.join().unwrap();
+            for reply in mode_replies {
+                assert_eq!(reply.try_recv(), Ok(Ok(())));
+            }
             events.extend(exit_event(
                 &mut state,
                 status.code(),
@@ -2606,6 +2949,33 @@ send(id=3,result=dict(stopReason='end_turn'))
             AgentEvent::TextDelta{text:second},
             AgentEvent::TurnCompleted{..}
         ] if cli_session_id=="s" && declined.contains("Run tests") && declined.contains("declined") && first=="Hello" && second==" there"),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn stdio_modes_follow_the_agent_and_set_mode_round_trips() {
+        let events = drive("modes");
+        let modes = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::AcpModesChanged { modes } => {
+                    Some((modes.current_mode_id.as_str(), modes.revision))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(modes, [("ask", 1), ("code", 2), ("ask", 3)], "{events:?}");
+        assert!(
+            matches!(
+                &events[..],
+                [
+                    AgentEvent::SessionInit { .. },
+                    ..,
+                    AgentEvent::TurnCompleted { .. }
+                ]
+            ),
             "{events:?}"
         );
     }

@@ -219,3 +219,49 @@ test("a launch still refuses when the fresh lanes stay logged out", async () => 
     /signed-in subscription or saved credential profile/,
   );
 });
+
+test("ACP modes of a session the window does not know yet fetch the session list", async () => {
+  let emit: (payload: { sessionId: string; event: unknown }) => void = () => {};
+  let lists = 0;
+  let started = false;
+  const acp = { ...session("acp-chat"), agentKind: "acp" as const, mode: "gui" as const };
+  const store = new AgentSessionStore({
+    probe: () => Promise.resolve({ found: true }),
+    list: () => {
+      lists += 1;
+      return Promise.resolve(started ? [acp] : []);
+    },
+    laneOptions: () => Promise.resolve([]),
+    create: () => Promise.resolve(acp),
+    send: () => Promise.resolve(undefined),
+    kill: () => Promise.resolve(acp),
+    rename: () => Promise.resolve(acp),
+    subscribe: (listener) => {
+      emit = listener as typeof emit;
+      return Promise.resolve(() => undefined);
+    },
+    savedTotals: () => Promise.resolve([]),
+  });
+  await store.connect();
+  assert.equal(store.getSnapshot().entries.length, 0);
+  const before = lists;
+  started = true;
+  const modes = {
+    currentModeId: "ask",
+    revision: 1,
+    availableModes: [{ id: "ask", name: "Ask" }],
+  };
+  emit({ sessionId: "acp-chat", event: { type: "acpModesChanged", modes } });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(lists, before + 1);
+  assert.deepEqual(store.getSnapshot().entries[0]?.session.acpModes, modes);
+
+  // Known sessions take the event as it is, without another fetch.
+  emit({
+    sessionId: "acp-chat",
+    event: { type: "acpModesChanged", modes: { ...modes, revision: 2 } },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(lists, before + 1);
+  assert.equal(store.getSnapshot().entries[0]?.session.acpModes?.revision, 2);
+});

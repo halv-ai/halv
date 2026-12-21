@@ -1413,6 +1413,9 @@ pub struct AgentSession {
     pub savings_sources: SavingsSources,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) terminal_limit_refusal: Option<transcript_watcher::TerminalUsageLimit>,
+    /// The modes of a live ACP agent; None when it announced none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) acp_modes: Option<acp::AcpModes>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1640,6 +1643,10 @@ pub enum AgentEvent {
     },
     SavingsSourcesChanged {
         savings_sources: SavingsSources,
+    },
+    /// The modes an ACP agent announced, or its current mode changed.
+    AcpModesChanged {
+        modes: acp::AcpModes,
     },
     SessionExited {
         code: Option<i32>,
@@ -3789,6 +3796,9 @@ impl ManagedAgentSession {
                     record.status = "waiting_input".to_string();
                     persist_session = true;
                 }
+                AgentEvent::AcpModesChanged { modes } => {
+                    record.acp_modes = Some(modes.clone());
+                }
                 AgentEvent::PermissionResolved { .. } => {
                     if self
                         .adapter_state
@@ -4854,6 +4864,7 @@ fn rehydrated_agent_session_record(
             last_active_at: row.last_active_at.clone(),
             exit_code: row.exit_code,
             terminal_limit_refusal: None,
+            acp_modes: None,
             savings_sources: SavingsSources::from_paths(
                 &savings_paths.rtk,
                 &savings_paths.crux,
@@ -6404,6 +6415,7 @@ impl AgentSessionManager {
             last_active_at: now,
             exit_code: None,
             terminal_limit_refusal: None,
+            acp_modes: None,
             savings_sources: SavingsSources::from_paths(
                 &rtk_source_path,
                 &crux_source_path,
@@ -6729,6 +6741,22 @@ impl AgentSessionManager {
         approve: bool,
     ) -> AgentSessionResult<()> {
         self.get(id)?.respond_permission(app, request_id, approve)
+    }
+
+    /// Asks the ACP agent of a session to switch to one of its modes. The
+    /// receiver gets the answer of the agent.
+    pub fn acp_set_mode(&self, id: &str, mode: &str) -> AgentSessionResult<acp::ModeReply> {
+        let session = self.get(id)?;
+        let (line, reply) = match &mut *session
+            .adapter_state
+            .lock()
+            .expect("agent adapter state lock poisoned")
+        {
+            AdapterState::Acp(state) => state.set_mode(mode)?,
+            _ => return Err("only ACP agents have modes".into()),
+        };
+        session.write_protocol_line(&line)?;
+        Ok(reply)
     }
 
     pub fn kill(
@@ -7226,6 +7254,7 @@ fn external_session_record(input: ExternalSessionRecordInput<'_>) -> AgentSessio
         last_active_at: stamp,
         exit_code: None,
         terminal_limit_refusal: None,
+        acp_modes: None,
         savings_sources: input.savings_sources,
     }
 }
@@ -10122,6 +10151,29 @@ pub fn agent_session_respond_permission(
     manager.respond_permission(&app, &session_id, &request_id, approve)
 }
 
+/// How long the window waits for an ACP agent to answer session/set_mode.
+const ACP_SET_MODE_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[tauri::command]
+pub async fn agent_acp_set_mode(
+    webview: tauri::Webview,
+    manager: tauri::State<'_, AgentSessionManager>,
+    session_id: String,
+    mode_id: String,
+) -> AgentSessionResult<()> {
+    if webview.label() != "main" {
+        return Err("only the main Halv window can change it".into());
+    }
+    let reply = manager.acp_set_mode(&session_id, &mode_id)?;
+    tauri::async_runtime::spawn_blocking(move || match reply.recv_timeout(ACP_SET_MODE_TIMEOUT) {
+        Ok(result) => result,
+        Err(mpsc::RecvTimeoutError::Timeout) => Err("it did not answer within 10 seconds".into()),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err("it stopped before it answered".into()),
+    })
+    .await
+    .map_err(|error| format!("failed to switch the ACP agent mode: {error}"))?
+}
+
 // A kill closes the session terminal, which can wait seconds for the process
 // to exit. The wait runs on a blocking thread, not on the app main thread.
 #[tauri::command]
@@ -10517,6 +10569,7 @@ mod tests {
             last_active_at: "2026-12-03T12:00:00Z".to_string(),
             exit_code: None,
             terminal_limit_refusal: None,
+            acp_modes: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Missing,
                 crux: SavingsSourceState::Missing,
@@ -13846,6 +13899,7 @@ mod tests {
             last_active_at: "2026-12-14T12:01:00Z".to_string(),
             exit_code: None,
             terminal_limit_refusal: None,
+            acp_modes: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Missing,
                 crux: SavingsSourceState::Missing,
@@ -13924,6 +13978,7 @@ mod tests {
             last_active_at: "2026-10-15T12:01:00Z".to_string(),
             exit_code: None,
             terminal_limit_refusal: None,
+            acp_modes: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Missing,
                 crux: SavingsSourceState::Missing,
@@ -14879,6 +14934,7 @@ mod tests {
             last_active_at: "2026-08-16T12:01:00Z".to_string(),
             exit_code: None,
             terminal_limit_refusal: None,
+            acp_modes: None,
             savings_sources: SavingsSources {
                 rtk: SavingsSourceState::Present,
                 crux: SavingsSourceState::Missing,
@@ -14918,6 +14974,24 @@ mod tests {
         assert_eq!(event["savingsSources"]["rtk"], "present");
         assert_eq!(event["savingsSources"]["crux"], "present");
         assert_eq!(event["savingsSources"]["proxy"], false);
+        assert!(snapshot.get("acpModes").is_none());
+
+        let event = serde_json::to_value(AgentEvent::AcpModesChanged {
+            modes: acp::AcpModes {
+                current_mode_id: "ask".into(),
+                available_modes: vec![acp::AcpMode {
+                    id: "ask".into(),
+                    name: "Ask".into(),
+                    description: None,
+                }],
+                revision: 2,
+            },
+        })
+        .expect("ACP modes event should serialize");
+        assert_eq!(
+            event,
+            serde_json::json!({"type":"acpModesChanged","modes":{"currentModeId":"ask","availableModes":[{"id":"ask","name":"Ask"}],"revision":2}})
+        );
     }
 
     #[test]

@@ -16,6 +16,8 @@ test("ACP points to Settings until configured, then streams an answer and declin
   await (await showChoice(page)).click();
   await expect(page.getByText("Set the ACP agent command in Settings → AI connections.")).toBeVisible();
   await answerInAcpChat(page);
+  // An agent that announced no modes gets no mode selector.
+  await expect(page.locator("[data-acp-mode]")).toHaveCount(0);
 
   const error = "ACP agent exited with status 7.";
   await page.evaluate((message) => {
@@ -78,6 +80,82 @@ test("a command the ACP agent runs shows its output, time and exit code", async 
   });
   await expect(killed.locator("[data-tool-interrupted]")).toHaveText("interrompido");
   await killed.screenshot({ path: testInfo.outputPath("acp-command-card-interrupted-pt-BR.png") });
+});
+
+type AcpModesWindow = typeof window & {
+  __harnessAcpModes?: unknown;
+  __harnessAcpAgentMode?: (modeId: string) => void;
+  __harnessAcpSetModeError?: string;
+};
+
+test("the ACP agent's own modes show in the composer, switch, and follow the agent", async ({ page }, testInfo) => {
+  await openAcpChoice(page, true);
+  await page.evaluate(() => {
+    (window as AcpModesWindow).__harnessAcpModes = {
+      currentModeId: "ask",
+      revision: 1,
+      availableModes: [
+        { id: "ask", name: "Ask", description: "Asks before it edits a file or runs a command." },
+        { id: "code", name: "Code", description: "Edits files and runs commands without asking." },
+        { id: "architect", name: "Architect", description: "Plans the change without touching files." },
+      ],
+    };
+  });
+  const access = page.locator("[data-access-mode]");
+  const accessBefore = await access.count() ? await access.first().getAttribute("data-access-mode") : null;
+  await answerInAcpChat(page);
+
+  const control = page.getByRole("button", { name: "The agent's own mode: Ask", exact: true });
+  await expect(control).toBeVisible();
+  await control.click();
+  const menu = page.getByRole("listbox", { name: "Modes of the ACP agent" });
+  await expect(menu.getByRole("option")).toHaveCount(3);
+  await expect(menu.getByRole("option", { name: /^Ask/ })).toHaveAttribute("aria-selected", "true");
+  await expect(menu).toContainText("Plans the change without touching files.");
+  const composer = page.locator(".chat-composer").first();
+  const shot = async (name: string) => {
+    const box = (await composer.boundingBox())!;
+    await page.screenshot({
+      path: testInfo.outputPath(name),
+      clip: { x: box.x, y: Math.max(0, box.y - 230), width: box.width, height: box.height + 230 },
+    });
+  };
+  await shot("acp-modes-menu-en.png");
+
+  // Switching sends session/set_mode; the composer follows the agent's answer.
+  await menu.getByRole("option", { name: /^Code/ }).click();
+  await expect(page.getByRole("button", { name: "The agent's own mode: Code", exact: true })).toBeVisible();
+
+  // The agent may switch on its own (current_mode_update).
+  await page.evaluate(() => (window as AcpModesWindow).__harnessAcpAgentMode?.("architect"));
+  const architect = page.getByRole("button", { name: "The agent's own mode: Architect", exact: true });
+  await expect(architect).toBeVisible();
+
+  // A refusal keeps the current mode and says why.
+  await page.evaluate(() => {
+    (window as AcpModesWindow).__harnessAcpSetModeError = "the mode is locked during a review";
+  });
+  await architect.click();
+  await menu.getByRole("option", { name: /^Ask/ }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "The ACP agent did not switch modes: the mode is locked during a review",
+  );
+  await expect(architect).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss error" }).click();
+
+  // The agent's mode never changes the access Halv applies.
+  expect(await access.count() ? await access.first().getAttribute("data-access-mode") : null).toBe(accessBefore);
+  await shot("acp-modes-composer-en.png");
+
+  await page.evaluate(async () => {
+    const path = "/src/i18n/runtime.tsx";
+    const { setActiveLocale } = await import(path) as typeof import("../../src/i18n/runtime.tsx");
+    setActiveLocale("pt-BR");
+  });
+  const translated = page.getByRole("button", { name: "Modo do próprio agente: Architect", exact: true });
+  await translated.click();
+  await expect(page.getByRole("listbox", { name: "Modos do agente ACP" })).toBeVisible();
+  await shot("acp-modes-menu-pt-BR.png");
 });
 
 test("the tool calls, plan and thoughts of an ACP agent show in its turn and update in place", async ({ page }, testInfo) => {
