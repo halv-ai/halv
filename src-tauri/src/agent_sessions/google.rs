@@ -742,12 +742,15 @@ fn is_antigravity_slug(model: &str) -> bool {
 }
 
 const ANTIGRAVITY_MODELS_TIMEOUT: Duration = Duration::from_secs(3);
+// A cold agy start can take longer than `agy models` does once it is warm.
+const ANTIGRAVITY_HELP_TIMEOUT: Duration = Duration::from_secs(6);
+const ANTIGRAVITY_HELP_ATTEMPTS: usize = 2;
 const ANTIGRAVITY_MODELS_TTL: Duration = Duration::from_secs(5 * 60);
 const ANTIGRAVITY_MODELS_MAX_BYTES: u64 = 256 * 1024;
 
 static ANTIGRAVITY_MODELS: SharedCheck<FileFingerprint, Option<Arc<HashSet<String>>>> =
     SharedCheck::new(ANTIGRAVITY_MODELS_TTL);
-static ANTIGRAVITY_SETTINGS_FLAG: SharedCheck<FileFingerprint, bool> =
+static ANTIGRAVITY_SETTINGS_FLAG: SharedCheck<FileFingerprint, Option<bool>> =
     SharedCheck::new(ANTIGRAVITY_MODELS_TTL);
 
 /// The model slugs that `agy models` lists, or `None` when it fails or is slow.
@@ -766,11 +769,23 @@ fn list_antigravity_models(binary: &Path, timeout: Duration) -> Option<HashSet<S
 /// Whether `agy --help` lists `--settings`, the per-session settings
 /// override that carries the title command of a Halv pane. An agy without it
 /// exits on the unknown flag, so the launch leaves the flag out.
+///
+/// Only a completed check is remembered. A failed or slow run says nothing
+/// about the flag, and remembering it would drop the conversation id of every
+/// pane for the next 5 minutes.
 fn antigravity_accepts_settings(binary: &Path) -> bool {
-    ANTIGRAVITY_SETTINGS_FLAG.get(file_fingerprint(binary), || {
-        run_antigravity(binary, "--help", ANTIGRAVITY_MODELS_TIMEOUT)
-            .is_some_and(|text| help_lists_settings_flag(&text))
-    })
+    ANTIGRAVITY_SETTINGS_FLAG
+        .get_keeping(
+            file_fingerprint(binary),
+            || {
+                (0..ANTIGRAVITY_HELP_ATTEMPTS).find_map(|_| {
+                    run_antigravity(binary, "--help", ANTIGRAVITY_HELP_TIMEOUT)
+                        .map(|text| help_lists_settings_flag(&text))
+                })
+            },
+            Option::is_some,
+        )
+        .unwrap_or(false)
 }
 
 fn help_lists_settings_flag(text: &str) -> bool {
@@ -779,12 +794,24 @@ fn help_lists_settings_flag(text: &str) -> bool {
         .any(|word| word == "--settings")
 }
 
+/// The directory agy runs its checks in. The temporary directory can be
+/// missing, and a spawn in a missing directory fails before agy starts.
+fn antigravity_working_directory() -> PathBuf {
+    let temporary = env::temp_dir();
+    if temporary.is_dir() {
+        return temporary;
+    }
+    home_directory()
+        .filter(|home| home.is_dir())
+        .unwrap_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR_STR))
+}
+
 /// The stdout of `agy <argument>`, or `None` when it fails or is slow.
 fn run_antigravity(binary: &Path, argument: &str, timeout: Duration) -> Option<String> {
     let mut command = Command::new(binary);
     command
         .arg(argument)
-        .current_dir(env::temp_dir())
+        .current_dir(antigravity_working_directory())
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1837,6 +1864,61 @@ printf 'gemini-helium\ngemini-4-neon\n'"#,
             None
         );
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    fn agy_failing_help_times(directory: &TestDirectory, failures: usize) -> PathBuf {
+        let counter = directory.path.join("help-runs");
+        fake_agy(
+            directory,
+            &format!(
+                r#"[ "$1" = --help ] || exit 2
+runs=$(cat '{counter}' 2>/dev/null || echo 0)
+echo $((runs + 1)) > '{counter}'
+[ "$runs" -ge {failures} ] || exit 1
+echo '  --settings string   Override settings'"#,
+                counter = counter.display(),
+            ),
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_help_check_retries_a_failed_run() {
+        let directory = TestDirectory::new("agy-help-retry");
+        let program = agy_failing_help_times(&directory, 1);
+        assert!(antigravity_accepts_settings(&program));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_help_check_does_not_remember_a_failure() {
+        let directory = TestDirectory::new("agy-help-failure");
+        let program = agy_failing_help_times(&directory, ANTIGRAVITY_HELP_ATTEMPTS);
+        assert!(!antigravity_accepts_settings(&program));
+        assert!(antigravity_accepts_settings(&program));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_help_check_remembers_a_completed_answer() {
+        let directory = TestDirectory::new("agy-help-answer");
+        let counter = directory.path.join("help-runs");
+        let program = fake_agy(
+            &directory,
+            &format!(
+                "echo run >> '{counter}'\necho '  --model string   A model'",
+                counter = counter.display()
+            ),
+        );
+        assert!(!antigravity_accepts_settings(&program));
+        assert!(!antigravity_accepts_settings(&program));
+        assert_eq!(fs::read_to_string(counter).unwrap().lines().count(), 1);
+    }
+
+    #[test]
+    fn agy_checks_run_in_a_directory_that_exists() {
+        assert!(antigravity_working_directory().is_dir());
     }
 
     #[test]
