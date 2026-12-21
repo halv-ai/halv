@@ -5292,8 +5292,9 @@ impl AgentSessionManager {
     fn reserve_title(
         &self,
         app: &AppHandle,
+        storage: &Storage,
         kind: AgentKind,
-    ) -> (String, std::sync::MutexGuard<'_, ()>) {
+    ) -> AgentSessionResult<(String, std::sync::MutexGuard<'_, ()>)> {
         let guard = self
             .title_registration
             .lock()
@@ -5302,10 +5303,20 @@ impl AgentSessionManager {
             .try_state::<TerminalManager>()
             .map(|terminals| terminals.saved_titles())
             .unwrap_or_default();
-        (self.next_default_title(kind, saved), guard)
+        Ok((self.next_default_title(kind, saved, storage)?, guard))
     }
 
-    fn next_default_title(&self, agent_kind: AgentKind, mut used: HashSet<String>) -> String {
+    fn next_default_title(
+        &self,
+        agent_kind: AgentKind,
+        mut used: HashSet<String>,
+        storage: &Storage,
+    ) -> AgentSessionResult<String> {
+        used.extend(
+            storage
+                .manual_tab_titles()
+                .map_err(|error| format!("failed to read tab titles: {error}"))?,
+        );
         let sessions = self.sessions.lock().expect("agent sessions lock poisoned");
         for session in sessions.values() {
             let record = session
@@ -5337,10 +5348,10 @@ impl AgentSessionManager {
             AgentKind::Kimi => "Kimi",
             AgentKind::Zai => "GLM",
         };
-        (1..=used.len() + 1)
+        Ok((1..=used.len() + 1)
             .map(|number| format!("{label} {number}"))
             .find(|title| !used.contains(title))
-            .expect("one more candidate than occupied titles")
+            .expect("one more candidate than occupied titles"))
     }
 
     fn get(&self, id: &str) -> AgentSessionResult<Arc<ManagedAgentSession>> {
@@ -6626,7 +6637,7 @@ impl AgentSessionManager {
             &mut adapter_state,
         )?;
         let AdapterProcess {
-            child,
+            mut child,
             stdin,
             stdout,
             stderr,
@@ -6642,7 +6653,14 @@ impl AgentSessionManager {
             .is_some_and(SessionProxyContext::routed)
             && lane.uses_proxy(agent_kind, false);
         let rtk_instruction = adapter.uses_rtk_instruction();
-        let (default_title, title_guard) = self.reserve_title(&app, agent_kind);
+        let (default_title, title_guard) = self
+            .reserve_title(&app, storage, agent_kind)
+            .inspect_err(|_| {
+                if let Some(child) = child.as_mut() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            })?;
         let session = AgentSession {
             id: session_id.clone(),
             agent_kind,
@@ -6836,7 +6854,7 @@ impl AgentSessionManager {
                     && lane_kind == SessionLaneKind::ClaudeSubscription
             })
             .and_then(|account| account.id.clone());
-        let (default_title, title_guard) = self.reserve_title(&app, agent_kind);
+        let (default_title, title_guard) = self.reserve_title(&app, storage, agent_kind)?;
         let managed = Arc::new(ManagedAgentSession {
             terminal_limit: Mutex::new(None),
             codex_limit_resume: std::sync::OnceLock::new(),
@@ -10619,7 +10637,13 @@ mod tests {
     #[test]
     fn closing_the_first_antigravity_tab_frees_only_its_number() {
         let manager = AgentSessionManager::default();
-        let next = || manager.next_default_title(AgentKind::Antigravity, HashSet::new());
+        let root = std::env::temp_dir().join(new_uuid_v4());
+        let storage = Storage::open(root.join("chat.sqlite3")).unwrap();
+        let next = || {
+            manager
+                .next_default_title(AgentKind::Antigravity, HashSet::new(), &storage)
+                .unwrap()
+        };
         let open = |id: &str| {
             let mut record = external_fixture(SystemTime::now());
             record.id = id.to_owned();
@@ -10655,9 +10679,107 @@ mod tests {
             Some("Antigravity 3")
         );
         assert_eq!(
-            manager.next_default_title(AgentKind::Gemini, HashSet::new()),
+            manager
+                .next_default_title(AgentKind::Gemini, HashSet::new(), &storage)
+                .unwrap(),
             "Gemini 1"
         );
+        drop(storage);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn renamed_antigravity_tab_reserves_its_title_before_and_after_restart() {
+        use crate::workspace_tabs::{TabRow, TabsOp};
+        use std::sync::atomic::AtomicU64;
+        let root = std::env::temp_dir().join(new_uuid_v4());
+        let path = root.join("chat.sqlite3");
+        let storage = Storage::open(&path).unwrap();
+        let project = storage
+            .upsert_project("repo", root.to_str().unwrap())
+            .unwrap();
+        let id = storage
+            .set_conversation_goal(None, None, None, Some(project.id))
+            .unwrap()
+            .id;
+        let key = format!("conversation:{id}");
+        let rev = AtomicU64::new(0);
+        storage
+            .workspace_tabs_apply(
+                &[TabsOp::InsertTab {
+                    row: TabRow {
+                        key: key.clone(),
+                        conversation_id: Some(id.clone()),
+                        shell_workspace_id: None,
+                        custom_title: None,
+                        default_title: None,
+                        position: 0,
+                        created_at: 1,
+                        activated_at: None,
+                    },
+                }],
+                &rev,
+            )
+            .unwrap();
+        let manager = AgentSessionManager::default();
+        let mut record = external_fixture(SystemTime::now());
+        record.agent_kind = AgentKind::Antigravity;
+        record.conversation_id = Some(id.clone());
+        record.default_title = "Antigravity 1".into();
+        let session = build_rehydrated_managed_session(
+            record,
+            SessionLane::Custom { env: Vec::new() },
+            SessionSavingsPaths::from_paths("pane-1", None, None),
+            manager.active_sessions.clone(),
+            None,
+        );
+        manager
+            .sessions
+            .lock()
+            .unwrap()
+            .insert("pane-1".into(), session);
+        let kind = AgentKind::Antigravity;
+        assert_eq!(
+            manager
+                .next_default_title(kind, HashSet::new(), &storage)
+                .unwrap(),
+            "Antigravity 2"
+        );
+        storage
+            .set_conversation_title(&id, "Antigravity 2")
+            .unwrap();
+        assert_eq!(
+            manager
+                .next_default_title(kind, HashSet::new(), &storage)
+                .unwrap(),
+            "Antigravity 3"
+        );
+        drop(manager);
+        drop(storage);
+
+        let reopened = Storage::open(&path).unwrap();
+        reopened.workspace_tabs_gc().unwrap();
+        let manager = AgentSessionManager::default();
+        let next = || {
+            manager
+                .next_default_title(kind, HashSet::from(["Antigravity 1".to_owned()]), &reopened)
+                .unwrap()
+        };
+        assert_eq!(next(), "Antigravity 3");
+        assert_eq!(reopened.manual_tab_titles().unwrap(), ["Antigravity 2"]);
+        reopened
+            .set_conversation_title(&id, "Antigravity 4")
+            .unwrap();
+        assert_eq!(next(), "Antigravity 2");
+        reopened
+            .set_conversation_title(&id, "Antigravity 2")
+            .unwrap();
+        reopened
+            .workspace_tabs_apply(&[TabsOp::DeleteTab { key }], &rev)
+            .unwrap();
+        assert_eq!(next(), "Antigravity 2");
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

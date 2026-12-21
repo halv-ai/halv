@@ -838,6 +838,20 @@ export class FixtureTransport implements Transport {
     const pullRequest = this.pullRequests.get(this.shipRootFor(args));
     return pullRequest ? clonePullRequest(pullRequest) : null;
   }
+  // Mirror the native allocator for the Antigravity tab and restart fixtures.
+  private nextAntigravityTitle(): string {
+    const used = new Set(this.agentSessions.map((session) => session.defaultTitle));
+    const open = new Set(this.workspaceTabs.snapshot().rows.map((row) => row.conversationId));
+    for (const conversation of this.state.conversations) {
+      if (!open.has(conversation.id)) continue;
+      if (conversation.titleSource === "manual") used.add(conversation.title);
+      if (conversation.agentTitle) used.add(conversation.agentTitle);
+    }
+    let number = 1;
+    while (used.has(`Antigravity ${number}`)) number++;
+    return `Antigravity ${number}`;
+  }
+
   private readonly workspaceTabs = createFixtureWorkspaceTabs(() =>
     tabFacts({
       conversations: this.state.conversations,
@@ -982,6 +996,8 @@ export class FixtureTransport implements Transport {
       : (window as HarnessTerminalRestartWindow).__harnessTerminalRestart;
     if (terminalRestart) {
       state.conversations.push(clone(terminalRestart.conversation));
+      const restored = /^audit-live-(\d+)$/.exec(terminalRestart.conversation.id);
+      if (restored) state.nextConversation = Math.max(state.nextConversation, Number(restored[1]) + 1);
       if (terminalRestart.live) {
         this.agentSessions.push(clone(terminalRestart.live.agent));
         this.terminalSessions.push(clone(terminalRestart.live.terminal));
@@ -3509,6 +3525,7 @@ export class FixtureTransport implements Transport {
             prompt: args.initialPrompt,
           });
         }
+        if (agentKind === "antigravity") session.defaultTitle = this.nextAntigravityTitle();
         applyHarnessTitleState(session, args.titleState as AgentSessionTitleState | undefined);
         if (pinnedAccountId) {
           this.claudePanePins.set(session.id, pinnedAccountId);
