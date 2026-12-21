@@ -6380,7 +6380,13 @@ function App() {
     );
     const clearChatError = captureChatError(conversationId);
     const startsNavigation = options.navigationGeneration === undefined;
-    if (startsNavigation && conversationId !== currentConversationIdRef.current) setDotOpen(false);
+    if (startsNavigation && conversationId !== currentConversationIdRef.current) {
+      setDotOpen(false);
+      // The stored access of the conversation can change outside this view
+      // (a read-only pin, another window). The composer shows the one the
+      // backend applies, so opening it reads the summary again.
+      void loadConversations().catch(() => undefined);
+    }
     pendingConversationLoadRef.current = conversationId;
     const navigationGeneration =
       options.navigationGeneration ?? beginNavigation();

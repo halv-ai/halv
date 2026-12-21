@@ -2371,6 +2371,7 @@
   "idle": "待機中",
   "inherited · {name}": "inherited · {name}",
   "installed": "installed",
+  "interrupted": "中断",
   "invalid": "無効なキー",
   "isolated worktree · continues conversation": "isolated worktree · continues conversation",
   "isolated worktree · new conversation each run": "isolated worktree · new conversation each run",

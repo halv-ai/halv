@@ -54,13 +54,20 @@ test("keeps guided tour agent mode within approval-prompt policies", () => {
   }
 });
 
-test("defaults to Auto and caps unsafe global defaults for untrusted projects", () => {
-  assert.equal(effectivePolicy(null, "skip_all", "untrusted"), "on_request");
-  assert.equal(effectivePolicy(null, "never", null), "on_request");
+test("follows the backend for projects without a stored policy", () => {
+  // Trusted projects take the global default, else Auto.
   assert.equal(effectivePolicy(null, "skip_all", "trusted"), "skip_all");
   assert.equal(effectivePolicy(null, null, "trusted"), "on_request");
-  assert.equal(effectivePolicy(null, null, "untrusted"), "on_request");
-  assert.equal(effectivePolicy(null, "ask", "untrusted"), "ask");
+  // Untrusted projects and projects whose trust was never set run in Ask,
+  // as the backend applies it: never Auto or a looser default.
+  for (const trust of ["untrusted", null] as const) {
+    assert.equal(effectivePolicy(null, null, trust), "ask");
+    assert.equal(effectivePolicy(null, "on_request", trust), "ask");
+    assert.equal(effectivePolicy(null, "skip_all", trust), "ask");
+    assert.equal(effectivePolicy(null, "never", trust), "ask");
+    assert.equal(effectivePolicy(null, "ask", trust), "ask");
+    assert.equal(effectivePolicy(null, "read_only", trust), "read_only");
+  }
 });
 
 test("keeps stored approval policies above trust and global defaults", () => {

@@ -2371,6 +2371,7 @@
   "idle": "ocioso",
   "inherited · {name}": "inherited · {name}",
   "installed": "installed",
+  "interrupted": "interrompido",
   "invalid": "inválido",
   "isolated worktree · continues conversation": "isolated worktree · continues conversation",
   "isolated worktree · new conversation each run": "isolated worktree · new conversation each run",

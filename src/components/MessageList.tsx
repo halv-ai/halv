@@ -1945,6 +1945,15 @@ function toolCallFailed(toolCall: ToolCallUi) {
   return failedStatus || (toolCall.exitCode != null && toolCall.exitCode !== 0);
 }
 
+// A command stopped by a signal (a kill, Stop, a flag turned off) did not
+// fail on its own; the card says so instead of leaving only the ×.
+function toolCallInterrupted(toolCall: ToolCallUi) {
+  const status = toolCall.status.toLowerCase();
+  return ["interrupted", "cancelled", "canceled"].some((value) =>
+    status.includes(value),
+  );
+}
+
 function ToolCallCard({
   streaming,
   toolCall,
@@ -1994,6 +2003,14 @@ function ToolCallCard({
         {toolCall.exitCode ? (
           <span className="shrink-0 font-mono text-meta text-danger">
             {t("exit {exitCode}", { exitCode: toolCall.exitCode })}
+          </span>
+        ) : null}
+        {toolCallInterrupted(toolCall) ? (
+          <span
+            className="shrink-0 font-mono text-meta text-danger"
+            data-tool-interrupted=""
+          >
+            {t("interrupted")}
           </span>
         ) : null}
         <CommandTime

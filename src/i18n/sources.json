@@ -2396,6 +2396,7 @@
   "idle",
   "inherited · {name}",
   "installed",
+  "interrupted",
   "invalid",
   "isolated worktree · continues conversation",
   "isolated worktree · new conversation each run",
