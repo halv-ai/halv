@@ -1,4 +1,4 @@
-import type { AppPreferences, BriefSharing } from "./types.ts";
+import type { AppPreferences, BriefSharing, RemoteAttentionKinds } from "./types.ts";
 
 /**
  * The saved answer to the task brief question (ADR 0023). A missing key, a
@@ -16,6 +16,22 @@ export function dotShortcutVisible(
   preferences: Partial<Pick<AppPreferences, "showDotShortcut">> | null | undefined,
 ): boolean {
   return preferences?.showDotShortcut === true;
+}
+
+/**
+ * The mobile notification switches. A missing preferences object, a missing
+ * key, or a damaged value reads on, like the native default.
+ */
+export function remoteAttentionKinds(value: unknown): RemoteAttentionKinds {
+  const kinds =
+    typeof value === "object" && value !== null
+      ? (value as Partial<Record<keyof RemoteAttentionKinds, unknown>>)
+      : {};
+  return {
+    approvalsAndQuestions: kinds.approvalsAndQuestions !== false,
+    finishedTurns: kinds.finishedTurns !== false,
+    failedTurns: kinds.failedTurns !== false,
+  };
 }
 
 export type SubagentConcurrencyParseResult =

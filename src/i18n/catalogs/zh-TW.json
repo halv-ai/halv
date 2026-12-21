@@ -2709,5 +2709,15 @@
   "The app theme follows Light, Dark or System in Settings.": "應用程式主題依照設定中的淺色、深色或系統。",
   "The palette of this project is not available. The project uses the app theme.": "此專案的配色無法使用。專案使用應用程式主題。",
   "Turn project themes on or off.": "開啟或關閉依專案設定的主題。",
-  "Use the app theme": "使用應用程式主題"
+  "Use the app theme": "使用應用程式主題",
+  "Phone notifications": "手機通知",
+  "Choose which alerts Halv sends to your paired phones.": "選擇 Halv 要傳送到已配對手機的提醒。",
+  "Approvals and questions": "核准與提問",
+  "An agent needs your approval or asks you something.": "有代理需要你的核准或向你提問。",
+  "Finished turns": "已完成的回合",
+  "An agent finished its turn.": "代理已完成這一回合。",
+  "Failed turns": "失敗的回合",
+  "An agent's turn ended with an error.": "代理的這一回合因錯誤而結束。",
+  "Halv could not load the phone notifications.": "Halv 無法載入手機通知設定。",
+  "Halv could not save the phone notifications: {error}": "Halv 無法儲存手機通知設定：{error}"
 }

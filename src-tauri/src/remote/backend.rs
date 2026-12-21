@@ -21,7 +21,8 @@ use halv_remote::rpc::{AgentStatus, AttentionRequested, HostInfo, Pane, PaneKind
 use tokio::sync::{broadcast, mpsc};
 
 use super::agent_bridge::remote_status;
-use super::attention::{notification, Attention};
+use super::attention::{allowed, notification, Attention};
+use super::gateway::RemoteSettings;
 use crate::agent_status::AgentStatusEntry;
 use crate::terminal::{
     RemoteRing, TerminalManager, TerminalSession, TerminalTap, TerminalTapEvent,
@@ -218,6 +219,8 @@ pub(crate) struct GatewayBackend {
     terminals: Arc<dyn TerminalSource>,
     agent_status: Arc<dyn AgentStatusSource>,
     attention_enabled: Arc<AtomicBool>,
+    /// Holds the kinds of notifications that the user wants on the phone.
+    settings: Arc<dyn RemoteSettings>,
     attention: broadcast::Sender<AttentionRequested>,
     removed: mpsc::UnboundedSender<String>,
     conversations: Arc<dyn ConversationActivity>,
@@ -234,6 +237,7 @@ impl GatewayBackend {
         terminals: Arc<dyn TerminalSource>,
         agent_status: Arc<dyn AgentStatusSource>,
         attention_enabled: Arc<AtomicBool>,
+        settings: Arc<dyn RemoteSettings>,
         conversations: Arc<dyn ConversationActivity>,
         host_info: HostInfo,
     ) -> Arc<GatewayBackend> {
@@ -242,6 +246,7 @@ impl GatewayBackend {
         let (removed, removals) = mpsc::unbounded_channel();
         let backend = Arc::new(GatewayBackend {
             attention_enabled,
+            settings,
             attention: broadcast::channel(64).0,
             removed,
             terminals,
@@ -262,19 +267,29 @@ impl GatewayBackend {
     fn send_due_attention(&self, attention: &mut Attention) {
         let entries = self.agent_status.snapshot();
         for entry in attention.due(Instant::now(), &entries) {
-            if !self.attention_enabled() || self.attention.receiver_count() == 0 {
-                continue;
-            }
             if let Some(pane) = self.terminals.find_session(&entry.session_id) {
-                let request = notification(
+                self.broadcast_attention(notification(
                     entry,
                     pane.agent_kind.as_deref().unwrap_or_default(),
                     &pane_title(&pane),
                     halv_remote::unix_time_ms(),
-                );
-                let _ = self.attention.send(request);
+                ));
             }
         }
+    }
+
+    /// Sends one notification to the connected phones. Every source of
+    /// `attention.requested` goes through here, so `mobileAttention` and the
+    /// kinds that the user turned off in Settings > Mobile apply to all of them.
+    /// Both are read now, so a change applies without a reconnect.
+    fn broadcast_attention(&self, request: AttentionRequested) {
+        if !self.attention_enabled()
+            || self.attention.receiver_count() == 0
+            || !allowed(&self.settings.attention_kinds(), &request.kind)
+        {
+            return;
+        }
+        let _ = self.attention.send(request);
     }
 
     /// Returns a tap that forwards terminal events to this backend.
@@ -545,6 +560,8 @@ impl HostBackend for GatewayBackend {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::preferences::RemoteAttentionKinds;
+    use halv_remote::rpc::AttentionKind;
     use halv_supervisor::ScrollbackRing;
 
     /// A fake `TerminalManager`: sessions with a real scrollback ring.
@@ -700,10 +717,37 @@ pub(crate) mod tests {
             terminals.clone(),
             Arc::new(NoAgentStatus),
             Arc::new(AtomicBool::new(false)),
+            Arc::new(KindSettings::default()),
             activity.clone(),
             host_info(),
         );
         (backend, activity)
+    }
+
+    /// Settings that hold only the notification kinds. The test changes them live.
+    #[derive(Default)]
+    pub(crate) struct KindSettings(pub(crate) Mutex<RemoteAttentionKinds>);
+
+    impl RemoteSettings for KindSettings {
+        fn enabled(&self) -> bool {
+            true
+        }
+
+        fn relay_url(&self) -> Option<String> {
+            None
+        }
+
+        fn set_enabled(&self, _enabled: bool) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn set_relay_url(&self, _relay_url: Option<String>) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn attention_kinds(&self) -> RemoteAttentionKinds {
+            *self.0.lock().unwrap()
+        }
     }
 
     fn host_info() -> HostInfo {
@@ -715,7 +759,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn due_attention_checks_the_live_flag_before_broadcast() {
+    fn due_attention_checks_the_live_flag_and_kinds_before_broadcast() {
         use crate::agent_status::{AgentStatus, StatusSource};
 
         struct Status(Mutex<AgentStatusEntry>);
@@ -749,10 +793,12 @@ pub(crate) mod tests {
             stop_failure: None,
         })));
         let enabled = Arc::new(AtomicBool::new(false));
+        let settings = Arc::new(KindSettings::default());
         let backend = GatewayBackend::new(
             terminals,
             status.clone(),
             enabled.clone(),
+            settings.clone(),
             Arc::new(RecordingActivity::default()),
             host_info(),
         );
@@ -778,6 +824,55 @@ pub(crate) mod tests {
         status.0.lock().unwrap().wait_seq += 1;
         send_due();
         assert_eq!(receiver.try_recv().unwrap().session, "pane");
+
+        // The same subscription follows the switches: no reconnect.
+        let set_kinds = |approvals_and_questions, finished_turns, failed_turns| {
+            *settings.0.lock().unwrap() = RemoteAttentionKinds {
+                approvals_and_questions,
+                finished_turns,
+                failed_turns,
+            };
+        };
+        let next = |status_now: AgentStatus| {
+            let mut entry = status.0.lock().unwrap();
+            entry.status = status_now;
+            entry.wait_seq += 1;
+            entry.turn_seq += 1;
+        };
+        let cases = [
+            (AgentStatus::NeedsApproval, (false, true, true), None),
+            (AgentStatus::NeedsInput, (false, true, true), None),
+            (
+                AgentStatus::NeedsApproval,
+                (true, false, false),
+                Some(AttentionKind::Approval),
+            ),
+            (AgentStatus::Done, (true, false, true), None),
+            (
+                AgentStatus::Done,
+                (false, true, false),
+                Some(AttentionKind::TurnDone),
+            ),
+            (AgentStatus::Failed, (true, true, false), None),
+            (
+                AgentStatus::Failed,
+                (false, false, true),
+                Some(AttentionKind::Failed),
+            ),
+        ];
+        for (status_now, (a, b, c), expected) in cases {
+            set_kinds(a, b, c);
+            next(status_now);
+            send_due();
+            match expected {
+                Some(kind) => assert_eq!(receiver.try_recv().unwrap().kind, kind),
+                None => assert_eq!(
+                    receiver.try_recv(),
+                    Err(broadcast::error::TryRecvError::Empty),
+                    "{status_now:?} with {a} {b} {c}"
+                ),
+            }
+        }
     }
 
     #[test]

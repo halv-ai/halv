@@ -137,6 +137,7 @@ const APP_COMMANDS: &[&str] = &[
     "preferences_set_brief_sharing",
     "preferences_set_claude_ultracode",
     "preferences_set_show_dot_shortcut",
+    "preferences_set_remote_attention_kinds",
     "preferences_set_routing_tier_agents",
     "preferences_set_analytics_enabled",
     "preferences_set_analytics_consent",

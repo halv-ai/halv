@@ -290,6 +290,15 @@ export type AppPreferences = {
   claudeUltracode: boolean;
   /** Shows the Dot pin and the Dot commands. Off by default. */
   showDotShortcut: boolean;
+  /** The mobile notifications that go to paired phones. Each is on by default. */
+  remoteAttentionKinds: RemoteAttentionKinds;
+};
+
+/** The switches of Settings > Mobile > Phone notifications. */
+export type RemoteAttentionKinds = {
+  approvalsAndQuestions: boolean;
+  finishedTurns: boolean;
+  failedTurns: boolean;
 };
 
 export type RoutingAgent = AppPreferences["workerLane"];

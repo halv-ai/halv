@@ -252,6 +252,7 @@ pub fn run() {
             preferences::preferences_set_brief_sharing,
             preferences::preferences_set_claude_ultracode,
             preferences::preferences_set_show_dot_shortcut,
+            preferences::preferences_set_remote_attention_kinds,
             preferences::preferences_set_routing_tier_agents,
             preferences::preferences_set_analytics_enabled,
             preferences::preferences_set_analytics_consent,

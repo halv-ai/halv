@@ -553,6 +553,7 @@ It sends once per pane transition, ignoring heuristic signals.
 After 1000 ms the same wait must still need approval (`approval`) or input (`question`).
 After 1500 ms the same turn must still be unread and done (`turnDone`) or failed (`failed`).
 A new transition replaces the pending event. Removing a pane clears its notification history.
+Just before sending, the host drops the kinds the user turned off in Settings › Mobile › Phone notifications: `approval` and `question` share one switch, `turnDone` and `failed` have one each. The host reads this choice for each event, so a change applies without reconnecting. A dropped event is not sent later. A kind the host does not know is always sent.
 
 ### 8.7 Error codes
 

@@ -71,6 +71,7 @@ import {
   type RemoteStatus,
   type Transport,
 } from "../ipc.ts";
+import { remoteAttentionKinds } from "../preferences.ts";
 import { parseTurnStop } from "../agentHandoff.ts";
 import { completedTurnCount } from "../compaction.ts";
 import { sortConversations } from "../conversationOrdering.ts";
@@ -900,6 +901,11 @@ export class FixtureTransport implements Transport {
     briefSharing: "unset",
     claudeUltracode: false,
     showDotShortcut: false,
+    remoteAttentionKinds: {
+      approvalsAndQuestions: true,
+      finishedTurns: true,
+      failedTurns: true,
+    },
     workerLane: "auto",
     routingTierAgents: {
       cheapest: { lane: "auto", model: null, effort: null },
@@ -1811,6 +1817,11 @@ export class FixtureTransport implements Transport {
         return clone(this.preferences);
       case "preferences_set_show_dot_shortcut":
         this.preferences.showDotShortcut = Boolean(args.showDotShortcut);
+        return clone(this.preferences);
+      case "preferences_set_remote_attention_kinds":
+        this.preferences.remoteAttentionKinds = remoteAttentionKinds(
+          args.remoteAttentionKinds,
+        );
         return clone(this.preferences);
       case "preferences_set_routing_tier_agents":
         this.preferences.routingTierAgents = clone(
@@ -5618,6 +5629,7 @@ export const fixtureCommandHandlers: Record<
   preferences_set_brief_sharing: routeFixtureCommand("preferences_set_brief_sharing"),
   preferences_set_claude_ultracode: routeFixtureCommand("preferences_set_claude_ultracode"),
   preferences_set_show_dot_shortcut: routeFixtureCommand("preferences_set_show_dot_shortcut"),
+  preferences_set_remote_attention_kinds: routeFixtureCommand("preferences_set_remote_attention_kinds"),
   preferences_set_routing_tier_agents: routeFixtureCommand("preferences_set_routing_tier_agents"),
   project_add_local: routeFixtureCommand("project_add_local"),
   project_clone_github: routeFixtureCommand("project_clone_github"),

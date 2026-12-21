@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   dotShortcutVisible,
   parseSubagentConcurrencyLimit,
+  remoteAttentionKinds,
 } from "../src/preferences.ts";
 
 test("treats an empty subagent concurrency preference as Unlimited", () => {
@@ -45,4 +46,19 @@ test("rejects zero, negative, fractional, exponent, and non-numeric limits", () 
   for (const value of ["0", "-1", "1.5", "1e3", "agents"]) {
     assert.deepEqual(parseSubagentConcurrencyLimit(value), { valid: false });
   }
+});
+
+test("phone notification kinds stay on unless explicitly turned off", () => {
+  const allOn = {
+    approvalsAndQuestions: true,
+    finishedTurns: true,
+    failedTurns: true,
+  };
+  for (const value of [undefined, null, "off", 3, {}]) {
+    assert.deepEqual(remoteAttentionKinds(value), allOn);
+  }
+  assert.deepEqual(
+    remoteAttentionKinds({ finishedTurns: false, failedTurns: "no", extra: 1 }),
+    { ...allOn, finishedTurns: false },
+  );
 });

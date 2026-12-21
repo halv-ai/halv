@@ -2709,5 +2709,15 @@
   "The app theme follows Light, Dark or System in Settings.": "Het app-thema volgt Licht, Donker of Systeem in Instellingen.",
   "The palette of this project is not available. The project uses the app theme.": "Het palet van dit project is niet beschikbaar. Het project gebruikt het app-thema.",
   "Turn project themes on or off.": "Thema’s per project in- of uitschakelen.",
-  "Use the app theme": "App-thema gebruiken"
+  "Use the app theme": "App-thema gebruiken",
+  "Phone notifications": "Meldingen op de telefoon",
+  "Choose which alerts Halv sends to your paired phones.": "Kies welke meldingen Halv naar je gekoppelde telefoons stuurt.",
+  "Approvals and questions": "Goedkeuringen en vragen",
+  "An agent needs your approval or asks you something.": "Een agent heeft je goedkeuring nodig of stelt je een vraag.",
+  "Finished turns": "Afgeronde beurten",
+  "An agent finished its turn.": "Een agent heeft zijn beurt afgerond.",
+  "Failed turns": "Mislukte beurten",
+  "An agent's turn ended with an error.": "De beurt van een agent is met een fout geëindigd.",
+  "Halv could not load the phone notifications.": "Halv kon de telefoonmeldingen niet laden.",
+  "Halv could not save the phone notifications: {error}": "Halv kon de telefoonmeldingen niet opslaan: {error}"
 }
