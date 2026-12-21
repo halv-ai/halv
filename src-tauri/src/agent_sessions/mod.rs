@@ -6335,6 +6335,12 @@ impl AgentSessionManager {
         let resume_cli_session_id = resume_cli_session_id.or(restored_id);
         let spawn_started_at = Instant::now();
         let extension_manager = app.state::<extensions::ExtensionManager>().inner().clone();
+        // Unreadable preferences keep the subscription out of the engine
+        // without failing the launch of the lanes that never read this.
+        let claude_subscription_proxy = app
+            .try_state::<PreferencesManager>()
+            .and_then(|preferences| preferences.effective_claude_subscription_proxy().ok())
+            .unwrap_or(false);
         let adapter = adapter_for(agent_kind);
         let mut adapter_state = adapter.new_state(
             resume_cli_session_id.is_some(),
@@ -6362,6 +6368,7 @@ impl AgentSessionManager {
                 subscription_only: launch.restricts_billing(),
                 verified_claude_token: claude_token.as_deref(),
                 automatic_continuation: launch.fresh_session && launch.restricts_billing(),
+                claude_subscription_proxy,
             },
             &mut adapter_state,
         )?;

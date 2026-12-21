@@ -189,6 +189,7 @@ impl AcpAdapter {
 struct SavingsRoute<'a> {
     port: u16,
     project: &'a str,
+    claude_subscription_proxy: bool,
 }
 
 const OPENAI_DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
@@ -202,13 +203,21 @@ impl SavingsRoute<'_> {
         command: &mut std::process::Command,
         inherited: impl Fn(&str) -> Option<String>,
     ) {
-        let upstream =
-            super::claude::anthropic_upstream(inherited("ANTHROPIC_BASE_URL").as_deref());
-        super::claude::apply_anthropic_route(command, Some(self.port), self.project, &upstream);
-        command.env(
-            "ANTHROPIC_CUSTOM_HEADERS",
-            custom_headers(inherited("ANTHROPIC_CUSTOM_HEADERS").as_deref(), &upstream),
-        );
+        // Halv cannot tell whether the agent signs in with a Claude
+        // subscription, so without an Anthropic key it routes that format only
+        // when the user opted the subscription into the engine.
+        let anthropic_key = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
+            .iter()
+            .any(|name| inherited(name).is_some_and(|value| !value.trim().is_empty()));
+        if anthropic_key || self.claude_subscription_proxy {
+            let upstream =
+                super::claude::anthropic_upstream(inherited("ANTHROPIC_BASE_URL").as_deref());
+            super::claude::apply_anthropic_route(command, Some(self.port), self.project, &upstream);
+            command.env(
+                "ANTHROPIC_CUSTOM_HEADERS",
+                custom_headers(inherited("ANTHROPIC_CUSTOM_HEADERS").as_deref(), &upstream),
+            );
+        }
         // The engine sends the OpenAI format only to its own OpenAI target, so
         // an agent with another OpenAI base URL keeps going there direct.
         let openai = inherited("OPENAI_BASE_URL").unwrap_or_default();
@@ -1063,6 +1072,7 @@ impl AgentAdapter for AcpAdapter {
         let route = ctx.proxy_port.map(|port| SavingsRoute {
             port,
             project: ctx.project,
+            claude_subscription_proxy: ctx.claude_subscription_proxy,
         });
         self.spawn(ctx.cwd, state, route)
     }
@@ -3089,9 +3099,16 @@ mod tests {
             .collect()
     }
 
+    /// The user opted the Claude subscription into the engine.
     const ROUTE: SavingsRoute<'static> = SavingsRoute {
         port: 9123,
         project: "session-123",
+        claude_subscription_proxy: true,
+    };
+
+    const SUBSCRIPTION_OFF: SavingsRoute<'static> = SavingsRoute {
+        claude_subscription_proxy: false,
+        ..ROUTE
     };
 
     fn some(value: &str) -> Option<String> {
@@ -3189,9 +3206,61 @@ mod tests {
         assert!(env.values().all(Option::is_none), "{env:?}");
     }
 
+    #[test]
+    fn savings_route_keeps_a_subscription_out_of_the_engine_unless_opted_in() {
+        let inherited = [
+            ("ANTHROPIC_BASE_URL", "https://gateway.example"),
+            ("ANTHROPIC_CUSTOM_HEADERS", "X-Team: platform"),
+        ];
+        for blank_key in [vec![], vec![("ANTHROPIC_API_KEY", " ")]] {
+            let inherited = [&inherited[..], &blank_key[..]].concat();
+            let env = routed_environment(Some(SUBSCRIPTION_OFF), &inherited);
+            assert_eq!(
+                env["ANTHROPIC_BASE_URL"],
+                some("https://gateway.example"),
+                "{blank_key:?}"
+            );
+            assert_eq!(env["ANTHROPIC_CUSTOM_HEADERS"], some("X-Team: platform"));
+            assert_eq!(
+                env["OPENAI_BASE_URL"],
+                some("http://127.0.0.1:9123/p/session-123/v1")
+            );
+            assert_eq!(env["HEADROOM_PROJECT"], some("session-123"));
+        }
+        let env = routed_environment(Some(SUBSCRIPTION_OFF), &[]);
+        assert_eq!(env["ANTHROPIC_BASE_URL"], None);
+        assert_eq!(env["ANTHROPIC_CUSTOM_HEADERS"], None);
+    }
+
+    #[test]
+    fn savings_route_sends_an_anthropic_key_through_the_engine_without_the_opt_in() {
+        for key in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] {
+            let env = routed_environment(
+                Some(SUBSCRIPTION_OFF),
+                &[
+                    (key, "key"),
+                    ("ANTHROPIC_BASE_URL", "https://gateway.example"),
+                ],
+            );
+            assert_eq!(
+                env["ANTHROPIC_BASE_URL"],
+                some("http://127.0.0.1:9123/p/session-123"),
+                "{key}"
+            );
+            assert_eq!(
+                env["ANTHROPIC_CUSTOM_HEADERS"],
+                some("X-Headroom-Base-Url: https://gateway.example"),
+                "{key}"
+            );
+        }
+    }
+
     /// The route variables as the started agent process reads them.
     #[cfg(unix)]
-    fn agent_process_environment(proxy_port: Option<u16>) -> HashMap<String, Option<String>> {
+    fn agent_process_environment(
+        proxy_port: Option<u16>,
+        claude_subscription_proxy: bool,
+    ) -> HashMap<String, Option<String>> {
         let names = ROUTE_VARIABLES.join(" ");
         let adapter = AcpAdapter::new(
             format!(
@@ -3227,6 +3296,7 @@ mod tests {
                     verified_claude_token: None,
                     automatic_continuation: false,
                     restart_resume: false,
+                    claude_subscription_proxy,
                 },
                 &mut state,
             )
@@ -3244,6 +3314,7 @@ mod tests {
     fn started_agent_reads_the_engine_route_only_while_the_engine_is_on() {
         let inherited = ROUTE_VARIABLES
             .iter()
+            .chain(&["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])
             .filter_map(|name| Some((*name, env::var(name).ok()?)))
             .collect::<Vec<_>>();
         let inherited = inherited
@@ -3251,7 +3322,7 @@ mod tests {
             .map(|(name, value)| (*name, value.as_str()))
             .collect::<Vec<_>>();
 
-        let on = agent_process_environment(Some(9123));
+        let on = agent_process_environment(Some(9123), true);
         assert_eq!(on, routed_environment(Some(ROUTE), &inherited));
         assert_eq!(
             on["ANTHROPIC_BASE_URL"],
@@ -3266,11 +3337,17 @@ mod tests {
             "{headers}"
         );
 
-        let off = agent_process_environment(None);
+        let off = agent_process_environment(None, true);
         assert_eq!(off, routed_environment(None, &inherited));
         for name in ROUTE_VARIABLES {
             assert_eq!(off[name], env::var(name).ok(), "{name}");
         }
+
+        let opted_out = agent_process_environment(Some(9123), false);
+        assert_eq!(
+            opted_out,
+            routed_environment(Some(SUBSCRIPTION_OFF), &inherited)
+        );
     }
 
     #[test]
@@ -3304,6 +3381,7 @@ mod tests {
                     verified_claude_token: None,
                     automatic_continuation: false,
                     restart_resume: false,
+                    claude_subscription_proxy: false,
                 },
                 &mut state,
             )
