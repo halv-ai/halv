@@ -152,6 +152,28 @@ impl TerminalPersistence {
         panels
     }
 
+    // A saved pane without a CLI session ID can keep its title without
+    // a running session. Do not copy the scrollback to read those titles.
+    pub(crate) fn saved_titles(&self) -> std::collections::HashSet<String> {
+        self.state
+            .panels
+            .values()
+            .flat_map(|panel| &panel.panes)
+            .flat_map(|pane| {
+                [
+                    pane.default_title.as_deref(),
+                    pane.custom_title.as_deref(),
+                    pane.generated_title.as_deref(),
+                    pane.ai_vault_title
+                        .as_ref()
+                        .and_then(|value| value.get("title")?.as_str()),
+                ]
+            })
+            .flatten()
+            .map(|title| title.trim().to_owned())
+            .collect()
+    }
+
     // The layout write can fail after changing memory. Keep both copies in
     // the removal check, so a pane that can return on restart remains safe.
     pub(crate) fn saved_session_ids(&self) -> io::Result<Vec<String>> {
@@ -416,6 +438,49 @@ mod tests {
             "halv-terminal-state-{label}-{:032x}",
             rand::random::<u128>()
         ))
+    }
+
+    #[test]
+    fn reopening_keeps_antigravity_titles_without_a_cli_session_id() {
+        let root = temp_dir("saved-titles");
+        let mut saved = TerminalPersistence::open(&root).unwrap();
+        let panes = [
+            ("second", "Antigravity 2", Some("Review")),
+            ("third", "Antigravity 1", None),
+        ]
+        .map(|(id, title, custom)| TerminalPaneStateInput {
+            agent_kind: Some("antigravity".into()),
+            cli_session_id: None,
+            default_title: Some(title.into()),
+            custom_title: custom.map(str::to_owned),
+            generated_title: None,
+            ..pane(id)
+        });
+        saved
+            .save_panel(
+                "project:7".into(),
+                Value::Null,
+                panes.into(),
+                &HashMap::new(),
+            )
+            .unwrap();
+        drop(saved);
+        let reopened = TerminalPersistence::open(&root).unwrap();
+        assert_eq!(
+            reopened.saved_titles(),
+            ["Antigravity 2", "Antigravity 1", "Review"]
+                .map(String::from)
+                .into()
+        );
+        assert_eq!(
+            reopened
+                .pane("project:7", "second")
+                .unwrap()
+                .custom_title
+                .as_deref(),
+            Some("Review")
+        );
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

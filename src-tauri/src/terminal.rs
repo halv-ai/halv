@@ -1826,6 +1826,13 @@ impl TerminalManager {
         rows
     }
 
+    pub(crate) fn saved_titles(&self) -> std::collections::HashSet<String> {
+        self.persistence
+            .lock()
+            .expect("terminal persistence lock poisoned")
+            .saved_titles()
+    }
+
     // The caller holds the pane account gate. A new binding cannot appear
     // between this snapshot and deletion. Hold the layout lock for the same reason.
     pub(crate) fn with_claude_pane_references<T>(
