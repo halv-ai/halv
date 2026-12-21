@@ -25,7 +25,7 @@ env:
     - Labs: an ACP agent conversation now resumes the agent's own session after you reopen Halv, when the agent supports it. If it cannot restore the session, Halv starts a new one and tells you the context was reset.
     - Labs: the conversation of an ACP agent shows its tool calls, plan and thoughts as cards, with file changes as diffs.
     - Labs: the composer shows the session modes an ACP agent offers, and you can switch between them.
-    - Labs: ACP agents get the Halv savings tools, and their model traffic goes through the Halv Engine savings proxy when the Engine is on.
+    - Labs: ACP agents get the Halv savings tools, and their model traffic goes through the Halv Engine savings proxy when the Engine is on. While the Engine is not ready, ACP agents start directly instead of failing to open.
 
     ## 1.11.0
     - In a project you have not marked as trusted, a conversation with no access chosen for it or for its project now starts in Ask first, and the composer shows Ask first. Before, the composer could show Auto while the chat already ran in Ask first, and agent terminals started in Auto or with your global default. A Read-only default still applies to the composer and agent terminals.
