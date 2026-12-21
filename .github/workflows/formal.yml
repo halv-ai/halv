@@ -1,0 +1,65 @@
+name: Formal
+
+# Model-checks the held queue (formal/held-queue) with TLC. The fixed design
+# must pass, and every mutant and known violation of the current App.tsx must
+# fail on its named property. The counterexample traces are an artifact.
+
+on:
+  pull_request:
+    paths:
+      - formal/**
+      - src/heldQueue.ts
+      - src/App.tsx
+      - src-tauri/src/storage/**
+      - .github/workflows/formal.yml
+  push:
+    branches:
+      - main
+    paths:
+      - formal/**
+      - src/heldQueue.ts
+      - src/App.tsx
+      - src-tauri/src/storage/**
+      - .github/workflows/formal.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  held-queue:
+    name: Held queue model
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # check.sh downloads the jar on a miss and checks its sha256 on every run.
+      - name: Cache TLC
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/halv-formal
+          key: tla2tools-1.8.0-b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
+
+      - name: Check the model, the mutants and the known violations
+        run: |
+          JAVA="${JAVA_HOME_21_X64:-$JAVA_HOME}/bin/java" \
+            formal/held-queue/check.sh "$RUNNER_TEMP/held-queue"
+
+      - name: Upload the traces
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: held-queue-traces
+          path: |
+            ${{ runner.temp }}/held-queue/*.log
+            ${{ runner.temp }}/held-queue/*.trace.json
+          if-no-files-found: warn
+          retention-days: 30

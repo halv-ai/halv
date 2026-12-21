@@ -76,6 +76,7 @@ zeroize = "1.8.2"
 
 [dev-dependencies]
 halv-remote = { path = "../crates/halv-remote", features = ["host", "testing"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
 # Simulated time for the tests of the feature flag poll.
 tokio = { version = "1", features = ["test-util"] }
 
