@@ -392,6 +392,7 @@ impl AdapterState {
     pub(super) fn take_native_context_reset(&mut self) -> bool {
         match self {
             Self::Codex(state) => state.take_native_context_reset(),
+            Self::Acp(state) => state.take_context_lost(),
             _ => false,
         }
     }

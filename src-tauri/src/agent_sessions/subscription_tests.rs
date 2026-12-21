@@ -46,6 +46,10 @@ impl FakeTransport {
         if snapshot.agent_kind == AgentKind::Codex {
             return connection.wire.try_iter().collect();
         }
+        // An ACP agent gets the ID at launch and loads it after initialize.
+        if snapshot.agent_kind == AgentKind::Acp {
+            return connection.resumed.iter().cloned().collect();
+        }
         // Inspect the real argv builder with the ID supplied by the manager.
         // Never spawn the program or read its config.
         let command = claude::gui_command_with_program(

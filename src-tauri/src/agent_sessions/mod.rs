@@ -2084,22 +2084,24 @@ fn same_conversation_model(kind: AgentKind, existing: Option<&str>, requested: &
     }
 }
 
-fn gui_chat_lane_option(lane: &SessionLane) -> Option<&'static str> {
+fn gui_chat_lane_option(kind: AgentKind, lane: &SessionLane) -> Option<&'static str> {
     match lane {
         SessionLane::ClaudeSubscription => Some("subscription"),
         SessionLane::CodexChatGpt { proxied: true } => Some("proxied"),
         SessionLane::CodexChatGpt { proxied: false } => Some("direct"),
+        SessionLane::Custom { env } if kind == AgentKind::Acp && env.is_empty() => Some("acp"),
         _ => None,
     }
 }
 
 fn gui_chat_launch_options(
+    kind: AgentKind,
     lane: &SessionLane,
     permission_mode: &str,
     pinned: bool,
     subscription_only: bool,
 ) -> Option<String> {
-    let route = gui_chat_lane_option(lane)?;
+    let route = gui_chat_lane_option(kind, lane)?;
     Some(format!(
         "{route}:{permission_mode}:{pinned}:{subscription_only}"
     ))
@@ -2143,10 +2145,12 @@ fn persisted_gui_native_session(
     subscription_only: bool,
     ponytail: PonytailMode,
 ) -> AgentSessionResult<GuiChatResume> {
-    if !chat.restore || !matches!(kind, AgentKind::Claude | AgentKind::Codex) {
+    // An ACP agent gets the saved session and loads it only if it can.
+    if !chat.restore || !matches!(kind, AgentKind::Claude | AgentKind::Codex | AgentKind::Acp) {
         return Ok(GuiChatResume::None);
     }
-    let Some(options) = gui_chat_launch_options(lane, permission, pinned, subscription_only) else {
+    let Some(options) = gui_chat_launch_options(kind, lane, permission, pinned, subscription_only)
+    else {
         return Ok(GuiChatResume::None);
     };
     let Some(row) = storage
@@ -3034,6 +3038,7 @@ impl ManagedAgentSession {
         let options = (snapshot.mode == SessionMode::Gui && snapshot.conversation_id.is_some())
             .then(|| {
                 gui_chat_launch_options(
+                    self.adapter.kind(),
                     &self.lane,
                     &self.permission_mode,
                     self.account_pinned,
@@ -11092,6 +11097,29 @@ mod tests {
         let request: serde_json::Value = serde_json::from_str(&lines[2]).unwrap();
         assert_eq!(request["method"], "thread/resume");
         assert_eq!(request["params"]["threadId"], LATEST_CHAT_ID);
+    }
+
+    #[test]
+    fn acp_chat_hands_its_saved_session_to_the_agent_after_manager_restart() {
+        let lane = SessionLane::Custom { env: Vec::new() };
+        let resumed = restart_chat_startup(
+            AgentKind::Acp,
+            lane.clone(),
+            "acp",
+            ChatRestartFixture::default(),
+        );
+        assert_eq!(resumed, [LATEST_CHAT_ID]);
+        // A row from before ACP saved its launch options proves nothing.
+        let resumed = restart_chat_startup(
+            AgentKind::Acp,
+            lane,
+            "acp",
+            ChatRestartFixture {
+                latest_is_legacy: true,
+                ..ChatRestartFixture::default()
+            },
+        );
+        assert!(resumed.is_empty(), "{resumed:?}");
     }
 
     fn assert_cold_chat_permission(kind: AgentKind, lane: SessionLane, model: &str) {
