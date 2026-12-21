@@ -46,3 +46,107 @@ export function heldQueuesToSave(
   }
   return byConversation;
 }
+
+/** What the app knows about held queues besides the queue itself. */
+export type HeldQueueState = {
+  /** Conversations whose queue waits for the user to send again. */
+  held: ReadonlySet<string>;
+  /** The queue text each conversation has in storage, as last written. */
+  saved: ReadonlyMap<string, string>;
+};
+
+/** One change to make in storage: the queue text, or `null` to delete the row. */
+export type HeldQueueWrite = { conversationId: string; queue: string | null };
+
+export type HeldQueueStep = { state: HeldQueueState; writes: HeldQueueWrite[] };
+
+export const emptyHeldQueueState: HeldQueueState = { held: new Set(), saved: new Map() };
+
+/** The storage changes that make storage match `queued` and `state.held`. */
+export function syncHeldQueues(
+  state: HeldQueueState,
+  queued: readonly QueuedMessage[],
+): HeldQueueStep {
+  const wanted = heldQueuesToSave(queued, state.held);
+  const saved = new Map(state.saved);
+  const writes: HeldQueueWrite[] = [];
+  for (const [conversationId, queue] of wanted) {
+    if (saved.get(conversationId) !== queue) {
+      writes.push({ conversationId, queue });
+      saved.set(conversationId, queue);
+    }
+  }
+  for (const conversationId of [...saved.keys()]) {
+    if (wanted.has(conversationId)) continue;
+    writes.push({ conversationId, queue: null });
+    saved.delete(conversationId);
+  }
+  return { state: { held: state.held, saved }, writes };
+}
+
+/** Marks a conversation as held or released, then syncs storage. */
+export function setConversationHeld(
+  state: HeldQueueState,
+  queued: readonly QueuedMessage[],
+  conversationId: string,
+  held: boolean,
+): HeldQueueStep {
+  if (state.held.has(conversationId) === held) return { state, writes: [] };
+  const next = new Set(state.held);
+  if (held) next.add(conversationId);
+  else next.delete(conversationId);
+  return syncHeldQueues({ held: next, saved: state.saved }, queued);
+}
+
+/**
+ * Brings the saved queues back after a restart: held, so nothing sends them
+ * until the user sends again. Rows with no usable messages are deleted.
+ */
+export function restoreHeldQueues(
+  state: HeldQueueState,
+  queued: readonly QueuedMessage[],
+  rows: ReadonlyArray<{ conversationId: string; queue: string }>,
+  conversationIds: ReadonlySet<string>,
+): HeldQueueStep & { queued: readonly QueuedMessage[] } {
+  const restored: QueuedMessage[] = [];
+  const held = new Set(state.held);
+  const saved = new Map(state.saved);
+  const writes: HeldQueueWrite[] = [];
+  for (const { conversationId, queue } of rows) {
+    const items = conversationIds.has(conversationId) ? parseHeldQueue(conversationId, queue) : [];
+    if (items.length === 0) {
+      writes.push({ conversationId, queue: null });
+      continue;
+    }
+    restored.push(...items);
+    held.add(conversationId);
+    saved.set(conversationId, queue);
+  }
+  if (restored.length === 0) return { state, writes, queued };
+  const next = syncHeldQueues({ held, saved }, [...restored, ...queued]);
+  return { state: next.state, writes: [...writes, ...next.writes], queued: [...restored, ...queued] };
+}
+
+/** The queue with a failed first message at its head. */
+export function withFailedFirst(queued: readonly QueuedMessage[], item: QueuedMessage) {
+  return [{ ...item, failedFirstSend: true }, ...queued];
+}
+
+/**
+ * The queue after the user sends again while a conversation is held: the new
+ * message goes right after the first one that did not send. `null` when the
+ * conversation has no such message.
+ */
+export function withMessageAfterFailedFirst(
+  queued: readonly QueuedMessage[],
+  conversationId: string,
+  item: QueuedMessage,
+) {
+  const index = queued.findIndex(
+    (entry) => entry.conversationId === conversationId && entry.failedFirstSend,
+  );
+  if (index === -1) return null;
+  const next = [...queued];
+  next.splice(index + 1, 0, item);
+  return next;
+}

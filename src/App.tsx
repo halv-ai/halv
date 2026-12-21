@@ -502,7 +502,16 @@ import {
 } from "./i18n/runtime";
 import { mergeStatus } from "./statusState";
 import { applyUiFontSize, readUiFontSize } from "./uiFontSize";
-import { heldQueuesToSave, parseHeldQueue } from "./heldQueue";
+import {
+  emptyHeldQueueState,
+  restoreHeldQueues as restoreHeldQueuesFromStorage,
+  setConversationHeld,
+  syncHeldQueues,
+  type HeldQueueState,
+  type HeldQueueStep,
+  withFailedFirst,
+  withMessageAfterFailedFirst,
+} from "./heldQueue";
 import { browserDraftStashStorage, draftStashScope, writeDraftStash } from "./draftStash";
 import {
   addNoticeSession,
@@ -1976,10 +1985,9 @@ function App() {
   const firstSendsInFlightRef = useRef(new Map<string, Promise<void>>());
   // Draft conversations whose first message failed. Their queue waits until
   // the user sends again, so it never goes out before that message.
-  const heldQueueConversationIdsRef = useRef(new Set<string>());
-  // What storage holds for each held queue, and the chain that keeps its
+  // With what storage holds for each held queue; the chain below keeps its
   // writes in order. A quit or a crash then keeps the queue.
-  const savedHeldQueuesRef = useRef(new Map<string, string>());
+  const heldQueueStateRef = useRef<HeldQueueState>(emptyHeldQueueState);
   const heldQueueWritesRef = useRef<Promise<void>>(Promise.resolve());
   const draftAttachmentsRef = useRef<ImageAttachment[]>([]);
   const draftAttachmentsByConversationRef = useRef(
@@ -8470,32 +8478,25 @@ function App() {
     );
   }
 
-  function setQueueHeld(conversationId: string, held: boolean) {
-    const ids = heldQueueConversationIdsRef.current;
-    if (ids.has(conversationId) === held) return;
-    if (held) ids.add(conversationId);
-    else ids.delete(conversationId);
-    setHeldQueueConversationIds(new Set(ids));
-    saveHeldQueues();
-  }
-
-  function saveHeldQueues() {
-    const wanted = heldQueuesToSave(queuedRef.current, heldQueueConversationIdsRef.current);
-    const saved = savedHeldQueuesRef.current;
-    const writes: Array<[string, string | null]> = [];
-    for (const [conversationId, queue] of wanted) {
-      if (saved.get(conversationId) !== queue) writes.push([conversationId, queue]);
-    }
-    for (const conversationId of saved.keys()) {
-      if (!wanted.has(conversationId)) writes.push([conversationId, null]);
-    }
-    for (const [conversationId, queue] of writes) {
-      if (queue === null) saved.delete(conversationId);
-      else saved.set(conversationId, queue);
+  function applyHeldQueueStep(step: HeldQueueStep) {
+    heldQueueStateRef.current = step.state;
+    for (const { conversationId, queue } of step.writes) {
       heldQueueWritesRef.current = heldQueueWritesRef.current
         .then(() => ipc.storage.setHeldQueue({ conversationId, queue }))
         .catch(() => undefined);
     }
+  }
+
+  function setQueueHeld(conversationId: string, held: boolean) {
+    const before = heldQueueStateRef.current.held;
+    const step = setConversationHeld(heldQueueStateRef.current, queuedRef.current, conversationId, held);
+    if (step.state.held === before) return;
+    applyHeldQueueStep(step);
+    setHeldQueueConversationIds(new Set(step.state.held));
+  }
+
+  function saveHeldQueues() {
+    applyHeldQueueStep(syncHeldQueues(heldQueueStateRef.current, queuedRef.current));
   }
 
   function replaceQueuedMessages(next: QueuedMessage[]) {
@@ -8515,24 +8516,17 @@ function App() {
     saved: Array<{ conversationId: string; queue: string }>,
     conversationIds: ReadonlySet<string>,
   ) {
-    const restored: QueuedMessage[] = [];
-    for (const { conversationId, queue } of saved) {
-      const items = conversationIds.has(conversationId)
-        ? parseHeldQueue(conversationId, queue)
-        : [];
-      if (items.length === 0) {
-        heldQueueWritesRef.current = heldQueueWritesRef.current
-          .then(() => ipc.storage.setHeldQueue({ conversationId, queue: null }))
-          .catch(() => undefined);
-        continue;
-      }
-      restored.push(...items);
-      heldQueueConversationIdsRef.current.add(conversationId);
-      savedHeldQueuesRef.current.set(conversationId, queue);
-    }
-    if (restored.length === 0) return;
-    setHeldQueueConversationIds(new Set(heldQueueConversationIdsRef.current));
-    replaceQueuedMessages([...restored, ...queuedRef.current]);
+    const before = heldQueueStateRef.current.held;
+    const step = restoreHeldQueuesFromStorage(
+      heldQueueStateRef.current,
+      queuedRef.current,
+      saved,
+      conversationIds,
+    );
+    applyHeldQueueStep(step);
+    if (step.state.held === before) return;
+    setHeldQueueConversationIds(new Set(step.state.held));
+    replaceQueuedMessages([...step.queued]);
   }
 
   function enqueueMessage(
@@ -8776,7 +8770,7 @@ function App() {
       const target = queuedMessageTarget(item, turnConversationId);
       return !queuedAdmissionsRef.current.has(item) && !reservedTargets.has(target) &&
         !refusedTargets.has(target) && !chatRouteIsHeld(target) &&
-        !(target !== null && heldQueueConversationIdsRef.current.has(target)) &&
+        !(target !== null && heldQueueStateRef.current.held.has(target)) &&
         !chatSendIsHandoffBlocked(target) && !chatSendIsPending(target);
     };
     if (newThreadOnly) {
@@ -8868,30 +8862,26 @@ function App() {
         ? targetConversationId
         : conversationTargetForNewInput();
     if (chatSendIsHandoffBlocked(startingConversationId, options.handoff)) return;
-    const failedFirstIndex =
+    const retryQueue =
       startingConversationId && !queuedAdmission && !options.handoff && !options.waitForDelivery &&
-      options.origin !== "goal" && heldQueueConversationIdsRef.current.has(startingConversationId) &&
+      options.origin !== "goal" && heldQueueStateRef.current.held.has(startingConversationId) &&
       !chatSendIsPending(startingConversationId)
-        ? queuedRef.current.findIndex(
-            (item) => item.conversationId === startingConversationId && item.failedFirstSend,
-          )
-        : -1;
-    if (startingConversationId && failedFirstIndex !== -1) {
+        ? withMessageAfterFailedFirst(queuedRef.current, startingConversationId, {
+            id: queuedMessageId(),
+            text: trimmedText,
+            conversationId: startingConversationId,
+            origin: "user",
+            referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
+            mentions: options.mentions?.length ? options.mentions : undefined,
+            attachments: attachments.length > 0 ? attachments : undefined,
+            editableText: options.clearComposerDraft
+              ? draftsByConversationRef.current.get(startingConversationId) ?? trimmedText
+              : options.editableText,
+          })
+        : null;
+    if (startingConversationId && retryQueue) {
       // The first message that did not send goes before this one.
-      const next = [...queuedRef.current];
-      next.splice(failedFirstIndex + 1, 0, {
-        id: queuedMessageId(),
-        text: trimmedText,
-        conversationId: startingConversationId,
-        origin: "user",
-        referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
-        mentions: options.mentions?.length ? options.mentions : undefined,
-        attachments: attachments.length > 0 ? attachments : undefined,
-        editableText: options.clearComposerDraft
-          ? draftsByConversationRef.current.get(startingConversationId) ?? trimmedText
-          : options.editableText,
-      });
-      replaceQueuedMessages(next);
+      replaceQueuedMessages(retryQueue);
       if (options.clearComposerDraft) {
         clearComposerDraftLocally(startingConversationId);
         if (options.referenceIds?.length) setReferenceIds([]);
@@ -9633,20 +9623,16 @@ function App() {
       ) {
         // The composer holds newer input, or the user left: the failed first
         // message waits at the head of the held queue instead of being lost.
-        replaceQueuedMessages([
-          {
-            id: queuedMessageId(),
-            text: trimmedText,
-            conversationId: startingConversationId,
-            origin: "user",
-            referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
-            mentions: options.mentions?.length ? options.mentions : undefined,
-            attachments: attachments.length > 0 ? attachments : undefined,
-            editableText: submittedDraft.trim() ? submittedDraft : options.editableText,
-            failedFirstSend: true,
-          },
-          ...queuedRef.current,
-        ]);
+        replaceQueuedMessages(withFailedFirst(queuedRef.current, {
+          id: queuedMessageId(),
+          text: trimmedText,
+          conversationId: startingConversationId,
+          origin: "user",
+          referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
+          mentions: options.mentions?.length ? options.mentions : undefined,
+          attachments: attachments.length > 0 ? attachments : undefined,
+          editableText: submittedDraft.trim() ? submittedDraft : options.editableText,
+        }));
       }
       await refreshStatus().catch(() => undefined);
       await refreshSavingsTotals().catch(() => undefined);

@@ -5,6 +5,7 @@ import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import { compileFunction } from "node:vm";
 import { conversationSendRoute } from "../src/conversationTurnRouting.ts";
+import { withMessageAfterFailedFirst } from "../src/heldQueue.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
 import type { QueuedMessage } from "../src/types.ts";
 
@@ -40,7 +41,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
   const notices: string[] = [];
   const referenceProjects: (number | null)[] = [];
   const held = new Set<string | null>();
-  const heldQueueConversationIdsRef = { current: new Set<string>() };
+  const heldQueueStateRef = { current: { held: new Set<string>(), saved: new Map<string, string>() } };
   const running = new Set<string>();
   const replaying = { current: new Set<string>() };
   const reattachedHandoffs = { current: new Set<string>() };
@@ -65,11 +66,11 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
     setReferenceIds: noOp,
     queuedMessageId: () => `queued-${++queuedIds}`,
     setQueueHeld: (id: string, next: boolean) => {
-      if (next) heldQueueConversationIdsRef.current.add(id);
-      else heldQueueConversationIdsRef.current.delete(id);
+      if (next) heldQueueStateRef.current.held.add(id);
+      else heldQueueStateRef.current.held.delete(id);
     },
     queuedAdmissionsRef: { current: new Map() },
-    heldQueueConversationIdsRef,
+    heldQueueStateRef, withMessageAfterFailedFirst,
     queuedReviewResults,
     setQueuedMessages: noOp,
     saveHeldQueues: noOp,
@@ -122,7 +123,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1) {
     handleRemoveQueued: (id: string) => void;
     handleEditQueued: (id: string) => void;
   };
-  return { ...handlers, clearedComposers, queuedRef, queuedReviewResults, composer, delivery, started, notices, referenceProjects, held, heldQueues: heldQueueConversationIdsRef.current, running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags };
+  return { ...handlers, clearedComposers, queuedRef, queuedReviewResults, composer, delivery, started, notices, referenceProjects, held, heldQueues: heldQueueStateRef.current.held, running, replaying, reattachedHandoffs, liveHandoffs, reverting, flush, flushes, flags };
 }
 
 for (const refusal of ["route hold", "flush failure", "running turn", "replay", "live handoff", "reattached handoff", "stop and revert"] as const) {

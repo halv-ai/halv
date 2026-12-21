@@ -4,6 +4,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { setImmediate } from "node:timers";
 import test from "node:test";
 import { compileFunction } from "node:vm";
+import { withMessageAfterFailedFirst } from "../src/heldQueue.ts";
 import { legacyNavigation, navigationConversationId } from "../src/appNavigation.ts";
 
 const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -63,7 +64,7 @@ for (const reopen of [false, true]) {
       clearTurnStop: noOp,
       turnStopsRef: { current: new Map() },
       navigationGenerationRef: { current: 0 },
-      heldQueueConversationIdsRef: { current: new Set() }, setQueueHeld: noOp,
+      heldQueueStateRef: { current: { held: new Set(), saved: new Map() } }, withMessageAfterFailedFirst, setQueueHeld: noOp,
       projectIdForQueuedTarget: () => 1,
       selectedProjectIdRef: { current: 1 }, selectedWorkspaceIdRef: { current: null },
       requestProjectIdForInput: (_existing: boolean, projectId: number) => projectId,
@@ -160,7 +161,7 @@ for (const stopBeforeSend of [true, false]) {
       NEW_THREAD: "new", draftSaveTimersRef: { current: new Map() },
       draftSavePromisesRef: { current: new Map() }, conversationsRef: { current: [a] },
       turnStopsRef: { current: new Map() }, navigationGenerationRef: { current: 0 },
-      heldQueueConversationIdsRef: { current: new Set() }, setQueueHeld: noOp,
+      heldQueueStateRef: { current: { held: new Set(), saved: new Map() } }, withMessageAfterFailedFirst, setQueueHeld: noOp,
       projectIdForQueuedTarget: () => 1,
       selectedProjectIdRef: { current: 1 }, selectedWorkspaceIdRef: { current: null },
       requestProjectIdForInput: () => 1,
