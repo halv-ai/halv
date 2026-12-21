@@ -73,11 +73,11 @@ test("saving one phone notification switch keeps the others as saved, not as loa
   };
   const writes: unknown[] = [];
   const store = {
-    get: async () => ({ remoteAttentionKinds: saved }),
-    set: async (kinds: unknown) => {
+    get: () => Promise.resolve({ remoteAttentionKinds: saved }),
+    set: (kinds: unknown) => {
       writes.push(kinds);
       saved = kinds;
-      return { remoteAttentionKinds: saved };
+      return Promise.resolve({ remoteAttentionKinds: saved });
     },
   };
 
@@ -96,10 +96,10 @@ test("saving one phone notification switch keeps the others as saved, not as loa
 test("saving a phone notification switch over damaged preferences writes only clean values", async () => {
   const writes: unknown[] = [];
   const store = {
-    get: async () => ({ remoteAttentionKinds: { approvalsAndQuestions: "no" } }),
-    set: async (kinds: unknown) => {
+    get: () => Promise.resolve({ remoteAttentionKinds: { approvalsAndQuestions: "no" } }),
+    set: (kinds: unknown) => {
       writes.push(kinds);
-      return { remoteAttentionKinds: kinds };
+      return Promise.resolve({ remoteAttentionKinds: kinds });
     },
   };
 
@@ -113,12 +113,10 @@ test("saving a phone notification switch over damaged preferences writes only cl
 test("a failed re-read saves nothing", async () => {
   let wrote = false;
   const store = {
-    get: async () => {
-      throw new Error("offline");
-    },
-    set: async (kinds: unknown) => {
+    get: () => Promise.reject(new Error("offline")),
+    set: (kinds: unknown) => {
       wrote = true;
-      return { remoteAttentionKinds: kinds };
+      return Promise.resolve({ remoteAttentionKinds: kinds });
     },
   };
 
