@@ -2207,6 +2207,99 @@ fn emit_native_context_reset(app: &AppHandle, conversation_id: &str) {
     emit_chat_delta(app, native_context_reset_delta(conversation_id));
 }
 
+/// What `handle_event` needs from the desktop app. The tests drive the same
+/// event steps through a fixture host, so the SessionInit wiring is covered.
+trait SessionEventHost {
+    fn persist(&self, session: &ManagedAgentSession);
+    /// The memories of the session's conversation.
+    fn memory_instructions(&self, session: &ManagedAgentSession) -> Option<String>;
+    fn emit_native_context_reset(&self, conversation_id: &str);
+    fn refresh_savings_sources(&self, session: &ManagedAgentSession);
+    fn handle_conversation_event(
+        &self,
+        session: &ManagedAgentSession,
+        event: &AgentEvent,
+        provider_turn_id: Option<&str>,
+        savings: Option<MeasuredSavings>,
+        crux_tokens_saved: u64,
+    ) -> bool;
+    fn persist_turn(
+        &self,
+        session: &ManagedAgentSession,
+        usage: &TurnUsage,
+        savings: Option<MeasuredSavings>,
+        crux_tokens_saved: u64,
+        has_message_snapshot: bool,
+    );
+    fn emit(&self, session: &ManagedAgentSession, event: AgentEvent);
+    fn fail_codex_initialization(&self, session: &ManagedAgentSession, message: String);
+}
+
+/// The desktop app behind `handle_event`.
+struct DesktopHost<'a>(&'a AppHandle);
+
+impl SessionEventHost for DesktopHost<'_> {
+    fn persist(&self, session: &ManagedAgentSession) {
+        session.persist(self.0);
+    }
+
+    fn memory_instructions(&self, session: &ManagedAgentSession) -> Option<String> {
+        let storage = self.0.try_state::<Storage>()?;
+        let conversation_id = session.snapshot().conversation_id?;
+        chat::memory_instructions_for_conversation(self.0, &storage, &conversation_id)
+    }
+
+    fn emit_native_context_reset(&self, conversation_id: &str) {
+        emit_native_context_reset(self.0, conversation_id);
+    }
+
+    fn refresh_savings_sources(&self, session: &ManagedAgentSession) {
+        session.refresh_savings_sources(self.0);
+    }
+
+    fn handle_conversation_event(
+        &self,
+        session: &ManagedAgentSession,
+        event: &AgentEvent,
+        provider_turn_id: Option<&str>,
+        savings: Option<MeasuredSavings>,
+        crux_tokens_saved: u64,
+    ) -> bool {
+        session.handle_conversation_event(
+            self.0,
+            event,
+            provider_turn_id,
+            savings,
+            crux_tokens_saved,
+        )
+    }
+
+    fn persist_turn(
+        &self,
+        session: &ManagedAgentSession,
+        usage: &TurnUsage,
+        savings: Option<MeasuredSavings>,
+        crux_tokens_saved: u64,
+        has_message_snapshot: bool,
+    ) {
+        session.persist_turn(
+            self.0,
+            usage,
+            savings,
+            crux_tokens_saved,
+            has_message_snapshot,
+        );
+    }
+
+    fn emit(&self, session: &ManagedAgentSession, event: AgentEvent) {
+        session.emit(self.0, event);
+    }
+
+    fn fail_codex_initialization(&self, session: &ManagedAgentSession, message: String) {
+        session.fail_codex_initialization(self.0, message);
+    }
+}
+
 fn gui_conversation_session_is_live(snapshot: &AgentSession) -> bool {
     matches!(
         snapshot.status.as_str(),
@@ -2857,10 +2950,7 @@ struct ManagedAgentSession {
     proxy_source: bool,
     rtk_instruction: bool,
     memory_generation_effort: String,
-    memory_prefix_pending: AtomicBool,
-    /// Set when a resumed session started without the memories. If the agent
-    /// starts over without that session's context, they go out after all.
-    memory_prefix_after_reset: AtomicBool,
+    memory_prefix: MemoryPrefixFlags,
     conversation_turn: Mutex<Option<ConversationTurnBridge>>,
     handoff_stop_won: AtomicBool,
     handoff_native_id: Mutex<HandoffNativeId>,
@@ -2909,11 +2999,35 @@ struct MemoryPrefix {
 }
 
 impl MemoryPrefix {
+    /// A session that the manager did not launch for a conversation.
+    const FIRST_PROMPT: Self = Self {
+        pending: true,
+        after_reset: false,
+    };
+
     fn at_launch(launch: &ConversationLaunch, restart_resume: bool) -> Self {
         let memories = launch.memory_prefix_pending().into_inner();
         Self {
             pending: memories && !restart_resume,
             after_reset: memories && restart_resume,
+        }
+    }
+}
+
+/// The memory flags of a session. There is no default: every launch states
+/// them, so a launch path cannot leave them unarmed.
+struct MemoryPrefixFlags {
+    pending: AtomicBool,
+    /// Set when a resumed session started without the memories. If the agent
+    /// starts over without that session's context, they go out after all.
+    after_reset: AtomicBool,
+}
+
+impl MemoryPrefixFlags {
+    fn new(prefix: MemoryPrefix) -> Self {
+        Self {
+            pending: AtomicBool::new(prefix.pending),
+            after_reset: AtomicBool::new(prefix.after_reset),
         }
     }
 }
@@ -3012,12 +3126,16 @@ impl ManagedAgentSession {
             .remember_protocol_error(message);
     }
 
-    /// Arms the memories of the first prompt. Both transports call it, so
-    /// the tests launch through the same flags as the desktop.
+    /// Arms the memories of the first prompt of a session that the
+    /// in-memory transport built from a fixture. The desktop arms them when
+    /// it builds the session.
+    #[cfg(test)]
     fn arm_memory_prefix(&self, prefix: MemoryPrefix) {
-        self.memory_prefix_pending
+        self.memory_prefix
+            .pending
             .store(prefix.pending, Ordering::SeqCst);
-        self.memory_prefix_after_reset
+        self.memory_prefix
+            .after_reset
             .store(prefix.after_reset, Ordering::SeqCst);
     }
 
@@ -3048,8 +3166,8 @@ impl ManagedAgentSession {
             .lock()
             .expect("agent adapter state lock poisoned")
             .take_native_context_reset();
-        if reset && self.memory_prefix_after_reset.swap(false, Ordering::SeqCst) {
-            self.memory_prefix_pending.store(true, Ordering::SeqCst);
+        if reset && self.memory_prefix.after_reset.swap(false, Ordering::SeqCst) {
+            self.memory_prefix.pending.store(true, Ordering::SeqCst);
             // Load outside the adapter lock: it reads preferences and storage.
             let instructions = memory_instructions();
             let mut state = self
@@ -3057,7 +3175,7 @@ impl ManagedAgentSession {
                 .lock()
                 .expect("agent adapter state lock poisoned");
             if let Some(text) = state.first_queued_message() {
-                *text = prefix_memories_for_first_turn(&self.memory_prefix_pending, text, || {
+                *text = prefix_memories_for_first_turn(&self.memory_prefix.pending, text, || {
                     instructions
                 });
             }
@@ -3829,6 +3947,12 @@ impl ManagedAgentSession {
     }
 
     fn handle_event(&self, app: &AppHandle, event: AgentEvent) {
+        self.handle_event_through(&DesktopHost(app), event);
+    }
+
+    /// `handle_event` without the app: the tests drive the same steps
+    /// through a fixture host.
+    fn handle_event_through(&self, host: &impl SessionEventHost, event: AgentEvent) {
         let (mut event, provider_turn_id) = split_codex_turn_event(event);
         let session_init_id = match &event {
             AgentEvent::SessionInit { cli_session_id, .. } => {
@@ -3914,40 +4038,36 @@ impl ManagedAgentSession {
         }
 
         if persist_session {
-            self.persist(app);
+            host.persist(self);
         }
         if session_init_id.is_some() {
             self.on_session_init(
-                || {
-                    let storage = app.try_state::<Storage>()?;
-                    let conversation_id = self.snapshot().conversation_id?;
-                    chat::memory_instructions_for_conversation(app, &storage, &conversation_id)
-                },
-                |id| emit_native_context_reset(app, id),
+                || host.memory_instructions(self),
+                |id| host.emit_native_context_reset(id),
             );
         }
-        self.refresh_savings_sources(app);
-        let has_message_snapshot = self.handle_conversation_event(
-            app,
+        host.refresh_savings_sources(self);
+        let has_message_snapshot = host.handle_conversation_event(
+            self,
             &event,
             provider_turn_id.as_deref(),
             savings,
             crux_tokens_saved,
         );
         if let Some(usage) = completed_usage {
-            self.persist_turn(
-                app,
+            host.persist_turn(
+                self,
                 &usage,
                 savings,
                 crux_tokens_saved,
                 has_message_snapshot,
             );
         }
-        self.emit(app, event);
+        host.emit(self, event);
         if let Some(cli_session_id) = session_init_id {
             if let Err(error) = self.flush_codex_init_messages(&cli_session_id) {
-                self.fail_codex_initialization(
-                    app,
+                host.fail_codex_initialization(
+                    self,
                     format!(
                         "failed to flush queued {} message after initialization: {error}",
                         self.adapter.kind().display_name()
@@ -5071,8 +5191,7 @@ fn build_rehydrated_managed_session(
         proxy_source,
         rtk_instruction,
         memory_generation_effort: chat::DEFAULT_EFFORT.to_string(),
-        memory_prefix_pending: AtomicBool::new(true),
-        memory_prefix_after_reset: AtomicBool::new(false),
+        memory_prefix: MemoryPrefixFlags::new(MemoryPrefix::FIRST_PROMPT),
         conversation_turn: Mutex::new(None),
         handoff_stop_won: AtomicBool::new(false),
         handoff_native_id: Mutex::default(),
@@ -6016,7 +6135,7 @@ impl AgentSessionManager {
         let cli_text = if preview_only {
             text.to_string()
         } else {
-            prefix_memories_for_first_turn(&managed.memory_prefix_pending, text, || {
+            prefix_memories_for_first_turn(&managed.memory_prefix.pending, text, || {
                 transport.memory_instructions(storage, conversation_id)
             })
         };
@@ -6572,8 +6691,7 @@ impl AgentSessionManager {
             proxy_source,
             rtk_instruction,
             memory_generation_effort: effort.unwrap_or_else(|| chat::DEFAULT_EFFORT.to_string()),
-            memory_prefix_pending: AtomicBool::new(false),
-            memory_prefix_after_reset: AtomicBool::new(false),
+            memory_prefix: MemoryPrefixFlags::new(memory_prefix),
             conversation_turn: Mutex::new(None),
             handoff_stop_won: AtomicBool::new(false),
             handoff_native_id: Mutex::new(if chat.is_some_and(|chat| chat.handoff) {
@@ -6588,7 +6706,6 @@ impl AgentSessionManager {
             )),
             pending_usage_window: Mutex::new(None),
         });
-        managed.arm_memory_prefix(memory_prefix);
 
         if let Err(error) = managed.persist_with_storage_and_savings_paths(storage) {
             stop_managed_child(&managed);
@@ -6736,8 +6853,7 @@ impl AgentSessionManager {
             proxy_source,
             rtk_instruction,
             memory_generation_effort: chat::DEFAULT_EFFORT.to_string(),
-            memory_prefix_pending: AtomicBool::new(true),
-            memory_prefix_after_reset: AtomicBool::new(false),
+            memory_prefix: MemoryPrefixFlags::new(MemoryPrefix::FIRST_PROMPT),
             conversation_turn: Mutex::new(None),
             handoff_stop_won: AtomicBool::new(false),
             handoff_native_id: Mutex::default(),
@@ -11314,18 +11430,33 @@ mod tests {
     }
 
     /// The first prompt that a restarted ACP chat sends, when its agent
-    /// announces `capabilities` and answers session/load with `load`.
+    /// announces `capabilities` and answers session/load with `load`, and
+    /// how many context resets the manager emitted for its conversation.
     fn acp_restart_first_prompt(
         capabilities: serde_json::Value,
         load: serde_json::Value,
-    ) -> String {
+    ) -> (String, usize) {
         restart_chat_with(
             AgentKind::Acp,
             SessionLane::Custom { env: Vec::new() },
             "acp",
             ChatRestartFixture::default(),
-            |transport, _| transport.acp_restart_first_prompt(capabilities, load),
+            |transport, _| {
+                let prompt = transport.acp_restart_first_prompt(capabilities, load);
+                (prompt, native_context_resets(transport))
+            },
         )
+    }
+
+    fn native_context_resets(transport: &subscription_tests::FakeTransport) -> usize {
+        transport
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| event["nativeContextReset"] == true)
+            .inspect(|event| assert!(event["conversationId"].is_string(), "{event}"))
+            .count()
     }
 
     #[test]
@@ -11337,15 +11468,73 @@ mod tests {
         );
         // The loaded session already has them.
         let loaded = acp_restart_first_prompt(json!({"loadSession": true}), json!({"result": {}}));
-        assert_eq!(loaded, "Third prompt");
-        // The agent cannot load sessions: it starts a new one without them.
+        assert_eq!(loaded, ("Third prompt".to_owned(), 0));
+        // The agent cannot load sessions: it starts a new one without them,
+        // and the chat shows that the context was lost.
         let unsupported = acp_restart_first_prompt(json!({}), Value::Null);
-        assert_eq!(unsupported, with_memories);
+        assert_eq!(unsupported, (with_memories.clone(), 1));
         let failed = acp_restart_first_prompt(
             json!({"loadSession": true}),
             json!({"error": {"code": -32002, "message": "Session not found"}}),
         );
-        assert_eq!(failed, with_memories);
+        assert_eq!(failed, (with_memories, 1));
+    }
+
+    #[test]
+    fn the_first_prompt_of_a_new_acp_chat_carries_the_memories() {
+        use std::{
+            future::Future,
+            task::{Context, Poll, Waker},
+        };
+
+        let root = std::env::temp_dir().join(new_uuid_v4());
+        std::fs::create_dir(&root).unwrap();
+        let cwd = root.to_str().unwrap();
+        let storage = Storage::open(root.join("chat.sqlite3")).unwrap();
+        let conversation = storage
+            .ensure_conversation(None, "New chat", "acp", None)
+            .unwrap();
+        let manager = AgentSessionManager::default();
+        let transport = subscription_tests::FakeTransport::with_memories();
+        let launch = ConversationLaunch::default();
+        let (prompt, resets) = {
+            let mut turn = std::pin::pin!(manager.send_conversation_message_through(
+                ConversationTransport::InMemory(&transport),
+                &storage,
+                AgentKind::Acp,
+                SessionLane::Custom { env: Vec::new() },
+                &conversation,
+                "New chat",
+                "acp",
+                None,
+                cwd,
+                None,
+                DEFAULT_PERMISSION_MODE,
+                PonytailMode::default(),
+                "First prompt",
+                &launch,
+                false,
+                None,
+            ));
+            let poll = turn.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+            assert!(matches!(poll, Poll::Pending), "startup failed: {poll:?}");
+            let prompt = transport.acp_restart_first_prompt(
+                serde_json::json!({"loadSession": true}),
+                serde_json::Value::Null,
+            );
+            (prompt, native_context_resets(&transport))
+        };
+        drop(storage);
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(
+            prompt,
+            format!(
+                "<halv-memories>\n{}\n</halv-memories>\n\nFirst prompt",
+                subscription_tests::FIXTURE_MEMORIES
+            )
+        );
+        // A new chat had no context to lose.
+        assert_eq!(resets, 0);
     }
 
     fn assert_cold_chat_permission(kind: AgentKind, lane: SessionLane, model: &str) {

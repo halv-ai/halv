@@ -12,7 +12,7 @@ pub(super) struct FakeTransport {
     /// passed without an answer.
     pub(super) cancel_grace: tokio::sync::Notify,
     /// The `chat_delta` events that the manager emitted itself.
-    pub(super) events: Mutex<Vec<Value>>,
+    pub(super) events: Arc<Mutex<Vec<Value>>>,
     /// The savings meter of new sessions. A held sidecar keeps the send
     /// before its prompt reaches the CLI.
     pub(super) savings: Mutex<Option<crate::sidecar::SidecarManager>>,
@@ -27,7 +27,7 @@ impl Default for FakeTransport {
             connections: Mutex::new(Vec::new()),
             claude_token: Mutex::new(Some("fixture-token")),
             cancel_grace: tokio::sync::Notify::new(),
-            events: Mutex::new(Vec::new()),
+            events: Arc::default(),
             savings: Mutex::new(None),
             memories: None,
         }
@@ -38,7 +38,86 @@ struct Connection {
     session: Arc<ManagedAgentSession>,
     wire: mpsc::Receiver<String>,
     resumed: Option<String>,
+    host: FixtureHost,
+}
+
+/// The desktop side of `handle_event` for a fixture session: the memory
+/// loader of the fixture, the manager's own `chat_delta` events, and the
+/// turn results of `match_conversation_event`.
+struct FixtureHost {
     memories: Option<&'static str>,
+    events: Arc<Mutex<Vec<Value>>>,
+}
+
+impl SessionEventHost for FixtureHost {
+    fn persist(&self, _: &ManagedAgentSession) {}
+
+    fn memory_instructions(&self, _: &ManagedAgentSession) -> Option<String> {
+        self.memories.map(str::to_owned)
+    }
+
+    fn emit_native_context_reset(&self, conversation_id: &str) {
+        self.events
+            .lock()
+            .unwrap()
+            .push(native_context_reset_delta(conversation_id));
+    }
+
+    fn refresh_savings_sources(&self, _: &ManagedAgentSession) {}
+
+    fn handle_conversation_event(
+        &self,
+        session: &ManagedAgentSession,
+        event: &AgentEvent,
+        provider_turn_id: Option<&str>,
+        _: Option<MeasuredSavings>,
+        _: u64,
+    ) -> bool {
+        match session.match_conversation_event(event, provider_turn_id) {
+            ConversationEventMapping::Completed(usage) => {
+                // As in `handle_conversation_event`: a stopped turn ends with
+                // the cancel and writes nothing.
+                if let Some(turn) = session.take_live_turn() {
+                    turn.completion
+                        .unwrap()
+                        .send(Ok(ConversationAgentTurnResult {
+                            assistant_message: turn.assistant_message,
+                            usage,
+                        }))
+                        .unwrap();
+                }
+            }
+            ConversationEventMapping::Delta(text) => {
+                session.append_conversation_delta(&text);
+            }
+            ConversationEventMapping::Error(message) => {
+                session.finish_conversation_error_through(
+                    None,
+                    &message,
+                    turn_stop::StopCause::ProviderError,
+                    |_| {},
+                );
+            }
+            _ => {}
+        }
+        false
+    }
+
+    fn persist_turn(
+        &self,
+        _: &ManagedAgentSession,
+        _: &TurnUsage,
+        _: Option<MeasuredSavings>,
+        _: u64,
+        _: bool,
+    ) {
+    }
+
+    fn emit(&self, _: &ManagedAgentSession, _: AgentEvent) {}
+
+    fn fail_codex_initialization(&self, _: &ManagedAgentSession, message: String) {
+        panic!("fixture initialization failed: {message}");
+    }
 }
 
 /// The memories of a fixture desktop that has some.
@@ -218,7 +297,10 @@ impl FakeTransport {
             session: session.clone(),
             wire,
             resumed: resume_id.map(str::to_string),
-            memories: self.memories,
+            host: FixtureHost {
+                memories: self.memories,
+                events: self.events.clone(),
+            },
         });
         Ok(session)
     }
@@ -242,46 +324,7 @@ impl Connection {
         dispatch_parsed_turn(
             parsed,
             |_, event| panic!("unexpected approval: {event:?}"),
-            |event| {
-                let (event, turn_id) = split_codex_turn_event(event);
-                if let AgentEvent::SessionInit { cli_session_id, .. } = &event {
-                    session.set_cli_session_id(cli_session_id);
-                    let flush = session.begin_codex_init_flush();
-                    session.on_session_init(|| self.memories.map(str::to_owned), |_| {});
-                    if flush {
-                        session.flush_codex_init_messages(cli_session_id).unwrap();
-                    }
-                }
-                match session.match_conversation_event(&event, turn_id.as_deref()) {
-                    ConversationEventMapping::Completed(usage) => {
-                        session.set_status("waiting_input");
-                        session.adapter_state.lock().unwrap().set_active_turn(None);
-                        // As in `handle_conversation_event`: a stopped turn
-                        // ends with the cancel and writes nothing.
-                        if let Some(turn) = session.take_live_turn() {
-                            turn.completion
-                                .unwrap()
-                                .send(Ok(ConversationAgentTurnResult {
-                                    assistant_message: turn.assistant_message,
-                                    usage,
-                                }))
-                                .unwrap();
-                        }
-                    }
-                    ConversationEventMapping::Delta(text) => {
-                        session.append_conversation_delta(&text);
-                    }
-                    ConversationEventMapping::Error(message) => {
-                        session.finish_conversation_error_through(
-                            None,
-                            &message,
-                            turn_stop::StopCause::ProviderError,
-                            |_| {},
-                        );
-                    }
-                    _ => {}
-                }
-            },
+            |event| session.handle_event_through(&self.host, event),
             |line| session.write_protocol_line(&line).unwrap(),
         );
     }
