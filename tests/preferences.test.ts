@@ -5,6 +5,7 @@ import {
   dotShortcutVisible,
   parseSubagentConcurrencyLimit,
   remoteAttentionKinds,
+  saveRemoteAttentionKind,
 } from "../src/preferences.ts";
 
 test("treats an empty subagent concurrency preference as Unlimited", () => {
@@ -61,4 +62,64 @@ test("phone notification kinds stay on unless explicitly turned off", () => {
     remoteAttentionKinds({ finishedTurns: false, failedTurns: "no", extra: 1 }),
     { ...allOn, finishedTurns: false },
   );
+});
+
+test("saving one phone notification switch keeps the others as saved, not as loaded", async () => {
+  // This window loaded everything on; another window then turned failed turns off.
+  let saved: unknown = {
+    approvalsAndQuestions: true,
+    finishedTurns: true,
+    failedTurns: false,
+  };
+  const writes: unknown[] = [];
+  const store = {
+    get: () => Promise.resolve({ remoteAttentionKinds: saved }),
+    set: (kinds: unknown) => {
+      writes.push(kinds);
+      saved = kinds;
+      return Promise.resolve({ remoteAttentionKinds: saved });
+    },
+  };
+
+  const result = await saveRemoteAttentionKind(store, "finishedTurns", false);
+
+  assert.deepEqual(writes, [
+    { approvalsAndQuestions: true, finishedTurns: false, failedTurns: false },
+  ]);
+  assert.deepEqual(result, {
+    approvalsAndQuestions: true,
+    finishedTurns: false,
+    failedTurns: false,
+  });
+});
+
+test("saving a phone notification switch over damaged preferences writes only clean values", async () => {
+  const writes: unknown[] = [];
+  const store = {
+    get: () => Promise.resolve({ remoteAttentionKinds: { approvalsAndQuestions: "no" } }),
+    set: (kinds: unknown) => {
+      writes.push(kinds);
+      return Promise.resolve({ remoteAttentionKinds: kinds });
+    },
+  };
+
+  await saveRemoteAttentionKind(store, "failedTurns", false);
+
+  assert.deepEqual(writes, [
+    { approvalsAndQuestions: true, finishedTurns: true, failedTurns: false },
+  ]);
+});
+
+test("a failed re-read saves nothing", async () => {
+  let wrote = false;
+  const store = {
+    get: () => Promise.reject(new Error("offline")),
+    set: (kinds: unknown) => {
+      wrote = true;
+      return Promise.resolve({ remoteAttentionKinds: kinds });
+    },
+  };
+
+  await assert.rejects(saveRemoteAttentionKind(store, "approvalsAndQuestions", false), /offline/);
+  assert.equal(wrote, false);
 });

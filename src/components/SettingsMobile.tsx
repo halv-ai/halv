@@ -13,7 +13,7 @@ import { getLocaleDefinition } from "../i18n/config";
 import { formatDateTime, useLocale, useT, type Translate } from "../i18n/runtime";
 import { ipc, type RemoteDevice, type RemotePairingRequest, type RemoteStatus } from "../ipc";
 import { handleDialogKey, ignoreHeldActivationAfterFocusMove, wrapDialogTab } from "../keyboardGuards";
-import { remoteAttentionKinds } from "../preferences";
+import { remoteAttentionKinds, saveRemoteAttentionKind } from "../preferences";
 import {
   formatConfirmationCode,
   formatCountdown,
@@ -671,10 +671,17 @@ function PhoneNotificationKindsInner() {
     setPending(true);
     setError(null);
     try {
-      const preferences = await ipc.preferences.setRemoteAttentionKinds({
-        remoteAttentionKinds: { ...kinds, [key]: on },
-      });
-      setKinds(remoteAttentionKinds(preferences.remoteAttentionKinds));
+      setKinds(
+        await saveRemoteAttentionKind(
+          {
+            get: () => ipc.preferences.get(),
+            set: (next) =>
+              ipc.preferences.setRemoteAttentionKinds({ remoteAttentionKinds: next }),
+          },
+          key,
+          on,
+        ),
+      );
     } catch (cause) {
       setError(
         t("Halv could not save the phone notifications: {error}", {

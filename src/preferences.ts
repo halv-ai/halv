@@ -34,6 +34,26 @@ export function remoteAttentionKinds(value: unknown): RemoteAttentionKinds {
   };
 }
 
+type RemoteAttentionKindsStore = {
+  get(): Promise<{ remoteAttentionKinds?: unknown }>;
+  set(kinds: RemoteAttentionKinds): Promise<{ remoteAttentionKinds?: unknown }>;
+};
+
+/**
+ * Saves one mobile notification switch. It reads the saved kinds again and
+ * changes only `key`, so a copy loaded earlier (another window, an older
+ * mount) never writes stale values over the other switches.
+ */
+export async function saveRemoteAttentionKind(
+  store: RemoteAttentionKindsStore,
+  key: keyof RemoteAttentionKinds,
+  on: boolean,
+): Promise<RemoteAttentionKinds> {
+  const current = remoteAttentionKinds((await store.get()).remoteAttentionKinds);
+  const saved = await store.set({ ...current, [key]: on });
+  return remoteAttentionKinds(saved.remoteAttentionKinds);
+}
+
 export type SubagentConcurrencyParseResult =
   | { valid: true; limit: number | null }
   | { valid: false };
