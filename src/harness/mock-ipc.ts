@@ -1849,6 +1849,7 @@ export class FixtureTransport implements Transport {
         if (command === "cli_install") this.cliInstalled = true;
         return { supported: true, installed: this.cliInstalled, path: "/home/halv/.local/bin/halv", onPath: false };
       case "agent_acp_set_client_fs":
+      case "agent_acp_set_client_terminal":
       case "cli_set_enabled":
       case "remote_set_attention":
         booleanArg(args, "enabled");
@@ -4721,6 +4722,20 @@ export class FixtureTransport implements Transport {
     if (this.requireConversation(conversationId).agentBackend === "acp_session") {
       this.schedule(task, 100, () => this.emitTextDelta(task, "The project uses **TypeScript** "));
       this.schedule(task, 300, () => this.emitTextDelta(task, "and **Rust**.\n\n"));
+      // A command the agent runs through terminal/create, as Rust sends it.
+      const callId = "halv-term-1";
+      this.schedule(task, 380, () => this.emitChatDelta({
+        conversationId, kind: "tool_call", callId, toolKind: "shell",
+        command: "ls src src-tauri/src", cwd: "/Users/auditor/Projects/halv", status: "running",
+      }));
+      this.schedule(task, 420, () => this.emitChatDelta({
+        conversationId, kind: "tool_output", callId,
+        tail: "src:\nApp.tsx\nipc.ts\n\nsrc-tauri/src:\nagent_sessions\nlib.rs\n",
+      }));
+      this.schedule(task, 460, () => this.emitChatDelta({
+        conversationId, kind: "tool_result", callId, status: "completed",
+        exitCode: 0, wallTimeMs: 1_840, truncatedOutput: false,
+      }));
       this.schedule(task, 550, () => this.emitTextDelta(task,
         "The ACP agent asked for permission to run npm test. Halv does not grant permissions to ACP agents yet, so the request was declined."));
       this.scheduleStreamCompletion(task, 750);
@@ -5425,6 +5440,7 @@ export const fixtureCommandHandlers: Record<
   account_publish_receipt: routeFixtureCommand("account_publish_receipt"),
   account_savings_queue_status: routeFixtureCommand("account_savings_queue_status"),
   agent_acp_set_client_fs: routeFixtureCommand("agent_acp_set_client_fs"),
+  agent_acp_set_client_terminal: routeFixtureCommand("agent_acp_set_client_terminal"),
   agent_claude_usage_windows: routeFixtureCommand("agent_claude_usage_windows"),
   agent_cli_install: routeFixtureCommand("agent_cli_install"),
   agent_codex_usage_windows: routeFixtureCommand("agent_codex_usage_windows"),

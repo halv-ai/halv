@@ -1615,6 +1615,7 @@
   "Theme JSON": "JSON do tema",
   "Theme name": "Nome do tema",
   "Turn agent notifications on your phone on or off.": "Liga ou desliga as notificações dos agentes no celular.",
+  "ACP agent commands, in the chat sandbox. Off also stops running commands.": "Comandos do agente ACP, isolados como no chat. Desligar interrompe também os que estão rodando.",
   "Turn custom themes on or off.": "Ativar ou desativar temas personalizados.",
   "Turn the experimental ACP agent on or off. Halv declines only when the agent asks for permission, and in its default mode the agent runs some commands without asking.": "Ativar ou desativar o agente ACP experimental. O Halv só nega permissão quando o agente a solicita e, no modo padrão, o agente executa alguns comandos sem perguntar.",
   "Undo rewind": "Desfazer",

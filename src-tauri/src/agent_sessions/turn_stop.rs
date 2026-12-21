@@ -172,6 +172,9 @@ impl TurnActivity {
             // not finish. A permission request is tool activity too.
             AgentEvent::ToolCallStarted { .. }
             | AgentEvent::ToolCallCompleted { .. }
+            | AgentEvent::CommandStarted { .. }
+            | AgentEvent::CommandOutput { .. }
+            | AgentEvent::CommandFinished { .. }
             | AgentEvent::PermissionRequest { .. }
             | AgentEvent::PermissionResolved { .. } => {
                 self.saw_tool = true;

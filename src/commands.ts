@@ -971,6 +971,17 @@ export const commandRegistry: CommandRegistryEntry[] = [
     },
   },
   {
+    id: "labs.acp_client_terminal",
+    name: "labs-acp-terminal",
+    argsHint: "",
+    description: "ACP agent commands, in the chat sandbox. Off also stops running commands.",
+    category: "Labs",
+    keywords: ["labs", "experimental", "acp", "agent", "terminal", "command", "run"],
+    handler() {
+      featureFlagStore.toggle("acpClientTerminal");
+    },
+  },
+  {
     id: "labs.agent_chat",
     name: "labs-agent-chat",
     argsHint: "",
@@ -1145,6 +1156,8 @@ export function commandDescriptionLabel(
       return t("Turn the phone remote on or off.");
     case "ACP agent file access, inside the project only. Off also stops running sessions.":
       return t("ACP agent file access, inside the project only. Off also stops running sessions.");
+    case "ACP agent commands, in the chat sandbox. Off also stops running commands.":
+      return t("ACP agent commands, in the chat sandbox. Off also stops running commands.");
     case "Turn HTML previews in assistant replies on or off.":
       return t("Turn HTML previews in assistant replies on or off.");
     case "Turn custom themes on or off.":

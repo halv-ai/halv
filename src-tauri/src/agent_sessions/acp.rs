@@ -3,6 +3,8 @@ use super::{
     cli_binary, AdapterProcess, AdapterState, AgentAdapter, AgentEvent, AgentKind, AgentProbe,
     AgentSessionResult, CanonicalMode, CodexInitState, CodexMessageDisposition, LaunchSpec,
 };
+pub(super) mod terminal;
+
 use serde_json::{json, Value};
 use std::{
     env, fs,
@@ -11,7 +13,7 @@ use std::{
     process::Stdio,
     sync::{
         atomic::{AtomicBool, Ordering},
-        RwLock,
+        Arc, RwLock,
     },
     time::Instant,
 };
@@ -23,20 +25,30 @@ pub(super) struct AcpAdapter {
     /// session checks it again on each request, so turning it off also stops
     /// the agents that are already running.
     client_fs: &'static AtomicBool,
+    /// The acpClientTerminal feature flag, read the same way. Off, running
+    /// sessions refuse new commands and the commands already running die.
+    client_terminal: &'static AtomicBool,
 }
 
 impl AcpAdapter {
-    const fn new(command: String, client_fs: &'static AtomicBool) -> Self {
+    const fn new(
+        command: String,
+        client_fs: &'static AtomicBool,
+        client_terminal: &'static AtomicBool,
+    ) -> Self {
         Self {
             command: RwLock::new(command),
             client_fs,
+            client_terminal,
         }
     }
 }
 
 static CLIENT_FS: AtomicBool = AtomicBool::new(false);
+static CLIENT_TERMINAL: AtomicBool = AtomicBool::new(false);
 
-pub(super) static ADAPTER: AcpAdapter = AcpAdapter::new(String::new(), &CLIENT_FS);
+pub(super) static ADAPTER: AcpAdapter =
+    AcpAdapter::new(String::new(), &CLIENT_FS, &CLIENT_TERMINAL);
 
 pub(crate) fn configure(command: &str) {
     *ADAPTER.command.write().unwrap() = command.to_owned();
@@ -53,6 +65,21 @@ pub(crate) fn agent_acp_set_client_fs(
         return Err("Only the main Halv window can change ACP settings.".into());
     }
     ADAPTER.client_fs.store(enabled, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Turns the ACP terminal methods on or off (feature flag acpClientTerminal in
+/// src/featureFlags.ts). Off takes effect at once: running sessions refuse new
+/// commands, and the commands already running are killed.
+#[tauri::command]
+pub(crate) fn agent_acp_set_client_terminal(
+    webview: tauri::Webview,
+    enabled: bool,
+) -> Result<(), String> {
+    if webview.label() != "main" {
+        return Err("Only the main Halv window can change ACP settings.".into());
+    }
+    ADAPTER.client_terminal.store(enabled, Ordering::Relaxed);
     Ok(())
 }
 
@@ -123,6 +150,8 @@ impl AcpAdapter {
         state.cwd = cwd.to_owned();
         state.client_fs = self.client_fs.load(Ordering::Relaxed);
         state.fs_switch = self.client_fs;
+        state.client_terminal = self.client_terminal.load(Ordering::Relaxed);
+        state.terminal_switch = self.client_terminal;
         let fs = state.client_fs;
         let init = json!({
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -130,7 +159,7 @@ impl AcpAdapter {
                 "protocolVersion": 1,
                 "clientCapabilities": {
                     "fs": {"readTextFile": fs, "writeTextFile": fs},
-                    "terminal": false
+                    "terminal": state.client_terminal
                 },
                 "clientInfo": {"name": "halv", "version": env!("CARGO_PKG_VERSION")}
             }
@@ -151,10 +180,22 @@ pub(super) struct State {
     client_fs: bool,
     /// The live acpClientFs flag. Off, the announced methods answer an error.
     fs_switch: &'static AtomicBool,
+    /// The session announced the terminal/* methods.
+    client_terminal: bool,
+    /// The live acpClientTerminal flag. Off, terminal/create answers an error
+    /// and the running commands die.
+    terminal_switch: &'static AtomicBool,
+    pub(super) terminals: Arc<terminal::Terminals>,
     session: Option<String>,
     request: u64,
     pending: bool,
     pub(super) failure: Option<String>,
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        self.terminals.kill_all();
+    }
 }
 
 /// `cancelled` means the whole prompt turn was cancelled, so a single tool is
@@ -179,6 +220,13 @@ const INVALID_REQUEST: i64 = -32600;
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
 const RESOURCE_NOT_FOUND: i64 = -32002;
+const TERMINAL_METHODS: [&str; 5] = [
+    "terminal/create",
+    "terminal/output",
+    "terminal/wait_for_exit",
+    "terminal/kill",
+    "terminal/release",
+];
 
 #[derive(Debug, PartialEq)]
 struct FsError {
@@ -365,6 +413,20 @@ fn read_text_file(root: &Path, params: &Value) -> Result<Value, FsError> {
     Ok(json!({"content": slice_lines(&text, line, limit)}))
 }
 
+/// The sandbox of an ACP command in each access mode, as the native chat runs
+/// a command that changes files (`shell_sandbox_mode` in chat/mod.rs): only
+/// Full access runs without one. Ask and read-only sessions need the user's
+/// approval for each command, and Halv cannot ask for it yet, so None.
+fn terminal_sandbox(mode: CanonicalMode) -> Option<crate::exec::SandboxMode> {
+    use crate::exec::SandboxMode;
+    match mode {
+        CanonicalMode::Ask | CanonicalMode::ReadOnly => None,
+        CanonicalMode::OnRequest | CanonicalMode::OnFailure => Some(SandboxMode::WorkspaceWrite),
+        CanonicalMode::Never => Some(SandboxMode::ReadOnly),
+        CanonicalMode::SkipAll => Some(SandboxMode::DangerFullAccess),
+    }
+}
+
 impl State {
     fn file_request(
         &self,
@@ -424,28 +486,79 @@ impl State {
         Ok(json!({}))
     }
 
+    /// Ok(None) means terminal/wait_for_exit answers when the command exits.
+    fn terminal_request(
+        &self,
+        method: &str,
+        params: &Value,
+        id: &Value,
+        out: &mut ParsedTurn,
+    ) -> Result<Option<Value>, FsError> {
+        if self.session.is_none() || params["sessionId"].as_str() != self.session.as_deref() {
+            return Err(FsError::new(INVALID_PARAMS, "Unknown session."));
+        }
+        let terminals = &self.terminals;
+        match method {
+            "terminal/create" => {
+                let request = terminal::Request::parse(&self.cwd, params)?;
+                let Some(sandbox) = terminal_sandbox(self.mode) else {
+                    let shown = terminal::display_command(&request.command, &request.args);
+                    out.events.push(AgentEvent::TextDelta {
+                        text: format!("\n\nThe ACP agent asked to run `{shown}`. Halv does not grant permissions to ACP agents yet, so the request was declined.\n\n"),
+                    });
+                    return Err(FsError::new(
+                        INVALID_PARAMS,
+                        "The user did not approve this command.",
+                    ));
+                };
+                let roots = crate::exec::WorkspaceRoots::for_cwd(&self.cwd);
+                terminals
+                    .create(request, sandbox, &roots, self.terminal_switch)
+                    .map(Some)
+            }
+            "terminal/output" => terminals.output(params).map(Some),
+            "terminal/wait_for_exit" => terminals.wait_for_exit(params, id),
+            "terminal/kill" => terminals.kill(params).map(Some),
+            _ => terminals.release(params).map(Some),
+        }
+    }
+
     fn parse(&mut self, msg: Value, out: &mut ParsedTurn) -> AgentSessionResult<()> {
         let params = &msg["params"];
         if let Some(method) = msg["method"].as_str() {
             if let Some(id) = msg.get("id") {
+                let answer = |result: Result<Value, FsError>| match result {
+                    Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+                    Err(FsError { code, message }) => {
+                        json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+                    }
+                };
                 let reply = if method == "session/request_permission" {
                     let title = params["toolCall"]["title"].as_str().unwrap_or("a tool");
                     out.events.push(AgentEvent::TextDelta { text: format!("\n\nThe ACP agent asked for permission to run {title}. Halv does not grant permissions to ACP agents yet, so the request was declined.\n\n") });
-                    json!({"jsonrpc":"2.0","id":id,"result":{"outcome":decline(params)}})
+                    Some(json!({"jsonrpc":"2.0","id":id,"result":{"outcome":decline(params)}}))
                 } else if self.client_fs
                     && (method == "fs/read_text_file" || method == "fs/write_text_file")
                 {
-                    let result = self.file_request(method, params, out);
-                    match result {
-                        Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
-                        Err(FsError { code, message }) => {
-                            json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
-                        }
+                    Some(answer(self.file_request(method, params, out)))
+                } else if self.client_terminal && TERMINAL_METHODS.contains(&method) {
+                    if method == "terminal/create" && !self.terminal_switch.load(Ordering::Relaxed)
+                    {
+                        Some(answer(Err(FsError::new(
+                            INVALID_REQUEST,
+                            "Commands for ACP agents were turned off in Halv.",
+                        ))))
+                    } else {
+                        self.terminal_request(method, params, id, out)
+                            .transpose()
+                            .map(answer)
                     }
                 } else {
-                    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}})
+                    Some(
+                        json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
+                    )
                 };
-                out.responses.push(reply.to_string());
+                out.responses.extend(reply.map(|reply| reply.to_string()));
             } else if method == "session/update"
                 && self.pending
                 && self.session.is_some()
@@ -562,6 +675,9 @@ impl AgentAdapter for AcpAdapter {
             mode,
             client_fs: false,
             fs_switch: self.client_fs,
+            client_terminal: false,
+            terminal_switch: self.client_terminal,
+            terminals: Arc::default(),
             session: None,
             request: 1,
             pending: true,
@@ -971,6 +1087,82 @@ mod tests {
         fs::remove_dir_all(base).unwrap();
     }
 
+    /// A session with the terminal methods and the receiver of what its
+    /// terminals send late.
+    fn terminal_session(
+        base: &Path,
+        mode: CanonicalMode,
+    ) -> (AdapterState, mpsc::Receiver<terminal::Late>) {
+        let mut state = fs_session(base, false, mode);
+        let AdapterState::Acp(inner) = &mut state else {
+            unreachable!()
+        };
+        inner.client_terminal = true;
+        inner.terminal_switch = flag(true);
+        let (sink, late) = mpsc::channel();
+        inner.terminals.set_sink(sink);
+        (state, late)
+    }
+
+    fn create(state: &mut AdapterState, params: Value) -> String {
+        let (reply, events) = call(state, "terminal/create", params);
+        assert!(events.is_empty(), "{events:?}");
+        reply["result"]["terminalId"].as_str().unwrap().to_owned()
+    }
+
+    fn terminal_call(state: &mut AdapterState, method: &str, terminal: &str) -> Value {
+        call(
+            state,
+            method,
+            json!({"sessionId":"abc","terminalId":terminal}),
+        )
+        .0
+    }
+
+    /// Calls terminal/wait_for_exit and returns its result with the card
+    /// events of the terminal, up to its end.
+    fn wait(
+        state: &mut AdapterState,
+        late: &mpsc::Receiver<terminal::Late>,
+        terminal: &str,
+    ) -> (Value, Vec<AgentEvent>) {
+        let request = json!({"jsonrpc":"2.0","id":"w","method":"terminal/wait_for_exit","params":{"sessionId":"abc","terminalId":terminal}});
+        let out = ADAPTER.parse_line(state, &request.to_string());
+        assert!(out.events.is_empty());
+        let mut reply = out.responses.first().cloned();
+        let mut events = Vec::new();
+        loop {
+            match late
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the terminal did not finish")
+            {
+                terminal::Late::Reply(line) => {
+                    assert!(reply.replace(line).is_none());
+                }
+                terminal::Late::Event(event) => {
+                    let done = matches!(&event, AgentEvent::CommandFinished { call_id, .. } if call_id == terminal);
+                    events.push(event);
+                    if done {
+                        break;
+                    }
+                }
+            }
+        }
+        let reply = serde_json::from_str::<Value>(&reply.expect("no wait_for_exit reply")).unwrap();
+        assert_eq!(reply["id"], "w");
+        (reply["result"].clone(), events)
+    }
+
+    fn card_output(events: &[AgentEvent]) -> String {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::CommandOutput { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn turning_the_flag_off_stops_file_methods_in_a_running_session() {
         let base = project("flag-live");
@@ -1084,16 +1276,503 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
-    fn initialize_announces_file_methods_only_with_the_flag() {
-        for client_fs in [false, true] {
-            let adapter = AcpAdapter::new("cat".into(), flag(client_fs));
+    fn terminal_runs_in_the_project_and_reports_its_exit() {
+        let base = project("terminal");
+        let (mut state, late) = terminal_session(&base, CanonicalMode::SkipAll);
+        let id = create(
+            &mut state,
+            json!({"sessionId":"abc","command":"printf 'hi\\n'; pwd; exit 3"}),
+        );
+        let (exit, events) = wait(&mut state, &late, &id);
+        assert_eq!(exit, json!({"exitCode":3,"signal":null}));
+        let root = base.join("project");
+        let expected = format!("hi\n{}\n", root.display());
+        assert!(
+            matches!(&events[0], AgentEvent::CommandStarted { call_id, command, cwd }
+                if call_id == &id && command == "printf 'hi\\n'; pwd; exit 3" && Path::new(cwd) == root),
+            "{events:?}"
+        );
+        assert_eq!(card_output(&events), expected);
+        assert!(
+            matches!(
+                events.last(),
+                Some(AgentEvent::CommandFinished {
+                    exit_code: Some(3),
+                    signal: None,
+                    truncated: false,
+                    ..
+                })
+            ),
+            "{events:?}"
+        );
+        assert_eq!(
+            terminal_call(&mut state, "terminal/output", &id)["result"],
+            json!({"output":expected,"truncated":false,"exitStatus":{"exitCode":3,"signal":null}})
+        );
+        assert_eq!(
+            terminal_call(&mut state, "terminal/release", &id)["result"],
+            json!({})
+        );
+        for method in [
+            "terminal/output",
+            "terminal/wait_for_exit",
+            "terminal/kill",
+            "terminal/release",
+        ] {
+            let reply = terminal_call(&mut state, method, &id);
+            assert_eq!(error_code(&reply), RESOURCE_NOT_FOUND, "{method}");
+        }
+
+        let id = create(
+            &mut state,
+            json!({
+                "sessionId":"abc",
+                "command":"/bin/sh",
+                "args":["-c", "printf '%s|' \"$GREETING\" \"$1\"; pwd", "sh", "two words"],
+                "env":[{"name":"GREETING","value":"hello there"}],
+                "cwd":root.join("src"),
+            }),
+        );
+        let (exit, events) = wait(&mut state, &late, &id);
+        assert_eq!(exit["exitCode"], 0);
+        assert_eq!(
+            card_output(&events),
+            format!("hello there|two words|{}\n", root.join("src").display())
+        );
+        assert!(
+            matches!(&events[0], AgentEvent::CommandStarted { command, .. }
+            if command == "/bin/sh -c 'printf '\\''%s|'\\'' \"$GREETING\" \"$1\"; pwd' sh 'two words'")
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn terminal_output_keeps_the_end_within_the_byte_limit() {
+        let base = project("terminal-limit");
+        let (mut state, late) = terminal_session(&base, CanonicalMode::SkipAll);
+        // 8 bytes. The last 3 start inside the first "é".
+        let id = create(
+            &mut state,
+            json!({"sessionId":"abc","command":"printf 'aaaa\\303\\251\\303\\251'","outputByteLimit":3}),
+        );
+        let (_, events) = wait(&mut state, &late, &id);
+        assert!(matches!(
+            events.last(),
+            Some(AgentEvent::CommandFinished {
+                truncated: true,
+                ..
+            })
+        ));
+        assert_eq!(card_output(&events), "aaaaéé");
+        let reply = terminal_call(&mut state, "terminal/output", &id);
+        assert_eq!(reply["result"]["output"], "é");
+        assert_eq!(reply["result"]["truncated"], true);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn kill_stops_the_command_and_keeps_the_terminal_until_release() {
+        for mode in modes_that_run_commands() {
+            kill_and_release_in(mode);
+        }
+    }
+
+    /// Full access, plus a sandboxed mode where this system has a sandbox.
+    #[cfg(unix)]
+    fn modes_that_run_commands() -> Vec<CanonicalMode> {
+        let mut modes = vec![CanonicalMode::SkipAll];
+        if crate::exec::sandbox_available() {
+            modes.push(CanonicalMode::OnRequest);
+        }
+        modes
+    }
+
+    #[cfg(unix)]
+    fn kill_and_release_in(mode: CanonicalMode) {
+        let base = project(&format!("terminal-kill-{mode}"));
+        let (mut state, late) = terminal_session(&base, mode);
+        let id = create(
+            &mut state,
+            json!({"sessionId":"abc","command":"echo started; sleep 30"}),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while terminal_call(&mut state, "terminal/output", &id)["result"]["output"] != "started\n" {
+            assert!(Instant::now() < deadline, "{mode}: no output");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(terminal_call(&mut state, "terminal/output", &id)["result"]
+            .get("exitStatus")
+            .is_none());
+        assert_eq!(
+            terminal_call(&mut state, "terminal/kill", &id)["result"],
+            json!({})
+        );
+        let (exit, events) = wait(&mut state, &late, &id);
+        assert_eq!(exit, json!({"exitCode":null,"signal":"SIGKILL"}), "{mode}");
+        assert!(matches!(
+            events.last(),
+            Some(AgentEvent::CommandFinished { exit_code: None, signal: Some(signal), .. }) if signal == "SIGKILL"
+        ));
+        let output = terminal_call(&mut state, "terminal/output", &id);
+        assert_eq!(output["result"]["output"], "started\n");
+        assert_eq!(output["result"]["exitStatus"]["signal"], "SIGKILL");
+        assert_eq!(
+            terminal_call(&mut state, "terminal/kill", &id)["result"],
+            json!({})
+        );
+        assert_eq!(
+            terminal_call(&mut state, "terminal/release", &id)["result"],
+            json!({})
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn turning_the_flag_off_refuses_new_commands_and_kills_running_ones() {
+        for mode in modes_that_run_commands() {
+            flag_off_in(mode);
+        }
+    }
+
+    #[cfg(unix)]
+    fn flag_off_in(mode: CanonicalMode) {
+        let base = project(&format!("terminal-flag-live-{mode}"));
+        let (mut state, late) = terminal_session(&base, mode);
+        let switch = flag(true);
+        let AdapterState::Acp(inner) = &mut state else {
+            unreachable!()
+        };
+        inner.terminal_switch = switch;
+        let done = create(
+            &mut state,
+            json!({"sessionId":"abc","command":"echo before"}),
+        );
+        let (exit, _) = wait(&mut state, &late, &done);
+        assert_eq!(exit, json!({"exitCode":0,"signal":null}), "{mode}");
+        let running = create(
+            &mut state,
+            json!({"sessionId":"abc","command":"echo started; sleep 30"}),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while terminal_call(&mut state, "terminal/output", &running)["result"]["output"]
+            != "started\n"
+        {
+            assert!(Instant::now() < deadline, "no output");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let started = Instant::now();
+        switch.store(false, Ordering::Relaxed);
+        let (reply, events) = call(
+            &mut state,
+            "terminal/create",
+            json!({"sessionId":"abc","command":"touch ran"}),
+        );
+        assert_eq!(error_code(&reply), INVALID_REQUEST, "{reply}");
+        assert!(reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("turned off"));
+        assert!(events.is_empty());
+        // The running command dies with the flag, well before its 30 s.
+        let (exit, _) = wait(&mut state, &late, &running);
+        assert!(exit["signal"].is_string(), "{mode}: {exit}");
+        assert!(started.elapsed() < Duration::from_secs(5), "{mode}");
+        // Both terminals can still be read and released.
+        assert_eq!(
+            terminal_call(&mut state, "terminal/output", &done)["result"]["output"],
+            "before\n"
+        );
+        for id in [&done, &running] {
+            assert_eq!(
+                terminal_call(&mut state, "terminal/release", id)["result"],
+                json!({})
+            );
+        }
+        assert!(!base.join("project/ran").exists());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_command_that_exits_takes_its_background_processes_with_it() {
+        let base = project("terminal-background");
+        let (mut state, late) = terminal_session(&base, CanonicalMode::SkipAll);
+        let id = create(
+            &mut state,
+            json!({"sessionId":"abc","command":"sleep 30 & echo $!"}),
+        );
+        let (exit, events) = wait(&mut state, &late, &id);
+        assert_eq!(exit, json!({"exitCode":0,"signal":null}));
+        let pid = card_output(&events).trim().parse::<i32>().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(
+                Instant::now() < deadline,
+                "process {pid} outlived its command"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn only_full_access_runs_commands_without_a_sandbox() {
+        use crate::exec::SandboxMode;
+        assert_eq!(terminal_sandbox(CanonicalMode::Ask), None);
+        assert_eq!(terminal_sandbox(CanonicalMode::ReadOnly), None);
+        assert_eq!(
+            terminal_sandbox(CanonicalMode::OnRequest),
+            Some(SandboxMode::WorkspaceWrite)
+        );
+        assert_eq!(
+            terminal_sandbox(CanonicalMode::OnFailure),
+            Some(SandboxMode::WorkspaceWrite)
+        );
+        assert_eq!(
+            terminal_sandbox(CanonicalMode::Never),
+            Some(SandboxMode::ReadOnly)
+        );
+        assert_eq!(
+            terminal_sandbox(CanonicalMode::SkipAll),
+            Some(SandboxMode::DangerFullAccess)
+        );
+    }
+
+    /// The sandbox of the command ran: the output has no sign that the
+    /// sandbox itself failed to start (nested sandboxes, no namespaces).
+    #[cfg(unix)]
+    fn sandbox_started(output: &str) -> bool {
+        let output = output.to_ascii_lowercase();
+        !(output.contains("sandbox_apply")
+            || output.contains("creating new namespace failed")
+            || output.contains("no permissions to create new namespace"))
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn commands_outside_full_access_cannot_write_outside_the_project_or_use_the_network() {
+        use std::net::TcpListener;
+        // Outside the project and outside the temp folders, which the native
+        // chat also lets a command write.
+        let outside_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "target/halv-acp-outside-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&outside_dir).unwrap();
+        for mode in [
+            CanonicalMode::OnRequest,
+            CanonicalMode::OnFailure,
+            CanonicalMode::Never,
+            CanonicalMode::SkipAll,
+        ] {
+            let base = project(&format!("terminal-sandbox-{mode}"));
+            let outside = outside_dir.join(format!("{mode}.txt"));
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let command = format!(
+                "cd / && printf in > '{inside}'; printf out > '{outside}'; curl -s -m 1 -o /dev/null http://127.0.0.1:{port}/; exit 0",
+                inside = base.join("project/inside.txt").display(),
+                outside = outside.display(),
+            );
+            let (mut state, late) = terminal_session(&base, mode);
+            let (reply, events) = call(
+                &mut state,
+                "terminal/create",
+                json!({"sessionId":"abc","command":command}),
+            );
+            assert!(events.is_empty(), "{mode}: {events:?}");
+            let connected = |listener: &TcpListener| listener.accept().is_ok();
+            if mode == CanonicalMode::SkipAll {
+                // Full access has no sandbox, which proves the probes work.
+                let id = reply["result"]["terminalId"].as_str().unwrap().to_owned();
+                wait(&mut state, &late, &id);
+                assert!(outside.exists(), "{mode}");
+                assert!(connected(&listener), "{mode}");
+                fs::remove_dir_all(base).unwrap();
+                continue;
+            }
+            // Without a sandbox on this system the command is refused. Where
+            // there is one (macOS, Linux with bubblewrap, as in CI) it must run.
+            let Some(id) = reply["result"]["terminalId"].as_str().map(str::to_owned) else {
+                assert!(!crate::exec::sandbox_available(), "{mode}: {reply}");
+                assert_eq!(error_code(&reply), INTERNAL_ERROR, "{mode}: {reply}");
+                assert!(
+                    reply["error"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("sandbox"),
+                    "{mode}: {reply}"
+                );
+                assert!(!outside.exists(), "{mode}");
+                fs::remove_dir_all(base).unwrap();
+                continue;
+            };
+            let (_, events) = wait(&mut state, &late, &id);
+            assert!(!outside.exists(), "{mode} wrote outside the project");
+            assert!(!connected(&listener), "{mode} used the network");
+            let inside = base.join("project/inside.txt").exists();
+            if mode == CanonicalMode::Never {
+                assert!(!inside, "{mode} wrote in the project");
+            } else if sandbox_started(&card_output(&events)) {
+                assert!(inside, "{mode} could not write in the project");
+            }
+            fs::remove_dir_all(base).unwrap();
+        }
+        fs::remove_dir_all(outside_dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn ending_the_session_kills_running_terminals() {
+        let base = project("terminal-end");
+        let (mut state, late) = terminal_session(&base, CanonicalMode::SkipAll);
+        let id = create(
+            &mut state,
+            json!({"sessionId":"abc","command":"sleep 30 & echo $$ $!; wait"}),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let pids = loop {
+            let output = terminal_call(&mut state, "terminal/output", &id)["result"]["output"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            if output.ends_with('\n') {
+                break output
+                    .split_whitespace()
+                    .map(|pid| pid.parse::<i32>().unwrap())
+                    .collect::<Vec<_>>();
+            }
+            assert!(Instant::now() < deadline, "no output");
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(pids.len(), 2);
+        drop(state);
+        for pid in pids {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while unsafe { libc::kill(pid, 0) } == 0 {
+                assert!(
+                    Instant::now() < deadline,
+                    "process {pid} survived the session"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        // The terminal still reports its end to the closed session.
+        let finished = loop {
+            match late.recv_timeout(Duration::from_secs(5)) {
+                Ok(terminal::Late::Event(event @ AgentEvent::CommandFinished { .. })) => {
+                    break event
+                }
+                Ok(_) => {}
+                Err(error) => panic!("{error}"),
+            }
+        };
+        assert!(matches!(
+            finished,
+            AgentEvent::CommandFinished {
+                signal: Some(_),
+                ..
+            }
+        ));
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn terminal_create_is_refused_outside_the_project_or_without_approval() {
+        let base = project("terminal-refused");
+        let marker = base.join("project/ran");
+        let command = if cfg!(windows) {
+            "type nul > ran"
+        } else {
+            "touch ran"
+        };
+        let (mut state, late) = terminal_session(&base, CanonicalMode::SkipAll);
+        for params in [
+            json!({"sessionId":"abc","command":command,"cwd":base}),
+            json!({"sessionId":"abc","command":command,"cwd":base.join("project/..")}),
+            json!({"sessionId":"abc","command":command,"cwd":base.join("project/src/main.rs")}),
+            json!({"sessionId":"abc","command":command,"cwd":"project"}),
+            json!({"sessionId":"abc","command":command,"cwd":1}),
+            json!({"sessionId":"abc","command":"  "}),
+            json!({"sessionId":"abc"}),
+            json!({"sessionId":"abc","command":command,"args":"x"}),
+            json!({"sessionId":"abc","command":command,"env":[{"name":"A"}]}),
+            json!({"sessionId":"abc","command":command,"env":[{"name":"A=B","value":"x"}]}),
+            json!({"sessionId":"abc","command":command,"outputByteLimit":-1}),
+            json!({"sessionId":"other","command":command}),
+        ] {
+            let (reply, events) = call(&mut state, "terminal/create", params.clone());
+            assert_eq!(error_code(&reply), INVALID_PARAMS, "{params}");
+            assert!(events.is_empty(), "{params}");
+        }
+        for mode in [CanonicalMode::Ask, CanonicalMode::ReadOnly] {
+            let (mut state, _) = terminal_session(&base, mode);
+            let (reply, events) = call(
+                &mut state,
+                "terminal/create",
+                json!({"sessionId":"abc","command":command}),
+            );
+            assert_eq!(error_code(&reply), INVALID_PARAMS);
+            assert!(
+                matches!(&events[..], [AgentEvent::TextDelta { text }] if text.contains(command) && text.contains("declined")),
+                "{events:?}"
+            );
+        }
+        let (reply, _) = call(
+            &mut state,
+            "terminal/output",
+            json!({"sessionId":"abc","terminalId":"halv-term-0"}),
+        );
+        assert_eq!(error_code(&reply), RESOURCE_NOT_FOUND);
+        thread::sleep(Duration::from_millis(100));
+        assert!(late.try_recv().is_err());
+        assert!(!marker.exists());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn terminal_methods_are_not_found_when_the_flag_is_off() {
+        let base = project("terminal-flag-off");
+        let mut state = fs_session(&base, true, CanonicalMode::SkipAll);
+        for method in TERMINAL_METHODS {
+            let (reply, events) = call(
+                &mut state,
+                method,
+                json!({"sessionId":"abc","command":"touch ran","terminalId":"halv-term-1"}),
+            );
+            assert_eq!(
+                reply["error"],
+                json!({"code":-32601,"message":"Method not found"})
+            );
+            assert!(events.is_empty());
+        }
+        assert!(!base.join("project/ran").exists());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn initialize_announces_client_methods_only_with_their_flags() {
+        for (client_fs, client_terminal) in [(false, false), (true, false), (false, true)] {
+            let adapter = AcpAdapter::new("cat".into(), flag(client_fs), flag(client_terminal));
             let AdapterState::Acp(mut state) = initial() else {
                 unreachable!()
             };
             let mut process = adapter
                 .spawn(&env::current_dir().unwrap(), &mut state)
                 .unwrap();
-            assert_eq!(state.client_fs, client_fs);
+            assert_eq!(
+                (state.client_fs, state.client_terminal),
+                (client_fs, client_terminal)
+            );
             let mut line = String::new();
             BufReader::new(process.stdout.take().unwrap())
                 .read_line(&mut line)
@@ -1102,7 +1781,7 @@ mod tests {
             let init = serde_json::from_str::<Value>(&line).unwrap();
             assert_eq!(
                 init["params"]["clientCapabilities"],
-                json!({"fs":{"readTextFile":client_fs,"writeTextFile":client_fs},"terminal":false})
+                json!({"fs":{"readTextFile":client_fs,"writeTextFile":client_fs},"terminal":client_terminal})
             );
         }
     }
@@ -1125,12 +1804,17 @@ mod tests {
         for input in ["", "   ", "'' foo", "bad 'quote"] {
             assert!(split(input).is_err())
         }
-        assert!(!AcpAdapter::new(String::new(), flag(false)).probe().found);
-        let adapter = AcpAdapter::new("python3 -V".into(), flag(false));
+        assert!(
+            !AcpAdapter::new(String::new(), flag(false), flag(false))
+                .probe()
+                .found
+        );
+        let adapter = AcpAdapter::new("python3 -V".into(), flag(false), flag(false));
         assert!(adapter.probe().found);
         let binary = adapter.binary().unwrap();
         let absolute = AcpAdapter::new(
             shell_words::quote(binary.to_str().unwrap()).into_owned(),
+            flag(false),
             flag(false),
         );
         assert_eq!(absolute.binary().as_ref(), Some(&binary));
@@ -1314,7 +1998,7 @@ def send(**msg):
 print('starting up', flush=True)
 assert read() == dict(jsonrpc='2.0',id=1,method='initialize',params=dict(
     protocolVersion=1,clientInfo=dict(name='halv',version=sys.argv[1]),
-    clientCapabilities=dict(fs=dict(readTextFile=False,writeTextFile=False),terminal=False)))
+    clientCapabilities=dict(fs=dict(readTextFile=False,writeTextFile=False),terminal=sys.argv[2]=='terminal')))
 send(id=1,result=dict(protocolVersion=1,agentCapabilities={}))
 assert read() == dict(jsonrpc='2.0',id=2,method='session/new',params=dict(cwd=os.getcwd(),mcpServers=[]))
 send(id=2,result=dict(sessionId='s'))
@@ -1323,6 +2007,15 @@ if sys.argv[2]=='child':
     import subprocess
     child = subprocess.Popen(['sleep', '6'], stderr=subprocess.DEVNULL)
     print(child.pid, flush=True)
+    signal.pause()
+if sys.argv[2]=='terminal':
+    send(id='t',method='terminal/create',params=dict(sessionId='s',command='sleep 30 & echo $$ $!; wait'))
+    terminal = read()['result']['terminalId']
+    output = ''
+    while not output.endswith('\n'):
+        send(id='o',method='terminal/output',params=dict(sessionId='s',terminalId=terminal))
+        output = read()['result']['output']
+    print(output.strip(), flush=True)
     signal.pause()
 if sys.argv[2]=='exit':
     print('x'*12000, file=sys.stderr)
@@ -1351,8 +2044,17 @@ send(id=3,result=dict(stopReason='end_turn'))
                 shell_words::quote(SCRIPT),
                 env!("CARGO_PKG_VERSION")
             );
-            let adapter = AcpAdapter::new(command, flag(false));
-            let mut state = initial();
+            let adapter = AcpAdapter::new(command, flag(false), flag(mode == "terminal"));
+            let mut state = ADAPTER.new_state(
+                false,
+                if mode == "terminal" {
+                    CanonicalMode::SkipAll
+                } else {
+                    CanonicalMode::Ask
+                },
+                Instant::now(),
+                true,
+            );
             let AdapterState::Acp(inner) = &mut state else {
                 unreachable!()
             };
@@ -1374,15 +2076,25 @@ send(id=3,result=dict(stopReason='end_turn'))
             let mut events = vec![];
             for line in BufReader::new(process.stdout.take().unwrap()).lines() {
                 let line = line.unwrap();
-                if let Ok(pid) = line.parse::<i32>() {
-                    assert_eq!(mode, "child");
-                    assert!(pid > 1);
-                    assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+                // The fixture prints the process ids that must not outlive the stop.
+                let pids = line
+                    .split_whitespace()
+                    .map(str::parse::<i32>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap_or_default();
+                if !pids.is_empty() {
+                    assert_eq!(pids.len(), if mode == "terminal" { 2 } else { 1 });
+                    for &pid in &pids {
+                        assert!(pid > 1);
+                        assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+                    }
                     let session = super::super::tests::gui_session_for_stop_tests(
                         AgentKind::Acp,
                         super::super::SessionLane::Custom { env: Vec::new() },
                         None,
                     );
+                    // The session owns the terminals of the agent, as a running one does.
+                    std::mem::swap(&mut *session.adapter_state.lock().unwrap(), &mut state);
                     *session.process.lock().unwrap() = process.child.take();
                     *session.writer.lock().unwrap() = Some(writer);
                     let mut snapshot = session.snapshot();
@@ -1405,7 +2117,7 @@ send(id=3,result=dict(stopReason='end_turn'))
                     assert!(!reusable());
                     super::super::stop_managed_child(&session);
                     stderr.join().unwrap();
-                    for target in [process.pid as i32, pid] {
+                    for target in std::iter::once(process.pid as i32).chain(pids) {
                         let deadline = Instant::now() + Duration::from_secs(2);
                         while unsafe { libc::kill(target, 0) } == 0 {
                             assert!(Instant::now() < deadline, "process {target} survived stop");
@@ -1452,6 +2164,12 @@ send(id=3,result=dict(stopReason='end_turn'))
 
     #[test]
     #[cfg(unix)]
+    fn stopping_the_agent_kills_its_terminals_and_what_they_started() {
+        drive_process("terminal");
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn stop_kills_acp_agent_and_child_then_send_starts_fresh() {
         let (first, _) = drive_process("child");
         let (second, events) = drive_process("ok");
@@ -1490,7 +2208,7 @@ send(id=3,result=dict(stopReason='end_turn'))
 
     #[test]
     fn spawn_failure_is_actionable() {
-        let adapter = AcpAdapter::new("python3".into(), flag(false));
+        let adapter = AcpAdapter::new("python3".into(), flag(false), flag(false));
         let AdapterState::Acp(mut state) = initial() else {
             unreachable!()
         };

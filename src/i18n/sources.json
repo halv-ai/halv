@@ -41,6 +41,7 @@
   "A workspace operation is already in progress.",
   "ACP agent (experimental)",
   "ACP agent command",
+  "ACP agent commands, in the chat sandbox. Off also stops running commands.",
   "ACP agent file access, inside the project only. Off also stops running sessions.",
   "AI connections",
   "API USAGE",
