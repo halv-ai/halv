@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { record, temp } from "./records.mjs";
+import { temp } from "./records.mjs";
 
 const expected = {
   "required-test": [1], test: [1, "test"], "frontend-checks": [1, "test"],
@@ -83,5 +83,5 @@ export function collectSummary(group, event) {
   const missing = absences(lines, JSON.parse(process.env.NEEDS), jobs, event);
   const summary = summarize([...lines, ...missing]);
   console.log(JSON.stringify(summary));
-  record([...missing, { ...summary, group }]);
+  return [...missing, { ...summary, group }];
 }

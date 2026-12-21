@@ -350,15 +350,32 @@ jobs:
             env: { runner_os: e.RUNNER_OS, runner_arch: e.RUNNER_ARCH, runner_image: e.ImageOS ? e.ImageOS + '/' + e.ImageVersion : null,
               node: process.versions.node, rust: null, playwright: existsSync(pw) ? json(pw).version : null } };
           const rows = [], sources = {}, errors = [];
-          let run;
-          try {
-            const url = e.GITHUB_API_URL + '/repos/' + group.repo + '/actions/runs/' + envelope.run_id +
-              '/attempts/' + group.run_attempt + '/jobs?per_page=100';
-            const response = await fetch(url, { headers: { Authorization: 'Bearer ' + e.GH_TOKEN }, signal: AbortSignal.timeout(5000) });
-            const { jobs } = await response.json();
-            run = jobs.find(j => j.runner_name === e.RUNNER_NAME && j.status === 'in_progress');
-            if (job === 'ci-metrics') writeFileSync(temp('jobs.json'), JSON.stringify({ jobs }));
-          } catch { errors.push('steps'); }
+          const url = e.GITHUB_API_URL + '/repos/' + group.repo + '/actions/runs/' + envelope.run_id +
+            '/attempts/' + group.run_attempt + '/jobs?per_page=100';
+          const signal = AbortSignal.timeout(12000);
+          let run, jobs, complete = false;
+          // The jobs API can still show the previous step while this step runs.
+          for (let attempt = 0; attempt < 8 && !signal.aborted; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve, 1000));
+            try {
+              const response = await fetch(url, { headers: { Authorization: 'Bearer ' + e.GH_TOKEN }, signal });
+              if (!response.ok) {
+                if (response.status < 500) break;
+                continue;
+              }
+              jobs = (await response.json()).jobs;
+              const current = jobs.find(j => j.runner_name === e.RUNNER_NAME && j.status === 'in_progress');
+              if (!current?.steps) continue;
+              run = current;
+              const marker = run.steps.find(s => s.name === 'Collect CI metrics' && s.status === 'in_progress');
+              if (marker && run.steps.filter(s => s.number < marker.number && s.status === 'completed' && s.conclusion).length === marker.number - 1) {
+                complete = true;
+                break;
+              }
+            } catch { /* Keep the last snapshot if the API times out. */ }
+          }
+          if (!complete) errors.push('steps');
+          if (job === 'ci-metrics' && jobs) writeFileSync(temp('jobs.json'), JSON.stringify({ jobs }));
           delete e.GH_TOKEN;
           const rust = spawnSync('rustc', ['--version'], { encoding: 'utf8', timeout: 2000 });
           envelope.env.rust = rust.stdout?.split(' ')[1] ?? null;
@@ -368,7 +385,7 @@ jobs:
           if (job === 'ci-metrics') {
             mkdirSync(temp('inputs'), { recursive: true });
             const { collectSummary } = await import('./.github/ci/summary.mjs');
-            collectSummary(group, e.GITHUB_EVENT_NAME);
+            rows.push(...collectSummary(group, e.GITHUB_EVENT_NAME));
           }
           if (job === 'lint-baseline') {
             for (const prefix of ['', 'deps-', 'knip-']) {
@@ -378,12 +395,35 @@ jobs:
               catch { errors.push(prefix + 'baseline'); }
             }
           }
-          if (existsSync(temp('sources.jsonl'))) {
+          const site = ['mutant_id', 'file', 'line', 'column', 'operator'];
+          const fields = {
+            lint: ['file', 'rule', 'severity', 'line', 'column', 'fingerprint', 'synthetic'],
+            test: ['test_id', 'file', 'result', 'duration_ms', 'attempt_in_job'],
+            classification: ['test_id', 'file', 'classification'],
+            mutant: [...site, 'status'],
+            mutation: ['generated', 'killed', 'survived', 'equivalent', 'timeout', 'no_coverage', 'score', 'error'],
+          };
+          const pick = (row, keys) => Object.fromEntries(keys.filter(k => row[k] === null ||
+            ['string', 'number', 'boolean'].includes(typeof row[k])).map(k => [k, row[k]]));
+          if (job !== 'ci-metrics' && existsSync(temp('sources.jsonl'))) {
             for (const line of readFileSync(temp('sources.jsonl'), 'utf8').split('\n').filter(Boolean)) {
               try {
                 const row = JSON.parse(line);
-                if (row.kind === 'source') sources[row.source] ??= 0;
-                else rows.push(row);
+                if (row.kind === 'source' && row.source === 'lint') {
+                  sources.lint ??= 0;
+                  continue;
+                }
+                const { kind } = row;
+                if (typeof kind !== 'string' || !Object.hasOwn(fields, kind)) {
+                  errors.push('source');
+                  continue;
+                }
+                const clean = { kind, ...pick(row, fields[kind]) };
+                if (kind === 'mutation' && !clean.error) {
+                  clean.scope = row.scope.filter(file => typeof file === 'string');
+                  clean.survivors = row.survivors.map(item => pick(item, site));
+                }
+                rows.push(clean);
               } catch { errors.push('source'); }
             }
           }
@@ -398,9 +438,9 @@ jobs:
             classes.includes('consistent_fail') ? 'consistent_fail' : classes.includes('not_rerun') ? 'infra' :
             classes.includes('flaky_same_env') ? 'flaky_same_env' : check ? 'check_fail' : 'infra';
           rows.push({ kind: 'job', status: e.STATUS, duration_ms: run ? Date.now() - Date.parse(run.started_at) : null,
-            steps_source: run ? 'api' : 'unavailable', steps, sources, source_errors: errors,
+            steps_source: complete ? 'api' : run ? 'incomplete' : 'unavailable', steps, sources, source_errors: errors,
             failure_classification: classification, failed_step: failed });
-          writeFileSync(temp('metrics.jsonl'), rows.map(row => JSON.stringify({ ...envelope, ...row })).join('\n') + '\n');
+          writeFileSync(temp('metrics.jsonl'), rows.map(row => JSON.stringify({ ...row, ...envelope })).join('\n') + '\n');
           JS
       - &upload
         name: Upload CI metrics

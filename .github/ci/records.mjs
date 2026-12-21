@@ -29,7 +29,10 @@ export function baselineRows({ entries }) {
   const rows = [];
   for (const [file, rules] of Object.entries(entries)) {
     for (const [rule, keys] of Object.entries(rules)) {
-      for (const key of Object.keys(keys)) rows.push(lint(file, rule, key));
+      for (const [key, count] of Object.entries(keys)) {
+        const row = lint(file, rule, key);
+        for (let i = 0; i < count; i++) rows.push(row);
+      }
     }
   }
   return rows;
@@ -95,7 +98,8 @@ export function rust(text, attempt) {
 }
 
 export function eslintRows(results, lineHash, synthetic = false) {
-  const rows = new Map();
+  const rows = [];
+  const probes = new Set();
   for (const result of results) {
     if (!result.messages.length) continue;
     const lines = (result.source ?? readFileSync(result.filePath, "utf8")).split(/\r?\n/);
@@ -103,8 +107,13 @@ export function eslintRows(results, lineHash, synthetic = false) {
       const { line = 0, column = 0, ruleId, severity } = message;
       const row = lint(result.filePath, ruleId ?? "parse-error", lineHash(lines[line - 1] ?? ""),
         line, column, severity === 2 ? "error" : "warning", synthetic);
-      rows.set(row.fingerprint + ":" + line, row);
+      if (synthetic) {
+        const key = [row.fingerprint, line, column].join(":");
+        if (probes.has(key)) continue;
+        probes.add(key);
+      }
+      rows.push(row);
     }
   }
-  return [...rows.values()];
+  return rows;
 }
