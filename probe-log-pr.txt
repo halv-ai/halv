@@ -1,0 +1,55 @@
+Running 8 tests using 1 worker
+QA baseline: ACP conversati | base-beforeFirstMessage: {"acpMode":null,"segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Response options: ACP agent (experimental) · medium","Send message"]}
+QA baseline: ACP conversati | base-afterFirstMessage: {"acpMode":"ask","segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","The agent's own mode: Ask","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: chip after first mes | pr-beforeFirstMessage: {"acpMode":null,"segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: chip after first mes | afterFirstMessage: {"acpMode":"ask","segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","The agent's own mode: Ask","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: chip after first mes | menuText: "The ACP agent's own modes. Halv's access stays as you chose it.\n\n✓\nAsk\nAsks before it edits a file or runs a command.\nCode\nEdits files and runs commands without asking.\nArchitect\nPlans the change without touching files."
+QA PR: chip after first mes | overflow-menu-en: {"issues":[],"chip":{"w":127.78125,"nameTruncated":false}}
+QA PR: chip after first mes | pendingSwitch: {"mode":"ask","label":"The agent's own mode: Ask","busy":"true","disabled":true,"text":"Agent's modeAsk…"}
+QA PR: chip after first mes | setModeCalls: [{"sessionId":"acp-audit-live-1","modeId":"code","at":1797835899796}]
+QA PR: chip after first mes | callsAfterSameMode: 1
+QA PR: chip after first mes | overflow-alert-en: {"issues":[],"chip":{"w":160.359375,"nameTruncated":false}}
+QA PR: chip after first mes | agentRadio: {"disabled":false,"title":null,"checked":"false"}
+QA PR: chip after first mes | agentModeAccessBefore: {"acpMode":"architect","segment":"Chat=false,Agent=true","access":{"mode":"ask","text":"Ask first▾"},"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Agent access: Ask first","The agent's own mode: Architect","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: chip after first mes | agentModeAccessAfter: {"acpMode":"architect","segment":"Chat=false,Agent=true","access":{"mode":"ask","text":"Ask first▾"},"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Agent access: Ask first","The agent's own mode: Architect","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: chip after first mes | afterSwitches: {"acpMode":"architect","segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","The agent's own mode: Architect","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: chip after first mes | send0: {"conversationId":"audit-live-1","agentBackend":"acp_session","model":"acp","freshSession":false,"automaticContinuation":false,"subscriptionOnly":false}
+QA PR: chip after first mes | send1: {"conversationId":"audit-live-1","agentBackend":"acp_session","model":"acp","freshSession":false,"automaticContinuation":false,"subscriptionOnly":false}
+QA PR: chip after first mes | chipAfterSecondTurn: {"acpMode":"architect","segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","The agent's own mode: Architect","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: chip after first mes | lateAccept: {"alertStillVisible":1,"state":{"acpMode":"code","segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Dismiss error","Chat","Agent","The agent's own mode: Code","Response options: ACP agent (experimental) · medium","Send message"]}}
+QA PR: chip after first mes | chip-pt-BR: {"label":"Modo do próprio agente: Code","text":"Modo do agente\nCode\n▾"}
+QA PR: chip after first mes | menu-pt-BR: {"label":"Modos do agente ACP","text":"Modos do próprio agente ACP. O acesso do Halv continua como você escolheu.\n\nAsk\nAsks before it edits a file or runs a command.\n✓\nCode\nEdits files and runs commands without asking.\nArchitect\nPlans the change without touching files."}
+QA PR: chip after first mes | overflow-menu-pt-BR: {"issues":[],"chip":{"w":149.53125,"nameTruncated":false}}
+QA PR: chip after first mes | alert-pt-BR: "O agente ACP não trocou de modo: the mode is locked during a review\n×"
+QA PR: chip after first mes | overflow-alert-pt-BR: {"issues":[],"chip":{"w":149.53125,"nameTruncated":false}}
+QA PR: chip after first mes | chip-es: {"label":"Modo propio del agente: Code","text":"Modo del agente\nCode\n▾"}
+QA PR: chip after first mes | menu-es: {"label":"Modos del agente ACP","text":"Modos propios del agente ACP. El acceso de Halv sigue como lo elegiste.\n\nAsk\nAsks before it edits a file or runs a command.\n✓\nCode\nEdits files and runs commands without asking.\nArchitect\nPlans the change without touching files."}
+QA PR: chip after first mes | overflow-menu-es: {"issues":[],"chip":{"w":152.171875,"nameTruncated":false}}
+QA PR: chip after first mes | alert-es: "El agente ACP no cambió de modo: the mode is locked during a review\n×"
+QA PR: chip after first mes | overflow-alert-es: {"issues":[],"chip":{"w":152.171875,"nameTruncated":false}}
+QA PR: chip after first mes | consoleErrors: []
+QA PR: keyboard | kb-beforeFirstMessage: {"acpMode":null,"segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: keyboard | tabWalk: ["Chat","Agent","The agent's own mode: Ask [acp]"]
+QA PR: keyboard | tabsToChip: 3
+QA PR: keyboard | focusRing: {"outline":"solid 2px rgb(220, 114, 87)","boxShadow":"none","focusVisible":true}
+QA PR: keyboard | afterEnter: {"open":"true","active":"The agent's own mode: Ask [acp]"}
+QA PR: keyboard | afterEscape: {"open":"false","active":"The agent's own mode: Ask [acp]"}
+QA PR: keyboard | afterSpace: {"active":"The agent's own mode: Ask [acp]"}
+QA PR: keyboard | afterArrowDown: {"active":"The agent's own mode: Ask [acp]"}
+QA PR: keyboard | optionTabWalk: ["✓AskAsks before it e [lb]","CodeEdits files and  [lb]"]
+QA PR: keyboard | afterOptionEnter: {"active":"BODY","open":0}
+QA PR: keyboard | listAfterTabbingOut: {"open":1,"active":"Codex usage: 27% used 4d 0h"}
+QA PR: no control without m | nomodes-beforeFirstMessage: {"acpMode":null,"segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: no control without m | noModes: {"acpMode":null,"segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: no control without m | emptyList-beforeFirstMessage: {"acpMode":null,"segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: no control without m | emptyList: {"acpMode":null,"segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: no control without m | currentNotInList-beforeFirstMessage: {"acpMode":null,"segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: no control without m | currentNotInList: {"acpMode":"ask","segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","The agent's own mode: Ask","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: no control without m | flagOff: {"acpMode":null,"segment":"Chat=false,Agent=true","access":{"mode":"ask","text":"Ask first▾"},"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Agent access: Ask first","Response options: gpt-5.6-sol · medium","Stop & revert","Stop response"]}
+QA PR: no control without m | tabs-beforeFirstMessage: {"acpMode":null,"segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: no control without m | textConversationBesideAcp: {"acpMode":null,"segment":"Chat=false,Agent=true","access":{"mode":"ask","text":"Ask first▾"},"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Agent access: Ask first","Response options: gpt-5.6-sol · medium","Stop & revert","Stop response"]}
+QA PR: no control without m | narrow-beforeFirstMessage: {"acpMode":null,"segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Response options: ACP agent (experimental) · medium","Send message"]}
+QA PR: no control without m | narrowChip: {"issues":[],"chip":{"w":435.375,"nameTruncated":false}}
+QA PR: no control without m | narrowMenu: {"issues":[],"chip":{"w":435.375,"nameTruncated":false}}
+QA PR: no control without m | narrowMenuPt: {"issues":[],"chip":{"w":448.265625,"nameTruncated":false}}
+  8 passed (1.1m)

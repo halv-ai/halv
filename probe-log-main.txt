@@ -1,0 +1,6 @@
+Running 4 tests using 1 worker
+QA patch: needle not found (main)
+QA baseline: ACP conversati | base-beforeFirstMessage: {"acpMode":null,"segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Response options: ACP agent (experimental) · medium","Send message"]}
+QA baseline: ACP conversati | base-afterFirstMessage: {"acpMode":null,"segment":"Chat=true,Agent=false","access":null,"buttons":["Project: Halv Desktop. Choose project","Attach PNG, JPEG, or WebP images","Start dictation","Stash draft","Chat","Agent","Response options: ACP agent (experimental) · medium","Send message"]}
+  3 skipped
+  1 passed (8.1s)
