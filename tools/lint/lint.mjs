@@ -19,6 +19,7 @@
 // source line. Editing a line that holds a recorded violation makes it a new
 // violation, so fix it while you are there.
 
+import { eslintRows, record as recordMetrics } from "../../.github/ci/records.mjs";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -258,6 +259,7 @@ async function main(argv) {
   }
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
   const { baseline, located, unrecordable } = collect(results, (path) => readFileSync(path, "utf8"));
+  if (process.env.CI_METRICS_LINT) recordMetrics([{ kind: "source", source: "lint" }, ...eslintRows(results, lineHash)]);
   const { added, fixed } = diffBaselines(recorded, baseline);
   console.log(`Linted ${results.length} files in ${seconds} s${useCache ? " (with cache)" : ""}.`);
 

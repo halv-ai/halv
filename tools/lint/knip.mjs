@@ -10,6 +10,7 @@
 // the name that knip reports. The lint baseline guard also judges this baseline in CI,
 // so a pull request cannot add an entry.
 
+import { baselineRows, record } from "../../.github/ci/records.mjs";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -61,6 +62,7 @@ function main(argv) {
   const update = argv.includes("--update");
   const current = knipEntries(runKnip());
   const recorded = JSON.parse(readFileSync(KNIP_BASELINE_PATH, "utf8"));
+  if (process.env.CI_METRICS_LINT) record([{ kind: "source", source: "lint" }, ...baselineRows(current)]);
   const { added, fixed } = diffBaselines(recorded, current);
   if (added.length > 0) {
     console.error(`${added.length} new knip finding(s):`);

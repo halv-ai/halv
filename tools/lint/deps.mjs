@@ -12,6 +12,7 @@
 // change when another import changes the path that the report shows. The lint
 // baseline guard also judges this baseline in CI, so a pull request cannot add an entry.
 
+import { baselineRows, record } from "../../.github/ci/records.mjs";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -79,6 +80,7 @@ function main(argv) {
   const report = runCruiser();
   const current = depsEntries(report);
   const recorded = JSON.parse(readFileSync(DEPS_BASELINE_PATH, "utf8"));
+  if (process.env.CI_METRICS_LINT) record([{ kind: "source", source: "lint" }, ...baselineRows(current)]);
   const { added, fixed } = diffBaselines(recorded, current);
   console.log(`Checked the imports of ${report.summary.totalCruised} modules.`);
   if (added.length > 0) {
