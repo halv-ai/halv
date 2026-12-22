@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AcpSessionModes } from "../agentSessions.ts";
 import { useT } from "../i18n/runtime";
+import { isTabKey } from "../keyboardGuards.ts";
 
 function optionButtons(list: HTMLElement | null) {
   return Array.from(list?.querySelectorAll<HTMLButtonElement>("[role=option]") ?? []);
@@ -57,7 +58,7 @@ export function AcpModeControl({
       if (event.key === "Escape") {
         setOpen(false);
         triggerRef.current?.focus();
-      } else if (event.key === "Tab") {
+      } else if (isTabKey(event)) {
         setOpen(false);
       }
     }

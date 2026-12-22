@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentPaneGlyph } from "../agentPaneStatus.ts";
 import { useT } from "../i18n/runtime";
+import { isTabKey } from "../keyboardGuards.ts";
 import { shortcutMatchesEvent } from "../shortcuts.ts";
 import { nextSwitcherIndex } from "../workspaceTabHistory.ts";
 import { workspaceTabKeyTarget } from "../useWorkspaceTabKeys.ts";
@@ -90,7 +91,7 @@ export function RecentTabSwitcher({
       if (!switcherRef.current) return;
       // Some engines report the last release as a Tab keyup after Control
       // is up, so that commits too (Orca).
-      if (event.key === "Control" || (event.key === "Tab" && !event.ctrlKey)) {
+      if (event.key === "Control" || (isTabKey(event) && !event.ctrlKey)) {
         consume(event);
         commit();
       }

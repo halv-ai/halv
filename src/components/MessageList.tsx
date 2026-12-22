@@ -45,6 +45,7 @@ import type {
   UiMessage,
 } from "../types";
 import { isCompactionBoundaryMessage } from "../compaction";
+import { isTabKey } from "../keyboardGuards.ts";
 import { rewindDiscardedCount } from "../conversationRewind";
 import { ErrorRecoveryActions, MessageBubble } from "./MessageBubble";
 import { SubagentActivityPanel } from "./SubagentActivityPanel";
@@ -139,9 +140,8 @@ const READER_SCROLL_INPUT_MS = 1000;
 const PAGE_CHANGE_MS = 250;
 // The stored reply and the footer come this soon after the end of the turn.
 const TURN_END_MS = 2000;
-// Tab moves the focus, and the browser scrolls the focused control into view.
 const READER_SCROLL_INPUTS = new Set([
-  " ", "ArrowDown", "ArrowUp", "End", "Home", "PageDown", "PageUp", "Tab",
+  " ", "ArrowDown", "ArrowUp", "End", "Home", "PageDown", "PageUp",
 ]);
 
 export function MessageList({
@@ -662,11 +662,13 @@ export function MessageList({
     // PageUp moves the transcript also when the focus is on the page.
     const noteScrollPress = (event: KeyboardEvent) => {
       holdTabMove();
-      if (!READER_SCROLL_INPUTS.has(event.key)) return;
+      // Tab moves the focus, and the browser scrolls the focused control into view.
+      const tab = isTabKey(event);
+      if (!tab && !READER_SCROLL_INPUTS.has(event.key)) return;
       const on = event.target instanceof Element ? event.target : null;
       if (on?.closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
       if (event.code === "Space" && on?.closest("button, summary, a")) return;
-      if (event.key === "Tab" && scroller && pinnedToBottom.current) {
+      if (tab && scroller && pinnedToBottom.current) {
         beforeTab.current = readGeometry(scroller);
       }
       noteReaderScrollInput();
