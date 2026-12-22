@@ -2222,6 +2222,7 @@ export class FixtureTransport implements Transport {
           return null;
         }
         conversation.draft = draft.trim() ? draft : "";
+        conversation.draftRevision = (conversation.draftRevision ?? 0) + 1;
         conversation.updatedAt = new Date().toISOString();
         if (conversation.draftOnly && draft.trim()) {
           conversation.title = draft.trim().replace(/\s+/g, " ").slice(0, 80);
@@ -2230,8 +2231,14 @@ export class FixtureTransport implements Transport {
       }
       case "storage_set_held_queue": {
         const conversationId = stringArg(args, "conversationId");
-        if (typeof args.queue === "string") this.heldQueues.set(conversationId, args.queue);
-        else this.heldQueues.delete(conversationId);
+        if (typeof args.queue === "string") {
+          this.heldQueues.set(conversationId, args.queue);
+          const row = this.state.conversations.find((item) => item.id === conversationId);
+          if (row && args.draftRevision === (row.draftRevision ?? 0)) {
+            row.draft = "";
+            row.draftRevision = (row.draftRevision ?? 0) + 1;
+          }
+        } else this.heldQueues.delete(conversationId);
         return null;
       }
       case "storage_list_held_queues":

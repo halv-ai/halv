@@ -162,11 +162,6 @@ type ChatComposerProps = {
   /** A promise settles after the change, or after the user declines it. */
   onModeChange: (mode: Exclude<ChatMode, "legacy_restricted">) => void | Promise<unknown>;
   onWorkflowModeChange: (mode: WorkflowMode) => Promise<void>;
-  onQueueMessage: (
-    text: string,
-    mentions?: string[],
-    attachments?: ImageAttachment[],
-  ) => void;
   onSteer: (text: string, mentions?: string[]) => Promise<void>;
   onEditQueued: (id: string) => void;
   onRemoveQueued: (id: string) => void;
@@ -505,7 +500,6 @@ export function ChatComposer({
   onRunCommand,
   onModeChange,
   onWorkflowModeChange,
-  onQueueMessage,
   onSteer,
   onEditQueued,
   onRemoveQueued,
@@ -1706,19 +1700,8 @@ export function ChatComposer({
       }
       return;
     }
-    if (sendPending && (trimmed || attachments.length > 0 || references.length > 0)) {
-      onQueueMessage(trimmed, currentMentionPaths(), attachments);
-      onDraftChange("");
-      attachmentListRef.current = [];
-      onAttachmentsChange([]);
-      setFileMentions([]);
-      setAttachmentError(null);
-      return;
-    }
-
     onSend(currentMentionPaths(), attachments);
-    attachmentListRef.current = [];
-    setFileMentions([]);
+    setAttachmentError(null);
   }
 
   // The browser picks the click's default action after the handlers run. If

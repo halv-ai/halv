@@ -502,7 +502,20 @@ import {
 } from "./i18n/runtime";
 import { mergeStatus } from "./statusState";
 import { applyUiFontSize, readUiFontSize } from "./uiFontSize";
-import { heldQueuesToSave, parseHeldQueue } from "./heldQueue";
+import {
+  createHeldQueueWriter,
+  queuedAdmission as createQueuedAdmission,
+  markFailedHead,
+  parseHeldQueue,
+  emptyHeldQueueState,
+  restoreHeldQueues as restoreHeldQueuesFromStorage,
+  setConversationHeld,
+  syncHeldQueues,
+  type HeldQueueState,
+  type HeldQueueStep,
+  withFailedFirst,
+  withMessageAfterFailedFirst,
+} from "./heldQueue";
 import { browserDraftStashStorage, draftStashScope, writeDraftStash } from "./draftStash";
 import {
   addNoticeSession,
@@ -622,10 +635,7 @@ type HandoffSend = {
   returning?: boolean;
 };
 
-type QueuedAdmission = {
-  isCurrent: () => boolean;
-  consume: () => void;
-};
+type QueuedAdmission = ReturnType<typeof createQueuedAdmission>;
 
 type SendMessageOptions = {
   handoff?: HandoffSend;
@@ -1976,11 +1986,13 @@ function App() {
   const firstSendsInFlightRef = useRef(new Map<string, Promise<void>>());
   // Draft conversations whose first message failed. Their queue waits until
   // the user sends again, so it never goes out before that message.
-  const heldQueueConversationIdsRef = useRef(new Set<string>());
-  // What storage holds for each held queue, and the chain that keeps its
-  // writes in order. A quit or a crash then keeps the queue.
-  const savedHeldQueuesRef = useRef(new Map<string, string>());
-  const heldQueueWritesRef = useRef<Promise<void>>(Promise.resolve());
+  // Keep the saved order while a released message waits for the transport.
+  const heldQueueStateRef = useRef<HeldQueueState>(emptyHeldQueueState);
+  const [heldQueueWriter] = useState(() => createHeldQueueWriter(
+    (change) => ipc.storage.setHeldQueue(change),
+    () => ipc.storage.listHeldQueues(),
+  ));
+  const sendingHeldRef = useRef(new Set<QueuedMessage>());
   const draftAttachmentsRef = useRef<ImageAttachment[]>([]);
   const draftAttachmentsByConversationRef = useRef(
     new Map<string, ImageAttachment[]>(),
@@ -2318,7 +2330,10 @@ function App() {
       : firstSendsInFlightRef.current.get(conversationId);
     const operation = (previous ?? Promise.resolve(null)).then(async () => {
       let draft = value;
-      if (firstSend) {
+      // A released queue keeps the conversation, so its save does not have to wait.
+      const queueKeepsConversation = heldQueueStateRef.current.releasing.has(conversationId) &&
+        queuedRef.current.some((item) => item.conversationId === conversationId);
+      if (firstSend && !queueKeepsConversation) {
         await firstSend;
         if (deletedConversationIdsRef.current.has(conversationId)) return null;
         draft = draftsByConversationRef.current.get(conversationId) ?? value;
@@ -2504,6 +2519,8 @@ function App() {
     draftRef.current = resolved;
     const conversationId = currentConversationIdRef.current;
     if (conversationId) {
+      const transfer = heldQueueWriter.savingDraft.get(conversationId);
+      if (transfer) transfer.edited = true;
       draftsByConversationRef.current.set(conversationId, resolved);
       // Rewind is temporary. A restart should reopen the draft from before it.
       if (!activeRewind(conversationRewindsRef.current, conversationId, messages)) {
@@ -2525,6 +2542,8 @@ function App() {
     draftAttachmentsRef.current = resolved;
     const conversationId = currentConversationIdRef.current;
     if (conversationId) {
+      const transfer = heldQueueWriter.savingDraft.get(conversationId);
+      if (transfer) transfer.edited = true;
       draftAttachmentsByConversationRef.current.set(conversationId, resolved);
     }
     setDraftAttachmentsState(resolved);
@@ -8470,32 +8489,21 @@ function App() {
     );
   }
 
+  function applyHeldQueueStep(step: HeldQueueStep) {
+    heldQueueStateRef.current = step.state;
+    heldQueueWriter.apply(step.writes);
+  }
+
   function setQueueHeld(conversationId: string, held: boolean) {
-    const ids = heldQueueConversationIdsRef.current;
-    if (ids.has(conversationId) === held) return;
-    if (held) ids.add(conversationId);
-    else ids.delete(conversationId);
-    setHeldQueueConversationIds(new Set(ids));
-    saveHeldQueues();
+    const before = heldQueueStateRef.current.held;
+    const step = setConversationHeld(heldQueueStateRef.current, queuedRef.current, conversationId, held);
+    if (step.state.held === before) return;
+    applyHeldQueueStep(step);
+    setHeldQueueConversationIds(new Set(step.state.held));
   }
 
   function saveHeldQueues() {
-    const wanted = heldQueuesToSave(queuedRef.current, heldQueueConversationIdsRef.current);
-    const saved = savedHeldQueuesRef.current;
-    const writes: Array<[string, string | null]> = [];
-    for (const [conversationId, queue] of wanted) {
-      if (saved.get(conversationId) !== queue) writes.push([conversationId, queue]);
-    }
-    for (const conversationId of saved.keys()) {
-      if (!wanted.has(conversationId)) writes.push([conversationId, null]);
-    }
-    for (const [conversationId, queue] of writes) {
-      if (queue === null) saved.delete(conversationId);
-      else saved.set(conversationId, queue);
-      heldQueueWritesRef.current = heldQueueWritesRef.current
-        .then(() => ipc.storage.setHeldQueue({ conversationId, queue }))
-        .catch(() => undefined);
-    }
+    applyHeldQueueStep(syncHeldQueues(heldQueueStateRef.current, queuedRef.current));
   }
 
   function replaceQueuedMessages(next: QueuedMessage[]) {
@@ -8505,7 +8513,7 @@ function App() {
       settle(false);
     }
     queuedRef.current = next;
-    setQueuedMessages(next);
+    setQueuedMessages(next.filter((item) => !sendingHeldRef.current.has(item)));
     saveHeldQueues();
   }
 
@@ -8515,27 +8523,20 @@ function App() {
     saved: Array<{ conversationId: string; queue: string }>,
     conversationIds: ReadonlySet<string>,
   ) {
-    const restored: QueuedMessage[] = [];
-    for (const { conversationId, queue } of saved) {
-      const items = conversationIds.has(conversationId)
-        ? parseHeldQueue(conversationId, queue)
-        : [];
-      if (items.length === 0) {
-        heldQueueWritesRef.current = heldQueueWritesRef.current
-          .then(() => ipc.storage.setHeldQueue({ conversationId, queue: null }))
-          .catch(() => undefined);
-        continue;
-      }
-      restored.push(...items);
-      heldQueueConversationIdsRef.current.add(conversationId);
-      savedHeldQueuesRef.current.set(conversationId, queue);
-    }
-    if (restored.length === 0) return;
-    setHeldQueueConversationIds(new Set(heldQueueConversationIdsRef.current));
-    replaceQueuedMessages([...restored, ...queuedRef.current]);
+    const before = heldQueueStateRef.current.held;
+    const step = restoreHeldQueuesFromStorage(
+      heldQueueStateRef.current,
+      queuedRef.current,
+      saved,
+      conversationIds,
+    );
+    applyHeldQueueStep(step);
+    if (step.state.held === before) return;
+    setHeldQueueConversationIds(new Set(step.state.held));
+    replaceQueuedMessages([...step.queued]);
   }
 
-  function enqueueMessage(
+  function makeQueuedMessage(
     text: string,
     conversationId: string | null,
     origin: QueuedMessage["origin"] = "user",
@@ -8554,23 +8555,23 @@ function App() {
     const modes = newConversation && draftModes
       ? { pinnedApprovalPolicy: draftModes.approvalPolicy, pinnedWorkflowMode: draftModes.workflowMode }
       : {};
-    replaceQueuedMessages([
-      ...queuedRef.current,
-      {
-        id,
-        text,
-        conversationId,
-        origin,
-        referenceIds,
-        mentions: mentions.length > 0 ? mentions : undefined,
-        attachments: attachments.length > 0 ? attachments : undefined,
-        pinnedProjectId,
-        pinnedWorkspaceId,
-        ...modes,
-        editableText,
-      },
-    ]);
-    return id;
+    return {
+      id,
+      text,
+      conversationId,
+      origin,
+      referenceIds,
+      mentions: mentions.length > 0 ? mentions : undefined,
+      attachments: attachments.length > 0 ? attachments : undefined,
+      pinnedProjectId,
+      pinnedWorkspaceId,
+      ...modes,
+      editableText,
+    };
+  }
+
+  function enqueueMessage(...args: Parameters<typeof makeQueuedMessage>) {
+    replaceQueuedMessages([...queuedRef.current, makeQueuedMessage(...args)]);
   }
 
   function projectIdForQueuedTarget(conversationId: string | null) {
@@ -8617,14 +8618,15 @@ function App() {
         NEW_THREAD,
       ) === "queue";
     const targetTurnState = conversationTurnState(conversationTarget);
-    if (!targetIsRunning && !targetTurnState?.cancelAndRevertPending) {
+    const joinsReleasedQueue = !waitForDelivery && queueIsReleasing(conversationTarget);
+    if (!targetIsRunning && !targetTurnState?.cancelAndRevertPending && !joinsReleasedQueue) {
       return sendMessage(trimmed, conversationTarget, { mentions, attachments, waitForDelivery, referenceIds });
     }
     const queuedConversationId =
       conversationTarget === null && targetIsRunning
         ? NEW_THREAD
         : conversationTarget;
-    const id = enqueueMessage(
+    const item = makeQueuedMessage(
       trimmed,
       queuedConversationId,
       "user",
@@ -8639,9 +8641,18 @@ function App() {
       waitForDelivery ? undefined : textWithoutReferences(trimmed, references),
       { approvalPolicy: draftApprovalPolicy, workflowMode: draftWorkflowMode },
     );
-    if (waitForDelivery) {
-      return new Promise<boolean>((resolve) => queuedReviewResults.current.set(id, resolve));
+    if (!waitForDelivery && queuedConversationId &&
+        (queueIsReleasing(queuedConversationId) || heldQueueStateRef.current.held.has(queuedConversationId))) {
+      await transferComposerDraft(queuedConversationId, item, "append");
+      return;
     }
+    replaceQueuedMessages([...queuedRef.current, item]);
+    if (waitForDelivery) {
+      return new Promise<boolean>((resolve) => queuedReviewResults.current.set(item.id, resolve));
+    }
+    setDraft("");
+    setDraftAttachments([]);
+    setReferenceIds([]);
   }
 
   async function handleSteerMessage(
@@ -8766,6 +8777,10 @@ function App() {
     ) === "queue" || conversationTurnState(conversationId)?.cancelAndRevertPending === true;
   }
 
+  function queueIsReleasing(conversationId: string | null) {
+    return conversationId !== null && heldQueueStateRef.current.releasing.has(conversationId);
+  }
+
   function findQueuedMessage(
     turnConversationId: string | null,
     newThreadOnly: boolean,
@@ -8776,7 +8791,7 @@ function App() {
       const target = queuedMessageTarget(item, turnConversationId);
       return !queuedAdmissionsRef.current.has(item) && !reservedTargets.has(target) &&
         !refusedTargets.has(target) && !chatRouteIsHeld(target) &&
-        !(target !== null && heldQueueConversationIdsRef.current.has(target)) &&
+        !(target !== null && (heldQueueStateRef.current.held.has(target) || heldQueueWriter.savingDraft.has(target))) &&
         !chatSendIsHandoffBlocked(target) && !chatSendIsPending(target);
     };
     if (newThreadOnly) {
@@ -8794,7 +8809,21 @@ function App() {
   ) {
     const targetConversationId = queuedMessageTarget(queuedMessage, fallbackConversationId);
     queuedAdmissionsRef.current.set(queuedMessage, targetConversationId);
+    const durable = targetConversationId !== null && queuedMessage.conversationId === targetConversationId &&
+      heldQueueStateRef.current.releasing.has(targetConversationId);
     let consumed = false;
+    const consume = () => {
+      consumed = true;
+      queuedReviewResults.current.delete(queuedMessage.id);
+      queuedAdmissionsRef.current.delete(queuedMessage);
+      sendingHeldRef.current.delete(queuedMessage);
+      replaceQueuedMessages(queuedRef.current.filter((item) => item !== queuedMessage));
+    };
+    const admission = createQueuedAdmission(durable, () => queuedRef.current.includes(queuedMessage), () => {
+      // Hide the active item but keep its position in the saved queue.
+      sendingHeldRef.current.add(queuedMessage);
+      setQueuedMessages(queuedRef.current.filter((item) => !sendingHeldRef.current.has(item)));
+    }, consume, queuedMessage.id);
     const settleReview = queuedReviewResults.current.get(queuedMessage.id);
     let sent = false;
     try {
@@ -8813,17 +8842,17 @@ function App() {
           : {}),
         ...(queuedMessage.editableText !== undefined ? { editableText: queuedMessage.editableText } : {}),
         ...(settleReview ? { waitForDelivery: true } : {}),
-      }, {
-        isCurrent: () => queuedRef.current.includes(queuedMessage),
-        consume: () => {
-          consumed = true;
-          queuedReviewResults.current.delete(queuedMessage.id);
-          queuedAdmissionsRef.current.delete(queuedMessage);
-          replaceQueuedMessages(queuedRef.current.filter((item) => item !== queuedMessage));
-        },
-      })) === true;
+      }, admission)) === true;
     } finally {
-      if (consumed) settleReview?.(sent);
+      sendingHeldRef.current.delete(queuedMessage);
+      if (durable && !consumed && admission.isCurrent()) {
+        setQueueHeld(targetConversationId, true);
+        replaceQueuedMessages(markFailedHead(queuedRef.current, queuedMessage));
+      }
+      if (consumed || durable) {
+        queuedReviewResults.current.delete(queuedMessage.id);
+        settleReview?.(sent);
+      }
       queuedAdmissionsRef.current.delete(queuedMessage);
     }
     if (consumed) return;
@@ -8851,6 +8880,61 @@ function App() {
     return true;
   }
 
+  async function transferComposerDraft(id: string, item: QueuedMessage, placement: "retry" | "append") {
+    if (heldQueueWriter.savingDraft.has(id)) return false;
+    const draft = draftsByConversationRef.current.get(id);
+    const transfer = { edited: false };
+    heldQueueWriter.savingDraft.set(id, transfer);
+    const insert = () => placement === "retry"
+      ? withMessageAfterFailedFirst(queuedRef.current, id, item)
+      : [...queuedRef.current, item];
+    // Queue edits can continue in memory. Only the transfer can write until we know its outcome.
+    let stored = heldQueueStateRef.current.saved.get(id);
+    let transferred = false;
+    try {
+      const summary = await flushConversationDraft(id);
+      const next = insert();
+      if (!next || (placement === "retry" && !heldQueueStateRef.current.held.has(id))) return false;
+      const draftRevision = summary && summary.draft === (draft?.trim() ? draft : "")
+        ? summary.draftRevision ?? 0 : undefined;
+      const queue = await heldQueueWriter.transfer(id, item.id, next, draftRevision);
+      if (queue === null) {
+        if (currentConversationIdRef.current === id) setDraftSaveFailed(true);
+        return false;
+      }
+      stored = queue;
+      transferred = true;
+    } catch {
+      if (currentConversationIdRef.current === id) setDraftSaveFailed(true);
+      return false;
+    } finally {
+      heldQueueWriter.savingDraft.delete(id);
+      const saved = new Map(heldQueueStateRef.current.saved);
+      if (stored === undefined) saved.delete(id);
+      else saved.set(id, stored);
+      heldQueueStateRef.current = { ...heldQueueStateRef.current, saved };
+      if (!transferred) {
+        if (heldQueueStateRef.current.releasing.has(id)) setQueueHeld(id, true);
+        saveHeldQueues();
+      }
+    }
+    if (deletedConversationIdsRef.current.has(id)) return false;
+    if (!transfer.edited && draftsByConversationRef.current.get(id) === draft) {
+      clearComposerDraftLocally(id);
+      if (item.referenceIds?.length && currentConversationIdRef.current === id) setReferenceIds([]);
+    }
+    // The last in-flight item can finish while SQLite saves the append.
+    if (!heldQueueStateRef.current.held.has(id) && !heldQueueStateRef.current.releasing.has(id)) {
+      const releasing = new Set(heldQueueStateRef.current.releasing).add(id);
+      heldQueueStateRef.current = { ...heldQueueStateRef.current, releasing };
+    }
+    replaceQueuedMessages(insert() ?? [...queuedRef.current, item]);
+    if (placement === "append" && !chatSendIsPending(id) && heldQueueStateRef.current.releasing.has(id)) {
+      dispatchNextQueuedMessage(id);
+    }
+    return true;
+  }
+
   async function sendMessage(
     text: string,
     targetConversationId?: string | null,
@@ -8860,7 +8944,7 @@ function App() {
     const trimmedText = text.trim();
     const attachments = options.attachments ?? [];
     if (!trimmedText && attachments.length === 0) {
-      queuedAdmission?.consume();
+      queuedAdmission?.reject();
       return;
     }
     const startingConversationId =
@@ -8868,33 +8952,32 @@ function App() {
         ? targetConversationId
         : conversationTargetForNewInput();
     if (chatSendIsHandoffBlocked(startingConversationId, options.handoff)) return;
-    const failedFirstIndex =
+    const retryItem: QueuedMessage | null =
       startingConversationId && !queuedAdmission && !options.handoff && !options.waitForDelivery &&
-      options.origin !== "goal" && heldQueueConversationIdsRef.current.has(startingConversationId) &&
+      options.origin !== "goal" && heldQueueStateRef.current.held.has(startingConversationId) &&
       !chatSendIsPending(startingConversationId)
-        ? queuedRef.current.findIndex(
-            (item) => item.conversationId === startingConversationId && item.failedFirstSend,
-          )
-        : -1;
-    if (startingConversationId && failedFirstIndex !== -1) {
-      // The first message that did not send goes before this one.
-      const next = [...queuedRef.current];
-      next.splice(failedFirstIndex + 1, 0, {
-        id: queuedMessageId(),
-        text: trimmedText,
-        conversationId: startingConversationId,
-        origin: "user",
-        referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
-        mentions: options.mentions?.length ? options.mentions : undefined,
-        attachments: attachments.length > 0 ? attachments : undefined,
-        editableText: options.clearComposerDraft
-          ? draftsByConversationRef.current.get(startingConversationId) ?? trimmedText
-          : options.editableText,
-      });
-      replaceQueuedMessages(next);
+        ? {
+            id: queuedMessageId(),
+            text: trimmedText,
+            conversationId: startingConversationId,
+            origin: "user",
+            referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
+            mentions: options.mentions?.length ? options.mentions : undefined,
+            attachments: attachments.length > 0 ? attachments : undefined,
+            editableText: options.clearComposerDraft
+              ? draftsByConversationRef.current.get(startingConversationId) ?? trimmedText
+              : options.editableText,
+          }
+        : null;
+    const retryQueue = startingConversationId && retryItem
+      ? withMessageAfterFailedFirst(queuedRef.current, startingConversationId, retryItem)
+      : null;
+    if (startingConversationId && retryQueue && retryItem) {
+      if (heldQueueWriter.savingDraft.has(startingConversationId)) return;
       if (options.clearComposerDraft) {
-        clearComposerDraftLocally(startingConversationId);
-        if (options.referenceIds?.length) setReferenceIds([]);
+        if (!await transferComposerDraft(startingConversationId, retryItem, "retry")) return;
+      } else {
+        replaceQueuedMessages(retryQueue);
       }
       setQueueHeld(startingConversationId, false);
       dispatchNextQueuedMessage(startingConversationId);
@@ -8944,7 +9027,7 @@ function App() {
         context = await loadReferenceContext(options.referenceIds, sourceProject, startingConversationId);
       } catch (error) {
         reportChatError(errorMessage(error));
-        queuedAdmission?.consume();
+        queuedAdmission?.reject();
         return;
       }
       if (chatSendIsPending(startingConversationId) || (queuedAdmission && !queuedAdmission.isCurrent())) return;
@@ -8952,6 +9035,7 @@ function App() {
     let savedDraftSummary: ConversationSummary | null = null;
     if (startingConversationId) {
       try {
+        if (queuedAdmission?.durable && !await heldQueueWriter.flush(startingConversationId)) return;
         savedDraftSummary = await flushConversationDraft(
           startingConversationId,
         );
@@ -8996,7 +9080,7 @@ function App() {
     );
     if (context && requestProjectId !== sourceProject) {
       reportChatError(t("Conversation is no longer available."));
-      queuedAdmission?.consume();
+      queuedAdmission?.reject();
       return;
     }
     let responseConversationId: string | null = null;
@@ -9074,7 +9158,7 @@ function App() {
         const model = launch && modelsRef.current.find((model) => model.agentBackend === launch.agentBackend && requestModelForChatModel(model, model.id) === launch.model);
         if (!launch || !model) {
           // An unavailable subscription is a send error, not a held route.
-          queuedAdmission?.consume();
+          queuedAdmission?.reject();
           reportChatError(t("No connected subscription is available. Check the usage limits in AI connections."));
           return;
         }
@@ -9103,14 +9187,14 @@ function App() {
         ? ({ kind: "chat" } as const)
         : resolveInputRoute(trimmedText, requestProjectId);
     if (inputRoute.kind === "blocked_shell") {
-      queuedAdmission?.consume();
+      queuedAdmission?.reject();
       if (inputRoute.reason === "project_required") {
         reportChatError(t("Shell mode requires a project."));
       }
       return;
     }
     if (inputRoute.kind === "shell" && attachments.length > 0) {
-      queuedAdmission?.consume();
+      queuedAdmission?.reject();
       reportChatError(
         t("Image attachments are only available for chat messages, not shell commands."),
       );
@@ -9124,7 +9208,7 @@ function App() {
       return;
     }
     // The route and draft checks are complete. This send now owns the item.
-    queuedAdmission?.consume();
+    queuedAdmission?.admit();
     let finishFirstSubscriptionAttempt: () => void = () => {};
     if (firstSubscriptionId) {
       const attempt = new Promise<void>((resolve) => { finishFirstSubscriptionAttempt = resolve; });
@@ -9182,7 +9266,7 @@ function App() {
         projectId: requestProjectId,
         workspaceId: newConversationWorkspaceId,
         draftApprovalPolicy: requestDraftApprovalPolicy,
-        waitForDelivery: options.waitForDelivery,
+        waitForDelivery: queuedAdmission?.durable || options.waitForDelivery,
         permissionMode: options.guidedTask ? "read_only" : effectivePolicy(
           (startingConversation
             ? startingConversation.approvalPolicyOverride
@@ -9196,6 +9280,7 @@ function App() {
       if (terminalDelivery === "failed" && options.clearComposerDraft && options.referenceIds?.length) {
         setReferenceIds(options.referenceIds);
       }
+      if (terminalDelivery === "sent") queuedAdmission?.accept();
       if (terminalDelivery !== "unavailable") return terminalDelivery === "sent";
     }
     const optimisticConversationId = startingConversationId ?? "pending";
@@ -9393,7 +9478,9 @@ function App() {
         handoffDispatched = true;
         handoff.outcome.sent = true;
       }
+      const queueArgs = queuedAdmission?.heldQueueId ? { heldQueueId: queuedAdmission.heldQueueId } : {};
       const sendChat = () => ipc.chat.send({
+        ...queueArgs,
         conversationId: firstSubscriptionId ?? startingConversationId,
         ...(chatDispatch ? { dispatchId: chatDispatch.id } : {}),
         text: trimmedText,
@@ -9426,6 +9513,7 @@ function App() {
       });
       const transport = inputRoute.kind === "shell"
         ? ipc.chat.runShell({
+            ...queueArgs,
             conversationId: startingConversationId,
             command: inputRoute.command,
             model: requestModel,
@@ -9451,6 +9539,8 @@ function App() {
         },
       ) : transport);
       responseConversationId = response.conversationId;
+      // Release the reservation before the finally block drains the next item.
+      queuedAdmission?.accept();
       if (options.guidedTask) {
         guidedChatConversationIdRef.current = response.conversationId;
       }
@@ -9497,7 +9587,16 @@ function App() {
     } catch (error) {
       if (handoffStop?.stopped && !handoffDispatched) return;
       turnFailed = true;
-      const firstSendFailed = Boolean(startingConversationId && startingConversation?.draftOnly);
+      // A provider can fail after SQLite commits the user message and removes its queue ID.
+      if (queuedAdmission?.heldQueueId && startingConversationId && !responseConversationId) {
+        const rows = await ipc.storage.listHeldQueues().catch(() => null);
+        const row = rows?.find((entry) => entry.conversationId === startingConversationId);
+        const items = row && parseHeldQueue(startingConversationId, row.queue);
+        if (rows && (!row || (items?.length && !items.some((item) => item.id === queuedAdmission.heldQueueId)))) {
+          queuedAdmission.accept();
+        }
+      }
+      const firstSendFailed = Boolean(!queuedAdmission?.durable && startingConversationId && startingConversation?.draftOnly);
       if (startingConversationId && firstSendFailed) setQueueHeld(startingConversationId, true);
       const rejection = handoff?.automatic && handoffDispatched ? parsePreSubmitRejection(error) : null;
       if (handoff) {
@@ -9633,20 +9732,16 @@ function App() {
       ) {
         // The composer holds newer input, or the user left: the failed first
         // message waits at the head of the held queue instead of being lost.
-        replaceQueuedMessages([
-          {
-            id: queuedMessageId(),
-            text: trimmedText,
-            conversationId: startingConversationId,
-            origin: "user",
-            referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
-            mentions: options.mentions?.length ? options.mentions : undefined,
-            attachments: attachments.length > 0 ? attachments : undefined,
-            editableText: submittedDraft.trim() ? submittedDraft : options.editableText,
-            failedFirstSend: true,
-          },
-          ...queuedRef.current,
-        ]);
+        replaceQueuedMessages(withFailedFirst(queuedRef.current, {
+          id: queuedMessageId(),
+          text: trimmedText,
+          conversationId: startingConversationId,
+          origin: "user",
+          referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
+          mentions: options.mentions?.length ? options.mentions : undefined,
+          attachments: attachments.length > 0 ? attachments : undefined,
+          editableText: submittedDraft.trim() ? submittedDraft : options.editableText,
+        }));
       }
       await refreshStatus().catch(() => undefined);
       await refreshSavingsTotals().catch(() => undefined);
@@ -9717,6 +9812,10 @@ function App() {
           !wasCancelRequested && !wasCancelAndRevert && inputRoute.kind === "chat" && !opensTerminalForSend &&
           featureFlagStore.getSnapshot().agentChat && autoContinueSetting.getSnapshot().enabled) {
         void continueAutomatically(drainConversationId, newStop);
+      }
+      if (queuedAdmission?.durable && !responseConversationId && startingConversationId &&
+          queuedRef.current.some((item) => item.conversationId === startingConversationId)) {
+        setQueueHeld(startingConversationId, true);
       }
       if (!firstSubscriptionId && cancelAndRevertDrain) {
         dispatchNextQueuedMessage(drainConversationId);
@@ -9813,33 +9912,27 @@ function App() {
       guidedTerminalSawSustainedOutputRef.current = false;
     }
     const targetConversationId = conversationTargetForNewInput();
+    const pendingTransfer = targetConversationId && heldQueueWriter.savingDraft.get(targetConversationId);
+    if (pendingTransfer) {
+      pendingTransfer.recheck?.();
+      return;
+    }
     // A send never waits for an account (ADR 0021).
     void recordAnalyticsEvent("active_day");
     // The funnel counts the first task on any path (native dedupes it).
     void recordAnalyticsEvent("first_task_started");
-    if (
-      conversationSendRoute(
-        targetConversationId,
-        conversationTurnStore.getSnapshot().runningConversationIds,
-        NEW_THREAD,
-      ) === "queue"
-    ) {
-      handleQueueMessage(text, mentions, attachments, targetConversationId, false, referenceIds);
-      setReferenceIds([]);
-      if (shouldTrackGuidedTask) {
-        setGuidedTaskPhase("waiting");
-      }
-      setDraft("");
-      setDraftAttachments([]);
-      return;
+    // The released messages go first, also before the turn of the first one starts.
+    if (chatSendIsPending(targetConversationId) || queueIsReleasing(targetConversationId)) {
+      void handleQueueMessage(text, mentions, attachments, targetConversationId, false, referenceIds);
+    } else {
+      void sendMessage(text, targetConversationId, {
+        mentions,
+        referenceIds,
+        attachments,
+        clearComposerDraft: true,
+        guidedTask: shouldTrackGuidedTask,
+      });
     }
-    void sendMessage(text, targetConversationId, {
-      mentions,
-      referenceIds,
-      attachments,
-      clearComposerDraft: true,
-      guidedTask: shouldTrackGuidedTask,
-    });
     if (shouldTrackGuidedTask) {
       setGuidedTaskPhase("waiting");
     }
@@ -14927,10 +15020,6 @@ function App() {
           }}
           onCommandPaletteOpen={() => {
             void refreshCustomPrompts(composerProject?.rootPath ?? null);
-          }}
-          onQueueMessage={(text, paths, images) => {
-            void handleQueueMessage(referencedText(text, references), paths, images, undefined, false, referenceIds);
-            setReferenceIds([]);
           }}
           onSteer={async (text, paths) => {
             await handleSteerMessage(referencedText(text, references), paths, undefined, referenceIds);

@@ -33,16 +33,239 @@ export function parseHeldQueue(conversationId: string, raw: string): QueuedMessa
 
 /**
  * The queue text to save for each conversation that needs one. A queue is
- * saved only while its conversation is held, so a queue that is sending is not.
+ * saved while its conversation is held, and after the user sends again until
+ * every message of it is accepted, so a crash in between keeps it.
  */
 export function heldQueuesToSave(
   queued: readonly QueuedMessage[],
   heldConversationIds: ReadonlySet<string>,
+  releasingConversationIds: ReadonlySet<string> = new Set(),
 ) {
   const byConversation = new Map<string, string>();
-  for (const conversationId of heldConversationIds) {
+  for (const conversationId of new Set([...heldConversationIds, ...releasingConversationIds])) {
     const items = queued.filter((item) => item.conversationId === conversationId);
     if (items.length > 0) byConversation.set(conversationId, serializeHeldQueue(items));
   }
   return byConversation;
+}
+
+/** What the app knows about held queues besides the queue itself. */
+export type HeldQueueState = {
+  /** Conversations whose queue waits for the user to send again. */
+  held: ReadonlySet<string>;
+  /**
+   * Conversations the user sent again, whose queue is going out message by
+   * message. Storage keeps their queue until each message is accepted.
+   */
+  releasing: ReadonlySet<string>;
+  /** The queue text each conversation has in storage, as last scheduled. */
+  saved: ReadonlyMap<string, string>;
+};
+
+/** One change to make in storage: the queue text, or `null` to delete the row. */
+export type HeldQueueWrite = { conversationId: string; queue: string | null; draftRevision?: number };
+
+export type HeldQueueStep = { state: HeldQueueState; writes: HeldQueueWrite[] };
+
+export const emptyHeldQueueState: HeldQueueState = { held: new Set(), releasing: new Set(), saved: new Map() };
+
+/** The storage changes that make storage match `queued` and `state.held`. */
+export function syncHeldQueues(
+  state: HeldQueueState,
+  queued: readonly QueuedMessage[],
+): HeldQueueStep {
+  const releasing = new Set(
+    [...state.releasing].filter((id) => queued.some((item) => item.conversationId === id)),
+  );
+  const wanted = heldQueuesToSave(queued, state.held, releasing);
+  const saved = new Map(state.saved);
+  const writes: HeldQueueWrite[] = [];
+  for (const [conversationId, queue] of wanted) {
+    if (saved.get(conversationId) !== queue) {
+      writes.push({ conversationId, queue });
+      saved.set(conversationId, queue);
+    }
+  }
+  for (const conversationId of [...saved.keys()]) {
+    if (wanted.has(conversationId)) continue;
+    writes.push({ conversationId, queue: null });
+    saved.delete(conversationId);
+  }
+  return { state: { held: state.held, releasing, saved }, writes };
+}
+
+/** Marks a conversation as held or released, then syncs storage. */
+export function setConversationHeld(
+  state: HeldQueueState,
+  queued: readonly QueuedMessage[],
+  conversationId: string,
+  held: boolean,
+): HeldQueueStep {
+  if (state.held.has(conversationId) === held) return { state, writes: [] };
+  const next = new Set(state.held);
+  const releasing = new Set(state.releasing);
+  if (held) {
+    next.add(conversationId);
+    releasing.delete(conversationId);
+  } else {
+    next.delete(conversationId);
+    releasing.add(conversationId);
+  }
+  return syncHeldQueues({ held: next, releasing, saved: state.saved }, queued);
+}
+
+/**
+ * Brings the saved queues back after a restart: held, so nothing sends them
+ * until the user sends again. Rows with no usable messages are deleted.
+ */
+export function restoreHeldQueues(
+  state: HeldQueueState,
+  queued: readonly QueuedMessage[],
+  rows: ReadonlyArray<{ conversationId: string; queue: string }>,
+  conversationIds: ReadonlySet<string>,
+): HeldQueueStep & { queued: readonly QueuedMessage[] } {
+  const restored: QueuedMessage[] = [];
+  const held = new Set(state.held);
+  const saved = new Map(state.saved);
+  const writes: HeldQueueWrite[] = [];
+  for (const { conversationId, queue } of rows) {
+    const items = conversationIds.has(conversationId) ? parseHeldQueue(conversationId, queue) : [];
+    if (items.length === 0) {
+      writes.push({ conversationId, queue: null });
+      continue;
+    }
+    restored.push(...items);
+    held.add(conversationId);
+    saved.set(conversationId, queue);
+  }
+  if (restored.length === 0) return { state, writes, queued };
+  const next = syncHeldQueues({ held, releasing: state.releasing, saved }, [...restored, ...queued]);
+  return { state: next.state, writes: [...writes, ...next.writes], queued: [...restored, ...queued] };
+}
+
+/** The queue with a failed first message at its head. */
+export function withFailedFirst(queued: readonly QueuedMessage[], item: QueuedMessage) {
+  return [{ ...item, failedFirstSend: true }, ...queued];
+}
+
+/**
+ * The queue after the user sends again while a conversation is held: the new
+ * message follows the failed one. Without a failed item, send the new message first.
+ */
+export function withMessageAfterFailedFirst(
+  queued: readonly QueuedMessage[],
+  conversationId: string,
+  item: QueuedMessage,
+) {
+  const index = queued.findIndex(
+    (entry) => entry.conversationId === conversationId && entry.failedFirstSend,
+  );
+  if (index === -1 && !queued.some((entry) => entry.conversationId === conversationId)) return null;
+  const next = [...queued];
+  next.splice(index + 1, 0, item);
+  return next;
+}
+
+/** Serialize writes per conversation. Keep failed snapshots for the next sync. */
+export function createHeldQueueWriter(
+  write: (change: HeldQueueWrite) => Promise<void>,
+  read: () => Promise<readonly { conversationId: string; queue: string }[]>,
+) {
+  const pending = new Map<string, Promise<void>>();
+  const failed = new Map<string, HeldQueueWrite>();
+  const savingDraft = new Map<string, { edited: boolean; recheck?: () => void }>();
+
+  async function confirm(id: string, submittedId: string) {
+    const rows = await read().catch(() => null);
+    if (!rows) return undefined;
+    const row = rows.find((entry) => entry.conversationId === id);
+    if (!row) return false;
+    const items = parseHeldQueue(id, row.queue);
+    if (!items.length) return undefined;
+    return items.some((item) => item.id === submittedId);
+  }
+
+  function schedule(change: HeldQueueWrite) {
+    const id = change.conversationId;
+    failed.delete(id);
+    const task = (pending.get(id) ?? Promise.resolve()).then(async () => {
+      try {
+        await write(change);
+      } catch {
+        // A newer snapshot supersedes this one. Otherwise retry once now.
+        if (pending.get(id) !== task) return;
+        try {
+          await write(change);
+        } catch {
+          if (pending.get(id) === task) failed.set(id, change);
+        }
+      }
+    }).finally(() => {
+      if (pending.get(id) === task) pending.delete(id);
+    });
+    pending.set(id, task);
+  }
+  return {
+    savingDraft,
+    async transfer(id: string, submittedId: string, items: readonly QueuedMessage[], draftRevision: number | undefined) {
+      const queue = serializeHeldQueue(items.filter((item) => item.conversationId === id));
+      while (pending.has(id)) await pending.get(id);
+      try {
+        await write({ conversationId: id, queue, draftRevision });
+      } catch {
+        // A lost reply can hide a commit. Never replay the transfer or replace an unchecked row.
+        let committed = await confirm(id, submittedId);
+        while (committed === undefined) {
+          const transfer = savingDraft.get(id);
+          if (!transfer) return null;
+          await new Promise<void>((resolve) => { transfer.recheck = resolve; });
+          delete transfer.recheck;
+          committed = await confirm(id, submittedId);
+        }
+        if (!committed) return null;
+      }
+      failed.delete(id);
+      return queue;
+    },
+    apply(writes: readonly HeldQueueWrite[]) {
+      const changes = new Map(failed);
+      for (const change of writes) changes.set(change.conversationId, change);
+      for (const change of changes.values()) {
+        const transfer = savingDraft.get(change.conversationId);
+        if (transfer) transfer.recheck?.();
+        else schedule(change);
+      }
+    },
+    async flush(id: string) {
+      while (pending.has(id)) await pending.get(id);
+      return !failed.has(id);
+    },
+  };
+}
+
+/** Keep the same payload and ID when a released message fails or stops. */
+export function markFailedHead(queued: QueuedMessage[], item: QueuedMessage) {
+  return queued.map((entry) => entry === item ? { ...entry, failedFirstSend: true } : entry);
+}
+
+/** Normal queues leave at admission. A released queue waits for the transport response. */
+export function queuedAdmission(
+  durable: boolean,
+  isCurrent: () => boolean,
+  hide: () => void,
+  consume: () => void,
+  queueId?: string,
+) {
+  return {
+    heldQueueId: durable ? queueId : undefined,
+    durable,
+    isCurrent,
+    reject() {
+      if (!durable) consume();
+    },
+    admit: durable ? hide : consume,
+    accept() {
+      if (durable) consume();
+    },
+  };
 }

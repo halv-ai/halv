@@ -93,7 +93,6 @@ function props(overrides: Partial<ComposerProps> = {}): ComposerProps {
     onRunCommand: async () => undefined,
     onModeChange: noop,
     onWorkflowModeChange: async () => undefined,
-    onQueueMessage: noop,
     onSteer: async () => undefined,
     onEditQueued: noop,
     onRemoveQueued: noop,
@@ -201,7 +200,7 @@ test("a held Enter does not submit the draft", () => {
   const sent: string[] = [];
   const routes: [string, Partial<ComposerProps>][] = [
     ["send", {}],
-    ["queue", { sendPending: true }],
+    ["send", { sendPending: true }],
     ["steer", { sendPending: true, steerAvailable: true }],
   ];
   for (const [route, overrides] of routes) {
@@ -209,7 +208,6 @@ test("a held Enter does not submit the draft", () => {
       ...overrides,
       draft: "Hello",
       onSend: () => void sent.push("send"),
-      onQueueMessage: () => void sent.push("queue"),
       onSteer: async () => void sent.push("steer"),
     });
     const held = enter(true);
@@ -219,4 +217,17 @@ test("a held Enter does not submit the draft", () => {
     press(enter(false).event);
     assert.deepEqual(sent.splice(0), [route], `${route}: a new press submits`);
   }
+});
+
+test("the app owns the draft when Enter queues a message", () => {
+  const actions: string[] = [];
+  const press = messageKeyHandler({
+    draft: "NEXT",
+    sendPending: true,
+    onSend: () => void actions.push("submit"),
+    onDraftChange: () => void actions.push("draft"),
+    onAttachmentsChange: () => void actions.push("attachments"),
+  });
+  press(enter(false).event);
+  assert.deepEqual(actions, ["submit"]);
 });

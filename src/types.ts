@@ -412,6 +412,7 @@ export type ConversationSummary = {
   updatedAt: string;
   pinned: boolean;
   draft: string;
+  draftRevision?: number;
   draftOnly: boolean;
   archivedAt: number | null;
   memoriesMode: "off" | "on" | null;

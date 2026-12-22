@@ -271,6 +271,7 @@ export type ChatRegenerateArgs = ConversationIdArgs & {
   subscriptionOnly?: boolean;
 };
 export type ChatRunShellArgs = {
+  heldQueueId?: string;
   conversationId: string | null;
   command: string;
   model: string;
@@ -281,6 +282,7 @@ export type ChatRunShellArgs = {
   fastMode: boolean;
 };
 export type ChatSendArgs = {
+  heldQueueId?: string;
   conversationId: string | null;
   text: string;
   model: string;
@@ -596,7 +598,7 @@ export type StorageSetDraftArgs = ConversationIdArgs & {
   keepConversation?: boolean;
 };
 /** A held queue as JSON text, or `null` to remove the saved queue. */
-export type StorageSetHeldQueueArgs = ConversationIdArgs & { queue: string | null };
+export type StorageSetHeldQueueArgs = ConversationIdArgs & { queue: string | null; draftRevision?: number };
 export type HeldQueue = { conversationId: string; queue: string };
 export type StorageSetAgentBackendArgs = ConversationIdArgs & {
   agentBackend: AgentBackend | null;

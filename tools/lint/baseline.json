@@ -3,7 +3,6 @@
   "entries": {
     "src/App.tsx": {
       "@typescript-eslint/no-floating-promises": {
-        "32acda8014e7c927": 1,
         "435d9be1e20743eb": 1
       },
       "@typescript-eslint/no-unused-vars": {
@@ -789,64 +788,6 @@
         "88ffd44acf6536ce": 1,
         "b9ad9a8d16aeb3a2": 1,
         "d3472780e0949ec5": 1
-      }
-    },
-    "tests/chatQueueAdmission.test.ts": {
-      "@typescript-eslint/no-unsafe-argument": {
-        "95d5fd4b0e396954": 1
-      },
-      "@typescript-eslint/no-unsafe-assignment": {
-        "03e39b8bf16898f9": 1,
-        "11d976d109c3d1f0": 1,
-        "2a89f44315552d8a": 1,
-        "4e97c2a1266d4fc5": 1,
-        "6d23d4904e2269d8": 1,
-        "8398eeb442ee4b94": 4,
-        "9443d6ee1cbea554": 1,
-        "b4a65a91a851d523": 1,
-        "e81618f530e23dea": 1,
-        "f0cbe3ab7fd4101b": 1
-      },
-      "@typescript-eslint/no-unsafe-call": {
-        "170806d6ee6fa9cb": 1,
-        "22ac39a1e8c69da9": 3,
-        "2a89f44315552d8a": 1,
-        "337ab9e462619668": 1,
-        "6d23d4904e2269d8": 1,
-        "7966561dbf4b7f76": 1,
-        "832acdf84c0b7591": 2,
-        "8fa7f1705250c376": 1,
-        "9443d6ee1cbea554": 1,
-        "a7c5b20d5abe0c6f": 1,
-        "ca5e347217190be4": 1,
-        "d0baf16171e8b609": 1,
-        "e81618f530e23dea": 1,
-        "f0cbe3ab7fd4101b": 1
-      },
-      "@typescript-eslint/no-unsafe-member-access": {
-        "170806d6ee6fa9cb": 1,
-        "22ac39a1e8c69da9": 3,
-        "337ab9e462619668": 1,
-        "4e97c2a1266d4fc5": 1,
-        "6d23d4904e2269d8": 1,
-        "832acdf84c0b7591": 2,
-        "8fa7f1705250c376": 1,
-        "95d5fd4b0e396954": 1,
-        "a7c5b20d5abe0c6f": 1,
-        "ca5e347217190be4": 1,
-        "d0baf16171e8b609": 1,
-        "e81618f530e23dea": 1
-      },
-      "@typescript-eslint/no-unsafe-return": {
-        "66b502a3230a0307": 1,
-        "832acdf84c0b7591": 1
-      },
-      "@typescript-eslint/restrict-template-expressions": {
-        "337ab9e462619668": 1,
-        "d8c2c6b8fc2e459a": 1
-      },
-      "@typescript-eslint/switch-exhaustiveness-check": {
-        "1fbc496349131f18": 1
       }
     },
     "tests/commandPalette.test.ts": {
