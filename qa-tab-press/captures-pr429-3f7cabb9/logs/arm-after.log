@@ -1,0 +1,64 @@
+[13:57:30] INFO app | {"version": "1.12.1", "sha256": "c7453218a20959093210d3fb4078ec07368920a335d836d8c5e652100635afc4  /Applications/Halv.app/Contents/MacOS/halv", "macOS": "15.8.3"}
+[13:57:33] open: 0 
+[13:57:41] start pid 11088 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[13:57:41] press AXButton | Choose my first task → | 0
+[13:57:43] press AXButton | No thanks | 0
+[13:57:44] press AXButton | I'll start with my own question | 0
+[13:57:45] press AXButton | New project | 0
+[13:57:57] press AXButton | Open | 0
+[13:58:01] project added: True
+[13:58:01] press AXButton | Text conversation Choose the agent and model as you write | 0
+[13:58:13] press AXPopUpButton | New tab | 0
+[13:58:14] press AXMenuItem | New Terminal ⌘T | 0
+[13:58:22] INFO tabs | [["QA2965-FIRST", "AXRadioButton", "0"], ["Terminal 1", "AXRadioButton", "1"]]
+[13:58:22] INFO close buttons in the accessibility tree | ["Close tab QA2965-FIRST", "Close tab Terminal 1"]
+[13:58:25] PASS AXPress opens the tab: QA2965-FIRST | {"action": "AXRadioButton | QA2965-FIRST | 0", "before": [["QA2965-FIRST", "AXRadioButton", "0"], ["Terminal 1", "AXRadioButton", "1"]], "after": [["QA2965-FIRST", "AXRadioButton", "1"], ["Terminal 1", "AXRadioButton", "0"]], "selected": "QA2965-FIRST"}
+[13:58:29] PASS AXPress opens the tab: Terminal 1 | {"action": "AXRadioButton | Terminal 1 | 0", "before": [["QA2965-FIRST", "AXRadioButton", "1"], ["Terminal 1", "AXRadioButton", "0"]], "after": [["QA2965-FIRST", "AXRadioButton", "0"], ["Terminal 1", "AXRadioButton", "1"]], "selected": "Terminal 1"}
+[13:58:32] PASS AXPress opens the tab: QA2965-FIRST | {"action": "AXRadioButton | QA2965-FIRST | 0", "before": [["QA2965-FIRST", "AXRadioButton", "0"], ["Terminal 1", "AXRadioButton", "1"]], "after": [["QA2965-FIRST", "AXRadioButton", "1"], ["Terminal 1", "AXRadioButton", "0"]], "selected": "QA2965-FIRST"}
+[13:58:36] PASS AXPress opens the tab: Terminal 1 | {"action": "AXRadioButton | Terminal 1 | 0", "before": [["QA2965-FIRST", "AXRadioButton", "1"], ["Terminal 1", "AXRadioButton", "0"]], "after": [["QA2965-FIRST", "AXRadioButton", "0"], ["Terminal 1", "AXRadioButton", "1"]], "selected": "Terminal 1"}
+[13:58:36] PASS no conversation changes | [["ac67e77a-5c41-4893-963e-58a02fb36679", "QA2965-FIRST", null]]
+[13:58:36] PASS each tab has a close button with its own name | ["Close tab QA2965-FIRST", "Close tab Terminal 1"]
+[13:58:36] press AXButton | Close tab Terminal 1 | 0
+[13:58:40] PASS AXPress on the close button closes the terminal tab | ["QA2965-FIRST"]
+[13:58:40] press AXPopUpButton | New tab | 0
+[13:58:41] press AXMenuItem | New Terminal ⌘T | 0
+[13:58:49] press AXButton | Close tab QA2965-FIRST | 0
+[13:58:53] PASS AXPress on the close button closes the conversation tab | ["Terminal 1"]
+[13:58:58] PASS Shift+Command+T opens the conversation tab again | {"tabs": ["QA2965-FIRST", "Terminal 1"], "back": true}
+[13:58:58] PASS its messages are still there | ""
+[13:59:03] PASS a pointer click opens a tab | [["QA2965-FIRST", "AXRadioButton", "0"], ["Terminal 1", "AXRadioButton", "1"]]
+[13:59:07] PASS a pointer click opens the other tab | [["QA2965-FIRST", "AXRadioButton", "1"], ["Terminal 1", "AXRadioButton", "0"]]
+[13:59:13] PASS a pointer click on the close button closes the tab | ["QA2965-FIRST"]
+[13:59:14] press AXPopUpButton | New tab | 0
+[13:59:15] press AXMenuItem | New Terminal ⌘T | 0
+[13:59:26] PASS Command-W closes the tab | ["QA2965-FIRST"]
+[13:59:27] press AXPopUpButton | New tab | 0
+[13:59:28] press AXMenuItem | New Terminal ⌘T | 0
+[13:59:43] PASS a double click renames the tab | ["QA2965-FIRST", "dev server"]
+[13:59:47] PASS the middle button closes the tab | ["QA2965-FIRST"]
+[13:59:47] PASS fix: the app is still running | ""
+[13:59:51] PASS no crash report of Halv | []
+
+SUMMARY after
+  INFO app
+  INFO tabs
+  INFO close buttons in the accessibility tree
+  PASS AXPress opens the tab: QA2965-FIRST
+  PASS AXPress opens the tab: Terminal 1
+  PASS AXPress opens the tab: QA2965-FIRST
+  PASS AXPress opens the tab: Terminal 1
+  PASS no conversation changes
+  PASS each tab has a close button with its own name
+  PASS AXPress on the close button closes the terminal tab
+  PASS AXPress on the close button closes the conversation tab
+  PASS Shift+Command+T opens the conversation tab again
+  PASS its messages are still there
+  PASS a pointer click opens a tab
+  PASS a pointer click opens the other tab
+  PASS a pointer click on the close button closes the tab
+  PASS Command-W closes the tab
+  PASS a double click renames the tab
+  PASS the middle button closes the tab
+  PASS fix: the app is still running
+  PASS no crash report of Halv
+RESULT after: 18 pass, 0 fail

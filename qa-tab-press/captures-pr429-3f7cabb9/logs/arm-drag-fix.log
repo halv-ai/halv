@@ -1,0 +1,131 @@
+[13:59:54] INFO app | {"version": "1.12.1", "sha256": "c7453218a20959093210d3fb4078ec07368920a335d836d8c5e652100635afc4  /Applications/Halv.app/Contents/MacOS/halv", "macOS": "15.8.3"}
+[13:59:56] open: 0 
+[14:00:04] start pid 15484 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[14:00:04] press AXButton | Choose my first task → | 0
+[14:00:06] press AXButton | No thanks | 0
+[14:00:07] press AXButton | I'll start with my own question | 0
+[14:00:08] press AXButton | New project | 0
+[14:00:20] press AXButton | Open | 0
+[14:00:24] project added: True
+[14:00:24] press AXButton | Text conversation Choose the agent and model as you write | 0
+[14:00:36] press AXPopUpButton | New tab | 0
+[14:00:37] press AXMenuItem | New Terminal ⌘T | 0
+[14:00:45] INFO tabs | [["QA2965-FIRST", "AXRadioButton", "0"], ["Terminal 1", "AXRadioButton", "1"]]
+[14:00:45] INFO close buttons in the accessibility tree | ["Close tab QA2965-FIRST", "Close tab Terminal 1"]
+[14:00:52] press AXPopUpButton | New tab | 0
+[14:00:53] press AXMenuItem | Text conversation | 0
+[14:01:04] PASS three tabs to start | ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"]
+[14:01:28] PASS the shell of the terminal answers | "16789 keep42"
+[14:01:28] ===== drag on the tab
+[14:01:38] PASS conversation not selected, to the end | {"before": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "after": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "want": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "picture while held": true}
+[14:01:38] PASS conversation not selected, to the end: nothing else changes | {"no tab closed": true, "selected tab": ["qa-shell", "qa-shell"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:01:48] PASS terminal selected, to the end | {"before": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "after": ["QA2965-TAIL", "QA2965-FIRST", "qa-shell"], "want": ["QA2965-TAIL", "QA2965-FIRST", "qa-shell"], "picture while held": true}
+[14:01:48] PASS terminal selected, to the end: nothing else changes | {"no tab closed": true, "selected tab": ["qa-shell", "qa-shell"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:01:58] PASS terminal selected, to the start | {"before": ["QA2965-TAIL", "QA2965-FIRST", "qa-shell"], "after": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "want": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "picture while held": true}
+[14:01:58] PASS terminal selected, to the start: nothing else changes | {"no tab closed": true, "selected tab": ["qa-shell", "qa-shell"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:02:13] PASS conversation selected, to the start | {"before": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "after": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "want": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "picture while held": true}
+[14:02:13] PASS conversation selected, to the start: nothing else changes | {"no tab closed": true, "selected tab": ["QA2965-FIRST", "QA2965-FIRST"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:02:23] PASS terminal not selected, to the end | {"before": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "after": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "want": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "picture while held": true}
+[14:02:23] PASS terminal not selected, to the end: nothing else changes | {"no tab closed": true, "selected tab": ["QA2965-FIRST", "QA2965-FIRST"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:02:34] PASS after the drags: the terminal is the same shell session | ["16789 keep42", "16789 keep42"]
+[14:02:38] PASS after the drags: the first conversation keeps its messages and its draft | "QA3036-DRAFT keep me"
+[14:02:43] PASS after the drags: the second conversation keeps its messages | ""
+[14:02:53] PASS terminal dropped below the strip stays | {"before": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "after": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "want": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "picture while held": true}
+[14:02:53] PASS terminal dropped below the strip stays: nothing else changes | {"no tab closed": true, "selected tab": ["QA2965-TAIL", "QA2965-TAIL"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:03:03] PASS conversation drag cancelled with Escape | {"before": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "after": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "want": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "picture while held": true}
+[14:03:03] PASS conversation drag cancelled with Escape: nothing else changes | {"no tab closed": true, "selected tab": ["QA2965-TAIL", "QA2965-TAIL"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:03:03] ===== drag that starts on the close button
+[14:03:18] PASS close button of the selected conversation, to another tab | {"before": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "after": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "want": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "picture while held": true}
+[14:03:18] PASS close button of the selected conversation, to another tab: nothing else changes | {"no tab closed": true, "selected tab": ["QA2965-FIRST", "QA2965-FIRST"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:03:28] PASS close button of the selected conversation, to its own tab | {"before": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "after": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "want": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "picture while held": true}
+[14:03:28] PASS close button of the selected conversation, to its own tab: nothing else changes | {"no tab closed": true, "selected tab": ["QA2965-FIRST", "QA2965-FIRST"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:03:38] PASS close button of the selected conversation, below the strip | {"before": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "after": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "want": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "picture while held": true}
+[14:03:38] PASS close button of the selected conversation, below the strip: nothing else changes | {"no tab closed": true, "selected tab": ["QA2965-FIRST", "QA2965-FIRST"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:03:48] PASS close button of the terminal not selected, to another tab | {"before": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "after": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "want": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "picture while held": true}
+[14:03:48] PASS close button of the terminal not selected, to another tab: nothing else changes | {"no tab closed": true, "selected tab": ["QA2965-FIRST", "QA2965-FIRST"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:03:58] PASS close button of the terminal not selected, to its own tab | {"before": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "after": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "want": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "picture while held": true}
+[14:03:58] PASS close button of the terminal not selected, to its own tab: nothing else changes | {"no tab closed": true, "selected tab": ["QA2965-FIRST", "QA2965-FIRST"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:04:08] PASS close button of the terminal not selected, below the strip | {"before": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "after": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "want": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "picture while held": true}
+[14:04:08] PASS close button of the terminal not selected, below the strip: nothing else changes | {"no tab closed": true, "selected tab": ["QA2965-FIRST", "QA2965-FIRST"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:04:23] PASS close button of the selected terminal, to another tab | {"before": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "after": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "want": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "picture while held": true}
+[14:04:23] PASS close button of the selected terminal, to another tab: nothing else changes | {"no tab closed": true, "selected tab": ["qa-shell", "qa-shell"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:04:33] FAIL close button of the conversation not selected, to another tab | {"before": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "after": ["QA2965-TAIL", "QA2965-FIRST", "qa-shell"], "want": ["QA2965-FIRST", "QA2965-TAIL", "qa-shell"], "picture while held": true}
+[14:04:33] PASS close button of the conversation not selected, to another tab: nothing else changes | {"no tab closed": true, "selected tab": ["qa-shell", "qa-shell"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:04:33] ===== after all drags
+[14:04:44] PASS after all drags: the terminal is the same shell session | ["16789 keep42", "16789 keep42"]
+[14:04:48] PASS after all drags: the first conversation keeps its messages and its draft | "QA3036-DRAFT keep me"
+[14:04:53] PASS after all drags: the second conversation keeps its messages | ""
+[14:05:03] FAIL a press that moves 6 px is a click and opens the tab | [["QA2965-TAIL", "AXRadioButton", "0"], ["QA2965-FIRST", "AXRadioButton", "0"], ["qa-shell", "AXRadioButton", "1"]]
+[14:05:03] ===== other actions, with three tabs
+[14:05:07] press AXButton | Close tab QA2965-TAIL | 0
+[14:05:11] PASS AXPress on the close button closes only its own tab, not the selected one | [["QA2965-FIRST", "AXRadioButton", "1"], ["qa-shell", "AXRadioButton", "0"]]
+[14:05:23] PASS a double click renames a conversation tab | [["renamed chat", "qa-shell"], [["30e9b521-a89f-491e-a33e-c3265f738909", "renamed chat", null], ["c6908789-d038-4597-809a-68363aa8ebb8", "QA2965-TAIL", null]]]
+[14:05:27] PASS the middle button closes the conversation tab only | ["qa-shell"]
+[14:05:32] PASS Shift+Command+T opens it again | {"tabs": ["renamed chat", "qa-shell"], "back": true}
+[14:05:40] PASS Command-W closes the conversation tab only | ["qa-shell"]
+[14:05:45] PASS Shift+Command+T opens it again after Command-W | {"tabs": ["renamed chat", "qa-shell"], "back": true}
+[14:05:55] PASS last drag before a restart | {"before": ["renamed chat", "qa-shell"], "after": ["qa-shell", "renamed chat"], "want": ["qa-shell", "renamed chat"], "picture while held": true}
+[14:05:55] PASS last drag before a restart: nothing else changes | {"no tab closed": true, "selected tab": ["renamed chat", "renamed chat"], "window": [[0, 25, 1024, 684], [0, 25, 1024, 684]], "conversations and messages": true}
+[14:05:55] PASS fix: the app is still running | ""
+[14:05:56] PASS Command-Q ends the app | ""
+[14:05:58] open: 0 
+[14:06:07] second start pid 25387 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[14:06:15] INFO the order after a restart | {"before": ["qa-shell", "renamed chat"], "after": ["qa-shell", "renamed chat"], "same": true}
+[14:06:19] PASS no crash report of Halv | []
+
+SUMMARY drag_fix
+  INFO app
+  INFO tabs
+  INFO close buttons in the accessibility tree
+  PASS three tabs to start
+  PASS the shell of the terminal answers
+  PASS conversation not selected, to the end
+  PASS conversation not selected, to the end: nothing else changes
+  PASS terminal selected, to the end
+  PASS terminal selected, to the end: nothing else changes
+  PASS terminal selected, to the start
+  PASS terminal selected, to the start: nothing else changes
+  PASS conversation selected, to the start
+  PASS conversation selected, to the start: nothing else changes
+  PASS terminal not selected, to the end
+  PASS terminal not selected, to the end: nothing else changes
+  PASS after the drags: the terminal is the same shell session
+  PASS after the drags: the first conversation keeps its messages and its draft
+  PASS after the drags: the second conversation keeps its messages
+  PASS terminal dropped below the strip stays
+  PASS terminal dropped below the strip stays: nothing else changes
+  PASS conversation drag cancelled with Escape
+  PASS conversation drag cancelled with Escape: nothing else changes
+  PASS close button of the selected conversation, to another tab
+  PASS close button of the selected conversation, to another tab: nothing else changes
+  PASS close button of the selected conversation, to its own tab
+  PASS close button of the selected conversation, to its own tab: nothing else changes
+  PASS close button of the selected conversation, below the strip
+  PASS close button of the selected conversation, below the strip: nothing else changes
+  PASS close button of the terminal not selected, to another tab
+  PASS close button of the terminal not selected, to another tab: nothing else changes
+  PASS close button of the terminal not selected, to its own tab
+  PASS close button of the terminal not selected, to its own tab: nothing else changes
+  PASS close button of the terminal not selected, below the strip
+  PASS close button of the terminal not selected, below the strip: nothing else changes
+  PASS close button of the selected terminal, to another tab
+  PASS close button of the selected terminal, to another tab: nothing else changes
+  FAIL close button of the conversation not selected, to another tab
+  PASS close button of the conversation not selected, to another tab: nothing else changes
+  PASS after all drags: the terminal is the same shell session
+  PASS after all drags: the first conversation keeps its messages and its draft
+  PASS after all drags: the second conversation keeps its messages
+  FAIL a press that moves 6 px is a click and opens the tab
+  PASS AXPress on the close button closes only its own tab, not the selected one
+  PASS a double click renames a conversation tab
+  PASS the middle button closes the conversation tab only
+  PASS Shift+Command+T opens it again
+  PASS Command-W closes the conversation tab only
+  PASS Shift+Command+T opens it again after Command-W
+  PASS last drag before a restart
+  PASS last drag before a restart: nothing else changes
+  PASS fix: the app is still running
+  PASS Command-Q ends the app
+  INFO the order after a restart
+  PASS no crash report of Halv
+RESULT drag_fix: 48 pass, 2 fail

@@ -1,0 +1,114 @@
+[14:10:03] INFO app | {"version": "1.12.1", "sha256": "2afc3b53f1f5e1cc59e21d63e96d4c8da74abb1bd2f0e10ad2ecc742bd662c36  /Applications/Halv.app/Contents/MacOS/halv", "macOS": "15.8.3"}
+[14:10:06] open: 0 
+[14:10:19] start pid 28464 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[14:10:20] press AXButton | Choose my first task → | 0
+[14:10:23] press AXButton | No thanks | 0
+[14:10:24] press AXButton | I'll start with my own question | 0
+[14:10:26] press AXButton | New project | 0
+[14:10:39] press AXButton | Open | 0
+[14:10:43] project added: True
+[14:10:44] press AXButton | Text conversation Choose the agent and model as you write | 0
+[14:10:57] press AXPopUpButton | New tab | 0
+[14:10:58] press AXMenuItem | New Terminal ⌘T | 0
+[14:11:07] INFO tabs | [["QA2965-FIRST", "AXRadioButton", "0"], ["Terminal 1", "AXRadioButton", "1"]]
+[14:11:07] INFO close buttons in the accessibility tree | []
+[14:11:14] press AXPopUpButton | New tab | 0
+[14:11:15] press AXMenuItem | Text conversation | 0
+[14:11:27] PASS three tabs to start | ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"]
+[14:11:27] ===== drag that starts on the close button of a tab that is not selected
+[14:11:44] PASS 1 close button of QA2965-FIRST not selected, pointer from outside | {"before": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "after": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "want": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "picture while held": true}
+[14:11:44] PASS 1 close button of QA2965-FIRST not selected, pointer from outside: nothing else changes | {"no tab closed": true, "selected tab": ["qa-shell", "qa-shell"], "window": [[360, 68, 1200, 800], [360, 68, 1200, 800]], "conversations and messages": true}
+[14:12:01] PASS 2 close button of QA2965-TAIL not selected, pointer from outside | {"before": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "after": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "want": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "picture while held": true}
+[14:12:01] PASS 2 close button of QA2965-TAIL not selected, pointer from outside: nothing else changes | {"no tab closed": true, "selected tab": ["qa-shell", "qa-shell"], "window": [[360, 68, 1200, 800], [360, 68, 1200, 800]], "conversations and messages": true}
+[14:12:18] PASS 3 close button of qa-shell not selected, pointer from outside | {"before": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "after": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "want": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "picture while held": true}
+[14:12:18] PASS 3 close button of qa-shell not selected, pointer from outside: nothing else changes | {"no tab closed": true, "selected tab": ["QA2965-TAIL", "QA2965-TAIL"], "window": [[360, 68, 1200, 800], [360, 68, 1200, 800]], "conversations and messages": true}
+[14:12:35] PASS 4 close button of QA2965-FIRST not selected, pointer from outside | {"before": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "after": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "want": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "picture while held": true}
+[14:12:35] PASS 4 close button of QA2965-FIRST not selected, pointer from outside: nothing else changes | {"no tab closed": true, "selected tab": ["QA2965-TAIL", "QA2965-TAIL"], "window": [[360, 68, 1200, 800], [360, 68, 1200, 800]], "conversations and messages": true}
+[14:12:55] PASS 5 close button of a conversation not selected, pointer already on the tab | {"before": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "after": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "want": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "picture while held": true}
+[14:12:55] PASS 5 close button of a conversation not selected, pointer already on the tab: nothing else changes | {"no tab closed": true, "selected tab": ["qa-shell", "qa-shell"], "window": [[360, 68, 1200, 800], [360, 68, 1200, 800]], "conversations and messages": true}
+[14:12:55] ===== the pointer after a drag
+[14:13:22] INFO drag from the close button right after a drag that ended on the same tab | {"before": ["QA2965-FIRST", "qa-shell", "QA2965-TAIL"], "after": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "moved": true, "closed": false}
+[14:13:48] INFO drag from the close button right after a drag that ended on the same tab | {"before": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "after": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "moved": false, "closed": false}
+[14:14:08] INFO click on the close button right after a drag that ended on the same tab | {"tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "closed": false, "selected": "QA2965-FIRST"}
+[14:14:29] INFO click on the close button right after a drag that ended on the same tab | {"tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "closed": false, "selected": "QA2965-FIRST"}
+[14:14:29] PASS all three tabs are there after the probes | ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"]
+[14:14:29] ===== small move
+[14:14:46] PASS a press that moves 6 px is a click and opens the tab: qa-shell | [["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], [["qa-shell", "AXRadioButton", "1"], ["QA2965-TAIL", "AXRadioButton", "0"], ["QA2965-FIRST", "AXRadioButton", "0"]]]
+[14:15:03] PASS a press that moves 6 px is a click and opens the tab: QA2965-TAIL | [["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], [["qa-shell", "AXRadioButton", "0"], ["QA2965-TAIL", "AXRadioButton", "1"], ["QA2965-FIRST", "AXRadioButton", "0"]]]
+[14:15:03] ===== rename
+[14:15:13] FAIL double click renames the selected terminal tab | {"field": false, "field has the focus": false, "selected": "qa-shell", "composer focused": false, "tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"]}
+[14:15:23] FAIL double click renames the selected conversation tab | {"field": false, "field has the focus": false, "selected": "QA2965-TAIL", "composer focused": false, "tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"]}
+[14:15:33] INFO double click on a conversation tab that is not selected | {"field": false, "field has the focus": false, "selected": "QA2965-FIRST", "composer focused": true, "tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "renamed": false}
+[14:15:43] INFO double click on a conversation tab that is not selected | {"field": false, "field has the focus": false, "selected": "QA2965-FIRST", "composer focused": true, "tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "renamed": false}
+[14:15:53] INFO double click on a conversation tab that is not selected | {"field": false, "field has the focus": false, "selected": "QA2965-FIRST", "composer focused": true, "tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "renamed": false}
+[14:16:05] INFO double click on a terminal tab that is not selected | {"field": false, "field has the focus": false, "selected": "qa-shell", "composer focused": false, "tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "renamed": false}
+[14:16:15] INFO double click on a terminal tab that is not selected | {"field": false, "field has the focus": false, "selected": "qa-shell", "composer focused": false, "tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "renamed": false}
+[14:16:15] ===== close a conversation tab
+[14:16:25] PASS middle button on the selected conversation: closes only its own tab | ["qa-shell", "QA2965-FIRST"]
+[14:16:30] PASS middle button on the selected conversation: Shift+Command+T opens it again | {"tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "back": true}
+[14:16:39] PASS middle button on a conversation not selected: closes only its own tab | ["qa-shell", "QA2965-TAIL"]
+[14:16:44] PASS middle button on a conversation not selected: Shift+Command+T opens it again | {"tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "back": true}
+[14:16:52] PASS Command-W on a conversation: closes only its own tab | ["qa-shell", "QA2965-TAIL"]
+[14:16:58] PASS Command-W on a conversation: Shift+Command+T opens it again | {"tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "back": true}
+[14:17:09] PASS click on the close button of the selected conversation: closes only its own tab | ["qa-shell", "QA2965-FIRST"]
+[14:17:14] PASS click on the close button of the selected conversation: Shift+Command+T opens it again | {"tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "back": true}
+[14:17:25] PASS click on the close button of a conversation not selected: closes only its own tab | ["qa-shell", "QA2965-TAIL"]
+[14:17:31] PASS click on the close button of a conversation not selected: Shift+Command+T opens it again | {"tabs": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "back": true}
+[14:17:31] PASS the messages are the same | ""
+[14:17:31] ===== restart
+[14:17:41] PASS last drag before a restart | {"before": ["qa-shell", "QA2965-TAIL", "QA2965-FIRST"], "after": ["QA2965-TAIL", "QA2965-FIRST", "qa-shell"], "want": ["QA2965-TAIL", "QA2965-FIRST", "qa-shell"], "picture while held": true}
+[14:17:41] PASS last drag before a restart: nothing else changes | {"no tab closed": true, "selected tab": ["QA2965-FIRST", "QA2965-FIRST"], "window": [[360, 68, 1200, 800], [360, 68, 1200, 800]], "conversations and messages": true}
+[14:17:41] PASS extra: the app is still running | ""
+[14:17:43] PASS Command-Q ends the app | ""
+[14:17:44] open: 0 
+[14:17:57] second start pid 41328 /Applications/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[14:18:06] INFO the order after a restart | {"before": ["QA2965-TAIL", "QA2965-FIRST", "qa-shell"], "after": ["QA2965-TAIL", "QA2965-FIRST", "qa-shell"], "same": true}
+[14:18:10] PASS no crash report of Halv | []
+
+SUMMARY extra
+  INFO app
+  INFO tabs
+  INFO close buttons in the accessibility tree
+  PASS three tabs to start
+  PASS 1 close button of QA2965-FIRST not selected, pointer from outside
+  PASS 1 close button of QA2965-FIRST not selected, pointer from outside: nothing else changes
+  PASS 2 close button of QA2965-TAIL not selected, pointer from outside
+  PASS 2 close button of QA2965-TAIL not selected, pointer from outside: nothing else changes
+  PASS 3 close button of qa-shell not selected, pointer from outside
+  PASS 3 close button of qa-shell not selected, pointer from outside: nothing else changes
+  PASS 4 close button of QA2965-FIRST not selected, pointer from outside
+  PASS 4 close button of QA2965-FIRST not selected, pointer from outside: nothing else changes
+  PASS 5 close button of a conversation not selected, pointer already on the tab
+  PASS 5 close button of a conversation not selected, pointer already on the tab: nothing else changes
+  INFO drag from the close button right after a drag that ended on the same tab
+  INFO drag from the close button right after a drag that ended on the same tab
+  INFO click on the close button right after a drag that ended on the same tab
+  INFO click on the close button right after a drag that ended on the same tab
+  PASS all three tabs are there after the probes
+  PASS a press that moves 6 px is a click and opens the tab: qa-shell
+  PASS a press that moves 6 px is a click and opens the tab: QA2965-TAIL
+  FAIL double click renames the selected terminal tab
+  FAIL double click renames the selected conversation tab
+  INFO double click on a conversation tab that is not selected
+  INFO double click on a conversation tab that is not selected
+  INFO double click on a conversation tab that is not selected
+  INFO double click on a terminal tab that is not selected
+  INFO double click on a terminal tab that is not selected
+  PASS middle button on the selected conversation: closes only its own tab
+  PASS middle button on the selected conversation: Shift+Command+T opens it again
+  PASS middle button on a conversation not selected: closes only its own tab
+  PASS middle button on a conversation not selected: Shift+Command+T opens it again
+  PASS Command-W on a conversation: closes only its own tab
+  PASS Command-W on a conversation: Shift+Command+T opens it again
+  PASS click on the close button of the selected conversation: closes only its own tab
+  PASS click on the close button of the selected conversation: Shift+Command+T opens it again
+  PASS click on the close button of a conversation not selected: closes only its own tab
+  PASS click on the close button of a conversation not selected: Shift+Command+T opens it again
+  PASS the messages are the same
+  PASS last drag before a restart
+  PASS last drag before a restart: nothing else changes
+  PASS extra: the app is still running
+  PASS Command-Q ends the app
+  INFO the order after a restart
+  PASS no crash report of Halv
+RESULT extra: 30 pass, 2 fail
