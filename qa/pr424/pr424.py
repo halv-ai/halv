@@ -1,7 +1,7 @@
 """PR 424 QA: route hold, edits during a transfer, failed first send, failed append, reopened queue."""
 import base64, json, os, re, shutil, sqlite3, struct, sys, time, zlib
 import cases as c
-from cases import F, R, T, N, A, BOX, ENTER, CONTROL, RESULTS, check, draft, drain, history, lock, make, order_ok, prompts, queue, ready, run, send, state, ui
+from cases import F, R, T, N, A, BOX, ENTER, CONTROL, RESULTS, check, draft, drain, history, make, order_ok, prompts, queue, ready, run, send, state, ui
 from lib import OUT, say
 
 LATE, LAST = "QA424-LATE", "QA424-LAST"
@@ -22,6 +22,13 @@ def sql(a, *stmts):
     d = sqlite3.connect(a.db_path, timeout=20)
     for s in stmts: d.execute(s)
     d.commit(); d.close()
+
+
+def slow(a, seconds, trigger):
+    """Make one write of the app slow, inside the connection of the app. No other process locks SQLite."""
+    q = "with recursive n(x) as (select 1 union all select x+1 from n where x<%d) select max(x) as m from n"
+    d = sqlite3.connect(":memory:"); t = time.time(); d.execute(q % 2000000).fetchone(); rows = int(2000000 * seconds / (time.time() - t)); d.close()
+    sql(a, "create view qa_wait as " + q % rows, trigger)
 
 
 def png(rgb):
@@ -55,7 +62,7 @@ def choose_model(a):
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,o.value);
       s.dispatchEvent(new Event('change',{bubbles:true}));return [from,o.value]""")
     say("model", json.dumps(r)); assert r[1], "no other model"
-    time.sleep(.3); a.keys(BOX, ""); a.click(BOX)
+    time.sleep(.3); a.click(BOX)
     return r
 
 
@@ -130,17 +137,17 @@ def late(name, mode, before=False, append=False):
     if append:
         send(a); a.until(lambda: prompts(a) == [F], 40, "FIRST at the CLI"); time.sleep(1.5); a.keys(BOX, N); sent = N; time.sleep(1.5)
     if before: attach(a, "qa-sent.png", (200, 30, 30)); a.until(lambda: pictures(a) == ["qa-sent.png"], 10, "first image"); time.sleep(.5)
-    k = lock(a); t0 = time.time()
-    try:
-        a.keys(BOX, ENTER)
-        if mode in ("text", "both"): a.keys(BOX, " " + LATE)
-        if mode == "replace": a.keys(BOX, "\ue009a\ue000" + LATE)
-        if mode in ("image", "both"): attach(a, "qa-late.png", (30, 60, 200))
-        time.sleep(.5); u = ui(a); say("while SQLite is locked, +%.1fs" % (time.time() - t0), json.dumps(u), pictures(a)); a.shot("during-the-save")
-        locked = time.time() - t0
-    finally: k.execute("rollback"); k.close()
-    check(n + ": the edit came during the save (lock below 5 s)", locked < 4.8 and (u["box"] or "") != "" , {"seconds": round(locked, 1), "ui": u})
-    time.sleep(2.5); st, u, p = state(a), ui(a), pictures(a); a.shot("after-the-save")
+    slow(a, 4, "create trigger qa_slow before insert on held_queues when new.queue like '%" + sent + "%' begin select m from qa_wait; end")
+    t0 = time.time(); a.keys(BOX, ENTER)
+    if mode in ("text", "both"): a.keys(BOX, " " + LATE)
+    if mode == "replace":
+        a.js("document.querySelector('textarea[aria-label=\"Message\"]').select()"); a.keys(BOX, LATE)
+    if mode in ("image", "both"): attach(a, "qa-late.png", (30, 60, 200))
+    time.sleep(.3); u, p = ui(a), pictures(a); saved = sent in queue(a)
+    say("during the save, +%.1fs" % (time.time() - t0), json.dumps(u), p); a.shot("during-the-save")
+    check(n + ": the edit came before the end of the save", not saved and (LATE in u["box"] or "qa-late.png" in p), {"saved": saved, "ui": u, "images": p})
+    a.until(lambda: sent in queue(a) or sent in history(a), 30, "the save ended"); say("save ended, +%.1fs" % (time.time() - t0))
+    sql(a, "drop trigger qa_slow"); time.sleep(2.5); st, u, p = state(a), ui(a), pictures(a); a.shot("after-the-save")
     want_text = "" if mode == "image" else LATE; want_pic = ["qa-late.png"] if mode in ("image", "both") else []
     check(n + ": only the new text and image stay in the field", u["box"] == want_text and p == want_pic, {"ui": u, "images": p})
     check(n + ": SQLite keeps only the new text as the draft", st["draft"] == want_text, st)
@@ -159,9 +166,9 @@ def first_fails(name, kill_live=False, **ctl):
     n = "3 first send fails, " + name
     blocked = ctl.pop("refuse", False)
     a = make("fail-" + re.sub(r"\W+", "-", name), [], F, **ctl); a.start(); ready(a)
-    if blocked: sql(a, "create trigger qa_first before insert on messages when new.role='user' begin select raise(abort,'QA storage error'); end")
-    send(a); a.until(lambda: ("prompt #1" if "fail" in ctl else "startup delay") in a.log(), 40, "FIRST pending"); time.sleep(1)
-    a.keys(BOX, N); time.sleep(1.5); say("NEXT typed", json.dumps(state(a))); a.keys(BOX, ENTER); time.sleep(1)
+    if blocked: slow(a, 7, "create trigger qa_first before insert on messages when new.role='user' begin select m from qa_wait; select raise(abort,'QA storage error'); end")
+    send(a); a.until(lambda: ui(a)["running"] if blocked else ("prompt #1" if "fail" in ctl else "startup delay") in a.log(), 40, "FIRST pending"); time.sleep(.3 if blocked else 1)
+    a.keys(BOX, N); time.sleep(1 if blocked else 1.5); say("NEXT typed", json.dumps(state(a))); a.keys(BOX, ENTER); time.sleep(1)
     u = ui(a); a.shot("next-queued"); check(n + ": NEXT waits in the queue while FIRST runs", u["queue"] == [N] and u["running"], u)
     if kill_live:
         k = sqlite3.connect(a.db_path, timeout=20); p = a.pids(); end = time.time() + 40
@@ -236,7 +243,7 @@ if __name__ == "__main__":
             (first_fails, "CLI does not start"), (first_fails, "message not saved"), (first_fails, "CLI reports an error"), (first_fails, "SIGKILL at the failure"),
             (next_fails, "sent again while FIRST runs"), (next_fails, "sent again after FIRST", True, True), (next_fails, "refused twice", True, False, 2), (next_fails, "restart", False, False, 1, True),
             (reopened, "en"), (reopened, "pt-BR")]
-    ctl = {"CLI does not start": dict(startup=9, startfail=True), "message not saved": dict(startup=9, refuse=True),
+    ctl = {"CLI does not start": dict(startup=9, startfail=True), "message not saved": dict(refuse=True),
            "CLI reports an error": dict(delay=9, fail=True), "SIGKILL at the failure": dict(startup=9, startfail=True, kill_live=True)}
     only = os.environ.get("ONLY")
     for p in plan:
