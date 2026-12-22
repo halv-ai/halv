@@ -552,34 +552,44 @@ def pr444():
         t = tree(); f = foc(t); v0 = val(t); qax("text", "zq"); time.sleep(.6); t = snap(label); v = val(t); ok = f and v == before + "zq"
         if "zq" in v: key(51); key(51); time.sleep(.3)
         return check(label + ": the message box has the focus and takes the text", ok and val() == before, {"focused": f, "value before": v0, "value after typing": v, "selected": on(t)})
+    def copied(everything=False):
+        """What Command-C takes from the element that has the focus. The rename field is inside a tab, so the accessibility tree does not list it."""
+        sp.run(["pbcopy"], input="NOTHING", text=True)
+        if everything: key(KA, "cmd")
+        key(8, "cmd"); time.sleep(.3); return cmd("pbpaste")[1]
     def dbl(who, start, gap, label, draft=""):
-        """Double click on the tab of a conversation, from another tab. True when the rename field is open with the focus."""
-        pick(start); park(); front(); qax("dbl", *spot(now[who], .3), gap); time.sleep(1); t = snap(label + "-open"); f = field(t)
-        got = {"gap ms": gap, "from": start, "field": bool(f), "field focused": bool(f and f["focused"]), "message box": val(t), "message box focused": foc(t)}
-        return got["field focused"] and not got["message box focused"] and got["message box"] == draft, got
-    def rename_to(who, start, gap, label, draft="", end="enter"):
-        count[0] += 1; new = "name %d" % count[0]; old = now[who]; ok, got = dbl(who, start, gap, label, draft)
-        key(KA, "cmd"); qax("text", new); time.sleep(.6); t = snap(label + "-typed"); f = field(t); got["typed in the field"] = (f or {}).get("value"); got["message box after typing"] = val(t); ok = ok and got["typed in the field"] == new and got["message box after typing"] == draft
-        if not f:
+        """Double click on the tab of a conversation, from another tab. True when the rename field is open with the focus and its text selected."""
+        pick(start); park(); front(); qax("dbl", *spot(now[who], .3), gap); time.sleep(1); t = snap(label + "-open")
+        got = {"gap ms": gap, "from": start, "copied with no click": copied(), "message box": val(t), "message box focused": foc(t)}
+        return got["copied with no click"] == now[who] and not got["message box focused"] and got["message box"] == draft, got
+    def rename_to(who, start, gap, label, draft="", end="enter", rush=False):
+        count[0] += 1; new = "name %d" % count[0]; old = now[who]
+        if rush: pick(start); park(); front(); qax("dbl", *spot(old, .3), gap); ok, got = True, {"gap ms": gap, "from": start, "typed at once": True}; qax("text", new)
+        else: ok, got = dbl(who, start, gap, label, draft); qax("text", new)
+        time.sleep(.6); t = snap(label + "-typed"); got["message box after typing"] = val(t); got["message box focused after typing"] = foc(t)
+        if new in val(t):
             check(label, False, got); key(KA, "cmd"); key(51)
             if draft: qax("text", draft)
             time.sleep(1.2); return False
+        got["the field holds"] = copied(True); ok = ok and got["the field holds"] == new and val(t) == draft and not foc(t)
         if end == "enter": key(RETURN)
         elif end == "esc": key(ESC)
         elif end == "transcript": w = window(t); qax("click", w[0] + w[2] * .6, w[1] + w[3] * .62)
         elif end == "box": b = box(t); qax("click", b["x"] + b["w"] * .5, b["y"] + b["h"] / 2)
         time.sleep(1.5); t = snap(label + "-end"); o1 = order(t); want = old if end == "esc" else new
-        if want == new and new in o1: now[who] = new
-        got.update({"tabs": o1, "title on disk": title_db(want), "field closed": not field(t), "message box at the end": val(t), "message box focused at the end": foc(t)})
-        ok = ok and want in o1 and (end != "esc" or new not in o1) and got["title on disk"] and got["field closed"] and got["message box at the end"] == draft and (end != "box" or got["message box focused at the end"])
+        if new in o1: now[who] = new
+        got.update({"tabs": o1, "title on disk": title_db(want), "message box at the end": val(t), "message box focused at the end": foc(t), "copied at the end": copied()})
+        ok = ok and want in o1 and (end != "esc" or new not in o1) and got["title on disk"] and got["copied at the end"] not in (old, new) and got["message box at the end"] == draft and (end != "box" or got["message box focused at the end"])
         return check(label, ok, got)
     def from_terminal():
         for name, gap, n in (("normal", 70, 3), ("fast", 15, 3), ("slow", 330, 3)):
             for i in range(n): rename_to(F, S, gap, "1 from a terminal, %s, %d" % (name, i + 1))
+        for i in range(2): rename_to(F, S, 70, "1 from a terminal, typing at once, %d" % (i + 1), rush=True)
     section("1 from a terminal tab", from_terminal)
     def from_conversation():
         for name, gap, n in (("normal", 70, 3), ("fast", 15, 3), ("slow", 330, 2)):
             for i in range(n): rename_to(F, now[L], gap, "2 from a conversation, %s, %d" % (name, i + 1))
+        for i in range(2): rename_to(F, now[L], 70, "2 from a conversation, typing at once, %d" % (i + 1), rush=True)
         rename_to(L, now[F], 70, "2 the other conversation, normal")
     section("2 from a conversation tab", from_conversation)
     if QUICK: alive("quick"); quit_(); return
@@ -594,8 +604,8 @@ def pr444():
                 front(); qax("click", *spot(now[F], .3)); time.sleep(1.5); types(label + ", then a click on the same tab")
                 pick(S); front(); qax("click", *spot(now[F], .3)); time.sleep(1.5); types(label + ", then away and a click on the tab")
         for start in (S, now[L]):
-            other = L if start == S else F; label = "4 a click on another conversation tab saves, from %s" % ("a terminal" if start == S else "a conversation")
-            who = F if start == S else F; old = now[who]; ok, got = dbl(who, start, 70, label); new = "tab %d" % count[0]; count[0] += 1; key(KA, "cmd"); qax("text", new); time.sleep(.5); front(); qax("click", *spot(now[L], .3)); time.sleep(1.5); t = snap(label + "-end"); got.update({"tabs": order(t), "selected": on(t), "want selected": now[L]})
+            label = "4 a click on another conversation tab saves, from %s" % ("a terminal" if start == S else "a conversation")
+            who = F; ok, got = dbl(who, start, 70, label); new = "tab %d" % count[0]; count[0] += 1; qax("text", new); time.sleep(.5); front(); qax("click", *spot(now[L], .3)); time.sleep(1.5); t = snap(label + "-end"); got.update({"tabs": order(t), "selected": on(t), "want selected": now[L]})
             if new in order(t): now[who] = new
             check(label, ok and now[who] == new and on(t) == now[L] and title_db(new), got); types(label + ", then type")
     section("4 Enter, Escape, click outside", ends)
@@ -604,7 +614,7 @@ def pr444():
     def lists():
         for i, start in enumerate((S, now[L])): pick(start); park(); click_row(now[F]); check("5 the row opens the conversation %d" % (i + 1), on() == now[F], strip()); types("5 open from the list %d" % (i + 1))
         pick(S); park(); pointer("mid", rect(now[F]), .3); time.sleep(2); gone = now[F] not in order(); click_row(now[F]); check("5 the row opens a conversation that has no tab", gone and on() == now[F], [gone, strip()]); types("5 open from the list, closed tab")
-        ok, got = dbl(F, S, 70, "5 rename open, then the list"); key(KA, "cmd"); qax("text", "row name"); time.sleep(.5); click_row(now[L]); t = snap("5 rename open, then the list-end"); got.update({"tabs": order(t), "selected": on(t)}); ok = ok and "row name" in order(t) and on(t) == now[L] and title_db("row name")
+        ok, got = dbl(F, S, 70, "5 rename open, then the list"); qax("text", "row name"); time.sleep(.5); click_row(now[L]); t = snap("5 rename open, then the list-end"); got.update({"tabs": order(t), "selected": on(t)}); ok = ok and "row name" in order(t) and on(t) == now[L] and title_db("row name")
         if "row name" in order(t): now[F] = "row name"
         check("5 a click on the list with the rename field open saves the name and opens the other conversation", ok, got); types("5 rename open, then the list, then type")
     section("5 the list", lists)

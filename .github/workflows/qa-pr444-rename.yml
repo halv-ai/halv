@@ -106,7 +106,7 @@ jobs:
           hdiutil detach "$RUNNER_TEMP/mnt-control" -force
       - name: The pull request head
         if: always()
-        continue-on-error: false
+        continue-on-error: true  # the results are read from the artifact, and the package cache is kept
         env:
           TOOLS: ${{ runner.temp }}/tools
           QUICK: "0"
