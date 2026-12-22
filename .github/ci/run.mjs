@@ -12,7 +12,7 @@ function nodeTests(files, attempt) {
     const match = /^node (?:--experimental-strip-types )?--test (.+)$/.exec(script);
     if (!match) throw new Error("Expected a node --test script");
     files = match[1].replaceAll('"', "").split(" ");
-    if (args[0] === "test:lint-tools") files.push(".github/ci/metrics.test.mjs");
+    if (args[0] === "test:lint-tools") files.push(".github/ci/metrics.test.mjs", ".github/ci/rerun-unacquired.test.mjs");
   }
   const report = temp("node-" + attempt + ".jsonl");
   const flags = files.some(file => file.endsWith(".ts")) ? ["--experimental-strip-types"] : [];
