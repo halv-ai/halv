@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "runs": [
+    {
+      "bootId": "f3475ae5ff3e9e742ee1e0833a125c5d",
+      "appVersion": "1.12.1",
+      "startedAt": "2026-12-22T18:23:29.314Z",
+      "lastAliveAt": "2026-12-22T18:41:29.327Z",
+      "shutdownAt": null,
+      "shutdownKind": "running",
+      "maxRssBytes": 133578752
+    }
+  ]
+}
