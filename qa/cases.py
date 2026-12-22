@@ -4,7 +4,7 @@ Every click under test is a pointer event on a banner that macOS drew. PASS and 
 import base64, glob, json, os, re, shutil, subprocess as sp, sys, time, traceback, uuid
 O, APP = sys.argv[1], sys.argv[2]; T = os.environ["RUNNER_TEMP"]; Q = os.path.dirname(os.path.abspath(__file__))
 M, X = os.environ["M"], os.environ["X"]; NAME = "Halv QA 2879"; BUNDLE = "ai.halv.qa38nil2879"
-H, D = f"{T}/qa-home", f"{T}/qa-drv"; EXE = f"{APP}/Contents/MacOS/halv"
+H, D = "/tmp/qa-home", f"{T}/qa-drv"; EXE = f"{APP}/Contents/MacOS/halv"
 HELP = open(f"{Q}/helpers.js").read().replace('return "ok";', "")
 checks, case, S, shots = [], "setup", {}, 0
 
@@ -100,9 +100,9 @@ def launch():
     for p in ("alpha-app", "beta-app"):
         r = f"{H}/repos/{p}"; os.makedirs(r); open(f"{r}/README.md", "w").write(f"# {p}\n")
         for a in (["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=qa", "-c", "user.email=qa@example.invalid", "commit", "-qm", "init"]): sp.run(["git", "-C", r, *a], check=True)
-    shutil.copy(f"{Q}/agy", f"{H}/.qa/bin/agy"); os.chmod(f"{H}/.qa/bin/agy", 0o755)
+    for c in ("agy", "claude"): shutil.copy(f"{Q}/{c}", f"{H}/.qa/bin/{c}"); os.chmod(f"{H}/.qa/bin/{c}", 0o755)
     # Placeholder sign-in markers, no real credential, so the app offers the fake CLI.
-    for f, v in {".gemini/settings.json": '{"security":{"auth":{"selectedType":"oauth-personal"}}}', ".gemini/oauth_creds.json": '{"refresh_token":"qa-fixture-not-a-token"}', ".gemini/antigravity-cli/settings.json": "{}"}.items(): open(f"{H}/{f}", "w").write(v)
+    for f, v in {".claude.json": '{"oauthAccount":{"emailAddress":"qa@halv-qa.invalid","organizationUuid":"00000000-0000-4000-8000-000000000000","organizationName":"QA fixture"}}', ".gemini/settings.json": '{"security":{"auth":{"selectedType":"oauth-personal"}}}', ".gemini/oauth_creds.json": '{"refresh_token":"qa-fixture-not-a-token"}', ".gemini/antigravity-cli/settings.json": "{}"}.items(): open(f"{H}/{f}", "w").write(v)
     path = f"{H}/.qa/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     for rc in (".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".profile"): open(f"{H}/{rc}", "w").write(f'export PATH="{H}/.qa/bin:$PATH"\n')
     e = {"HOME": H, "CFFIXED_USER_HOME": H, "HALV_QA_DIR": D, "PATH": path, "SHELL": "/bin/zsh", "LANG": "en_US.UTF-8", "DYLD_INSERT_LIBRARIES": f"{T}/qad.dylib"}
@@ -256,7 +256,10 @@ def case6():
 
 ok = False
 try: setup(); ok = True
-except BaseException as e: traceback.print_exc(); shot("setup-error"); env("setup", str(e)[:600])
+except BaseException as e: 
+    traceback.print_exc(); shot("setup-error"); env("setup", str(e)[:600])
+    try: log("buttons:", js("return qa.buttons()"), "text:", js("return document.body.innerText.slice(0,3000)"), ui())
+    except Exception as x: log(x)
 if ok:
     for case, f in (("1", case1), ("2", case2), ("3", case3), ("4", case4), ("5", case5), ("6", case6)):
         log("===== case", case)

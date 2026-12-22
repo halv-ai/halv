@@ -1,0 +1,4 @@
+#!/bin/bash
+# Fake Claude Code CLI: it only says that it is signed in, so the app leaves its connect screen.
+case "$1 $2" in "--version "*) echo "2.1.100 (Claude Code)"; exit;; "auth status") echo "Logged in (QA fixture)"; exit;; "auth login") exit 1;; esac
+echo "QA fixture"
