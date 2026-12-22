@@ -1,0 +1,34 @@
+13:21:13 installed build head
+13:21:13 ===== gnome
+13:21:15 gnome started pid [4598] in 1.3s
+13:21:24 gnome quit, processes left []
+13:21:26 gnome started pid [4759] in 0.4s
+13:21:33 version 1.12.1
+13:21:43 tabs ['Revisão ação', 'Tradução já'] ['eceff799-6128-42cd-b672-92af3e3277a2', 'b06af1ac-27b2-4910-9151-17725061a7c5']
+13:21:47 shot /home/runner/work/_temp/qa-out/gnome/01-two-panes.png
+13:21:47 PASS the two tabs have different panes ""
+13:21:51 PASS the server reports the click on banner 1 ""
+13:21:55 PASS the server reports the click on banner 2 ""
+13:22:00 PASS the server reports the click on banner 3 ""
+13:22:04 PASS the server reports the click on banner 4 ""
+13:22:09 PASS the server reports the click on banner 5 ""
+13:22:13 PASS the server reports the click on banner 6 ""
+13:22:18 PASS the server reports the click on banner 7 ""
+13:22:23 PASS the server reports the click on banner 8 ""
+13:22:27 PASS the server reports the click on banner 9 ""
+13:22:32 PASS the server reports the click on banner 10 ""
+13:22:36 PASS the server reports the click on banner 11 ""
+13:22:41 PASS the server reports the click on banner 12 ""
+13:22:46 PASS the server reports the click on banner 13 ""
+13:22:50 PASS the server reports the click on banner 14 ""
+13:22:55 PASS the server reports the click on banner 15 ""
+13:22:59 PASS the server reports the click on banner 16 ""
+13:23:01 PASS GNOME signal order: 16 of 16 clicks open the right pane 16
+13:23:51 PASS 20 cleared banners open nothing {"panes": ["b06af1ac-27b2-4910-9151-17725061a7c5"], "tab": "Tradução já", "focus": "b06af1ac-27b2-4910-9151-17725061a7c5", "window": "none"}
+13:23:53 PASS the server reports the click on banner 37 ""
+13:23:54 PASS after 20 cleared banners, a click opens the right pane {"got": {"panes": ["eceff799-6128-42cd-b672-92af3e3277a2"], "tab": "Revisão ação", "focus": "eceff799-6128-42cd-b672-92af3e3277a2", "window": "front"}, "want": {"tab": "Revisão ação", "panes": ["eceff799-6128-42cd-b672-92af3e3277a2"], "focus": "eceff799-6128-42cd-b672-92af3e3277a2", "window": "front"}}
+13:24:01 PASS clear one and click the other in one burst: only the clicked pane opens {"got": {"panes": ["b06af1ac-27b2-4910-9151-17725061a7c5"], "tab": "Tradução já", "focus": "b06af1ac-27b2-4910-9151-17725061a7c5", "window": "front"}, "want": {"tab": "Tradução já", "panes": ["b06af1ac-27b2-4910-9151-17725061a7c5"], "focus": "b06af1ac-27b2-4910-9151-17725061a7c5", "window": "front"}}
+13:24:08 PASS the same burst for the other pane {"got": {"panes": ["eceff799-6128-42cd-b672-92af3e3277a2"], "tab": "Revisão ação", "focus": "eceff799-6128-42cd-b672-92af3e3277a2", "window": "front"}, "want": {"tab": "Revisão ação", "panes": ["eceff799-6128-42cd-b672-92af3e3277a2"], "focus": "eceff799-6128-42cd-b672-92af3e3277a2", "window": "front"}}
+13:24:08 PASS no panic and no banner error in the app log []
+13:24:08 gnome SIGKILL [4759]
+13:24:10 SUMMARY 24 of 24 checks passed 
