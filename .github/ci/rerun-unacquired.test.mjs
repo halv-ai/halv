@@ -1,0 +1,240 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { decide, MAX_ATTEMPTS } from "./rerun-unacquired.mjs";
+
+// The runs, jobs and annotations below are copied from the GitHub API of halv-ai/halv.
+const NO_RUNNER = "The job was not acquired by Runner of type hosted even after multiple attempts";
+const SUPERSEDED = "Canceling since a higher priority waiting request for halv-ci-push-refs/heads/main exists";
+const CAPACITY = "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.";
+const halv = { full_name: "halv-ai/halv", owner: { login: "halv-ai" } };
+const build = { workflow_id: 390937210, head_repository: halv, run_attempt: 1, event: "push", head_branch: "main", conclusion: "failure" };
+const passed = [
+  { id: 156115609572, name: "Visual (1/2)", conclusion: "success", runner_id: 1000005446, steps: Array(14).fill({}) },
+  { id: 156115610434, name: "Lint baseline", conclusion: "skipped", runner_id: null, steps: [] },
+];
+const job = (id, name, conclusion, runner_id, steps, ...messages) =>
+  ({ id, name, conclusion, runner_id, steps: Array(steps).fill({}), messages: [...messages, CAPACITY] });
+
+const noRunner = {
+  run: { ...build, id: 51008021779, head_sha: "8694db84851fc693938c3e32d82651d5df8721aa" },
+  jobs: [job(157476978284, "Visual (1/2)", "cancelled", 0, 0, NO_RUNNER)],
+};
+const noRunnerAgain = {
+  run: { ...noRunner.run, run_attempt: 2 },
+  jobs: [job(157495279938, "Visual (1/2)", "cancelled", 0, 0, NO_RUNNER)],
+};
+const superseded = {
+  run: { ...build, id: 51016508809, head_sha: "8d034d1338c355bed5a19c84bc0e80d1f2eccc0b", conclusion: "cancelled" },
+  jobs: [
+    job(157505566668, "Visual (2/2)", "cancelled", 1000009132, 18, SUPERSEDED, "The operation was canceled."),
+    job(157505566910, "Visual (1/2)", "cancelled", 0, 0, SUPERSEDED),
+  ],
+};
+const realFailure = {
+  run: { ...build, id: 50594566861, head_sha: "0bb95c3beeaf125c204d29049ad98b1287866363" },
+  jobs: [job(156115609362, "Visual (2/2)", "failure", 1000005435, 14, "Process completed with exit code 1.")],
+};
+const release = {
+  run: { ...build, id: 50853399335, run_attempt: 2, event: "repository_dispatch", head_sha: "ea06e431a114039af69297b3e5745e68e8aad54c" },
+  jobs: [job(157003142207, "Verify and publish release", "failure", 0, 0, "The deployment was rejected or didn't satisfy other protection rules.")],
+};
+// This release waited for approval on main when noRunner needed its re-run.
+const waitingRelease = { id: 50991601146, event: "repository_dispatch", status: "waiting", head_branch: "main", head_repository: halv };
+const pullRequest = {
+  run: { ...build, id: 51023933028, event: "pull_request", head_branch: "fix/legacy-shift-tab-shortcut", head_sha: "d3057791ad205d860d1e5bc8f4bbb1ac882d1379" },
+  jobs: [
+    job(157530634893, "Visual (2/2)", "cancelled", 0, 0, NO_RUNNER),
+    job(157530634980, "Visual (1/2)", "cancelled", 0, 0, NO_RUNNER),
+  ],
+};
+
+// Answers like the API. By default the commit is current and no other run is active.
+function api({ run, jobs }, { tip = run.head_sha, others = [], attempt = run.run_attempt, pulls } = {}) {
+  pulls ??= [{ head: { sha: run.head_sha, repo: run.head_repository } }];
+  const all = [...passed, ...jobs];
+  const routes = {
+    [`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`]: query =>
+      ({ total_count: all.length, jobs: all.slice((query.get("page") - 1) * 2, query.get("page") * 2) }),
+    [`actions/workflows/${run.workflow_id}/runs`]: query => {
+      assert.equal(query.get("branch"), run.head_branch);
+      // The list can lag and still show this run in progress.
+      return { workflow_runs: [{ ...run, status: "in_progress" }, ...others] };
+    },
+    [`actions/runs/${run.id}`]: () => ({ ...run, run_attempt: attempt }),
+    "git/ref/heads/main": () => ({ object: { sha: tip } }),
+    pulls: query => {
+      assert.equal(query.get("state"), "open");
+      assert.equal(query.get("head"), `${run.head_repository.owner.login}:${run.head_branch}`);
+      return pulls;
+    },
+  };
+  for (const { id, messages } of jobs) routes[`check-runs/${id}/annotations`] = () => messages.map(message => ({ message }));
+  return async path => {
+    const url = new URL(path, "https://api.github.com/");
+    const route = routes[url.pathname.slice(1)];
+    if (!route) throw new Error(`Unexpected request: ${path}`);
+    return route(url.searchParams);
+  };
+}
+const noWait = async () => {};
+const action = async (fixture, state) => (await decide(fixture.run, api(fixture, state), noWait)).action;
+
+test("a run whose only cause is a missing runner is re-run", async () => {
+  assert.equal(await action(noRunner), "rerun");
+  assert.equal(await action(noRunnerAgain), "rerun");
+  assert.equal(await action(pullRequest), "rerun");
+});
+
+test("a run that a newer push cancelled is never re-run", async () => {
+  assert.equal(await action(superseded), "skip");
+  assert.equal(await action({ run: { ...noRunner.run, conclusion: "cancelled" }, jobs: noRunner.jobs }), "skip");
+  // The jobs alone must also refuse it, with each job on its own.
+  for (const item of superseded.jobs) {
+    assert.equal(await action({ run: { ...superseded.run, conclusion: "failure" }, jobs: [item] }), "skip");
+  }
+});
+
+test("a real failure is never re-run, also next to a missing runner", async () => {
+  assert.equal(await action(realFailure), "skip");
+  assert.equal(await action({ run: realFailure.run, jobs: [...noRunner.jobs, ...realFailure.jobs] }), "skip");
+});
+
+test("each sign of a missing runner is necessary", async () => {
+  const [missing] = noRunner.jobs;
+  for (const change of [{ conclusion: "failure" }, { runner_id: 1000009132 }, { runner_id: null },
+    { steps: [{}] }, { messages: [CAPACITY] }]) {
+    assert.equal(await action({ run: noRunner.run, jobs: [{ ...missing, ...change }] }), "skip", JSON.stringify(change));
+  }
+  assert.equal(await action({ run: noRunner.run, jobs: [] }), "skip");
+});
+
+test("a release run is never re-run", async () => {
+  assert.equal(await action(release), "skip");
+  assert.equal(await action({ run: release.run, jobs: noRunner.jobs }), "skip");
+});
+
+test("a commit that is no longer current is never re-run", async () => {
+  assert.equal(await action(noRunner, { tip: superseded.run.head_sha }), "skip");
+  assert.equal(await action({ ...noRunner, run: { ...noRunner.run, head_branch: "other" } }), "skip");
+  assert.equal(await action(pullRequest, { pulls: [] }), "skip");
+  assert.equal(await action(pullRequest, { pulls: [{ head: { sha: "e615c9866eedee369ae80e122d58056729f010a9", repo: halv } }] }), "skip");
+  assert.equal(await action(pullRequest, { pulls: [{ head: { sha: pullRequest.run.head_sha, repo: { full_name: "fork/halv" } } }] }), "skip");
+});
+
+test("another active run on the same ref or a newer attempt stops the re-run", async () => {
+  for (const status of ["queued", "in_progress", "waiting"]) {
+    assert.equal(await action(noRunner, { others: [waitingRelease, { id: 51016508809, event: "push", status, head_repository: halv }] }), "skip");
+  }
+  assert.equal(await action(noRunner, { others: [{ id: 51002546193, event: "push", status: "completed", head_repository: halv }] }), "rerun");
+  const activePull = { id: 1, event: "pull_request", status: "queued", head_repository: halv };
+  assert.equal(await action(pullRequest, { others: [activePull] }), "skip");
+  // A branch of a fork can have the same name.
+  assert.equal(await action(pullRequest, { others: [{ ...activePull, head_repository: { full_name: "fork/halv" } }] }), "rerun");
+  assert.equal(await action(noRunner, { attempt: 2 }), "skip");
+});
+
+test("an active run of another event does not stop the re-run", async () => {
+  assert.equal(await action(noRunner, { others: [waitingRelease] }), "rerun");
+  const manual = { id: 1, event: "workflow_dispatch", status: "in_progress", head_repository: halv };
+  assert.equal(await action(noRunner, { others: [manual] }), "rerun");
+});
+
+test("a jobs API that lags gets three more reads", async () => {
+  const [missing] = noRunner.jobs;
+  const lagging = { run: noRunner.run, jobs: [{ ...missing, conclusion: null }] };
+  const waits = [];
+  const finishAfter = count => async ms => {
+    waits.push(ms);
+    if (waits.length === count) lagging.jobs[0].conclusion = "cancelled";
+  };
+  assert.equal((await decide(lagging.run, api(lagging), finishAfter(3))).action, "rerun");
+  assert.deepEqual(waits, [10_000, 10_000, 10_000]);
+
+  lagging.jobs[0].conclusion = null;
+  waits.length = 0;
+  await assert.rejects(decide(lagging.run, api(lagging), finishAfter(4)), /unfinished job/);
+  assert.equal(waits.length, 3);
+});
+
+test("the last attempt reports the limit", async () => {
+  const at = run_attempt => ({ ...noRunner, run: { ...noRunner.run, run_attempt } });
+  assert.equal(await action(at(MAX_ATTEMPTS - 1)), "rerun");
+  const { action: last, reason } = await decide(at(MAX_ATTEMPTS).run, api(at(MAX_ATTEMPTS)));
+  assert.equal(last, "limit");
+  assert.match(reason, /no runner for Visual \(1\/2\).*limit is 6 attempts/);
+  assert.equal(await action(at(MAX_ATTEMPTS), { tip: "newer" }), "skip");
+});
+
+test("a job name cannot write a log command or Markdown", async () => {
+  const hostile = { ...noRunner, jobs: [{ ...noRunner.jobs[0], name: "Visual\n::error::[x](y)`" }] };
+  const { reason } = await decide(hostile.run, api(hostile));
+  assert.ok(!/[\n:[\]`]/.test(reason), reason);
+});
+
+async function runScript(t, fixture, broken = false) {
+  const dir = mkdtempSync(join(tmpdir(), "rerun-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const get = api(fixture);
+  const posts = [];
+  const server = createServer(async (request, response) => {
+    assert.equal(request.headers.authorization, "Bearer token");
+    const path = request.url.replace("/repos/halv-ai/halv/", "");
+    if (broken) response.writeHead(502).end();
+    else if (request.method === "POST") {
+      posts.push(path);
+      response.writeHead(201).end("{}");
+    } else response.end(JSON.stringify(await get(path)));
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const event = join(dir, "event.json");
+  const summary = join(dir, "summary.md");
+  writeFileSync(event, JSON.stringify({ workflow_run: fixture.run }));
+  writeFileSync(summary, "");
+  const child = spawn(process.execPath, [".github/ci/rerun-unacquired.mjs"], { env: { PATH: process.env.PATH,
+    GITHUB_EVENT_PATH: event, GITHUB_STEP_SUMMARY: summary, GITHUB_REPOSITORY: "halv-ai/halv", GH_TOKEN: "token",
+    GITHUB_SERVER_URL: "https://github.com", GITHUB_API_URL: `http://127.0.0.1:${server.address().port}` } });
+  let log = "";
+  child.stdout.on("data", data => { log += data; });
+  const code = await new Promise(resolve => child.on("close", resolve));
+  return { code, posts, log, summary: readFileSync(summary, "utf8") };
+}
+
+test("the script starts one re-run, stays green on a skip and goes red at the limit of main", async t => {
+  const rerun = await runScript(t, noRunner);
+  assert.deepEqual([rerun.code, rerun.posts], [0, ["actions/runs/51008021779/rerun-failed-jobs"]]);
+  assert.match(rerun.summary, /attempt 2 of 6/);
+
+  const skipped = await runScript(t, realFailure);
+  assert.deepEqual([skipped.code, skipped.posts], [0, []]);
+  assert.match(skipped.summary, /Visual \(2\/2\) ended as failure/);
+
+  const limit = await runScript(t, { ...noRunner, run: { ...noRunner.run, run_attempt: MAX_ATTEMPTS } });
+  assert.deepEqual([limit.code, limit.posts], [1, []]);
+  assert.match(limit.log, /^::error::/);
+  assert.match(limit.summary, /Re-run limit reached[^]*stays red/);
+
+  // A red result here shows on the tip of main, which a pull request must not change.
+  const pull = await runScript(t, { ...pullRequest, run: { ...pullRequest.run, run_attempt: MAX_ATTEMPTS } });
+  assert.deepEqual([pull.code, pull.posts], [0, []]);
+  assert.match(pull.log, /^::warning::/);
+  assert.match(pull.summary, /Re-run limit reached[^]*stays red/);
+
+  const broken = await runScript(t, noRunner, true);
+  assert.deepEqual([broken.code, broken.posts, broken.summary], [1, [], ""]);
+});
+
+test("the workflow has minimal permissions and checks out only main", () => {
+  const workflow = readFileSync(".github/workflows/rerun-unacquired.yml", "utf8");
+  assert.match(workflow, /^permissions: \{\}$/m);
+  assert.deepEqual([...workflow.matchAll(/^ {6}([\w-]+): (read|write)\b/gm)].map(([, name, level]) => `${name}: ${level}`),
+    ["actions: write", "checks: read", "contents: read", "pull-requests: read"]);
+  assert.deepEqual(workflow.match(/^ +ref: .+$/gm)?.map(line => line.trim()), ["ref: main"]);
+  assert.equal(workflow.match(/uses: actions\/checkout@/g)?.length, 1);
+  assert.match(readFileSync(".github/workflows/build.yml", "utf8"), /^name: Build$/m);
+});

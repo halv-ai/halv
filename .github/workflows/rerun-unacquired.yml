@@ -1,0 +1,43 @@
+name: Re-run jobs without a runner
+
+# GitHub cancels a job when it finds no hosted runner for it in 15 to 19 minutes.
+# This happens to the macOS jobs (Visual) when GitHub has no macOS capacity:
+# https://github.com/orgs/community/discussions/211885
+# This workflow re-runs the failed jobs of a Build run only when that is the one
+# cause. The rules and the attempt limit are in .github/ci/rerun-unacquired.mjs.
+#
+# A re-run that GITHUB_TOKEN starts also sends workflow_run when it completes,
+# so each attempt gets its own decision and no schedule is necessary.
+
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: Re-run jobs without a runner
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event != 'repository_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # Re-run the failed jobs.
+      checks: read # Read why GitHub cancelled a job.
+      contents: read # Check out the script and read the tip of main.
+      pull-requests: read # Find the open pull request of the commit.
+    steps:
+      # This job has a write token. It must never check out or run the code of
+      # the Build run, which can come from a fork.
+      - name: Check out the script from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: .github/ci
+
+      - name: Re-run the failed jobs if no runner was the only cause
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/ci/rerun-unacquired.mjs
