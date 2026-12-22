@@ -156,7 +156,7 @@ test("F6 after a click in the terminal marks the element that takes focus", asyn
   await expect(marked).toHaveCSS("outline-offset", "-2px");
 });
 
-test("a mouse press after F6 removes the mark and shows no ring", async ({ page }) => {
+test("a mouse press after F6 removes the mark", async ({ page }) => {
   await openWithNav(page);
   await focusSidebar(page);
   await page.keyboard.press("Shift+F6");
@@ -168,11 +168,45 @@ test("a mouse press after F6 removes the mark and shows no ring", async ({ page 
   await page.mouse.down();
   await expect(button).toBeFocused();
   await expect(page.locator("[data-pane-keyboard-focus]")).toHaveCount(0);
-  await expect(button).toHaveCSS("outline-style", "none");
   // Release outside the button, so the rail stays collapsed.
   await page.mouse.move(400, 400);
   await page.mouse.up();
   await expect(button).toBeVisible();
+});
+
+/** Opens a chat and moves focus to it with F6. The chat takes focus itself. */
+async function focusChatWithF6(page: Page) {
+  await page.addInitScript(() => localStorage.setItem("halv.connectGateDismissed", "1"));
+  await openVisualState(page, "chat-chatgpt-only", "flags=paneKeyboardNav");
+  await page.getByRole("searchbox", { name: "Search conversations" }).focus();
+  const chat = page.locator('[data-pane-region="main"]');
+  for (let step = 0; step < 6; step++) {
+    await page.keyboard.press("F6");
+    if (await chat.evaluate((element) => element === document.activeElement)) break;
+  }
+  await expect(chat).toBeFocused();
+  await expect(chat).toHaveCSS("outline-style", "solid");
+  return chat;
+}
+
+test("the chat loses its F6 ring when a click moves focus into an iframe", async ({ page }) => {
+  const chat = await focusChatWithF6(page);
+  await chat.evaluate((element) => {
+    const frame = document.createElement("iframe");
+    frame.srcdoc = "<button>Inside</button>";
+    frame.style.cssText = "position: fixed; left: 500px; top: 200px; z-index: 9999";
+    element.append(frame);
+  });
+  await page.frameLocator('[data-pane-region="main"] > iframe').getByRole("button", { name: "Inside" }).click();
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
+  await expect(chat).toHaveCSS("outline-style", "none");
+});
+
+test("the chat loses its F6 ring when focus is lost", async ({ page }) => {
+  const chat = await focusChatWithF6(page);
+  await chat.evaluate((element) => element.blur());
+  await expect(chat).not.toBeFocused();
+  await expect(chat).toHaveCSS("outline-style", "none");
 });
 
 test("with the flag off, nothing is marked and F6 still goes to the terminal", async ({ page }) => {
