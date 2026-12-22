@@ -175,6 +175,15 @@ def version_shown(want):
     time.sleep(1.5); t = snap("settings-version"); allt = text(t); m = re.search(r"Current version\s+(\S+)", allt)
     check("Settings shows version " + want, "Current version" in allt and want in allt, {"opened with": how, "line": m and m[0]}); key(ESC); time.sleep(1.5)
     if settings_open(): press("AXButton", "^Close( settings)?$", 3); snap("settings-left-open")
+def settings_key(v, dmg):
+    """Cmd+comma as the first key after a start, then after a click in the window. Not a gate."""
+    install(dmg, v); profile(); start(); onboard(); open_item("Text conversation"); send(F); wait(lambda: db("select 1 from messages where role='assistant'"), 60, "answer"); time.sleep(3); quit_()
+    start("start for Cmd+comma"); wait(box, 60, "composer"); time.sleep(4); got = {}
+    for how in ("first key after the start", "after a click in the composer"):
+        if "click" in how: pointer("click", box())
+        front(); key(COMMA, "cmd"); time.sleep(2); got[how] = settings_open(); snap("%s-%s" % (v, how))
+        if got[how]: key(ESC); time.sleep(1.5)
+    info("Cmd+comma opens Settings in " + v, got); quit_()
 def tab(rx):
     """Selects a tab with the pointer. The accessibility press action closes a tab here, see ax_press_on_a_tab."""
     r = wait(lambda: next((x for x in tabs() if any(re.search(rx, n) for n in names(x))), None), 15, "tab " + rx); pointer("click", r, .3); time.sleep(2)
@@ -240,6 +249,9 @@ def fresh():
     qax("text", "echo qa-$((40+2)) > ~/terminal-ran"); key(RETURN); time.sleep(3); f = H + "/terminal-ran"; check("the terminal runs a command", os.path.exists(f) and "qa-42" in open(f).read()); snap("terminal-ran")
     time.sleep(45); check("the same process still runs 45 s later", pid() == p, [p, pid()]); version_shown(NEWV)
     b = rows(); quit_(); start("second start"); time.sleep(6); snap("second-start"); check("a second start keeps the history", rows()["messages"] == b["messages"]); alive("second start"); quit_()
+    for v, dmg in ((NEWV, DMG), (OLDV, OLD)):
+        try: settings_key(v, dmg)
+        except Exception as e: traceback.print_exc(); info("Cmd+comma in %s did not finish" % v, str(e)); snap("settings-key-error"); sweep()
 
 
 def upgrade():

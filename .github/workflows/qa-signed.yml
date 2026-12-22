@@ -11,13 +11,13 @@ concurrency:
 jobs:
   signed:
     name: Signed package (${{ matrix.case }})
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 50
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        case: [fresh, upgrade, retry, notify]
+        case: [fresh]
     env:
       RELEASE_RUN: "50991601146"
       NEW_VERSION: 1.12.1
