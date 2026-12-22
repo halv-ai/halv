@@ -1,0 +1,28 @@
+06:28:09.901 pid=4409 argv=["--version"]
+06:28:09.915 pid=4408 argv=["auth", "status", "--text"]
+06:28:09.970 pid=4412 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:28:09.971 pid=4412 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:28:10.048 pid=4413 argv=["auth", "status", "--text"]
+06:28:21.204 pid=4524 argv=["auth", "status", "--text"]
+06:28:21.241 pid=4526 argv=["--version"]
+06:28:21.266 pid=4534 argv=["auth", "status", "--text"]
+06:28:21.293 pid=4535 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:28:21.294 pid=4535 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:28:32.719 pid=4671 argv=["auth", "status", "--text"]
+06:28:32.765 pid=4678 argv=["--version"]
+06:28:32.775 pid=4686 argv=["auth", "status", "--text"]
+06:28:32.838 pid=4706 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:28:32.850 pid=4706 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:28:45.033 pid=4814 argv=["--version"]
+06:28:45.065 pid=4815 argv=["auth", "status", "--text"]
+06:28:45.099 pid=4816 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/resume/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"2ff49704-acd4-423a-bd35-1e664323c90c\",\"--rtk-database\",\"/tmp/halv-rtk-1001-a9f2dafe/session-2ff49704-acd4-423a-bd35-1e664323c90c.db\",\"--coordinator-model\",\"fable\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"],\"command\":\"/tmp/qa-app/target/debug/halv\",\"env\":{\"DBUS_SESSION_BUS_ADDRESS\":\"unix:abstract=/tmp/dbus-sXjj3GlqIY,guid=2dfd952ad595fde602e4d10d6b2a1873\",\"XDG_RUNTIME_DIR\":\"/tmp/h409/resume/run\"},\"timeout\":120000,\"type\":\"stdio\"}}}", "--settings", "/tmp/h409/resume/.local/share/ai.halv.app/agent-sessions/2ff49704-acd4-423a-bd35-1e664323c90c/claude-settings.json", "--permission-mode", "default", "--model", "fable", "--effort", "medium"]
+06:28:45.099 pid=4816 prompt #1 [f0816016-238e-42c2-8dd7-0e90e3447a87] "QA421-BEFORE remember this"
+06:28:52.188 pid=4971 argv=["auth", "status", "--text"]
+06:28:52.195 pid=4977 argv=["--version"]
+06:28:52.241 pid=4989 argv=["auth", "status", "--text"]
+06:28:52.356 pid=5050 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:28:52.357 pid=5050 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:29:04.085 pid=5115 argv=["--version"]
+06:29:04.114 pid=5116 argv=["auth", "status", "--text"]
+06:29:04.147 pid=5117 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/resume/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"0125845c-5ad1-46dd-9324-d4f41c2639f7\",\"--rtk-database\",\"/tmp/halv-rtk-1001-a9f2dafe/session-0125845c-5ad1-46dd-9324-d4f41c2639f7.db\",\"--coordinator-model\",\"fable\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"],\"command\":\"/tmp/qa-app/target/debug/halv\",\"env\":{\"DBUS_SESSION_BUS_ADDRESS\":\"unix:abstract=/tmp/dbus-sXjj3GlqIY,guid=2dfd952ad595fde602e4d10d6b2a1873\",\"XDG_RUNTIME_DIR\":\"/tmp/h409/resume/run\"},\"timeout\":120000,\"type\":\"stdio\"}}}", "--settings", "/tmp/h409/resume/.local/share/ai.halv.app/agent-sessions/0125845c-5ad1-46dd-9324-d4f41c2639f7/claude-settings.json", "--permission-mode", "default", "--resume", "f0816016-238e-42c2-8dd7-0e90e3447a87", "--model", "fable", "--effort", "medium"]
+06:29:04.148 pid=5117 prompt #1 [f0816016-238e-42c2-8dd7-0e90e3447a87] "QA421-AFTER go on"

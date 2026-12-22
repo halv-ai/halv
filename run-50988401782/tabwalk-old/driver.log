@@ -1,0 +1,61 @@
+06:15:54 installed build old
+06:15:55 template started pid [4485] in 0.8s
+06:16:04 template SIGKILL [4485]
+06:16:06 template started pid [4643] in 0.3s
+06:16:14 shot /home/runner/work/_temp/qa-out/template/01-draft.png
+06:16:14 template SIGKILL [4643]
+06:16:15 ===== tabwalk
+06:16:15 tabwalk started pid [4776] in 0.3s
+06:16:26 -- fast-webdriver {"fromEnd": 0, "controls": 16, "focused": true}
+06:16:26 PASS fast-webdriver: the walk starts above a view that follows the end {"fromEnd": 0, "controls": 16, "focused": true}
+06:16:27    {"n": 50, "top": 141, "fromEnd": 2721, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 3554, "press": 1}
+06:16:27 shot /home/runner/work/_temp/qa-out/tabwalk/01-fast-webdriver-1.png
+06:16:28    {"n": 60, "top": 141, "fromEnd": 2539, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 3589, "press": 2}
+06:16:28    {"n": 70, "top": 141, "fromEnd": 2322, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 3589, "press": 3}
+06:16:29    {"n": 80, "top": 141, "fromEnd": 2129, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 3613, "press": 4}
+06:16:29    {"n": 90, "top": 141, "fromEnd": 1946, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 3647, "press": 5}
+06:16:29    {"n": 100, "top": 141, "fromEnd": 1729, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 3647, "press": 6}
+06:16:30    {"n": 110, "top": 141, "fromEnd": 1536, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 3671, "press": 7}
+06:16:30    {"n": 120, "top": 141, "fromEnd": 1354, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 3706, "press": 8}
+06:16:30 shot /home/runner/work/_temp/qa-out/tabwalk/02-fast-webdriver-8.png
+06:16:30 PASS fast-webdriver: each Tab moves to the next control [50, 60, 70, 80, 90, 100, 110, 120]
+06:16:30 PASS fast-webdriver: the focused control is in view after each Tab {"off screen": [], "of": 8}
+06:16:35 shot /home/runner/work/_temp/qa-out/tabwalk/03-fast-webdriver-later.png
+06:16:35 PASS fast-webdriver: the same control stays in view for 5 s more [{"n": 120, "top": 141, "fromEnd": 1354, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 3706, "press": 8}, {"n": 120, "top": 141, "fromEnd": 1588, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 3940}]
+06:16:35 PASS fast-webdriver: the reply grew meanwhile [3554, 3940]
+06:16:41 -- fast-x11 {"fromEnd": 0, "controls": 17, "focused": true}
+06:16:41 PASS fast-x11: the walk starts above a view that follows the end {"fromEnd": 0, "controls": 17, "focused": true}
+06:16:42    {"n": 50, "top": 141, "fromEnd": 3456, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4289, "press": 1}
+06:16:42 shot /home/runner/work/_temp/qa-out/tabwalk/04-fast-x11-1.png
+06:16:43    {"n": 60, "top": 141, "fromEnd": 3263, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4313, "press": 2}
+06:16:43    {"n": 70, "top": 141, "fromEnd": 3080, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4347, "press": 3}
+06:16:44    {"n": 80, "top": 141, "fromEnd": 2863, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4347, "press": 4}
+06:16:44    {"n": 90, "top": 141, "fromEnd": 2670, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4371, "press": 5}
+06:16:44    {"n": 100, "top": 141, "fromEnd": 2488, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4406, "press": 6}
+06:16:45    {"n": 110, "top": 141, "fromEnd": 2271, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4406, "press": 7}
+06:16:45    {"n": 120, "top": 141, "fromEnd": 2078, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4430, "press": 8}
+06:16:45 shot /home/runner/work/_temp/qa-out/tabwalk/05-fast-x11-8.png
+06:16:45 PASS fast-x11: each Tab moves to the next control [50, 60, 70, 80, 90, 100, 110, 120]
+06:16:45 PASS fast-x11: the focused control is in view after each Tab {"off screen": [], "of": 8}
+06:16:50 shot /home/runner/work/_temp/qa-out/tabwalk/06-fast-x11-later.png
+06:16:50 PASS fast-x11: the same control stays in view for 5 s more [{"n": 120, "top": 141, "fromEnd": 2078, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4430, "press": 8}, {"n": 120, "top": 141, "fromEnd": 2346, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4698}]
+06:16:50 PASS fast-x11: the reply grew meanwhile [4289, 4698]
+06:16:58 -- slow-x11 {"fromEnd": 0, "controls": 18, "focused": true}
+06:16:58 PASS slow-x11: the walk starts above a view that follows the end {"fromEnd": 0, "controls": 18, "focused": true}
+06:16:59    {"n": 50, "top": 141, "fromEnd": 4039, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4872, "press": 1}
+06:16:59 shot /home/runner/work/_temp/qa-out/tabwalk/07-slow-x11-1.png
+06:16:59    {"n": 60, "top": 141, "fromEnd": 3822, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4872, "press": 2}
+06:17:00    {"n": 70, "top": 141, "fromEnd": 3605, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4872, "press": 3}
+06:17:00    {"n": 80, "top": 141, "fromEnd": 3388, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4872, "press": 4}
+06:17:01    {"n": 90, "top": 141, "fromEnd": 3171, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4872, "press": 5}
+06:17:01    {"n": 100, "top": 141, "fromEnd": 2954, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4872, "press": 6}
+06:17:02    {"n": 110, "top": 141, "fromEnd": 2737, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4872, "press": 7}
+06:17:02    {"n": 120, "top": 141, "fromEnd": 2520, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4872, "press": 8}
+06:17:02 shot /home/runner/work/_temp/qa-out/tabwalk/08-slow-x11-8.png
+06:17:02 PASS slow-x11: each Tab moves to the next control [50, 60, 70, 80, 90, 100, 110, 120]
+06:17:02 PASS slow-x11: the focused control is in view after each Tab {"off screen": [], "of": 8}
+06:17:07 shot /home/runner/work/_temp/qa-out/tabwalk/09-slow-x11-later.png
+06:17:07 PASS slow-x11: the same control stays in view for 5 s more [{"n": 120, "top": 141, "fromEnd": 2520, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4872, "press": 8}, {"n": 120, "top": 141, "fromEnd": 2578, "name": "Copy", "view": 306, "visible": true, "bottom": 164, "height": 4930}]
+06:17:07 PASS slow-x11: the reply grew meanwhile [4872, 4930]
+06:17:09 tabwalk SIGKILL [4776]
+06:17:11 SUMMARY 15 of 15 checks passed (control build)

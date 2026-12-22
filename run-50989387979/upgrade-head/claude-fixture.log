@@ -1,0 +1,41 @@
+06:21:48.750 pid=4022 argv=["auth", "status", "--text"]
+06:21:48.760 pid=4023 argv=["--version"]
+06:21:48.796 pid=4026 argv=["auth", "status", "--text"]
+06:21:48.824 pid=4029 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:21:48.824 pid=4029 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:21:59.909 pid=4139 argv=["auth", "status", "--text"]
+06:21:59.947 pid=4147 argv=["--version"]
+06:21:59.973 pid=4148 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:22:00.050 pid=4148 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:22:00.070 pid=4153 argv=["auth", "status", "--text"]
+06:22:11.350 pid=4270 argv=["auth", "status", "--text"]
+06:22:11.366 pid=4274 argv=["--version"]
+06:22:11.396 pid=4279 argv=["auth", "status", "--text"]
+06:22:11.447 pid=4321 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:22:11.447 pid=4321 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:22:23.330 pid=4408 argv=["--version"]
+06:22:23.352 pid=4409 argv=["auth", "status", "--text"]
+06:22:23.371 pid=4410 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/upgrade/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"82a48f8a-95be-495c-90f3-aba43861cfbf\",\"--rtk-database\",\"/tmp/halv-rtk-1001-cd438c37/session-82a48f8a-95be-495c-90f3-aba43861cfbf.db\",\"--coordinator-model\",\"fable\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"],\"command\":\"/tmp/qa-app/t
+06:22:23.371 pid=4410 prompt #1 [8b3ff001-a8e0-4e21-851f-713373f894cd] "QA421-HELLO keep this history"
+06:22:30.947 pid=4512 argv=["--version"]
+06:22:30.967 pid=4513 argv=["auth", "status", "--text"]
+06:22:30.986 pid=4514 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/upgrade/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"8b2e8c9b-ef21-48a7-8401-dca561f1e499\",\"--rtk-database\",\"/tmp/halv-rtk-1001-cd438c37/session-8b2e8c9b-ef21-48a7-8401-dca561f1e499.db\",\"--coordinator-model\",\"fable\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"],\"command\":\"/tmp/qa-app/t
+06:22:30.986 pid=4514 prompt #1 [c91dbef3-7b20-46f3-bcc8-df7d8b515e24] "QA421-FIRST"
+06:22:38.987 pid=4514 fail #1
+06:22:48.826 pid=4688 argv=["auth", "status", "--text"]
+06:22:48.832 pid=4692 argv=["--version"]
+06:22:48.853 pid=4698 argv=["auth", "status", "--text"]
+06:22:48.916 pid=4711 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:22:48.934 pid=4711 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}
+06:23:05.449 pid=4869 argv=["--version"]
+06:23:05.468 pid=4870 argv=["auth", "status", "--text"]
+06:23:05.492 pid=4871 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\"mcpServers\":{\"halv-savings\":{\"args\":[\"--mcp-savings\",\"--database\",\"/tmp/h409/upgrade/.local/share/ai.halv.app/halv.sqlite3\",\"--session\",\"be941b00-95a3-4b77-8915-e233bbc935ec\",\"--rtk-database\",\"/tmp/halv-rtk-1001-cd438c37/session-be941b00-95a3-4b77-8915-e233bbc935ec.db\",\"--coordinator-model\",\"fable\",\"--tier-agents\",\"{\\\"cheapest\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"cheap\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"medium\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null},\\\"strong\\\":{\\\"lane\\\":\\\"auto\\\",\\\"model\\\":null,\\\"effort\\\":null}}\",\"--task-routing\",\"off\",\"--workflow-routing\",\"off\"],\"command\":\"/tmp/qa-app/t
+06:23:05.492 pid=4871 prompt #1 [7dae1ec6-9c0b-49f0-94a2-a35968f5cecc] "QA421-RETRY"
+06:23:05.719 pid=4928 argv=["--version"]
+06:23:05.736 pid=4929 argv=["auth", "status", "--text"]
+06:23:05.739 pid=4871 prompt #2 [7dae1ec6-9c0b-49f0-94a2-a35968f5cecc] "QA421-TAIL"
+06:23:14.223 pid=5092 argv=["--version"]
+06:23:14.228 pid=5084 argv=["auth", "status", "--text"]
+06:23:14.250 pid=5096 argv=["auth", "status", "--text"]
+06:23:14.306 pid=5132 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"]
+06:23:14.306 pid=5132 control_request {"request": {"hooks": null, "subtype": "initialize"}, "request_id": "halv-models", "type": "control_request"}

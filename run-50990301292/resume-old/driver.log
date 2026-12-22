@@ -1,0 +1,23 @@
+06:27:28 ===== resume
+06:27:29 installed build old
+06:27:31 resume started pid [4432] in 1.4s
+06:27:41 resume quit, processes left []
+06:27:42 resume started pid [4590] in 0.3s
+06:27:52 resume quit, processes left []
+06:27:53 resume started pid [4718] in 0.2s
+06:28:05 shot /home/runner/work/_temp/qa-out/resume/01-project-launcher.png
+06:28:05 PASS the project is in the app [[1, "alpha", "/tmp/h409/resume/repos/alpha", null]]
+06:28:09 sessions [] [(4945, '6b62b59f-2305-4792-8242-29fc704f7e4f', 'QA421-BEFORE')]
+06:28:09 resume quit, processes left []
+06:28:10 PASS 1.11.0 quits by itself ""
+06:28:12 installed build old
+06:28:12 resume started pid [5021] in 0.2s
+06:28:21 version now 1.11.0
+06:28:30 shot /home/runner/work/_temp/qa-out/resume/02-continued.png
+06:28:30 turns [(4945, '6b62b59f-2305-4792-8242-29fc704f7e4f', 'QA421-BEFORE'), (5256, '6b62b59f-2305-4792-8242-29fc704f7e4f', 'QA421-AFTER')]
+06:28:30 PASS both messages reach the CLI once and in order [[4945, "6b62b59f-2305-4792-8242-29fc704f7e4f", "QA421-BEFORE"], [5256, "6b62b59f-2305-4792-8242-29fc704f7e4f", "QA421-AFTER"]]
+06:28:30 PASS the new process resumes the saved session [[4945, "6b62b59f-2305-4792-8242-29fc704f7e4f", "QA421-BEFORE"], [5256, "6b62b59f-2305-4792-8242-29fc704f7e4f", "QA421-AFTER"]]
+06:28:30 PASS no notice of lost context ""
+06:28:30 PASS the old answer is still on the screen ""
+06:28:31 resume quit, processes left []
+06:28:33 SUMMARY 6 of 6 checks passed 

@@ -1,0 +1,84 @@
+name: QA PR 421 Tab walk
+
+# Temporary QA workflow. It takes the builds of 7c122c1a and of the 1.11.0 tag from run 50987585632,
+# then drives the app on Xvfb with fake agent CLIs. It has read access only and
+# uses no secrets.
+on:
+  push:
+    branches:
+      - qa/pr421-tabwalk
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: qa-pr421-tabwalk-${{ github.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test (${{ matrix.suite }}, ${{ matrix.build }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: resume, build: head, plan: resume.py }
+          - { suite: resume, build: old, plan: resume.py }
+    steps:
+      - name: Checkout the QA scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: qa-scripts
+          sparse-checkout: qa/pr421
+          persist-credentials: false
+
+      - name: Install Linux system dependencies
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        with:
+          packages: libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth openbox xdotool wmctrl patchelf libfuse2 bubblewrap
+          version: v1
+          execute_install_scripts: true
+
+      - name: Install the WebKit driver
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq webkit2gtk-driver imagemagick dbus-x11 sqlite3
+          command -v WebKitWebDriver
+
+      - name: Get the builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          run-id: 50987585632
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/dl
+
+      - name: Drive the app
+        timeout-minutes: 35
+        env:
+          PLAN: ${{ matrix.plan }}
+          QA_BUILD: ${{ matrix.build }}
+          QA_ONLY: reuse
+        run: |
+          for v in head old; do
+            mkdir -p "$RUNNER_TEMP/builds/$v"
+            tar -C "$RUNNER_TEMP/builds/$v" -xzf "$RUNNER_TEMP/dl/build-$v/app.tgz"
+          done
+          mkdir -p "$RUNNER_TEMP/qa-out"
+          export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
+          bash qa-scripts/qa/pr421/run.sh
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qa-out-${{ matrix.suite }}-${{ matrix.build }}
+          path: ${{ runner.temp }}/qa-out
+          retention-days: 14
