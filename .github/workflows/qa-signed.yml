@@ -1,0 +1,68 @@
+name: QA of the signed 1.12.1 package
+on:
+  push:
+    branches: [qa/v1.12.1-signed]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: qa-v1.12.1-signed
+  cancel-in-progress: true
+jobs:
+  signed:
+    name: Signed package (${{ matrix.case }})
+    runs-on: macos-15
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        case: [fresh, upgrade, retry, tabs, notify]
+    env:
+      RELEASE_RUN: "50991601146"
+      NEW_VERSION: 1.12.1
+      OLD_VERSION: 1.11.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Download the signed package of the release run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-macos-aarch64-apple-darwin
+          path: ${{ runner.temp }}/new
+          run-id: ${{ env.RELEASE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Download the published stable package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v$OLD_VERSION" -R "$GITHUB_REPOSITORY" --pattern "Halv_${OLD_VERSION}_aarch64.dmg" --pattern SHA256SUMS --dir "$RUNNER_TEMP/old"
+          cd "$RUNNER_TEMP/old" && grep "Halv_${OLD_VERSION}_aarch64.dmg" SHA256SUMS | shasum -a 256 -c -
+          shasum -a 256 "$RUNNER_TEMP/new/dmg/"*.dmg "$RUNNER_TEMP/new/macos/"*
+      - name: Block the production services and compile the test tools
+        run: |
+          sw_vers; spctl --status || sudo spctl --global-enable || true
+          node --input-type=module -e 'import { hostsBlockLines } from "./scripts/smoke-signed-macos-lib.mjs"; console.log(hostsBlockLines().join("\n"))' > "$RUNNER_TEMP/hosts"
+          sudo tee -a /etc/hosts < "$RUNNER_TEMP/hosts"; sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+          T="$RUNNER_TEMP/tools"; mkdir -p "$T"; cd qa-signed
+          clang -fobjc-arc -framework Cocoa -framework ApplicationServices qax.m -o "$T/qax"
+          clang -framework ApplicationServices mouse.c -o "$T/mouse"
+          clang -fobjc-arc -framework Cocoa ax.m -o "$T/ax"
+          clang -fobjc-arc -framework Cocoa -framework Vision ocr.m -o "$T/ocr"
+          "$T/qax" perms; spctl --status
+      - name: Run the case
+        env:
+          TOOLS: ${{ runner.temp }}/tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"; set -o pipefail
+          python3 -u qa-signed/drive.py "${{ matrix.case }}" "$RUNNER_TEMP/out" "$RUNNER_TEMP/new/dmg/Halv_${NEW_VERSION}_aarch64.dmg" "$RUNNER_TEMP/old/Halv_${OLD_VERSION}_aarch64.dmg" 2>&1 | tee "$RUNNER_TEMP/out/driver.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: qa-${{ matrix.case }}
+          path: ${{ runner.temp }}/out
+          retention-days: 30
