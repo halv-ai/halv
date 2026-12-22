@@ -436,8 +436,64 @@ def drag_fix():
     o = order(); dragged("last drag before a restart", spot(o[0], .3), spot(o[1], .85), o[::-1]); want = order(); alive("fix"); quit_(); start("second start"); time.sleep(8); snap("second-start"); info("the order after a restart", {"before": want, "after": order(), "same": want == order()})
 
 
+# --- second round: the start of a close button drag, rename, and the other actions on a conversation tab
+def section(name, fn):
+    log("===== " + name)
+    try: fn()
+    except Exception as e: traceback.print_exc(); check(name + ": finished", False, str(e)); snap("error")
+def park(): w = window(); front(); qax("move", w[0] + w[2] * .6, w[1] + w[3] * .5); time.sleep(1)
+def field(t=None): return next((r for r in (tree() if t is None else t) if "workspace-tab-rename" in r["cls"].split()), None)
+def rename(title, new, label):
+    """Types only when the rename field has the focus, so the composer never gets the text."""
+    front(); qax("dbl", *spot(title, .3)); time.sleep(1); t = snap("rename-" + label); f = field(t); got = {"field": bool(f), "field has the focus": bool(f and f["focused"]), "selected": on(t), "composer focused": bool((box(t) or {}).get("focused"))}
+    if got["field has the focus"]: key(KA, "cmd"); qax("text", new); key(RETURN); time.sleep(1.5); snap("renamed-" + label)
+    got["tabs"] = order(); return new in got["tabs"], got
+def extra():
+    put(DMG); conv, term = setup(); pointer("dbl", rect(term), .3); time.sleep(.8); key(KA, "cmd"); qax("text", S); key(RETURN); time.sleep(1.5)
+    open_item("Text conversation"); send(L); wait(lambda: len(db("select 1 from messages where role='assistant'")) == 2, 90, "second answer"); time.sleep(3); o = order(); check("three tabs to start", o == [F, S, L], o)
+    def rest():
+        for n, (x, other, sel) in enumerate(((F, L, S), (L, F, S), (S, F, L), (F, S, L)), 1):
+            pick(sel); park(); dragged("%d close button of %s not selected, pointer from outside" % (n, x), close_spot(x), spot(other, .5), order())
+        pick(S); park(); qax("move", *spot(F, .3)); time.sleep(1); dragged("5 close button of a conversation not selected, pointer already on the tab", close_spot(F), spot(L, .5), order())
+    section("drag that starts on the close button of a tab that is not selected", rest)
+    def after_drag():
+        for n in (1, 2):
+            pick(S); park(); drag("pre-%d" % n, close_spot(S), spot(F, .5)); a = order(); drag("probe-%d" % n, close_spot(F), spot(L, .85)); b = order(); info("drag from the close button right after a drag that ended on the same tab", {"before": a, "after": b, "moved": a != b, "closed": sorted(a) != sorted(b)})
+        for n in (1, 2):
+            pick(S); park(); drag("pre-click-%d" % n, close_spot(S), spot(F, .5)); qax("click", *close_spot(F)); time.sleep(2); t = snap("probe-click-%d" % n); info("click on the close button right after a drag that ended on the same tab", {"tabs": order(t), "closed": F not in order(t), "selected": on(t)})
+            if F not in order(): reopen("probe-back-%d" % n, F)
+        check("all three tabs are there after the probes", sorted(order()) == sorted([F, S, L]), order())
+    section("the pointer after a drag", after_drag)
+    def small():
+        for sel, x in ((F, S), (S, L)):
+            pick(sel); park(); o = order(); a, b = spot(x, .3); drag("small-move-" + x, (a, b), (a + 6, b)); check("a press that moves 6 px is a click and opens the tab: " + x, on() == x and order() == o, [o, strip()])
+    section("small move", small)
+    def names_():
+        pick(S); park(); ok, g = rename(S, "shell two", "selected-terminal"); check("double click renames the selected terminal tab", ok, g)
+        if ok: rename("shell two", S, "terminal-back")
+        pick(L); park(); m = rows()["messages"]; ok, g = rename(L, "chat two", "selected-conversation"); check("double click renames the selected conversation tab", ok and "chat two" in [c[1] for c in convs()] and rows()["messages"] == m, g)
+        if ok: rename("chat two", L, "conversation-back")
+        for n in (1, 2, 3): pick(S); park(); ok, g = rename(F, "chat one", "conversation-not-selected-%d" % n); info("double click on a conversation tab that is not selected", dict(g, renamed=ok)); ok and rename("chat one", F, "restore-%d" % n)
+        for n in (1, 2): pick(F); park(); ok, g = rename(S, "shell one", "terminal-not-selected-%d" % n); info("double click on a terminal tab that is not selected", dict(g, renamed=ok)); ok and rename("shell one", S, "restore-terminal-%d" % n)
+    section("rename", names_)
+    def close_():
+        m = rows()["messages"]
+        def gone(label, x, keep):
+            time.sleep(2); t = snap(label); o1 = order(t); check(label + ": closes only its own tab", sorted(o1) == sorted(keep), o1); r = reopen(label + "-back", x); check(label + ": Shift+Command+T opens it again", r["back"] and sorted(r["tabs"]) == sorted([F, S, L]), r)
+        pick(L); pointer("mid", rect(L), .3); gone("middle button on the selected conversation", L, [F, S])
+        pick(S); pointer("mid", rect(F), .3); gone("middle button on a conversation not selected", F, [L, S])
+        pick(F); front(); key(13, "cmd"); gone("Command-W on a conversation", F, [L, S])
+        pick(L); park(); x, y = close_spot(L); front(); qax("click", x, y); gone("click on the close button of the selected conversation", L, [F, S])
+        pick(S); park(); x, y = close_spot(F); front(); qax("click", x, y); gone("click on the close button of a conversation not selected", F, [L, S])
+        check("the messages are the same", rows()["messages"] == m)
+    section("close a conversation tab", close_)
+    def again():
+        o = order(); dragged("last drag before a restart", spot(o[0], .3), spot(o[2], .85), o[1:] + o[:1]); want = order(); alive("extra"); quit_(); start("second start"); time.sleep(8); snap("second-start"); info("the order after a restart", {"before": want, "after": order(), "same": want == order()})
+    section("restart", again)
+
+
 os.makedirs(O, exist_ok=True)
-try: {"before": before, "after": after, "drag_control": drag_control, "drag_fix": drag_fix}[CASE]()
+try: {"before": before, "after": after, "drag_control": drag_control, "drag_fix": drag_fix, "extra": extra}[CASE]()
 except Exception as e:
     traceback.print_exc(); check("the case finished", False, str(e)); snap("error"); log("text on the screen:\n" + text()[:4000])
 time.sleep(4); c = crashes(); check("no crash report of Halv", not c, c); sweep()

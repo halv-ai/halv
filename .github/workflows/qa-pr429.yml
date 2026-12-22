@@ -88,37 +88,23 @@ jobs:
           hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$RUNNER_TEMP/mnt-control" "$RUNNER_TEMP/control/dmg/"Halv_*_x64.dmg
           ditto "$RUNNER_TEMP/mnt-control/Halv.app" "$RUNNER_TEMP/ctl/Halv.app"
           hdiutil detach "$RUNNER_TEMP/mnt-control" -force
-      - name: Control, the signed 1.12.1 package
+      - name: The fix, second round
         if: always()
         env:
           TOOLS: ${{ runner.temp }}/tools
         run: |
-          set -o pipefail; mkdir -p "$RUNNER_TEMP/out/before"
-          python3 -u qa-tab-press/drive.py before "$RUNNER_TEMP/out/before" "$RUNNER_TEMP/ctl/Halv.app" - 2>&1 | tee "$RUNNER_TEMP/out/before/driver.log"
-      - name: The fix
+          set -o pipefail; mkdir -p "$RUNNER_TEMP/out/extra-fix"
+          python3 -u qa-tab-press/drive.py extra "$RUNNER_TEMP/out/extra-fix" "$RUNNER_TEMP/fix/Halv.app" - 2>&1 | tee "$RUNNER_TEMP/out/extra-fix/driver.log"
+      - name: Control, second round in 1.12.1
         if: always()
         env:
           TOOLS: ${{ runner.temp }}/tools
         run: |
-          set -o pipefail; mkdir -p "$RUNNER_TEMP/out/after"
-          python3 -u qa-tab-press/drive.py after "$RUNNER_TEMP/out/after" "$RUNNER_TEMP/fix/Halv.app" - 2>&1 | tee "$RUNNER_TEMP/out/after/driver.log"
-      - name: The fix, drag of a tab
-        if: always()
-        env:
-          TOOLS: ${{ runner.temp }}/tools
-        run: |
-          set -o pipefail; mkdir -p "$RUNNER_TEMP/out/drag-fix"
-          python3 -u qa-tab-press/drive.py drag_fix "$RUNNER_TEMP/out/drag-fix" "$RUNNER_TEMP/fix/Halv.app" - 2>&1 | tee "$RUNNER_TEMP/out/drag-fix/driver.log"
-      - name: Control, drag of a tab in 1.12.1
-        if: always()
-        env:
-          TOOLS: ${{ runner.temp }}/tools
-        run: |
-          set -o pipefail; mkdir -p "$RUNNER_TEMP/out/drag-control"
-          python3 -u qa-tab-press/drive.py drag_control "$RUNNER_TEMP/out/drag-control" "$RUNNER_TEMP/ctl/Halv.app" - 2>&1 | tee "$RUNNER_TEMP/out/drag-control/driver.log"
+          set -o pipefail; mkdir -p "$RUNNER_TEMP/out/extra-control"
+          python3 -u qa-tab-press/drive.py extra "$RUNNER_TEMP/out/extra-control" "$RUNNER_TEMP/ctl/Halv.app" - 2>&1 | tee "$RUNNER_TEMP/out/extra-control/driver.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: qa-pr429
+          name: qa-pr429-extra
           path: ${{ runner.temp }}/out
           retention-days: 30
