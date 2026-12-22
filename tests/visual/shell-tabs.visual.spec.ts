@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openVisualState } from "./capture";
 import {
   activeTab,
+  openFromSearch,
   skipFixtureAdoption,
   strip,
   stripTab,
@@ -420,6 +421,63 @@ test("a shell tab shows the live title of its pane, and a rename wins", async ({
   await strip(page).locator('[data-tab-rename-input="true"]').fill("");
   await strip(page).locator('[data-tab-rename-input="true"]').press("Enter");
   await expect(stripTab(page, "Terminal 1")).toHaveCount(1);
+});
+
+test("a double click on a conversation tab that is not active keeps the focus in the rename field", async ({ page }) => {
+  await openShellTabs(page);
+  // The page can hold its frames, so the second click comes before the
+  // focus that the first click asks for. The wrapper goes in after the load,
+  // because the test clock replaces requestAnimationFrame.
+  await page.evaluate(() => {
+    const request = window.requestAnimationFrame.bind(window);
+    const held: FrameRequestCallback[] = [];
+    let holding = false;
+    window.requestAnimationFrame = (callback) => (holding ? held.push(callback) : request(callback));
+    Object.assign(window, {
+      __holdFrames: (hold: boolean) => {
+        holding = hold;
+        if (!hold) held.splice(0).forEach((callback) => request(callback));
+      },
+    });
+  });
+  const holdFrames = (hold: boolean) =>
+    page.evaluate(
+      (value) => (window as typeof window & { __holdFrames: (hold: boolean) => void }).__holdFrames(value),
+      hold,
+    );
+  const composer = page.getByRole("textbox", { name: "Message", exact: true });
+  await openFromSearch(page, "release verification", "Release checklist", { focusTarget: composer });
+  const conversation = stripTab(page, "Release checklist");
+  await expect(conversation).toHaveAttribute("data-tab-kind", "chat");
+  await newShellTab(page);
+  await expect(composer).toBeHidden();
+
+  // One click puts the focus in the composer.
+  await conversation.click();
+  await expect(composer).toBeFocused();
+
+  await stripTab(page, "Terminal 1").click();
+  await expect(composer).toBeHidden();
+  const box = (await conversation.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await holdFrames(true);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(composer).toBeVisible();
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  const input = strip(page).locator('[data-tab-rename-input="true"]');
+  await expect(input).toBeFocused();
+  await holdFrames(false);
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 10; frame += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  });
+  await expect(input).toBeFocused();
+  await page.keyboard.type("Agent store");
+  await expect(input).toHaveValue("Agent store");
+  await expect(composer).toHaveValue("");
 });
 
 for (const theme of ["dark", "light"] as const) {
