@@ -27,7 +27,7 @@ env:
     - The notice that says why Halv cannot resume an Antigravity terminal is now translated in all ten other languages too.
     - A new agent tab no longer gets the same name as a tab that is still open. If you close Antigravity 1 while Antigravity 2 is open, the next tab is Antigravity 1. Tabs that already share a name keep it.
     - When the first message of a conversation fails and its queue waits, sending again no longer puts the waiting messages at risk. If Halv crashes or is forced to quit before they are all sent, the ones not sent yet come back in the queue, in order, and nothing in it is sent until you send again. Before, they could be lost.
-    - When you move through a conversation with Tab or Shift+Tab while a reply comes in, the button in focus now stays in view. Before, the chat could jump back to the end and hide it.
+    - When you move through a conversation with Tab while a reply comes in, the button in focus now stays in view. Before, the chat could jump back to the end and hide it.
     - Labs: an ACP agent conversation now resumes the agent's own session after you reopen Halv, when the agent supports it. If it cannot restore the session, Halv starts a new one and tells you the context was reset.
     - Labs: the conversation of an ACP agent shows its tool calls, plan and thoughts as cards, with file changes as diffs.
     - Labs: the composer shows the session modes an ACP agent offers, and you can switch between them.
