@@ -285,7 +285,9 @@ def case3_delete():
     left = lambda: {t: a.db("select count(*) from " + t)[0][0] for t in ("conversations", "messages", "held_queues", "held_queue_receipts")}
     check(n + ": no row comes back", all(v == 0 for v in left().values()), left())
     check(n + ": no queued message reaches the CLI", not set(prompts(a)) & {R, T}, a.log().splitlines()[-6:])
-    a.kill(); a.ctl(startup=None); a.start(); ready(a); time.sleep(8); a.shot("restarted"); u = ui(a)
+    a.kill(); a.ctl(startup=None); a.start()
+    # No conversation is left, so the app opens the project launcher, which has no composer.
+    a.until(lambda: a.js("return document.body.innerText.includes('Text conversation')"), 60, "launcher"); time.sleep(8); a.shot("restarted"); u = ui(a)
     check(n + ": no message after a restart", all(v == 0 for v in left().values()) and u["queue"] == [] and not u["box"] and prompts(a, old) == [], {"rows": left(), "ui": u})
     a.kill()
 
@@ -301,7 +303,7 @@ def run(fn, *args):
 
 
 template()
-plan = [(case1,), (case2, False)] if CONTROL else [(case1,), (case2, False), (case2, True), (case2_moment,), (case3_order,), (case3_plain,), (case3_remove,), (case3_stop,), (case3_delete,), (probe_plain,), (case1_sweep,)]
+plan = [(case1,), (case2, False), (probe_plain,)] if CONTROL else [(case1,), (case2, False), (case2, True), (case2_moment,), (case3_order,), (case3_plain,), (case3_remove,), (case3_stop,), (case3_delete,), (probe_plain,), (case1_sweep,)]
 for p in plan: run(*p)
 for d in os.listdir("/tmp/h409"):
     p = "/tmp/h409/%s/claude-fixture.log" % d
