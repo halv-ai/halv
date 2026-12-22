@@ -19,14 +19,25 @@ env:
 
 jobs:
   test:
-    name: Drive the app
+    name: Drive the app (${{ matrix.build }})
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: head
+            sha: 6b49e2e34c855ba7c20baaa52514375b0b7b9ec1
+            control: "0"
+          # The rejected 1.12.0 commit. It shows that the driver can detect the loss.
+          - build: control
+            sha: ea06e431a114039af69297b3e5745e68e8aad54c
+            control: "1"
     steps:
-      - name: Checkout the PR head
+      - name: Checkout the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 6b49e2e34c855ba7c20baaa52514375b0b7b9ec1
+          ref: ${{ matrix.sha }}
           persist-credentials: false
 
       - name: Checkout the QA scripts
@@ -79,7 +90,7 @@ jobs:
 
       - name: Build the app
         run: |
-          test "$(git rev-parse HEAD)" = 6b49e2e34c855ba7c20baaa52514375b0b7b9ec1
+          test "$(git rev-parse HEAD)" = ${{ matrix.sha }}
           pnpm install --frozen-lockfile
           node scripts/fetch-rtk.mjs
           node scripts/fetch-crux.mjs
@@ -93,13 +104,13 @@ jobs:
         timeout-minutes: 35
         run: |
           mkdir -p "$RUNNER_TEMP/qa-out"
-          export QA_OUT="$RUNNER_TEMP/qa-out" HALV_BIN="$GITHUB_WORKSPACE/src-tauri/target/debug/halv"
+          export QA_CONTROL=${{ matrix.control }} QA_OUT="$RUNNER_TEMP/qa-out" HALV_BIN="$GITHUB_WORKSPACE/src-tauri/target/debug/halv"
           bash .qa-scripts/qa/pr409/run.sh
 
       - name: Upload the evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qa-out
+          name: qa-out-${{ matrix.build }}
           path: ${{ runner.temp }}/qa-out
           retention-days: 14

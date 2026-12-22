@@ -2,7 +2,7 @@
 # Runs the QA scripts named in PLAN inside Xvfb, a window manager and a private D-Bus session.
 set -eu
 cd "$(dirname "$0")"
-export PLAN="${PLAN:-smoke.py}"
+export PLAN="${PLAN:-cases.py}"
 xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash -eu <<'X11'
 openbox --sm-disable &
 wm=$!

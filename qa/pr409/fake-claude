@@ -7,12 +7,12 @@ import sys, os, json, time, uuid, select
 HOME = os.environ.get("HOME", "/tmp")
 LOG = os.path.join(HOME, "claude-fixture.log")
 def note(s):
-    with open(LOG, "a") as f: f.write("%s.%03d %s\n" % (time.strftime("%H:%M:%S"), int(time.time()*1000)%1000, s))
+    with open(LOG, "a") as f: f.write("%s.%03d pid=%d %s\n" % (time.strftime("%H:%M:%S"), int(time.time()*1000)%1000, os.getpid(), s))
 def rd(name, default=None):
     try: return open(os.path.join(HOME, name)).read().strip()
     except Exception: return default
 a = sys.argv[1:]
-note("argv=" + json.dumps(a)[:400])
+note("argv=" + json.dumps(a)[:900])
 if a[:1] == ["--version"]: print("2.1.100 (Claude Code)"); sys.exit(0)
 if a[:2] == ["auth", "status"]: print("Logged in (Halv QA fixture)"); sys.exit(0)
 if a[:2] == ["auth", "login"]: sys.exit(1)
@@ -56,7 +56,7 @@ for line in lines(None):
     n += 1
     c = m.get("message", {}).get("content")
     text = c if isinstance(c, str) else " ".join(x.get("text", "") for x in (c or []) if isinstance(x, dict))
-    note("prompt #%d [%s] %s" % (n, sid, text[:120]))
+    note("prompt #%d [%s] %s" % (n, sid, json.dumps(text[-1500:])))
     if "--replay-user-messages" in a: out(dict(m, session_id=sid))
     d = float(rd(".fake-claude-delay", "0") or 0)
     interrupted = False
