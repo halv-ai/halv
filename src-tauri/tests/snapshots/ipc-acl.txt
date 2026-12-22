@@ -40,6 +40,7 @@ main app_hide_main_window
 main app_open_external_url
 main app_open_path
 main app_reveal_path
+main app_take_settings_request
 main app_update_cancel_restart
 main app_update_check
 main app_update_defer

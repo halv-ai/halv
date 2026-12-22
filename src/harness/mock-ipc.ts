@@ -3978,6 +3978,13 @@ export class FixtureTransport implements Transport {
         global.__harnessHideMainWindowCalls = (global.__harnessHideMainWindowCalls ?? 0) + 1;
         return null;
       }
+      case "app_take_settings_request": {
+        // A test sets the request, as the macOS app menu does.
+        const global = window as typeof window & { __harnessSettingsRequest?: boolean };
+        const requested = global.__harnessSettingsRequest === true;
+        global.__harnessSettingsRequest = false;
+        return requested;
+      }
       case "diagnostics_resource_usage": {
         const terminals = this.terminalSessions
           .filter((terminal) => terminal.status === "running")
@@ -5608,6 +5615,7 @@ export const fixtureCommandHandlers: Record<
   app_open_path: routeFixtureCommand("app_open_path"),
   app_reveal_path: routeFixtureCommand("app_reveal_path"),
   app_hide_main_window: routeFixtureCommand("app_hide_main_window"),
+  app_take_settings_request: routeFixtureCommand("app_take_settings_request"),
   dot_set_view: routeFixtureCommand("dot_set_view"),
   dot_reload: routeFixtureCommand("dot_reload"),
   app_update_relaunch: routeFixtureCommand("app_update_relaunch"),

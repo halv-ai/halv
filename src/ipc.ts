@@ -775,6 +775,7 @@ export interface IpcContract {
   app_open_path: { args: AppPathArgs; result: void };
   app_reveal_path: { args: AppPathArgs; result: void };
   app_hide_main_window: { args: undefined; result: void };
+  app_take_settings_request: { args: undefined; result: boolean };
   dot_set_view: { args: { visible: boolean; x: number; y: number; width: number; height: number }; result: void };
   dot_reload: { args: undefined; result: void };
   app_update_relaunch: { args: undefined; result: void };
@@ -1158,6 +1159,7 @@ export const commandNames = [
   "app_open_path",
   "app_reveal_path",
   "app_hide_main_window",
+  "app_take_settings_request",
   "dot_set_view",
   "dot_reload",
   "app_update_relaunch",

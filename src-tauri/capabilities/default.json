@@ -221,6 +221,7 @@
     "allow-terminal-foreground-busy",
     "allow-terminal-link-targets",
     "allow-app-hide-main-window",
+    "allow-app-take-settings-request",
     "allow-remote-status",
     "allow-remote-set-active",
     "allow-cli-install",

@@ -214,6 +214,7 @@ const APP_COMMANDS: &[&str] = &[
     "terminal_foreground_busy",
     "terminal_link_targets",
     "app_hide_main_window",
+    "app_take_settings_request",
     "remote_status",
     "remote_set_active",
     "cli_install",
