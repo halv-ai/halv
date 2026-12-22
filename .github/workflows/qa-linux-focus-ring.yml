@@ -27,7 +27,7 @@ jobs:
       matrix:
         include:
           - build: after
-            sha: ea780a7ec864b323268e314708e7bbe6e118ef33
+            sha: cc2586af64e3b75807ab025e020767890390ce1a
     steps:
       - name: Checkout the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,7 +135,7 @@ jobs:
       - name: Checkout the fix
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ea780a7ec864b323268e314708e7bbe6e118ef33
+          ref: cc2586af64e3b75807ab025e020767890390ce1a
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -160,4 +160,4 @@ jobs:
           if pnpm exec playwright test "$SPEC" -g "the chat loses its F6 ring" --browser=${{ matrix.browser }} 2>&1 | tee "$RUNNER_TEMP/old.log"; then
             echo "The test passed without the fix"; exit 1
           fi
-          grep -E "1 failed" "$RUNNER_TEMP/old.log"
+          grep -E "1 failed" "$RUNNER_TEMP/old.log"; grep -A8 toHaveCSS "$RUNNER_TEMP/old.log"
