@@ -281,7 +281,7 @@ export function createHeldQueueWriter(
 
 /** Keep the same payload and ID when a released message fails or stops. */
 export function markFailedHead(queued: QueuedMessage[], item: QueuedMessage) {
-  return queued.map((entry) => entry === item ? { ...entry, failedFirstSend: true } : entry);
+  return queued.map((entry) => entry.id === item.id ? { ...entry, failedFirstSend: true } : entry);
 }
 
 /**
@@ -294,9 +294,12 @@ export function queuedAdmission(
   hide: () => void,
   consume: () => void,
   queueId?: string,
+  conversationId?: string | null,
 ) {
   return {
     heldQueueId: durable ? queueId : undefined,
+    /** The conversation whose queue holds the message. Another one can send it. */
+    queueConversationId: durable ? conversationId : undefined,
     durable,
     isCurrent,
     reject() {

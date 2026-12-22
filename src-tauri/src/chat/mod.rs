@@ -2053,6 +2053,7 @@ pub async fn chat_send(
     handoff_request_id: Option<Uuid>,
     dispatch_id: Option<Uuid>,
     held_queue_id: Option<String>,
+    held_queue_conversation_id: Option<String>,
 ) -> Result<ChatSendResponse, ChatSendError> {
     // Keep the IPC field for compatibility. Sends no longer use a local counter.
     let _ = user_initiated;
@@ -2115,6 +2116,14 @@ pub async fn chat_send(
     let summary = storage
         .conversation_summary(&conversation_id)
         .map_err(|error| error.to_string())?;
+    let queue_head = held_queue_id
+        .as_deref()
+        .map(|queue_id| storage::HeldQueueHead {
+            conversation_id: held_queue_conversation_id
+                .as_deref()
+                .unwrap_or(&conversation_id),
+            queue_id,
+        });
     let pinned_read_only = if launch.fresh_session {
         false
     } else {
@@ -2232,7 +2241,7 @@ pub async fn chat_send(
                 conversation_context.as_deref(),
                 !attachments.is_empty(),
                 runtime.project.as_ref(),
-                held_queue_id.as_deref(),
+                queue_head,
                 &launch,
             )
             .await;
@@ -2282,7 +2291,7 @@ pub async fn chat_send(
                 conversation_context.as_deref(),
                 !attachments.is_empty(),
                 runtime.project.as_ref(),
-                held_queue_id.as_deref(),
+                queue_head,
                 &launch,
             )
             .await;
@@ -2335,7 +2344,7 @@ pub async fn chat_send(
             mentions: (!mentions.is_empty()).then_some(mentions.as_slice()),
         },
         &attachments,
-        held_queue_id.as_deref(),
+        queue_head,
     ) {
         Ok(message) => message,
         Err(error) => {
@@ -2535,7 +2544,7 @@ async fn run_agent_session_chat_turn(
     conversation_context: Option<&str>,
     has_attachments: bool,
     project: Option<&storage::Project>,
-    held_queue_id: Option<&str>,
+    queue_head: Option<storage::HeldQueueHead<'_>>,
     launch: &agent_sessions::ConversationLaunch,
 ) -> Result<ChatSendResponse, ChatSendError> {
     if has_attachments {
@@ -2567,7 +2576,7 @@ async fn run_agent_session_chat_turn(
                     mentions: (!mentions.is_empty()).then_some(mentions),
                 },
                 &[],
-                held_queue_id,
+                queue_head,
             )
             .map_err(|error| error.to_string())?;
     }
@@ -2808,7 +2817,10 @@ fn register_direct_shell_request_in_workspace(
             mentions: None,
         },
         &[],
-        held_queue_id,
+        held_queue_id.map(|queue_id| storage::HeldQueueHead {
+            conversation_id,
+            queue_id,
+        }),
     ) {
         Ok(message) => message,
         Err(error) => {

@@ -43,7 +43,7 @@ for (const reopen of [false, true]) {
       navigationRef, currentConversationIdRef, navigationConversationId,
       workspaceTabsStore: { getSnapshot: () => undefined },
       chatVisitRef: { current: { key: "chat:a", visit: 0 } },
-      workspaceBusyRetryRef: { current: null },
+      workspaceBusyRetryRef: { current: null }, lentAdmissionsRef: { current: new Map() },
       setChatBanner: (next: typeof banner | ((previous: typeof banner) => typeof banner)) => {
         banner = typeof next === "function" ? next(banner) : next;
       },
@@ -146,7 +146,7 @@ for (const stopBeforeSend of [true, false]) {
       navigationRef: { current: legacyNavigation(a.id) }, navigationConversationId,
       workspaceTabsStore: { getSnapshot: () => undefined },
       chatVisitRef: { current: { key: "chat:a", visit: 0 } },
-      workspaceBusyRetryRef: { current: null }, setChatBanner: noOp,
+      workspaceBusyRetryRef: { current: null }, lentAdmissionsRef: { current: new Map() }, setChatBanner: noOp,
       conversationTargetForNewInput: () => a.id, currentConversationIdRef: { current: a.id },
       reattachedHandoffs: { current: new Map() },
       chatRouteIsHeld: () => false,
