@@ -1993,6 +1993,7 @@
   "The list version you agreed to",
   "The local engine needs to be ready before we start.",
   "The local environment is no longer available.",
+  "The message did not run in a new worktree. It is still in its first conversation.",
   "The new account cannot open this conversation. Switch back to the old account, then select Resume.",
   "The new account cannot open this conversation. The session stays on the old account.",
   "The new account is signed out. Sign in to it, then try again. The session stays on the old account.",

@@ -1986,6 +1986,7 @@
   "The list version you agreed to": "La versión de la lista que aceptaste",
   "The local engine needs to be ready before we start.": "El motor local debe estar listo antes de empezar.",
   "The local environment is no longer available.": "El entorno local ya no está disponible.",
+  "The message did not run in a new worktree. It is still in its first conversation.": "El mensaje no se ejecutó en un nuevo worktree. Sigue en su primera conversación.",
   "The new account cannot open this conversation. Switch back to the old account, then select Resume.": "La nueva cuenta no puede abrir esta conversación. Vuelve a la cuenta anterior y selecciona «Resume».",
   "The new account cannot open this conversation. The session stays on the old account.": "La nueva cuenta no puede abrir esta conversación. La sesión sigue en la cuenta anterior.",
   "The new account is signed out. Sign in to it, then try again. The session stays on the old account.": "La nueva cuenta no tiene la sesión iniciada. Inicia sesión en ella y vuelve a intentarlo. La sesión sigue en la cuenta anterior.",

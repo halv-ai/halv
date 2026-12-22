@@ -662,7 +662,11 @@ type SendMessageOptions = {
   editableText?: string;
   /** The user left the view of this new conversation. The send does not touch the screen. */
   background?: boolean;
+  /** Filled by sendMessage, because a background send does not show its error. */
+  outcome?: BackgroundSendOutcome;
 };
+
+type BackgroundSendOutcome = { accepted: boolean; error: string | null };
 
 type WorkspaceBusyRetryRequest = {
   conversationId: string;
@@ -671,6 +675,8 @@ type WorkspaceBusyRetryRequest = {
   options: SendMessageOptions;
   /** The queued message that this request sends. Its queue keeps it until storage accepts it. */
   queuedMessageId?: string;
+  /** The draft that the failed send put back in the composer. */
+  restoredDraft?: string;
 };
 
 type ProjectSelectionPreference = number | null | undefined;
@@ -9135,7 +9141,10 @@ function App() {
       : null;
     const chatErrorVisit = !options.background && conversationTargetForNewInput() === startingConversationId
       ? currentChatVisit() : undefined;
-    const reportChatError = (message: string | null) => publishChatError(chatErrorVisit, message);
+    const reportChatError = (message: string | null) => {
+      if (options.outcome && message) options.outcome.error = message;
+      publishChatError(chatErrorVisit, message);
+    };
     if (startingConversationId && retryQueue && retryItem) {
       if (heldQueueWriter.savingDraft.has(startingConversationId)) return;
       if (chatRouteIsHeld(startingConversationId)) {
@@ -9723,6 +9732,7 @@ function App() {
         },
       ) : transport);
       responseConversationId = response.conversationId;
+      if (options.outcome) options.outcome.accepted = true;
       // Release the reservation before the finally block drains the next item.
       queuedAdmission?.accept();
       if (options.guidedTask) {
@@ -9881,6 +9891,11 @@ function App() {
         }).catch(() => undefined);
       }
       const failedTurnState = conversationTurnState(requestConversationId);
+      if (options.outcome) {
+        options.outcome.error = message;
+        // Stop and revert already gives the text back.
+        if (failedTurnState?.cancelAndRevertTurn) options.outcome.accepted = true;
+      }
       let busyRetry: WorkspaceBusyRetryRequest | null = null;
       if (
         chatErrorVisit === currentChatVisit() &&
@@ -9938,6 +9953,7 @@ function App() {
             attachments,
           );
           restoredToComposer = true;
+          if (busyRetry) busyRetry.restoredDraft = restoredDraft;
           if (firstSendFailed || restoredDraft !== savedDraft) {
             scheduleConversationDraftSave(startingConversationId, restoredDraft);
           }
@@ -12189,6 +12205,49 @@ function App() {
     }
   }
 
+  /** Keeps a background retry in its first conversation. Returns false when storage has the message. */
+  async function keepRefusedRetry(retry: WorkspaceBusyRetryRequest, workspaceId: string, startedAt: number) {
+    const { conversationId, text, options } = retry;
+    const rows = await ipc.storage.listConversations().catch(() => []);
+    const inWorktree = rows.filter((row) => row.workspaceId === workspaceId);
+    // The user can also have sent the restored draft from the first conversation.
+    for (const id of [...inWorktree.map((row) => row.id), conversationId]) {
+      const stored = await ipc.storage.getMessages({ conversationId: id }).catch(() => []);
+      if (stored.some((message) => message.role === "user" && message.content === text &&
+        Date.parse(message.createdAt) >= startedAt)) return false;
+    }
+    if (deletedConversationIdsRef.current.has(conversationId)) return false;
+    const attachments = options.attachments ?? [];
+    const draftAttachments = draftAttachmentsByConversationRef.current.get(conversationId) ?? [];
+    const draftHasMessage = retry.restoredDraft !== undefined &&
+      draftsByConversationRef.current.get(conversationId) === retry.restoredDraft &&
+      attachments.every((attachment) => draftAttachments.some((entry) => entry.id === attachment.id));
+    if (!draftHasMessage) {
+      setQueueHeld(conversationId, true);
+      const queued = queuedRef.current;
+      // Storage checks the ID of the queue head, so a message in flight stays before this one.
+      const start = queued.map((item) => item.conversationId === conversationId &&
+        queuedAdmissionsRef.current.has(item.id)).lastIndexOf(true) + 1;
+      replaceQueuedMessages([...queued.slice(0, start), ...withFailedFirst(queued.slice(start), {
+        id: queuedMessageId(),
+        text,
+        conversationId,
+        origin: "user",
+        referenceIds: options.referenceIds?.length ? options.referenceIds : undefined,
+        mentions: options.mentions?.length ? options.mentions : undefined,
+        attachments: attachments.length > 0 ? attachments : undefined,
+        editableText: retry.restoredDraft ?? options.editableText,
+      })]);
+    }
+    // A subscription send reserves its conversation with the text as the draft.
+    for (const row of inWorktree) {
+      if (!row.draftOnly || row.draft !== text) continue;
+      const kept = await ipc.storage.setConversationDraft({ conversationId: row.id, draft: "" }).catch(() => row);
+      if (kept === null) removeDraftConversation(row.id);
+    }
+    return true;
+  }
+
   async function handleRunInNewWorktree() {
     const retry = workspaceBusyRetryRef.current;
     if (!retry) {
@@ -12288,11 +12347,25 @@ function App() {
         // The composer on screen belongs to another conversation.
         Object.assign(options, { background: true, clearComposerDraft: false, pinnedProjectId: retry.projectId });
       }
+      const outcome: BackgroundSendOutcome = { accepted: false, error: null };
+      if (options.background) options.outcome = outcome;
+      const startedAt = Date.now();
       forgetRetry();
+      let refused: boolean;
       if (queued) {
         await dispatchQueuedMessage(queued, null, new Set(), { conversationId: null, options });
+        refused = queuedRef.current.some((item) => item.id === queued.id);
       } else {
-        await sendMessage(retry.text, null, options);
+        const sent = await sendMessage(retry.text, null, options);
+        refused = options.background === true && sent !== true && !outcome.accepted &&
+          await keepRefusedRetry(retry, workspace.id, startedAt);
+      }
+      if (options.background && refused) {
+        // The chat error on screen belongs to another conversation.
+        setWorkspaceError([
+          t("The message did not run in a new worktree. It is still in its first conversation."),
+          outcome.error,
+        ].filter(Boolean).join(" "));
       }
     } catch (error) {
       setChatError(errorMessage(error));

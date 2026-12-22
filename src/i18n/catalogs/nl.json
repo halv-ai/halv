@@ -1986,6 +1986,7 @@
   "The list version you agreed to": "De lijstversie waarmee je hebt ingestemd",
   "The local engine needs to be ready before we start.": "De lokale engine moet gereed zijn voordat we beginnen.",
   "The local environment is no longer available.": "De lokale omgeving is niet meer beschikbaar.",
+  "The message did not run in a new worktree. It is still in its first conversation.": "Het bericht is niet uitgevoerd in een nieuwe worktree. Het staat nog in het eerste gesprek.",
   "The new account cannot open this conversation. Switch back to the old account, then select Resume.": "Het nieuwe account kan dit gesprek niet openen. Schakel terug naar het oude account en kies daarna 'Resume'.",
   "The new account cannot open this conversation. The session stays on the old account.": "Het nieuwe account kan dit gesprek niet openen. De sessie blijft op het oude account.",
   "The new account is signed out. Sign in to it, then try again. The session stays on the old account.": "Het nieuwe account is afgemeld. Meld je daar aan en probeer het opnieuw. De sessie blijft op het oude account.",

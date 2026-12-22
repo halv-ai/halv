@@ -5,6 +5,7 @@ const BUSY = "workspace is busy in another conversation";
 const PROMPT = "Fixture prompt for a new worktree";
 const REFUSAL = "Fixture: storage did not accept the message";
 const OTHER_DRAFT = "Fixture draft in another conversation";
+const NEWER = "Fixture newer text in the first conversation";
 const REPLY_ERROR = "Fixture: no credential for this model";
 
 const composer = (page: Page) => page.getByRole("textbox", { name: "Message" });
@@ -219,4 +220,50 @@ for (const source of ["with messages", "without messages"] as const) {
       expect(await sent(page)).toHaveLength(2);
     });
   }
+}
+
+for (const typed of [NEWER, null]) {
+  test(`a background retry that storage refuses stays in the first conversation with ${typed ? "newer text" : "the restored draft"}`, async ({ page }) => {
+    const tab = (key: string) => strip(page).locator(`.workspace-tab[data-workspace-tab-key="${key}"]`);
+    await openTextConversation(page);
+    await composer(page).fill(OTHER_DRAFT);
+    await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", /^conversation:/);
+    const other = String(await activeTab(page).getAttribute("data-workspace-tab-key"));
+    await page.getByRole("button", { name: "New tab" }).click();
+    await page.getByRole("menuitem", { name: "Text conversation" }).click();
+    await expect(activeTab(page)).not.toHaveAttribute("data-workspace-tab-key", other);
+    await composer(page).fill("Fixture first message");
+    await composer(page).press("Enter");
+    await expect(page.getByRole("button", { name: "Regenerate", exact: true })).toBeEnabled();
+
+    await refuseFirstSend(page, null, REFUSAL);
+    await composer(page).fill(PROMPT);
+    await composer(page).press("Enter");
+    const retry = page.locator('[data-message-action="run-in-new-worktree"]');
+    await expect(retry).toBeVisible();
+    await expect(composer(page)).toHaveValue(PROMPT);
+    if (typed) await composer(page).fill(typed);
+    await slowDownRead(page, "overview");
+    await retry.click();
+    await expect.poll(() => waitingReads(page)).toBeGreaterThan(0);
+    await tab(other).click();
+    await expect(composer(page)).toHaveValue(OTHER_DRAFT);
+    await finishSlowRead(page);
+    await expect.poll(async () => (await sent(page)).length).toBe(2);
+    const [first, second] = await sent(page);
+    expect(second).toBeNull();
+    await release(page);
+
+    const notice = page.getByRole("alert").filter({ hasText: REFUSAL });
+    await expect(notice).toHaveText(new RegExp(`^The message did not run in a new worktree\\. .*${REFUSAL}`));
+    await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", other);
+    await expect(composer(page)).toHaveValue(OTHER_DRAFT);
+    await page.screenshot({ path: test.info().outputPath("refused-other-conversation.png") });
+
+    await tab(conversationKey(first)).click();
+    await expect(composer(page)).toHaveValue(typed ?? PROMPT);
+    await expect(page.locator("form.chat-composer").getByTitle(PROMPT, { exact: true })).toHaveCount(typed ? 1 : 0);
+    expect(await promptWorkspaces(page)).toEqual([]);
+    await page.screenshot({ path: test.info().outputPath("refused-first-conversation.png") });
+  });
 }

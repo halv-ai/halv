@@ -1986,6 +1986,7 @@
   "The list version you agreed to": "同意したリストのバージョン",
   "The local engine needs to be ready before we start.": "開始するにはローカルエンジンの準備が必要です。",
   "The local environment is no longer available.": "このローカル環境は利用できなくなりました。",
+  "The message did not run in a new worktree. It is still in its first conversation.": "メッセージは新しいワークツリーで実行されませんでした。メッセージは最初の会話に残っています。",
   "The new account cannot open this conversation. Switch back to the old account, then select Resume.": "新しいアカウントではこの会話を開けません。以前のアカウントに戻してから、「Resume」を選択してください。",
   "The new account cannot open this conversation. The session stays on the old account.": "新しいアカウントではこの会話を開けません。セッションは以前のアカウントのままです。",
   "The new account is signed out. Sign in to it, then try again. The session stays on the old account.": "新しいアカウントはサインアウトしています。サインインしてから、もう一度お試しください。セッションは以前のアカウントのままです。",
