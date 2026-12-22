@@ -5287,7 +5287,9 @@ a.diff-rail-pull-request-title:hover {
 
 .workspace-tab-strip[data-tab-overflow] .workspace-tab-scroll { flex: 1 1 auto; }
 
-.workspace-tab {
+/* The box of one tab in the strip. It holds the tab and, beside it, the
+   close button. */
+.workspace-tab-item {
   position: relative;
   display: flex;
   box-sizing: border-box;
@@ -5295,6 +5297,14 @@ a.diff-rail-pull-request-title:hover {
   max-width: var(--tab-fit-max, 240px);
   height: 2rem;
   flex: 0 1 auto;
+}
+
+.workspace-tab {
+  position: relative;
+  display: flex;
+  box-sizing: border-box;
+  min-width: 0;
+  flex: 1 1 auto;
   align-items: center;
   gap: 4px;
   padding: 0 2px 0 8px;
@@ -5309,7 +5319,7 @@ a.diff-rail-pull-request-title:hover {
 
 /* A tab in the "› N more" menu keeps a box of its full width, so the strip
    can measure it, but it takes no room and does not show. */
-.workspace-tab[data-overflow] {
+.workspace-tab-item[data-overflow] {
   position: absolute;
   top: 0;
   left: 0;
@@ -5317,7 +5327,7 @@ a.diff-rail-pull-request-title:hover {
   pointer-events: none;
 }
 
-.workspace-tab:hover { background: rgb(var(--surface-raised) / 0.55); color: rgb(var(--content-primary)); }
+:where(.workspace-tab-item:hover) > .workspace-tab { background: rgb(var(--surface-raised) / 0.55); color: rgb(var(--content-primary)); }
 
 .workspace-tab[data-active="true"] {
   border-color: rgb(var(--line-strong) / 0.45);
@@ -5330,7 +5340,7 @@ a.diff-rail-pull-request-title:hover {
 /* A resize can leave earlier tabs in the list until the fit commits.
    Keep the selected tab inside the clip without changing tab order. */
 @media (width >= 768px) {
-  .workspace-tab[data-active="true"]:not([data-overflow]) {
+  .workspace-tab-item[data-active="true"]:not([data-overflow]) {
     position: sticky;
     z-index: 1;
     inset-inline: 0;
@@ -5351,8 +5361,8 @@ a.diff-rail-pull-request-title:hover {
   white-space: nowrap;
 }
 
-/* The one slot at the end of a tab: the status glyph, or the close button
-   on hover and on focus (Cmd+W closes from the keyboard). */
+/* The one slot at the end of a tab: the status glyph. The close button
+   covers it on hover and on focus (Cmd+W closes from the keyboard). */
 .workspace-tab-end {
   position: relative;
   display: inline-flex;
@@ -5371,24 +5381,36 @@ a.diff-rail-pull-request-title:hover {
   flex: none;
 }
 
+/* The close button covers the end slot of its tab. It stays in the
+   accessibility tree while it does not show. */
 .workspace-tab-close {
   position: absolute;
-  inset: 0;
+  top: calc(50% - 12px);
+  right: 3px;
   display: flex;
+  width: 24px;
+  height: 24px;
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-4);
   color: rgb(var(--content-secondary));
-  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 
-.workspace-tab:hover .workspace-tab-close,
-.workspace-tab:focus-visible .workspace-tab-close,
-.workspace-tab:focus-within .workspace-tab-close { visibility: visible; }
+.workspace-tab-item:hover .workspace-tab-close,
+.workspace-tab-item:focus-within .workspace-tab-close {
+  opacity: 1;
+  pointer-events: auto;
+}
 
-.workspace-tab:hover .workspace-tab-status,
-.workspace-tab:focus-visible .workspace-tab-status,
-.workspace-tab:focus-within .workspace-tab-status { visibility: hidden; }
+.workspace-tab-item:hover .workspace-tab[data-closing] + .workspace-tab-close,
+.workspace-tab-item:focus-within .workspace-tab[data-closing] + .workspace-tab-close,
+.workspace-tab-item:hover .workspace-tab[data-dragged] + .workspace-tab-close,
+.workspace-tab-item:focus-within .workspace-tab[data-dragged] + .workspace-tab-close { opacity: 0.55; }
+
+.workspace-tab-item:hover .workspace-tab-status,
+.workspace-tab-item:focus-within .workspace-tab-status { visibility: hidden; }
 
 .workspace-tab-close:hover {
   background: rgb(var(--surface-sunken));

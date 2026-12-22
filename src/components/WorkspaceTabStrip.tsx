@@ -1007,41 +1007,21 @@ function TabItem({
   } | null;
 }) {
   return (
+    // The close button is beside the tab, not in it. For AXPress on a tab,
+    // WebKit clicks the first native button inside the tab.
     <div
-      aria-busy={closing || undefined}
-      aria-hidden={overflow || undefined}
-      // A tab's children are presentational: without its own name, the tab
-      // takes the close button's label into its name ("Fix Close tab Fix").
-      aria-label={title}
-      aria-selected={selected}
-      className="workspace-tab"
+      className="workspace-tab-item"
       data-active={selected}
-      data-closing={closing || undefined}
-      data-draft={draft || undefined}
       data-overflow={overflow || undefined}
-      data-shell={shell || undefined}
-      data-tab-kind={kind ?? undefined}
-      data-dragged={dragged || undefined}
-      data-drop-indicator={dropSide ?? undefined}
-      data-live={live || undefined}
-      data-unread={unread || undefined}
-      data-workspace-tab-key={tabKey}
       onAuxClick={(event) => {
         if (event.button !== 1) return;
         event.preventDefault();
         if (!closing && !onRename?.active) onClose();
       }}
-      onClick={(event) => {
-        // A pointer click activates on release (onPointerDown). A click
-        // without a pointer, such as from assistive technology, has no
-        // detail count.
-        if (event.detail === 0 && !closing) onActivate();
-      }}
       onDoubleClick={() => {
         if (!closing) onRename?.begin();
       }}
       onContextMenu={onContextMenu}
-      onKeyDown={onKeyDown}
       onMouseDown={stopMiddleButton}
       onPointerDownCapture={() => onPress?.()}
       onPointerEnter={(event) => onHoverStart?.(event.currentTarget)}
@@ -1050,31 +1030,59 @@ function TabItem({
         if (onRename?.active) return;
         onPointerDown(event);
       }}
-      role="tab"
+      role="presentation"
       style={style}
-      tabIndex={selected && !overflow ? 0 : -1}
-      title={title}
     >
-      {dropSide ? <span aria-hidden className="workspace-tab-drop" data-side={dropSide} /> : null}
-      {icon}
-      {onRename?.active ? (
-        <TabRenameInput
-          label={onRename.label}
-          onCancel={onRename.cancel}
-          onCommit={onRename.commit}
-          title={title}
-        />
-      ) : (
-        <span className="workspace-tab-title">{title}</span>
-      )}
-      {/* One slot at the end: the status glyph, or the close button on
-          hover and on focus. */}
-      <span className="workspace-tab-end">
-        {closing ? (
-          <span aria-hidden className="workspace-tab-spinner conversation-spinner" />
-        ) : glyph ? (
-          <AgentStateGlyph className="workspace-tab-status" glyph={glyph} size="sm" />
-        ) : null}
+      <div
+        aria-busy={closing || undefined}
+        aria-hidden={overflow || undefined}
+        aria-label={title}
+        aria-selected={selected}
+        className="workspace-tab"
+        data-active={selected}
+        data-closing={closing || undefined}
+        data-draft={draft || undefined}
+        data-overflow={overflow || undefined}
+        data-shell={shell || undefined}
+        data-tab-kind={kind ?? undefined}
+        data-dragged={dragged || undefined}
+        data-drop-indicator={dropSide ?? undefined}
+        data-live={live || undefined}
+        data-unread={unread || undefined}
+        data-workspace-tab-key={tabKey}
+        onClick={(event) => {
+          // A pointer click activates on release (onPointerDown). A click
+          // without a pointer, such as from assistive technology, has no
+          // detail count.
+          if (event.detail === 0 && !closing) onActivate();
+        }}
+        onKeyDown={onKeyDown}
+        role="tab"
+        tabIndex={selected && !overflow ? 0 : -1}
+        title={title}
+      >
+        {dropSide ? <span aria-hidden className="workspace-tab-drop" data-side={dropSide} /> : null}
+        {icon}
+        {onRename?.active ? (
+          <TabRenameInput
+            label={onRename.label}
+            onCancel={onRename.cancel}
+            onCommit={onRename.commit}
+            title={title}
+          />
+        ) : (
+          <span className="workspace-tab-title">{title}</span>
+        )}
+        {/* One slot at the end: the status glyph. The close button covers it
+            on hover and on focus. */}
+        <span className="workspace-tab-end">
+          {closing ? (
+            <span aria-hidden className="workspace-tab-spinner conversation-spinner" />
+          ) : glyph ? (
+            <AgentStateGlyph className="workspace-tab-status" glyph={glyph} size="sm" />
+          ) : null}
+        </span>
+      </div>
       <button
         aria-label={closeLabel}
         className="workspace-tab-close"
@@ -1096,7 +1104,6 @@ function TabItem({
           <path d="m3 3 6 6M9 3 3 9" />
         </svg>
       </button>
-      </span>
     </div>
   );
 }

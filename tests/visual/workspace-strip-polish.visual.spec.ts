@@ -4,6 +4,7 @@ import {
   openWorkspaceTabsWithShells,
   strip,
   stripTab,
+  tabClose,
   tabKeys,
   tabTitles,
 } from "./workspaceTabsProbe";
@@ -103,7 +104,7 @@ test.describe("drag reorder", () => {
       // Pointer capture can leave :hover on the source or the target.
       // Pin the status slot for this screenshot of the insertion bar.
       await page.addStyleTag({ content: `
-        .workspace-tab .workspace-tab-close { visibility: hidden !important; }
+        .workspace-tab-close { visibility: hidden !important; }
         .workspace-tab .workspace-tab-status { visibility: visible !important; }
       ` });
       const header = (await page.locator("[data-app-header]").boundingBox())!;
@@ -409,7 +410,7 @@ test.describe("reopen closed tab", () => {
     await input.fill("dev server");
     await page.keyboard.press("Enter");
     const closedKey = await stripTab(page, "dev server").getAttribute("data-workspace-tab-key");
-    await stripTab(page, "dev server").locator(".workspace-tab-close").click();
+    await tabClose(stripTab(page, "dev server")).click();
     await expect.poll(() => tabTitles(page)).toEqual(["Audit agent refactor", "Terminal 2"]);
 
     await strip(page).getByRole("button", { name: "New tab" }).click();
@@ -433,7 +434,7 @@ test.describe("reopen closed tab", () => {
     await stripTab(page, "Parked login spike").click();
     await expect.poll(async () => (await createRequests(page)).filter((id) => id === "cli-parked").length).toBe(1);
     const order = await tabTitles(page);
-    await activeTab(page).locator(".workspace-tab-close").click();
+    await tabClose(activeTab(page)).click();
     await expect(stripTab(page, "Parked login spike")).toHaveCount(0);
 
     await page.keyboard.press("Meta+Shift+T");
@@ -696,7 +697,32 @@ test("a tab is named by its title alone, not by its close button", async ({ page
   // The hover shows the close button, which then counts for a name taken
   // from the tab's content ("Terminal 1 Close tab Terminal 1").
   await tab.hover();
-  await expect(tab.locator(".workspace-tab-close")).toBeVisible();
+  await expect(tabClose(tab)).toBeVisible();
   await expect(tab).toHaveAccessibleName("Terminal 1");
-  await expect(tab.locator(".workspace-tab-close")).toHaveAttribute("aria-label", "Close tab Terminal 1");
+  await expect(tabClose(tab)).toHaveAttribute("aria-label", "Close tab Terminal 1");
+});
+
+// WebKit answers AXPress on a tab with a click on the first native control
+// inside the tab. With the close button inside, the press closed the tab.
+test("a press from assistive technology opens a tab and does not close it", async ({ page }) => {
+  await openWorkspaceTabsWithShells(page);
+  await openShells(page, 2);
+  const titles = await tabTitles(page);
+  // The control that AXPress clicks: see actionElement() in WebKit's
+  // AccessibilityNodeObject.cpp. The rule ignores visibility.
+  const press = (title: string) =>
+    stripTab(page, title).evaluate((tab) => {
+      const control = tab.querySelector<HTMLElement>("button, select, input, [contenteditable]");
+      (control ?? (tab as HTMLElement)).click();
+    });
+  for (const title of ["Audit agent refactor", "Terminal 1"]) {
+    await expect(stripTab(page, title)).toHaveAttribute("aria-selected", "false");
+    await press(title);
+    await expect(stripTab(page, title)).toHaveAttribute("aria-selected", "true");
+    expect(await tabTitles(page)).toEqual(titles);
+  }
+  // The close button keeps its own name and its own press.
+  const close = strip(page).getByRole("button", { name: "Close tab Terminal 1", exact: true });
+  await close.evaluate((button) => (button as HTMLElement).click());
+  await expect.poll(() => tabTitles(page)).toEqual(titles.filter((title) => title !== "Terminal 1"));
 });
