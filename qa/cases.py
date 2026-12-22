@@ -123,7 +123,7 @@ def ready(t):
         time.sleep(0.5)
     return False
 
-def setup():
+def start_panes():
     launch(); time.sleep(3)
     log(js(f"const T=window.__TAURI_INTERNALS__,o=[]; for(const p of ['alpha-app','beta-app']) o.push(await T.invoke('project_add_local',{{path:'{H}/repos/'+p}}).then(r=>r.name).catch(e=>'ERR '+e)); localStorage.setItem('halv.connectGateDismissed','1'); setTimeout(()=>location.reload(),200); return o"))
     time.sleep(6); assert ready(30); shot("reloaded")
@@ -140,11 +140,34 @@ def setup():
     s = ui(); three = next(p["id"] for p in s["panes"] if p["id"] not in (one, two)); b = next(t["key"] for t in s["tabs"] if t["sel"]); shot("pane3")
     S.update(ids={1: one, 2: two, 3: three}, tab={1: a, 2: a, 3: b}); log("panes", S, s["tabs"]); log("fake CLI:\n" + open(f"{H}/.qa/agy.log").read())
     assert a != b and all(os.path.exists(f"{H}/.qa/q-{n}") for n in (1, 2, 3)), "the three panes did not start as planned"
-    finder(); blocked(1, "warm-up"); time.sleep(2.5)
-    r = sp.run(["bash", "-c", f'. "{Q}/lib.sh"; allow_notifications "{NAME}"; e=$?; echo "$WHY"; exit $e'], env={**os.environ, "O": O}, text=True, capture_output=True, timeout=120); log(r.stdout + r.stderr[-800:])
-    log("notifications.log:", notes()[-2:]); settle(); finder(); blocked(1, "warm-up two")
-    if not wait_banner("warm-up two"): shot("warm-up-no-banner"); tree("warm-up"); raise Env(f"no Halv banner after Allow; delivered {op('delivered')}")
-    shot("warm-up-banner"); tree("warm-up"); settle(); time.sleep(4)
+
+def allow():
+    r = sp.run(["bash", "-c", f'. "{Q}/lib.sh"; allow_notifications "{NAME}"; e=$?; echo "$WHY"; exit $e'], env={**os.environ, "O": O}, text=True, capture_output=True, timeout=120); log(r.stdout.strip()); return r.returncode == 0
+def syslog(since):
+    t = out("log", "show", "--start", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since)), "--style", "compact", "--predicate", f'process == "usernoted" AND eventMessage CONTAINS "{BUNDLE}"', t=60)
+    return [l[:330] for l in t.splitlines()[1:]]
+def banner_shows(label):
+    """One pane asks for approval behind Finder. True when macOS shows the Halv banner; answers the permission prompt first when it comes."""
+    since = time.time(); finder(); blocked(1, f"warm-up {label}"); end = time.time() + 9; hit = None
+    while time.time() < end and not hit: rows = tree(); hit = banner("Notifications may include", rows) or banner(f"warm-up {label}", rows)
+    shot(f"warm-up-{label}"); tree(f"warm-up-{label}")
+    if hit and "may include" in text_of(hit):
+        log("macOS asks for the permission"); allow(); idle(); time.sleep(1.5); finder(); blocked(1, f"warm-up {label} again"); hit = wait_banner(f"warm-up {label} again")
+    d = op("delivered"); log(f"{label}: banner:", bool(hit), "delivered:", d, "notifications.log:", notes()[-1:]); [log("  macOS:", l) for l in syslog(since)]; settle(); return bool(hit)
+def settings(testid):
+    r = js("""if(!document.querySelector('.settings-navigation')) qa.click(/^(Open )?Settings$/); await qa.sleep(1200); for(const c of [null,/^Preferences/,/^System/,/^Agent/]){ if(c){try{qa.click(c,document.querySelector('.settings-navigation'))}catch{} await qa.sleep(700);} const b=document.querySelector('[data-testid="notification-permission-notice"]'); if(b){b.scrollIntoView({block:'center'}); await qa.sleep(600); return [String(c),b.innerText,!!b.querySelector('[data-testid="%s"]')]} } return null""" % testid); log("notifications in Settings:", r); return r
+def leave_settings(): js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await qa.sleep(600); if(document.querySelector('.settings-navigation')) try{qa.click(/^Close( settings)?$/i)}catch{} await qa.sleep(500); return 1")
+def setup():
+    start_panes()
+    if check("first launch, macOS never asked: a Halv banner or the permission prompt shows", banner_shows("first")): time.sleep(4); return
+    r = settings("notification-permission-request"); shot("settings-permission")
+    if r and r[2]:
+        js("""document.querySelector('[data-testid="notification-permission-request"]').click(); return 1"""); log("Allow notifications pressed in Settings; prompt answered:", allow()); time.sleep(1); sp.run(["open", "-b", BUNDLE]); time.sleep(1.5); shot("settings-after-allow"); settings("notification-permission-test")
+    leave_settings()
+    if check("same run, after Allow in the Halv settings: a Halv banner shows", banner_shows("allowed")): time.sleep(4); return
+    sp.run(["pkill", "-f", APP]); time.sleep(4); start_panes()
+    if check("new run with the permission granted: a Halv banner shows", banner_shows("relaunched")): time.sleep(4); return
+    raise Env("no Halv banner in any state, so the six clicks have nothing to click")
 def notes():
     f = glob.glob(f"{H}/Library/Application Support/{BUNDLE}/logs/notifications.log") + glob.glob(f"{H}/**/notifications.log", recursive=True)
     return open(f[0]).read().splitlines() if f else []
@@ -225,14 +248,14 @@ def case4():
 
 def case5():
     select(S["tab"][3], S["ids"][3]); k = nclicks()
-    where = js("""qa.click(/^(Open )?Settings$/); await qa.sleep(1200); for(const c of [null,/^Preferences/,/^System/,/^Agent/]){ if(c){try{qa.click(c,document.querySelector('.settings-navigation'))}catch{} await qa.sleep(700);} const b=document.querySelector('[data-testid="notification-permission-test"]'); if(b){b.scrollIntoView({block:'center'}); await qa.sleep(400); return [String(c),b.textContent,b.disabled]} } return null""")
-    shot("5-settings"); log("test button:", where)
-    if not where: raise Env("the test button was not found in Settings")
+    where = settings("notification-permission-test")
+    shot("5-settings")
+    if not where or not where[2]: raise Env("the test button was not found in Settings")
     was = ui(); js("""document.querySelector('[data-testid="notification-permission-test"]').click(); return 1"""); finder()
     click_banner("Halv test notification", "5-test", 15); time.sleep(3); shot("5-test-after"); s, w = ui(), op("state")
     check("Halv is in front and its window is visible", front() == NAME and w["visible"] and w["active"], {"front": front(), **w})
     check("no pane event", len(s["clicks"]) == k, s["clicks"][k:]); check("Settings stays open and the tab does not change", s["settings"] and s["tabs"] == was["tabs"], {"settings": s["settings"], "tabs": s["tabs"]})
-    js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await qa.sleep(600); if(document.querySelector('.settings-navigation')) try{qa.click(/^Close( settings)?$/i)}catch{} await qa.sleep(500); return 1"); settle()
+    leave_settings(); settle()
 
 def case6():
     if ui()["settings"]: log("Settings is still open")
