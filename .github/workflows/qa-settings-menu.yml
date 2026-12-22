@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  HEAD_UNDER_TEST: d8c6c891af30efb40b9f75c8a5dab7070281e2d5
+  HEAD_UNDER_TEST: 507459df80ced6a756169d9122812abe7159c329
   RELEASE_RUN: "50991601146"
   NEW_VERSION: head
   OLD_VERSION: 1.12.1
