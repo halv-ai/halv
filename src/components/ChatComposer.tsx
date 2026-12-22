@@ -915,7 +915,12 @@ export function ChatComposer({
     if (focusSignal === 0) {
       return;
     }
-    focusTextarea();
+    window.requestAnimationFrame(() => {
+      // The first click of a double click on a tab asks for this focus, and
+      // the second click can open the rename field before this frame.
+      if (document.activeElement?.closest('[data-tab-rename-input="true"]')) return;
+      textareaRef.current?.focus();
+    });
   }, [focusSignal]);
 
   useEffect(() => {
