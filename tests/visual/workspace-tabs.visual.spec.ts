@@ -7,6 +7,7 @@ import {
   strip,
   stripTab,
   tabBody,
+  tabClose,
   tabKeys,
   tabTitles,
   terminalWrites,
@@ -261,7 +262,7 @@ test("a close with a working agent asks once; an idle agent closes without a pro
   // recent tab (Parked), not its neighbor.
   // The close button shows on hover or focus (issue #128).
   await activeTab(page).hover();
-  await activeTab(page).locator(".workspace-tab-close").click();
+  await tabClose(activeTab(page)).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(stripTab(page, "Audit agent refactor")).toHaveCount(0);
   await expect(activeTab(page)).toHaveText("Parked login spike");
@@ -273,7 +274,7 @@ test("a close with a working agent asks once; an idle agent closes without a pro
   await expect(activeTab(page)).toHaveText("Docs refresh sweep");
   // The close button shows on hover or focus (issue #128).
   await activeTab(page).hover();
-  await activeTab(page).locator(".workspace-tab-close").click();
+  await tabClose(activeTab(page)).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toHaveCount(1);
   await expect(dialog).toContainText("Close Docs refresh sweep?");
@@ -282,7 +283,7 @@ test("a close with a working agent asks once; an idle agent closes without a pro
   await expect(activeTab(page)).toHaveText("Docs refresh sweep");
   // The close button shows on hover or focus (issue #128).
   await activeTab(page).hover();
-  await activeTab(page).locator(".workspace-tab-close").click();
+  await tabClose(activeTab(page)).click();
   await page.getByRole("dialog").getByRole("button", { name: "Close tab", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   // The strip is empty now: the launcher shows (ADR 0020).

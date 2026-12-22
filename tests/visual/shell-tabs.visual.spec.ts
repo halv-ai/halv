@@ -5,6 +5,7 @@ import {
   skipFixtureAdoption,
   strip,
   stripTab,
+  tabClose,
   tabKeys,
   terminalWrites,
 } from "./workspaceTabsProbe";
@@ -307,7 +308,7 @@ test("with nothing to close, Cmd+W hides the window", async ({ page }) => {
   await openShellTabs(page);
   // The close button shows on hover or focus (issue #128).
   await activeTab(page).hover();
-  await activeTab(page).locator(".workspace-tab-close").click();
+  await tabClose(activeTab(page)).click();
   // The empty strip shows the launcher (ADR 0020).
   await expect(page.locator("[data-workspace-launcher]")).toBeVisible();
   await page.keyboard.press("Meta+w");

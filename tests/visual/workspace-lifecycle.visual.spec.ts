@@ -7,6 +7,7 @@ import {
   strip,
   stripTab,
   tabBody,
+  tabClose,
   tabKeys,
   treeRow,
 } from "./workspaceTabsProbe";
@@ -128,7 +129,7 @@ test("a live conversation without a tab keeps a dimmed row; a click opens its ta
   await treeRow(page, "conversation:audit-docs-sweep").click();
   // The close button shows on hover or focus (issue #128).
   await activeTab(page).hover();
-  await activeTab(page).locator(".workspace-tab-close").click();
+  await tabClose(activeTab(page)).click();
   await page.getByRole("dialog").getByRole("button", { name: "Close tab", exact: true }).click();
   await expect(stripTab(page, "Docs refresh sweep")).toHaveCount(0);
   await expect(treeRow(page, "conversation:audit-docs-sweep")).toHaveCount(0);
