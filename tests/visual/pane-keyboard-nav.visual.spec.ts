@@ -113,6 +113,60 @@ test("F6 leaves the terminal without writing to it, and other keys still reach i
   await expect(region).not.toHaveAttribute("data-pane-keyboard-focus", "");
 });
 
+// WebKitGTK hides :focus-visible on script focus after a click. Chromium does
+// not, so these tests check the mark that draws the ring there.
+test("F6 after a click in the terminal marks the element that takes focus", async ({ page }) => {
+  await openWithNav(page);
+  const terminal = page.locator('[data-pane-region="main"]');
+  const marked = page.locator("[data-pane-keyboard-focus]");
+  const expectMarkedFocus = async (region: string) => {
+    await expect.poll(() => focusedRegion(page)).toBe(region);
+    await expect(marked).toHaveCount(1);
+    await expect(marked).toBeFocused();
+  };
+
+  await terminal.click({ position: { x: 200, y: 200 } });
+  await expect(marked).toHaveCount(0);
+  await page.keyboard.press("F6");
+  await expectMarkedFocus("side:Task routing");
+  await page.keyboard.press("F6");
+  await expectMarkedFocus("side:Diff rail");
+  await expect(marked).toHaveAccessibleName("Open diff rail");
+  // The button touches the window edge, so its ring stays inside.
+  await expect(marked).toHaveCSS("outline-style", "solid");
+  await expect(marked).toHaveCSS("outline-offset", "-2px");
+  await page.screenshot({ path: test.info().outputPath("diff-rail-ring.png") });
+  await page.keyboard.press("F6");
+  await expectMarkedFocus("sidebar:Conversation navigation");
+  await expect(marked).toHaveCSS("outline-style", "none");
+  await expect(marked.locator(":scope > .project-tree-row")).toHaveCSS("outline-style", "solid");
+
+  // The mark follows an arrow key in the tree.
+  const first = await marked.getAttribute("data-tree-key");
+  await page.keyboard.press("ArrowDown");
+  await expectMarkedFocus("sidebar:Conversation navigation");
+  expect(await marked.getAttribute("data-tree-key")).not.toBe(first);
+
+  await terminal.click({ position: { x: 200, y: 200 } });
+  await expect(marked).toHaveCount(0);
+  await page.keyboard.press("Shift+F6");
+  await expectMarkedFocus("tabs:Tab bar");
+  await expect(marked).toHaveCSS("outline-offset", "-2px");
+});
+
+test("a click after F6 removes the mark and shows no ring", async ({ page }) => {
+  await openWithNav(page);
+  await focusSidebar(page);
+  await page.keyboard.press("F6");
+  await expect(page.locator("[data-pane-keyboard-focus]")).toHaveCount(1);
+
+  const tab = page.locator('[data-pane-region="tabs"] [role="tab"]').first();
+  await tab.click();
+  await expect(tab).toBeFocused();
+  await expect(page.locator("[data-pane-keyboard-focus]")).toHaveCount(0);
+  await expect(tab).toHaveCSS("outline-style", "none");
+});
+
 test("with the flag off, nothing is marked and F6 still goes to the terminal", async ({ page }) => {
   await openTabs(page, "projectTree,workspaceTabs,shellTabs");
   await expect(page.locator("[data-pane-region]")).toHaveCount(0);

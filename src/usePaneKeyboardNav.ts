@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  PANE_KEYBOARD_FOCUS_ATTRIBUTE,
   clearPaneRegionTabIndexes,
   createPaneFocusMemory,
   focusPaneRegion,
@@ -34,23 +35,26 @@ export function usePaneKeyboardNav({
   const memoryRef = useRef(createPaneFocusMemory());
   const [announcement, setAnnouncement] = useState("");
   const announceTimer = useRef<number | null>(null);
-  // The region whose terminal took focus from F6. xterm draws no focus ring,
-  // so the region shows one until the next click or focus change.
-  const markedRegion = useRef<HTMLElement | null>(null);
+  // The element that shows the focus ring after F6. WebKit hides
+  // :focus-visible on script focus when a click gave the last focus, so this
+  // mark draws the ring. xterm draws no ring, so its region takes the mark.
+  const markedElement = useRef<HTMLElement | null>(null);
   const clearMark = useCallback(() => {
-    markedRegion.current?.removeAttribute("data-pane-keyboard-focus");
-    markedRegion.current = null;
+    markedElement.current?.removeAttribute(PANE_KEYBOARD_FOCUS_ATTRIBUTE);
+    markedElement.current = null;
   }, []);
+  const mark = useCallback((element: HTMLElement) => {
+    clearMark();
+    element.setAttribute(PANE_KEYBOARD_FOCUS_ATTRIBUTE, "");
+    markedElement.current = element;
+  }, [clearMark]);
 
   const focusRegion = useCallback((offset: 1 | -1) => {
     const region = focusPaneRegion(memoryRef.current, offset);
     clearMark();
     if (!region) return;
     const active = document.activeElement;
-    if (active instanceof Element && active.closest(".xterm")) {
-      region.setAttribute("data-pane-keyboard-focus", "");
-      markedRegion.current = region;
-    }
+    if (active instanceof HTMLElement) mark(active.closest(".xterm") ? region : active);
     // Clear first, so the same name twice in a row is read again.
     setAnnouncement("");
     if (announceTimer.current !== null) window.clearTimeout(announceTimer.current);
@@ -59,7 +63,7 @@ export function usePaneKeyboardNav({
       announceTimer.current = null;
       setAnnouncement(label);
     }, 50);
-  }, [clearMark]);
+  }, [clearMark, mark]);
 
   // A command from the palette runs once the palette has closed and given
   // focus back, so the cycle starts from where the person was.
@@ -84,11 +88,15 @@ export function usePaneKeyboardNav({
     const memory = memoryRef.current;
     const onFocusIn = (event: FocusEvent) => {
       memory.remember(event.target);
-      const marked = markedRegion.current;
+      const marked = markedElement.current;
       const target = event.target;
-      const inMarkedTerminal =
-        target instanceof Element && target.closest(".xterm") !== null && marked?.contains(target);
-      if (marked && !inMarkedTerminal) clearMark();
+      if (!marked || !(target instanceof HTMLElement)) return;
+      const inTerminal = target.closest(".xterm") !== null;
+      if (inTerminal && marked.contains(target)) return;
+      // The mark follows script focus, such as an arrow key in the tree. A
+      // terminal takes the mark from F6 only.
+      if (inTerminal) clearMark();
+      else mark(target);
     };
     document.addEventListener("focusin", onFocusIn, true);
     document.addEventListener("pointerdown", clearMark, true);
@@ -98,7 +106,7 @@ export function usePaneKeyboardNav({
       clearMark();
       clearPaneRegionTabIndexes();
     };
-  }, [clearMark, enabled]);
+  }, [clearMark, enabled, mark]);
 
   useEffect(() => {
     if (!enabled) return;
