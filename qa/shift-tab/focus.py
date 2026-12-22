@@ -30,6 +30,8 @@ def walk(a, label, how):
     """Shift+Tab from the last control of the transcript, with the view at its end."""
     # The window takes the X focus first: a later change can move the focus of the page.
     if how == "x11": window(); time.sleep(.5)
+    # The "Scroll to bottom" button goes away at the end, so it must not be the last control.
+    a.js("const s=" + SCROLLER + ";s.scrollTop=s.scrollHeight"); time.sleep(1)
     say("--", label, how, a.js(LAST)); time.sleep(1); a.js(TRACE); seen = []
     for i in range(1, PRESSES + 1):
         tab(a, how); time.sleep(.35); w = a.js(WHERE); seen.append(dict(w or {"visible": None, "outside": a.js(OUTSIDE)}, press=i))
