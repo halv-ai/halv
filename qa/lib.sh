@@ -1,6 +1,6 @@
-# Shared helpers. Needs O (output folder) and Q (this folder).
+# Shared helpers. Needs O (output folder), M (mouse), X (ax) and R (ocr).
 lim() { perl -e 'alarm shift; exec @ARGV' "$@"; }
-ax() { lim 25 osascript -l JavaScript "$Q/ax.js" "$@"; }
+ax() { lim 8 "$X" "$@"; }
 now() { date +%H:%M:%S; }
 shot() { screencapture -x "$O/$1.png"; }
 say_step() { echo "[$(now)] $*"; }
@@ -20,16 +20,44 @@ start_notification_center() {
   [ -n "$b" ]
 }
 
+# find <contains|exact> <text>: "x y source", from the accessibility tree or, without a match there, from the screen.
+find_text() {
+  local mode=$1 text=$2 hit x y rest
+  hit=$(ax "$([ "$mode" = exact ] && echo exact || echo target)" "$text")
+  if [ -n "$hit" ]; then read -r x y rest <<< "$hit"; echo "$x $y tree $rest"; return 0; fi
+  screencapture -x "$O/.find.png"; hit=$(lim 15 "$R" "$O/.find.png" "$text" "$mode"); rm -f "$O/.find.png"
+  [ -n "$hit" ] || return 1
+  read -r x y rest <<< "$hit"; echo "$x $y screen $rest"
+}
+
 # Answers the "<app> Notifications" prompt with the pointer: hover, Options, Allow.
 allow_notifications() {
-  local app=$1 i hit x y rest
-  for i in 1 2 3 4 5 6 7 8 9 10; do hit=$(ax target "${app}” Notifications"); [ -n "$hit" ] || hit=$(ax target "Notifications may include"); [ -n "$hit" ] && break; sleep 1; done
-  [ -n "$hit" ] || { say_step "permission prompt for $app: not found"; return 1; }
-  read -r x y rest <<< "$hit"; say_step "permission prompt at $x,$y $rest"; shot "prompt-1"
-  "$M" move "$x" "$y"; sleep 1; shot "prompt-2-hover"; ax nc > "$O/prompt-hover.nc.jsonl"
-  hit=$(ax exact Options); if [ -n "$hit" ]; then read -r x y rest <<< "$hit"; "$M" click "$x" "$y"; sleep 1; shot "prompt-3-options"; ax nc > "$O/prompt-options.nc.jsonl"; fi
-  hit=$(ax exact Allow); if [ -n "$hit" ]; then read -r x y rest <<< "$hit"; "$M" click "$x" "$y"; say_step "clicked Allow at $x,$y"
-  else say_step "no Allow item for the pointer; accessibility action: $(ax allow)"; fi
-  sleep 2; shot "prompt-4-after"
-  [ -z "$(ax target "Notifications may include")" ] && say_step "permission prompt answered" || { say_step "permission prompt still open"; return 1; }
+  local app=$1 i hit x y rest try
+  for i in 1 2 3 4 5 6; do hit=$(find_text contains "${app}” Notifications") || hit=$(find_text contains "Notifications may include"); [ -n "$hit" ] && break; sleep 1; done
+  [ -n "$hit" ] || { say_step "permission prompt for $app: not found"; WHY="the permission prompt was not found"; return 1; }
+  shot "prompt-1"
+  for try in 1 2; do
+    hit=$(find_text contains "${app}” Notifications") || hit=$(find_text contains "Notifications may include") || { say_step "permission prompt answered"; return 0; }
+    read -r x y rest <<< "$hit"; say_step "permission prompt at $x,$y ($rest)"
+    "$M" move "$x" "$y"; sleep 1; shot "prompt-$try-hover"; ax nc > "$O/prompt-$try-hover.nc.jsonl"
+    if hit=$(find_text exact Options); then
+      read -r x y rest <<< "$hit"; "$M" click "$x" "$y"; say_step "clicked Options at $x,$y ($rest)"; sleep 1
+      shot "prompt-$try-options"; ax nc > "$O/prompt-$try-options.nc.jsonl"
+    else say_step "no Options button"; fi
+    if hit=$(find_text exact Allow); then read -r x y rest <<< "$hit"; "$M" click "$x" "$y"; say_step "clicked Allow at $x,$y ($rest)"
+    else say_step "no Allow item for the pointer; accessibility action: $(ax allow)"; fi
+    sleep 2; "$M" move 500 600 > /dev/null; shot "prompt-$try-after"
+  done
+  find_text contains "Notifications may include" > /dev/null || { say_step "permission prompt answered"; return 0; }
+  WHY="Allow was not found or did not answer the permission prompt"; return 1
 }
+
+# Every exit leaves a capture, the tree and one RESULT line. The watchdog ends a hung run well before the job limit.
+finish() {
+  local why=$1 code=$2; trap - EXIT TERM
+  shot final; ax nc > "$O/final.nc.jsonl" 2> "$O/final.nc.err"; echo "final tree: $(wc -l < "$O/final.nc.jsonl") rows $(head -c 300 "$O/final.nc.err")"
+  [ -f "$O/app.log" ] && { echo "=== app log"; cat "$O/app.log"; }
+  lim 30 log show --last 5m --style compact --predicate '(process == "usernoted" OR process == "NotificationCenter") AND eventMessage CONTAINS "qaprobe"' > "$O/usernoted.log"; tail -30 "$O/usernoted.log" | cut -c1-400
+  echo "RESULT: $why"; kill "$DOG" 2> /dev/null; [ -n "$V" ] && kill -INT "$V" 2> /dev/null; sleep 1; ls -la "$O"; exit "$code"
+}
+watchdog() { local me=$$; ( trap 'kill $S 2> /dev/null; exit' TERM; sleep "$1" & S=$!; wait $S; kill -TERM $me ) & DOG=$!; trap 'finish "stopped by the watchdog at step: $STEP" 1' TERM; trap 'finish "the script ended early at step: $STEP" 1' EXIT; }
