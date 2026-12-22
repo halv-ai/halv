@@ -3,14 +3,14 @@ name: QA of PR 429, press and drag of a tab
 # Temporary QA workflow. It reads only, uses no secrets and publishes nothing.
 on:
   push:
-    branches: [qa/pr429-tab-press-drag]
+    branches: [qa/pr429-tab-press-drag-intel]
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: qa-pr429-tab-press-drag
+  group: qa-pr429-tab-press-drag-intel
   cancel-in-progress: true
 
 env:
@@ -22,8 +22,8 @@ env:
 jobs:
   press:
     name: AXPress and drag on a tab in the real app
-    runs-on: macos-15
-    timeout-minutes: 75
+    runs-on: macos-15-intel
+    timeout-minutes: 120
     steps:
       - name: Check out the driver
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,7 +33,7 @@ jobs:
         id: pkg
         with:
           path: ${{ runner.temp }}/pkg
-          key: qa-tab-press-${{ env.HEAD_UNDER_TEST }}
+          key: qa-tab-press-x64-${{ env.HEAD_UNDER_TEST }}
       - name: Check out the tested commit
         if: steps.pkg.outputs.cache-hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,7 +71,7 @@ jobs:
       - name: Download the signed 1.12.1 package for the control
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: signed-macos-aarch64-apple-darwin
+          name: signed-macos-x86_64-apple-darwin
           path: ${{ runner.temp }}/control
           run-id: ${{ env.RELEASE_RUN }}
           github-token: ${{ github.token }}
@@ -85,7 +85,7 @@ jobs:
           clang -fobjc-arc -framework Cocoa -framework ApplicationServices qa-tab-press/qax.m -o "$RUNNER_TEMP/tools/qax"
           "$RUNNER_TEMP/tools/qax" perms
           ditto -x -k "$RUNNER_TEMP/pkg/halv.zip" "$RUNNER_TEMP/fix"
-          hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$RUNNER_TEMP/mnt-control" "$RUNNER_TEMP/control/dmg/"Halv_*_aarch64.dmg
+          hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$RUNNER_TEMP/mnt-control" "$RUNNER_TEMP/control/dmg/"Halv_*_x64.dmg
           ditto "$RUNNER_TEMP/mnt-control/Halv.app" "$RUNNER_TEMP/ctl/Halv.app"
           hdiutil detach "$RUNNER_TEMP/mnt-control" -force
       - name: Control, the signed 1.12.1 package
