@@ -2000,6 +2000,7 @@
   "The proxy is running on port {port}.": "代理伺服器正在連接埠 {port} 上執行。",
   "The proxy is unavailable. Run /restart-proxy or open Settings.": "The proxy is unavailable. Run /restart-proxy or open Settings.",
   "The proxy is warming up. You can queue a message once it is ready.": "The proxy is warming up. You can queue a message once it is ready.",
+  "The queue waits until you send again.": "佇列會等到你再次送出。",
   "The response could not be copied.": "The response could not be copied.",
   "The resumed process exited with code {exitCode}.": "恢復的程序已結束，代碼為 {exitCode}。",
   "The resumed terminal did not appear in the terminal list.": "The resumed terminal did not appear in the terminal list.",

@@ -509,6 +509,7 @@ import {
   parseHeldQueue,
   emptyHeldQueueState,
   restoreHeldQueues as restoreHeldQueuesFromStorage,
+  queueWaitReason,
   setConversationHeld,
   syncHeldQueues,
   type HeldQueueState,
@@ -1993,6 +1994,9 @@ function App() {
     () => ipc.storage.listHeldQueues(),
   ));
   const sendingHeldRef = useRef(new Set<QueuedMessage>());
+  // Queues held only because an added message was not saved. The next saved
+  // message goes to the end and releases the queue again.
+  const heldByFailedAppendRef = useRef(new Set<string>());
   const draftAttachmentsRef = useRef<ImageAttachment[]>([]);
   const draftAttachmentsByConversationRef = useRef(
     new Map<string, ImageAttachment[]>(),
@@ -2520,7 +2524,10 @@ function App() {
     const conversationId = currentConversationIdRef.current;
     if (conversationId) {
       const transfer = heldQueueWriter.savingDraft.get(conversationId);
-      if (transfer) transfer.edited = true;
+      if (transfer) {
+        transfer.edited = true;
+        if (!resolved.startsWith(transfer.submitted)) transfer.submitted = "";
+      }
       draftsByConversationRef.current.set(conversationId, resolved);
       // Rewind is temporary. A restart should reopen the draft from before it.
       if (!activeRewind(conversationRewindsRef.current, conversationId, messages)) {
@@ -4337,6 +4344,8 @@ function App() {
         if (explicitRouteWrites.current.get(conversationId) === write) {
           explicitRouteWrites.current.delete(conversationId);
         }
+        // The user already sent a released queue again. It waited only for this route.
+        if (queueIsReleasing(conversationId)) dispatchNextQueuedMessage(conversationId);
       });
       explicitRouteWrites.current.set(conversationId, write);
       settledSubscriptionRoutes.current.delete(conversationId);
@@ -5632,9 +5641,10 @@ function App() {
       canReference(row, composerProject?.id ?? null, currentConversationId)),
   );
   const referenceIds = references.map((row) => row.id);
-  function setReferenceIds(ids: string[]) {
+  function setReferenceIds(change: string[] | ((current: string[]) => string[])) {
     setReferencesByScope((previous) => {
       const next = new Map(previous);
+      const ids = typeof change === "function" ? change(previous.get(referenceScope) ?? []) : change;
       if (ids.length) next.set(referenceScope, ids);
       else next.delete(referenceScope);
       return next;
@@ -8494,12 +8504,30 @@ function App() {
     heldQueueWriter.apply(step.writes);
   }
 
-  function setQueueHeld(conversationId: string, held: boolean) {
+  function setQueueHeld(conversationId: string, held: boolean, staleDraftRevision?: number) {
+    heldByFailedAppendRef.current.delete(conversationId);
     const before = heldQueueStateRef.current.held;
-    const step = setConversationHeld(heldQueueStateRef.current, queuedRef.current, conversationId, held);
+    const step = setConversationHeld(
+      heldQueueStateRef.current,
+      queuedRef.current,
+      conversationId,
+      held,
+      staleDraftRevision,
+    );
     if (step.state.held === before) return;
     applyHeldQueueStep(step);
     setHeldQueueConversationIds(new Set(step.state.held));
+  }
+
+  /** The revision of a saved draft whose text already waits in the queue, if any. */
+  function queuedDraftRevision(conversationId: string) {
+    const row = conversationsRef.current.find((conversation) => conversation.id === conversationId);
+    const saved = row?.draft?.trim();
+    if (!saved || row?.draft === draftsByConversationRef.current.get(conversationId)) return undefined;
+    // The last draft save can hold only the start of the queued text.
+    const isQueued = queuedRef.current.some((item) => item.conversationId === conversationId &&
+      (item.editableText ?? item.text).startsWith(saved));
+    return isQueued ? row?.draftRevision ?? 0 : undefined;
   }
 
   function saveHeldQueues() {
@@ -8880,10 +8908,29 @@ function App() {
     return true;
   }
 
+  /** Takes a queued message out of a composer that changed while the queue was saved. */
+  function removeSubmittedInput(id: string, item: QueuedMessage, submitted: string) {
+    const text = draftsByConversationRef.current.get(id) ?? "";
+    const rest = submitted ? text.slice(submitted.length).trimStart() : text;
+    const attachments = draftAttachmentsByConversationRef.current.get(id) ?? [];
+    restoreComposerDraftLocally(
+      id,
+      rest,
+      attachments.filter((entry) => !item.attachments?.some((sent) => sent.id === entry.id)),
+    );
+    if (item.referenceIds?.length && currentConversationIdRef.current === id) {
+      setReferenceIds((current) => current.filter((entry) => !item.referenceIds?.includes(entry)));
+    }
+    if (rest === text) return;
+    scheduleConversationDraftSave(id, rest);
+    // trackDraftSave reports storage errors.
+    void flushConversationDraft(id).catch(() => undefined);
+  }
+
   async function transferComposerDraft(id: string, item: QueuedMessage, placement: "retry" | "append") {
     if (heldQueueWriter.savingDraft.has(id)) return false;
     const draft = draftsByConversationRef.current.get(id);
-    const transfer = { edited: false };
+    const transfer = { edited: false, submitted: draft ?? "" };
     heldQueueWriter.savingDraft.set(id, transfer);
     const insert = () => placement === "retry"
       ? withMessageAfterFailedFirst(queuedRef.current, id, item)
@@ -8914,12 +8961,17 @@ function App() {
       else saved.set(id, stored);
       heldQueueStateRef.current = { ...heldQueueStateRef.current, saved };
       if (!transferred) {
-        if (heldQueueStateRef.current.releasing.has(id)) setQueueHeld(id, true);
+        if (heldQueueStateRef.current.releasing.has(id)) {
+          setQueueHeld(id, true);
+          heldByFailedAppendRef.current.add(id);
+        }
         saveHeldQueues();
       }
     }
     if (deletedConversationIdsRef.current.has(id)) return false;
-    if (!transfer.edited && draftsByConversationRef.current.get(id) === draft) {
+    if (transfer.edited) {
+      removeSubmittedInput(id, item, transfer.submitted);
+    } else if (draftsByConversationRef.current.get(id) === draft) {
       clearComposerDraftLocally(id);
       if (item.referenceIds?.length && currentConversationIdRef.current === id) setReferenceIds([]);
     }
@@ -8929,6 +8981,7 @@ function App() {
       heldQueueStateRef.current = { ...heldQueueStateRef.current, releasing };
     }
     replaceQueuedMessages(insert() ?? [...queuedRef.current, item]);
+    if (heldByFailedAppendRef.current.has(id)) setQueueHeld(id, false);
     if (placement === "append" && !chatSendIsPending(id) && heldQueueStateRef.current.releasing.has(id)) {
       dispatchNextQueuedMessage(id);
     }
@@ -8972,9 +9025,22 @@ function App() {
     const retryQueue = startingConversationId && retryItem
       ? withMessageAfterFailedFirst(queuedRef.current, startingConversationId, retryItem)
       : null;
+    const chatErrorVisit = conversationTargetForNewInput() === startingConversationId
+      ? currentChatVisit() : undefined;
+    const reportChatError = (message: string | null) => publishChatError(chatErrorVisit, message);
     if (startingConversationId && retryQueue && retryItem) {
       if (heldQueueWriter.savingDraft.has(startingConversationId)) return;
-      if (options.clearComposerDraft) {
+      if (chatRouteIsHeld(startingConversationId)) {
+        reportChatError(t("The subscription route was not confirmed. Choose a model before sending again."));
+        return;
+      }
+      if (heldByFailedAppendRef.current.has(startingConversationId)) {
+        if (options.clearComposerDraft) {
+          await transferComposerDraft(startingConversationId, retryItem, "append");
+          return;
+        }
+        replaceQueuedMessages([...queuedRef.current, retryItem]);
+      } else if (options.clearComposerDraft) {
         if (!await transferComposerDraft(startingConversationId, retryItem, "retry")) return;
       } else {
         replaceQueuedMessages(retryQueue);
@@ -8983,9 +9049,6 @@ function App() {
       dispatchNextQueuedMessage(startingConversationId);
       return;
     }
-    const chatErrorVisit = conversationTargetForNewInput() === startingConversationId
-      ? currentChatVisit() : undefined;
-    const reportChatError = (message: string | null) => publishChatError(chatErrorVisit, message);
     const startingTurnKey = conversationTurnKey(startingConversationId);
     const inputProjectId = requestProjectIdForInput(
       startingConversationId !== null,
@@ -9597,7 +9660,11 @@ function App() {
         }
       }
       const firstSendFailed = Boolean(!queuedAdmission?.durable && startingConversationId && startingConversation?.draftOnly);
-      if (startingConversationId && firstSendFailed) setQueueHeld(startingConversationId, true);
+      if (startingConversationId && firstSendFailed) {
+        // The empty draft save still waits for this send, so storage can hold
+        // queued text as the draft. Clear it in the write that saves the queue.
+        setQueueHeld(startingConversationId, true, queuedDraftRevision(startingConversationId));
+      }
       const rejection = handoff?.automatic && handoffDispatched ? parsePreSubmitRejection(error) : null;
       if (handoff) {
         handoff.outcome.failed = true;
@@ -9720,7 +9787,7 @@ function App() {
             attachments,
           );
           restoredToComposer = true;
-          if (restoredDraft !== savedDraft) {
+          if (firstSendFailed || restoredDraft !== savedDraft) {
             scheduleConversationDraftSave(startingConversationId, restoredDraft);
           }
         }
@@ -12682,6 +12749,14 @@ function App() {
   const reattachedHere = currentConversationId === null
     ? undefined : reattachedHandoffState.get(currentConversationId);
   const composerSendPending = selectedSendPending || cancelAndRevertPending || Boolean(reattachedHere);
+  const queueWait = visibleQueuedMessages.length === 0 || currentConversationId === null
+    ? null
+    : queueWaitReason({
+        firstMessageSent: (currentConversation?.messageCount ?? 0) > 0,
+        held: heldQueueConversationIds.has(currentConversationId),
+        routeHeld: readChatRouteHold(browserStorage(), currentConversationId),
+        running: composerSendPending,
+      });
   const composerQueueAvailable = !reattachedHere && !liveHandoffs.has(currentConversationId ?? "");
   const composerSteerAvailable =
     composerQueueAvailable &&
@@ -15033,7 +15108,7 @@ function App() {
           onSend={handleSend}
           proxyDown={status.sidecar?.state === "error"}
           queuedMessages={visibleQueuedMessages}
-          queueHeld={currentConversationId !== null && heldQueueConversationIds.has(currentConversationId)}
+          queueWait={queueWait}
               resolvedModel={resolvedAgentModel}
           selectedEffort={selectedEffort}
           selectedModel={selectedModel}

@@ -27,6 +27,7 @@ import {
   insertDroppedFileMentions,
   partitionDroppedPaths,
 } from "../composerDrop";
+import type { QueueWait } from "../heldQueue";
 import { nativeDropPoint } from "../nativeDropPoint";
 import { terminalDropBridge } from "../terminalDrop";
 import {
@@ -125,8 +126,8 @@ type ChatComposerProps = {
   stopRequested: boolean;
   canRepeatStop?: boolean;
   queuedMessages: QueuedMessage[];
-  /** The queue waits for the user to send again after a failed first send. */
-  queueHeld?: boolean;
+  /** Why the queue does not go out by itself. Null while it drains. */
+  queueWait?: QueueWait | null;
   focusSignal: number;
   dictationSignal: number;
   dictationShortcut: string;
@@ -332,6 +333,19 @@ function composerPrimaryActionLabel(
   };
 }
 
+function queueNoteLabel(wait: QueueWait | null, t: Translate) {
+  switch (wait) {
+    case "route":
+      return t("The subscription route was not confirmed. Choose a model before sending again.");
+    case "first-failed":
+      return t("The first message did not send. The queue waits until you send again.");
+    case "held":
+      return t("The queue waits until you send again.");
+    case null:
+      return t("Sends after the current response. Press Esc to stop and continue with the next item.");
+  }
+}
+
 function translatePrimaryActionLabel(source: string, t: Translate) {
   switch (source) {
     case "Run":
@@ -475,7 +489,7 @@ export function ChatComposer({
   stopRequested,
   canRepeatStop,
   queuedMessages,
-  queueHeld = false,
+  queueWait = null,
   focusSignal,
   dictationSignal,
   dictationShortcut,
@@ -1931,11 +1945,7 @@ export function ChatComposer({
               ))}
             </div>
             <div className="px-1 text-meta text-content-muted">
-              {queueHeld
-                ? t("The first message did not send. The queue waits until you send again.")
-                : t(
-                    "Sends after the current response. Press Esc to stop and continue with the next item.",
-                  )}
+              {queueNoteLabel(queueWait, t)}
             </div>
           </div>
         ) : null}

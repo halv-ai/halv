@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 // @ts-expect-error Node's test runner needs the source extension.
-import { emptyHeldQueueState, heldQueuesToSave, parseHeldQueue, restoreHeldQueues, serializeHeldQueue } from "../src/heldQueue.ts";
+import { emptyHeldQueueState, heldQueuesToSave, parseHeldQueue, queueWaitReason, restoreHeldQueues, serializeHeldQueue } from "../src/heldQueue.ts";
 
 const item = (id: string, conversationId: string, extra = {}) => ({
   id,
@@ -46,4 +46,20 @@ test("a saved row with no usable messages is deleted when the app opens", () => 
   assert.deepEqual(step.writes.filter((write) => write.queue === null).map((write) => write.conversationId), ["gone", "c1"]);
   assert.deepEqual(step.queued.map((entry) => entry.id), ["b"]);
   assert.deepEqual([...step.state.held], ["c2"]);
+});
+
+test("the queue note says that the first message did not send only while it is not in the history", () => {
+  const wait = { firstMessageSent: false, held: true, routeHeld: false, running: false };
+  assert.equal(queueWaitReason(wait), "first-failed");
+  assert.equal(queueWaitReason({ ...wait, firstMessageSent: true }), "held");
+  assert.equal(queueWaitReason({ ...wait, running: true }), "held");
+  assert.equal(queueWaitReason({ ...wait, held: false }), null);
+});
+
+test("the queue note gives the unconfirmed route as the reason, but not during a turn", () => {
+  for (const held of [false, true]) {
+    const wait = { firstMessageSent: true, held, routeHeld: true, running: false };
+    assert.equal(queueWaitReason(wait), "route");
+    assert.equal(queueWaitReason({ ...wait, running: true }), held ? "held" : null);
+  }
 });

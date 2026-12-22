@@ -21,6 +21,8 @@ type Sent = {
 };
 
 const HELD_QUEUE_NOTE = "The first message did not send. The queue waits until you send again.";
+const REOPENED_QUEUE_NOTE = "The queue waits until you send again.";
+const ROUTE_NOTE = "The subscription route was not confirmed. Choose a model before sending again.";
 const RUNNING_QUEUE_NOTE = /^Sends after the current response/;
 
 const PNG =
@@ -472,6 +474,47 @@ for (const clear of ["delete", "stash"] as const) {
     await expect(page.getByText(HELD_QUEUE_NOTE)).toHaveCount(0);
   });
 }
+
+test("a held queue tells the user that its subscription route is not confirmed", async ({ page }) => {
+  const { stored, sentTexts } = await failFirstSendWithQueue(page);
+  await expect(page.getByText(HELD_QUEUE_NOTE)).toBeVisible();
+  await page.evaluate(async () => {
+    const path = "/src/ipc.ts";
+    const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+    const row = (await ipc.storage.listConversations()).find((item) => item.draft === "first task");
+    localStorage.setItem(`halv.chatSubscriptionRouteHold.v1:${row?.id ?? ""}`, "1");
+  });
+
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  // One notice is the chat error. The other one is under the queue.
+  await expect(page.getByText(ROUTE_NOTE)).toHaveCount(2);
+  await expect(page.getByText(HELD_QUEUE_NOTE)).toHaveCount(0);
+  await expect(composer(page)).toHaveValue("first task");
+  await expect.poll(stored).toMatchObject({ draft: "first task" });
+  await expect(page.getByText("second task", { exact: true })).toHaveCount(1);
+  expect(await sentTexts()).toEqual(["first task"]);
+});
+
+test("a reopened queue does not say that the first message failed when it is in the history", async ({ page }) => {
+  // The harness database resets on reload, so the spec supplies the saved row.
+  await page.route(/\/src\/harness\/mock-ipc\.ts(?:\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    const empty = /heldQueues = .*new Map\(\)/;
+    expect(empty.test(body)).toBe(true);
+    const queue = JSON.stringify([{ id: "next", conversationId: "audit-markdown", text: "NEXT" }]);
+    await route.fulfill({
+      response,
+      body: body.replace(empty, `heldQueues = new Map([["audit-markdown", ${JSON.stringify(queue)}]])`),
+    });
+  });
+  await page.goto("/ux-audit.html?state=chat-active&theme=dark");
+  await expect(page.locator("html")).toHaveAttribute("data-visual-ready", "chat-active", { timeout: 90_000 });
+
+  await expect(page.getByText("NEXT", { exact: true })).toHaveCount(1);
+  await expect(page.getByText(REOPENED_QUEUE_NOTE, { exact: true })).toBeVisible();
+  await expect(page.getByText(HELD_QUEUE_NOTE)).toHaveCount(0);
+});
 
 test("Enter sends a message that ends with a mention and a space", async ({ page }) => {
   const turn = await openRunningNewConversation(page);

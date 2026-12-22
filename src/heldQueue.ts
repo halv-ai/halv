@@ -94,12 +94,17 @@ export function syncHeldQueues(
   return { state: { held: state.held, releasing, saved }, writes };
 }
 
-/** Marks a conversation as held or released, then syncs storage. */
+/**
+ * Marks a conversation as held or released, then syncs storage. With
+ * `staleDraftRevision`, the write that saves the held queue also clears that
+ * draft revision.
+ */
 export function setConversationHeld(
   state: HeldQueueState,
   queued: readonly QueuedMessage[],
   conversationId: string,
   held: boolean,
+  staleDraftRevision?: number,
 ): HeldQueueStep {
   if (state.held.has(conversationId) === held) return { state, writes: [] };
   const next = new Set(state.held);
@@ -111,7 +116,29 @@ export function setConversationHeld(
     next.delete(conversationId);
     releasing.add(conversationId);
   }
-  return syncHeldQueues({ held: next, releasing, saved: state.saved }, queued);
+  const step = syncHeldQueues({ held: next, releasing, saved: state.saved }, queued);
+  if (staleDraftRevision === undefined) return step;
+  return {
+    ...step,
+    writes: step.writes.map((write) => write.conversationId === conversationId && write.queue !== null
+      ? { ...write, draftRevision: staleDraftRevision }
+      : write),
+  };
+}
+
+/** Why the queue below the composer does not move. */
+export type QueueWait = "first-failed" | "held" | "route";
+
+export function queueWaitReason({ firstMessageSent, held, routeHeld, running }: {
+  firstMessageSent: boolean;
+  held: boolean;
+  routeHeld: boolean;
+  running: boolean;
+}): QueueWait | null {
+  if (routeHeld && !running) return "route";
+  if (!held) return null;
+  // A held queue can also wait after the first message is in the history.
+  return firstMessageSent || running ? "held" : "first-failed";
 }
 
 /**
@@ -173,7 +200,8 @@ export function createHeldQueueWriter(
 ) {
   const pending = new Map<string, Promise<void>>();
   const failed = new Map<string, HeldQueueWrite>();
-  const savingDraft = new Map<string, { edited: boolean; recheck?: () => void }>();
+  // `submitted` is the text in transfer. It is empty after an edit that changes that text.
+  const savingDraft = new Map<string, { edited: boolean; submitted: string; recheck?: () => void }>();
 
   async function confirm(id: string, submittedId: string) {
     const rows = await read().catch(() => null);

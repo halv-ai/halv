@@ -2000,6 +2000,7 @@
   "The proxy is running on port {port}.": "Le proxy fonctionne sur le port {port}.",
   "The proxy is unavailable. Run /restart-proxy or open Settings.": "The proxy is unavailable. Run /restart-proxy or open Settings.",
   "The proxy is warming up. You can queue a message once it is ready.": "The proxy is warming up. You can queue a message once it is ready.",
+  "The queue waits until you send again.": "La file attend que vous envoyiez à nouveau.",
   "The response could not be copied.": "The response could not be copied.",
   "The resumed process exited with code {exitCode}.": "Le processus repris s’est terminé avec le code {exitCode}.",
   "The resumed terminal did not appear in the terminal list.": "The resumed terminal did not appear in the terminal list.",
