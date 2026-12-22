@@ -1,0 +1,159 @@
+name: QA of the focus ring after F6
+
+# Temporary QA workflow. It builds main and the fix, then checks the focus ring after
+# a click and F6 on Xvfb. It has read access only and uses no secrets.
+on:
+  push:
+    branches:
+      - qa/linux-focus-ring-after-click
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-linux-focus-ring-${{ github.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Linux (${{ matrix.build }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: after
+            sha: 8dfa61454b7b8772710e403b28669f26fad7a3d3
+          - build: before
+            sha: 6488b41e970351d279ab0b449133791844b3fc7c
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+
+      - name: Install Linux system dependencies
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        with:
+          packages: libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth openbox xdotool wmctrl patchelf libfuse2 bubblewrap
+          version: v1
+          execute_install_scripts: true
+
+      - name: Install Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Read the Rust cache of main
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust
+          key: ubuntu-22.04
+          workspaces: |
+            src-tauri -> target
+            src-tauri/supervisor -> target
+          cache-bin: false
+          save-if: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Build the app
+        run: |
+          test "$(git rev-parse HEAD)" = ${{ matrix.sha }}
+          pnpm install --frozen-lockfile
+          node scripts/fetch-rtk.mjs
+          node scripts/fetch-crux.mjs
+          node scripts/build-supervisor.mjs
+          pnpm build
+          cd src-tauri
+          CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked --features tauri/custom-protocol
+          git status --short
+          mkdir -p "$RUNNER_TEMP/builds"
+          rm -rf target/debug/deps target/debug/build target/debug/incremental target/debug/examples target/debug/.fingerprint
+          mv target/debug "$RUNNER_TEMP/builds/${{ matrix.build }}"
+
+      - name: Checkout the QA scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: qa-scripts
+          persist-credentials: false
+
+      - name: Install the WebKit driver
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq webkit2gtk-driver imagemagick dbus-x11 sqlite3 x11-xserver-utils x11-utils ffmpeg fonts-dejavu-core
+          dpkg-query -W webkit2gtk-driver libwebkit2gtk-4.1-0
+
+      - name: Drive the app
+        timeout-minutes: 20
+        env:
+          QA_BUILD: ${{ matrix.build }}
+          QA_SCRIPT: focus.py
+        run: |
+          mkdir -p "$RUNNER_TEMP/qa-out"
+          export QA_BUILDS="$RUNNER_TEMP/builds" QA_OUT="$RUNNER_TEMP/qa-out"
+          bash qa-scripts/qa/run.sh
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: focus-${{ matrix.build }}
+          path: ${{ runner.temp }}/qa-out
+          retention-days: 14
+
+  harness:
+    name: Harness page for the macOS check
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout the fix
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 8dfa61454b7b8772710e403b28669f26fad7a3d3
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Build the page before and after
+        run: |
+          pnpm install --frozen-lockfile
+          cat > node_modules/.qa.config.mjs <<'C'
+          import react from "@vitejs/plugin-react";
+          export default { root: process.cwd(), plugins: [react()], build: { target: "safari18", minify: false, outDir: process.env.OUT, emptyOutDir: true, rollupOptions: { input: "ux-audit.html" } } };
+          C
+          OUT="$RUNNER_TEMP/pages/after" pnpm exec vite build --mode development --config node_modules/.qa.config.mjs
+          git checkout --detach 6488b41e970351d279ab0b449133791844b3fc7c
+          OUT="$RUNNER_TEMP/pages/before" pnpm exec vite build --mode development --config node_modules/.qa.config.mjs
+
+      - name: Upload the pages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pages
+          path: ${{ runner.temp }}/pages
+          retention-days: 14
