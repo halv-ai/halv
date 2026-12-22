@@ -607,6 +607,7 @@ const GOAL_KICKOFF_TEXT = "Start working toward the goal.";
 const APPROVED_RETRY_TEXT =
   "The previously denied action is now approved — retry it.";
 const APP_MENU_CHECK_FOR_UPDATES_EVENT = "halv://menu/check-for-updates";
+const APP_MENU_SETTINGS_EVENT = "halv://menu/settings";
 const TRAY_NEW_CHAT_EVENT = "halv://tray/new-chat";
 const GOAL_CONTINUE_TEXT =
   "Continue working toward the standing goal. Do not stop until it is fully accomplished.";
@@ -7016,6 +7017,35 @@ function App() {
       if (disposed) listener();
       else unlisten = listener;
     });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: UnlistenFn | null = null;
+    let disposed = false;
+    // Rust keeps the request until the page takes it, so each request opens
+    // Settings one time, also when it came before this listener.
+    const takeRequest = async () => {
+      if (!(await ipc.app.takeSettingsRequest())) return;
+      setCommandPaletteOpen(false);
+      setKeyboardShortcutsOpen(false);
+      setSettingsOpen(true);
+    };
+    const reportError = (error: unknown) =>
+      console.error("Open Settings from the app menu failed", error);
+    void ipc.events
+      .listen<void>(APP_MENU_SETTINGS_EVENT, () => {
+        takeRequest().catch(reportError);
+      })
+      .then((listener) => {
+        if (disposed) listener();
+        else unlisten = listener;
+        return takeRequest();
+      })
+      .catch(reportError);
     return () => {
       disposed = true;
       unlisten?.();
@@ -15287,6 +15317,7 @@ function App() {
           setWorkspaceView("browser");
         }}
         onOpenKeyboardShortcuts={() => setKeyboardShortcutsOpen(true)}
+        onFocusLost={focusVisibleTab}
         onInstallHeadroom={handleInstallHeadroom}
         onRestartSidecar={handleRestartSidecar}
         onLanguageChange={setLanguagePreferenceState}

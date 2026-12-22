@@ -41,6 +41,7 @@ mod resource_usage;
 mod savings;
 pub mod savings_mcp;
 mod secret_store;
+mod settings_request;
 mod sidecar;
 pub mod startup_failure;
 mod storage;
@@ -102,6 +103,8 @@ pub fn run() {
         .manage(agent_sessions::AgentSessionManager::default())
         .manage(terminal::TerminalManager::default())
         .manage(resource_usage::ResourceUsageProbe::default())
+        .manage(settings_request::SettingsRequest::default())
+        .manage(settings_request::SettingsShortcutPause::default())
         .manage(sidecar_manager);
 
     #[cfg(not(target_os = "macos"))]
@@ -334,6 +337,8 @@ pub fn run() {
             terminal_links::terminal_link_targets,
             resource_usage::diagnostics_resource_usage,
             main_window::app_hide_main_window,
+            settings_request::app_take_settings_request,
+            settings_request::app_pause_settings_shortcut,
             remote::remote_status,
             remote::remote_set_active,
             cli::install::cli_install,
@@ -497,7 +502,14 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let headroom_enabled = preferences.headroom_enabled()?;
     // Off stops the launch start and gives the `Off` status.
     sidecar_manager.set_enabled(headroom_enabled);
-    agent_sessions::acp::configure(&preferences.get()?.acp_command);
+    let saved_preferences = preferences.get()?;
+    agent_sessions::acp::configure(&saved_preferences.acp_command);
+    #[cfg(target_os = "macos")]
+    if let Err(error) =
+        app_menu::apply_saved_shortcuts(app.handle(), &saved_preferences.keyboard_shortcuts)
+    {
+        eprintln!("failed to apply the saved shortcuts to the app menu: {error}");
+    }
     app.manage(preferences);
     app.manage(analytics::AnalyticsManager::open(&app_data_dir)?);
     analytics::listen_for_download_links(app.handle());

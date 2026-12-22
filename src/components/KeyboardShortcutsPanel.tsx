@@ -73,6 +73,15 @@ export function KeyboardShortcutsPanel({
     window.requestAnimationFrame(() => searchRef.current?.focus());
   }, [open, overrides]);
 
+  // The macOS app menu takes the key of its Settings item before the panel can
+  // record it, so the item has no key while the panel is open. The call at
+  // mount gives the key back after a page reload with the panel open.
+  useEffect(() => {
+    ipc.app.pauseSettingsShortcut({ paused: open }).catch((cause) => {
+      console.error("The key of the Settings menu item did not change", cause);
+    });
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     // The recorder takes Escape first while a binding is recording.

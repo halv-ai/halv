@@ -1100,11 +1100,20 @@ pub fn preferences_set_notifications(
 }
 
 #[tauri::command]
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub fn preferences_set_keyboard_shortcuts(
+    app: tauri::AppHandle,
     manager: tauri::State<'_, PreferencesManager>,
     shortcuts: BTreeMap<String, String>,
 ) -> Result<AgentPreferences, String> {
-    manager.set_keyboard_shortcuts(shortcuts)
+    let preferences = manager.set_keyboard_shortcuts(shortcuts)?;
+    #[cfg(target_os = "macos")]
+    if let Err(error) =
+        crate::app_menu::apply_saved_shortcuts(&app, &preferences.keyboard_shortcuts)
+    {
+        eprintln!("failed to apply the saved shortcuts to the app menu: {error}");
+    }
+    Ok(preferences)
 }
 
 #[tauri::command]

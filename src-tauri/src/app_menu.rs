@@ -1,11 +1,18 @@
+use std::collections::BTreeMap;
+
 use tauri::{
-    menu::{Menu, MenuEvent, MenuItem, MenuItemKind},
+    menu::{Menu, MenuEvent, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu},
     AppHandle, Emitter, Manager, Runtime,
 };
 
 pub const CHECK_FOR_UPDATES_EVENT: &str = "halv://menu/check-for-updates";
+pub const OPEN_SETTINGS_EVENT: &str = "halv://menu/settings";
 
 const CHECK_FOR_UPDATES_MENU_ID: &str = "app.check-for-updates";
+const SETTINGS_MENU_ID: &str = "app.settings";
+const SETTINGS_ACCELERATOR: &str = "CmdOrCtrl+Comma";
+/// The id of the Settings action in the saved keyboard shortcuts.
+const SETTINGS_SHORTCUT_ID: &str = "application.settings";
 const QUIT_AND_STOP_AGENTS_MENU_ID: &str = "app.quit-and-stop-agents";
 const QUIT_MENU_ID: &str = "app.quit";
 const QUIT_ACCELERATOR: &str = "CmdOrCtrl+Q";
@@ -20,6 +27,7 @@ const FILE_SUBMENU_LABEL: &str = "File";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AppMenuAction {
     CheckForUpdates,
+    OpenSettings,
     QuitAndStopAgents,
     Quit,
     CloseWindow,
@@ -27,8 +35,9 @@ enum AppMenuAction {
 
 /// The custom items of the app menu: id and accelerator. `build` reads the
 /// accelerators from here, so the menu test checks the real values.
-const CUSTOM_ITEMS: [(&str, Option<&str>); 4] = [
+const CUSTOM_ITEMS: [(&str, Option<&str>); 5] = [
     (CHECK_FOR_UPDATES_MENU_ID, None),
+    (SETTINGS_MENU_ID, Some(SETTINGS_ACCELERATOR)),
     (QUIT_AND_STOP_AGENTS_MENU_ID, None),
     (QUIT_MENU_ID, Some(QUIT_ACCELERATOR)),
     (CLOSE_WINDOW_MENU_ID, Some(CLOSE_WINDOW_ACCELERATOR)),
@@ -43,15 +52,7 @@ fn accelerator_of(id: &str) -> Option<&'static str> {
 
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let menu = Menu::default(app)?;
-    let app_submenu = menu
-        .items()?
-        .into_iter()
-        .next()
-        .and_then(|item| match item {
-            MenuItemKind::Submenu(submenu) => Some(submenu),
-            _ => None,
-        })
-        .ok_or_else(|| std::io::Error::other("default macOS application menu is missing"))?;
+    let app_submenu = app_submenu(&menu)?;
     let check_for_updates = MenuItem::with_id(
         app,
         CHECK_FOR_UPDATES_MENU_ID,
@@ -62,6 +63,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 
     // The default macOS app submenu starts with About, followed by a separator.
     app_submenu.insert(&check_for_updates, 1)?;
+    // Settings then gets a group of its own, as in other macOS apps.
+    let settings = settings_item(app, accelerator_of(SETTINGS_MENU_ID))?;
+    app_submenu.insert(&settings, 3)?;
+    app_submenu.insert(&PredefinedMenuItem::separator(app)?, 4)?;
     let quit_and_stop_agents = MenuItem::with_id(
         app,
         QUIT_AND_STOP_AGENTS_MENU_ID,
@@ -127,6 +132,115 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     Ok(menu)
 }
 
+fn app_submenu<R: Runtime>(menu: &Menu<R>) -> tauri::Result<Submenu<R>> {
+    menu.items()?
+        .into_iter()
+        .next()
+        .and_then(|item| match item {
+            MenuItemKind::Submenu(submenu) => Some(submenu),
+            _ => None,
+        })
+        .ok_or_else(|| std::io::Error::other("macOS application menu is missing").into())
+}
+
+fn settings_item<R: Runtime>(
+    app: &AppHandle<R>,
+    accelerator: Option<&str>,
+) -> tauri::Result<MenuItem<R>> {
+    MenuItem::with_id(app, SETTINGS_MENU_ID, "Settings…", true, accelerator)
+}
+
+/// Gives the Settings item the saved shortcut of the Settings action. The item
+/// has no key while the keyboard shortcuts panel is open.
+pub fn apply_saved_shortcuts<R: Runtime>(
+    app: &AppHandle<R>,
+    shortcuts: &BTreeMap<String, String>,
+) -> tauri::Result<()> {
+    let Some(menu) = app.menu() else {
+        return Ok(());
+    };
+    let submenu = app_submenu(&menu)?;
+    let Some(index) = submenu
+        .items()?
+        .iter()
+        .position(|item| item.id().as_ref() == SETTINGS_MENU_ID)
+    else {
+        return Ok(());
+    };
+    let accelerator = if app
+        .state::<crate::settings_request::SettingsShortcutPause>()
+        .is_on()
+    {
+        None
+    } else {
+        settings_accelerator(shortcuts.get(SETTINGS_SHORTCUT_ID).map(String::as_str))
+    };
+    let settings = settings_item(app, accelerator.as_deref())?;
+    // On macOS, `set_accelerator(None)` keeps the old key, so the item is
+    // replaced.
+    submenu.remove_at(index)?;
+    submenu.insert(&settings, index)
+}
+
+/// The menu accelerator of a saved shortcut. The rules are those of
+/// `effectiveShortcut` in src/shortcuts.ts. Only a chord with Cmd goes on the
+/// menu: the menu also takes a key that a terminal has, and the other chords
+/// stay with the shell.
+fn settings_accelerator(saved: Option<&str>) -> Option<String> {
+    let Some(saved) = saved else {
+        return Some(SETTINGS_ACCELERATOR.to_string());
+    };
+    if saved == "disabled" {
+        return None;
+    }
+    let mut tokens = saved.split('+').collect::<Vec<_>>();
+    let key = tokens.pop()?;
+    // The page ignores these chords and keeps the default.
+    let bare = tokens.iter().all(|token| *token == "shift");
+    let reserved =
+        tokens == ["ctrl"] && matches!(key, "a" | "c" | "d" | "e" | "l" | "r" | "u" | "w" | "z");
+    if reserved || bare {
+        return Some(SETTINGS_ACCELERATOR.to_string());
+    }
+    if !tokens.contains(&"mod") {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for token in tokens {
+        parts.push(match token {
+            "mod" => "CmdOrCtrl",
+            "ctrl" => "Ctrl",
+            "alt" => "Alt",
+            "shift" => "Shift",
+            _ => return None,
+        });
+    }
+    let key = match key {
+        // The page saves Shift+= as "plus".
+        "plus" => {
+            parts.push("Shift");
+            "Equal".to_string()
+        }
+        "comma" | "period" | "slash" | "minus" | "backquote" | "bracketleft" | "bracketright"
+        | "space" | "tab" | "enter" | "backspace" | "delete" | "home" | "end" | "pageup"
+        | "pagedown" | "arrowup" | "arrowdown" | "arrowleft" | "arrowright" => key.to_uppercase(),
+        _ if is_letter_or_digit(key) || is_function_key(key) => key.to_uppercase(),
+        _ => return None,
+    };
+    parts.push(&key);
+    Some(parts.join("+"))
+}
+
+fn is_letter_or_digit(key: &str) -> bool {
+    key.len() == 1 && key.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn is_function_key(key: &str) -> bool {
+    key.strip_prefix('f')
+        .and_then(|number| number.parse::<u8>().ok())
+        .is_some_and(|number| (1..=12).contains(&number))
+}
+
 fn is_predefined_close_window<R: Runtime>(item: &MenuItemKind<R>) -> bool {
     matches!(
         item,
@@ -151,6 +265,16 @@ pub fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
                 eprintln!("Failed to request an update check from the app menu: {error}");
             }
         }
+        Some(AppMenuAction::OpenSettings) => {
+            if let Err(error) = crate::tray::show_main_window(app) {
+                eprintln!("Failed to show Halv for Settings: {error}");
+            }
+            app.state::<crate::settings_request::SettingsRequest>()
+                .make();
+            if let Err(error) = app.emit(OPEN_SETTINGS_EVENT, ()) {
+                eprintln!("Failed to open Settings from the app menu: {error}");
+            }
+        }
         Some(AppMenuAction::QuitAndStopAgents) => {
             let manager = app.state::<crate::terminal::TerminalManager>();
             if let Err(error) = manager.stop_all_supervised() {
@@ -171,6 +295,7 @@ pub fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 fn action_for_menu_id(menu_id: &str) -> Option<AppMenuAction> {
     match menu_id {
         CHECK_FOR_UPDATES_MENU_ID => Some(AppMenuAction::CheckForUpdates),
+        SETTINGS_MENU_ID => Some(AppMenuAction::OpenSettings),
         QUIT_AND_STOP_AGENTS_MENU_ID => Some(AppMenuAction::QuitAndStopAgents),
         QUIT_MENU_ID => Some(AppMenuAction::Quit),
         CLOSE_WINDOW_MENU_ID => Some(AppMenuAction::CloseWindow),
@@ -189,6 +314,10 @@ mod tests {
             Some(AppMenuAction::CheckForUpdates)
         );
         assert_eq!(
+            action_for_menu_id(SETTINGS_MENU_ID),
+            Some(AppMenuAction::OpenSettings)
+        );
+        assert_eq!(
             action_for_menu_id(QUIT_AND_STOP_AGENTS_MENU_ID),
             Some(AppMenuAction::QuitAndStopAgents)
         );
@@ -205,6 +334,49 @@ mod tests {
         // Tauri drops an accelerator that does not parse, so the item must
         // use a spelling that the menu library accepts.
         assert_eq!(QUIT_ACCELERATOR, "CmdOrCtrl+Q");
+    }
+
+    #[test]
+    fn the_settings_item_follows_the_saved_shortcut() {
+        let default = Some(SETTINGS_ACCELERATOR);
+        for (saved, accelerator) in [
+            (None, default),
+            (Some("mod+comma"), Some("CmdOrCtrl+COMMA")),
+            (Some("mod+shift+s"), Some("CmdOrCtrl+Shift+S")),
+            (Some("mod+ctrl+alt+9"), Some("CmdOrCtrl+Ctrl+Alt+9")),
+            (Some("mod+plus"), Some("CmdOrCtrl+Shift+Equal")),
+            (Some("mod+f10"), Some("CmdOrCtrl+F10")),
+            (Some("mod+arrowup"), Some("CmdOrCtrl+ARROWUP")),
+            (Some("disabled"), None),
+            // The page alone handles a chord without Cmd.
+            (Some("alt+s"), None),
+            (Some("ctrl+s"), None),
+            (Some("ctrl+comma"), None),
+            (Some("ctrl+shift+comma"), None),
+            (Some("ctrl+alt+s"), None),
+            (Some("ctrl+shift+c"), None),
+            // The page keeps the default for these.
+            (Some("ctrl+a"), default),
+            (Some("ctrl+c"), default),
+            (Some("ctrl+d"), default),
+            (Some("ctrl+e"), default),
+            (Some("ctrl+l"), default),
+            (Some("ctrl+r"), default),
+            (Some("ctrl+u"), default),
+            (Some("ctrl+w"), default),
+            (Some("ctrl+z"), default),
+            (Some("shift+f5"), default),
+            (Some("f5"), default),
+            // A key that the menu library cannot show.
+            (Some("mod+;"), None),
+            (Some("mod+f13"), None),
+        ] {
+            assert_eq!(
+                settings_accelerator(saved).as_deref(),
+                accelerator,
+                "{saved:?}"
+            );
+        }
     }
 
     // The shared menu test: no item takes Cmd+W, "Close Window" moves to

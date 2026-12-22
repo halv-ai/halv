@@ -135,6 +135,8 @@ type SettingsPanelProps = {
   onHeadroomEnabledChange?: (enabled: boolean) => void;
   onOpenBrowserSettings: () => void;
   onOpenKeyboardShortcuts: () => void;
+  /** Settings closed and its opener is gone, or there was none. */
+  onFocusLost: () => void;
   onAccountSignOut: () => Promise<void>;
   onAccountRefresh: () => Promise<void>;
   onAccountStatusChange: (status: AccountAuthStatus) => void;
@@ -172,6 +174,7 @@ export function SettingsPanel({
   onHeadroomEnabledChange,
   onOpenBrowserSettings,
   onOpenKeyboardShortcuts,
+  onFocusLost,
   onAccountSignOut,
   onAccountRefresh,
   onAccountStatusChange,
@@ -191,6 +194,8 @@ export function SettingsPanel({
 }: SettingsPanelProps) {
   const t = useT();
   const closeRef = useRef<HTMLButtonElement>(null);
+  const onFocusLostRef = useRef(onFocusLost);
+  onFocusLostRef.current = onFocusLost;
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -198,8 +203,11 @@ export function SettingsPanel({
     closeRef.current?.focus();
     return () => {
       window.requestAnimationFrame(() => {
-        if (document.activeElement === document.body && trigger instanceof HTMLElement) {
+        if (document.activeElement !== document.body) return;
+        if (trigger instanceof HTMLElement && trigger !== document.body && trigger.isConnected) {
           trigger.focus();
+        } else {
+          onFocusLostRef.current();
         }
       });
     };
