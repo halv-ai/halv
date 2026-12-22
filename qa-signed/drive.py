@@ -131,20 +131,20 @@ def crashes():
 
 # --- the screens
 def onboard():
-    """The first screens of a new profile, up to the workspace of the project."""
+    """The first screens of a new profile, up to the launcher of the project. The guided first task is skipped."""
     folder, end = False, time.time() + 240
     while time.time() < end:
         assert pid(), "the app ended during the first screens"
         t = snap("first-screens")
-        for rx in ("^No thanks$", "^Keep going without it$", "Let.s try it on my project", "Choose my first task"):
+        for rx in ("^No thanks$", "^Keep going without it$", "Let.s try it on my project", "Choose my first task", "I.ll start with my own question", "^Skip for now$"):
             if find("AXButton", rx, t): press("AXButton", rx, 3); break
         else:
-            if not folder and find("AXButton", "^Choose a project folder", t):
-                folder = True; press("AXButton", "^Choose a project folder", 3); time.sleep(2.5); front(); key(KG, "cmd,shift"); time.sleep(1.5); qax("text", H + "/alpha"); time.sleep(1); key(RETURN); time.sleep(2); snap("folder-panel")
+            pick = next((rx for rx in ("^New project$", "^Choose a project folder") if find("AXButton", rx, t)), None)
+            if not folder and pick:
+                press("AXButton", pick, 3); time.sleep(2.5); front(); key(KG, "cmd,shift"); time.sleep(1.5); qax("text", H + "/alpha"); time.sleep(1); key(RETURN); time.sleep(2); snap("folder-panel")
                 if not press("AXButton", "^Open$", 4): key(RETURN)
-                time.sleep(3); continue
-            if folder and find("AXButton", "I.ll start with my own question", t): press("AXButton", "I.ll start with my own question", 3); continue
-            if find("AXButton", "^New tab$", t) or find("AXButton", "Text conversation", t) or find("AXTextArea", "^Message$", t): return
+                time.sleep(3); folder = bool(db("select 1 from projects where root_path like '%/alpha'")); log("project added:", folder); continue
+            if folder and (find("AXButton", "^New tab$", t) or find("AXButton", "Text conversation", t) or find("AXTextArea", "^Message$", t)): return
             time.sleep(2)
     raise AssertionError("the first screens did not reach the workspace")
 def open_item(rx):
@@ -223,7 +223,7 @@ def fresh():
     profile(); asked = start(); check("the first launch opens after the Gatekeeper prompt", bool(pid()), {"prompt": asked, "path": dict(ps()).get(pid())}); snap("first-window")
     onboard(); snap("workspace"); open_item("Text conversation"); send(F); wait(lambda: F in prompts(), 60, "first prompt at the CLI")
     wait(lambda: db("select 1 from messages where role='assistant'"), 60, "answer"); time.sleep(3); t = snap("first-send"); check("the first Send gets its answer on the screen", "QA fixture answer #1" in text(t)); alive("first Send")
-    p = pid(); open_item("^.?Terminal"); time.sleep(6); t = snap("terminal"); check("a terminal opens in a tab", bool(find("AXTextArea", "Terminal input", t)), titles(t))
+    p = pid(); open_item("^(New )?Terminal"); time.sleep(6); t = snap("terminal"); check("a terminal opens in a tab", bool(find("AXTextArea", "Terminal input", t)), titles(t))
     qax("text", "echo qa-$((40+2)) > ~/terminal-ran"); key(RETURN); time.sleep(3); f = H + "/terminal-ran"; check("the terminal runs a command", os.path.exists(f) and "qa-42" in open(f).read()); snap("terminal-ran")
     time.sleep(45); check("the same process still runs 45 s later", pid() == p, [p, pid()]); version_shown(NEWV)
     b = rows(); quit_(); start("second start"); time.sleep(6); snap("second-start"); check("a second start keeps the history", rows()["messages"] == b["messages"]); alive("second start"); quit_()
