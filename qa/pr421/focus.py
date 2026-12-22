@@ -12,10 +12,13 @@ def focus():
     a = cases.make("focus", [], "QA421-LONG please"); a.start(); cases.ready(a); a.keys(BOX, ENTER)
     a.until(lambda: "part-14" in a.text(), 40, "long answer"); time.sleep(3); a.shot("long")
     a.ctl(stream="700 100"); a.keys(BOX, "QA421-STREAM go" + ENTER); a.until(lambda: "word5 " in a.text() or "word5" in a.text(), 40, "stream"); time.sleep(1)
-    a.js("document.querySelector('textarea[aria-label=\"Message\"]').focus()"); seen = []
+    seen = []
+    # In the composer Shift+Tab changes the mode, so the walk starts at the last control of the transcript.
+    say("START", a.js("const m=[...document.querySelectorAll('[data-message-id]')].flatMap(e=>[...e.querySelectorAll('button,a[href],summary,[tabindex=\"0\"]')]).filter(e=>!e.disabled&&e.offsetParent);const e=m.at(-1);e?.focus();return [m.length,e&&(e.getAttribute('aria-label')||e.innerText).slice(0,40),document.activeElement===e]"))
     for i in range(1, 41):
         a.press([SHIFT, TAB]); time.sleep(.35); w = a.js(WHERE)
         if w: seen.append(dict(w, press=i))
+        elif i < 4: say("no control of the transcript", i, a.js("const c=document.activeElement;return c.tagName+' '+(c.getAttribute('aria-label')||c.innerText||'').slice(0,60)"))
         if w and len(seen) in (3, 12): a.shot("focus-%02d" % len(seen))
     say("FOCUS", json.dumps(seen)); off = [x for x in seen if not x["visible"]]; running = cases.ui(a)["running"]
     check("the reply still grows while the focus moves", running and "stream end" not in a.log(), running)

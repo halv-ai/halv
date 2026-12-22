@@ -23,7 +23,8 @@ def names(a, label, want, live=None):
 
 
 def profile(name, **flags):
-    a = App(name).fresh(); a.start(); time.sleep(5); a.flags(**flags)
+    a = App(name).fresh(); d = a.home + "/.gemini/antigravity-cli"; os.makedirs(d); open(d + "/settings.json", "w").write("{}")  # The app reads this file as "signed in".
+    a.start(); time.sleep(5); a.flags(**flags)
     a.ajs("return await window.__TAURI_INTERNALS__.invoke('project_add_local',{path:a[0]})", a.home + "/repos/alpha"); time.sleep(3); a.quit(); a.start(); time.sleep(6)
     if not a.find("//*[@data-launcher-item='agent:antigravity']"):
         a.shot("no-launcher"); say("items", a.js("return [...document.querySelectorAll('[data-launcher-item]')].map(e=>e.dataset.launcherItem)"))

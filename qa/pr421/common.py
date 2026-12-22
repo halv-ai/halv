@@ -60,10 +60,10 @@ def version_ui(a, want):
     check("the running app reports version " + want, v == want, v)
     a.press([CTRL, ","]); time.sleep(2)
     if not a.js("return document.body.innerText.includes('Current version')"):
-        b = a.js("const b=[...document.querySelectorAll('[role=dialog] button, nav button, aside button, button')].filter(e=>e.offsetParent&&/^(System|Settings)$/.test((e.getAttribute('aria-label')||e.innerText).trim()));return b.map(e=>(e.getAttribute('aria-label')||e.innerText).trim())")
+        b = a.js("const b=[...document.querySelectorAll('[role=dialog] button, nav button, aside button, button')].filter(e=>e.offsetParent&&/^(System|Settings)/.test((e.getAttribute('aria-label')||e.innerText).trim()));return b.map(e=>(e.getAttribute('aria-label')||e.innerText).trim().split('\\n')[0])")
         say("settings buttons", b)
         if "System" not in b and "Settings" in b: a.click("//button[normalize-space(.)='Settings' or @aria-label='Settings']"); time.sleep(2)
-        a.click("//button[normalize-space(.)='System']"); time.sleep(1.5)
+        a.click("//*[@role='dialog']//button[starts-with(normalize-space(.),'System')]"); time.sleep(1.5)
     line = a.js("const p=[...document.querySelectorAll('p')].find(e=>e.offsetParent&&e.innerText.startsWith('Current version'));p?.scrollIntoView({block:'center'});return p?.innerText??null")
     a.shot("version"); check("Settings shows the current version " + want, line == "Current version " + want, line)
     a.press([ESC]); time.sleep(1)

@@ -144,8 +144,10 @@ class App:
         w = self.until(win, 20, "folder dialog")[-1]; time.sleep(1); self.xshot("folder-dialog")
         x = lambda *a: subprocess.run(["xdotool", *a])
         x("windowactivate", "--sync", w); x("key", "ctrl+l"); time.sleep(.5); x("key", "ctrl+a"); x("type", "--delay", "15", path); time.sleep(1); self.xshot("folder-typed")
-        for _ in range(4):
-            x("key", "Return"); time.sleep(1.5)
+        g = dict(l.split("=") for l in subprocess.run(["xdotool", "getwindowgeometry", "--shell", w], capture_output=True, text=True).stdout.split())
+        for _ in range(4):  # Delete removes the inline completion. Then the Open button takes the typed path.
+            x("key", "End"); x("key", "ctrl+a"); x("type", "--delay", "15", path); time.sleep(.5); x("key", "Delete"); time.sleep(.5)
+            x("mousemove", "--window", w, str(int(g["WIDTH"]) - 50), str(int(g["HEIGHT"]) - 28)); time.sleep(.3); x("click", "1"); time.sleep(2)
             if not win(): return True
         self.xshot("folder-stuck"); raise AssertionError("folder dialog stays open")
 

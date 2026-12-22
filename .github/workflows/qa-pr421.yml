@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: qa-pr421
+  group: qa-pr421-${{ github.sha }}
   cancel-in-progress: true
 
 env:
