@@ -27,7 +27,7 @@ def click_terminal():
     r = next((r for r in tree() if "terminal-stage" in r["cls"].split() and r["w"] > 100), None) or next(r for r in tree() if "conversation-mode-stack" in r["cls"].split())
     front(); qax("click", r["x"] + r["w"] * .5, r["y"] + r["h"] * .6); time.sleep(.6)
 def rest(): w = window(); qax("move", w[0] + w[2] * .5, w[1] + w[3] - 60); time.sleep(.5)
-def ringed(res): return [(r["kind"], r["name"]) for r in res if whole(r["px"])]
+def ringed(res): return [(r["kind"], r["name"]) for r in res if whole(r["px"]) and r["name"] != "Terminal input"]  # the box of the text cursor is no ring
 
 
 def cycle(label, theme, before, mods, stops):
@@ -46,7 +46,7 @@ def held(kind, theme, before, label):
     x, y = r["x"] + r["w"] * (.4 if kind == "tab" else .5), r["y"] + r["h"] / 2; front(); p = sp.Popen([BIN + "/qax", "drag", *("%.1f" % v for v in (x, y, x + 1, y)), "2500"]); time.sleep(2.2)
     base.shots += 1; img = "%s/%02d-%s.png" % (O, base.shots, label); cmd("screencapture", "-x", img); p.wait()
     k = Image.open(img).size[0] / WIDTH; f = frac(img, [r["x"], r["y"], r["w"], r["h"]], COLORS[theme], TOL, before, k); check(label + ": the pressed button shows no ring", not whole(f), f); time.sleep(1.2)
-    snap(label + "-after"); press("AXButton", "^(Close diff rail|Close task routing)", 2); time.sleep(.8)
+    snap(label + "-after"); press("AXButton", "^(Close diff rail|Collapse task routing)", 2); time.sleep(.8)
 
 
 def set_theme(theme):
@@ -61,6 +61,11 @@ def routes():
     c.execute("""insert or replace into task_routes(id,session_id,conversation_id,title,brief_chars,complexity,complexity_confidence,needs_reasoning,risky,tier,lane,model,reasons_json,worker_lane,status,provider,provider_model,latency_ms,created_at,updated_at)
       select 'qa-'||id,'qa-session',id,'QA routed task',120,'low',0.9,0.1,0.1,'standard','codex','qa-model','[]','auto','routed','qa','qa-model',12,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now') from conversations""")
     c.commit(); info("task_routes", c.execute("select id,status from task_routes").fetchall()); c.close()
+
+
+def previews():
+    """The Labs command that turns the HTML previews on, through the command palette."""
+    front(); must("AXButton", "^Commands$"); time.sleep(1); qax("text", "HTML previews"); time.sleep(1.5); snap("palette-previews"); key(RETURN); time.sleep(1.5); snap("previews-on")
 
 
 def terminal_part(theme):
@@ -79,20 +84,28 @@ def chat_part(theme):
     def go():
         pointer("click", wait(box, 20, "composer")); rest(); before, _ = look(theme + "-chat-before", theme); seen = cycle(theme + "-chat-F6", theme, before, "", 6); info(theme + " chat F6: whole rings", seen)
         check(theme + ": F6 shows a whole ring on the chat", "terminal or chat region" in seen, list(seen))
-        # F6 until the chat has the ring, then a click in the frame.
-        for i in range(8):
-            key(F6); time.sleep(.4); _, res = look("%s-chat-to-%d" % (theme, i), theme, before)
-            if any(k == "terminal or chat region" for k, _ in ringed(res)): break
-        r = find("*", "^QA443 preview$"); check(theme + ": the preview is on the screen", bool(r), r and [r["x"], r["y"]]); front(); qax("click", r["x"] + 5, r["y"] + r["h"] / 2); time.sleep(.8); rest(); _, res = look(theme + "-chat-frame-click", theme, before)
-        check(theme + ": a click in the HTML preview leaves no ring on the chat", not any(k == "terminal or chat region" for k, _ in ringed(res)), [(r["kind"], r["px"]) for r in res if r["kind"] == "terminal or chat region"])
+        def to_chat(label):
+            """F6 until the chat has the focus. True: the bottom side of its ring is in the pixels."""
+            for i in range(6):
+                key(F6); time.sleep(.4); _, res = look("%s-%s-%d" % (theme, label, i), theme, before)
+                if any(r["kind"] == "terminal or chat region" and r["px"]["bottom"] >= 90 for r in res): return True
+            return False
+        def chat_px(res): return [r["px"] for r in res if r["kind"] == "terminal or chat region"]
+        def frame():
+            w = window(); r = next((r for r in tree() if r["role"] == "AXStaticText" and "QA443 preview" in names(r)), None)
+            assert r and w[0] < r["x"] and r["x"] + r["w"] < w[0] + w[2] and w[1] < r["y"] < w[1] + w[3], "the preview is not inside the window: %s %s" % (r, w); return r
+        check(theme + ": F6 gives the chat a ring before the click in the frame", to_chat("chat-to")); r = frame(); info("the preview", [r["x"], r["y"], r["w"], r["h"]]); front(); qax("click", r["x"] + r["w"] / 2, r["y"] + r["h"] / 2); time.sleep(.8); rest(); _, res = look(theme + "-chat-frame-click", theme, before)
+        check(theme + ": a click in the HTML preview leaves no ring on the chat", all(none(p) for p in chat_px(res)), chat_px(res))
+        key(F6); time.sleep(.5); _, res = look(theme + "-chat-frame-F6", theme, before); info(theme + ": F6 while the preview has the focus", {"focused": [(r["kind"], r["name"]) for r in res if r["focused"]], "rings": ringed(res)})
+        pointer("click", wait(box, 20, "composer")); rest(); info(theme + ": after the click in the preview, F6 gives the chat a ring again", to_chat("chat-again"))
     section(theme + " chat", go)
 
 
 try:
-    put(DMG); profile(); d = H + "/alpha/README.md"; start(); onboard(); term = terminal(); routes(); time.sleep(5); t = snap("start"); info("classes", sorted({c for r in t for c in r["cls"].split()})[:400])
+    put(DMG); profile(); open(H + "/alpha/README.md", "a").write("A changed line.\n"); start(); onboard(); open_item("Antigravity"); wait(tabs, 40, "tab"); time.sleep(4); routes(); time.sleep(6); press("AXButton", "^Keep going without it$", 2); t = snap("start"); info("classes", sorted({c for r in t for c in r["cls"].split()})[:400])
     check("Task routing and DIFF are collapsed on the screen", all(any(x in r["cls"].split() for r in t) for x in ("diff-rail-edge-button", "task-board-edge-button")), titles(t))
     for th in ("light", "dark"): set_theme(th); terminal_part(th)
-    open_item("Text conversation"); send("QA443-HTML show a preview"); wait(lambda: db("select 1 from messages where role='assistant'"), 90, "answer"); time.sleep(5); snap("chat")
+    open_item("Text conversation"); previews(); send("QA443-HTML show a preview"); wait(lambda: db("select 1 from messages where role='assistant'"), 90, "answer"); time.sleep(5); snap("chat")
     for th in ("dark", "light"): set_theme(th); chat_part(th)
     alive("the end"); quit_()
 except Exception as e:
