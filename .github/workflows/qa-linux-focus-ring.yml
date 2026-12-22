@@ -27,9 +27,7 @@ jobs:
       matrix:
         include:
           - build: after
-            sha: 8dfa61454b7b8772710e403b28669f26fad7a3d3
-          - build: before
-            sha: 6488b41e970351d279ab0b449133791844b3fc7c
+            sha: ef083f522daa6159f28b27d403ace4b6ff7e0346
     steps:
       - name: Checkout the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,7 +123,7 @@ jobs:
       - name: Checkout the fix
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 8dfa61454b7b8772710e403b28669f26fad7a3d3
+          ref: ef083f522daa6159f28b27d403ace4b6ff7e0346
           fetch-depth: 0
           persist-credentials: false
 
