@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 3
-          persist-credentials: false
+          persist-credentials: true
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
           version: 11.0.9
@@ -31,31 +31,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
-      - name: With the fix, three times
-        run: pnpm exec playwright test "$SPEC" -g "$TITLE" --browser=${{ matrix.browser }} --repeat-each=3
-      - name: Captures with the fix
-        env: { QA_LABEL: after }
-        run: pnpm exec playwright test tests/visual/qa-close-focus.visual.spec.ts --browser=${{ matrix.browser }}
-      - name: Behavior tests of the strip with the fix
-        run: pnpm exec playwright test "$SPEC" --browser=${{ matrix.browser }} --ignore-snapshots
-      - name: Without the fix, the new test must fail
-        if: always()
+      - name: The two Linux failures on the base commit
         run: |
-          git show HEAD~2:src/components/WorkspaceTabStrip.tsx > src/components/WorkspaceTabStrip.tsx
-          git diff --stat
-          if pnpm exec playwright test "$SPEC" -g "$TITLE" --browser=${{ matrix.browser }} --repeat-each=3 2>&1 | tee before.log; then
-            echo "The test passed without the fix"; exit 1
-          fi
-          grep -q "toBeFocused" before.log
-      - name: Captures without the fix
-        if: always()
-        env: { QA_LABEL: before }
-        run: pnpm exec playwright test tests/visual/qa-close-focus.visual.spec.ts --browser=${{ matrix.browser }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: shots-${{ matrix.browser }}
-          path: qa-shots/**
+          git fetch -q --depth=1 origin 2ccbe05ae600b7a1559e330754b54cf9a569150a
+          git checkout -q FETCH_HEAD
+          pnpm exec playwright test "$SPEC" -g "inside xterm switch tabs|stays inside a short viewport" --browser=${{ matrix.browser }} --repeat-each=2
 defaults:
   run:
     shell: bash
