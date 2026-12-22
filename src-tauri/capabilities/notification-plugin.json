@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "notification-plugin",
+  "description": "The main Halv window shows chat banners through the notification plugin on Windows and Linux. The macOS app does not contain the plugin.",
+  "webviews": ["main"],
+  "platforms": ["linux", "windows"],
+  "permissions": ["notification:default"]
+}

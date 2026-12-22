@@ -273,13 +273,15 @@ The existing preferences apply:
 - `questionNotifications` for `needsInput`,
 - `completionNotifications` for results.
 
-The command `terminal_notify` shows the banner from Rust with notify-rust.
-A thread waits for the click, because the notification plugin drops the banner handle.
-At most 16 threads wait.
-A banner stays in Notification Center after it hides, and its thread waits until the user clears it.
-On macOS, a full cap removes the oldest delivered banners of the app until 12 remain.
-Their threads end, so the new banner keeps its click action.
-On Linux, a banner above the cap shows without a click action.
+The command `terminal_notify` shows the banner from Rust, because the notification plugin drops the click.
+On macOS, Halv uses only `UNUserNotificationCenter` for the permission, the banner, the click, and the removal.
+macOS refuses the older `NSUserNotificationCenter` in a process that also uses the new API, and then no banner shows.
+So the macOS app contains neither the notification plugin nor notify-rust, and chat banners also use `terminal_notify` there.
+One delegate receives the clicks, and no thread waits.
+When 16 banners are in Notification Center, Halv removes the oldest ones until 12 remain.
+On Linux, notify-rust shows the banner, and a thread waits until the user clicks or clears it.
+At most 16 threads wait, and a banner above that cap shows without a click action.
+On Windows, notify-rust shows the banner without a click action.
 A click brings the window forward and emits `terminal-notification-clicked`.
 The webview then closes Dot and Settings, shows the chat view, opens the conversation, and focuses the pane.
 The panel that shows the pane marks it viewed. A pane that no panel can show keeps its unread mark.

@@ -49,11 +49,7 @@ pub(crate) fn banner_line(
 ) -> String {
     format!(
         "{timestamp} banner session={} kind={} trace={} os={}",
-        field(if session_id.is_empty() {
-            "test"
-        } else {
-            session_id
-        }),
+        field(session_id),
         field(kind.unwrap_or("-")),
         field(trace.unwrap_or("-")),
         field(os_state),
@@ -141,7 +137,7 @@ mod tests {
     fn a_field_cannot_break_the_line() {
         let line = banner_line("t", "", None, Some("a b\nc\td"), "granted");
         assert!(!line.contains('\n'));
-        assert!(line.contains("session=test"));
+        assert!(line.contains("session=- "));
         assert!(line.contains("kind=-"));
         assert!(line.contains("trace=a_b_c_d"));
         let long = banner_line("t", &"x".repeat(500), None, None, "granted");

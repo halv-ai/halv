@@ -447,13 +447,6 @@
         "9abf3e6700d98954": 1
       }
     },
-    "src/notifications.ts": {
-      "@typescript-eslint/unbound-method": {
-        "0e6a78ebabd9196b": 1,
-        "ad5964a49c348a99": 1,
-        "e7a10c606e01d242": 1
-      }
-    },
     "src/projectTreeState.ts": {
       "@typescript-eslint/no-unnecessary-type-assertion": {
         "cdff9f0a08820788": 1
@@ -996,10 +989,7 @@
     },
     "tests/notifications.test.ts": {
       "@typescript-eslint/require-await": {
-        "0f95ac6d6fd2ca9a": 1,
-        "4eef00382167dc16": 1,
-        "5f69c2e83e28f8c9": 1,
-        "95d7caa35deb228b": 1
+        "0f95ac6d6fd2ca9a": 1
       }
     },
     "tests/perf/long-chat.perf.spec.ts": {

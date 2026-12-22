@@ -25,6 +25,8 @@ mod local_environments;
 mod locale;
 mod lower_hex;
 mod main_window;
+#[cfg(target_os = "macos")]
+mod notification_center;
 mod notification_log;
 mod notification_permission;
 mod ponytail;
@@ -90,7 +92,6 @@ pub fn run() {
         })
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(external::navigation_guard::init())
@@ -102,6 +103,9 @@ pub fn run() {
         .manage(terminal::TerminalManager::default())
         .manage(resource_usage::ResourceUsageProbe::default())
         .manage(sidecar_manager);
+
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_notification::init());
 
     #[cfg(target_os = "macos")]
     let builder = builder
@@ -454,6 +458,8 @@ pub fn run() {
 /// Opens the stores and starts the services of Halv. An error stops the
 /// startup, and `startup_failure` reports it.
 fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "macos")]
+    agent_status::notify::answer_clicks(app.handle());
     let app_data_dir =
         app_data::resolved_app_data_dir(app.handle()).map_err(std::io::Error::other)?;
     // Before any probe or launch of an agent CLI. On macOS this

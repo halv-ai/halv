@@ -1,35 +1,30 @@
 //! OS notifications for terminal panes, with click to focus.
 //!
 //! The notification plugin shows a banner but drops it, so the app never
-//! learns about a click. This command shows the banner itself and keeps a
-//! thread that waits for the click. A click brings the window forward and
-//! emits `terminal-notification-clicked` with the session id. Each waiting
-//! banner holds one thread until the user clicks or clears it, and a banner
-//! stays in Notification Center after it hides. A cap limits the waiting
-//! threads. On macOS, a full cap removes the oldest delivered banners of the
-//! app, so their waits end and new banners keep the click action. Elsewhere
-//! a banner above the cap shows without a click action.
+//! learns about a click. This command shows the banner itself. A click brings
+//! the window forward and emits `terminal-notification-clicked` with the
+//! session id.
 //!
-//! When macOS denies Halv, nobody can click a banner, so a denied banner
-//! takes no waiting thread. Each banner adds one line to `notifications.log`.
+//! On macOS the notification center calls `answer_clicks` after a click, and
+//! no thread waits. On Linux each banner holds one thread until the user
+//! clicks or clears it. A cap limits the waiting threads, and a banner above
+//! the cap shows without a click action. On Windows a click has no action.
+//!
+//! Each banner adds one line to `notifications.log`.
 
 use crate::notification_permission::NotificationPermissionState;
 use serde::Serialize;
+#[cfg(not(target_os = "macos"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tauri::AppHandle;
 
 pub(crate) const NOTIFICATION_CLICKED_EVENT: &str = "terminal-notification-clicked";
+#[cfg(not(target_os = "macos"))]
 const MAX_WAITING_NOTIFICATIONS: usize = 16;
-/// A trim keeps this many delivered banners, so a few slots come free.
-#[cfg(target_os = "macos")]
-const BANNERS_AFTER_TRIM: usize = MAX_WAITING_NOTIFICATIONS - 4;
-/// A new banner waits this long for a slot after a trim. The notification
-/// library sees a removed banner within 0.5 s.
-#[cfg(target_os = "macos")]
-const SLOT_WAIT: std::time::Duration = std::time::Duration::from_millis(1_500);
 pub(crate) const MAX_TITLE_CHARS: usize = 120;
 pub(crate) const MAX_BODY_CHARS: usize = 360;
 
+#[cfg(not(target_os = "macos"))]
 #[cfg_attr(not(desktop), allow(dead_code))]
 static WAITERS: WaiterSlots = WaiterSlots::new(MAX_WAITING_NOTIFICATIONS);
 
@@ -40,16 +35,19 @@ struct NotificationClicked {
 }
 
 /// Counts the threads that wait for a click.
+#[cfg(not(target_os = "macos"))]
 pub(crate) struct WaiterSlots {
     used: AtomicUsize,
     capacity: usize,
 }
 
 /// One waiting thread. Drop releases the slot.
+#[cfg(not(target_os = "macos"))]
 pub(crate) struct WaiterSlot<'a> {
     slots: &'a WaiterSlots,
 }
 
+#[cfg(not(target_os = "macos"))]
 impl WaiterSlots {
     pub(crate) const fn new(capacity: usize) -> Self {
         Self {
@@ -78,6 +76,7 @@ impl WaiterSlots {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 impl Drop for WaiterSlot<'_> {
     fn drop(&mut self) {
         self.slots.used.fetch_sub(1, Ordering::SeqCst);
@@ -104,11 +103,15 @@ fn click_announcement(session_id: String) -> Option<NotificationClicked> {
     (!session_id.is_empty()).then_some(NotificationClicked { session_id })
 }
 
-/// True when a click on the banner can reach Halv. A denied banner stays
-/// hidden, so a thread that waits for its click would wait for ever.
-#[cfg_attr(any(windows, not(desktop)), allow(dead_code))]
-fn waits_for_click(state: NotificationPermissionState) -> bool {
-    state != NotificationPermissionState::Denied
+/// True when macOS may take a banner. It refuses one after a denial and one
+/// without an answer to the prompt. With the banners off, Notification Center
+/// still keeps the entry.
+#[cfg(target_os = "macos")]
+fn may_post(state: NotificationPermissionState) -> bool {
+    !matches!(
+        state,
+        NotificationPermissionState::Denied | NotificationPermissionState::NotDetermined
+    )
 }
 
 /// Writes the line of one banner to the log. A failed write only costs a line.
@@ -180,7 +183,14 @@ fn clicked(app: &AppHandle, session_id: String) {
     }
 }
 
-#[cfg(all(desktop, not(windows)))]
+/// Connects the clicks on macOS banners to the window. The app setup calls it.
+#[cfg(target_os = "macos")]
+pub(crate) fn answer_clicks(app: &AppHandle) {
+    let app = app.clone();
+    crate::notification_center::answer_clicks(move |session_id| clicked(&app, session_id));
+}
+
+#[cfg(target_os = "macos")]
 fn deliver(
     app: AppHandle,
     session_id: String,
@@ -189,31 +199,43 @@ fn deliver(
     kind: Option<String>,
     trace: Option<String>,
 ) {
-    #[cfg(target_os = "macos")]
-    {
-        // The plugin does the same. A dev build has no bundle, so it posts
-        // as Terminal, and a click there opens Terminal, not Halv.
-        let identifier = app.config().identifier.clone();
-        let _ = notify_rust::set_application(if tauri::is_dev() {
-            "com.apple.Terminal"
-        } else {
-            &identifier
-        });
-    }
-    let mut notification = notify_rust::Notification::new();
-    notification.summary(&title).body(&body);
-    #[cfg(not(target_os = "macos"))]
-    notification.action("default", "default");
     std::thread::spawn(move || {
-        // The read waits a few milliseconds, so it runs on this thread.
-        let state = crate::notification_permission::current_state();
+        // The first banner shows the macOS prompt and waits for the answer.
+        let state = crate::notification_permission::request_state();
         record_banner(&app, &session_id, kind.as_deref(), trace.as_deref(), state);
-        let slot = if waits_for_click(state) {
-            WAITERS.try_acquire().or_else(|| free_a_slot(&app))
-        } else {
-            None
-        };
-        let handle = match notification.show() {
+        if !may_post(state) {
+            return;
+        }
+        if let Err(error) = crate::notification_center::post(&title, &body, &session_id) {
+            eprintln!("agent status: could not show a notification: {error}");
+        }
+    });
+}
+
+#[cfg(all(desktop, not(windows), not(target_os = "macos")))]
+fn deliver(
+    app: AppHandle,
+    session_id: String,
+    title: String,
+    body: String,
+    kind: Option<String>,
+    trace: Option<String>,
+) {
+    std::thread::spawn(move || {
+        record_banner(
+            &app,
+            &session_id,
+            kind.as_deref(),
+            trace.as_deref(),
+            NotificationPermissionState::Unknown,
+        );
+        let slot = WAITERS.try_acquire();
+        let handle = match notify_rust::Notification::new()
+            .summary(&title)
+            .body(&body)
+            .action("default", "default")
+            .show()
+        {
             Ok(handle) => handle,
             Err(error) => {
                 eprintln!("agent status: could not show a notification: {error}");
@@ -230,80 +252,6 @@ fn deliver(
             }
         });
         drop(slot);
-    });
-}
-
-/// Removes the oldest delivered banners and waits for a free slot.
-#[cfg(target_os = "macos")]
-fn free_a_slot(app: &AppHandle) -> Option<WaiterSlot<'static>> {
-    // The notification center belongs to the main thread.
-    if app
-        .run_on_main_thread(|| trim_delivered_banners(BANNERS_AFTER_TRIM))
-        .is_err()
-    {
-        return None;
-    }
-    let deadline = std::time::Instant::now() + SLOT_WAIT;
-    while std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        if let Some(slot) = WAITERS.try_acquire() {
-            return Some(slot);
-        }
-    }
-    None
-}
-
-#[cfg(all(desktop, not(windows), not(target_os = "macos")))]
-fn free_a_slot(_app: &AppHandle) -> Option<WaiterSlot<'static>> {
-    None
-}
-
-/// Removes the oldest delivered banners of the app until `keep` remain. A
-/// removed banner ends the click wait of its thread.
-#[cfg(target_os = "macos")]
-fn trim_delivered_banners(keep: usize) {
-    use objc2::{
-        msg_send,
-        rc::autoreleasepool,
-        runtime::{AnyClass, AnyObject},
-    };
-    let Some(class) = AnyClass::get(c"NSUserNotificationCenter") else {
-        return;
-    };
-    autoreleasepool(|_| {
-        // SAFETY: Each message exists on these AppKit classes, with these
-        // argument and return types. The array and its banners stay alive
-        // in this autorelease pool.
-        unsafe {
-            let center: *mut AnyObject = msg_send![class, defaultUserNotificationCenter];
-            if center.is_null() {
-                return;
-            }
-            let delivered: *mut AnyObject = msg_send![center, deliveredNotifications];
-            if delivered.is_null() {
-                return;
-            }
-            let count: usize = msg_send![delivered, count];
-            if count <= keep {
-                return;
-            }
-            let mut banners = (0..count)
-                .map(|index| {
-                    let banner: *mut AnyObject = msg_send![delivered, objectAtIndex: index];
-                    let date: *mut AnyObject = msg_send![banner, actualDeliveryDate];
-                    let at: f64 = if date.is_null() {
-                        0.0
-                    } else {
-                        msg_send![date, timeIntervalSince1970]
-                    };
-                    (at, banner)
-                })
-                .collect::<Vec<_>>();
-            banners.sort_by(|left, right| left.0.total_cmp(&right.0));
-            for (_, banner) in banners.into_iter().take(count - keep) {
-                let _: () = msg_send![center, removeDeliveredNotification: banner];
-            }
-        }
     });
 }
 
@@ -349,6 +297,7 @@ fn deliver(
 mod tests {
     use super::*;
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_waiter_cap_sends_extra_banners_without_a_wait() {
         let slots = WaiterSlots::new(2);
@@ -376,16 +325,17 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn a_denied_banner_takes_no_waiting_thread() {
-        assert!(!waits_for_click(NotificationPermissionState::Denied));
-        for state in [
-            NotificationPermissionState::Granted,
-            NotificationPermissionState::NotDetermined,
-            NotificationPermissionState::BannersOff,
-            NotificationPermissionState::Unknown,
+    fn macos_gets_no_banner_that_it_would_refuse() {
+        for (state, posts) in [
+            (NotificationPermissionState::Granted, true),
+            (NotificationPermissionState::BannersOff, true),
+            (NotificationPermissionState::Unknown, true),
+            (NotificationPermissionState::Denied, false),
+            (NotificationPermissionState::NotDetermined, false),
         ] {
-            assert!(waits_for_click(state));
+            assert_eq!(may_post(state), posts, "{state:?}");
         }
     }
 

@@ -13,7 +13,6 @@
     "deep-link:default",
     "dialog:allow-open",
     "dialog:allow-save",
-    "notification:default",
     "process:default",
     "allow-app-update-relaunch",
     "allow-tray-set-labels",

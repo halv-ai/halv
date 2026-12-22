@@ -16,9 +16,8 @@ const buttonClass =
 type Pending = "request" | "settings" | "test" | null;
 
 /**
- * Shows what macOS lets Halv notify, and offers the fix. The notification
- * plugin reports "granted" even when macOS blocks Halv, so without this
- * notice a blocked user sees no banner and no reason.
+ * Shows what macOS lets Halv notify, and offers the fix. Without this notice
+ * a blocked user sees no banner and no reason.
  */
 export function NotificationPermissionNotice() {
   const t = useT();
