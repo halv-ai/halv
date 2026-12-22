@@ -27,7 +27,7 @@ jobs:
       matrix:
         include:
           - build: after
-            sha: ef083f522daa6159f28b27d403ace4b6ff7e0346
+            sha: ea780a7ec864b323268e314708e7bbe6e118ef33
     steps:
       - name: Checkout the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,43 +115,49 @@ jobs:
           path: ${{ runner.temp }}/qa-out
           retention-days: 14
 
-  harness:
-    name: Harness page for the macOS check
-    runs-on: ubuntu-22.04
-    timeout-minutes: 15
+  visual:
+    name: Visual spec (${{ matrix.os }}, ${{ matrix.browser }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+        browser: [chromium, webkit]
+    env:
+      HALV_VISUAL_PORT: 1495
+      SPEC: tests/visual/pane-keyboard-nav.visual.spec.ts
+      TITLE: F6 after a click in the terminal|a mouse press after F6 removes|the chat loses its F6 ring
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout the fix
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ef083f522daa6159f28b27d403ace4b6ff7e0346
+          ref: ea780a7ec864b323268e314708e7bbe6e118ef33
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.0.9
           run_install: false
-
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-
-      - name: Build the page before and after
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
+      - name: New tests, three times
+        run: pnpm exec playwright test "$SPEC" -g "$TITLE" --browser=${{ matrix.browser }} --repeat-each=3
+      - name: Full spec
+        if: always()
+        run: pnpm exec playwright test "$SPEC" --browser=${{ matrix.browser }}
+      - name: The chat test must fail with the old focus.css
+        if: always()
         run: |
-          pnpm install --frozen-lockfile
-          cat > node_modules/.qa.config.mjs <<'C'
-          import react from "@vitejs/plugin-react";
-          export default { root: process.cwd(), plugins: [react()], build: { target: "safari18", minify: false, outDir: process.env.OUT, emptyOutDir: true, rollupOptions: { input: "ux-audit.html" } } };
-          C
-          OUT="$RUNNER_TEMP/pages/after" pnpm exec vite build --mode development --config node_modules/.qa.config.mjs
-          git checkout --detach 6488b41e970351d279ab0b449133791844b3fc7c
-          OUT="$RUNNER_TEMP/pages/before" pnpm exec vite build --mode development --config node_modules/.qa.config.mjs
-
-      - name: Upload the pages
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pages
-          path: ${{ runner.temp }}/pages
-          retention-days: 14
+          git checkout -q ef083f522daa6159f28b27d403ace4b6ff7e0346 -- src/focus.css
+          if pnpm exec playwright test "$SPEC" -g "the chat loses its F6 ring" --browser=${{ matrix.browser }} 2>&1 | tee "$RUNNER_TEMP/old.log"; then
+            echo "The test passed without the fix"; exit 1
+          fi
+          grep -E "1 failed" "$RUNNER_TEMP/old.log"

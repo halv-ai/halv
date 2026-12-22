@@ -4,7 +4,7 @@ from rail import *
 STATE = """const e=document.activeElement,d=e.matches('.project-tree-item')?e.querySelector(':scope > .project-tree-row'):e,s=getComputedStyle(d),r=d.getBoundingClientRect(),o=parseFloat(s.outlineOffset)+parseFloat(s.outlineWidth);
   return {tag:e.tagName,name:e.getAttribute('aria-label')||(e.innerText||'').slice(0,30).replace(/\\n/g,' ')||e.className?.toString().slice(0,40)||'',key:e.getAttribute('data-tree-key'),
   region:e.closest('[data-pane-region]')?.dataset.paneRegion??null,visible:e.matches(':focus-visible'),ring:s.outlineStyle==='solid'&&parseFloat(s.outlineWidth)>0,outline:s.outlineStyle+' '+s.outlineWidth+' '+s.outlineOffset,color:s.outlineColor,
-  terminal:!!e.closest('.xterm'),regionRing:!!e.closest('[data-pane-region][data-pane-keyboard-focus]'),whole:r.x-o>=0&&r.y-o>=0&&r.right+o<=innerWidth&&r.bottom+o<=innerHeight,marks:document.querySelectorAll('[data-pane-keyboard-focus]').length}"""
+  terminal:!!e.closest('.xterm'),regionRing:(t=>!!t&&getComputedStyle(t).outlineStyle==='solid'&&parseFloat(getComputedStyle(t).outlineWidth)>0)(e.closest('[data-pane-region][data-pane-keyboard-focus]')),whole:r.x-o>=0&&r.y-o>=0&&r.right+o<=innerWidth&&r.bottom+o<=innerHeight,marks:document.querySelectorAll('[data-pane-keyboard-focus]').length}"""
 
 
 def note(a, case, key):
@@ -52,6 +52,14 @@ def rings():
     # 1. A click in the terminal, then F6 and Shift+F6.
     terminal_click(a); cycle(a, "click-f6")
     terminal_click(a); cycle(a, "click-shift-f6", "shift+F6")
+    # 1b. An iframe in the marked terminal region takes the focus from the terminal.
+    terminal_click(a); real(a, "F6")
+    for _ in range(6):
+        if a.js(STATE)["terminal"]: break
+        real(a, "F6")
+    f = note(a, "iframe", "F6"); check("F6 back to the terminal draws the region ring", f["terminal"] and f["regionRing"], f["name"]); a.shot("terminal-ring")
+    ring = a.js("const r=document.activeElement.closest('[data-pane-region]'),i=document.createElement('iframe');i.id='qa-frame';r.append(i);i.focus();return [document.activeElement.id,getComputedStyle(r).outlineStyle]")
+    check("the region ring goes away when an iframe takes the focus", ring == ["qa-frame", "none"], ring); a.js("document.getElementById('qa-frame').remove()")
     # 2. Arrow keys in the tree after F6.
     terminal_click(a); until_region(a, "sidebar"); one = note(a, "tree", "F6"); real(a, "Down"); two = note(a, "tree", "Down"); a.shot("tree-down")
     check("an arrow key in the tree moves the ring", two["key"] != one["key"] and two["ring"], [one["key"], two["key"], two["outline"]])
