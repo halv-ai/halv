@@ -2,6 +2,7 @@
 // It never sends or fakes a notification click: every click under test is a pointer event from mouse.c.
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#import <objc/runtime.h>
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 static WKWebView *findView(NSView *v) {
   if ([v isKindOfClass:WKWebView.class] && v.bounds.size.width > 600) return (WKWebView *)v;
@@ -28,12 +29,21 @@ static void answer(NSString *base, id result, NSError *err) {
   NSData *data = [NSJSONSerialization isValidJSONObject:res] ? [NSJSONSerialization dataWithJSONObject:res options:0 error:nil] : [@"{\"error\":\"the result is not JSON\"}" dataUsingEncoding:NSUTF8StringEncoding];
   [data writeToFile:[base stringByAppendingString:@".json"] atomically:YES];
 }
+// QA_NO_UN=1, diagnostic only: the permission read of Halv gets no center, so its state is "unknown" and only the legacy
+// connection opens. The banner, the click and everything after it stay the code of the package.
+static id noCenter(id self, SEL cmd) { return nil; }
+static void blockPermissionRead(void) {
+  Class c = NSClassFromString(@"UNUserNotificationCenter"); Method m = c ? class_getClassMethod(c, @selector(currentNotificationCenter)) : NULL;
+  if (m) method_setImplementation(m, (IMP)noCenter);
+  fprintf(stderr, "QA observer: permission read %s\n", m ? "blocked" : "NOT blocked, class not found");
+}
 __attribute__((constructor)) static void startObserver(void) {
   if (![NSProcessInfo.processInfo.processName isEqual:@"halv"]) return;
   NSString *dir = NSProcessInfo.processInfo.environment[@"HALV_QA_DIR"];
   unsetenv("DYLD_INSERT_LIBRARIES");
   if (!dir) return;
   fprintf(stderr, "QA observer loaded in pid %d\n", getpid());
+  if (getenv("QA_NO_UN")) blockPermissionRead();
   NSString *req = [dir stringByAppendingPathComponent:@"request.json"];
   dispatch_async(dispatch_get_main_queue(), ^{
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *t) {

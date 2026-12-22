@@ -105,7 +105,7 @@ def launch():
     for f, v in {".claude.json": '{"oauthAccount":{"emailAddress":"qa@halv-qa.invalid","organizationUuid":"00000000-0000-4000-8000-000000000000","organizationName":"QA fixture"}}', ".gemini/settings.json": '{"security":{"auth":{"selectedType":"oauth-personal"}}}', ".gemini/oauth_creds.json": '{"refresh_token":"qa-fixture-not-a-token"}', ".gemini/antigravity-cli/settings.json": "{}"}.items(): open(f"{H}/{f}", "w").write(v)
     path = f"{H}/.qa/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     for rc in (".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".profile"): open(f"{H}/{rc}", "w").write(f'export PATH="{H}/.qa/bin:$PATH"\n')
-    e = {"HOME": H, "CFFIXED_USER_HOME": H, "HALV_QA_DIR": D, "PATH": path, "SHELL": "/bin/zsh", "LANG": "en_US.UTF-8", "DYLD_INSERT_LIBRARIES": f"{T}/qad.dylib"}
+    e = {"HOME": H, "CFFIXED_USER_HOME": H, "HALV_QA_DIR": D, "QA_NO_UN": "1", "PATH": path, "SHELL": "/bin/zsh", "LANG": "en_US.UTF-8", "DYLD_INSERT_LIBRARIES": f"{T}/qad.dylib"}
     args = ["-AppleLanguages", "(en-US)", "-AppleLocale", "en_US"]
     sp.run(["open", "-n", *sum((["--env", f"{k}={v}"] for k, v in e.items()), []), "--stdout", f"{O}/halv.log", "--stderr", f"{O}/halv.log", APP, "--args", *args], check=True)
     if not ready(30):
@@ -158,16 +158,11 @@ def settings(testid):
     r = js("""if(!document.querySelector('.settings-navigation')) qa.click(/^(Open )?Settings$/); await qa.sleep(1200); for(const c of [null,/^Preferences/,/^System/,/^Agent/]){ if(c){try{qa.click(c,document.querySelector('.settings-navigation'))}catch{} await qa.sleep(700);} const b=document.querySelector('[data-testid="notification-permission-notice"]'); if(b){b.scrollIntoView({block:'center'}); await qa.sleep(600); return [String(c),b.innerText,!!b.querySelector('[data-testid="%s"]')]} } return null""" % testid); log("notifications in Settings:", r); return r
 def leave_settings(): js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await qa.sleep(600); if(document.querySelector('.settings-navigation')) try{qa.click(/^Close( settings)?$/i)}catch{} await qa.sleep(500); return 1")
 def setup():
-    start_panes()
-    if check("first launch, macOS never asked: a Halv banner or the permission prompt shows", banner_shows("first")): time.sleep(4); return
-    r = settings("notification-permission-request"); shot("settings-permission")
-    if r and r[2]:
-        js("""document.querySelector('[data-testid="notification-permission-request"]').click(); return 1"""); log("Allow notifications pressed in Settings; prompt answered:", allow()); time.sleep(1); sp.run(["open", "-b", BUNDLE]); time.sleep(1.5); shot("settings-after-allow"); settings("notification-permission-test")
-    leave_settings()
-    if check("same run, after Allow in the Halv settings: a Halv banner shows", banner_shows("allowed")): time.sleep(4); return
-    sp.run(["pkill", "-f", APP]); time.sleep(4); start_panes()
-    if check("new run with the permission granted: a Halv banner shows", banner_shows("relaunched")): time.sleep(4); return
-    raise Env("no Halv banner in any state, so the six clicks have nothing to click")
+    # Run 50972848801 showed that the package as built shows no banner in any permission state. This run is a diagnostic:
+    # the observer blocks the permission read, so the banner reaches macOS and the click path can be tested.
+    log("DIAGNOSTIC RUN: the permission read of Halv is blocked by the observer; this is not the package as users get it"); start_panes()
+    if not banner_shows("no-permission-read"): raise Env("no Halv banner without the permission read either")
+    time.sleep(4)
 def notes():
     f = glob.glob(f"{H}/Library/Application Support/{BUNDLE}/logs/notifications.log") + glob.glob(f"{H}/**/notifications.log", recursive=True)
     return open(f[0]).read().splitlines() if f else []

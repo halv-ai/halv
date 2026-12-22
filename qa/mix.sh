@@ -7,9 +7,9 @@ mix() {
     codesign --force --sign - "$a" 2> /dev/null
   fi
   open -n --env MIX="$mode" --stdout "$O/mix-$id-$mode.log" --stderr "$O/mix-$id-$mode.log" "$a"; sleep 2.5
-  if hit=$(ax target "QAMix$id”"); then echo "permission prompt: yes"; O_=$O; allow_notifications "QAMix$id" | tail -1; else echo "permission prompt: no"; fi
-  hit=; for i in 1 2 3 4 5 6 7 8; do hit=$(ax target "QA mix $mode") && break; sleep 0.4; done
+  if hit=$(find_text contains "QAMix${id}”"); then echo "permission prompt: yes"; allow_notifications "QAMix$id" | tail -1; else echo "permission prompt: no"; fi
+  hit=; for i in 1 2 3 4 5 6 7 8; do hit=$(find_text contains "QA mix $mode") && break; sleep 0.4; done
   echo "banner: $([ -n "$hit" ] && echo yes || echo no)"; shot "mix-$id-$mode"; while pgrep -f "$a" > /dev/null; do sleep 0.5; done
   grep MIX "$O/mix-$id-$mode.log" | cut -d' ' -f4-
-  lim 40 log show --last 26s --style compact --predicate "process == \"usernoted\" AND eventMessage CONTAINS \"ai.halv.qamix$id\"" | grep -iE "mix modern|denying" | cut -c1-260
+  lim 40 log show --last 40s --style compact --predicate "process == \"usernoted\" AND eventMessage CONTAINS \"ai.halv.qamix$id\"" | grep -iE "mix modern|denying" | cut -c1-260
 }

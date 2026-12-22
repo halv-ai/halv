@@ -9,10 +9,11 @@ static void post(NSString *mode) {
 }
 int main(void) { @autoreleasepool {
   NSString *mode = NSProcessInfo.processInfo.environment[@"MIX"]; [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-  UNUserNotificationCenter *un = UNUserNotificationCenter.currentNotificationCenter; double wait = 20;
+  double wait = 30; // the mode "legacy" never touches UNUserNotificationCenter
   if ([mode isEqual:@"legacy"]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ post(mode); });
   else {
     if ([mode isEqual:@"late"]) NSLog(@"MIX late legacy first: %lu delivered", (unsigned long)NSUserNotificationCenter.defaultUserNotificationCenter.deliveredNotifications.count);
+    UNUserNotificationCenter *un = UNUserNotificationCenter.currentNotificationCenter;
     void (^then)(void) = ^{ [un getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *s) { NSLog(@"MIX %@ status=%ld style=%ld", mode, (long)s.authorizationStatus, (long)s.alertStyle); dispatch_async(dispatch_get_main_queue(), ^{ post(mode); }); }]; };
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       if ([mode isEqual:@"request"]) [un requestAuthorizationWithOptions:6 completionHandler:^(BOOL ok, NSError *e) { NSLog(@"MIX request granted=%d %@", ok, e); then(); }]; else then(); });
