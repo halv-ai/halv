@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { HarnessTerminalRestartWindow } from "../../src/harness/mock-ipc.ts";
-import { activeTab, openWorkspaceTabsWithShells, strip, treeRow } from "./workspaceTabsProbe";
+import { activeTab, openWorkspaceTabsWithShells, strip, tabTitles, treeRow } from "./workspaceTabsProbe";
 
 // After the app reopens, an agent tab is named and drawn from its saved
 // session, not as "New conversation" with the terminal icon (task #2273).
@@ -54,6 +54,53 @@ async function reopenWithAgents(page: Page) {
   });
 }
 
+async function restartAgentTab(
+  page: Page,
+  conversationId: string,
+  agentKind: "antigravity" | "gemini",
+  withoutId: boolean,
+) {
+  // The harness database resets on reload, so the spec carries the row as
+  // Rust lists it after a restart: the "+" tab's conversation title, and
+  // the agent and title of its newest session (storage test).
+  const title = agentKind === "gemini" ? "Gemini 1" : "Antigravity 1";
+  await page.waitForFunction((conversationId) => Object.keys(localStorage).some((key) => {
+    if (!key.startsWith("ux-audit.terminal-restore:")) return false;
+    const panel = JSON.parse(localStorage.getItem(key) ?? "null") as SavedTerminalPanel | null;
+    return panel?.panes?.some((pane) => pane.conversationId === conversationId && pane.cliSessionId);
+  }), conversationId);
+  const cliSessionId = await page.evaluate(async ({ conversationId, restartKey, ipcPath, agentKind, title, withoutId }) => {
+    const { ipc } = await import(ipcPath) as { ipc: Ipc };
+    const conversation = (await ipc.storage.listConversations()).find((item) => item.id === conversationId)!;
+    const restart: Restart = {
+      conversation: {
+        ...conversation,
+        title: conversation.titleSource === "manual" ? conversation.title : "New conversation",
+        agentKind,
+        agentTitle: title,
+      },
+    };
+    sessionStorage.setItem(restartKey, JSON.stringify(restart));
+    let resumed: string | null = null;
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith("ux-audit.terminal-restore:")) continue;
+      const panel = JSON.parse(localStorage.getItem(key) ?? "null") as SavedTerminalPanel | null;
+      const pane = panel?.panes?.find((item) => item.conversationId === conversationId);
+      if (!pane) continue;
+      pane.defaultTitle = title;
+      resumed = pane.cliSessionId ?? null;
+      if (withoutId) pane.cliSessionId = null;
+      localStorage.setItem(key, JSON.stringify(panel));
+    }
+    return resumed;
+  }, { conversationId, restartKey: RESTART_KEY, ipcPath: IPC_PATH, agentKind, title, withoutId });
+  expect(cliSessionId).toBeTruthy();
+
+  await page.reload();
+  await page.locator('main[data-workspace-tabs="ready"]').waitFor();
+  return { title, cliSessionId };
+}
+
 // Antigravity saves the conversation id when its CLI supports the session
 // title command (#363). An older CLI, or Windows, saves none, and the pane
 // then keeps the manual choice instead of starting a new conversation (#358).
@@ -76,41 +123,7 @@ for (const { agentKind, withoutId } of CASES) {
     expect(tabKey).toMatch(/^conversation:/);
     const conversationId = tabKey.slice("conversation:".length);
 
-    // The harness database resets on reload, so the spec carries the row as
-    // Rust lists it after a restart: the "+" tab's conversation title, and
-    // the agent and title of its newest session (storage test).
-    // The saved pane keeps the session's default title, which Rust numbers
-    // at launch and the fixture leaves empty; the resume sends it back.
-    const title = agentKind === "gemini" ? "Gemini 1" : "Antigravity 1";
-    await page.waitForFunction((conversationId) => Object.keys(localStorage).some((key) => {
-      if (!key.startsWith("ux-audit.terminal-restore:")) return false;
-      const panel = JSON.parse(localStorage.getItem(key) ?? "null") as SavedTerminalPanel | null;
-      return panel?.panes?.some((pane) => pane.conversationId === conversationId && pane.cliSessionId);
-    }), conversationId);
-    const cliSessionId = await page.evaluate(async ({ conversationId, restartKey, ipcPath, agentKind, title, withoutId }) => {
-      const { ipc } = await import(ipcPath) as { ipc: Ipc };
-      const conversation = (await ipc.storage.listConversations()).find((item) => item.id === conversationId)!;
-      const restart: Restart = {
-        conversation: { ...conversation, title: "New conversation", agentKind, agentTitle: title },
-      };
-      sessionStorage.setItem(restartKey, JSON.stringify(restart));
-      let resumed: string | null = null;
-      for (const key of Object.keys(localStorage)) {
-        if (!key.startsWith("ux-audit.terminal-restore:")) continue;
-        const panel = JSON.parse(localStorage.getItem(key) ?? "null") as SavedTerminalPanel | null;
-        const pane = panel?.panes?.find((item) => item.conversationId === conversationId);
-        if (!pane) continue;
-        pane.defaultTitle = title;
-        resumed = pane.cliSessionId ?? null;
-        if (withoutId) pane.cliSessionId = null;
-        localStorage.setItem(key, JSON.stringify(panel));
-      }
-      return resumed;
-    }, { conversationId, restartKey: RESTART_KEY, ipcPath: IPC_PATH, agentKind, title, withoutId });
-    expect(cliSessionId).toBeTruthy();
-
-    await page.reload();
-    await page.locator('main[data-workspace-tabs="ready"]').waitFor();
+    const { title, cliSessionId } = await restartAgentTab(page, conversationId, agentKind, withoutId);
     const tab = strip(page).locator(`[data-workspace-tab-key="${tabKey}"]`);
     await expect(tab).toBeVisible();
     await expect(tab).toHaveAttribute("data-active", "true");
@@ -142,5 +155,33 @@ for (const { agentKind, withoutId } of CASES) {
     await testInfo.attach(`reopened ${agentKind} tab${withoutId ? " without id" : ""}`, {
       body: await page.screenshot(), contentType: "image/png",
     });
+  });
+}
+
+for (const restart of [false, true]) {
+  test(`a renamed Antigravity tab reserves its visible title ${restart ? "after restart without a CLI id" : "while running"}`, async ({ page }, testInfo) => {
+    await reopenWithAgents(page);
+    await openWorkspaceTabsWithShells(page);
+    await treeRow(page, "project:2").click();
+    await page.locator('[data-workspace-launcher] [data-launcher-item="agent:antigravity"]').click();
+    await expect(activeTab(page)).toContainText("Antigravity 1");
+    const key = (await activeTab(page).getAttribute("data-workspace-tab-key")) ?? "";
+    expect(key).toMatch(/^conversation:/);
+    await activeTab(page).locator(".workspace-tab-title").dblclick();
+    const input = strip(page).locator("[data-tab-rename-input]");
+    await input.fill("Antigravity 2");
+    await input.press("Enter");
+    await expect(activeTab(page)).toContainText("Antigravity 2");
+
+    if (restart) {
+      await restartAgentTab(page, key.slice("conversation:".length), "antigravity", true);
+      await expect(page.getByText("Saved terminal", { exact: true })).toBeVisible();
+      await expect(activeTab(page)).toContainText("Antigravity 2");
+    }
+
+    await strip(page).getByRole("button", { name: "New tab" }).click();
+    await page.getByRole("menuitem", { name: /Antigravity/ }).first().click();
+    await expect.poll(() => tabTitles(page)).toEqual(["Antigravity 2", "Antigravity 3"]);
+    await testInfo.attach("renamed Antigravity tab", { body: await page.screenshot(), contentType: "image/png" });
   });
 }

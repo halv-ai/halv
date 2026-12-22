@@ -149,6 +149,19 @@ fn read_snapshot(connection: &Connection, rev: u64) -> StorageResult<TabsSnapsho
 }
 
 impl Storage {
+    // The strip writes a manual title to the conversation, not the session.
+    // Only open tabs reserve names. Their rows survive a cold restart.
+    pub(crate) fn manual_tab_titles(&self) -> StorageResult<Vec<String>> {
+        let connection = self.connection.lock().expect("storage lock poisoned");
+        let mut statement = connection.prepare(
+            "SELECT c.title FROM workspace_tabs t
+             JOIN conversations c ON c.id = t.conversation_id
+             WHERE c.title_source = 'manual' AND c.archived_at IS NULL",
+        )?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// All rows and active pointers with the current revision.
     pub(crate) fn workspace_tabs_snapshot(&self, rev: &AtomicU64) -> StorageResult<TabsSnapshot> {
         let connection = self.connection.lock().expect("storage lock poisoned");
