@@ -608,6 +608,26 @@ export function shortcutIsAssigned(
   );
 }
 
+/** True for the chord of the tab switcher with Shift, when an action has it.
+ *  The closed switcher lets this event pass, so a terminal must not send it
+ *  to the program. */
+export function isAssignedRecentTabChord(
+  event: KeyboardEventLike,
+  overrides: KeyboardShortcutOverrides,
+  platform?: string,
+) {
+  const { key, code, metaKey, ctrlKey, altKey, shiftKey } = event;
+  return (
+    shiftKey &&
+    shortcutMatchesEvent(
+      { key, code, metaKey, ctrlKey, altKey, shiftKey: false },
+      effectiveShortcut("workspace.recent_tab", overrides, platform),
+      platform,
+    ) &&
+    shortcutIsAssigned(event, overrides, platform)
+  );
+}
+
 export function formatShortcut(binding: string, platform?: string) {
   if (!binding || binding === "disabled") return "Unassigned";
   const mac = isMacPlatform(platform);

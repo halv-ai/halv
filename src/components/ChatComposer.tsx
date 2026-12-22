@@ -1743,7 +1743,14 @@ export function ChatComposer({
       onReferencesChange(referenceIds.slice(0, -1));
       return;
     }
-    if (event.key === "Tab" && event.shiftKey && !event.nativeEvent.isComposing) {
+    if (
+      event.key === "Tab" &&
+      event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.nativeEvent.isComposing
+    ) {
       event.preventDefault();
       if (!sendPending && !shellMode) {
         void onWorkflowModeChange(

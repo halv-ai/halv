@@ -11,6 +11,7 @@ import {
   shortcutConflict,
   shortcutDefinitions,
   shortcutFromKeyboardEvent,
+  isAssignedRecentTabChord,
   shortcutIsAssigned,
   shortcutMatchesEvent,
   shortcutsOverlap,
@@ -370,4 +371,20 @@ test("the tab switcher knows when an action has Ctrl+Shift+Tab", () => {
   const overrides = { "application.settings": "mod+shift+tab" };
   assert.equal(shortcutIsAssigned(event, overrides, "Win32"), true);
   assert.equal(shortcutIsAssigned(event, overrides, "MacIntel"), false);
+});
+
+test("the assigned chord of the tab switcher needs Shift and an action", () => {
+  const options = { code: "Tab", ctrlKey: true, shiftKey: true };
+  const overrides = { "application.settings": "ctrl+shift+tab" };
+  for (const platform of ["Linux x86_64", "Win32", "MacIntel"]) {
+    for (const key of ["Tab", "Unidentified"]) {
+      const event = keyEvent(key, options);
+      assert.equal(isAssignedRecentTabChord(event, overrides, platform), true, platform);
+      assert.equal(isAssignedRecentTabChord(event, {}, platform), false, platform);
+    }
+    for (const other of [{ shiftKey: false }, { ctrlKey: false }]) {
+      const event = keyEvent("Tab", { ...options, ...other });
+      assert.equal(isAssignedRecentTabChord(event, overrides, platform), false, platform);
+    }
+  }
 });
