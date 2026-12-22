@@ -3985,6 +3985,11 @@ export class FixtureTransport implements Transport {
         global.__harnessSettingsRequest = false;
         return requested;
       }
+      case "app_pause_settings_shortcut": {
+        const global = window as typeof window & { __harnessSettingsShortcutPaused?: boolean };
+        global.__harnessSettingsShortcutPaused = args.paused === true;
+        return null;
+      }
       case "diagnostics_resource_usage": {
         const terminals = this.terminalSessions
           .filter((terminal) => terminal.status === "running")
@@ -5616,6 +5621,7 @@ export const fixtureCommandHandlers: Record<
   app_reveal_path: routeFixtureCommand("app_reveal_path"),
   app_hide_main_window: routeFixtureCommand("app_hide_main_window"),
   app_take_settings_request: routeFixtureCommand("app_take_settings_request"),
+  app_pause_settings_shortcut: routeFixtureCommand("app_pause_settings_shortcut"),
   dot_set_view: routeFixtureCommand("dot_set_view"),
   dot_reload: routeFixtureCommand("dot_reload"),
   app_update_relaunch: routeFixtureCommand("app_update_relaunch"),

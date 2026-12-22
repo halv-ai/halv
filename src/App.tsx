@@ -15224,6 +15224,7 @@ function App() {
           setWorkspaceView("browser");
         }}
         onOpenKeyboardShortcuts={() => setKeyboardShortcutsOpen(true)}
+        onFocusLost={focusVisibleTab}
         onInstallHeadroom={handleInstallHeadroom}
         onRestartSidecar={handleRestartSidecar}
         onLanguageChange={setLanguagePreferenceState}

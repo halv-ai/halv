@@ -150,7 +150,8 @@ fn settings_item<R: Runtime>(
     MenuItem::with_id(app, SETTINGS_MENU_ID, "Settings…", true, accelerator)
 }
 
-/// Gives the Settings item the saved shortcut of the Settings action.
+/// Gives the Settings item the saved shortcut of the Settings action. The item
+/// has no key while the keyboard shortcuts panel is open.
 pub fn apply_saved_shortcuts<R: Runtime>(
     app: &AppHandle<R>,
     shortcuts: &BTreeMap<String, String>,
@@ -166,7 +167,14 @@ pub fn apply_saved_shortcuts<R: Runtime>(
     else {
         return Ok(());
     };
-    let accelerator = settings_accelerator(shortcuts.get(SETTINGS_SHORTCUT_ID).map(String::as_str));
+    let accelerator = if app
+        .state::<crate::settings_request::SettingsShortcutPause>()
+        .is_on()
+    {
+        None
+    } else {
+        settings_accelerator(shortcuts.get(SETTINGS_SHORTCUT_ID).map(String::as_str))
+    };
     let settings = settings_item(app, accelerator.as_deref())?;
     // On macOS, `set_accelerator(None)` keeps the old key, so the item is
     // replaced.

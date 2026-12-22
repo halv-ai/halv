@@ -104,6 +104,7 @@ pub fn run() {
         .manage(terminal::TerminalManager::default())
         .manage(resource_usage::ResourceUsageProbe::default())
         .manage(settings_request::SettingsRequest::default())
+        .manage(settings_request::SettingsShortcutPause::default())
         .manage(sidecar_manager);
 
     #[cfg(not(target_os = "macos"))]
@@ -337,6 +338,7 @@ pub fn run() {
             resource_usage::diagnostics_resource_usage,
             main_window::app_hide_main_window,
             settings_request::app_take_settings_request,
+            settings_request::app_pause_settings_shortcut,
             remote::remote_status,
             remote::remote_set_active,
             cli::install::cli_install,

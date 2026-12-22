@@ -1060,7 +1060,11 @@ export function TerminalPane({
   }, [promptSubmitSignal, session.id]);
 
   useEffect(() => {
-    if (active) terminalRef.current?.focus();
+    // Settings can open from the app menu before this pane shows. An open
+    // dialog keeps the focus.
+    if (active && !document.activeElement?.closest('[role="dialog"]')) {
+      terminalRef.current?.focus();
+    }
   }, [active]);
 
   useEffect(() => {
