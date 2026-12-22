@@ -1,0 +1,103 @@
+name: QA of a queued message and Cmd+Q on macOS
+
+# Temporary QA workflow. It reads only, uses no secrets and publishes nothing.
+on:
+  push:
+    branches: [qa/ordinary-queue-command-q]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-ordinary-queue-command-q
+  cancel-in-progress: true
+
+env:
+  HEAD_UNDER_TEST: 09b775278958895a4f0ee48cf9b746632d34c6a1
+  CONTROL: d347c12936aa5404ba3ca4a23116eee98a64a322
+
+jobs:
+  quit:
+    name: Cmd+Q with a queued message (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    steps:
+      - name: Check out the driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_UNDER_TEST }}
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Compile the test tools
+        run: |
+          set -euo pipefail
+          sw_vers; uname -m
+          mkdir -p "$RUNNER_TEMP/tools" "$RUNNER_TEMP/fix" "$RUNNER_TEMP/ctl" "$RUNNER_TEMP/out/head" "$RUNNER_TEMP/out/control"
+          clang -fobjc-arc -framework Cocoa -framework ApplicationServices qa-cmdq/qax.m -o "$RUNNER_TEMP/tools/qax"
+          "$RUNNER_TEMP/tools/qax" perms
+      - name: Build the app of the tested commit, then of main
+        working-directory: app
+        env:
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_UNDER_TEST"
+          rustup toolchain install stable --profile minimal && rustup default stable
+          bundle() {
+            pnpm build
+            pnpm tauri build --debug --bundles app --no-sign --config '{"build":{"beforeBuildCommand":"true"},"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+            codesign --force --deep --sign - src-tauri/target/debug/bundle/macos/Halv.app
+            ditto src-tauri/target/debug/bundle/macos/Halv.app "$1/Halv.app"
+          }
+          pnpm install --frozen-lockfile
+          node scripts/fetch-rtk.mjs
+          CARGO_TARGET_DIR="$PWD/src-tauri/supervisor/target" node scripts/build-supervisor.mjs
+          node scripts/fetch-crux.mjs
+          bundle "$RUNNER_TEMP/fix"
+          # The pull request changes no file outside src, so the control needs a new frontend only.
+          test -z "$(git diff --name-only "$CONTROL" "$HEAD_UNDER_TEST" -- src-tauri package.json pnpm-lock.yaml)"
+          git checkout -q "$CONTROL"; touch src-tauri/build.rs src-tauri/src/lib.rs
+          bundle "$RUNNER_TEMP/ctl"
+          shasum -a 256 "$RUNNER_TEMP"/{fix,ctl}/Halv.app/Contents/MacOS/halv | tee "$RUNNER_TEMP/out/binaries.txt"
+          test "$(cut -d' ' -f1 "$RUNNER_TEMP/out/binaries.txt" | sort -u | wc -l)" -eq 2
+      - name: Block the production services
+        run: |
+          set -euo pipefail
+          node --input-type=module -e 'import { hostsBlockLines } from "./scripts/smoke-signed-macos-lib.mjs"; console.log(hostsBlockLines().join("\n"))' > "$RUNNER_TEMP/hosts"
+          sudo tee -a /etc/hosts < "$RUNNER_TEMP/hosts"; sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+      - name: The pull request
+        env:
+          TOOLS: ${{ runner.temp }}/tools
+        run: |
+          set -o pipefail
+          python3 -u qa-cmdq/drive.py head "$RUNNER_TEMP/out/head" "$RUNNER_TEMP/fix/Halv.app" - 2>&1 | tee "$RUNNER_TEMP/out/head/driver.log"
+      - name: Control, main without the pull request
+        if: always()
+        env:
+          TOOLS: ${{ runner.temp }}/tools
+        run: |
+          set -o pipefail
+          python3 -u qa-cmdq/drive.py control "$RUNNER_TEMP/out/control" "$RUNNER_TEMP/ctl/Halv.app" - 2>&1 | tee "$RUNNER_TEMP/out/control/driver.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: qa-cmdq-${{ matrix.os }}
+          path: ${{ runner.temp }}/out
+          retention-days: 30
