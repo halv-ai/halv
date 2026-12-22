@@ -64,6 +64,14 @@ test("lifetime countdown expires against server time without resetting", () => {
   assert.equal(remainingOfferSeconds({ ...offer, endsAt: 999 }, 66_000), 0);
 });
 
+test("lifetime countdown accepts a server reading up to 65 seconds old", () => {
+  assert.equal(remainingOfferSeconds({ ...offer, endsAt: 999 }, 65_000), 834);
+});
+
+test("lifetime countdown is zero when the elapsed time is not a number", () => {
+  assert.equal(remainingOfferSeconds(offer, Number.NaN), 0);
+});
+
 test("inactive and owned offers never display a countdown", () => {
   assert.equal(remainingOfferSeconds({ ...offer, active: false }, 0), 0);
   assert.equal(remainingOfferSeconds({ ...offer, owned: true }, 0), 0);
@@ -91,6 +99,18 @@ test("only current recurring subscribers can dismiss the offer", () => {
   assert.equal(canDismissLifetimeOffer(account("lifetime")), false);
 });
 
+test("signed-out subscribers cannot dismiss the offer", () => {
+  assert.equal(
+    canDismissLifetimeOffer({ ...account("basic"), signedIn: false }),
+    false,
+  );
+});
+
+test("lifetime access in either account field prevents the dismissal", () => {
+  assert.equal(canDismissLifetimeOffer(account("lifetime", "basic")), false);
+  assert.equal(canDismissLifetimeOffer(account("basic", "lifetime")), false);
+});
+
 test("dismissal persists in storage", () => {
   const values = new Map<string, string>();
   const storage = {
@@ -102,6 +122,39 @@ test("dismissal persists in storage", () => {
   writeLifetimeOfferDismissed(storage);
   assert.equal(values.get(LIFETIME_OFFER_DISMISSED_STORAGE_KEY), "1");
   assert.equal(readLifetimeOfferDismissed(storage), true);
+});
+
+test("the offer is not dismissed when storage rejects reads", () => {
+  const storage = {
+    getItem: () => {
+      throw new DOMException("Storage unavailable", "SecurityError");
+    },
+    setItem: () => {},
+  };
+
+  assert.equal(readLifetimeOfferDismissed(storage), false);
+});
+
+test("dismissal reads the browser storage by default", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const localStorage = {
+    getItem: (key: string) =>
+      key === LIFETIME_OFFER_DISMISSED_STORAGE_KEY ? "1" : null,
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { localStorage },
+  });
+
+  try {
+    assert.equal(readLifetimeOfferDismissed(), true);
+  } finally {
+    if (original) {
+      Object.defineProperty(globalThis, "window", original);
+    } else {
+      Reflect.deleteProperty(globalThis, "window");
+    }
+  }
 });
 
 test("dismissal notifies simultaneous mounts when storage rejects writes", () => {
