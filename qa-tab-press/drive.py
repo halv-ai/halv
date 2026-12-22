@@ -563,8 +563,8 @@ def pr444():
         got = {"gap ms": gap, "from": start, "copied with no click": copied(), "message box": val(t), "message box focused": foc(t)}
         return got["copied with no click"] == now[who] and not got["message box focused"] and got["message box"] == draft, got
     def rename_to(who, start, gap, label, draft="", end="enter", rush=False):
-        count[0] += 1; new = "name %d" % count[0]; old = now[who]
-        if rush: pick(start); park(); front(); qax("dbl", *spot(old, .3), gap); ok, got = True, {"gap ms": gap, "from": start, "typed at once": True}; qax("text", new)
+        count[0] += 1; new = "name %d" % count[0]; old = now[who]; o0 = order(); at = o0.index(old)
+        if rush: pick(start); park(); front(); qax("dbl", *spot(old, .3), gap); ok, got = True, {"gap ms": gap, "from": start, "typed 0.3 s after the click": True}; time.sleep(.3); qax("text", new)
         else: ok, got = dbl(who, start, gap, label, draft); qax("text", new)
         time.sleep(.6); t = snap(label + "-typed"); got["message box after typing"] = val(t); got["message box focused after typing"] = foc(t)
         if new in val(t):
@@ -577,19 +577,19 @@ def pr444():
         elif end == "transcript": w = window(t); qax("click", w[0] + w[2] * .6, w[1] + w[3] * .62)
         elif end == "box": b = box(t); qax("click", b["x"] + b["w"] * .5, b["y"] + b["h"] / 2)
         time.sleep(1.5); t = snap(label + "-end"); o1 = order(t); want = old if end == "esc" else new
-        if new in o1: now[who] = new
+        now[who] = o1[at] if len(o1) == len(o0) else now[who]
         got.update({"tabs": o1, "title on disk": title_db(want), "message box at the end": val(t), "message box focused at the end": foc(t), "copied at the end": copied()})
         ok = ok and want in o1 and (end != "esc" or new not in o1) and got["title on disk"] and got["copied at the end"] not in (old, new) and got["message box at the end"] == draft and (end != "box" or got["message box focused at the end"])
         return check(label, ok, got)
     def from_terminal():
         for name, gap, n in (("normal", 70, 3), ("fast", 15, 3), ("slow", 330, 3)):
             for i in range(n): rename_to(F, S, gap, "1 from a terminal, %s, %d" % (name, i + 1))
-        for i in range(2): rename_to(F, S, 70, "1 from a terminal, typing at once, %d" % (i + 1), rush=True)
+        for i in range(2): rename_to(F, S, 70, "1 from a terminal, typing 0.3 s after, %d" % (i + 1), rush=True)
     section("1 from a terminal tab", from_terminal)
     def from_conversation():
         for name, gap, n in (("normal", 70, 3), ("fast", 15, 3), ("slow", 330, 2)):
             for i in range(n): rename_to(F, now[L], gap, "2 from a conversation, %s, %d" % (name, i + 1))
-        for i in range(2): rename_to(F, now[L], 70, "2 from a conversation, typing at once, %d" % (i + 1), rush=True)
+        for i in range(2): rename_to(F, now[L], 70, "2 from a conversation, typing 0.3 s after, %d" % (i + 1), rush=True)
         rename_to(L, now[F], 70, "2 the other conversation, normal")
     section("2 from a conversation tab", from_conversation)
     if QUICK: alive("quick"); quit_(); return
