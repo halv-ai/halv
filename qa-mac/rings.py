@@ -87,6 +87,13 @@ def chat_part(theme):
     def go():
         pointer("click", wait(box, 20, "composer")); rest(); before, _ = look(theme + "-chat-before", theme); seen = cycle(theme + "-chat-F6", theme, before, "", 6); info(theme + " chat F6: whole rings", seen)
         check(theme + ": F6 shows a whole ring on the chat", "terminal or chat region" in seen, list(seen))
+    section(theme + " chat", go)
+
+
+def frame_part(theme):
+    """Last, and in one theme: F6 gives the focus back to the element that had it, so later F6 presses go to the frame."""
+    def go():
+        pointer("click", wait(box, 20, "composer")); rest(); before, _ = look(theme + "-frame-before", theme)
         def to_chat(label):
             """F6 until the chat has the focus. True: the four sides of its ring are in the pixels."""
             for i in range(6):
@@ -101,7 +108,7 @@ def chat_part(theme):
         check(theme + ": a click in the HTML preview leaves no ring on the chat", all(none(p) for p in chat_px(res)), chat_px(res))
         key(F6); time.sleep(.5); _, res = look(theme + "-chat-frame-F6", theme, before); info(theme + ": F6 while the preview has the focus", {"focused": [(r["kind"], r["name"]) for r in res if r["focused"]], "rings": ringed(res)})
         pointer("click", wait(box, 20, "composer")); rest(); info(theme + ": after the click in the preview, F6 gives the chat a ring again", to_chat("chat-again"))
-    section(theme + " chat", go)
+    section(theme + " chat and preview", go)
 
 
 try:
@@ -110,6 +117,7 @@ try:
     for th in ("light", "dark"): set_theme(th); terminal_part(th)
     open_item("Text conversation"); previews(); send("QA443-HTML show a preview"); wait(lambda: db("select 1 from messages where role='assistant'"), 90, "answer"); time.sleep(5); snap("chat"); press("AXButton", "^(Dismiss|Not now|Got it|Close hint)", 2)
     for th in ("dark", "light"): set_theme(th); chat_part(th)
+    frame_part("light")
     alive("the end"); quit_()
 except Exception as e:
     traceback.print_exc(); check("the case finished", False, str(e)); snap("error"); log("text on the screen:\n" + text()[:3000])
