@@ -19,6 +19,7 @@ body :is(:focus-visible, [data-focus-restored]:focus, [data-pane-keyboard-focus]
   .diff-rail-edge-button,
   .diff-rail-segmented button,
   .settings-category,
+  .task-board-edge-button,
   .workspace-launcher-item,
   .workspace-tab,
   details.group\/header-menu > div > button,

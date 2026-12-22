@@ -129,10 +129,12 @@ test("F6 after a click in the terminal marks the element that takes focus", asyn
   await expect(marked).toHaveCount(0);
   await page.keyboard.press("F6");
   await expectMarkedFocus("side:Task routing");
+  // The rail buttons touch other panes and the window edge, so the ring stays
+  // inside each button.
+  await expect(marked).toHaveCSS("outline-offset", "-2px");
   await page.keyboard.press("F6");
   await expectMarkedFocus("side:Diff rail");
   await expect(marked).toHaveAccessibleName("Open diff rail");
-  // The button touches the window edge, so its ring stays inside.
   await expect(marked).toHaveCSS("outline-style", "solid");
   await expect(marked).toHaveCSS("outline-offset", "-2px");
   await page.screenshot({ path: test.info().outputPath("diff-rail-ring.png") });
@@ -154,17 +156,23 @@ test("F6 after a click in the terminal marks the element that takes focus", asyn
   await expect(marked).toHaveCSS("outline-offset", "-2px");
 });
 
-test("a click after F6 removes the mark and shows no ring", async ({ page }) => {
+test("a mouse press after F6 removes the mark and shows no ring", async ({ page }) => {
   await openWithNav(page);
   await focusSidebar(page);
-  await page.keyboard.press("F6");
-  await expect(page.locator("[data-pane-keyboard-focus]")).toHaveCount(1);
+  await page.keyboard.press("Shift+F6");
+  const button = page.getByRole("button", { name: "Open diff rail", exact: true });
+  await expect(button).toBeFocused();
+  await expect(button).toHaveCSS("outline-style", "solid");
 
-  const tab = page.locator('[data-pane-region="tabs"] [role="tab"]').first();
-  await tab.click();
-  await expect(tab).toBeFocused();
+  await button.hover();
+  await page.mouse.down();
+  await expect(button).toBeFocused();
   await expect(page.locator("[data-pane-keyboard-focus]")).toHaveCount(0);
-  await expect(tab).toHaveCSS("outline-style", "none");
+  await expect(button).toHaveCSS("outline-style", "none");
+  // Release outside the button, so the rail stays collapsed.
+  await page.mouse.move(400, 400);
+  await page.mouse.up();
+  await expect(button).toBeVisible();
 });
 
 test("with the flag off, nothing is marked and F6 still goes to the terminal", async ({ page }) => {
