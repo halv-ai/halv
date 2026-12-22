@@ -6,7 +6,7 @@ name: QA of PR 426
 on:
   push:
     branches:
-      - qa/pr426-shift-tab
+      - qa/pr426-merged
 
 permissions:
   contents: read
@@ -27,12 +27,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - build: old
-            sha: ccecd4c4631b71e725df02bd1195344f740b8c2d
-            version: 1.12.0
+          # "head" is main with the pull request merged.
           - build: head
-            sha: fa63b69a762b08a021ebc4619f3e8afcfedec7f7
-            version: 1.12.0
+            sha: bf406a59358170b67cec1022f93618ee93cbf57d
+            version: 1.12.1
     steps:
       - name: Checkout the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,8 +104,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suite: pr426, build: old, plan: pr426.py }
           - { suite: pr426, build: head, plan: pr426.py }
+          - { suite: keys, build: head, plan: keys.py }
+          - { suite: focus, build: head, plan: focus.py }
     steps:
       - name: Checkout the QA scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
