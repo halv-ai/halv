@@ -1,0 +1,369 @@
+[
+ {
+  "case": "upgrade",
+  "check": "installed 1.11.0",
+  "ok": null,
+  "got": {
+   "version": "1.11.0",
+   "copied by": "Finder",
+   "replaced an installed app": false,
+   "quarantine": "0083;6b2a4689;Safari;8D3B0E52-0000-4000-8000-001797932681"
+  }
+ },
+ {
+  "case": "upgrade",
+  "check": "the profile is made by 1.11.0",
+  "ok": true,
+  "got": "1.11.0"
+ },
+ {
+  "case": "upgrade",
+  "check": "old screen",
+  "ok": null,
+  "got": {
+   "queue": [
+    "QA2965-TAIL"
+   ],
+   "box": "QA2965-RETRY",
+   "held": true,
+   "running": false
+  }
+ },
+ {
+  "case": "upgrade",
+  "check": "old rows",
+  "ok": null,
+  "got": {
+   "projects": [
+    [
+     1,
+     "alpha",
+     "/private/tmp/qa/h/alpha"
+    ]
+   ],
+   "conversations": [
+    [
+     "86355f47-266a-4b53-bb7c-0db81f7ae195",
+     "QA2965-FIRST",
+     1,
+     "QA2965-RETRY"
+    ],
+    [
+     "ddd9ef7f-fbbb-4b01-b92f-2442fa793d87",
+     "QA2965-HELLO keep this history",
+     1,
+     ""
+    ]
+   ],
+   "messages": [
+    [
+     "ddd9ef7f-fbbb-4b01-b92f-2442fa793d87",
+     "user",
+     "QA2965-HELLO keep this history"
+    ],
+    [
+     "ddd9ef7f-fbbb-4b01-b92f-2442fa793d87",
+     "assistant",
+     "QA fixture answer #1 to: QA2965-HELLO keep this history"
+    ],
+    [
+     "86355f47-266a-4b53-bb7c-0db81f7ae195",
+     "user",
+     "QA2965-FIRST"
+    ],
+    [
+     "86355f47-266a-4b53-bb7c-0db81f7ae195",
+     "assistant",
+     "Claude Code turn failed: QA fixture: simulated failure"
+    ]
+   ],
+   "held_queues": [
+    [
+     "86355f47-266a-4b53-bb7c-0db81f7ae195",
+     [
+      "QA2965-TAIL"
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "case": "upgrade",
+  "check": "1.11.0 leaves a held queue and a draft to carry over",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "upgrade",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "upgrade",
+  "check": "the quit of 1.11.0 keeps the rows",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "upgrade",
+  "check": "installed 1.12.1",
+  "ok": null,
+  "got": {
+   "version": "1.12.1",
+   "copied by": "Finder",
+   "replaced an installed app": true,
+   "quarantine": "0083;6b2a4724;Safari;8D3B0E52-0000-4000-8000-001797932836"
+  }
+ },
+ {
+  "case": "upgrade",
+  "check": "the update replaces the installed app",
+  "ok": true,
+  "got": "1.12.1"
+ },
+ {
+  "case": "upgrade",
+  "check": "the update keeps projects",
+  "ok": true,
+  "got": [
+   [
+    1,
+    "alpha",
+    "/private/tmp/qa/h/alpha"
+   ]
+  ]
+ },
+ {
+  "case": "upgrade",
+  "check": "the update keeps conversations",
+  "ok": true,
+  "got": [
+   [
+    "86355f47-266a-4b53-bb7c-0db81f7ae195",
+    "QA2965-FIRST",
+    1,
+    "QA2965-RETRY"
+   ],
+   [
+    "ddd9ef7f-fbbb-4b01-b92f-2442fa793d87",
+    "QA2965-HELLO keep this history",
+    1,
+    ""
+   ]
+  ]
+ },
+ {
+  "case": "upgrade",
+  "check": "the update keeps messages",
+  "ok": true,
+  "got": [
+   [
+    "ddd9ef7f-fbbb-4b01-b92f-2442fa793d87",
+    "user",
+    "QA2965-HELLO keep this history"
+   ],
+   [
+    "ddd9ef7f-fbbb-4b01-b92f-2442fa793d87",
+    "assistant",
+    "QA fixture answer #1 to: QA2965-HELLO keep this history"
+   ],
+   [
+    "86355f47-266a-4b53-bb7c-0db81f7ae195",
+    "user",
+    "QA2965-FIRST"
+   ],
+   [
+    "86355f47-266a-4b53-bb7c-0db81f7ae195",
+    "assistant",
+    "Claude Code turn failed: QA fixture: simulated failure"
+   ]
+  ]
+ },
+ {
+  "case": "upgrade",
+  "check": "the update keeps held_queues",
+  "ok": true,
+  "got": [
+   [
+    "86355f47-266a-4b53-bb7c-0db81f7ae195",
+    [
+     "QA2965-TAIL"
+    ]
+   ]
+  ]
+ },
+ {
+  "case": "upgrade",
+  "check": "integrity_check",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "upgrade",
+  "check": "no automatic send after the update",
+  "ok": true,
+  "got": []
+ },
+ {
+  "case": "upgrade",
+  "check": "1.12.1 shows the same queue and draft",
+  "ok": true,
+  "got": {
+   "old": {
+    "queue": [
+     "QA2965-TAIL"
+    ],
+    "box": "QA2965-RETRY",
+    "held": true,
+    "running": false
+   },
+   "new": {
+    "queue": [
+     "QA2965-TAIL"
+    ],
+    "box": "QA2965-RETRY",
+    "held": true,
+    "running": false
+   }
+  }
+ },
+ {
+  "case": "upgrade",
+  "check": "1.12.1 shows the project and the same tabs",
+  "ok": true,
+  "got": {
+   "old": [
+    "QA2965-HELLO keep this history",
+    "QA2965-FIRST"
+   ],
+   "new": [
+    "QA2965-HELLO keep this history",
+    "QA2965-FIRST"
+   ]
+  }
+ },
+ {
+  "case": "upgrade",
+  "check": "Settings shows version 1.12.1",
+  "ok": true,
+  "got": {
+   "opened with": "command palette",
+   "line": "Current version \nCurrent"
+  }
+ },
+ {
+  "case": "upgrade",
+  "check": "tab of the held queue",
+  "ok": null,
+  "got": [
+   "QA2965-FIRST",
+   "QA2965-FIRST",
+   "1"
+  ]
+ },
+ {
+  "case": "upgrade",
+  "check": "1.12.1 shows the old message and its answer",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "upgrade",
+  "check": "Retry after the update: the next Send reaches the CLI once each and in order",
+  "ok": true,
+  "got": {
+   "got": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "want": [
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ]
+  }
+ },
+ {
+  "case": "upgrade",
+  "check": "Retry after the update: history holds each message once, the queue and the draft are empty",
+  "ok": true,
+  "got": {
+   "history": [
+    "QA2965-FIRST",
+    "QA2965-RETRY",
+    "QA2965-TAIL"
+   ],
+   "queue": [],
+   "draft": ""
+  }
+ },
+ {
+  "case": "upgrade",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "upgrade",
+  "check": "a second start changes nothing",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "upgrade",
+  "check": "update: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "upgrade",
+  "check": "accessibility press on a tab (not a gate)",
+  "ok": null,
+  "got": {
+   "tabs before": [
+    "QA2965-HELLO keep this history",
+    "QA2965-FIRST"
+   ],
+   "after": [
+    "QA2965-FIRST"
+   ],
+   "conversations before": [
+    [
+     "86355f47-266a-4b53-bb7c-0db81f7ae195",
+     "QA2965-FIRST",
+     null
+    ],
+    [
+     "ddd9ef7f-fbbb-4b01-b92f-2442fa793d87",
+     "QA2965-HELLO keep this history",
+     null
+    ]
+   ],
+   "after the press": [
+    [
+     "86355f47-266a-4b53-bb7c-0db81f7ae195",
+     "QA2965-FIRST",
+     null
+    ],
+    [
+     "ddd9ef7f-fbbb-4b01-b92f-2442fa793d87",
+     "QA2965-HELLO keep this history",
+     null
+    ]
+   ],
+   "messages kept": 8
+  }
+ },
+ {
+  "case": "upgrade",
+  "check": "Command-Q ends the app",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "upgrade",
+  "check": "no crash report of Halv",
+  "ok": true,
+  "got": []
+ }
+]

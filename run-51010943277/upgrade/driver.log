@@ -1,0 +1,80 @@
+[09:44:54] INFO installed 1.11.0 | {"version": "1.11.0", "copied by": "Finder", "replaced an installed app": false, "quarantine": "0083;6b2a4689;Safari;8D3B0E52-0000-4000-8000-001797932681"}
+[09:44:54] PASS the profile is made by 1.11.0 | "1.11.0"
+[09:45:56] open: 124 timeout
+[09:45:57] Gatekeeper prompt answered: pressed Open | button | Open in CoreServicesUIAgent
+[09:46:06] start pid 1849 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/EBD6A4F1-17CA-42FD-B8BE-923D9B27595D/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: True
+[09:46:07] press AXButton | Choose my first task → | 0
+[09:46:09] press AXButton | No thanks | 0
+[09:46:10] press AXButton | I'll start with my own question | 0
+[09:46:11] press AXButton | New project | 0
+[09:46:24] press AXButton | Open | 0
+[09:46:28] project added: True
+[09:46:28] press AXButton | Text conversation Choose the agent and model as you write | 0
+[09:46:41] press AXPopUpButton | New tab | 0
+[09:46:42] press AXMenuItem | Text conversation | 0
+[09:47:05] composer after the failure {'queue': ['QA2965-TAIL'], 'box': 'QA2965-FIRST', 'held': True, 'running': False}
+[09:47:14] INFO old screen | {"queue": ["QA2965-TAIL"], "box": "QA2965-RETRY", "held": true, "running": false}
+[09:47:14] INFO old rows | {"projects": [[1, "alpha", "/private/tmp/qa/h/alpha"]], "conversations": [["86355f47-266a-4b53-bb7c-0db81f7ae195", "QA2965-FIRST", 1, "QA2965-RETRY"], ["ddd9ef7f-fbbb-4b01-b92f-2442fa793d87", "QA2965-HELLO keep this history", 1, ""]], "messages": [["ddd9ef7f-fbbb-4b01-b92f-2442fa793d87", "user", "QA2965-HELLO keep this history"], ["ddd9ef7f-fbbb-4b01-b92f-2442fa793d87", "assistant", "QA fixture answer #1 to: QA2965-HELLO keep this history"], ["86355f47-266a-4b53-bb7c-0db81f7ae195", "user", "QA2965-FIRST"], ["86355f47-266a-4b53-bb7c-0db81f7ae195", "assistant", "Claude Code turn failed: QA fixture: simulated failure"]], "held_queues": [["86355f47-266a-4b53-bb7c-0db81f7ae195", ["QA2965-TAIL"]]]}
+[09:47:14] PASS 1.11.0 leaves a held queue and a draft to carry over | ""
+[09:47:15] PASS Command-Q ends the app | ""
+[09:47:16] PASS the quit of 1.11.0 keeps the rows | ""
+[09:47:26] INFO installed 1.12.1 | {"version": "1.12.1", "copied by": "Finder", "replaced an installed app": true, "quarantine": "0083;6b2a4724;Safari;8D3B0E52-0000-4000-8000-001797932836"}
+[09:47:26] PASS the update replaces the installed app | "1.12.1"
+[09:48:26] open: 124 timeout
+[09:48:27] Gatekeeper prompt answered: pressed Open | button | Open in CoreServicesUIAgent
+[09:48:36] first start of 1.12.1 pid 5169 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/C703AB50-84A2-4DC4-B3BE-294F65ECB9A3/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: True
+[09:48:45] PASS the update keeps projects | [[1, "alpha", "/private/tmp/qa/h/alpha"]]
+[09:48:45] PASS the update keeps conversations | [["86355f47-266a-4b53-bb7c-0db81f7ae195", "QA2965-FIRST", 1, "QA2965-RETRY"], ["ddd9ef7f-fbbb-4b01-b92f-2442fa793d87", "QA2965-HELLO keep this history", 1, ""]]
+[09:48:45] PASS the update keeps messages | [["ddd9ef7f-fbbb-4b01-b92f-2442fa793d87", "user", "QA2965-HELLO keep this history"], ["ddd9ef7f-fbbb-4b01-b92f-2442fa793d87", "assistant", "QA fixture answer #1 to: QA2965-HELLO keep this history"], ["86355f47-266a-4b53-bb7c-0db81f7ae195", "user", "QA2965-FIRST"], ["86355f47-266a-4b53-bb7c-0db81f7ae195", "assistant", "Claude Code turn failed: QA fixture: simulated failure"]]
+[09:48:45] PASS the update keeps held_queues | [["86355f47-266a-4b53-bb7c-0db81f7ae195", ["QA2965-TAIL"]]]
+[09:48:45] PASS integrity_check | ""
+[09:48:45] PASS no automatic send after the update | []
+[09:48:45] PASS 1.12.1 shows the same queue and draft | {"old": {"queue": ["QA2965-TAIL"], "box": "QA2965-RETRY", "held": true, "running": false}, "new": {"queue": ["QA2965-TAIL"], "box": "QA2965-RETRY", "held": true, "running": false}}
+[09:48:45] PASS 1.12.1 shows the project and the same tabs | {"old": ["QA2965-HELLO keep this history", "QA2965-FIRST"], "new": ["QA2965-HELLO keep this history", "QA2965-FIRST"]}
+[09:48:48] press AXButton | Commands | 0
+[09:48:55] press AXButton | System App updates, the proxy, and savings data. | 0
+[09:48:58] PASS Settings shows version 1.12.1 | {"opened with": "command palette", "line": "Current version \nCurrent"}
+[09:49:01] INFO tab of the held queue | ["QA2965-FIRST", "QA2965-FIRST", "1"]
+[09:49:05] PASS 1.12.1 shows the old message and its answer | ""
+[09:49:19] PASS Retry after the update: the next Send reaches the CLI once each and in order | {"got": ["QA2965-RETRY", "QA2965-TAIL"], "want": ["QA2965-RETRY", "QA2965-TAIL"]}
+[09:49:19] PASS Retry after the update: history holds each message once, the queue and the draft are empty | {"history": ["QA2965-FIRST", "QA2965-RETRY", "QA2965-TAIL"], "queue": [], "draft": ""}
+[09:49:20] PASS Command-Q ends the app | ""
+[09:49:22] open: 0 
+[09:49:31] second start pid 8010 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/C703AB50-84A2-4DC4-B3BE-294F65ECB9A3/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: False
+[09:49:40] PASS a second start changes nothing | ""
+[09:49:40] PASS update: the app is still running | ""
+[09:49:40] press AXRadioButton | QA2965-HELLO keep this history | 0
+[09:49:45] INFO accessibility press on a tab (not a gate) | {"tabs before": ["QA2965-HELLO keep this history", "QA2965-FIRST"], "after": ["QA2965-FIRST"], "conversations before": [["86355f47-266a-4b53-bb7c-0db81f7ae195", "QA2965-FIRST", null], ["ddd9ef7f-fbbb-4b01-b92f-2442fa793d87", "QA2965-HELLO keep this history", null]], "after the press": [["86355f47-266a-4b53-bb7c-0db81f7ae195", "QA2965-FIRST", null], ["ddd9ef7f-fbbb-4b01-b92f-2442fa793d87", "QA2965-HELLO keep this history", null]], "messages kept": 8}
+[09:49:46] PASS Command-Q ends the app | ""
+[09:49:51] PASS no crash report of Halv | []
+
+SUMMARY upgrade
+  INFO installed 1.11.0
+  PASS the profile is made by 1.11.0
+  INFO old screen
+  INFO old rows
+  PASS 1.11.0 leaves a held queue and a draft to carry over
+  PASS Command-Q ends the app
+  PASS the quit of 1.11.0 keeps the rows
+  INFO installed 1.12.1
+  PASS the update replaces the installed app
+  PASS the update keeps projects
+  PASS the update keeps conversations
+  PASS the update keeps messages
+  PASS the update keeps held_queues
+  PASS integrity_check
+  PASS no automatic send after the update
+  PASS 1.12.1 shows the same queue and draft
+  PASS 1.12.1 shows the project and the same tabs
+  PASS Settings shows version 1.12.1
+  INFO tab of the held queue
+  PASS 1.12.1 shows the old message and its answer
+  PASS Retry after the update: the next Send reaches the CLI once each and in order
+  PASS Retry after the update: history holds each message once, the queue and the draft are empty
+  PASS Command-Q ends the app
+  PASS a second start changes nothing
+  PASS update: the app is still running
+  INFO accessibility press on a tab (not a gate)
+  PASS Command-Q ends the app
+  PASS no crash report of Halv
+RESULT upgrade: 22 pass, 0 fail
