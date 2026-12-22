@@ -36,7 +36,7 @@ def dialog(a):
 
 
 def keys():
-    a = cases.make("keys", [], ""); a.start(); cases.ready(a); window(); time.sleep(.5)
+    a = cases.make("keys", [], "QA421-LONG please"); a.start(); cases.ready(a); window(); time.sleep(.5)
     report(a); dialog(a); switcher(a); a.kill()
 
 

@@ -30,6 +30,9 @@ jobs:
           - build: old
             sha: ccecd4c4631b71e725df02bd1195344f740b8c2d
             version: 1.12.0
+          - build: head
+            sha: fe3d8770a34076bf0e5949c42b220faceaba76a2
+            version: 1.12.0
     steps:
       - name: Checkout the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,6 +108,8 @@ jobs:
         include:
           - { suite: keys, build: old, plan: keys.py }
           - { suite: focus, build: old, plan: focus.py }
+          - { suite: keys, build: head, plan: keys.py }
+          - { suite: focus, build: head, plan: focus.py }
     steps:
       - name: Checkout the QA scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

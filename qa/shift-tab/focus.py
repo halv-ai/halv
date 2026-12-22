@@ -31,6 +31,7 @@ def walk(a, label, how):
     for i in range(1, PRESSES + 1):
         tab(a, how); time.sleep(.35); w = a.js(WHERE); seen.append(dict(w or {"visible": None}, press=i))
         if i in (3, PRESSES): a.shot("%s-%d" % (label, i))
+    say("ACTIVE", json.dumps(a.js("const e=document.activeElement;return [document.hasFocus(),e.tagName,e.getAttribute('aria-label')||(e.innerText||'').slice(0,40)]")))
     for x in seen: say("  ", json.dumps(x))
     t = a.js("return window.__qa.t"); json.dump(t, open(a.out + "/trace-%s.json" % label, "w")); say("TRACE", json.dumps(t[:70]))
     inside = [x for x in seen if x["visible"] is not None]; off = [x["press"] for x in inside if not x["visible"]]
