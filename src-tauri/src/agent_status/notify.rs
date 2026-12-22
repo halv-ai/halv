@@ -229,29 +229,15 @@ fn deliver(
             trace.as_deref(),
             NotificationPermissionState::Unknown,
         );
-        let slot = WAITERS.try_acquire();
-        let handle = match notify_rust::Notification::new()
-            .summary(&title)
-            .body(&body)
-            .action("default", "default")
-            .show()
-        {
-            Ok(handle) => handle,
-            Err(error) => {
-                eprintln!("agent status: could not show a notification: {error}");
-                return;
-            }
-        };
-        if slot.is_none() {
-            // Dropping the handle sends the banner without a click wait.
-            return;
-        }
-        handle.wait_for_action(|action| {
-            if action == "default" {
-                clicked(&app, session_id);
-            }
+        let shown = zbus::block_on(async {
+            let connection = zbus::Connection::session().await?;
+            super::linux_banner::show(&connection, &WAITERS, &title, &body).await
         });
-        drop(slot);
+        match shown {
+            Ok(true) => clicked(&app, session_id),
+            Ok(false) => {}
+            Err(error) => eprintln!("agent status: could not show a notification: {error}"),
+        }
     });
 }
 

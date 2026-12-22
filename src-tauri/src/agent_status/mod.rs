@@ -17,6 +17,8 @@
 
 mod hooks;
 mod launch;
+#[cfg(all(desktop, not(windows), not(target_os = "macos")))]
+mod linux_banner;
 mod machine;
 pub(crate) mod notify;
 mod osc;
