@@ -341,13 +341,44 @@ export function defaultShortcut(
     : definition.defaultBindingOther ?? definition.defaultBinding;
 }
 
+const LEGACY_SHIFT_TAB = /\+shift\+unidentified$/;
+
+function isLinuxPlatform(platform?: string) {
+  return /linux/i.test(
+    platform ?? (typeof navigator === "undefined" ? "" : navigator.platform),
+  );
+}
+
+/** The saved chord of an action. Halv 1.12.1 and older on Linux saved
+ *  Shift+Tab as "shift+unidentified", the key name that WebKitGTK gives it.
+ *  An action that has the same chord with "tab" keeps it, because that
+ *  recording is newer. The old one is then unassigned. */
+function savedShortcut(
+  id: string,
+  overrides: KeyboardShortcutOverrides,
+  platform?: string,
+): string | undefined {
+  const saved = overrides[id];
+  if (saved === undefined || !LEGACY_SHIFT_TAB.test(saved) || !isLinuxPlatform(platform)) {
+    return saved;
+  }
+  const binding = saved.replace(LEGACY_SHIFT_TAB, "+shift+tab");
+  const taken = shortcutDefinitions.some(
+    (other) =>
+      other.id !== id &&
+      overrides[other.id] === binding &&
+      !shortcutsMayShareChord(id, other.id),
+  );
+  return taken ? "disabled" : binding;
+}
+
 export function effectiveShortcut(
   id: string,
   overrides: KeyboardShortcutOverrides,
   platform?: string,
 ) {
   const definition = definitionById.get(id);
-  const override = overrides[id];
+  const override = savedShortcut(id, overrides, platform);
   // An override that takes a terminal chord does not apply. The chord stays
   // with the terminal. Neither does a bare function key on an action that
   // needs a modifier: F1 to F12 alone would otherwise reach the app from
@@ -529,7 +560,10 @@ export function shortcutFromKeyboardEvent(
   ) {
     return null;
   }
-  return [...modifiers, key].join("+");
+  const binding = [...modifiers, key].join("+");
+  // Another key without a name must not become Shift+Tab (`savedShortcut`).
+  if (LEGACY_SHIFT_TAB.test(binding) && isLinuxPlatform(platform)) return null;
+  return binding;
 }
 
 export function shortcutMatchesEvent(
@@ -559,6 +593,18 @@ export function shortcutMatchesEvent(
     event.ctrlKey === expectedCtrl &&
     event.altKey === expectedAlt &&
     event.shiftKey === expectedShift
+  );
+}
+
+/** True when the chord of the event belongs to one of the actions. */
+export function shortcutIsAssigned(
+  event: KeyboardEventLike,
+  overrides: KeyboardShortcutOverrides,
+  platform?: string,
+  definitions: readonly ShortcutDefinition[] = shortcutDefinitions,
+) {
+  return definitions.some((definition) =>
+    shortcutMatchesEvent(event, effectiveShortcut(definition.id, overrides, platform), platform),
   );
 }
 

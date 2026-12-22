@@ -951,6 +951,9 @@ export class FixtureTransport implements Transport {
     this.preferences.analyticsConsentVersion = consent.version;
     this.preferences.analyticsConsentAsked = consent.asked;
     this.downloadId = harnessDownloadId(search?.get("download") ?? null);
+    // ?shortcuts= gives the saved keyboard shortcuts as JSON.
+    const shortcuts = search?.get("shortcuts");
+    if (shortcuts) this.preferences.keyboardShortcuts = JSON.parse(shortcuts) as Record<string, string>;
     // ?briefs=unset|allowed|declined selects the task brief answer for QA.
     this.preferences.briefSharing = harnessBriefSharing(
       state.scenario,

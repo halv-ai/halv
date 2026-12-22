@@ -11,6 +11,7 @@ import {
   shortcutConflict,
   shortcutDefinitions,
   shortcutFromKeyboardEvent,
+  shortcutIsAssigned,
   shortcutMatchesEvent,
   shortcutsOverlap,
 } from "../src/shortcuts.ts";
@@ -311,4 +312,62 @@ test("Shift+Tab matches and records its chord with the WebKitGTK key name", () =
   assert.equal(shortcutMatchesEvent({ ...event, shiftKey: false }, "ctrl+tab", "Linux x86_64"), true);
   assert.equal(shortcutFromKeyboardEvent(event, "Linux x86_64"), "mod+shift+tab");
   assert.equal(shortcutMatchesEvent({ ...event, code: "KeyJ" }, "ctrl+shift+tab", "Linux x86_64"), false);
+});
+
+test("a Shift+Tab shortcut that an older Linux version saved still works", () => {
+  const linux = "Linux x86_64";
+  const event = keyEvent("Unidentified", { code: "Tab", ctrlKey: true, shiftKey: true });
+  const overrides = { "application.settings": "mod+shift+unidentified" };
+  const binding = effectiveShortcut("application.settings", overrides, linux);
+  assert.equal(shortcutMatchesEvent(event, binding, linux), true);
+  assert.equal(formatShortcut(binding, linux), "Ctrl+Shift+Tab");
+  assert.equal(shortcutConflict("task.new", "mod+shift+tab", overrides, linux)?.id, "application.settings");
+  assert.equal(
+    effectiveShortcut("application.settings", { "application.settings": "mod+alt+shift+unidentified" }, linux),
+    "mod+alt+shift+tab",
+  );
+});
+
+test("other saved shortcuts do not become Shift+Tab", () => {
+  const read = (binding: string, platform: string) =>
+    effectiveShortcut("application.settings", { "application.settings": binding }, platform);
+  for (const binding of ["mod+unidentified", "mod+alt+unidentified", "mod+shift+y", "mod+tab", "disabled"]) {
+    assert.equal(read(binding, "Linux x86_64"), binding);
+  }
+  // Only WebKitGTK gives Shift+Tab this name.
+  for (const platform of ["MacIntel", "Win32"]) {
+    assert.equal(read("mod+shift+unidentified", platform), "mod+shift+unidentified");
+  }
+  // A new recording of another key without a name must not become Shift+Tab.
+  const unnamed = keyEvent("Unidentified", { code: "", ctrlKey: true, shiftKey: true });
+  assert.equal(shortcutFromKeyboardEvent(unnamed, "Linux x86_64"), null);
+  assert.equal(shortcutFromKeyboardEvent(unnamed, "Win32"), "mod+shift+unidentified");
+});
+
+test("a new Shift+Tab shortcut wins over the one that an older Linux version saved", () => {
+  const linux = "Linux x86_64";
+  const overrides = {
+    "application.settings": "mod+shift+unidentified",
+    "task.new": "mod+shift+tab",
+  };
+  assert.equal(effectiveShortcut("task.new", overrides, linux), "mod+shift+tab");
+  assert.equal(effectiveShortcut("application.settings", overrides, linux), "disabled");
+  assert.equal(findShortcutConflict(overrides, linux), null);
+  // Two actions that can share a chord both keep it.
+  const shared = {
+    "workspace.previous_terminal_tab": "mod+shift+unidentified",
+    "task.previous": "mod+shift+tab",
+  };
+  assert.equal(effectiveShortcut("workspace.previous_terminal_tab", shared, linux), "mod+shift+tab");
+  assert.equal(effectiveShortcut("task.previous", shared, linux), "mod+shift+tab");
+});
+
+test("the tab switcher knows when an action has Ctrl+Shift+Tab", () => {
+  const event = keyEvent("Tab", { code: "Tab", ctrlKey: true, shiftKey: true });
+  for (const platform of ["MacIntel", "Win32", "Linux x86_64"]) {
+    assert.equal(shortcutIsAssigned(event, {}, platform), false, platform);
+  }
+  const overrides = { "application.settings": "mod+shift+tab" };
+  assert.equal(shortcutIsAssigned(event, overrides, "Win32"), true);
+  assert.equal(shortcutIsAssigned(event, overrides, "MacIntel"), false);
 });
