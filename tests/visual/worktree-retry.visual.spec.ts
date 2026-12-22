@@ -4,6 +4,7 @@ import { activeTab, openWorkspaceTabs, strip, treeRow } from "./workspaceTabsPro
 const BUSY = "workspace is busy in another conversation";
 const PROMPT = "Fixture prompt for a new worktree";
 const REFUSAL = "Fixture: storage did not accept the message";
+const OTHER_DRAFT = "Fixture draft in another conversation";
 const REPLY_ERROR = "Fixture: no credential for this model";
 
 const composer = (page: Page) => page.getByRole("textbox", { name: "Message" });
@@ -48,6 +49,47 @@ async function sendAndRunInNewWorktree(page: Page) {
   await page.locator('[data-message-action="run-in-new-worktree"]').click();
   await expect.poll(async () => (await sent(page)).length).toBe(2);
 }
+
+/** The workspace of each stored message that has the text of the retry. */
+async function promptWorkspaces(page: Page) {
+  return page.evaluate(async (text) => {
+    const ipcPath = "/src/ipc.ts";
+    const { ipc } = (await import(ipcPath)) as typeof import("../../src/ipc");
+    const found: Array<string | null | undefined> = [];
+    for (const { id, workspaceId } of await ipc.storage.listConversations()) {
+      const messages = await ipc.storage.getMessages({ conversationId: id });
+      for (const message of messages) if (message.content === text) found.push(workspaceId);
+    }
+    return found;
+  }, PROMPT);
+}
+
+type SlowRead = "overview" | "list";
+type SlowReadProbe = { waiting: number; release: () => void };
+
+/** Each call of this read waits for finishSlowRead. */
+async function slowDownRead(page: Page, read: SlowRead) {
+  await page.evaluate(async (read) => {
+    const ipcPath = "/src/ipc.ts";
+    const { ipc } = (await import(ipcPath)) as typeof import("../../src/ipc");
+    const probe: SlowReadProbe = { waiting: 0, release: () => {} };
+    Object.assign(window, { slowReadProbe: probe });
+    const gate = new Promise<void>((resolve) => { probe.release = resolve; });
+    const hold = async () => {
+      probe.waiting += 1;
+      await gate;
+    };
+    const { overview, list } = ipc.workspace;
+    if (read === "overview") ipc.workspace.overview = () => hold().then(() => overview());
+    else ipc.workspace.list = (request) => hold().then(() => list(request));
+  }, read);
+}
+
+const waitingReads = (page: Page) =>
+  page.evaluate(() => (window as unknown as { slowReadProbe: SlowReadProbe }).slowReadProbe.waiting);
+
+const finishSlowRead = (page: Page) =>
+  page.evaluate(() => (window as unknown as { slowReadProbe: SlowReadProbe }).slowReadProbe.release());
 
 async function expectWorktreeStrip(page: Page) {
   await expect(strip(page).getByRole("tablist", { name: /^Tabs in Worktree / })).toBeVisible();
@@ -127,3 +169,54 @@ test("a retry that storage refuses puts the text back in the empty conversation"
   await expect(composer(page)).toHaveValue(PROMPT);
   await expectWorktreeStrip(page);
 });
+
+for (const source of ["with messages", "without messages"] as const) {
+  for (const read of ["overview", "list"] as const) {
+    test(`a retry from a conversation ${source} leaves another conversation on screen after a slow workspace ${read}`, async ({ page }) => {
+      const tab = (key: string) => strip(page).locator(`.workspace-tab[data-workspace-tab-key="${key}"]`);
+      await openTextConversation(page);
+      await composer(page).fill(OTHER_DRAFT);
+      await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", /^conversation:/);
+      const other = String(await activeTab(page).getAttribute("data-workspace-tab-key"));
+      await page.getByRole("button", { name: "New tab" }).click();
+      await page.getByRole("menuitem", { name: "Text conversation" }).click();
+      await expect(activeTab(page)).not.toHaveAttribute("data-workspace-tab-key", other);
+      await expect(composer(page)).toHaveValue("");
+      if (source === "with messages") {
+        await composer(page).fill("Fixture first message");
+        await composer(page).press("Enter");
+        await expect(page.getByRole("button", { name: "Regenerate", exact: true })).toBeEnabled();
+      }
+
+      await refuseFirstSend(page, null);
+      await composer(page).fill(PROMPT);
+      await composer(page).press("Enter");
+      const retry = page.locator('[data-message-action="run-in-new-worktree"]');
+      await expect(retry).toBeVisible();
+      await slowDownRead(page, read);
+      await retry.click();
+      await expect.poll(() => waitingReads(page)).toBeGreaterThan(0);
+
+      await tab(other).click();
+      await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", other);
+      await expect(composer(page)).toHaveValue(OTHER_DRAFT);
+      await finishSlowRead(page);
+      await expect.poll(async () => (await sent(page)).length).toBe(2);
+      const [first, second] = await sent(page);
+      expect(second).toBe(source === "with messages" ? null : first);
+
+      const expectOtherConversation = async () => {
+        await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", other);
+        await expect(composer(page)).toHaveValue(OTHER_DRAFT);
+        await expect(prompt(page)).toHaveCount(0);
+      };
+      await expectOtherConversation();
+      await release(page);
+      await expect.poll(() => promptWorkspaces(page)).toEqual([
+        expect.stringMatching(/^audit-wt-[0-9a-f]{8}$/),
+      ]);
+      await expectOtherConversation();
+      expect(await sent(page)).toHaveLength(2);
+    });
+  }
+}

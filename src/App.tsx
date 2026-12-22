@@ -660,6 +660,8 @@ type SendMessageOptions = {
   pinnedWorkflowMode?: WorkflowMode;
   /** The composer text of a queued message, for a failed first send to keep. */
   editableText?: string;
+  /** The user left the view of this new conversation. The send does not touch the screen. */
+  background?: boolean;
 };
 
 type WorkspaceBusyRetryRequest = {
@@ -6339,10 +6341,13 @@ function App() {
     // loadProjects reads only setters and refs.
   }, [featureFlags.projectTree, projects, projectsLoaded]);
 
+  // A slow read must not change the workspace of a newer view.
+  const workspacesReadRef = useRef(0);
   async function loadWorkspaces(
     projectId: number | null,
     conversationId: string | null,
   ) {
+    const read = ++workspacesReadRef.current;
     if (projectId == null) {
       setWorkspaces([]);
       setSelectedWorkspaceId(null);
@@ -6357,6 +6362,7 @@ function App() {
             })
           : Promise.resolve(null),
       ]);
+      if (read !== workspacesReadRef.current) return rows;
       setWorkspaces(rows);
       const pending = pendingWorkspaceSelectionRef.current;
       const pendingId =
@@ -6380,6 +6386,7 @@ function App() {
       setWorkspaceError(null);
       return rows;
     } catch (error) {
+      if (read !== workspacesReadRef.current) return [];
       setWorkspaces([]);
       setSelectedWorkspaceId(null);
       setWorkspaceError(errorMessage(error));
@@ -9126,7 +9133,7 @@ function App() {
     const retryQueue = startingConversationId && retryItem
       ? withMessageAfterFailedFirst(queuedRef.current, startingConversationId, retryItem)
       : null;
-    const chatErrorVisit = conversationTargetForNewInput() === startingConversationId
+    const chatErrorVisit = !options.background && conversationTargetForNewInput() === startingConversationId
       ? currentChatVisit() : undefined;
     const reportChatError = (message: string | null) => publishChatError(chatErrorVisit, message);
     if (startingConversationId && retryQueue && retryItem) {
@@ -9269,8 +9276,8 @@ function App() {
             effort: conversationDefaultsRef.current.effort,
           }
         : {
-            model: selectedModelRef.current,
-            effort: selectedEffortRef.current,
+            model: options.background ? conversationDefaultsRef.current.model : selectedModelRef.current,
+            effort: options.background ? conversationDefaultsRef.current.effort : selectedEffortRef.current,
           };
     const handoff = options.handoff ?? null;
     let requestModelSelection = handoff?.modelId ?? requestSettings.model;
@@ -9393,7 +9400,9 @@ function App() {
       : "";
     if (options.clearComposerDraft) {
       clearComposerDraftLocally(startingConversationId);
-      if (options.referenceIds?.length) setReferenceIds([]);
+      if (options.referenceIds?.length && currentConversationIdRef.current === startingConversationId) {
+        setReferenceIds([]);
+      }
     }
     const requestSessionMode = handoff || subscriptionOnly
       ? "gui"
@@ -9449,7 +9458,8 @@ function App() {
           requestProject?.trustLevel ?? null,
         ),
       });
-      if (terminalDelivery === "failed" && options.clearComposerDraft && options.referenceIds?.length) {
+      if (terminalDelivery === "failed" && options.clearComposerDraft && options.referenceIds?.length &&
+          currentConversationIdRef.current === startingConversationId) {
         setReferenceIds(options.referenceIds);
       }
       if (terminalDelivery === "sent") queuedAdmission?.accept();
@@ -9460,7 +9470,7 @@ function App() {
       startingConversationId === null
         ? {
             conversationId: null,
-            freshViewRequested: false,
+            freshViewRequested: options.background === true,
             cancelDispatched: false,
             navigationGeneration: turnNavigationGeneration,
             knownConversationIds: new Set(
@@ -9568,8 +9578,7 @@ function App() {
     // Keep the source transcript state and retry action until dispatch.
     if (!handoffStop) prepareTranscript();
     const optimisticConversationVisible =
-      currentConversationIdRef.current === startingConversationId ||
-      (startingConversationId === null && currentConversationIdRef.current === null);
+      !options.background && currentConversationIdRef.current === startingConversationId;
     const optimisticMessageId = `local-${handoffStop?.requestId ?? Date.now()}`;
     if (optimisticConversationVisible) {
       setMessages((current) => [
@@ -9770,9 +9779,11 @@ function App() {
       }
       // The transcript has the message, so the composer and the queue must not
       // offer it again. After a failed read the text stays available.
+      const storedText = inputRoute.kind === "shell" ? `!${inputRoute.command}` : trimmedText;
       const firstMessageStored = firstSendFailed && startingConversationId !== null &&
         (await ipc.storage.getMessages({ conversationId: startingConversationId }).catch(() => []))
-          .some((stored) => stored.role === "user");
+          .some((stored) => stored.role === "user" && stored.content === storedText &&
+            Date.parse(stored.createdAt) >= requestStartedAt);
       const rejection = handoff?.automatic && handoffDispatched ? parsePreSubmitRejection(error) : null;
       if (handoff) {
         handoff.outcome.failed = true;
@@ -12188,11 +12199,14 @@ function App() {
       setChatError(t("A workspace operation is already in progress."));
       return;
     }
+    const forgetRetry = () => {
+      if (workspaceBusyRetryRef.current === retry) workspaceBusyRetryRef.current = null;
+    };
     const queuedRetry = () => {
       if (!retry.queuedMessageId) return null;
       const item = queuedRef.current.find((entry) => entry.id === retry.queuedMessageId);
       if (item && !queuedAdmissionsRef.current.has(item.id)) return item;
-      workspaceBusyRetryRef.current = null;
+      forgetRetry();
       throw new Error(t("The failed message is no longer available to retry."));
     };
     // The tab strip must know the new worktree before a tab opens in it. The
@@ -12201,6 +12215,11 @@ function App() {
       if (!featureFlagStore.getSnapshot().workspaceTabs) return;
       await refreshWorkspaceOverview().catch(() => undefined);
     };
+    const visit = currentChatVisit();
+    // Without tabs, the chat on screen changes only after the messages of the
+    // other conversation load.
+    const userStayed = () => currentChatVisit() === visit &&
+      conversationTargetForNewInput() === currentConversationIdRef.current;
     setWorkspaceBusy(true);
     setWorkspaceError(null);
     setWorkspaceNotice(null);
@@ -12211,7 +12230,11 @@ function App() {
         branch: null,
       });
       if (!workspace) return;
-      const conversationRows = await loadConversations();
+      const [conversationRows] = await Promise.all([
+        loadConversations(),
+        learnNewWorkspace(),
+        userStayed() ? loadWorkspaces(retry.projectId, currentConversationIdRef.current) : null,
+      ]);
       const failedConversation = conversationRows.find(
         (conversation) => conversation.id === retry.conversationId,
       );
@@ -12220,25 +12243,25 @@ function App() {
       }
 
       const queued = queuedRetry();
+      const selectNewWorkspace = () => {
+        selectedWorkspaceIdRef.current = workspace.id;
+        setSelectedWorkspaceId(workspace.id);
+      };
       if (failedConversation.messageCount === 0) {
         await ipc.workspace.bindConversation({
           conversationId: retry.conversationId,
           workspaceId: workspace.id,
         });
-        selectedWorkspaceIdRef.current = workspace.id;
-        setSelectedWorkspaceId(workspace.id);
-        await loadWorkspaces(retry.projectId, retry.conversationId);
-        selectedWorkspaceIdRef.current = workspace.id;
-        setSelectedWorkspaceId(workspace.id);
         const summary = {
           ...failedConversation,
           workspaceId: workspace.id,
           projectRootPath: workspace.rootPath,
         };
+        const show = userStayed() || conversationTargetForNewInput() === retry.conversationId;
+        if (show) selectNewWorkspace();
         upsertConversationSummary(summary);
-        await learnNewWorkspace();
-        await openConversation(retry.conversationId, { summary });
-        workspaceBusyRetryRef.current = null;
+        await openConversation(retry.conversationId, show ? { summary } : { summary, load: false, activate: false });
+        forgetRetry();
         setChatError(null);
         if (queued?.conversationId === retry.conversationId) {
           setQueueHeld(retry.conversationId, false);
@@ -12253,19 +12276,19 @@ function App() {
         return;
       }
 
-      // The message goes out at once, so the composer shows, not the launcher.
-      startNewConversationForProject(selectedProjectIdRef.current, { text: true });
-      selectedWorkspaceIdRef.current = workspace.id;
-      setSelectedWorkspaceId(workspace.id);
-      await loadWorkspaces(retry.projectId, null);
-      selectedWorkspaceIdRef.current = workspace.id;
-      setSelectedWorkspaceId(workspace.id);
-      await learnNewWorkspace();
-      if (featureFlagStore.getSnapshot().workspaceTabs) {
-        navigate(workspaceNavigation(workspace.id, true));
+      const options: SendMessageOptions = { ...retry.options, pinnedWorkspaceId: workspace.id };
+      if (userStayed()) {
+        // The message goes out at once, so the composer shows, not the launcher.
+        startNewConversationForProject(selectedProjectIdRef.current, { text: true });
+        selectNewWorkspace();
+        if (featureFlagStore.getSnapshot().workspaceTabs) {
+          navigate(workspaceNavigation(workspace.id, true));
+        }
+      } else {
+        // The composer on screen belongs to another conversation.
+        Object.assign(options, { background: true, clearComposerDraft: false, pinnedProjectId: retry.projectId });
       }
-      workspaceBusyRetryRef.current = null;
-      const options = { ...retry.options, pinnedWorkspaceId: workspace.id };
+      forgetRetry();
       if (queued) {
         await dispatchQueuedMessage(queued, null, new Set(), { conversationId: null, options });
       } else {
