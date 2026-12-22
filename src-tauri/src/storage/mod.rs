@@ -3730,6 +3730,12 @@ impl Storage {
                 data: STANDARD.encode(&attachment.data),
             })
             .collect::<Vec<_>>();
+        // The app reserves a new conversation with the text of the message as its
+        // draft. The queue of that message is then in another conversation.
+        let reserved_draft = queue_head
+            .as_ref()
+            .filter(|head| head.conversation_id != message.conversation_id)
+            .map(|_| message.content);
         let mut connection = self.connection.lock().expect("storage lock poisoned");
         let transaction = connection.transaction()?;
 
@@ -3777,14 +3783,15 @@ impl Storage {
             "UPDATE conversations
              SET updated_at = ?1,
                  model = COALESCE(?2, model),
-                 draft = CASE WHEN ?4 THEN '' ELSE draft END,
+                 draft = CASE WHEN ?4 OR draft = ?5 THEN '' ELSE draft END,
                  draft_only = 0
              WHERE id = ?3",
             params![
                 created_at,
                 message.model,
                 message.conversation_id,
-                message.role == "user" && queue_head.is_none()
+                message.role == "user" && queue_head.is_none(),
+                reserved_draft,
             ],
         )?;
         transaction.commit()?;
@@ -14549,6 +14556,9 @@ mod tests {
         .to_string();
         let tail = serde_json::json!([{"conversationId": first, "id": "tail", "text": "TAIL"}]);
         storage.set_held_queue(&first, Some(&original)).unwrap();
+        for id in [&first, &worktree] {
+            storage.set_conversation_draft(id, "NEXT", false).unwrap();
+        }
         let send = |head| {
             storage.insert_queued_message(
                 NewMessage {
@@ -14577,6 +14587,8 @@ mod tests {
 
         send("next").unwrap();
         assert_eq!(queue(), tail);
+        assert_eq!(storage.conversation_summary(&worktree).unwrap().draft, "");
+        assert_eq!(storage.conversation_summary(&first).unwrap().draft, "NEXT");
         // A late write from the app does not bring the item back.
         storage.set_held_queue(&first, Some(&original)).unwrap();
         assert_eq!(queue(), tail);
@@ -14618,6 +14630,16 @@ mod tests {
         if let Some(draft) = input["draft"].as_str() {
             storage
                 .save_conversation_draft(id, draft, false, true)
+                .unwrap();
+        }
+        if let Some(reserve) = input.get("reserve") {
+            let reserved = reserve["conversationId"].as_str().unwrap();
+            let draft = reserve["draft"].as_str().unwrap();
+            storage
+                .ensure_conversation(Some(reserved.into()), draft, "model", None)
+                .unwrap();
+            storage
+                .set_conversation_draft(reserved, draft, true)
                 .unwrap();
         }
         if let Some(change) = input.get("change") {
@@ -14662,6 +14684,9 @@ mod tests {
         let state = serde_json::json!({
             "draft": storage.conversation_summary(id).unwrap().draft,
             "draftRevision": storage.conversation_summary(id).unwrap().draft_revision,
+            "drafts": storage.list_conversations().unwrap().into_iter()
+                .map(|row| (row.id, row.draft.into()))
+                .collect::<serde_json::Map<_, _>>(),
             "rows": storage.list_held_queues().unwrap().into_iter().map(|(conversation_id, queue)|
                 serde_json::json!({"conversationId": conversation_id, "queue": queue})
             ).collect::<Vec<_>>()
