@@ -56,6 +56,7 @@ class App:
                 f.write('export PATH="%s:$PATH"\n' % b)
         r = self.home + "/repos/alpha"
         subprocess.run(["git", "init", "-q", "-b", "main", r], check=True)
+        os.makedirs(r + "/src")  # Two folders: the GTK dialog then has no inline completion after "alpha/".
         with open(r + "/README.md", "w") as f: f.write("# alpha\n")
         subprocess.run(["git", "-C", r, "add", "."], check=True)
         subprocess.run(["git", "-C", r, "-c", "user.name=qa", "-c", "user.email=qa@example.invalid", "commit", "-qm", "init"], check=True)
@@ -143,11 +144,10 @@ class App:
         def win(): return subprocess.run(["xdotool", "search", "--name", "Choose a project folder"], capture_output=True, text=True).stdout.split()
         w = self.until(win, 20, "folder dialog")[-1]; time.sleep(1); self.xshot("folder-dialog")
         x = lambda *a: subprocess.run(["xdotool", *a])
-        x("windowactivate", "--sync", w); x("key", "ctrl+l"); time.sleep(.5); x("key", "ctrl+a"); x("type", "--delay", "15", path); time.sleep(1); self.xshot("folder-typed")
-        g = dict(l.split("=") for l in subprocess.run(["xdotool", "getwindowgeometry", "--shell", w], capture_output=True, text=True).stdout.split())
-        for _ in range(4):  # Delete removes the inline completion. Then the Open button takes the typed path.
-            x("key", "End"); x("key", "ctrl+a"); x("type", "--delay", "15", path); time.sleep(.5); x("key", "Delete"); time.sleep(.5)
-            x("mousemove", "--window", w, str(int(g["WIDTH"]) - 50), str(int(g["HEIGHT"]) - 28)); time.sleep(.3); x("click", "1"); time.sleep(2)
+        x("windowactivate", "--sync", w); x("mousemove", "--window", w, "60", "80"); x("click", "1"); time.sleep(1)  # Home: "Recent" keeps Open disabled.
+        x("key", "ctrl+l"); time.sleep(.5); x("key", "ctrl+a"); x("type", "--delay", "15", path); time.sleep(1); self.xshot("folder-typed")
+        for _ in range(3):
+            x("key", "Return"); time.sleep(2)
             if not win(): return True
         self.xshot("folder-stuck"); raise AssertionError("folder dialog stays open")
 
@@ -191,9 +191,21 @@ class App:
     def find(self, xpath):
         return [e[KEY] for e in self.req("POST", self.s("/elements"), {"using": "xpath", "value": xpath})]
 
+    def at(self, el, click=True):
+        """Move the real pointer to the element, then press it. This also shows a control that appears on hover."""
+        o = {KEY: el}; self.js("arguments[0].scrollIntoView({block:'nearest'})", o); acts = [{"type": "pointerMove", "duration": 50, "origin": o, "x": 0, "y": 0}, {"type": "pause", "duration": 250}]
+        if click: acts += [{"type": "pointerDown", "button": 0}, {"type": "pause", "duration": 60}, {"type": "pointerUp", "button": 0}]
+        self.req("POST", self.s("/actions"), {"actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": acts}]})
+
     def click(self, xpath, seconds=15):
-        el = self.until(lambda: self.find(xpath), seconds, "element " + xpath)[0]
-        self.req("POST", self.s("/element/%s/click" % el), {})
+        def found():
+            els = self.find(xpath); shown = [e for e in els if self.js("const r=arguments[0].getBoundingClientRect();return r.width>0&&r.height>0", {KEY: e})]
+            return shown or els
+        el = self.until(found, seconds, "element " + xpath)[0]
+        try: self.req("POST", self.s("/element/%s/click" % el), {})
+        except RuntimeError as e:
+            if "not interactable" not in str(e): raise
+            say("pointer click on", xpath); self.at(el)
 
     def keys(self, xpath, text):
         el = self.until(lambda: self.find(xpath), 15, "element " + xpath)[0]

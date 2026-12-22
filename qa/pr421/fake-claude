@@ -79,8 +79,15 @@ for line in lines(None):
         count, ms = stream.split(); note("streaming #%d" % n)
         full = ""
         for i in range(int(count)):
-            part = "word%d " % i if i % 12 else "\n\nParagraph %d. " % (i // 12); full += part; say(part); time.sleep(int(ms) / 1000)
-        note("stream end #%d" % n); result_ok(n, d, full); continue
+            part = "word%d " % i if i % 12 else "\n\nParagraph %d. " % (i // 12); full += part; say(part)
+            for l in lines(int(ms) / 1000):
+                try: mm = json.loads(l)
+                except Exception: continue
+                if mm.get("type") == "control_request" and ctl(mm) == "interrupt": interrupted = True; break
+            if interrupted: break
+        note("stream end #%d" % n)
+        if interrupted: out({"type": "result", "subtype": "error_during_execution", "is_error": False, "result": "", "session_id": sid, "num_turns": 1, "duration_ms": 1, "total_cost_usd": 0.0, "usage": {"input_tokens": 10, "output_tokens": 0}}); continue
+        result_ok(n, d, full); continue
     hold = rd(".fake-claude-hold")
     if not interrupted and hold:
         out({"type": "assistant", "session_id": sid, "message": {"id": "msg_" + uuid.uuid4().hex[:12], "role": "assistant", "model": model, "content": [{"type": "text", "text": "QA partial answer #%d, still writing" % n}], "usage": {"input_tokens": 10, "output_tokens": 5}}})

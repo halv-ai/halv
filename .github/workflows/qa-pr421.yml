@@ -161,3 +161,31 @@ jobs:
           name: qa-out-${{ matrix.suite }}-${{ matrix.build }}
           path: ${{ runner.temp }}/qa-out
           retention-days: 14
+
+  webkit:
+    name: Shift+Tab specs of the repository in WebKit
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: c241c6f32c5e12a76e73de9e5518e5fa5bf8a239
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps webkit chromium
+          printf '%s\n' 'import base from "./playwright.config.ts";' 'export default { ...base, retries: 0, use: { ...base.use, browserName: process.env.QA_BROWSER as "webkit" } };' > qa.config.ts
+          status=0
+          for b in chromium webkit; do
+            echo "== $b"
+            QA_BROWSER=$b pnpm exec playwright test -c qa.config.ts tests/visual/chat-scroll.visual.spec.ts --repeat-each=3 --reporter=list || status=1
+          done
+          exit $status
