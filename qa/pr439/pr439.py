@@ -4,7 +4,7 @@ import cases as c
 from cases import BOX, ENTER, CONTROL, RESULTS, check, prompts, ready, run
 from lib import App, LS, OUT, say
 
-OLD, N, T, LATER, OWN = "QA439-OLD", "QA439-NEXT", "QA439-TAIL", "QA439-LATER", "QA439-OWN"
+OLD, N, T, LATER, MORE, OWN = "QA439-OLD", "QA439-NEXT", "QA439-TAIL", "QA439-LATER", "QA439-MORE", "QA439-OWN"
 B = "22222222-2222-4222-8222-222222222222"
 SECOND = "qa-second"
 NATIVE = "gpt-5.6-sol"
@@ -99,7 +99,10 @@ def wallet(a):
 
 
 def tab(a, title):
-    a.click("//*[@role='tab'][@title='%s' or contains(.,'%s')]" % (title, title)); a.until(lambda: title in (ui(a)["tab"] or ""), 15, "tab " + title); time.sleep(1.5)
+    """Open a conversation by its tab, or in the sidebar when its tab is in another worktree."""
+    strip = "//*[@role='tab'][@title='%s' or contains(.,'%s')]" % (title, title); row = "//*[@role='treeitem'][not(.//*[@role='treeitem'])][contains(.,'%s')]" % title
+    if not a.find(strip) and not a.find(row): a.click("(//*[@role='treeitem'][contains(.,'Worktree ')][not(.//*[@role='treeitem'][contains(.,'Worktree ')])]//button)[1]"); time.sleep(1)
+    a.click(strip if a.find(strip) else row); a.until(lambda: title in (ui(a)["tab"] or ""), 15, "tab " + title); time.sleep(1.5)
 
 
 def go(a):
@@ -137,7 +140,7 @@ def refused(name, limited):
 
 def open_conv(a, cid):
     title = a.db("select title from conversations where id=?", cid)[0][0]; say("open", cid, title)
-    a.click("(//*[self::button or self::a or @role='tab' or @role='treeitem'][@title='{0}' or normalize-space(.)='{0}' or starts-with(normalize-space(.),'{0}')])[1]".format(title)); time.sleep(2.5)
+    tab(a, title); time.sleep(1)
 
 
 def reroute_check(a, name, limited):
@@ -186,9 +189,13 @@ def later(limited):
         time.sleep(.2)
     a.shot("after-later"); say("queue on screen over time", json.dumps(seen)); say("calls", json.dumps(a.js("return window.__qa.calls"))); say("users", json.dumps(users(a)), "queue", queue(a))
     check(name + ": NEXT never comes back on screen", all(N not in q for q in seen), seen)
-    check(name + ": LATER is stored once, in A", where(a, LATER) == [c.CID], where(a, LATER)); reroute_check(a, name, limited)
+    check(name + ": LATER is kept once, in the history or in the queue of A", (queue(a) + history(a, c.CID)).count(LATER) == 1 and len(where(a, LATER)) < 2, {"queue": queue(a), "stored": where(a, LATER)}); reroute_check(a, name, limited)
     check(name + ": NEXT goes out once", len(calls(a, text=N)) == 2 and len(where(a, N)) == 1, [x["conversationId"] for x in calls(a, text=N)])
     left = queue(a); check(name + ": TAIL is kept once", (left + history(a, c.CID)).count(T) == 1, {"queue": left, "history": history(a, c.CID)})
+    if LATER in left:
+        # The fixture account ends the turn of NEXT with an error, so the queue waits for the next send of the user.
+        a.keys(BOX, MORE + ENTER); a.until(lambda: where(a, LATER), 40, "LATER stored"); time.sleep(5); a.shot("after-more"); left = queue(a)
+        check(name + ": the next send releases the queue, and LATER is stored once and first", where(a, LATER) == [c.CID] and LATER not in left and N not in left and sorted(left + history(a, c.CID)[1:]) == sorted([LATER, T, MORE]), {"queue": left, "history": history(a, c.CID)})
     final(a, name, where(a, N)[0], tail=left if N not in left else (T,))
 
 
