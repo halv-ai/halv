@@ -1,0 +1,372 @@
+/Users/runner/work/_temp/qad.dylib: replacing existing signature
+3dcfc9d49abe3550fe934b6c64a994d0033669db
+96f06114e5b332ba339806ccde887a42107cb0fe0b6638cba4f1110283547ae8  halv-qa.zip
+4769c7518e8cc9bbd475479507911bdff08f29b9e89159051765d26a8e189c4d  Halv QA 2879.app/Contents/MacOS/halv
+96f06114e5b332ba339806ccde887a42107cb0fe0b6638cba4f1110283547ae8  /Users/runner/work/_temp/pkg/halv-qa.zip
+signature: valid
+4769c7518e8cc9bbd475479507911bdff08f29b9e89159051765d26a8e189c4d  /Users/runner/work/_temp/app/Halv QA 2879.app/Contents/MacOS/halv
+ProductName:		macOS
+ProductVersion:		15.8.3
+BuildVersion:		24H241
+AXTrusted=1 post=1 screen=1
+move pointer=300,650
+launchctl load -w: exit 0
+NotificationCenter pid: 1395, 5 s later: 1395; usernoted pid: 1511
+	state = running
+	runs = 1
+	pid = 1395
+	last exit code = (never exited)
+	pid-local endpoints = {
+	job state = running
+[06:07:23] the app answers ['complete', True, 731] pid 1545
+[06:07:26] ['alpha-app', 'beta-app']
+[06:07:32] the app answers ['complete', True, 884] pid 1545
+[06:07:36] ['New task⌘N', 'Collapse sidebar', 'New project', '›', '+', '…', '…', '›', '+', '…', '…', '0 more tabs', 'New tab', 'Review changes', 'Commands', 'Browser⌘⇧B', 'Terminal⌘J', 'Review changes', 'Set up local environment…', 'Create draft pull request', 'Automations', 'Agent sessions', 'Extensions', 'Local environments', 'Import sessions…', 'Settings', 'Claude CodeAgent in a new tab⌥⌘T', 'AAntigravityAgent in a new tab', '>_TerminalEmpty shell in a new tab⌘T', 'Text conversationChoose the agent and model as you write', 'Claude usage: —', 'Refresh usage', '▲Tracking savings', 'Memory 130 MB, 0 terminals']
+[06:07:49] panes {'ids': {1: '26d419c3-b419-49b6-be77-46c75a51d71e', 2: '4270f492-01f5-4810-876f-e38dd3ad8f63', 3: '84b5b367-e4b8-4c4f-b1b1-e5758f22351a'}, 'tab': {1: 'conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a', 2: 'conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a', 3: 'conversation:3aa8a232-e308-4eef-abc2-720d361e3058'}} [{'key': 'conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a', 'sel': False, 'title': 'Antigravity 1'}, {'key': 'conversation:3aa8a232-e308-4eef-abc2-720d361e3058', 'sel': True, 'title': 'Antigravity 3'}]
+[06:07:49] fake CLI:
+06:07:21 1684 tty=no --version
+06:07:37 2050 tty=no models
+06:07:37 2054 tty=no --help
+06:07:37 2059 tty=no --help
+06:07:37 2071 tty=yes 
+06:07:41 2241 tty=yes 
+06:07:46 2289 tty=yes 
+
+[06:07:49] state before the first banner: notDetermined
+[06:07:54] PASS 5a | the first banner makes macOS ask for the permission | " \u201cHalv QA 2879\u201d Notifications, Notifications may include alerts, sounds, and icon badges. "
+[06:08:08] [06:07:54] permission prompt at 836,76 (tree {"actions":["AXPress","Name:Show Details\nTarget:0x0\nSelector:(null)","Name:Don’t Allow\nTarget:0x0\nSelector:(null)","Name:Allow\nTarget:0x0\nSelector:(null)","Name:Close\nTarget:0x0\nSelector:(null)"],"role":"AXGroup","subrole":"AXNotificationCenterAlert","title":"","size":[344,73],"value":"","path":"p.0.0.0.0.0.0","desc":"“Halv QA 2879” Notifications, Notifications may include alerts, sounds, and icon badges.","pos":[664,40]})
+move pointer=836,76
+click pointer=958,92
+[06:07:58] clicked Options at 958,92 (tree {"actions":["AXPress","AXShowMenu"],"role":"AXMenuButton","subrole":"","title":"Options","size":[80,22],"value":"","path":"p.0.0.0.0.0.0.2","desc":"","pos":[918,81]})
+click pointer=966,124
+[06:08:01] clicked Allow at 966,124 (tree {"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Allow","size":[97,22],"value":"","path":"p.0.0.1.0","desc":"","pos":[918,113]})
+[06:08:08] permission prompt answered
+[06:08:17] PASS 5a | the banner that waited for the permission arrives once | {"seen on screen": false, "delivered": [["Antigravity needs your approval", "Antigravity 1 \u00b7 five first ever", 1797919681.4906812]]}
+[06:08:18] PASS 5a | the state is granted | "granted"
+[06:08:26] clicked 'Halv QA 2879, Antigravity needs your approval, Antigravity 1 · five right after Allow' AXNotificationCenterBanner at 836,164; front before the click: Finder
+[06:08:27] PASS 5a | 5a-allowed: the click reached Halv once, for pane 1 | {"events": [{"t": 1797919705708, "id": "26d419c3-b419-49b6-be77-46c75a51d71e"}], "want": "26d419c3-b419-49b6-be77-46c75a51d71e"}
+[06:08:27] PASS 5a | 5a-allowed: Halv is in front and its window is visible | {"front": "Halv QA 2879", "active": true, "hidden": false, "visible": true, "frame": "{{0, 62}, {1024, 681}}", "onScreen": 1, "mini": false, "key": true}
+[06:08:27] PASS 5a | 5a-allowed: the right conversation tab is open | {"open": ["conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"], "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"}
+[06:08:27] PASS 5a | 5a-allowed: the right pane is active | {"active": ["26d419c3-b419-49b6-be77-46c75a51d71e"], "want": "26d419c3-b419-49b6-be77-46c75a51d71e", "keyboard focus": ["26d419c3-b419-49b6-be77-46c75a51d71e"]}
+[06:08:29] ===== case 1
+[06:08:32] before background {'active': False, 'hidden': False, 'visible': True, 'frame': '{{0, 62}, {1024, 681}}', 'onScreen': 1, 'mini': False, 'key': False}
+[06:08:37] clicked 'Halv QA 2879, Antigravity needs your approval, Antigravity 1 · one background pane 1' AXNotificationCenterBanner at 836,164; front before the click: Finder
+[06:08:38] PASS 1 | 1-background: the click reached Halv once, for pane 1 | {"events": [{"t": 1797919717146, "id": "26d419c3-b419-49b6-be77-46c75a51d71e"}], "want": "26d419c3-b419-49b6-be77-46c75a51d71e"}
+[06:08:38] PASS 1 | 1-background: Halv is in front and its window is visible | {"front": "Halv QA 2879", "active": true, "hidden": false, "visible": true, "frame": "{{0, 62}, {1024, 681}}", "onScreen": 1, "mini": false, "key": true}
+[06:08:38] PASS 1 | 1-background: the right conversation tab is open | {"open": ["conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"], "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"}
+[06:08:38] PASS 1 | 1-background: the right pane is active | {"active": ["26d419c3-b419-49b6-be77-46c75a51d71e"], "want": "26d419c3-b419-49b6-be77-46c75a51d71e", "keyboard focus": ["26d419c3-b419-49b6-be77-46c75a51d71e"]}
+[06:08:45] before minimized {'active': False, 'hidden': False, 'visible': False, 'frame': '{{0, 62}, {1024, 681}}', 'onScreen': 0, 'mini': True, 'key': False}
+[06:08:49] clicked 'Halv QA 2879, Antigravity needs your approval, Antigravity 1 · one minimized pane 2' AXNotificationCenterBanner at 836,164; front before the click: Finder
+[06:08:51] PASS 1 | 1-minimized: the click reached Halv once, for pane 2 | {"events": [{"t": 1797919729729, "id": "4270f492-01f5-4810-876f-e38dd3ad8f63"}], "want": "4270f492-01f5-4810-876f-e38dd3ad8f63"}
+[06:08:51] PASS 1 | 1-minimized: Halv is in front and its window is visible | {"front": "Halv QA 2879", "active": true, "hidden": false, "visible": true, "frame": "{{0, 62}, {1024, 681}}", "onScreen": 1, "mini": false, "key": true}
+[06:08:51] PASS 1 | 1-minimized: the right conversation tab is open | {"open": ["conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"], "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"}
+[06:08:51] PASS 1 | 1-minimized: the right pane is active | {"active": ["4270f492-01f5-4810-876f-e38dd3ad8f63"], "want": "4270f492-01f5-4810-876f-e38dd3ad8f63", "keyboard focus": ["4270f492-01f5-4810-876f-e38dd3ad8f63"]}
+[06:08:58] before hidden {'active': False, 'hidden': True, 'visible': False, 'frame': '{{0, 62}, {1024, 681}}', 'onScreen': 0, 'mini': False, 'key': False}
+[06:09:02] clicked 'Halv QA 2879, Antigravity needs your approval, Antigravity 1 · one hidden pane 1' AXNotificationCenterBanner at 836,164; front before the click: Finder
+[06:09:04] PASS 1 | 1-hidden: the click reached Halv once, for pane 1 | {"events": [{"t": 1797919742800, "id": "26d419c3-b419-49b6-be77-46c75a51d71e"}], "want": "26d419c3-b419-49b6-be77-46c75a51d71e"}
+[06:09:04] PASS 1 | 1-hidden: Halv is in front and its window is visible | {"front": "Halv QA 2879", "active": true, "hidden": false, "visible": true, "frame": "{{0, 62}, {1024, 681}}", "onScreen": 1, "mini": false, "key": true}
+[06:09:04] PASS 1 | 1-hidden: the right conversation tab is open | {"open": ["conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"], "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"}
+[06:09:04] PASS 1 | 1-hidden: the right pane is active | {"active": ["26d419c3-b419-49b6-be77-46c75a51d71e"], "want": "26d419c3-b419-49b6-be77-46c75a51d71e", "keyboard focus": ["26d419c3-b419-49b6-be77-46c75a51d71e"]}
+[06:09:11] before window-closed {'active': False, 'hidden': False, 'visible': False, 'frame': '{{0, 62}, {1024, 681}}', 'onScreen': 0, 'mini': False, 'key': False}
+[06:09:15] clicked 'Halv QA 2879, Antigravity needs your approval, Antigravity 1 · one window-closed pane 2' AXNotificationCenterBanner at 836,164; front before the click: Finder
+[06:09:16] PASS 1 | 1-window-closed: the click reached Halv once, for pane 2 | {"events": [{"t": 1797919755703, "id": "4270f492-01f5-4810-876f-e38dd3ad8f63"}], "want": "4270f492-01f5-4810-876f-e38dd3ad8f63"}
+[06:09:16] PASS 1 | 1-window-closed: Halv is in front and its window is visible | {"front": "Halv QA 2879", "active": true, "hidden": false, "visible": true, "frame": "{{0, 62}, {1024, 681}}", "onScreen": 1, "mini": false, "key": true}
+[06:09:16] PASS 1 | 1-window-closed: the right conversation tab is open | {"open": ["conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"], "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"}
+[06:09:16] PASS 1 | 1-window-closed: the right pane is active | {"active": ["4270f492-01f5-4810-876f-e38dd3ad8f63"], "want": "4270f492-01f5-4810-876f-e38dd3ad8f63", "keyboard focus": ["4270f492-01f5-4810-876f-e38dd3ad8f63"]}
+[06:09:23] ===== case 2
+[06:09:38] PASS 2 | both banners left the screen and stay delivered | [["Antigravity needs your approval", "Antigravity 1 \u00b7 case two OLD pane 1", 1797919768.821245], ["Antigravity needs your approval", "Antigravity 1 \u00b7 case two NEWER pane 2", 1797919772.472064]]
+[06:09:38] PASS 2 | no click event before the click | ""
+[06:09:42] expanding the stack: AXNotificationCenterBannerStack Halv QA 2879, Antigravity needs your approval, Antigravity 1 · case two NEWER pane 2, stacked
+[06:09:47] clicked in Notification Center: Halv QA 2879, Antigravity needs your approval, Antigravity 1 · case two OLD pane 1 AXNotificationCenterBanner (836.0, 284.5)
+[06:09:48] PASS 2 | 2-old: the click reached Halv once, for pane 1 | {"events": [{"t": 1797919787223, "id": "26d419c3-b419-49b6-be77-46c75a51d71e"}], "want": "26d419c3-b419-49b6-be77-46c75a51d71e"}
+[06:09:48] PASS 2 | 2-old: Halv is in front and its window is visible | {"front": "Halv QA 2879", "active": true, "hidden": false, "visible": true, "frame": "{{0, 62}, {1024, 681}}", "onScreen": 1, "mini": false, "key": true}
+[06:09:48] PASS 2 | 2-old: the right conversation tab is open | {"open": ["conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"], "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"}
+[06:09:48] PASS 2 | 2-old: the right pane is active | {"active": ["26d419c3-b419-49b6-be77-46c75a51d71e"], "want": "26d419c3-b419-49b6-be77-46c75a51d71e", "keyboard focus": ["26d419c3-b419-49b6-be77-46c75a51d71e"]}
+[06:09:48] PASS 2 | the newer notification is still delivered | [["Antigravity needs your approval", "Antigravity 1 \u00b7 case two NEWER pane 2", 1797919772.472064]]
+[06:09:58] ===== case 3
+[06:10:08] clicked Close at (668.0, 204.0)
+[06:10:15] PASS 3 | 3-screen: no click event | []
+[06:10:15] PASS 3 | 3-screen: Halv stays in the background | {"front": "Finder", "active": false, "hidden": false, "visible": true, "frame": "{{0, 62}, {1024, 681}}", "onScreen": 1, "mini": false, "key": false}
+[06:10:15] PASS 3 | 3-screen: tab and pane do not change | ""
+[06:10:15] threads before, waiting, after: 28 28 26
+[06:10:34] clicked Close at (668.0, 204.0)
+[06:10:40] PASS 3 | 3-center: no click event | []
+[06:10:40] PASS 3 | 3-center: Halv stays in the background | {"front": "Finder", "active": false, "hidden": false, "visible": true, "frame": "{{0, 62}, {1024, 681}}", "onScreen": 1, "mini": false, "key": false}
+[06:10:40] PASS 3 | 3-center: tab and pane do not change | ""
+[06:10:50] ===== case 4
+[06:11:38] delivered: ['Antigravity 3 · case four number 09', 'Antigravity 1 · case four number 10', 'Antigravity 1 · case four number 11', 'Antigravity 3 · case four number 12', 'Antigravity 1 · case four number 13', 'Antigravity 1 · case four number 14', 'Antigravity 3 · case four number 15', 'Antigravity 1 · case four number 16', 'Antigravity 1 · case four number 17', 'Antigravity 3 · case four number 18', 'Antigravity 1 · case four number 19', 'Antigravity 1 · case four number 20', 'Antigravity 3 · case four number 21']
+[06:11:38] (sent, delivered, threads): [(3, 3, 26), (6, 6, 26), (9, 9, 26), (12, 12, 26), (15, 15, 26), (18, 14, 27), (21, 13, 26)] threads at the start: 26
+[06:11:38] PASS 4 | Halv sent the 21 banners | 21
+[06:11:38] PASS 4 | at most 16 stay delivered | {"now": 13, "during": [[3, 3, 26], [6, 6, 26], [9, 9, 26], [12, 12, 26], [15, 15, 26], [18, 14, 27], [21, 13, 26]]}
+[06:11:38] PASS 4 | the oldest are gone and the newest is there | ["Antigravity 3 \u00b7 case four number 09", "Antigravity 1 \u00b7 case four number 10", "Antigravity 1 \u00b7 case four number 11", "Antigravity 3 \u00b7 case four number 12", "Antigravity 1 \u00b7 case four number 13", "Antigravity 1 \u00b7 case four number 14", "Antigravity 3 \u00b7 case four number 15", "Antigravity 1 \u00b7 case four number 16", "Antigravity 1 \u00b7 case four number 17", "Antigravity 3 \u00b7 case four number 18", "Antigravity 1 \u00b7 case four number 19", "Antigravity 1 \u00b7 case four number 20", "Antigravity 3 \u00b7 case four number 21"]
+[06:11:38] PASS 4 | no click event so far | ""
+[06:11:43] clicked 'Halv QA 2879, Antigravity needs your approval, Antigravity 1 · case four LAST pane 1' AXNotificationCenterBanner at 836,226; front before the click: Finder
+[06:11:44] PASS 4 | 4-last: the click reached Halv once, for pane 1 | {"events": [{"t": 1797919902747, "id": "26d419c3-b419-49b6-be77-46c75a51d71e"}], "want": "26d419c3-b419-49b6-be77-46c75a51d71e"}
+[06:11:44] PASS 4 | 4-last: Halv is in front and its window is visible | {"front": "Halv QA 2879", "active": true, "hidden": false, "visible": true, "frame": "{{0, 62}, {1024, 681}}", "onScreen": 1, "mini": false, "key": true}
+[06:11:44] PASS 4 | 4-last: the right conversation tab is open | {"open": ["conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"], "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"}
+[06:11:44] PASS 4 | 4-last: the right pane is active | {"active": ["26d419c3-b419-49b6-be77-46c75a51d71e"], "want": "26d419c3-b419-49b6-be77-46c75a51d71e", "keyboard focus": ["26d419c3-b419-49b6-be77-46c75a51d71e"]}
+[06:11:47] left: ['Antigravity 3 · case four number 09', 'Antigravity 1 · case four number 10', 'Antigravity 1 · case four number 11', 'Antigravity 3 · case four number 12', 'Antigravity 1 · case four number 13', 'Antigravity 1 · case four number 14', 'Antigravity 3 · case four number 15', 'Antigravity 1 · case four number 16', 'Antigravity 1 · case four number 17', 'Antigravity 3 · case four number 18', 'Antigravity 1 · case four number 19', 'Antigravity 1 · case four number 20', 'Antigravity 3 · case four number 21']
+[06:11:54] ===== case 4a
+[06:11:57] notifications in Settings: ['/^Preferences/', 'macOS allows notifications from Halv.\nSend test notification\n', True]
+[06:12:02] clicked the test button at (391.0, 413.0, 'Send test notification')
+[06:12:10] clicked 'Halv QA 2879, Halv test notification, If you see this banner, Halv notifications work.' AXNotificationCenterBanner at 836,234; front before the click: Finder
+[06:12:13] PASS 4a | Halv is in front and its window is visible | {"front": "Halv QA 2879", "active": true, "hidden": false, "visible": true, "frame": "{{0, 62}, {1024, 681}}", "onScreen": 1, "mini": false, "key": true}
+[06:12:13] PASS 4a | no pane event | []
+[06:12:13] PASS 4a | Settings stays open and the tab does not change | {"settings": true, "tabs": [{"key": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a", "sel": false, "title": "Antigravity 1"}, {"key": "conversation:3aa8a232-e308-4eef-abc2-720d361e3058", "sel": true, "title": "Antigravity 3"}]}
+[06:12:21] ===== case 6
+[06:12:24] chat tab draft
+[06:12:26] composer: ['Send message', False, '']
+[06:12:28] while the turn runs: {'active': False, 'hidden': False, 'visible': True, 'frame': '{{0, 62}, {1024, 681}}', 'onScreen': 1, 'mini': False, 'key': False}
+[06:12:35] clicked 'Halv QA 2879, Halv finished, QA question one' AXNotificationCenterBanner at 836,226; front before the click: Finder
+[06:12:37] fake Claude CLI: ['06:12:26.241 argv=["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--mcp-config", "{\\"mcpServers\\":{\\"halv-savings\\":{\\"args\\":[\\"--mcp-savings\\",\\"--database\\",\\"/tmp/qa-home/Library/Application Support/ai.halv.qa38nil2879/halv.sqlite3\\",\\"--session\\",\\"1637bc19-4a03-465d-ab0f-852c820642a5\\",\\"--rtk-database\\",\\"/private/var/folders/q5/xlpmsm3s0', '06:12:26.241 prompt #1 [e3b8dd86-78c4-4767-91f2-929655e4df32] QA question one']
+[06:12:37] messages: ['You\njust now\nFork from here\nRewind to here\nEdit\nQA question one', 'fable\nmedium · just now\nCopy\nRegenerate\nQA fixture answer #1 to: QA question one']
+[06:12:37] PASS 6 | 6-chat: the CLI got the prompt and Halv sent one chat banner | ["2026-12-22T06:12:33Z banner session=- kind=completion trace=chat os=granted"]
+[06:12:37] PASS 6 | 6-chat: the click brings Halv to the front with a visible window | {"front": "Halv QA 2879", "active": true, "hidden": false, "visible": true, "frame": "{{0, 62}, {1024, 681}}", "onScreen": 1, "mini": false, "key": true}
+[06:12:37] FAIL 6 | 6-chat: the chat stays open and no pane event comes | {"tabs": [{"key": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a", "sel": false, "title": "Antigravity 1"}, {"key": "conversation:3aa8a232-e308-4eef-abc2-720d361e3058", "sel": false, "title": "Antigravity 3"}, {"key": "conversation:bcfc57e9-024c-4a47-b480-289cf9fd7390", "sel": true, "title": "QA question one"}], "events": []}
+Traceback (most recent call last):
+  File "/Users/runner/work/halv/halv/qa/cases.py", line 393, in <module>
+    try: f()
+         ~^^
+  File "/Users/runner/work/halv/halv/qa/cases.py", line 323, in case_chat
+    open_chat(); chat_turn("6-chat", "QA question one", "Halv finished"); chat_turn("6-chat-minimized", "QA question two", "Halv finished", "minimize")
+                                                                          ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/runner/work/halv/halv/qa/cases.py", line 309, in chat_turn
+    js(f"const t=qa.all('.workspace-tab').find(x=>x.dataset.workspaceTabKey==={json.dumps(S['chat'])}); t.click(); await qa.sleep(700); return 1")
+    ~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/runner/work/halv/halv/qa/cases.py", line 34, in js
+    def js(code, t=25): return req({"js": f"if(!window.__qa){{ {HELP} }}\nconst qa=window.__qa;\n{code}"}, t)
+                               ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/runner/work/halv/halv/qa/cases.py", line 28, in req
+    if r["error"]: raise RuntimeError(r["error"][:500])
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: Error Domain=WKErrorDomain Code=4 "A JavaScript exception occurred" UserInfo={WKJavaScriptExceptionLineNumber=0, WKJavaScriptExceptionMessage=TypeError: undefined is not an object (evaluating 't.click'), WKJavaScriptExceptionColumnNumber=0, NSLocalizedDescription=A JavaScript exception occurred}
+[06:12:39] ENV 6 | stopped by a script error | "Error Domain=WKErrorDomain Code=4 \"A JavaScript exception occurred\" UserInfo={WKJavaScriptExceptionLineNumber=0, WKJavaScriptExceptionMessage=TypeError: undefined is not an object (evaluating 't.click'), WKJavaScriptExceptionColumnNumber=0, NSLocalizedDescription=A JavaScript exception occurred}"
+[06:12:44] ===== case front
+[06:12:53] PASS front | no banner shows over Halv | ""
+[06:12:53] PASS front | the entry is in Notification Center | [["Antigravity needs your approval", "Antigravity 1 \u00b7 extra in front", 1797919968.981077]]
+[06:12:58] clicked in Notification Center: Halv QA 2879, Antigravity needs your approval, Antigravity 1 · extra in front (836.0, 226.5)
+[06:12:59] PASS front | front: the click reached Halv once, for pane 1 | {"events": [{"t": 1797919978439, "id": "26d419c3-b419-49b6-be77-46c75a51d71e"}], "want": "26d419c3-b419-49b6-be77-46c75a51d71e"}
+[06:12:59] PASS front | front: Halv is in front and its window is visible | {"front": "Halv QA 2879", "active": true, "hidden": false, "visible": true, "frame": "{{0, 62}, {1024, 681}}", "onScreen": 1, "mini": false, "key": false}
+[06:12:59] PASS front | front: the right conversation tab is open | {"open": ["conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"], "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"}
+[06:12:59] PASS front | front: the right pane is active | {"active": ["26d419c3-b419-49b6-be77-46c75a51d71e"], "want": "26d419c3-b419-49b6-be77-46c75a51d71e", "keyboard focus": ["26d419c3-b419-49b6-be77-46c75a51d71e"]}
+[06:13:09] ===== case 7
+[06:13:42] ENV 7 | stopped | "System Settings does not show the alert options of the app"
+[06:13:47] ===== case 4b
+[06:13:58] PASS 4b | three banners wait | [["Antigravity needs your approval", "Antigravity 1 \u00b7 case four quit pane 1", 1797920031.649261], ["Antigravity needs your approval", "Antigravity 1 \u00b7 case four quit pane 2", 1797920033.758809], ["Antigravity needs your approval", "Antigravity 3 \u00b7 case four quit pane 3", 1797920035.8438401]]
+[06:14:03] PASS 4b | Command-Q ends Halv | {"seconds": 0.49, "threads before": 31}
+[06:14:03] PASS 4b | no crash report | []
+[06:14:03] left: [' 1529 06:46 /opt/homebrew/Cellar/python@3.15/3.15.3/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python -u /Users/runner/work/halv/halv/qa/cases.py /Users/runner/work/_temp/out /Users/runner/work/_temp/app/Halv QA 2879.app', ' 1772 06:35 /Users/runner/work/_temp/app/Halv QA 2879.app/Contents/MacOS/halv-supervisor --socket /tmp/qa-home/Library/Application Support/ai.halv.qa38nil2879/supervisor-dev.sock --log /tmp/qa-home/Library/Application Support/ai.halv.qa38nil2879/supervisor-dev.log']
+[06:14:03] PASS 4b | no main process is left | [" 1529 06:46 /opt/homebrew/Cellar/python@3.15/3.15.3/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python -u /Users/runner/work/halv/halv/qa/cases.py /Users/runner/work/_temp/out /Users/runner/work/_temp/app/Halv QA 2879.app", " 1772 06:35 /Users/runner/work/_temp/app/Halv QA 2879.app/Contents/MacOS/halv-supervisor --socket /tmp/qa-home/Library/Application Support/ai.halv.qa38nil2879/supervisor-dev.sock --log /tmp/qa-home/Library/Application Support/ai.halv.qa38nil2879/supervisor-dev.log"]
+[06:14:03] banners after quit: ['Halv QA 2879  ', 'Show “Halv QA 2879” in Finder  ']
+[06:14:03] ===== case 5b
+[06:14:03] on screen before reopening: ['Halv QA 2879  ', 'Show “Halv QA 2879” in Finder  ']
+[06:14:07] the app answers ['complete', True, 741] pid 12881
+[06:14:13] after reopening: {'dialogs': [], 'panes': [{'id': '84b5b367-e4b8-4c4f-b1b1-e5758f22351a', 'focus': True, 'active': True}], 'tabs': [{'key': 'conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a', 'sel': False, 'title': 'Antigravity 1'}, {'key': 'conversation:3aa8a232-e308-4eef-abc2-720d361e3058', 'sel': True, 'title': 'Antigravity 3'}, {'key': 'conversation:bcfc57e9-024c-4a47-b480-289cf9fd7390', 'sel': False, 'title': 'QA question one'}], 'settings': False, 'clicks': [], 'focused': True}
+[06:14:13] PASS 5b | the permission is still granted | "granted"
+[06:14:14] delivered before the quit and still there: [['Antigravity needs your approval', 'Antigravity 1 · case four quit pane 1', 1797920031.649261], ['Antigravity needs your approval', 'Antigravity 1 · case four quit pane 2', 1797920033.758809], ['Antigravity needs your approval', 'Antigravity 3 · case four quit pane 3', 1797920035.8438401], ['Antigravity needs your approval', 'Antigravity 1 · case four quit pane 1', 1797920047.248939], ['Antigravity needs your approval', 'Antigravity 1 · case four quit pane 2', 1797920047.254871], ['Antigravity needs your approval', 'Antigravity 3 · case four quit pane 3', 1797920047.259198]]
+[06:14:16] ENV 5b | the chat tab is not there after reopening | [{"key": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a", "sel": false, "title": "Antigravity 1"}, {"key": "conversation:3aa8a232-e308-4eef-abc2-720d361e3058", "sel": true, "title": "Antigravity 3"}, {"key": "conversation:bcfc57e9-024c-4a47-b480-289cf9fd7390", "sel": false, "title": "QA question one"}]
+[06:14:20] panes: [{'id': '26d419c3-b419-49b6-be77-46c75a51d71e', 'focus': True, 'active': True}, {'id': '4270f492-01f5-4810-876f-e38dd3ad8f63', 'focus': False, 'active': False}] agy.log: 06:07:21 1684 tty=no --version
+06:07:37 2050 tty=no models
+06:07:37 2054 tty=no --help
+06:07:37 2059 tty=no --help
+06:07:37 2071 tty=yes 
+06:07:41 2241 tty=yes 
+06:07:46 2289 tty=yes 
+06:08:25 3259 tty=no --version
+06:09:47 5386 tty=no --version
+06:11:42 8632 tty=no --version
+06:13:43 12254 tty=no --version
+06:14:06 12892 tty=no --version
+
+[06:14:20] queues: ['/tmp/qa-home/.qa/q-1', '/tmp/qa-home/.qa/q-2', '/tmp/qa-home/.qa/q-3']
+[06:14:29] banner:  Halv QA 2879, Antigravity needs your approval, Antigravity 1 · five reopened queue 2 
+[06:14:29] ['2026-12-22T06:14:07Z banner session=26d419c3-b419-49b6-be77-46c75a51d71e kind=permission trace=terminal:needsApproval:wait1:turn1 os=granted', '2026-12-22T06:14:07Z banner session=4270f492-01f5-4810-876f-e38dd3ad8f63 kind=permission trace=terminal:needsApproval:wait1:turn1 os=granted', '2026-12-22T06:14:07Z banner session=84b5b367-e4b8-4c4f-b1b1-e5758f22351a kind=permission trace=terminal:needsApproval:wait1:turn1 os=granted', '2026-12-22T06:14:26Z banner session=26d419c3-b419-49b6-be77-46c75a51d71e kind=permission trace=terminal:needsApproval:wait2:turn2 os=granted', '2026-12-22T06:14:27Z banner session=4270f492-01f5-4810-876f-e38dd3ad8f63 kind=permission trace=terminal:needsApproval:wait2:turn2 os=granted', '2026-12-22T06:14:29Z banner session=84b5b367-e4b8-4c4f-b1b1-e5758f22351a kind=permission trace=terminal:needsApproval:wait2:turn2 os=granted']
+[06:14:34] PASS 5b | a click on a pane banner after reopening opens its pane | {"events": [{"t": 1797920071336, "id": "84b5b367-e4b8-4c4f-b1b1-e5758f22351a"}], "active": ["84b5b367-e4b8-4c4f-b1b1-e5758f22351a"], "front": "Halv QA 2879", "ids": {"1": "26d419c3-b419-49b6-be77-46c75a51d71e", "2": "4270f492-01f5-4810-876f-e38dd3ad8f63", "3": "84b5b367-e4b8-4c4f-b1b1-e5758f22351a"}}
+[06:14:37] ===== case info
+[06:14:49] INFO: no entry left after the quit
+[06:14:52] PASS log | macOS refused no notification of Halv | {"lines read": 1011, "refused": []}
+
+SUMMARY
+  PASS 5a the first banner makes macOS ask for the permission
+  PASS 5a the banner that waited for the permission arrives once
+  PASS 5a the state is granted
+  PASS 5a 5a-allowed: the click reached Halv once, for pane 1
+  PASS 5a 5a-allowed: Halv is in front and its window is visible
+  PASS 5a 5a-allowed: the right conversation tab is open
+  PASS 5a 5a-allowed: the right pane is active
+  PASS 1 1-background: the click reached Halv once, for pane 1
+  PASS 1 1-background: Halv is in front and its window is visible
+  PASS 1 1-background: the right conversation tab is open
+  PASS 1 1-background: the right pane is active
+  PASS 1 1-minimized: the click reached Halv once, for pane 2
+  PASS 1 1-minimized: Halv is in front and its window is visible
+  PASS 1 1-minimized: the right conversation tab is open
+  PASS 1 1-minimized: the right pane is active
+  PASS 1 1-hidden: the click reached Halv once, for pane 1
+  PASS 1 1-hidden: Halv is in front and its window is visible
+  PASS 1 1-hidden: the right conversation tab is open
+  PASS 1 1-hidden: the right pane is active
+  PASS 1 1-window-closed: the click reached Halv once, for pane 2
+  PASS 1 1-window-closed: Halv is in front and its window is visible
+  PASS 1 1-window-closed: the right conversation tab is open
+  PASS 1 1-window-closed: the right pane is active
+  PASS 2 both banners left the screen and stay delivered
+  PASS 2 no click event before the click
+  PASS 2 2-old: the click reached Halv once, for pane 1
+  PASS 2 2-old: Halv is in front and its window is visible
+  PASS 2 2-old: the right conversation tab is open
+  PASS 2 2-old: the right pane is active
+  PASS 2 the newer notification is still delivered
+  PASS 3 3-screen: no click event
+  PASS 3 3-screen: Halv stays in the background
+  PASS 3 3-screen: tab and pane do not change
+  PASS 3 3-center: no click event
+  PASS 3 3-center: Halv stays in the background
+  PASS 3 3-center: tab and pane do not change
+  PASS 4 Halv sent the 21 banners
+  PASS 4 at most 16 stay delivered
+  PASS 4 the oldest are gone and the newest is there
+  PASS 4 no click event so far
+  PASS 4 4-last: the click reached Halv once, for pane 1
+  PASS 4 4-last: Halv is in front and its window is visible
+  PASS 4 4-last: the right conversation tab is open
+  PASS 4 4-last: the right pane is active
+  PASS 4a Halv is in front and its window is visible
+  PASS 4a no pane event
+  PASS 4a Settings stays open and the tab does not change
+  PASS 6 6-chat: the CLI got the prompt and Halv sent one chat banner
+  PASS 6 6-chat: the click brings Halv to the front with a visible window
+  FAIL 6 6-chat: the chat stays open and no pane event comes
+  ENV  6 stopped by a script error
+  PASS front no banner shows over Halv
+  PASS front the entry is in Notification Center
+  PASS front front: the click reached Halv once, for pane 1
+  PASS front front: Halv is in front and its window is visible
+  PASS front front: the right conversation tab is open
+  PASS front front: the right pane is active
+  ENV  7 stopped
+  PASS 4b three banners wait
+  PASS 4b Command-Q ends Halv
+  PASS 4b no crash report
+  PASS 4b no main process is left
+  PASS 5b the permission is still granted
+  ENV  5b the chat tab is not there after reopening
+  PASS 5b a click on a pane banner after reopening opens its pane
+  PASS log macOS refused no notification of Halv
+RESULT: 62 pass, 1 fail, 3 blocked by the runner
+signature after the run: valid
+final tree:      169 rows 
+2026-12-22 06:14:35.785 Df usernoted[1511:a686] [com.apple.usernotificationsd:NotificationsPipeline] [delete, [id=3C3B-B26D, time=2026-12-22 06:14:27, bundle=ai.halv.qa38nil2879], Time elapsed=0.002 sec]: Success for 'Step: UserNotificationsCore.IntelligenceActor, index: 0'.
+2026-12-22 06:14:35.785 Df usernoted[1511:8fde] [com.apple.usernotificationsd:NotificationsPipeline] [delete, [id=D099-E6F1, time=2026-12-22 06:14:26, bundle=ai.halv.qa38nil2879], Time elapsed=0.002 sec]: Starting step 'Step: UserNotificationsCore.BehaviorResolutionActor, index: 1'
+2026-12-22 06:14:35.785 Df usernoted[1511:a686] [com.apple.usernotificationsd:NotificationsPipeline] [delete, [id=3C3B-B26D, time=2026-12-22 06:14:27, bundle=ai.halv.qa38nil2879], Time elapsed=0.002 sec]: Running step 'Step: UserNotificationsCore.BehaviorResolutionActor, index: 1'. Remaining steps after this step: 0'
+2026-12-22 06:14:35.786 Df usernoted[1511:a686] [com.apple.usernotificationsd:NotificationsPipeline] [delete, [id=3C3B-B26D, time=2026-12-22 06:14:27, bundle=ai.halv.qa38nil2879], Time elapsed=0.002 sec]: Starting step 'Step: UserNotificationsCore.BehaviorResolutionActor, index: 1'
+2026-12-22 06:14:35.786 Df usernoted[1511:8fde] [com.apple.usernotificationsd:NotificationsPipeline] [delete, [id=D099-E6F1, time=2026-12-22 06:14:26, bundle=ai.halv.qa38nil2879], Time elapsed=0.002 sec]: Calling out to completion with success([id=e6b331e5-02a4-4660-8624-19b9b335a1d1, time=2026-12-22 06:14:26, bundle=ai.halv.qa38nil2879]) from 'run(_:_:completion:)'
+2026-12-22 06:14:35.786 Df usernoted[1511:8fde] [com.apple.usernotificationsd:NotificationsPipeline] [delete, [id=D099-E6F1, time=2026-12-22 06:14:26, bundle=ai.halv.qa38nil2879], Time elapsed=0.002 sec]: Success for 'Step: UserNotificationsCore.BehaviorResolutionActor, index: 1'.
+2026-12-22 06:14:35.786 Df usernoted[1511:a686] [com.apple.usernotificationsd:NotificationsPipeline] [delete, [id=3C3B-B26D, time=2026-12-22 06:14:27, bundle=ai.halv.qa38nil2879], Time elapsed=0.002 sec]: Calling out to completion with success([id=e578485e-b987-4fc7-a084-336b5d3fdd38, time=2026-12-22 06:14:27, bundle=ai.halv.qa38nil2879]) from 'run(_:_:completion:)'
+2026-12-22 06:14:35.786 Df usernoted[1511:8fde] [com.apple.usernotificationsd:NotificationsPipeline] [delete, [id=D099-E6F1, time=2026-12-22 06:14:26, bundle=ai.halv.qa38nil2879], Time elapsed=0.002 sec]: Request: Completed
+2026-12-22 06:14:35.786 Df usernoted[1511:a686] [com.apple.usernotificationsd:NotificationsPipeline] [delete, [id=3C3B-B26D, time=2026-12-22 06:14:27, bundle=ai.halv.qa38nil2879], Time elapsed=0.002 sec]: Success for 'Step: UserNotificationsCore.BehaviorResolutionActor, index: 1'.
+2026-12-22 06:14:35.786 Df usernoted[1511:a686] [com.apple.usernotificationsd:NotificationsPipeline] [delete, [id=3C3B-B26D, time=2026-12-22 06:14:27, bundle=ai.halv.qa38nil2879], Time elapsed=0.002 sec]: Request: Completed
+2026-12-22 06:14:35.786 Df usernoted[1511:8fde] [com.apple.usernotificationsd:NotificationsPipeline] [delete, [id=D099-E6F1, time=2026-12-22 06:14:26, bundle=ai.halv.qa38nil2879], Time elapsed=0.003 sec]: Request: Calling completion delegate
+2026-12-22 06:14:35.786 Df usernoted[1511:8fde] [com.apple.usernotificationsd:NotificationsPipeline] [delete, [id=3C3B-B26D, time=2026-12-22 06:14:27, bundle=ai.halv.qa38nil2879], Time elapsed=0.003 sec]: Request: Calling completion delegate
+2026-12-22 06:14:35.787 Df NotificationCenter[1395:1ac5] [com.apple.unc:application] Unable to find notification to delete matching 25D8080E ai.halv.qa38nil2879
+2026-12-22 06:14:35.787 Df NotificationCenter[1395:1ac5] [com.apple.unc:application] Unable to find notification to delete matching 23790F88 ai.halv.qa38nil2879
+2026-12-22 06:14:35.795 Df NotificationCenter[1395:1ac5] [com.apple.unc:application] Unable to find notification to delete matching 23790F88 ai.halv.qa38nil2879
+2026-12-22 06:14:35.795 Df NotificationCenter[1395:1ac5] [com.apple.unc:application] Unable to find notification to delete matching 25D8080E ai.halv.qa38nil2879
+2026-12-22 06:14:39.858 Df usernoted[1511:8fde] [com.apple.unc:UserNotifications] Adding new request, remove notifications similar to: <NotificationRecord app:"ai.halv.qa38nil2879" ident:"EB5B-AB88" req:"21005d4b-e3a9-4e2c-b010-d486d10b4e66" uuid:"1579355E" source:"045CD6BA">
+2026-12-22 06:14:39.858 Df usernoted[1511:8fde] [com.apple.unc:application] ai.halv.qa38nil2879 removeDeliveredNotification(similarTo: ["EB5B-AB88"], source: 045CD6BA-96D2-4396-A8E4-8792DFCC3DCE)
+2026-12-22 06:14:39.858 E  usernoted[1511:8fde] [com.apple.unc:application] ai.halv.qa38nil2879 Found no match to delete for ["EB5B-AB88"]
+2026-12-22 06:14:39.859 Df usernoted[1511:8fde] [com.apple.unc:application] <NotificationRecord app:"ai.halv.qa38nil2879" ident:"EB5B-AB88" req:"21005d4b-e3a9-4e2c-b010-d486d10b4e66" uuid:"1579355E" source:"045CD6BA"> successfully processed by pipeline, scheduled for delivery.
+2026-12-22 06:14:39.882 Df usernoted[1511:b16c] [com.apple.unc:application] Delivering <NotificationRecord app:"ai.halv.qa38nil2879" ident:"EB5B-AB88" req:"21005d4b-e3a9-4e2c-b010-d486d10b4e66" uuid:"1579355E" source:"045CD6BA"> to [ .alert .lockScreen .notificationCenter ]: shouldDeliver: true, updatedExisting: false
+2026-12-22 06:14:39.882 Df usernoted[1511:b16c] [com.apple.unc:application] Presenting <NotificationRecord app:"ai.halv.qa38nil2879" ident:"EB5B-AB88" req:"21005d4b-e3a9-4e2c-b010-d486d10b4e66" uuid:"1579355E" source:"045CD6BA"> as banner (["badge", "sound", "alert"])
+2026-12-22 06:14:39.883 Df NotificationCenter[1395:ab1e] [com.apple.donotdisturb:BehaviorResolution] [com.apple.private.nc.dnd:3749E1CE-B3E5-4C63-B1EF-E3BA7EE2ABE8] Resolving behavior for event, details=<DNDMutableClientEventDetails: 0x600002945a00; identifier: '21005d4b-e3a9-4e2c-b010-d486d10b4e66'; bundleIdentifier: ai.halv.qa38nil2879; platform: unknown; type: Default; urgency: Default; sender:
+2026-12-22 06:14:39.886 Df NotificationCenter[1395:ab1e] [com.apple.donotdisturb:BehaviorResolution] [com.apple.private.nc.dnd:3749E1CE-B3E5-4C63-B1EF-E3BA7EE2ABE8] Resolved event, details=<DNDMutableClientEventDetails: 0x600002945a00; identifier: '21005d4b-e3a9-4e2c-b010-d486d10b4e66'; bundleIdentifier: ai.halv.qa38nil2879; platform: unknown; type: Default; urgency: Default; sender: (null); threa
+2026-12-22 06:14:39.886 Df NotificationCenter[1395:1ac5] [com.apple.unc:dnd] record <NotificationRecord app:"ai.halv.qa38nil2879" ident:"EB5B-AB88" req:"21005d4b-e3a9-4e2c-b010-d486d10b4e66" uuid:"1579355E" source:"045CD6BA"> is not intelligentlyBrokethrough
+2026-12-22 06:14:39.886 Df NotificationCenter[1395:1ac5] [com.apple.unc:application] addOrUpdate listItem: ai.halv.qa38nil2879:1579355E:EB5B-AB88 from app ai.halv.qa38nil2879, canDisplayWhileCenterIsClosed: true, visibility: [history, alert, lockscreen, allowsScreenWake]
+2026-12-22 06:14:39.886 Df NotificationCenter[1395:1ac5] [com.apple.unc:application] [ai.halv.qa38nil2879:1579355E:EB5B-AB88][record: <NotificationRecord app:"ai.halv.qa38nil2879" ident:"EB5B-AB88" req:"21005d4b-e3a9-4e2c-b010-d486d10b4e66" uuid:"1579355E" source:"045CD6BA">] displaying as banner, body: <private>, summary: <private>
+2026-12-22 06:14:39.886 Df NotificationCenter[1395:1ac5] [com.apple.unc:dnd] Not playing sound for <NotificationRecord app:"ai.halv.qa38nil2879" ident:"EB5B-AB88" req:"21005d4b-e3a9-4e2c-b010-d486d10b4e66" uuid:"1579355E" source:"045CD6BA">: consoleConnected: true, isMuted: false, hasSound: false, darkWake: false
+2026-12-22 06:14:39.893 Df NotificationCenter[1395:1ac5] [com.apple.unc:dnd] record <NotificationRecord app:"ai.halv.qa38nil2879" ident:"EB5B-AB88" req:"21005d4b-e3a9-4e2c-b010-d486d10b4e66" uuid:"1579355E" source:"045CD6BA"> is not intelligentlyBrokethrough
+2026-12-22 06:14:39.893 Df NotificationCenter[1395:1ac5] [com.apple.unc:application] [ai.halv.qa38nil2879:1579355E:EB5B-AB88] updating existing notification with content from 1579355E
+RESULT: the cases ended with exit code 1
+total 31968
+drwxr-xr-x  82 runner  staff    2624 Dec 22 06:14 .
+drwxr-xr-x  14 runner  staff     448 Dec 22 06:07 ..
+-rw-r--r--@  1 runner  staff  195833 Dec 22 06:07 01-reloaded.png
+-rw-r--r--@  1 runner  staff  168270 Dec 22 06:07 02-start.png
+-rw-r--r--@  1 runner  staff  148461 Dec 22 06:07 03-pane1.png
+-rw-r--r--@  1 runner  staff  155197 Dec 22 06:07 04-pane2.png
+-rw-r--r--@  1 runner  staff  158109 Dec 22 06:07 05-pane3.png
+-rw-r--r--@  1 runner  staff  253917 Dec 22 06:07 06-5a-prompt.png
+-rw-r--r--@  1 runner  staff  239852 Dec 22 06:08 07-5a-waiting-banner.png
+-rw-r--r--@  1 runner  staff  245785 Dec 22 06:08 08-5a-allowed-banner.png
+-rw-r--r--@  1 runner  staff  172068 Dec 22 06:08 09-5a-allowed-after.png
+-rw-r--r--@  1 runner  staff  246141 Dec 22 06:08 10-1-background-banner.png
+-rw-r--r--@  1 runner  staff  177311 Dec 22 06:08 11-1-background-after.png
+-rw-r--r--@  1 runner  staff  125861 Dec 22 06:08 12-1-minimized-banner.png
+-rw-r--r--@  1 runner  staff  179540 Dec 22 06:08 13-1-minimized-after.png
+-rw-r--r--@  1 runner  staff  126517 Dec 22 06:09 14-1-hidden-banner.png
+-rw-r--r--@  1 runner  staff  184580 Dec 22 06:09 15-1-hidden-after.png
+-rw-r--r--@  1 runner  staff  164861 Dec 22 06:09 16-1-window-closed-banner.png
+-rw-r--r--@  1 runner  staff  188642 Dec 22 06:09 17-1-window-closed-after.png
+-rw-r--r--@  1 runner  staff  187015 Dec 22 06:09 18-1-end.png
+-rw-r--r--@  1 runner  staff  282654 Dec 22 06:09 19-2-off-screen.png
+-rw-r--r--   1 runner  staff   31129 Dec 22 06:09 2-center.nc.jsonl
+-rw-r--r--   1 runner  staff   32271 Dec 22 06:09 2-expanded0.nc.jsonl
+-rw-r--r--@  1 runner  staff  374433 Dec 22 06:09 20-2-center.png
+-rw-r--r--@  1 runner  staff  377663 Dec 22 06:09 21-2-expanded0.png
+-rw-r--r--@  1 runner  staff  204815 Dec 22 06:09 22-2-old-after.png
+-rw-r--r--@  1 runner  staff  196780 Dec 22 06:09 23-2-end.png
+-rw-r--r--@  1 runner  staff  293922 Dec 22 06:10 24-3-screen-hover.png
+-rw-r--r--@  1 runner  staff  293347 Dec 22 06:10 25-3-screen-after.png
+-rw-r--r--@  1 runner  staff  376390 Dec 22 06:10 26-3-center-center.png
+-rw-r--r--@  1 runner  staff  378472 Dec 22 06:10 27-3-center-hover.png
+-rw-r--r--@  1 runner  staff  372647 Dec 22 06:10 28-3-center-after.png
+-rw-r--r--@  1 runner  staff  182778 Dec 22 06:10 29-3-end.png
+-rw-r--r--   1 runner  staff   31739 Dec 22 06:10 3-center-center.nc.jsonl
+-rw-r--r--   1 runner  staff   31885 Dec 22 06:10 3-center-hover.nc.jsonl
+-rw-r--r--   1 runner  staff   29112 Dec 22 06:10 3-screen-hover.nc.jsonl
+-rw-r--r--@  1 runner  staff  316423 Dec 22 06:11 30-4-21-banners.png
+-rw-r--r--@  1 runner  staff  316617 Dec 22 06:11 31-4-last-banner.png
+-rw-r--r--@  1 runner  staff  244433 Dec 22 06:11 32-4-last-after.png
+-rw-r--r--@  1 runner  staff  312403 Dec 22 06:11 33-4-end.png
+-rw-r--r--@  1 runner  staff  235872 Dec 22 06:11 34-5-settings.png
+-rw-r--r--@  1 runner  staff  237394 Dec 22 06:12 35-5-test-clicked.png
+-rw-r--r--@  1 runner  staff  329003 Dec 22 06:12 36-5-test-banner.png
+-rw-r--r--@  1 runner  staff  237755 Dec 22 06:12 37-5-test-after.png
+-rw-r--r--@  1 runner  staff  216575 Dec 22 06:12 38-4a-end.png
+-rw-r--r--@  1 runner  staff  195373 Dec 22 06:12 39-6-chat-open.png
+-rw-r--r--   1 runner  staff   28964 Dec 22 06:11 4-21-banners.nc.jsonl
+-rw-r--r--@  1 runner  staff  194965 Dec 22 06:12 40-6-chat-asked.png
+-rw-r--r--@  1 runner  staff  321901 Dec 22 06:12 41-6-chat-banner.png
+-rw-r--r--@  1 runner  staff  229956 Dec 22 06:12 42-6-chat-after.png
+-rw-r--r--@  1 runner  staff  229984 Dec 22 06:12 43-6-end.png
+-rw-r--r--@  1 runner  staff  205541 Dec 22 06:12 44-front-no-banner.png
+-rw-r--r--@  1 runner  staff  314558 Dec 22 06:12 45-front-center.png
+-rw-r--r--@  1 runner  staff  326985 Dec 22 06:12 46-front-after.png
+-rw-r--r--@  1 runner  staff  225885 Dec 22 06:13 47-front-end.png
+-rw-r--r--@  1 runner  staff  331582 Dec 22 06:13 48-7-system-settings.png
+-rw-r--r--@  1 runner  staff  331553 Dec 22 06:13 49-7-system-settings-app.png
+-rw-r--r--   1 runner  staff   28254 Dec 22 06:14 4b-after-quit.nc.jsonl
+-rw-r--r--@  1 runner  staff  331553 Dec 22 06:13 50-7-end.png
+-rw-r--r--@  1 runner  staff  218968 Dec 22 06:14 51-4b-before-quit.png
+-rw-r--r--@  1 runner  staff  216764 Dec 22 06:14 52-4b-after-quit.png
+-rw-r--r--@  1 runner  staff  231308 Dec 22 06:14 53-5b-reopened.png
+-rw-r--r--@  1 runner  staff  229425 Dec 22 06:14 54-5b-panes.png
+-rw-r--r--@  1 runner  staff  329376 Dec 22 06:14 55-5b-pane-banner.png
+-rw-r--r--@  1 runner  staff  232794 Dec 22 06:14 56-5b-pane-after.png
+-rw-r--r--@  1 runner  staff  217305 Dec 22 06:14 57-info-center.png
+-rw-r--r--   1 runner  staff   38730 Dec 22 06:14 cases.log
+-rw-r--r--   1 runner  staff       0 Dec 22 06:14 final.nc.err
+-rw-r--r--   1 runner  staff   28255 Dec 22 06:14 final.nc.jsonl
+-rw-r--r--@  1 runner  staff  218650 Dec 22 06:14 final.png
+-rw-r--r--   1 runner  staff   31727 Dec 22 06:12 front-center.nc.jsonl
+-rw-r--r--   1 runner  staff   26938 Dec 22 06:14 halv.log
+-rw-r--r--   1 runner  staff   28254 Dec 22 06:14 info-center.nc.jsonl
+-rw-r--r--   1 runner  staff    6228 Dec 22 06:14 notifications.log
+-rw-r--r--@  1 runner  staff  245384 Dec 22 06:08 prompt-1-after.png
+-rw-r--r--   1 runner  staff   28769 Dec 22 06:07 prompt-1-hover.nc.jsonl
+-rw-r--r--@  1 runner  staff  250041 Dec 22 06:07 prompt-1-hover.png
+-rw-r--r--   1 runner  staff   29239 Dec 22 06:07 prompt-1-options.nc.jsonl
+-rw-r--r--@  1 runner  staff  253899 Dec 22 06:07 prompt-1-options.png
+-rw-r--r--@  1 runner  staff  248440 Dec 22 06:07 prompt-1.png
+-rw-r--r--   1 runner  staff   17862 Dec 22 06:14 results.json
+-rw-r--r--   1 runner  staff  464797 Dec 22 06:14 usernoted.log

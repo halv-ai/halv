@@ -1,0 +1,851 @@
+[
+ {
+  "case": "5a",
+  "check": "the first banner makes macOS ask for the permission",
+  "result": "PASS",
+  "got": " \u201cHalv QA 2879\u201d Notifications, Notifications may include alerts, sounds, and icon badges. "
+ },
+ {
+  "case": "5a",
+  "check": "the banner that waited for the permission arrives once",
+  "result": "PASS",
+  "got": {
+   "seen on screen": false,
+   "delivered": [
+    [
+     "Antigravity needs your approval",
+     "Antigravity 1 \u00b7 five first ever",
+     1797919681.4906812
+    ]
+   ]
+  }
+ },
+ {
+  "case": "5a",
+  "check": "the state is granted",
+  "result": "PASS",
+  "got": "granted"
+ },
+ {
+  "case": "5a",
+  "check": "5a-allowed: the click reached Halv once, for pane 1",
+  "result": "PASS",
+  "got": {
+   "events": [
+    {
+     "t": 1797919705708,
+     "id": "26d419c3-b419-49b6-be77-46c75a51d71e"
+    }
+   ],
+   "want": "26d419c3-b419-49b6-be77-46c75a51d71e"
+  }
+ },
+ {
+  "case": "5a",
+  "check": "5a-allowed: Halv is in front and its window is visible",
+  "result": "PASS",
+  "got": {
+   "front": "Halv QA 2879",
+   "active": true,
+   "hidden": false,
+   "visible": true,
+   "frame": "{{0, 62}, {1024, 681}}",
+   "onScreen": 1,
+   "mini": false,
+   "key": true
+  }
+ },
+ {
+  "case": "5a",
+  "check": "5a-allowed: the right conversation tab is open",
+  "result": "PASS",
+  "got": {
+   "open": [
+    "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+   ],
+   "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+  }
+ },
+ {
+  "case": "5a",
+  "check": "5a-allowed: the right pane is active",
+  "result": "PASS",
+  "got": {
+   "active": [
+    "26d419c3-b419-49b6-be77-46c75a51d71e"
+   ],
+   "want": "26d419c3-b419-49b6-be77-46c75a51d71e",
+   "keyboard focus": [
+    "26d419c3-b419-49b6-be77-46c75a51d71e"
+   ]
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-background: the click reached Halv once, for pane 1",
+  "result": "PASS",
+  "got": {
+   "events": [
+    {
+     "t": 1797919717146,
+     "id": "26d419c3-b419-49b6-be77-46c75a51d71e"
+    }
+   ],
+   "want": "26d419c3-b419-49b6-be77-46c75a51d71e"
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-background: Halv is in front and its window is visible",
+  "result": "PASS",
+  "got": {
+   "front": "Halv QA 2879",
+   "active": true,
+   "hidden": false,
+   "visible": true,
+   "frame": "{{0, 62}, {1024, 681}}",
+   "onScreen": 1,
+   "mini": false,
+   "key": true
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-background: the right conversation tab is open",
+  "result": "PASS",
+  "got": {
+   "open": [
+    "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+   ],
+   "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-background: the right pane is active",
+  "result": "PASS",
+  "got": {
+   "active": [
+    "26d419c3-b419-49b6-be77-46c75a51d71e"
+   ],
+   "want": "26d419c3-b419-49b6-be77-46c75a51d71e",
+   "keyboard focus": [
+    "26d419c3-b419-49b6-be77-46c75a51d71e"
+   ]
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-minimized: the click reached Halv once, for pane 2",
+  "result": "PASS",
+  "got": {
+   "events": [
+    {
+     "t": 1797919729729,
+     "id": "4270f492-01f5-4810-876f-e38dd3ad8f63"
+    }
+   ],
+   "want": "4270f492-01f5-4810-876f-e38dd3ad8f63"
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-minimized: Halv is in front and its window is visible",
+  "result": "PASS",
+  "got": {
+   "front": "Halv QA 2879",
+   "active": true,
+   "hidden": false,
+   "visible": true,
+   "frame": "{{0, 62}, {1024, 681}}",
+   "onScreen": 1,
+   "mini": false,
+   "key": true
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-minimized: the right conversation tab is open",
+  "result": "PASS",
+  "got": {
+   "open": [
+    "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+   ],
+   "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-minimized: the right pane is active",
+  "result": "PASS",
+  "got": {
+   "active": [
+    "4270f492-01f5-4810-876f-e38dd3ad8f63"
+   ],
+   "want": "4270f492-01f5-4810-876f-e38dd3ad8f63",
+   "keyboard focus": [
+    "4270f492-01f5-4810-876f-e38dd3ad8f63"
+   ]
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-hidden: the click reached Halv once, for pane 1",
+  "result": "PASS",
+  "got": {
+   "events": [
+    {
+     "t": 1797919742800,
+     "id": "26d419c3-b419-49b6-be77-46c75a51d71e"
+    }
+   ],
+   "want": "26d419c3-b419-49b6-be77-46c75a51d71e"
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-hidden: Halv is in front and its window is visible",
+  "result": "PASS",
+  "got": {
+   "front": "Halv QA 2879",
+   "active": true,
+   "hidden": false,
+   "visible": true,
+   "frame": "{{0, 62}, {1024, 681}}",
+   "onScreen": 1,
+   "mini": false,
+   "key": true
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-hidden: the right conversation tab is open",
+  "result": "PASS",
+  "got": {
+   "open": [
+    "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+   ],
+   "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-hidden: the right pane is active",
+  "result": "PASS",
+  "got": {
+   "active": [
+    "26d419c3-b419-49b6-be77-46c75a51d71e"
+   ],
+   "want": "26d419c3-b419-49b6-be77-46c75a51d71e",
+   "keyboard focus": [
+    "26d419c3-b419-49b6-be77-46c75a51d71e"
+   ]
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-window-closed: the click reached Halv once, for pane 2",
+  "result": "PASS",
+  "got": {
+   "events": [
+    {
+     "t": 1797919755703,
+     "id": "4270f492-01f5-4810-876f-e38dd3ad8f63"
+    }
+   ],
+   "want": "4270f492-01f5-4810-876f-e38dd3ad8f63"
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-window-closed: Halv is in front and its window is visible",
+  "result": "PASS",
+  "got": {
+   "front": "Halv QA 2879",
+   "active": true,
+   "hidden": false,
+   "visible": true,
+   "frame": "{{0, 62}, {1024, 681}}",
+   "onScreen": 1,
+   "mini": false,
+   "key": true
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-window-closed: the right conversation tab is open",
+  "result": "PASS",
+  "got": {
+   "open": [
+    "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+   ],
+   "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+  }
+ },
+ {
+  "case": "1",
+  "check": "1-window-closed: the right pane is active",
+  "result": "PASS",
+  "got": {
+   "active": [
+    "4270f492-01f5-4810-876f-e38dd3ad8f63"
+   ],
+   "want": "4270f492-01f5-4810-876f-e38dd3ad8f63",
+   "keyboard focus": [
+    "4270f492-01f5-4810-876f-e38dd3ad8f63"
+   ]
+  }
+ },
+ {
+  "case": "2",
+  "check": "both banners left the screen and stay delivered",
+  "result": "PASS",
+  "got": [
+   [
+    "Antigravity needs your approval",
+    "Antigravity 1 \u00b7 case two OLD pane 1",
+    1797919768.821245
+   ],
+   [
+    "Antigravity needs your approval",
+    "Antigravity 1 \u00b7 case two NEWER pane 2",
+    1797919772.472064
+   ]
+  ]
+ },
+ {
+  "case": "2",
+  "check": "no click event before the click",
+  "result": "PASS",
+  "got": ""
+ },
+ {
+  "case": "2",
+  "check": "2-old: the click reached Halv once, for pane 1",
+  "result": "PASS",
+  "got": {
+   "events": [
+    {
+     "t": 1797919787223,
+     "id": "26d419c3-b419-49b6-be77-46c75a51d71e"
+    }
+   ],
+   "want": "26d419c3-b419-49b6-be77-46c75a51d71e"
+  }
+ },
+ {
+  "case": "2",
+  "check": "2-old: Halv is in front and its window is visible",
+  "result": "PASS",
+  "got": {
+   "front": "Halv QA 2879",
+   "active": true,
+   "hidden": false,
+   "visible": true,
+   "frame": "{{0, 62}, {1024, 681}}",
+   "onScreen": 1,
+   "mini": false,
+   "key": true
+  }
+ },
+ {
+  "case": "2",
+  "check": "2-old: the right conversation tab is open",
+  "result": "PASS",
+  "got": {
+   "open": [
+    "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+   ],
+   "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+  }
+ },
+ {
+  "case": "2",
+  "check": "2-old: the right pane is active",
+  "result": "PASS",
+  "got": {
+   "active": [
+    "26d419c3-b419-49b6-be77-46c75a51d71e"
+   ],
+   "want": "26d419c3-b419-49b6-be77-46c75a51d71e",
+   "keyboard focus": [
+    "26d419c3-b419-49b6-be77-46c75a51d71e"
+   ]
+  }
+ },
+ {
+  "case": "2",
+  "check": "the newer notification is still delivered",
+  "result": "PASS",
+  "got": [
+   [
+    "Antigravity needs your approval",
+    "Antigravity 1 \u00b7 case two NEWER pane 2",
+    1797919772.472064
+   ]
+  ]
+ },
+ {
+  "case": "3",
+  "check": "3-screen: no click event",
+  "result": "PASS",
+  "got": []
+ },
+ {
+  "case": "3",
+  "check": "3-screen: Halv stays in the background",
+  "result": "PASS",
+  "got": {
+   "front": "Finder",
+   "active": false,
+   "hidden": false,
+   "visible": true,
+   "frame": "{{0, 62}, {1024, 681}}",
+   "onScreen": 1,
+   "mini": false,
+   "key": false
+  }
+ },
+ {
+  "case": "3",
+  "check": "3-screen: tab and pane do not change",
+  "result": "PASS",
+  "got": ""
+ },
+ {
+  "case": "3",
+  "check": "3-center: no click event",
+  "result": "PASS",
+  "got": []
+ },
+ {
+  "case": "3",
+  "check": "3-center: Halv stays in the background",
+  "result": "PASS",
+  "got": {
+   "front": "Finder",
+   "active": false,
+   "hidden": false,
+   "visible": true,
+   "frame": "{{0, 62}, {1024, 681}}",
+   "onScreen": 1,
+   "mini": false,
+   "key": false
+  }
+ },
+ {
+  "case": "3",
+  "check": "3-center: tab and pane do not change",
+  "result": "PASS",
+  "got": ""
+ },
+ {
+  "case": "4",
+  "check": "Halv sent the 21 banners",
+  "result": "PASS",
+  "got": 21
+ },
+ {
+  "case": "4",
+  "check": "at most 16 stay delivered",
+  "result": "PASS",
+  "got": {
+   "now": 13,
+   "during": [
+    [
+     3,
+     3,
+     26
+    ],
+    [
+     6,
+     6,
+     26
+    ],
+    [
+     9,
+     9,
+     26
+    ],
+    [
+     12,
+     12,
+     26
+    ],
+    [
+     15,
+     15,
+     26
+    ],
+    [
+     18,
+     14,
+     27
+    ],
+    [
+     21,
+     13,
+     26
+    ]
+   ]
+  }
+ },
+ {
+  "case": "4",
+  "check": "the oldest are gone and the newest is there",
+  "result": "PASS",
+  "got": [
+   "Antigravity 3 \u00b7 case four number 09",
+   "Antigravity 1 \u00b7 case four number 10",
+   "Antigravity 1 \u00b7 case four number 11",
+   "Antigravity 3 \u00b7 case four number 12",
+   "Antigravity 1 \u00b7 case four number 13",
+   "Antigravity 1 \u00b7 case four number 14",
+   "Antigravity 3 \u00b7 case four number 15",
+   "Antigravity 1 \u00b7 case four number 16",
+   "Antigravity 1 \u00b7 case four number 17",
+   "Antigravity 3 \u00b7 case four number 18",
+   "Antigravity 1 \u00b7 case four number 19",
+   "Antigravity 1 \u00b7 case four number 20",
+   "Antigravity 3 \u00b7 case four number 21"
+  ]
+ },
+ {
+  "case": "4",
+  "check": "no click event so far",
+  "result": "PASS",
+  "got": ""
+ },
+ {
+  "case": "4",
+  "check": "4-last: the click reached Halv once, for pane 1",
+  "result": "PASS",
+  "got": {
+   "events": [
+    {
+     "t": 1797919902747,
+     "id": "26d419c3-b419-49b6-be77-46c75a51d71e"
+    }
+   ],
+   "want": "26d419c3-b419-49b6-be77-46c75a51d71e"
+  }
+ },
+ {
+  "case": "4",
+  "check": "4-last: Halv is in front and its window is visible",
+  "result": "PASS",
+  "got": {
+   "front": "Halv QA 2879",
+   "active": true,
+   "hidden": false,
+   "visible": true,
+   "frame": "{{0, 62}, {1024, 681}}",
+   "onScreen": 1,
+   "mini": false,
+   "key": true
+  }
+ },
+ {
+  "case": "4",
+  "check": "4-last: the right conversation tab is open",
+  "result": "PASS",
+  "got": {
+   "open": [
+    "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+   ],
+   "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+  }
+ },
+ {
+  "case": "4",
+  "check": "4-last: the right pane is active",
+  "result": "PASS",
+  "got": {
+   "active": [
+    "26d419c3-b419-49b6-be77-46c75a51d71e"
+   ],
+   "want": "26d419c3-b419-49b6-be77-46c75a51d71e",
+   "keyboard focus": [
+    "26d419c3-b419-49b6-be77-46c75a51d71e"
+   ]
+  }
+ },
+ {
+  "case": "4a",
+  "check": "Halv is in front and its window is visible",
+  "result": "PASS",
+  "got": {
+   "front": "Halv QA 2879",
+   "active": true,
+   "hidden": false,
+   "visible": true,
+   "frame": "{{0, 62}, {1024, 681}}",
+   "onScreen": 1,
+   "mini": false,
+   "key": true
+  }
+ },
+ {
+  "case": "4a",
+  "check": "no pane event",
+  "result": "PASS",
+  "got": []
+ },
+ {
+  "case": "4a",
+  "check": "Settings stays open and the tab does not change",
+  "result": "PASS",
+  "got": {
+   "settings": true,
+   "tabs": [
+    {
+     "key": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a",
+     "sel": false,
+     "title": "Antigravity 1"
+    },
+    {
+     "key": "conversation:3aa8a232-e308-4eef-abc2-720d361e3058",
+     "sel": true,
+     "title": "Antigravity 3"
+    }
+   ]
+  }
+ },
+ {
+  "case": "6",
+  "check": "6-chat: the CLI got the prompt and Halv sent one chat banner",
+  "result": "PASS",
+  "got": [
+   "2026-12-22T06:12:33Z banner session=- kind=completion trace=chat os=granted"
+  ]
+ },
+ {
+  "case": "6",
+  "check": "6-chat: the click brings Halv to the front with a visible window",
+  "result": "PASS",
+  "got": {
+   "front": "Halv QA 2879",
+   "active": true,
+   "hidden": false,
+   "visible": true,
+   "frame": "{{0, 62}, {1024, 681}}",
+   "onScreen": 1,
+   "mini": false,
+   "key": true
+  }
+ },
+ {
+  "case": "6",
+  "check": "6-chat: the chat stays open and no pane event comes",
+  "result": "FAIL",
+  "got": {
+   "tabs": [
+    {
+     "key": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a",
+     "sel": false,
+     "title": "Antigravity 1"
+    },
+    {
+     "key": "conversation:3aa8a232-e308-4eef-abc2-720d361e3058",
+     "sel": false,
+     "title": "Antigravity 3"
+    },
+    {
+     "key": "conversation:bcfc57e9-024c-4a47-b480-289cf9fd7390",
+     "sel": true,
+     "title": "QA question one"
+    }
+   ],
+   "events": []
+  }
+ },
+ {
+  "case": "6",
+  "check": "stopped by a script error",
+  "result": "ENV",
+  "got": "Error Domain=WKErrorDomain Code=4 \"A JavaScript exception occurred\" UserInfo={WKJavaScriptExceptionLineNumber=0, WKJavaScriptExceptionMessage=TypeError: undefined is not an object (evaluating 't.click'), WKJavaScriptExceptionColumnNumber=0, NSLocalizedDescription=A JavaScript exception occurred}"
+ },
+ {
+  "case": "front",
+  "check": "no banner shows over Halv",
+  "result": "PASS",
+  "got": ""
+ },
+ {
+  "case": "front",
+  "check": "the entry is in Notification Center",
+  "result": "PASS",
+  "got": [
+   [
+    "Antigravity needs your approval",
+    "Antigravity 1 \u00b7 extra in front",
+    1797919968.981077
+   ]
+  ]
+ },
+ {
+  "case": "front",
+  "check": "front: the click reached Halv once, for pane 1",
+  "result": "PASS",
+  "got": {
+   "events": [
+    {
+     "t": 1797919978439,
+     "id": "26d419c3-b419-49b6-be77-46c75a51d71e"
+    }
+   ],
+   "want": "26d419c3-b419-49b6-be77-46c75a51d71e"
+  }
+ },
+ {
+  "case": "front",
+  "check": "front: Halv is in front and its window is visible",
+  "result": "PASS",
+  "got": {
+   "front": "Halv QA 2879",
+   "active": true,
+   "hidden": false,
+   "visible": true,
+   "frame": "{{0, 62}, {1024, 681}}",
+   "onScreen": 1,
+   "mini": false,
+   "key": false
+  }
+ },
+ {
+  "case": "front",
+  "check": "front: the right conversation tab is open",
+  "result": "PASS",
+  "got": {
+   "open": [
+    "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+   ],
+   "want": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a"
+  }
+ },
+ {
+  "case": "front",
+  "check": "front: the right pane is active",
+  "result": "PASS",
+  "got": {
+   "active": [
+    "26d419c3-b419-49b6-be77-46c75a51d71e"
+   ],
+   "want": "26d419c3-b419-49b6-be77-46c75a51d71e",
+   "keyboard focus": [
+    "26d419c3-b419-49b6-be77-46c75a51d71e"
+   ]
+  }
+ },
+ {
+  "case": "7",
+  "check": "stopped",
+  "result": "ENV",
+  "got": "System Settings does not show the alert options of the app"
+ },
+ {
+  "case": "4b",
+  "check": "three banners wait",
+  "result": "PASS",
+  "got": [
+   [
+    "Antigravity needs your approval",
+    "Antigravity 1 \u00b7 case four quit pane 1",
+    1797920031.649261
+   ],
+   [
+    "Antigravity needs your approval",
+    "Antigravity 1 \u00b7 case four quit pane 2",
+    1797920033.758809
+   ],
+   [
+    "Antigravity needs your approval",
+    "Antigravity 3 \u00b7 case four quit pane 3",
+    1797920035.8438401
+   ]
+  ]
+ },
+ {
+  "case": "4b",
+  "check": "Command-Q ends Halv",
+  "result": "PASS",
+  "got": {
+   "seconds": 0.49,
+   "threads before": 31
+  }
+ },
+ {
+  "case": "4b",
+  "check": "no crash report",
+  "result": "PASS",
+  "got": []
+ },
+ {
+  "case": "4b",
+  "check": "no main process is left",
+  "result": "PASS",
+  "got": [
+   " 1529 06:46 /opt/homebrew/Cellar/python@3.15/3.15.3/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python -u /Users/runner/work/halv/halv/qa/cases.py /Users/runner/work/_temp/out /Users/runner/work/_temp/app/Halv QA 2879.app",
+   " 1772 06:35 /Users/runner/work/_temp/app/Halv QA 2879.app/Contents/MacOS/halv-supervisor --socket /tmp/qa-home/Library/Application Support/ai.halv.qa38nil2879/supervisor-dev.sock --log /tmp/qa-home/Library/Application Support/ai.halv.qa38nil2879/supervisor-dev.log"
+  ]
+ },
+ {
+  "case": "5b",
+  "check": "the permission is still granted",
+  "result": "PASS",
+  "got": "granted"
+ },
+ {
+  "case": "5b",
+  "check": "the chat tab is not there after reopening",
+  "result": "ENV",
+  "got": [
+   {
+    "key": "conversation:f4d568e8-283e-4b6b-bd2d-161db3f3310a",
+    "sel": false,
+    "title": "Antigravity 1"
+   },
+   {
+    "key": "conversation:3aa8a232-e308-4eef-abc2-720d361e3058",
+    "sel": true,
+    "title": "Antigravity 3"
+   },
+   {
+    "key": "conversation:bcfc57e9-024c-4a47-b480-289cf9fd7390",
+    "sel": false,
+    "title": "QA question one"
+   }
+  ]
+ },
+ {
+  "case": "5b",
+  "check": "a click on a pane banner after reopening opens its pane",
+  "result": "PASS",
+  "got": {
+   "events": [
+    {
+     "t": 1797920071336,
+     "id": "84b5b367-e4b8-4c4f-b1b1-e5758f22351a"
+    }
+   ],
+   "active": [
+    "84b5b367-e4b8-4c4f-b1b1-e5758f22351a"
+   ],
+   "front": "Halv QA 2879",
+   "ids": {
+    "1": "26d419c3-b419-49b6-be77-46c75a51d71e",
+    "2": "4270f492-01f5-4810-876f-e38dd3ad8f63",
+    "3": "84b5b367-e4b8-4c4f-b1b1-e5758f22351a"
+   }
+  }
+ },
+ {
+  "case": "log",
+  "check": "macOS refused no notification of Halv",
+  "result": "PASS",
+  "got": {
+   "lines read": 1011,
+   "refused": []
+  }
+ }
+]
