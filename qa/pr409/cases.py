@@ -223,7 +223,7 @@ def case2_moment():
 
 def probe_plain():
     """Information only: NEXT behind a first send that is not a Retry."""
-    a = make("plain", [], "", startup=120); a.start(); ready(a); send(a, F)
+    a = make("plain", [], F, startup=120); a.start(); ready(a); send(a)
     a.until(lambda: "startup delay" in a.log(), 40, "FIRST pending"); time.sleep(2); send(a, N); time.sleep(3)
     say("INFO plain queue before SIGKILL", json.dumps(state(a)), json.dumps(ui(a))); a.shot("plain-queued"); a.kill()
     say("INFO plain queue after SIGKILL", json.dumps(state(a))); a.ctl(startup=None); a.start(); ready(a)
@@ -244,8 +244,11 @@ def case3_order():
     a.until(lambda: prompts(a) == [F], 40, "FIRST at the CLI"); send(a, N)
     a.until(lambda: N in queue(a), 15, "NEXT in SQLite"); a.shot("running"); say(json.dumps(state(a)), json.dumps(ui(a)))
     drain(a, n, set(), [F, R, T, N], [F, R, T, N]); quiet_restart(a, n, {"history": [F, R, T, N], "queue": [], "draft": ""})
+
+
+def case3_plain():
     n = "3 no crash, plain queue"
-    a = make("case3-plain", [], "", delay=5); a.start(); ready(a); send(a, "QA409-A1")
+    a = make("case3-plain", [], "QA409-A1", delay=5); a.start(); ready(a); send(a)
     a.until(lambda: prompts(a) == ["QA409-A1"], 40, "A1 at the CLI"); send(a, "QA409-B2"); time.sleep(1); send(a, "QA409-C3"); time.sleep(1); a.shot("running")
     w = ["QA409-A1", "QA409-B2", "QA409-C3"]; drain(a, n, set(), w, w); quiet_restart(a, n, {"history": w, "queue": [], "draft": ""})
 
@@ -276,15 +279,14 @@ def case3_delete():
     n = "3 delete the conversation while FIRST waits"
     a = make("case3-delete", [F, T], R, startup=25); a.start(); ready(a); send(a)
     a.until(lambda: "startup delay" in a.log(), 40, "FIRST pending"); time.sleep(2); a.shot("before-delete")
-    a.click("//button[starts-with(@aria-label,'Actions for')]"); time.sleep(.5)
-    a.click("//button[@role='menuitem' and starts-with(@aria-label,'Delete ')]"); time.sleep(.5); a.shot("confirm")
-    a.click("//button[@role='menuitem' and starts-with(@aria-label,'Confirm delete')]"); time.sleep(3)
+    send(a, "/delete"); time.sleep(1.5); a.shot("confirm")
+    a.click("//*[@role='dialog' or @role='alertdialog']//button[@type='submit' or normalize-space()='OK' or normalize-space()='Confirm' or normalize-space()='Delete']"); time.sleep(3)
     old = cli_pids(a); time.sleep(27); a.shot("deleted")
     left = lambda: {t: a.db("select count(*) from " + t)[0][0] for t in ("conversations", "messages", "held_queues", "held_queue_receipts")}
     check(n + ": no row comes back", all(v == 0 for v in left().values()), left())
     check(n + ": no queued message reaches the CLI", not set(prompts(a)) & {R, T}, a.log().splitlines()[-6:])
     a.kill(); a.ctl(startup=None); a.start(); ready(a); time.sleep(8); a.shot("restarted"); u = ui(a)
-    check(n + ": no message after a restart", all(v == 0 for v in left().values()) and u["queue"] == [] and u["box"] == "" and prompts(a, old) == [], {"rows": left(), "ui": u})
+    check(n + ": no message after a restart", all(v == 0 for v in left().values()) and u["queue"] == [] and not u["box"] and prompts(a, old) == [], {"rows": left(), "ui": u})
     a.kill()
 
 
@@ -299,7 +301,7 @@ def run(fn, *args):
 
 
 template()
-plan = [(case1,), (case2, False)] if CONTROL else [(case1,), (case2, False), (case2, True), (case2_moment,), (case3_order,), (case3_remove,), (case3_stop,), (case3_delete,), (probe_plain,), (case1_sweep,)]
+plan = [(case1,), (case2, False)] if CONTROL else [(case1,), (case2, False), (case2, True), (case2_moment,), (case3_order,), (case3_plain,), (case3_remove,), (case3_stop,), (case3_delete,), (probe_plain,), (case1_sweep,)]
 for p in plan: run(*p)
 for d in os.listdir("/tmp/h409"):
     p = "/tmp/h409/%s/claude-fixture.log" % d
