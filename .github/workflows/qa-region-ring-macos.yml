@@ -14,7 +14,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
-  HEAD_UNDER_TEST: 836c1c96d8adec0b32f36aabe9ee3742875a64f3
+  HEAD_UNDER_TEST: 4fe574308f32890a681ac2024c0c9da56abd9f90
   NEW_VERSION: head
   OLD_VERSION: none
 
@@ -111,7 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 836c1c96d8adec0b32f36aabe9ee3742875a64f3
+          ref: 4fe574308f32890a681ac2024c0c9da56abd9f90
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
