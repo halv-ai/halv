@@ -1,0 +1,171 @@
+{"actions":["AXRaise"],"role":"AXWindow","subrole":"AXSystemDialog","title":"Notification Center","size":[1024,768],"value":"","path":"p.0","desc":"","pos":[0,0]}
+{"actions":[],"role":"AXGroup","subrole":"AXHostingView","title":"","size":[1024,768],"value":"","path":"p.0.0","desc":"","pos":[0,0]}
+{"actions":[],"role":"AXGroup","subrole":"","title":"","size":[752,669],"value":"","path":"p.0.0.0","desc":"","pos":[272,0]}
+{"actions":["AXScrollLeftByPage","AXScrollRightByPage","AXScrollUpByPage","AXScrollDownByPage"],"role":"AXScrollArea","subrole":"","title":"","size":[752,669],"value":"","path":"p.0.0.0.0","desc":"","pos":[272,0]}
+{"actions":[],"role":"AXGroup","subrole":"","title":"","size":[350,172],"value":"","path":"p.0.0.0.0.0","desc":"","pos":[658,36]}
+{"actions":["AXPress","Name:Show Details\nTarget:0x0\nSelector:(null)","Name:Don’t Allow\nTarget:0x0\nSelector:(null)","Name:Allow\nTarget:0x0\nSelector:(null)","Name:Close\nTarget:0x0\nSelector:(null)"],"role":"AXGroup","subrole":"AXNotificationCenterAlert","title":"","size":[344,73],"value":"","path":"p.0.0.0.0.0.0","desc":"“Halv” Notifications, Notifications may include alerts, sounds, and icon badges.","pos":[664,40]}
+{"actions":["AXShowMenu"],"role":"AXStaticText","subrole":"","title":"","size":[126,16],"value":"“Halv” Notifications","path":"p.0.0.0.0.0.0.0","desc":"","pos":[722,52]}
+{"actions":["AXShowMenu"],"role":"AXStaticText","subrole":"","title":"","size":[274,32],"value":"Notifications may include alerts, sounds, and icon badges.","path":"p.0.0.0.0.0.0.1","desc":"","pos":[722,68]}
+{"actions":["AXPress","AXShowMenu"],"role":"AXMenuButton","subrole":"","title":"Options","size":[80,22],"value":"","path":"p.0.0.0.0.0.0.2","desc":"","pos":[918,81]}
+{"actions":["AXPress"],"role":"AXButton","subrole":"","title":"","size":[20,20],"value":"","path":"p.0.0.0.0.0.1","desc":"Close","pos":[658,36]}
+{"actions":["AXPress","Name:Show Details\nTarget:0x0\nSelector:(null)","Name:Close\nTarget:0x0\nSelector:(null)"],"role":"AXGroup","subrole":"AXNotificationCenterAlert","title":"","size":[344,89],"value":"","path":"p.0.0.0.0.0.2","desc":"Login Items, Background Items Added, “start_hca.sh” is an item that can run in the background. You can manage this in Login Items & Extensions.","pos":[664,119]}
+{"actions":["AXShowMenu"],"role":"AXStaticText","subrole":"","title":"","size":[159,16],"value":"Background Items Added","path":"p.0.0.0.0.0.2.0","desc":"","pos":[722,131]}
+{"actions":["AXShowMenu"],"role":"AXStaticText","subrole":"","title":"","size":[266,48],"value":"“start_hca.sh” is an item that can run in the background. You can manage this in Login Items & Extensions.","path":"p.0.0.0.0.0.2.1","desc":"","pos":[722,147]}
+{"actions":[],"role":"AXGroup","subrole":"","title":"","size":[0,0],"value":"","path":"p.0.0.0.1","desc":"","pos":[512,384]}
+{"actions":["AXCancel"],"role":"AXMenuBar","subrole":"","title":"","size":[1024,24],"value":"","path":"p.1","desc":"","pos":[0,0]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuBarItem","subrole":"","title":"Apple","size":[0,0],"value":"","path":"p.1.0","desc":"","pos":[0,24]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"About This Mac","size":[0,0],"value":"","path":"p.1.0.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"System Information","size":[0,0],"value":"","path":"p.1.0.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.0.0.2","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"System Settings…, 1 update","size":[0,0],"value":"","path":"p.1.0.0.3","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"App Store","size":[0,0],"value":"","path":"p.1.0.0.4","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.0.0.5","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Recent Items","size":[0,0],"value":"","path":"p.1.0.0.6","desc":"","pos":[0,768]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.0.0.6.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Applications","size":[0,0],"value":"","path":"p.1.0.0.6.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Finder","size":[0,0],"value":"","path":"p.1.0.0.6.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Show “Finder” in Finder","size":[0,0],"value":"","path":"p.1.0.0.6.0.2","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Halv","size":[0,0],"value":"","path":"p.1.0.0.6.0.3","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Show “Halv” in Finder","size":[0,0],"value":"","path":"p.1.0.0.6.0.4","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Installer","size":[0,0],"value":"","path":"p.1.0.0.6.0.5","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Show “Installer” in Finder","size":[0,0],"value":"","path":"p.1.0.0.6.0.6","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"System Settings","size":[0,0],"value":"","path":"p.1.0.0.6.0.7","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Show “System Settings” in Finder","size":[0,0],"value":"","path":"p.1.0.0.6.0.8","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.0.0.6.0.9","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Documents","size":[0,0],"value":"","path":"p.1.0.0.6.0.10","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"AnkaGuestAddons.pkg","size":[0,0],"value":"","path":"p.1.0.0.6.0.11","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Show “AnkaGuestAddons.pkg” in Finder","size":[0,0],"value":"","path":"p.1.0.0.6.0.12","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.0.0.6.0.13","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Servers","size":[0,0],"value":"","path":"p.1.0.0.6.0.14","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.0.0.6.0.15","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Clear Menu","size":[0,0],"value":"","path":"p.1.0.0.6.0.16","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.0.0.7","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Force Quit…","size":[0,0],"value":"","path":"p.1.0.0.8","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Force Quit Notification Center","size":[0,0],"value":"","path":"p.1.0.0.9","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.0.0.10","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Sleep","size":[0,0],"value":"","path":"p.1.0.0.11","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Restart…","size":[0,0],"value":"","path":"p.1.0.0.12","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Restart","size":[0,0],"value":"","path":"p.1.0.0.13","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Shut Down…","size":[0,0],"value":"","path":"p.1.0.0.14","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Shut Down","size":[0,0],"value":"","path":"p.1.0.0.15","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.0.0.16","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Lock Screen","size":[0,0],"value":"","path":"p.1.0.0.17","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Log Out Anka…","size":[0,0],"value":"","path":"p.1.0.0.18","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Log Out Anka","size":[0,0],"value":"","path":"p.1.0.0.19","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.0.0.20","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuBarItem","subrole":"","title":"Notification Center","size":[0,0],"value":"","path":"p.1.1","desc":"","pos":[0,24]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.1.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuBarItem","subrole":"","title":"File","size":[0,0],"value":"","path":"p.1.2","desc":"","pos":[0,24]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.2.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuBarItem","subrole":"","title":"Edit","size":[0,0],"value":"","path":"p.1.3","desc":"","pos":[0,24]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.3.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Undo","size":[0,0],"value":"","path":"p.1.3.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Redo","size":[0,0],"value":"","path":"p.1.3.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.3.0.2","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Cut","size":[0,0],"value":"","path":"p.1.3.0.3","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Copy","size":[0,0],"value":"","path":"p.1.3.0.4","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Paste","size":[0,0],"value":"","path":"p.1.3.0.5","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Paste and Match Style","size":[0,0],"value":"","path":"p.1.3.0.6","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Delete","size":[0,0],"value":"","path":"p.1.3.0.7","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Select All","size":[0,0],"value":"","path":"p.1.3.0.8","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.3.0.9","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Find","size":[0,0],"value":"","path":"p.1.3.0.10","desc":"","pos":[0,768]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.3.0.10.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Find…","size":[0,0],"value":"","path":"p.1.3.0.10.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Find and Replace…","size":[0,0],"value":"","path":"p.1.3.0.10.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Find Next","size":[0,0],"value":"","path":"p.1.3.0.10.0.2","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Find Previous","size":[0,0],"value":"","path":"p.1.3.0.10.0.3","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Use Selection for Find","size":[0,0],"value":"","path":"p.1.3.0.10.0.4","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Jump to Selection","size":[0,0],"value":"","path":"p.1.3.0.10.0.5","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Spelling and Grammar","size":[0,0],"value":"","path":"p.1.3.0.11","desc":"","pos":[0,768]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.3.0.11.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Show Spelling and Grammar","size":[0,0],"value":"","path":"p.1.3.0.11.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Check Document Now","size":[0,0],"value":"","path":"p.1.3.0.11.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.3.0.11.0.2","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Check Spelling While Typing","size":[0,0],"value":"","path":"p.1.3.0.11.0.3","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Check Grammar With Spelling","size":[0,0],"value":"","path":"p.1.3.0.11.0.4","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Correct Spelling Automatically","size":[0,0],"value":"","path":"p.1.3.0.11.0.5","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Substitutions","size":[0,0],"value":"","path":"p.1.3.0.12","desc":"","pos":[0,768]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.3.0.12.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Show Substitutions","size":[0,0],"value":"","path":"p.1.3.0.12.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.3.0.12.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Smart Copy\/Paste","size":[0,0],"value":"","path":"p.1.3.0.12.0.2","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Smart Quotes","size":[0,0],"value":"","path":"p.1.3.0.12.0.3","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Smart Dashes","size":[0,0],"value":"","path":"p.1.3.0.12.0.4","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Smart Links","size":[0,0],"value":"","path":"p.1.3.0.12.0.5","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Data Detectors","size":[0,0],"value":"","path":"p.1.3.0.12.0.6","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Text Replacement","size":[0,0],"value":"","path":"p.1.3.0.12.0.7","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Transformations","size":[0,0],"value":"","path":"p.1.3.0.13","desc":"","pos":[0,768]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.3.0.13.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Make Upper Case","size":[0,0],"value":"","path":"p.1.3.0.13.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Make Lower Case","size":[0,0],"value":"","path":"p.1.3.0.13.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Capitalize","size":[0,0],"value":"","path":"p.1.3.0.13.0.2","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Speech","size":[0,0],"value":"","path":"p.1.3.0.14","desc":"","pos":[0,768]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.3.0.14.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Start Speaking","size":[0,0],"value":"","path":"p.1.3.0.14.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Stop Speaking","size":[0,0],"value":"","path":"p.1.3.0.14.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.3.0.15","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"AutoFill","size":[0,0],"value":"","path":"p.1.3.0.16","desc":"","pos":[0,768]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.3.0.16.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Contact…","size":[0,0],"value":"","path":"p.1.3.0.16.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Passwords…","size":[0,0],"value":"","path":"p.1.3.0.16.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Start Dictation…","size":[0,0],"value":"","path":"p.1.3.0.17","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Emoji & Symbols","size":[0,0],"value":"","path":"p.1.3.0.18","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuBarItem","subrole":"","title":"Format","size":[0,0],"value":"","path":"p.1.4","desc":"","pos":[0,24]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Font","size":[0,0],"value":"","path":"p.1.4.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Show Fonts","size":[0,0],"value":"","path":"p.1.4.0.0.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Bold","size":[0,0],"value":"","path":"p.1.4.0.0.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Italic","size":[0,0],"value":"","path":"p.1.4.0.0.0.2","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Underline","size":[0,0],"value":"","path":"p.1.4.0.0.0.3","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0.0.0.4","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Bigger","size":[0,0],"value":"","path":"p.1.4.0.0.0.5","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Smaller","size":[0,0],"value":"","path":"p.1.4.0.0.0.6","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0.0.0.7","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Kern","size":[0,0],"value":"","path":"p.1.4.0.0.0.8","desc":"","pos":[0,768]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0.0.0.8.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Use Default","size":[0,0],"value":"","path":"p.1.4.0.0.0.8.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Use None","size":[0,0],"value":"","path":"p.1.4.0.0.0.8.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Tighten","size":[0,0],"value":"","path":"p.1.4.0.0.0.8.0.2","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Loosen","size":[0,0],"value":"","path":"p.1.4.0.0.0.8.0.3","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Ligatures","size":[0,0],"value":"","path":"p.1.4.0.0.0.9","desc":"","pos":[0,768]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0.0.0.9.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Use Default","size":[0,0],"value":"","path":"p.1.4.0.0.0.9.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Use None","size":[0,0],"value":"","path":"p.1.4.0.0.0.9.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Use All","size":[0,0],"value":"","path":"p.1.4.0.0.0.9.0.2","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Baseline","size":[0,0],"value":"","path":"p.1.4.0.0.0.10","desc":"","pos":[0,768]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0.0.0.10.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Use Default","size":[0,0],"value":"","path":"p.1.4.0.0.0.10.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Superscript","size":[0,0],"value":"","path":"p.1.4.0.0.0.10.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Subscript","size":[0,0],"value":"","path":"p.1.4.0.0.0.10.0.2","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Raise","size":[0,0],"value":"","path":"p.1.4.0.0.0.10.0.3","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Lower","size":[0,0],"value":"","path":"p.1.4.0.0.0.10.0.4","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0.0.0.11","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Show Colors","size":[0,0],"value":"","path":"p.1.4.0.0.0.12","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0.0.0.13","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Copy Style","size":[0,0],"value":"","path":"p.1.4.0.0.0.14","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Paste Style","size":[0,0],"value":"","path":"p.1.4.0.0.0.15","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Text","size":[0,0],"value":"","path":"p.1.4.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0.1.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Align Left","size":[0,0],"value":"","path":"p.1.4.0.1.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Center","size":[0,0],"value":"","path":"p.1.4.0.1.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Justify","size":[0,0],"value":"","path":"p.1.4.0.1.0.2","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Align Right","size":[0,0],"value":"","path":"p.1.4.0.1.0.3","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0.1.0.4","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Writing Direction","size":[0,0],"value":"","path":"p.1.4.0.1.0.5","desc":"","pos":[0,768]}
+{"actions":["AXCancel"],"role":"AXMenu","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0.1.0.5.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Paragraph","size":[0,0],"value":"","path":"p.1.4.0.1.0.5.0.0","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"    Default","size":[0,0],"value":"","path":"p.1.4.0.1.0.5.0.1","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"    Left to Right","size":[0,0],"value":"","path":"p.1.4.0.1.0.5.0.2","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"    Right to Left","size":[0,0],"value":"","path":"p.1.4.0.1.0.5.0.3","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0.1.0.5.0.4","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Selection","size":[0,0],"value":"","path":"p.1.4.0.1.0.5.0.5","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"    Default","size":[0,0],"value":"","path":"p.1.4.0.1.0.5.0.6","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"    Left to Right","size":[0,0],"value":"","path":"p.1.4.0.1.0.5.0.7","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"    Right to Left","size":[0,0],"value":"","path":"p.1.4.0.1.0.5.0.8","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"","size":[0,0],"value":"","path":"p.1.4.0.1.0.6","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Show Ruler","size":[0,0],"value":"","path":"p.1.4.0.1.0.7","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Copy Ruler","size":[0,0],"value":"","path":"p.1.4.0.1.0.8","desc":"","pos":[0,768]}
+{"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Paste Ruler","size":[0,0],"value":"","path":"p.1.4.0.1.0.9","desc":"","pos":[0,768]}

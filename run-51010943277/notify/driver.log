@@ -1,0 +1,54 @@
+[09:29:11] launchctl load -w: exit 0
+NotificationCenter pid: 1453, 5 s later: 1453; usernoted pid: 1465
+	state = running
+	runs = 1
+	pid = 1453
+	last exit code = (never exited)
+	pid-local endpoints = {
+	job state = running
+ 
+[09:29:11] INFO Notification Center runs | true
+[09:29:23] INFO installed 1.12.1 | {"version": "1.12.1", "copied by": "Finder", "replaced an installed app": false, "quarantine": "0083;6b2a42e7;Safari;8D3B0E52-0000-4000-8000-001797931751"}
+[09:30:25] open: 124 timeout
+[09:30:26] Gatekeeper prompt answered: pressed Open | button | Open in CoreServicesUIAgent
+[09:30:35] start pid 1830 /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/AppTranslocation/E8B53DB5-2878-4A73-9B77-9EFF49AF9DFF/d/Halv.app/Contents/MacOS/halv Gatekeeper asked: True
+[09:30:36] press AXButton | Choose my first task → | 0
+[09:30:37] press AXButton | No thanks | 0
+[09:30:38] press AXButton | I'll start with my own question | 0
+[09:30:40] press AXButton | New project | 0
+[09:30:51] press AXButton | Open | 0
+[09:30:55] project added: True
+[09:30:56] press AXButton | Text conversation Choose the agent and model as you write | 0
+[09:31:26] [09:31:12] permission prompt at 836,76 (tree {"actions":["AXPress","Name:Show Details\nTarget:0x0\nSelector:(null)","Name:Don’t Allow\nTarget:0x0\nSelector:(null)","Name:Allow\nTarget:0x0\nSelector:(null)","Name:Close\nTarget:0x0\nSelector:(null)"],"role":"AXGroup","subrole":"AXNotificationCenterAlert","title":"","size":[344,73],"value":"","path":"p.0.0.0.0.0.0","desc":"“Halv” Notifications, Notifications may include alerts, sounds, and icon badges.","pos":[664,40]})
+move pointer=836,76
+click pointer=958,92
+[09:31:16] clicked Options at 958,92 (tree {"actions":["AXPress","AXShowMenu"],"role":"AXMenuButton","subrole":"","title":"Options","size":[80,22],"value":"","path":"p.0.0.0.0.0.0.2","desc":"","pos":[918,81]})
+click pointer=966,124
+[09:31:19] clicked Allow at 966,124 (tree {"actions":["AXCancel","AXPress","AXPick"],"role":"AXMenuItem","subrole":"","title":"Allow","size":[97,22],"value":"","path":"p.0.0.1.0","desc":"","pos":[918,113]})
+[09:31:26] permission prompt answered
+
+ IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver
+IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver
+
+[09:31:33] INFO notification first | {"front app": "343 Finder", "macOS asked for the permission": true, "banner on the screen": false, "answered in the app": 1, "notifications.log": []}
+[09:33:08] INFO notification second | {"front app": "343 Finder", "macOS asked for the permission": false, "banner on the screen": false, "answered in the app": 2, "notifications.log": []}
+[09:33:11] INFO Settings opened with | "Cmd+comma"
+[09:33:14] press failed: AXButton Send test notification not found
+[09:33:14] press AXButton | Preferences Appearance, response tone, alerts, and shortcuts. | 0
+[09:33:15] press AXButton | Send test notification | 0
+[09:33:33] INFO Send test notification | {"button found on": "^Preferences", "banner on the screen": false}
+[09:33:35] INFO macOS log lines that refuse | ["2026-12-22 09:31:19.403 E  usernoted[1465:44f0] [com.apple.unc:application] Legacy client ai.halv.app connecting to modern client. You can't mix modern clients with legacy clients. <ClientConnect: 0x000000076e1be800 identifier: ai.halv.app pid: 1830 type: Application>"]
+[09:33:35] PASS notifications: the app is still running | ""
+[09:33:39] PASS no crash report of Halv | []
+
+SUMMARY notify
+  INFO Notification Center runs
+  INFO installed 1.12.1
+  INFO notification first
+  INFO notification second
+  INFO Settings opened with
+  INFO Send test notification
+  INFO macOS log lines that refuse
+  PASS notifications: the app is still running
+  PASS no crash report of Halv
+RESULT notify: 2 pass, 0 fail

@@ -1,0 +1,78 @@
+[
+ {
+  "case": "notify",
+  "check": "Notification Center runs",
+  "ok": null,
+  "got": true
+ },
+ {
+  "case": "notify",
+  "check": "installed 1.12.1",
+  "ok": null,
+  "got": {
+   "version": "1.12.1",
+   "copied by": "Finder",
+   "replaced an installed app": false,
+   "quarantine": "0083;6b2a42e7;Safari;8D3B0E52-0000-4000-8000-001797931751"
+  }
+ },
+ {
+  "case": "notify",
+  "check": "notification first",
+  "ok": null,
+  "got": {
+   "front app": "343 Finder",
+   "macOS asked for the permission": true,
+   "banner on the screen": false,
+   "answered in the app": 1,
+   "notifications.log": []
+  }
+ },
+ {
+  "case": "notify",
+  "check": "notification second",
+  "ok": null,
+  "got": {
+   "front app": "343 Finder",
+   "macOS asked for the permission": false,
+   "banner on the screen": false,
+   "answered in the app": 2,
+   "notifications.log": []
+  }
+ },
+ {
+  "case": "notify",
+  "check": "Settings opened with",
+  "ok": null,
+  "got": "Cmd+comma"
+ },
+ {
+  "case": "notify",
+  "check": "Send test notification",
+  "ok": null,
+  "got": {
+   "button found on": "^Preferences",
+   "banner on the screen": false
+  }
+ },
+ {
+  "case": "notify",
+  "check": "macOS log lines that refuse",
+  "ok": null,
+  "got": [
+   "2026-12-22 09:31:19.403 E  usernoted[1465:44f0] [com.apple.unc:application] Legacy client ai.halv.app connecting to modern client. You can't mix modern clients with legacy clients. <ClientConnect: 0x000000076e1be800 identifier: ai.halv.app pid: 1830 type: Application>"
+  ]
+ },
+ {
+  "case": "notify",
+  "check": "notifications: the app is still running",
+  "ok": true,
+  "got": ""
+ },
+ {
+  "case": "notify",
+  "check": "no crash report of Halv",
+  "ok": true,
+  "got": []
+ }
+]
