@@ -5,6 +5,7 @@ from cases import F, R, T, N, A, BOX, ENTER, CONTROL, RESULTS, check, draft, dra
 from lib import OUT, say
 
 LATE, LAST = "QA424-LATE", "QA424-LAST"
+NO_IMAGE = "Agent session conversations do not support image attachments yet."
 ROUTE = {"en": "The subscription route was not confirmed. Choose a model before sending again.",
          "pt-BR": "A rota por assinatura não foi confirmada. Escolha um modelo antes de enviar novamente."}
 FAILED = {"en": "The first message did not send. The queue waits until you send again.",
@@ -46,10 +47,6 @@ def attach(a, name, rgb):
 def pictures(a):
     """Images that wait in the composer."""
     return a.js("""return [...document.querySelectorAll('button[aria-label^="Remove "]')].map(b=>b.getAttribute('aria-label').slice(7)).filter(x=>x.endsWith('.png'))""")
-
-
-def image_counts(a):
-    return {t: int(n) for n, t in re.findall(r"images #\d+ (\d+) (\S+)", a.log())}
 
 
 def choose_model(a):
@@ -119,15 +116,17 @@ def route_choice_running():
 def route_real():
     """The app itself sets the hold: a subscription conversation whose model choice is not saved."""
     n = "1 route, hold set by the app"
-    a = make("route-real", [F, T], R, delay=10)
-    sql(a, "update conversations set subscription_account_id='system'"); a.start(); ready(a); send(a)
-    def refuse():
-        sql(a, "create trigger qa_route before update of agent_backend on conversations begin select raise(abort,'QA storage error'); end")
-        choose_model(a); time.sleep(1.5); say("hold after the refused save", get_ls(a, hold_key()))
-        check(n + ": the refused save leaves the hold on", get_ls(a, hold_key()) == "1", get_ls(a, hold_key()))
-    released_wait(a, n, refuse); a.ctl(delay=2)
-    sql(a, "drop trigger qa_route"); choose_model(a)
-    drain(a, n, set(), [F, R, T], [F, R, T]); a.kill()
+    a = make("route-real", [F, T], R)
+    sql(a, "update conversations set subscription_account_id='system'"); a.start(); ready(a)
+    sql(a, "create trigger qa_route before update of agent_backend on conversations begin select raise(abort,'QA storage error'); end")
+    choose_model(a); time.sleep(2); u = ui(a); a.shot("route-not-saved")
+    check(n + ": the refused save leaves the hold on", get_ls(a, hold_key()) == "1", get_ls(a, hold_key()))
+    check(n + ": the queue note gives the route reason", u["note"] == ROUTE["en"], u)
+    send(a); time.sleep(5); st, u = state(a), ui(a); a.shot("route-after-enter")
+    check(n + ": Enter keeps the text and nothing goes out", u["box"] == R and st == {"history": [], "queue": [F, T], "draft": R} and prompts(a) == [], {"ui": u, "state": st})
+    sql(a, "drop trigger qa_route"); choose_model(a); time.sleep(3); u = ui(a); a.shot("model-saved")
+    check(n + ": the saved model choice removes the hold", get_ls(a, hold_key()) is None and u["note"] == FAILED["en"], {"hold": get_ls(a, hold_key()), "ui": u})
+    send(a); drain(a, n, set(), [F, R, T], [F, R, T]); a.kill()
 
 
 # --- 2 Edits right after Enter
@@ -151,13 +150,24 @@ def late(name, mode, before=False, append=False):
     want_text = "" if mode == "image" else LATE; want_pic = ["qa-late.png"] if mode in ("image", "both") else []
     check(n + ": only the new text and image stay in the field", u["box"] == want_text and p == want_pic, {"ui": u, "images": p})
     check(n + ": SQLite keeps only the new text as the draft", st["draft"] == want_text, st)
-    a.ctl(delay=2); body = [F, R, T] + ([N] if append else [])
-    a.until(lambda: len(prompts(a)) >= len(body) and not queue(a) and not ui(a)["running"], 90, "queue drained"); time.sleep(2)
-    check(n + ": the sent messages go out once and in order", prompts(a) == body and history(a) == body, {"prompts": prompts(a), "history": history(a)})
-    u, p = ui(a), pictures(a); check(n + ": the new input is still there after the queue", u["box"] == want_text and p == want_pic, {"ui": u, "images": p})
-    send(a, LATE if mode == "image" else ""); drain(a, n, set(), body + [LATE], body + [LATE])
-    img = image_counts(a); want = {m: 0 for m in body + [LATE]}; want[sent] = int(before); want[LATE] = len(want_pic)
-    check(n + ": each image goes with its own message", img == want, img)
+    a.ctl(delay=2); body = [F, R, T] + ([N] if append else []); go = body[:body.index(sent)] if before else body; left = body[len(go):]
+    # A Claude Code conversation refuses images (also on main), so the queue stops at the message with the image.
+    a.until(lambda: len(prompts(a)) >= len(go) and queue(a) == left and not ui(a)["running"], 60, "queue moved"); time.sleep(4)
+    check(n + ": the sent messages go out once and in order", prompts(a) == go and history(a) == go and queue(a) == left, {"prompts": prompts(a), "state": state(a)})
+    u, p = ui(a), pictures(a); a.shot("queue-moved"); check(n + ": the new input is still there after the queue", u["box"] == want_text and p == want_pic, {"ui": u, "images": p})
+    if before:
+        q = json.loads(a.db("select queue from held_queues")[0][0]); img = {x["text"]: [y.get("name") for y in x.get("attachments") or []] for x in q}
+        check(n + ": the first image stays with its own message", img == {m: (["qa-sent.png"] if m == sent else []) for m in left} and NO_IMAGE in a.js("return document.body.innerText"), img)
+        a.click("(//button[@aria-label='Remove queued message'])[1]"); time.sleep(1); left = left[1:]
+    if want_pic:
+        send(a, LATE if mode == "image" else "") if not left else None
+        if not left:
+            time.sleep(3); u, p = ui(a), pictures(a); a.shot("image-refused")
+            check(n + ": the app refuses the image and keeps text and image", u["box"] == LATE and p == want_pic and LATE not in prompts(a) + queue(a), {"ui": u, "images": p})
+        a.click("//button[@aria-label='Remove qa-late.png']"); time.sleep(1)
+    send(a); want = go + [LATE] + left
+    a.until(lambda: len(prompts(a)) >= len(want) and not queue(a) and not ui(a)["running"], 60, "all sent"); time.sleep(4); st = state(a); a.shot("drained")
+    check(n + ": then each message goes out once", sorted(prompts(a)) == sorted(want) and st == {"history": prompts(a), "queue": [], "draft": ""}, {"prompts": prompts(a), "state": st})
     a.kill()
 
 
