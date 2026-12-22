@@ -2000,6 +2000,7 @@
   "The proxy is running on port {port}.": "프록시 실행 중(포트: {port}).",
   "The proxy is unavailable. Run /restart-proxy or open Settings.": "The proxy is unavailable. Run /restart-proxy or open Settings.",
   "The proxy is warming up. You can queue a message once it is ready.": "The proxy is warming up. You can queue a message once it is ready.",
+  "The queue waits until you send again.": "다시 보낼 때까지 대기열이 기다립니다.",
   "The response could not be copied.": "The response could not be copied.",
   "The resumed process exited with code {exitCode}.": "다시 시작한 프로세스가 코드 {exitCode}(으)로 종료되었습니다.",
   "The resumed terminal did not appear in the terminal list.": "The resumed terminal did not appear in the terminal list.",

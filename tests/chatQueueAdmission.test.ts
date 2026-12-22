@@ -12,7 +12,7 @@ import { createChatDispatch } from "../src/chatDispatch.ts";
 import {
   createHeldQueueWriter, emptyHeldQueueState, markFailedHead, parseHeldQueue, queuedAdmission as createQueuedAdmission,
   restoreHeldQueues as restoreHeldQueuesFromStorage, setConversationHeld, syncHeldQueues,
-  withMessageAfterFailedFirst, type HeldQueueWrite,
+  withFailedFirst, withMessageAfterFailedFirst, type HeldQueueWrite,
 } from "../src/heldQueue.ts";
 import { requestProjectIdForInput } from "../src/shell.ts";
 import type { QueuedMessage } from "../src/types.ts";
@@ -54,7 +54,10 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
   const dispatches = new Map<string, ReturnType<typeof createChatDispatch>>();
   const cancelled = new Set<string>();
   const remoteStops: string[] = [];
+  const explicitRouteWrites = { current: new Map<string, Promise<void>>() };
   const storage = {
+    setConversationAgentBackend: (route: { conversationId: string; agentBackend: string | null; agentSessionModel: string | null }) =>
+      Promise.resolve({ ...route, id: route.conversationId }),
     setConversationDraft: ({ draft }: { draft: string }) => {
       return Promise.resolve(database?.({ draft }) ?? null);
     },
@@ -134,7 +137,13 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     refreshSavingsTotals: () => Promise.resolve(), clearConversationTurnState: noOp,
     WORKSPACE_BUSY_ERROR_TEXT: "busy", errorMessage: String,
     queuedAdmissionsRef: { current: new Map() },
-    heldQueueStateRef, withMessageAfterFailedFirst,
+    heldQueueStateRef, withFailedFirst, withMessageAfterFailedFirst, heldByFailedAppendRef: { current: new Set<string>() },
+    explicitRouteWrites, firstSubscriptionAttempts: { current: new Map() }, settledSubscriptionRoutes: { current: new Map() },
+    models: [], setSelectedModel: noOp, setSelectedEffort: noOp, browserStorage: () => null,
+    writeChatRouteHold: (_storage: null, id: string, hold: boolean) => hold ? held.add(id) : held.delete(id),
+    readChatRouteHold: (_storage: null, id: string) => held.has(id),
+    publishSavedChatRoute: noOp, persistConversationDefaults: () => Promise.resolve(),
+    loadMessages: () => Promise.resolve(), workspaceBusyRetryRef: { current: null },
     queuedReviewResults,
     setQueuedMessages: noOp,
     loadTurnIntoComposer: (message: unknown) => { composer.push(message); },
@@ -161,7 +170,7 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
     },
     requestChatCancel: (id: string) => { remoteStops.push(id); return Promise.resolve(); },
     liveHandoffStopFor: (id: string | null) => liveHandoffs.has(id), conversationSendRoute,
-    chatRouteIsHeld: (id: string | null) => held.has(id),
+    chatRouteIsHeld: (id: string | null) => held.has(id) || (id !== null && explicitRouteWrites.current.has(id)),
     conversationTargetForNewInput: () => "a", currentChatVisit: () => 0,
     publishChatError: (_visit: number, message: string) => { notices.push(message); },
     flushConversationDraft: async (id: string) => { flushes.push(id); await gates.get(id); return null; },
@@ -189,9 +198,9 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
   };
   const buildHandlers = compileFunction(`${stripTypeScriptTypes([
     ...(database ? ["trackDraftSave", "persistConversationDraft", "scheduleConversationDraftSave",
-      "flushConversationDraft", "clearComposerDraftLocally", "switchComposerDraft", "setDraft",
-      "setDraftAttachments", "handleQueueMessage", "makeQueuedMessage"] : []),
-    "transferComposerDraft", "handleCancel", "applyHeldQueueStep", "restoreHeldQueues", "saveHeldQueues", "setQueueHeld",
+      "flushConversationDraft", "clearComposerDraftLocally", "restoreComposerDraftLocally", "switchComposerDraft",
+      "setDraft", "setDraftAttachments", "removeSubmittedInput", "applyModelChoice", "handleQueueMessage", "makeQueuedMessage"] : []),
+    "transferComposerDraft", "handleCancel", "applyHeldQueueStep", "restoreHeldQueues", "saveHeldQueues", "setQueueHeld", "queuedDraftRevision",
     "replaceQueuedMessages", "handleRemoveQueued", "handleEditQueued", "queuedMessageTarget", "chatSendIsHandoffBlocked", "chatSendIsPending", "queueIsReleasing",
     "findQueuedMessage", "dispatchQueuedMessage", "dispatchQueuedNewThreadMessage", "dispatchNextQueuedMessage",
   ].map(source).concat(profile ? send : `${send.slice(0, execution)}    const delivered = await submit(startingConversationId, trimmedText, options);
@@ -203,10 +212,12 @@ function queueFixture(items: QueuedMessage[], liveProjectId = 1, profile?: strin
       handleSend();
     }` : ""}
     sendMessageRef.current = sendMessage;
-    return { ${database ? "submitComposer, setDraft, flushConversationDraft, switchComposerDraft," : ""} handleCancel, restoreHeldQueues, setQueueHeld, sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
+    return { ${database ? "submitComposer, setDraft, setDraftAttachments, applyModelChoice, flushConversationDraft, switchComposerDraft," : ""} handleCancel, restoreHeldQueues, setQueueHeld, sendMessage, dispatchNextQueuedMessage, dispatchQueuedNewThreadMessage, handleRemoveQueued, handleEditQueued };
   `, Object.keys(scope)) as (...args: unknown[]) => {
     submitComposer: () => void;
     setDraft: (draft: string) => void;
+    setDraftAttachments: (attachments: QueuedMessage["attachments"]) => void;
+    applyModelChoice: (model: string) => void;
     switchComposerDraft: (id: string) => void;
     flushConversationDraft: (id: string) => Promise<unknown>;
     handleCancel: () => Promise<void>;
@@ -1042,5 +1053,183 @@ if (process.env.HALV_QUEUE_STORAGE_TEST) {
     assert.deepEqual(live.calls, []);
     assert.deepEqual(live.queuedRef.current.map((item) => item.text), ["FIRST"]);
     assert.deepEqual(parseHeldQueue("a", database().rows[0].queue ?? "").map((item) => item.text), ["FIRST"]);
+  });
+
+  /** FIRST failed before. The user sent RETRY, and FIRST is on its way again. */
+  async function releasedQueue(t: test.TestContext) {
+    const database = sqliteProfile(t);
+    const live = queueFixture([{ id: "first", text: "FIRST", conversationId: "a", failedFirstSend: true }], 1, "sqlite", database);
+    live.setQueueHeld("a", true);
+    await live.heldQueueWriter.flush("a");
+    live.setDraft("RETRY");
+    await live.sendMessage("RETRY", "a", { clearComposerDraft: true });
+    await setImmediate();
+    const finish = async (index: number) => {
+      database({ commit: live.calls[index] });
+      live.calls[index].result.resolve({ conversationId: "a" });
+      await setImmediate();
+      await live.heldQueueWriter.flush("a");
+      await setImmediate();
+    };
+    const send = async (text: string) => {
+      live.setDraft(text);
+      live.submitComposer();
+      await setImmediate();
+    };
+    return { database, live, finish, send, sent: () => live.calls.map((call) => call.text) };
+  }
+
+  test("the last message in flight finishes while NEXT is saved, and NEXT still goes out from the saved queue", async (t) => {
+    const { database, live, finish, send, sent } = await releasedQueue(t);
+    await finish(0);
+    assert.deepEqual(sent(), ["FIRST", "RETRY"]);
+    const gate = deferred<void>();
+    const write = live.storage.setHeldQueue;
+    live.storage.setHeldQueue = async (change) => {
+      await gate.promise;
+      return write(change);
+    };
+    await send("NEXT");
+    database({ commit: live.calls[1] });
+    live.calls[1].result.resolve({ conversationId: "a" });
+    await setImmediate();
+    assert.deepEqual(live.queuedRef.current, []);
+    live.storage.setHeldQueue = write;
+    gate.resolve();
+    await setImmediate();
+    await live.heldQueueWriter.flush("a");
+    assert.deepEqual(sent(), ["FIRST", "RETRY", "NEXT"]);
+    assert.equal(live.calls[2].heldQueueId, live.queuedRef.current[0].id);
+    assert.deepEqual((await restartQueue(database)).queuedRef.current.map((item) => item.text), ["NEXT"]);
+    await finish(2);
+    assert.deepEqual(database().rows, []);
+  });
+
+  for (const finished of [false, true]) {
+    test(`NEXT sent again after a failed save keeps its place when FIRST ${finished ? "finished" : "still runs"}`, async (t) => {
+      const { live, finish, send, sent } = await releasedQueue(t);
+      const write = live.storage.setHeldQueue;
+      live.storage.setHeldQueue = () => Promise.reject(new Error("disk full"));
+      await send("NEXT");
+      assert.equal(live.scope.draftRef.current, "NEXT");
+      assert.equal(live.heldQueues.has("a"), true);
+      live.storage.setHeldQueue = write;
+      if (finished) await finish(0);
+      assert.deepEqual(sent(), ["FIRST"]);
+      live.submitComposer();
+      await setImmediate();
+      assert.equal(live.scope.draftRef.current, "");
+      assert.equal(live.heldQueues.has("a"), false);
+      if (!finished) await finish(0);
+      await send("LATER");
+      assert.deepEqual(live.queuedRef.current.map((item) => item.text), ["RETRY", "NEXT", "LATER"]);
+      for (const index of [1, 2, 3]) await finish(index);
+      assert.deepEqual(sent(), ["FIRST", "RETRY", "NEXT", "LATER"]);
+    });
+  }
+
+  test("a queue that FIRST holds again stays held after a failed save of NEXT", async (t) => {
+    const { live, send, sent } = await releasedQueue(t);
+    const write = live.storage.setHeldQueue;
+    live.storage.setHeldQueue = () => Promise.reject(new Error("disk full"));
+    await send("NEXT");
+    live.storage.setHeldQueue = write;
+    live.calls[0].result.reject(new Error("connection dropped"));
+    await setImmediate();
+    await live.heldQueueWriter.flush("a");
+    assert.equal(live.heldQueues.has("a"), true);
+    live.submitComposer();
+    await setImmediate();
+    await live.heldQueueWriter.flush("a");
+    assert.deepEqual(sent(), ["FIRST", "FIRST"]);
+    assert.deepEqual(live.queuedRef.current.map((item) => item.text), ["FIRST", "NEXT", "RETRY"]);
+  });
+
+  test("text typed while NEXT is saved stays in the composer without NEXT", async (t) => {
+    const { database, live, send } = await releasedQueue(t);
+    const image = (id: string) => ({ id, name: id, mediaType: "image/png", sizeBytes: 1, data: "AA==" });
+    const gate = deferred<void>();
+    const write = live.storage.setHeldQueue;
+    live.storage.setHeldQueue = async (change) => {
+      await gate.promise;
+      return write(change);
+    };
+    await send("NEXT");
+    live.setDraft("NEXT and");
+    live.setDraft("NEXT and more");
+    live.setDraftAttachments([image("new")]);
+    await live.flushConversationDraft("a");
+    assert.equal(database().draft, "NEXT and more");
+    gate.resolve();
+    await setImmediate();
+    await live.flushConversationDraft("a");
+    assert.equal(live.scope.draftRef.current, "and more");
+    assert.deepEqual(live.scope.draftAttachmentsRef.current, [image("new")]);
+    const fresh = await restartQueue(database);
+    assert.equal(fresh.scope.draftRef.current, "and more");
+    assert.deepEqual(fresh.queuedRef.current.map((item) => item.text), ["FIRST", "RETRY", "NEXT"]);
+  });
+
+  for (const { name, next, left } of [
+    { name: "the user stays", next: "NEXT", left: false },
+    { name: "both messages have the same text", next: "FIRST", left: false },
+    { name: "the user left", next: "NEXT", left: true },
+  ]) {
+    test(`a failed ordinary first send never leaves NEXT in the draft and in the saved queue (${name})`, async (t) => {
+      const database = sqliteProfile(t);
+      const live = queueFixture([], 1, "sqlite", database);
+      Object.assign(live.scope.conversationsRef.current[0], { draftOnly: true });
+      live.scope.navigationIsCurrent = () => !left;
+      const app = live.rebuild();
+      const draftsAtQueueWrite: string[] = [];
+      const write = live.storage.setHeldQueue;
+      live.storage.setHeldQueue = async (change) => {
+        await write(change);
+        draftsAtQueueWrite.push(database().draft);
+      };
+      app.setDraft("FIRST");
+      app.submitComposer();
+      await setImmediate();
+      assert.deepEqual(live.calls.map((call) => call.text), ["FIRST"]);
+      app.setDraft(next);
+      await app.flushConversationDraft("a");
+      app.submitComposer();
+      assert.equal(database().draft, next);
+      live.calls[0].result.reject(new Error("connection dropped"));
+      await setImmediate();
+      await live.heldQueueWriter.flush("a");
+      assert.deepEqual(draftsAtQueueWrite, left ? ["", ""] : [""]);
+      await delay(320);
+      await app.flushConversationDraft("a");
+      const fresh = await restartQueue(database);
+      assert.equal(fresh.scope.draftRef.current, left ? "" : "FIRST");
+      assert.deepEqual(fresh.queuedRef.current.map((item) => item.text), left ? ["FIRST", next] : [next]);
+    });
+  }
+
+  test("Send with an unconfirmed route says why and keeps the text and the held queue", async (t) => {
+    const database = sqliteProfile(t);
+    const live = queueFixture([{ id: "first", text: "FIRST", conversationId: "a", failedFirstSend: true }], 1, "sqlite", database);
+    live.setQueueHeld("a", true);
+    live.held.add("a");
+    live.setDraft("RETRY");
+    live.submitComposer();
+    await setImmediate();
+    assert.deepEqual(live.notices, ["The subscription route was not confirmed. Choose a model before sending again."]);
+    assert.equal(live.scope.draftRef.current, "RETRY");
+    assert.equal(live.heldQueues.has("a"), true);
+    assert.deepEqual(live.queuedRef.current.map((item) => item.text), ["FIRST"]);
+  });
+
+  test("a released queue goes on when the user chooses a model that confirms the route", async (t) => {
+    const { live, finish, sent } = await releasedQueue(t);
+    live.held.add("a");
+    await finish(0);
+    assert.deepEqual(sent(), ["FIRST"]);
+    live.applyModelChoice("fixture");
+    await setImmediate();
+    await live.heldQueueWriter.flush("a");
+    await setImmediate();
+    assert.deepEqual(sent(), ["FIRST", "RETRY"]);
   });
 }

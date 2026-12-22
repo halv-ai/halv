@@ -2009,6 +2009,7 @@
   "The proxy is running on port {port}.",
   "The proxy is unavailable. Run /restart-proxy or open Settings.",
   "The proxy is warming up. You can queue a message once it is ready.",
+  "The queue waits until you send again.",
   "The response could not be copied.",
   "The resumed process exited with code {exitCode}.",
   "The resumed terminal did not appear in the terminal list.",
