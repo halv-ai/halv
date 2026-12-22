@@ -11,6 +11,8 @@ const launcher = (page: Page) => page.locator("[data-workspace-launcher]");
 const prompt = (page: Page) =>
   page.locator("article[data-message-id]").getByText(PROMPT, { exact: true });
 
+const conversationKey = (id: string | null) => `conversation:${String(id)}`;
+
 type RetryProbe = { sent: Array<string | null>; release: () => void };
 
 /** The first send finds a busy workspace. The next send waits for release. */
@@ -90,12 +92,12 @@ for (const replyError of [null, REPLY_ERROR]) {
     expect(second).toBe(first);
 
     await expect(prompt(page)).toBeVisible();
-    await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", `conversation:${first}`);
+    await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", conversationKey(first));
     await expectWorktreeStrip(page);
 
     await release(page);
     await expect(page.getByRole("button", { name: "Send message", exact: true }).first()).toBeVisible();
-    await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", `conversation:${first}`);
+    await expect(activeTab(page)).toHaveAttribute("data-workspace-tab-key", conversationKey(first));
     await expect(prompt(page)).toHaveCount(1);
     await expect(composer(page)).toHaveValue("");
     if (replyError) await expect(page.getByText(replyError).first()).toBeVisible();
@@ -112,7 +114,7 @@ test("a retry that storage refuses keeps the text in the first conversation", as
   const [first] = await sent(page);
   await release(page);
   await expect(page.getByText(REFUSAL).first()).toBeVisible();
-  await treeRow(page, `conversation:${first}`).click();
+  await treeRow(page, conversationKey(first)).click();
   await expect(composer(page)).toHaveValue(PROMPT);
 });
 
