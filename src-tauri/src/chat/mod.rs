@@ -2369,7 +2369,7 @@ pub async fn chat_send(
         storage.inner(),
         extensions.inner(),
         app.state::<PreferencesManager>().inner(),
-        runtime.project.as_ref(),
+        &runtime,
         dispatch_id,
         NewMessage {
             conversation_id: &conversation_id,
@@ -2389,7 +2389,6 @@ pub async fn chat_send(
         messages,
         inputs,
     } = send;
-    let project_context = project_prompt_context_for_turn(&runtime, &messages)?;
     let referenced_files_context = build_referenced_files_context(
         runtime
             .project
@@ -2415,7 +2414,7 @@ pub async fn chat_send(
             agent_mode_enabled: runtime.agent_mode_enabled,
             plan_mode: runtime.plan_mode,
             ponytail_mode: inputs.ponytail_mode,
-            project_context,
+            project_context: inputs.project_context,
             conversation_context,
             referenced_files_context: merge_turn_contexts(
                 referenced_files_context.context,
@@ -3155,7 +3154,7 @@ pub async fn chat_regenerate(
         storage.inner(),
         extensions.inner(),
         app.state::<PreferencesManager>().inner(),
-        runtime.project.as_ref(),
+        &runtime,
         &conversation_id,
     )?;
     let NativeRegenerateTurn {
@@ -3171,7 +3170,6 @@ pub async fn chat_regenerate(
             .map(|project| Path::new(&project.root_path)),
         last_user_message.mentions.as_deref(),
     );
-    let project_context = project_prompt_context_for_turn(&runtime, &messages)?;
     run_registered_chat_turn(
         &app,
         chat.inner(),
@@ -3190,7 +3188,7 @@ pub async fn chat_regenerate(
             agent_mode_enabled: runtime.agent_mode_enabled,
             plan_mode: runtime.plan_mode,
             ponytail_mode: inputs.ponytail_mode,
-            project_context,
+            project_context: inputs.project_context,
             conversation_context: None,
             referenced_files_context: merge_turn_contexts(
                 referenced_files_context.context,
@@ -3203,9 +3201,10 @@ pub async fn chat_regenerate(
     .await
 }
 
-/// The skill instructions and the preference that a native turn reads before it
-/// starts.
+/// The project context, the skill instructions and the preference that a native
+/// turn reads before it changes the messages.
 struct NativeTurnInputs {
+    project_context: Option<ProjectPromptContext>,
     selected_skill_context: Option<String>,
     ponytail_mode: PonytailMode,
 }
@@ -3213,10 +3212,13 @@ struct NativeTurnInputs {
 fn read_native_turn_inputs(
     extensions: &ExtensionManager,
     preferences: &PreferencesManager,
-    project: Option<&storage::Project>,
+    runtime: &ConversationRuntimeContext,
+    history: &[StoredMessage],
     prompt: &str,
 ) -> Result<NativeTurnInputs, String> {
+    let project = runtime.project.as_ref();
     Ok(NativeTurnInputs {
+        project_context: project_prompt_context_for_turn(runtime, history)?,
         selected_skill_context: extensions::selected_skill_instructions(
             extensions,
             project.map(|project| Path::new(&project.root_path)),
@@ -3241,20 +3243,27 @@ fn begin_native_send<'a>(
     storage: &Storage,
     extensions: &ExtensionManager,
     preferences: &PreferencesManager,
-    project: Option<&storage::Project>,
+    runtime: &ConversationRuntimeContext,
     dispatch_id: Option<Uuid>,
     message: NewMessage<'_>,
     attachments: &[NewMessageAttachment],
     queue_head: Option<storage::HeldQueueHead<'_>>,
 ) -> Result<(RegisteredRequest<'a>, NativeSendTurn), String> {
     let conversation_id = message.conversation_id;
-    let request = chat.register_native_turn(conversation_id, project, dispatch_id)?;
+    let request =
+        chat.register_native_turn(conversation_id, runtime.project.as_ref(), dispatch_id)?;
     let prior_messages = storage
         .get_messages(conversation_id)
         .map_err(|error| error.to_string())?;
     validate_image_attachment_history(&prior_messages)?;
     validate_new_attachments_against_history(&prior_messages, attachments)?;
-    let inputs = read_native_turn_inputs(extensions, preferences, project, message.content)?;
+    let inputs = read_native_turn_inputs(
+        extensions,
+        preferences,
+        runtime,
+        &prior_messages,
+        message.content,
+    )?;
     let turn_id = storage
         .insert_queued_message(message, attachments, queue_head)
         .map_err(|error| error.to_string())?
@@ -3300,15 +3309,26 @@ fn begin_native_regenerate<'a>(
     storage: &Storage,
     extensions: &ExtensionManager,
     preferences: &PreferencesManager,
-    project: Option<&storage::Project>,
+    runtime: &ConversationRuntimeContext,
     conversation_id: &str,
 ) -> Result<(RegisteredRequest<'a>, NativeRegenerateTurn), String> {
-    let request = chat.register_native_turn(conversation_id, project, None)?;
+    let request = chat.register_native_turn(conversation_id, runtime.project.as_ref(), None)?;
     let prior_messages = storage
         .get_messages(conversation_id)
         .map_err(|error| error.to_string())?;
     let prompt = &last_native_user_message(&prior_messages)?.content;
-    let inputs = read_native_turn_inputs(extensions, preferences, project, prompt)?;
+    // The retry replaces the trailing replies, so they do not count as history.
+    let kept = prior_messages
+        .iter()
+        .rposition(|message| message.role != "assistant")
+        .map_or(0, |index| index + 1);
+    let inputs = read_native_turn_inputs(
+        extensions,
+        preferences,
+        runtime,
+        &prior_messages[..kept],
+        prompt,
+    )?;
     let user_content = storage
         .delete_trailing_assistant(conversation_id)
         .map_err(|error| error.to_string())?
@@ -19477,19 +19497,30 @@ mod tests {
         (fixture, root, db_path, storage, conversation)
     }
 
+    /// The runtime of a turn, without the check of the project folder. A test can
+    /// then remove the folder "after" that check.
+    fn runtime_fixture(storage: &Storage, conversation: &str) -> ConversationRuntimeContext {
+        ConversationRuntimeContext {
+            goal: None,
+            project: storage.project_for_conversation(conversation).unwrap(),
+            agent_mode_enabled: false,
+            plan_mode: false,
+            effective_policy: exec::ApprovalPolicy::ReadOnly,
+        }
+    }
+
     fn begin_retry<'a>(
         chat: &'a ChatManager,
         storage: &Storage,
         preferences: &PreferencesManager,
         conversation: &str,
     ) -> Result<(RegisteredRequest<'a>, NativeRegenerateTurn), String> {
-        let project = storage.project_for_conversation(conversation).unwrap();
         begin_native_regenerate(
             chat,
             storage,
             &ExtensionManager::default(),
             preferences,
-            project.as_ref(),
+            &runtime_fixture(storage, conversation),
             conversation,
         )
     }
@@ -19500,13 +19531,12 @@ mod tests {
         preferences: &PreferencesManager,
         conversation: &str,
     ) -> Result<(RegisteredRequest<'a>, NativeSendTurn), String> {
-        let project = storage.project_for_conversation(conversation).unwrap();
         begin_native_send(
             chat,
             storage,
             &ExtensionManager::default(),
             preferences,
-            project.as_ref(),
+            &runtime_fixture(storage, conversation),
             None,
             NewMessage {
                 conversation_id: conversation,
@@ -19641,6 +19671,133 @@ mod tests {
             .unwrap()
             .contains("PROBE_BODY"));
         drop(request);
+        assert_not_busy(&chat, &conversation, &root);
+
+        drop(storage);
+        let _ = std::fs::remove_dir_all(fixture);
+    }
+
+    #[test]
+    fn a_native_turn_that_cannot_read_its_project_context_keeps_the_messages() {
+        let (fixture, root, _db_path, storage, conversation) =
+            retry_fixture("halv-project-context-error");
+        let chat = ChatManager::new();
+        let preferences = TestPreferences::new("project-context-error");
+        let moved = fixture.join("moved-project");
+        let messages = || {
+            storage
+                .get_messages(&conversation)
+                .unwrap()
+                .into_iter()
+                .map(|message| (message.role, message.content))
+                .collect::<Vec<_>>()
+        };
+
+        std::fs::rename(&root, &moved).unwrap();
+        let error = begin_send(&chat, &storage, &preferences, &conversation)
+            .map(|_| ())
+            .unwrap_err();
+        std::fs::rename(&moved, &root).unwrap();
+        assert!(error.contains("no longer available"), "{error}");
+        assert_not_busy(&chat, &conversation, &root);
+        assert!(messages().is_empty());
+
+        let (request, send) = begin_send(&chat, &storage, &preferences, &conversation).unwrap();
+        assert!(send.inputs.project_context.is_some());
+        drop(request);
+        finish_turn_with_error(
+            &RecordingEmitter::default(),
+            &storage,
+            &conversation,
+            None,
+            "first failure",
+        );
+        let before_retry = messages();
+        assert_eq!(before_retry.len(), 2);
+
+        std::fs::rename(&root, &moved).unwrap();
+        let error = begin_retry(&chat, &storage, &preferences, &conversation)
+            .map(|_| ())
+            .unwrap_err();
+        std::fs::rename(&moved, &root).unwrap();
+        assert!(error.contains("no longer available"), "{error}");
+        assert_not_busy(&chat, &conversation, &root);
+        assert_eq!(messages(), before_retry);
+
+        let (request, retry) = begin_retry(&chat, &storage, &preferences, &conversation).unwrap();
+        assert!(retry.inputs.project_context.is_some());
+        assert_eq!(messages().len(), 1);
+        drop(request);
+
+        drop(storage);
+        let _ = std::fs::remove_dir_all(fixture);
+    }
+
+    #[test]
+    fn only_a_reply_that_stays_stops_the_project_context_of_a_native_turn() {
+        let (fixture, _root, _db_path, storage, conversation) =
+            retry_fixture("halv-project-context-history");
+        let chat = ChatManager::new();
+        let preferences = TestPreferences::new("project-context-history");
+        let reply = || {
+            storage
+                .insert_message(NewMessage {
+                    conversation_id: &conversation,
+                    role: "assistant",
+                    content: "A good reply",
+                    model: Some(DEFAULT_MODEL),
+                    input_tokens: None,
+                    output_tokens: None,
+                    error: false,
+                    mentions: None,
+                })
+                .unwrap();
+        };
+
+        drop(begin_send(&chat, &storage, &preferences, &conversation).unwrap());
+        reply();
+        // The retry deletes the only good reply, so the turn is the first again.
+        let (request, retry) = begin_retry(&chat, &storage, &preferences, &conversation).unwrap();
+        assert!(retry.inputs.project_context.is_some());
+        drop(request);
+
+        reply();
+        let (request, send) = begin_send(&chat, &storage, &preferences, &conversation).unwrap();
+        assert!(send.inputs.project_context.is_none());
+        drop(request);
+        reply();
+        let (request, retry) = begin_retry(&chat, &storage, &preferences, &conversation).unwrap();
+        assert!(retry.inputs.project_context.is_none());
+        drop(request);
+
+        drop(storage);
+        let _ = std::fs::remove_dir_all(fixture);
+    }
+
+    #[test]
+    fn a_late_clear_of_an_old_request_leaves_the_newer_request_in_place() {
+        let (fixture, root, _db_path, storage, conversation) =
+            retry_fixture("halv-old-request-clear");
+        let chat = ChatManager::new();
+        let project = storage.project_for_conversation(&conversation).unwrap();
+        let old = chat
+            .register_native_turn(&conversation, project.as_ref(), None)
+            .unwrap();
+        chat.clear_request(&conversation, &old);
+        let newer = chat
+            .register_native_turn(&conversation, project.as_ref(), None)
+            .unwrap();
+
+        drop(old);
+        let current = chat.in_flight.lock().unwrap().get(&conversation).cloned();
+        assert!(current.is_some_and(|current| Arc::ptr_eq(&current, &newer)));
+        let error = chat
+            .try_register_request_for_workspace("other-conversation", None, root.to_str(), None)
+            .map(|_| ())
+            .expect_err("the newer request should keep the workspace");
+        assert!(error.contains("Workspace is busy"), "{error}");
+
+        drop(newer);
         assert_not_busy(&chat, &conversation, &root);
 
         drop(storage);
