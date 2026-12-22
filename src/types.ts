@@ -1059,9 +1059,11 @@ export type QueuedMessage = {
    * message in the composer, so it cannot go back there.
    */
   editableText?: string;
+  /** A turn review. It keeps its own draft until its delivery settles. */
+  turnReview?: true;
   /**
-   * The first message of a new conversation, kept here after its send failed
-   * while the composer held newer input. The next send puts it first.
+   * A message that failed and waits at the head of its queue. The next send
+   * puts it first and sets `false`: the queue then goes out in its order.
    */
   failedFirstSend?: boolean;
 };

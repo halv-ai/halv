@@ -1,4 +1,4 @@
-import type { QueuedMessage } from "./types.ts";
+import { NEW_THREAD, type QueuedMessage } from "./types.ts";
 
 /** The queued messages of one conversation as the JSON text that storage keeps. */
 export function serializeHeldQueue(items: readonly QueuedMessage[]) {
@@ -31,22 +31,28 @@ export function parseHeldQueue(conversationId: string, raw: string): QueuedMessa
   return parsed.filter((item): item is QueuedMessage => isQueuedMessage(item, conversationId));
 }
 
+type QueueHolds = { held: ReadonlySet<string>; releasing: ReadonlySet<string> };
+
 /**
- * The queue text to save for each conversation that needs one. A queue is
- * saved while its conversation is held, and after the user sends again until
- * every message of it is accepted, so a crash in between keeps it.
+ * True when storage keeps this message until it is accepted. A message for a
+ * new conversation has no row to stay with. The goal queues its own messages
+ * again, and a turn review keeps its own draft, so an ordinary queue does not
+ * save them: a restart would give them twice.
  */
-export function heldQueuesToSave(
-  queued: readonly QueuedMessage[],
-  heldConversationIds: ReadonlySet<string>,
-  releasingConversationIds: ReadonlySet<string> = new Set(),
-) {
-  const byConversation = new Map<string, string>();
-  for (const conversationId of new Set([...heldConversationIds, ...releasingConversationIds])) {
-    const items = queued.filter((item) => item.conversationId === conversationId);
-    if (items.length > 0) byConversation.set(conversationId, serializeHeldQueue(items));
+export function queuedMessageIsSaved(item: QueuedMessage, { held, releasing }: QueueHolds) {
+  const id = item.conversationId;
+  if (id === null || id === NEW_THREAD) return false;
+  return held.has(id) || releasing.has(id) || (item.origin !== "goal" && !item.turnReview);
+}
+
+/** The queue text to save for each conversation that has queued messages. */
+export function heldQueuesToSave(queued: readonly QueuedMessage[], holds: QueueHolds) {
+  const items = new Map<string, QueuedMessage[]>();
+  for (const item of queued) {
+    if (item.conversationId === null || !queuedMessageIsSaved(item, holds)) continue;
+    items.set(item.conversationId, [...items.get(item.conversationId) ?? [], item]);
   }
-  return byConversation;
+  return new Map([...items].map(([id, entries]) => [id, serializeHeldQueue(entries)]));
 }
 
 /** What the app knows about held queues besides the queue itself. */
@@ -69,7 +75,7 @@ export type HeldQueueStep = { state: HeldQueueState; writes: HeldQueueWrite[] };
 
 export const emptyHeldQueueState: HeldQueueState = { held: new Set(), releasing: new Set(), saved: new Map() };
 
-/** The storage changes that make storage match `queued` and `state.held`. */
+/** The storage changes that make storage match `queued`. */
 export function syncHeldQueues(
   state: HeldQueueState,
   queued: readonly QueuedMessage[],
@@ -77,7 +83,7 @@ export function syncHeldQueues(
   const releasing = new Set(
     [...state.releasing].filter((id) => queued.some((item) => item.conversationId === id)),
   );
-  const wanted = heldQueuesToSave(queued, state.held, releasing);
+  const wanted = heldQueuesToSave(queued, { held: state.held, releasing });
   const saved = new Map(state.saved);
   const writes: HeldQueueWrite[] = [];
   for (const [conversationId, queue] of wanted) {
@@ -94,17 +100,12 @@ export function syncHeldQueues(
   return { state: { held: state.held, releasing, saved }, writes };
 }
 
-/**
- * Marks a conversation as held or released, then syncs storage. With
- * `staleDraftRevision`, the write that saves the held queue also clears that
- * draft revision.
- */
+/** Marks a conversation as held or released, then syncs storage. */
 export function setConversationHeld(
   state: HeldQueueState,
   queued: readonly QueuedMessage[],
   conversationId: string,
   held: boolean,
-  staleDraftRevision?: number,
 ): HeldQueueStep {
   if (state.held.has(conversationId) === held) return { state, writes: [] };
   const next = new Set(state.held);
@@ -116,14 +117,7 @@ export function setConversationHeld(
     next.delete(conversationId);
     releasing.add(conversationId);
   }
-  const step = syncHeldQueues({ held: next, releasing, saved: state.saved }, queued);
-  if (staleDraftRevision === undefined) return step;
-  return {
-    ...step,
-    writes: step.writes.map((write) => write.conversationId === conversationId && write.queue !== null
-      ? { ...write, draftRevision: staleDraftRevision }
-      : write),
-  };
+  return syncHeldQueues({ held: next, releasing, saved: state.saved }, queued);
 }
 
 /** Why the queue below the composer does not move. */
@@ -176,8 +170,20 @@ export function withFailedFirst(queued: readonly QueuedMessage[], item: QueuedMe
 }
 
 /**
+ * True when the next message goes to the end of a queue that came back after a
+ * restart. The queue is older than that message, unless a first message failed:
+ * then the next message replaces or follows it.
+ */
+export function restoredQueueAppends(items: readonly QueuedMessage[], draftOnly: boolean) {
+  if (items.some((item) => item.failedFirstSend)) return false;
+  return !draftOnly || items.some((item) => item.failedFirstSend === false);
+}
+
+/**
  * The queue after the user sends again while a conversation is held: the new
- * message follows the failed one. Without a failed item, send the new message first.
+ * message follows the failed one. Without a failed item, send the new message
+ * first. The failed one is no longer failed, so a later message does not go
+ * between the two.
  */
 export function withMessageAfterFailedFirst(
   queued: readonly QueuedMessage[],
@@ -188,7 +194,9 @@ export function withMessageAfterFailedFirst(
     (entry) => entry.conversationId === conversationId && entry.failedFirstSend,
   );
   if (index === -1 && !queued.some((entry) => entry.conversationId === conversationId)) return null;
-  const next = [...queued];
+  const next = queued.map((entry) => entry.conversationId === conversationId && entry.failedFirstSend
+    ? { ...entry, failedFirstSend: false }
+    : entry);
   next.splice(index + 1, 0, item);
   return next;
 }
@@ -276,9 +284,12 @@ export function markFailedHead(queued: QueuedMessage[], item: QueuedMessage) {
   return queued.map((entry) => entry === item ? { ...entry, failedFirstSend: true } : entry);
 }
 
-/** Normal queues leave at admission. A released queue waits for the transport response. */
+/**
+ * A saved message waits for the transport response. Other messages leave at
+ * admission. A refused message leaves the queue, unless the queue is released.
+ */
 export function queuedAdmission(
-  durable: boolean,
+  { durable, released }: { durable: boolean; released: boolean },
   isCurrent: () => boolean,
   hide: () => void,
   consume: () => void,
@@ -289,7 +300,7 @@ export function queuedAdmission(
     durable,
     isCurrent,
     reject() {
-      if (!durable) consume();
+      if (!released) consume();
     },
     admit: durable ? hide : consume,
     accept() {

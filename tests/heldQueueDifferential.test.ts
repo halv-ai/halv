@@ -22,6 +22,7 @@ type Impl = Pick<
   | "markFailedHead"
   | "withFailedFirst"
   | "withMessageAfterFailedFirst"
+  | "restoredQueueAppends"
 >;
 
 type Step = { state: real.HeldQueueState; writes: real.HeldQueueWrite[] };
@@ -38,6 +39,7 @@ function createSystem(impl: Impl) {
   const disk = new Map<string, string>();
   const inFlight = new Map<string, string>();
   const admissions = new Map<string, ReturnType<typeof real.queuedAdmission>>();
+  const appends = new Set<string>();
   const apply = (step: Step) => {
     state = step.state;
     for (const { conversationId, queue } of step.writes) {
@@ -49,18 +51,30 @@ function createSystem(impl: Impl) {
     queued = [...next];
     apply(impl.syncHeldQueues(state, queued));
   };
-  const setHeld = (conversationId: string, held: boolean) =>
+  const setHeld = (conversationId: string, held: boolean) => {
+    appends.delete(conversationId);
     apply(impl.setConversationHeld(state, queued, conversationId, held));
-  const dispatch = (conversationId: string) => {
+  };
+  const holdFailed = (conversationId: string, item: QueuedMessage) => {
+    setHeld(conversationId, true);
+    replace(impl.markFailedHead(queued, item));
+  };
+  const dispatch = (conversationId: string, refused = false) => {
     if (state.held.has(conversationId) || inFlight.has(conversationId)) return;
     const next = queued.find((item) => item.conversationId === conversationId);
     if (!next) return;
+    const released = state.releasing.has(conversationId);
     const admission = impl.queuedAdmission(
-      state.releasing.has(conversationId),
+      { durable: true, released },
       () => queued.includes(next),
       () => inFlight.set(conversationId, next.id),
       () => replace(queued.filter((item) => item !== next)),
     );
+    if (refused) {
+      admission.reject();
+      if (released) holdFailed(conversationId, next);
+      return;
+    }
     admissions.set(conversationId, admission);
     admission.admit();
   };
@@ -77,12 +91,15 @@ function createSystem(impl: Impl) {
       replace([...queued, message(id, conversationId)]);
     },
     sendAgain(conversationId: string, id: string) {
-      const next = impl.withMessageAfterFailedFirst(queued, conversationId, message(id, conversationId));
+      const next = appends.has(conversationId)
+        ? [...queued, message(id, conversationId)]
+        : impl.withMessageAfterFailedFirst(queued, conversationId, message(id, conversationId));
       if (next) replace(next);
       setHeld(conversationId, false);
       if (next) dispatch(conversationId);
     },
-    dispatchNext: dispatch,
+    dispatchNext: (conversationId: string) => dispatch(conversationId),
+    refuseNext: (conversationId: string) => dispatch(conversationId, true),
     accept(conversationId: string) {
       admissions.get(conversationId)?.accept();
       admissions.delete(conversationId);
@@ -100,9 +117,7 @@ function createSystem(impl: Impl) {
       const item = queued.find((entry) => entry.id === inFlight.get(conversationId));
       inFlight.delete(conversationId);
       admissions.delete(conversationId);
-      if (!item) return;
-      setHeld(conversationId, true);
-      replace(impl.markFailedHead(queued, item));
+      if (item) holdFailed(conversationId, item);
     },
     remove(id: string) {
       for (const [conversationId, inflightId] of inFlight) {
@@ -114,7 +129,7 @@ function createSystem(impl: Impl) {
       replace(queued.filter((item) => item.id !== id));
     },
     // The app quits with every memory gone and opens again from storage only.
-    crashAndReopen() {
+    crashAndReopen(draftOnly: (conversationId: string) => boolean = () => false) {
       queued = [];
       state = impl.emptyHeldQueueState;
       inFlight.clear();
@@ -123,16 +138,23 @@ function createSystem(impl: Impl) {
       const restored = impl.restoreHeldQueues(state, queued, rows, new Set(CONVERSATIONS));
       apply(restored);
       queued = [...restored.queued];
+      appends.clear();
+      for (const id of state.held) {
+        if (impl.restoredQueueAppends(queued.filter((item) => item.conversationId === id), draftOnly(id))) appends.add(id);
+      }
     },
   };
 }
 
-type OracleMessage = { id: string; failedFirst: boolean };
+/** `retried` means that it failed, and that the user then sent again. */
+type OracleMessage = { id: string; failedFirst: boolean; retried?: boolean };
 type OracleConversation = {
   /** Whether the queue waits for the user to send again. It can outlive an emptied queue. */
   held: boolean;
   /** Whether storage has a row: the queue is waiting or going out one by one. */
-  row: "none" | "held" | "releasing";
+  row: "none" | "ordinary" | "held" | "releasing";
+  /** Whether the queue is older than the next message, as after a restart. */
+  older: boolean;
   unsent: OracleMessage[];
   sent: string[];
   expected: string[];
@@ -141,7 +163,7 @@ type OracleConversation = {
 
 function createOracle() {
   const conversations = new Map<string, OracleConversation>(
-    CONVERSATIONS.map((id) => [id, { held: false, row: "none", unsent: [], sent: [], expected: [], inFlight: null }]),
+    CONVERSATIONS.map((id) => [id, { held: false, row: "none", older: false, unsent: [], sent: [], expected: [], inFlight: null }]),
   );
   return conversations;
 }
@@ -154,6 +176,7 @@ const KINDS = [
   "sendAgain",
   "dispatchNext",
   "accept",
+  "refuse",
   "sendFailed",
   "stop",
   "remove",
@@ -181,18 +204,19 @@ function runSequence(impl: Impl, choices: readonly Choice[]): string | null {
     const label = `step ${index} ${choice.kind}(${id})`;
     switch (choice.kind) {
       case "firstSendFailed": {
-        if (model.row !== "none" || model.unsent.length > 0) continue;
+        if ((model.row !== "none" && model.row !== "ordinary") || model.inFlight !== null) continue;
         const messageId = fresh();
         model.row = "held";
         model.held = true;
-        model.unsent = [{ id: messageId, failedFirst: true }];
-        model.expected.push(messageId);
+        model.older = false;
+        model.unsent.unshift({ id: messageId, failedFirst: true });
+        model.expected.splice(model.sent.length, 0, messageId);
         system.firstSendFailed(id, messageId);
         break;
       }
       case "enqueue": {
-        if (model.row === "none") continue;
         const messageId = fresh();
+        if (model.row === "none") model.row = model.held ? "held" : "ordinary";
         model.unsent.push({ id: messageId, failedFirst: false });
         model.expected.push(messageId);
         system.enqueue(id, messageId);
@@ -202,17 +226,21 @@ function runSequence(impl: Impl, choices: readonly Choice[]): string | null {
         if (model.row !== "held") continue;
         const messageId = fresh();
         const at = model.unsent.findIndex((entry) => entry.failedFirst);
-        const position = at === -1 ? 0 : at + 1;
+        const position = model.older ? model.unsent.length : at + 1;
+        for (const entry of model.unsent) {
+          if (entry.failedFirst) Object.assign(entry, { failedFirst: false, retried: true });
+        }
         model.unsent.splice(position, 0, { id: messageId, failedFirst: false });
         model.expected.splice(model.sent.length + position, 0, messageId);
         model.inFlight = model.unsent[0].id;
         model.row = "releasing";
         model.held = false;
+        model.older = false;
         system.sendAgain(id, messageId);
         break;
       }
       case "dispatchNext": {
-        if (model.row !== "releasing" || model.inFlight !== null || model.unsent.length === 0) continue;
+        if (model.held || model.inFlight !== null || model.unsent.length === 0) continue;
         model.inFlight = model.unsent[0].id;
         system.dispatchNext(id);
         break;
@@ -226,6 +254,20 @@ function runSequence(impl: Impl, choices: readonly Choice[]): string | null {
         system.accept(id);
         break;
       }
+      // The app refuses the head before it sends it, for example without a subscription.
+      case "refuse": {
+        if (model.held || model.inFlight !== null || model.unsent.length === 0) continue;
+        if (model.row === "ordinary") {
+          const [refused] = model.unsent.splice(0, 1);
+          model.expected = model.expected.filter((entry) => entry !== refused.id);
+        } else {
+          model.unsent[0].failedFirst = true;
+          model.row = "held";
+          model.held = true;
+        }
+        system.refuseNext(id);
+        break;
+      }
       case "sendFailed":
       case "stop": {
         if (model.inFlight === null) continue;
@@ -233,6 +275,7 @@ function runSequence(impl: Impl, choices: readonly Choice[]): string | null {
         model.inFlight = null;
         model.row = "held";
         model.held = true;
+        model.older = false;
         system.interrupt(id);
         break;
       }
@@ -256,8 +299,11 @@ function runSequence(impl: Impl, choices: readonly Choice[]): string | null {
           conversation.inFlight = null;
           conversation.row = conversation.unsent.length > 0 ? "held" : "none";
           conversation.held = conversation.unsent.length > 0;
+          // In a conversation with no message, the next one is a first message again.
+          conversation.older = conversation.held && !conversation.unsent.some((entry) => entry.failedFirst) &&
+            (conversation.sent.length > 0 || conversation.unsent.some((entry) => entry.retried));
         }
-        system.crashAndReopen();
+        system.crashAndReopen((conversation) => oracle.get(conversation)!.sent.length === 0);
         break;
       }
     }
@@ -318,6 +364,8 @@ async function check(impl: Impl, runs = RUNS) {
       examples: [
         ["firstSendFailed", "enqueue", "sendAgain", "accept", "dispatchNext", "sendFailed", "crash"],
         ["firstSendFailed", "enqueue", "sendAgain", "ambiguousCrash"],
+        ["enqueue", "dispatchNext", "crash"],
+        ["firstSendFailed", "enqueue", "sendAgain", "crash", "sendAgain"],
       ].map((steps): [Choice[]] => [steps.map((kind) => ({ kind, conversation: 0, pick: 0 }))]),
     },
   );
@@ -357,7 +405,7 @@ test("storage and memory stay equal after each accepted message", () => {
 const mutants: Record<string, Impl> = {
   "consumes at admission before the ack": {
     ...real,
-    queuedAdmission: (_durable, current, hide, consume) => real.queuedAdmission(false, current, hide, consume),
+    queuedAdmission: (admission, current, hide, consume) => real.queuedAdmission({ ...admission, durable: false }, current, hide, consume),
   },
   "forgets the failed head": {
     ...real,
@@ -384,6 +432,30 @@ const mutants: Record<string, Impl> = {
       const restored = real.restoreHeldQueues(state, queued, rows, ids);
       return { ...restored, queued: restored.queued.length > 0 ? [restored.queued[0], ...restored.queued] : restored.queued };
     },
+  },
+  "does not save an ordinary queue": {
+    ...real,
+    syncHeldQueues: (state, queued) => real.syncHeldQueues(
+      state,
+      queued.filter(({ conversationId }) => state.held.has(conversationId!) || state.releasing.has(conversationId!)),
+    ),
+  },
+  "keeps a refused message in an ordinary queue": {
+    ...real,
+    queuedAdmission: (admission, ...rest) => real.queuedAdmission({ ...admission, released: true }, ...rest),
+  },
+  "keeps the failed mark after the user sends again": {
+    ...real,
+    withMessageAfterFailedFirst: (queued, conversationId, item) => real.withMessageAfterFailedFirst(queued, conversationId, item)
+      ?.map((entry) => entry.failedFirstSend === false ? { ...entry, failedFirstSend: true } : entry) ?? null,
+  },
+  "sends the next message before the queue after a restart": {
+    ...real,
+    restoredQueueAppends: () => false,
+  },
+  "sends the next message after the queue when a first message failed": {
+    ...real,
+    restoredQueueAppends: () => true,
   },
   "clears the disk copy on Retry": {
     ...real,
