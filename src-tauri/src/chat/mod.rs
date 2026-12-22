@@ -2296,7 +2296,7 @@ pub async fn chat_send(
             )
             .await;
         }
-        _ if launch != agent_sessions::ConversationLaunch::default() => {
+        _ if launch.needs_agent_session() => {
             return Err(
                 "A chosen account or a new session needs an agent session model."
                     .to_string()

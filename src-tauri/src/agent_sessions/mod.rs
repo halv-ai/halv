@@ -1999,6 +1999,25 @@ impl ConversationLaunch {
         self.subscription_only || self.automatic_continuation
     }
 
+    /// Whether a native model must refuse this send. The fields are listed so
+    /// that a new one does not compile until someone decides its answer.
+    pub(crate) fn needs_agent_session(&self) -> bool {
+        let Self {
+            account_id,
+            fresh_session,
+            automatic_continuation,
+            subscription_only,
+            handoff_request_id,
+            // Every chat send has one. A native send uses it for Stop.
+            dispatch_id: _,
+        } = self;
+        account_id.is_some()
+            || *fresh_session
+            || *automatic_continuation
+            || *subscription_only
+            || handoff_request_id.is_some()
+    }
+
     pub(crate) fn validate_request(&self, has_conversation: bool) -> AgentSessionResult<()> {
         if self.handoff_request_id.is_some() && !self.fresh_session {
             return Err("A handoff request ID requires a fresh session.".to_string());
@@ -12066,6 +12085,41 @@ mod tests {
                 assert!(!other_account.reuses(facts));
                 assert!(!fresh.reuses(facts));
             }
+        }
+    }
+
+    #[test]
+    fn a_native_model_accepts_a_dispatch_id_and_refuses_an_account_or_a_new_session() {
+        // The app sends a dispatch ID with every chat message.
+        let ordinary = ConversationLaunch {
+            dispatch_id: Some(Uuid::new_v4()),
+            ..Default::default()
+        };
+        assert!(!ordinary.needs_agent_session());
+        assert!(!ConversationLaunch::default().needs_agent_session());
+        for refused in [
+            ConversationLaunch {
+                account_id: Some("account-a".to_string()),
+                ..ordinary.clone()
+            },
+            ConversationLaunch {
+                fresh_session: true,
+                ..ordinary.clone()
+            },
+            ConversationLaunch {
+                automatic_continuation: true,
+                ..ordinary.clone()
+            },
+            ConversationLaunch {
+                subscription_only: true,
+                ..ordinary.clone()
+            },
+            ConversationLaunch {
+                handoff_request_id: Some(Uuid::new_v4()),
+                ..ordinary.clone()
+            },
+        ] {
+            assert!(refused.needs_agent_session(), "{refused:?}");
         }
     }
 
