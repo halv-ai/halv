@@ -65,6 +65,11 @@ export function activeTab(page: Page) {
   return strip(page).locator('.workspace-tab[data-active="true"]');
 }
 
+/** The close button of a tab. It is beside the tab, not in it. */
+export function tabClose(tab: Locator) {
+  return tab.locator("xpath=following-sibling::button");
+}
+
 export function tabBody(page: Page, conversationId: string) {
   return page.locator(`[data-workspace-tab-body="conversation:${conversationId}"]`);
 }

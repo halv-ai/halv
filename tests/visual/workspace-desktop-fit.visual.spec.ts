@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { activeTab, openWorkspaceTabsWithShells, strip } from "./workspaceTabsProbe";
+import { activeTab, openWorkspaceTabsWithShells, strip, tabClose } from "./workspaceTabsProbe";
 
 async function expectTabsFit(tabs: Locator) {
   await expect.poll(() => tabs.evaluateAll((nodes) => nodes.map((node) => {
@@ -120,7 +120,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(tab).toHaveAttribute("title", "Terminal 1");
     await expect(activePane).toBeFocused();
     await tab.hover();
-    const close = tab.locator(".workspace-tab-close");
+    const close = tabClose(tab);
     await expectTarget(close);
     await close.click();
     await expect(tabs.locator('.workspace-tab[title="Terminal 1"]')).toHaveCount(0);
@@ -219,7 +219,7 @@ for (const theme of ["light", "dark"] as const) {
       await expectTarget(row.locator(".project-tree-row-actions button:visible").first());
 
       await tab.hover();
-      await expectTarget(tab.locator(".workspace-tab-close"));
+      await expectTarget(tabClose(tab));
     });
   }
 }
@@ -252,7 +252,7 @@ test("keyboard selection from overflow and closing a shell return focus to the s
     await expect(pane).toHaveCount(1);
   }
   await tab.hover();
-  const close = tab.locator(".workspace-tab-close");
+  const close = tabClose(tab);
   await expectTarget(close);
   await close.click();
   await expect(strip(page).locator('.workspace-tab[title="Terminal 1"]')).toHaveCount(0);

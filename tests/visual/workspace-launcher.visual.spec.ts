@@ -4,6 +4,7 @@ import {
   openWorkspaceTabs,
   openWorkspaceTabsWithShells,
   strip,
+  tabClose,
   tabKeys,
   treeRow,
 } from "./workspaceTabsProbe";
@@ -110,7 +111,7 @@ test("closing an empty text draft goes back to the launcher", async ({ page }) =
   await expect(draftTab).toBeVisible();
   // The close button shows on hover or focus (issue #128).
   await draftTab.hover();
-  await draftTab.locator(".workspace-tab-close").click();
+  await tabClose(draftTab).click();
   await expect(launcher(page)).toBeVisible();
   await expect(draftTab).toHaveCount(0);
 });
@@ -329,7 +330,7 @@ test("closing the last tab goes back to the launcher (#759)", async ({ page }) =
   await expect(launcher(page)).toHaveCount(0);
   expect(await tabKeys(page)).toEqual([expect.stringMatching(/^shell:/)]);
   await activeTab(page).hover();
-  await activeTab(page).locator(".workspace-tab-close").click();
+  await tabClose(activeTab(page)).click();
   await expect(strip(page).locator(".workspace-tab")).toHaveCount(0);
   await expect(launcher(page)).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
