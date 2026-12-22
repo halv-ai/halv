@@ -3,7 +3,6 @@
   "entries": {
     "src/App.tsx": {
       "@typescript-eslint/no-floating-promises": {
-        "32acda8014e7c927": 1,
         "435d9be1e20743eb": 1
       },
       "@typescript-eslint/no-unused-vars": {

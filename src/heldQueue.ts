@@ -167,10 +167,24 @@ export function withMessageAfterFailedFirst(
 }
 
 /** Serialize writes per conversation. Keep failed snapshots for the next sync. */
-export function createHeldQueueWriter(write: (change: HeldQueueWrite) => Promise<void>) {
+export function createHeldQueueWriter(
+  write: (change: HeldQueueWrite) => Promise<void>,
+  read: () => Promise<readonly { conversationId: string; queue: string }[]>,
+) {
   const pending = new Map<string, Promise<void>>();
   const failed = new Map<string, HeldQueueWrite>();
-  const savingDraft = new Map<string, { edited: boolean }>();
+  const savingDraft = new Map<string, { edited: boolean; recheck?: () => void }>();
+
+  async function confirm(id: string, submittedId: string) {
+    const rows = await read().catch(() => null);
+    if (!rows) return undefined;
+    const row = rows.find((entry) => entry.conversationId === id);
+    if (!row) return false;
+    const items = parseHeldQueue(id, row.queue);
+    if (!items.length) return undefined;
+    return items.some((item) => item.id === submittedId);
+  }
+
   function schedule(change: HeldQueueWrite) {
     const id = change.conversationId;
     failed.delete(id);
@@ -193,17 +207,33 @@ export function createHeldQueueWriter(write: (change: HeldQueueWrite) => Promise
   }
   return {
     savingDraft,
-    async transfer(change: HeldQueueWrite) {
-      const id = change.conversationId;
+    async transfer(id: string, submittedId: string, items: readonly QueuedMessage[], draftRevision: number | undefined) {
+      const queue = serializeHeldQueue(items.filter((item) => item.conversationId === id));
       while (pending.has(id)) await pending.get(id);
-      await write(change);
+      try {
+        await write({ conversationId: id, queue, draftRevision });
+      } catch {
+        // A lost reply can hide a commit. Never replay the transfer or replace an unchecked row.
+        let committed = await confirm(id, submittedId);
+        while (committed === undefined) {
+          const transfer = savingDraft.get(id);
+          if (!transfer) return null;
+          await new Promise<void>((resolve) => { transfer.recheck = resolve; });
+          delete transfer.recheck;
+          committed = await confirm(id, submittedId);
+        }
+        if (!committed) return null;
+      }
       failed.delete(id);
+      return queue;
     },
     apply(writes: readonly HeldQueueWrite[]) {
       const changes = new Map(failed);
       for (const change of writes) changes.set(change.conversationId, change);
       for (const change of changes.values()) {
-        if (!savingDraft.has(change.conversationId)) schedule(change);
+        const transfer = savingDraft.get(change.conversationId);
+        if (transfer) transfer.recheck?.();
+        else schedule(change);
       }
     },
     async flush(id: string) {

@@ -373,6 +373,40 @@ test("the queue of a failed first message waits for it when another conversation
   await expect.poll(stored).toMatchObject({ draft: "first task" });
 });
 
+test("Enter appends NEXT and clears its saved draft while Retry waits for a reply", async ({ page }) => {
+  const { stored } = await failFirstSendWithQueue(page, async (page) => {
+    await page.waitForTimeout(600);
+    await composer(page).fill("RETRY");
+  });
+  await expect(composer(page)).toHaveValue("RETRY");
+  const pending = await page.evaluateHandle(async () => {
+    const path = "/src/ipc.ts";
+    const { ipc } = (await import(path)) as typeof import("../../src/ipc");
+    const state = { sent: [] as string[], release: () => {} };
+    const gate = new Promise<void>((resolve) => { state.release = resolve; });
+    const send = ipc.chat.send;
+    ipc.chat.send = async (request) => {
+      state.sent.push(request.text);
+      await gate;
+      return send(request);
+    };
+    return state;
+  });
+  await composer(page).press("Enter");
+  await expect.poll(() => pending.evaluate((state) => state.sent)).toEqual(["first task"]);
+  await composer(page).fill("NEXT");
+  await expect.poll(stored).toMatchObject({ draft: "NEXT" });
+  await composer(page).press("Enter");
+  await expect(composer(page)).toHaveValue("");
+  await expect.poll(stored).toMatchObject({ draft: "" });
+  await expect(page.getByText("Queued", { exact: true }).locator("+ span"))
+    .toHaveText(["RETRY", "second task", "NEXT"]);
+  expect(await pending.evaluate((state) => state.sent)).toEqual(["first task"]);
+  await pending.evaluate((state) => state.release());
+  await expect.poll(() => pending.evaluate((state) => state.sent), { timeout: 30_000 })
+    .toEqual(["first task", "RETRY", "second task", "NEXT"]);
+});
+
 test("text typed after queuing stays in the composer when the first message fails, and nothing is sent twice", async ({ page }) => {
   const { stored, sentTexts } = await failFirstSendWithQueue(page, async (page) => {
     // The empty composer's save is waiting for the first send by now.
