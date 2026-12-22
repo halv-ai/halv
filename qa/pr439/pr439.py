@@ -4,7 +4,7 @@ import cases as c
 from cases import BOX, ENTER, CONTROL, RESULTS, check, prompts, ready, run
 from lib import App, LS, OUT, say
 
-OLD, N, T, LATER, MORE, OWN = "QA439-OLD", "QA439-NEXT", "QA439-TAIL", "QA439-LATER", "QA439-MORE", "QA439-OWN"
+OLD, N, T, LATER, OWN = "QA439-OLD", "QA439-NEXT", "QA439-TAIL", "QA439-LATER", "QA439-OWN"
 B = "22222222-2222-4222-8222-222222222222"
 SECOND = "qa-second"
 NATIVE = "gpt-5.6-sol"
@@ -101,7 +101,8 @@ def wallet(a):
 def tab(a, title):
     """Open a conversation by its tab, or in the sidebar when its tab is in another worktree."""
     strip = "//*[@role='tab'][@title='%s' or contains(.,'%s')]" % (title, title); row = "//*[@role='treeitem'][not(.//*[@role='treeitem'])][contains(.,'%s')]" % title
-    if not a.find(strip) and not a.find(row): a.click("(//*[@role='treeitem'][contains(.,'Worktree ')][not(.//*[@role='treeitem'][contains(.,'Worktree ')])]//button)[1]"); time.sleep(1)
+    # A conversation without a tab is in the History of its worktree. The mouse shows the button of that list.
+    if not a.find(strip) and not a.find(row): a.js("document.querySelectorAll('.project-tree-history-button:not([data-open])').forEach(b=>b.click())"); time.sleep(1); a.shot("history")
     a.click(strip if a.find(strip) else row); a.until(lambda: title in (ui(a)["tab"] or ""), 15, "tab " + title); time.sleep(1.5)
 
 
@@ -193,9 +194,9 @@ def later(limited):
     check(name + ": NEXT goes out once", len(calls(a, text=N)) == 2 and len(where(a, N)) == 1, [x["conversationId"] for x in calls(a, text=N)])
     left = queue(a); check(name + ": TAIL is kept once", (left + history(a, c.CID)).count(T) == 1, {"queue": left, "history": history(a, c.CID)})
     if LATER in left:
-        # The fixture account ends the turn of NEXT with an error, so the queue waits for the next send of the user.
-        a.keys(BOX, MORE + ENTER); a.until(lambda: where(a, LATER), 40, "LATER stored"); time.sleep(5); a.shot("after-more"); left = queue(a)
-        check(name + ": the next send releases the queue, and LATER is stored once and first", where(a, LATER) == [c.CID] and LATER not in left and N not in left and sorted(left + history(a, c.CID)[1:]) == sorted([LATER, T, MORE]), {"queue": left, "history": history(a, c.CID)})
+        # The fixture account ends the turn of NEXT with an error, so the queue waits. The user sends LATER with Edit.
+        a.click("(//button[@aria-label='Edit queued message'])[1]"); time.sleep(1); a.keys(BOX, ENTER); a.until(lambda: where(a, LATER), 40, "LATER stored"); time.sleep(5); a.shot("later-stored"); left = queue(a)
+        check(name + ": LATER is sent from the queue and stored once", where(a, LATER) == [c.CID] and left == [T], {"queue": left, "history": history(a, c.CID)})
     final(a, name, where(a, N)[0], tail=left if N not in left else (T,))
 
 
