@@ -552,7 +552,15 @@ impl Terminals {
         .flatten()
         .map(|reader| pump(reader, terminal.stream.clone()))
         .collect();
-        watch(child, terminal, id.clone(), sink, pumps, switch);
+        watch(
+            child,
+            terminal,
+            id.clone(),
+            sink,
+            pumps,
+            switch,
+            DRAIN_AFTER_EXIT,
+        );
         Ok(json!({ "terminalId": id }))
     }
 
@@ -723,7 +731,8 @@ fn pump(mut reader: Box<dyn Pipe>, stream: Arc<Stream>) -> thread::JoinHandle<()
 
 /// Reaps the command, kills what it left in its process group, then answers
 /// the waiting terminal/wait_for_exit calls and closes the card. Turning
-/// `switch` off kills the command, in every session.
+/// `switch` off kills the command, in every session. The readers get up to
+/// `drain` after the exit.
 fn watch(
     mut child: Child,
     terminal: Arc<Terminal>,
@@ -731,6 +740,7 @@ fn watch(
     sink: Option<Sender<Late>>,
     pumps: Vec<thread::JoinHandle<()>>,
     switch: &'static AtomicBool,
+    drain: Duration,
 ) {
     let started = Instant::now();
     thread::spawn(move || {
@@ -755,7 +765,7 @@ fn watch(
         terminal.family.terminate();
         // A process outside the family may still hold a pipe open. The
         // readers drain what the command wrote, then stop.
-        let deadline = Instant::now() + DRAIN_AFTER_EXIT;
+        let deadline = Instant::now() + drain;
         while pumps.iter().any(|pump| !pump.is_finished()) && Instant::now() < deadline {
             terminal.stream.send_due();
             thread::sleep(Duration::from_millis(5));
@@ -1001,46 +1011,54 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
-    fn release_stops_the_readers_before_the_drain_when_an_escaped_process_holds_the_pipe() {
-        let dir = folder("release-escape");
-        // The subshell exits at once, so the python process is no longer a
-        // descendant of the running command when the release kills it.
-        let (terminals, late, id) = run(
-            &dir,
-            "(python3 -c 'import os, time; os.setsid(); open(\"pid\", \"w\").write(str(os.getpid())); os.rename(\"pid\", \"ready\"); time.sleep(30)' &); \
-             while [ ! -e ready ]; do sleep 0.05; done; cat ready; echo; sleep 30",
+    fn release_stops_the_readers_without_the_drain_while_the_pipe_is_open() {
+        static ON: AtomicBool = AtomicBool::new(true);
+        #[cfg(unix)]
+        let line = "sleep 30";
+        #[cfg(windows)]
+        let line = "ping -n 31 127.0.0.1 >nul";
+        let mut command = shell_command(line, &[]);
+        crate::process::hide_console(&mut command);
+        crate::exec::configure_process_group(&mut command);
+        let child = command.stdin(Stdio::null()).spawn().unwrap();
+        // The test holds the writer, as a process that left the family does.
+        let (reader, writer) = io::pipe().unwrap();
+        let (sink, late) = mpsc::channel();
+        let id = "t".to_owned();
+        let terminal = Arc::new(Terminal {
+            family: ProcessFamily::for_agent(&child).unwrap(),
+            stream: Arc::new(Stream::new(id.clone(), Some(sink.clone()), 1024)),
+        });
+        let terminals = Terminals::default();
+        terminals
+            .registry
+            .lock()
+            .unwrap()
+            .open
+            .insert(id.clone(), terminal.clone());
+        let pumps = vec![pump(Box::new(reader), terminal.stream.clone())];
+        // The pipe stays open and the drain outlasts the test, so only the
+        // stop from the release can end the reader and close the card. A
+        // limit on the elapsed time would also measure the kill, which runs
+        // pgrep and is slow on a busy machine.
+        let drain = Duration::from_secs(60 * 60);
+        watch(
+            child,
+            terminal.clone(),
+            id.clone(),
+            Some(sink),
+            pumps,
+            &ON,
+            drain,
         );
-        let terminal = terminals.get(&json!({ "terminalId": id })).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let pid = loop {
-            let text =
-                String::from_utf8_lossy(&terminal.stream.output.lock().unwrap().bytes).into_owned();
-            if text.ends_with('\n') {
-                break text.trim().parse::<i32>().unwrap();
-            }
-            assert!(Instant::now() < deadline, "no pid");
-            thread::sleep(Duration::from_millis(5));
-        };
-        let released = Instant::now();
         terminals.release(&json!({ "terminalId": id })).unwrap();
         let events = card_events(&late);
-        let elapsed = released.elapsed();
-        let escaped = unsafe { libc::kill(pid, 0) } == 0;
-        unsafe { libc::kill(pid, libc::SIGKILL) };
-        assert!(escaped, "process {pid} did not outlive the release");
-        assert_eq!(terminal.stream.readers.load(Ordering::SeqCst), 0);
-        // Without the stop from the release, the readers would only end when
-        // the drain after the exit runs out.
-        assert!(
-            elapsed < DRAIN_AFTER_EXIT,
-            "the card finished {elapsed:?} after the release"
-        );
         assert!(matches!(
             events.last(),
             Some(AgentEvent::CommandFinished { .. })
         ));
-        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(terminal.stream.readers.load(Ordering::SeqCst), 0);
+        drop(writer);
     }
 
     #[test]
