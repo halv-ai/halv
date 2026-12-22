@@ -29,6 +29,11 @@ export function shrankToTranscriptEnd(
   );
 }
 
+// A shorter transcript can also move the view up without input from the reader.
+export function movedUpInTranscript(previous: TranscriptGeometry, current: TranscriptGeometry) {
+  return current.top < previous.top && current.scrollHeight >= previous.scrollHeight;
+}
+
 // Whether the transcript still follows the end after a scroll event.
 export function nextTranscriptFollow(input: {
   following: boolean;
@@ -44,11 +49,7 @@ export function nextTranscriptFollow(input: {
   const { following, previous, current, streaming, byReader = true } = input;
   const distance = distanceFromTranscriptEnd(current);
   if (distance <= 1) return true;
-  // Content that shrinks also lowers the scroll position. Only a move up
-  // over content of the same size or more comes from the reader.
-  const movedUp =
-    current.top < previous.top && current.scrollHeight >= previous.scrollHeight;
-  if (movedUp && byReader) {
+  if (byReader && movedUpInTranscript(previous, current)) {
     // The next delta scrolls to the end. If a short move up kept the follow
     // on, a reader with a slow wheel could not leave the end.
     return !streaming && distance < TRANSCRIPT_END_SLACK_PX;
