@@ -430,10 +430,24 @@ test("a double click on a conversation tab that is not active keeps the focus in
     const request = window.requestAnimationFrame.bind(window);
     const held: FrameRequestCallback[] = [];
     let holding = false;
-    window.requestAnimationFrame = (callback) => (holding ? held.push(callback) : request(callback));
+    const log: string[] = [];
+    const name = (node: unknown) => node instanceof Element ? `${node.tagName}.${node.className}`.slice(0, 60) : String(node);
+    const note = (text: string) => log.push(`${Math.round(performance.now())} ${text}`);
+    Object.assign(window, { __log: log, __note: note, __held: held });
+    const focus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (options) {
+      note(`focus() ${name(this)} ${(new Error().stack ?? "").split("\n").slice(1, 5).map((l) => l.trim().slice(0, 110)).join(" < ")}`);
+      focus.call(this, options);
+      note(`  active now ${name(document.activeElement)}`);
+    };
+    for (const type of ["focusin", "focusout", "mousedown", "mouseup", "dblclick", "click"]) {
+      window.addEventListener(type, (event) => note(`${type} ${name(event.target)}`), true);
+    }
+    window.requestAnimationFrame = (callback) => (holding ? (note(`held ${(new Error().stack ?? "").split("\n").slice(1, 4).map((l) => l.trim().slice(0, 110)).join(" < ")}`), held.push(callback)) : request(callback));
     Object.assign(window, {
       __holdFrames: (hold: boolean) => {
         holding = hold;
+        note(`hold ${hold} queue ${held.length}`);
         if (!hold) held.splice(0).forEach((callback) => request(callback));
       },
     });
@@ -473,6 +487,8 @@ test("a double click on a conversation tab that is not active keeps the focus in
       await new Promise((resolve) => requestAnimationFrame(resolve));
     }
   });
+  const log = await page.evaluate(() => (window as unknown as { __log: string[] }).__log);
+  console.log("TRACE\n" + log.slice(log.findIndex((line) => line.includes("hold true"))).join("\n") + "\nEND");
   if (process.env.QA_SHOT) {
     await page.keyboard.type("Agent store");
     await page.screenshot({ path: `${process.env.QA_SHOT}.png` });
