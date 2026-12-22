@@ -1,4 +1,4 @@
-name: QA Shift+Tab on WebKitGTK
+name: QA of PR 426
 
 # Temporary QA workflow. It builds main and the fix of the Shift+Tab focus,
 # then drives the app on Xvfb with fake agent CLIs. It has read access only and
@@ -6,13 +6,13 @@ name: QA Shift+Tab on WebKitGTK
 on:
   push:
     branches:
-      - qa/shift-tab-webkitgtk
+      - qa/pr426-shift-tab
 
 permissions:
   contents: read
 
 concurrency:
-  group: qa-shift-tab-${{ github.sha }}
+  group: qa-pr426-${{ github.sha }}
   cancel-in-progress: true
 
 env:
@@ -108,6 +108,8 @@ jobs:
         include:
           - { suite: keys, build: old, plan: keys.py }
           - { suite: focus, build: old, plan: focus.py }
+          - { suite: pr426, build: old, plan: pr426.py }
+          - { suite: pr426, build: head, plan: pr426.py }
           - { suite: keys, build: head, plan: keys.py }
           - { suite: focus, build: head, plan: focus.py }
     steps:
@@ -129,7 +131,7 @@ jobs:
       - name: Install the WebKit driver
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq webkit2gtk-driver imagemagick dbus-x11 sqlite3
+          sudo apt-get install -yq webkit2gtk-driver imagemagick dbus-x11 sqlite3 x11-xserver-utils
           command -v WebKitWebDriver
 
       - name: Get the builds

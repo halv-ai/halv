@@ -1,0 +1,22 @@
+#!/usr/bin/python3 -I
+# QA fixture of an ACP agent: JSON-RPC lines on stdio, no network, no credentials.
+import json, os, sys, time
+LOG = os.environ.get("HOME", "/tmp") + "/claude-fixture.log"
+def note(s):
+    with open(LOG, "a") as f: f.write("%s acp pid=%d %s\n" % (time.strftime("%T"), os.getpid(), s))
+def out(o): sys.stdout.write(json.dumps(dict(jsonrpc="2.0", **o)) + "\n"); sys.stdout.flush()
+MODES = [{"id": "ask", "name": "Ask", "description": "Asks before each change"}, {"id": "architect", "name": "Architect", "description": "Plans only"}, {"id": "code", "name": "Code", "description": "Edits files"}]
+note("start")
+for line in sys.stdin:
+    try: m = json.loads(line)
+    except ValueError: continue
+    way, i, p = m.get("method"), m.get("id"), m.get("params") or {}
+    note("%s %s" % (way, i))
+    if i is None or way is None: continue
+    if way == "initialize": out({"id": i, "result": {"protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}})
+    elif way == "session/new": out({"id": i, "result": {"sessionId": "qa-acp-1", "modes": {"currentModeId": "ask", "availableModes": MODES}}})
+    elif way == "session/set_mode": note("mode " + str(p.get("modeId"))); out({"id": i, "result": {}})
+    elif way == "session/prompt":
+        out({"method": "session/update", "params": {"sessionId": p.get("sessionId"), "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ACP fixture answer."}}}})
+        out({"id": i, "result": {"stopReason": "end_turn"}})
+    else: out({"id": i, "error": {"code": -32601, "message": "Method not found"}})
