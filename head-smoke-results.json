@@ -1,0 +1,52 @@
+[
+ {
+  "scenario": "smoke",
+  "check": "driver runs JS in the app window",
+  "ok": true,
+  "got": 2,
+  "want": 2
+ },
+ {
+  "scenario": "smoke",
+  "check": "start card for Antigravity is shown",
+  "ok": true,
+  "got": true,
+  "want": true
+ },
+ {
+  "scenario": "smoke",
+  "check": "smoke-tab: strip",
+  "ok": true,
+  "got": [
+   "Antigravity 1"
+  ],
+  "want": [
+   "Antigravity 1"
+  ]
+ },
+ {
+  "scenario": "smoke",
+  "check": "smoke-tab: sidebar",
+  "ok": true,
+  "got": [
+   "Antigravity 1"
+  ],
+  "want": [
+   "Antigravity 1"
+  ]
+ },
+ {
+  "scenario": "smoke",
+  "check": "smoke-tab: switcher",
+  "ok": true,
+  "got": [],
+  "want": []
+ },
+ {
+  "scenario": "smoke",
+  "check": "fake agy was started by the app",
+  "ok": true,
+  "got": true,
+  "want": true
+ }
+]

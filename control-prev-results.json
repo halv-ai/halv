@@ -1,0 +1,601 @@
+[
+ {
+  "scenario": "reuse",
+  "check": "two: strip",
+  "ok": true,
+  "got": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "two: sidebar",
+  "ok": true,
+  "got": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "two: switcher",
+  "ok": true,
+  "got": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "closed-first: strip",
+  "ok": true,
+  "got": [
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "closed-first: sidebar",
+  "ok": true,
+  "got": [
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "closed-first: switcher",
+  "ok": true,
+  "got": [],
+  "want": []
+ },
+ {
+  "scenario": "reuse",
+  "check": "reuse: strip",
+  "ok": true,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 1"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 1"
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "reuse: sidebar",
+  "ok": true,
+  "got": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "reuse: switcher",
+  "ok": true,
+  "got": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "reuse-cold: saved panes have no CLI ID",
+  "ok": true,
+  "got": [
+   null,
+   null
+  ],
+  "want": [
+   null,
+   null
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "reuse-cold: strip",
+  "ok": true,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 1"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 1"
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "reuse-cold: sidebar",
+  "ok": true,
+  "got": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "reuse-cold: switcher",
+  "ok": true,
+  "got": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 1",
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "reuse-cold: no live session before a tab is opened",
+  "ok": true,
+  "got": [],
+  "want": []
+ },
+ {
+  "scenario": "reuse",
+  "check": "reuse-cold-new: strip",
+  "ok": true,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 1",
+   "Antigravity 3"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 1",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "reuse-cold-new: sidebar",
+  "ok": true,
+  "got": [
+   "Antigravity 1",
+   "Antigravity 2",
+   "Antigravity 3"
+  ],
+  "want": [
+   "Antigravity 1",
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "scenario": "reuse",
+  "check": "reuse-cold-new: switcher",
+  "ok": true,
+  "got": [
+   "Antigravity 1",
+   "Antigravity 2",
+   "Antigravity 3"
+  ],
+  "want": [
+   "Antigravity 1",
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "scenario": "rename",
+  "check": "text in the rename field",
+  "ok": true,
+  "got": "Antigravity 2",
+  "want": "Antigravity 2"
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed: strip",
+  "ok": true,
+  "got": [
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed: sidebar",
+  "ok": true,
+  "got": [
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed: switcher",
+  "ok": true,
+  "got": [],
+  "want": []
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed-new: strip",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed-new: sidebar",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed-new: switcher",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed-cold: saved panes have no CLI ID",
+  "ok": true,
+  "got": [
+   null,
+   null
+  ],
+  "want": [
+   null,
+   null
+  ]
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed-cold: strip",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed-cold: sidebar",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed-cold: switcher",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed-cold: no live session before a tab is opened",
+  "ok": true,
+  "got": [],
+  "want": []
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed-cold-new: strip",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2",
+   "Antigravity 3"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3",
+   "Antigravity 4"
+  ]
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed-cold-new: sidebar",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2",
+   "Antigravity 3"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3",
+   "Antigravity 4"
+  ]
+ },
+ {
+  "scenario": "rename",
+  "check": "renamed-cold-new: switcher",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2",
+   "Antigravity 3"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3",
+   "Antigravity 4"
+  ]
+ },
+ {
+  "scenario": "rename_restart",
+  "check": "text in the rename field",
+  "ok": true,
+  "got": "Antigravity 2",
+  "want": "Antigravity 2"
+ },
+ {
+  "scenario": "rename_restart",
+  "check": "alone-renamed: strip",
+  "ok": true,
+  "got": [
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "rename_restart",
+  "check": "alone-renamed: sidebar",
+  "ok": true,
+  "got": [
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "rename_restart",
+  "check": "alone-renamed: switcher",
+  "ok": true,
+  "got": [],
+  "want": []
+ },
+ {
+  "scenario": "rename_restart",
+  "check": "alone-cold: saved panes have no CLI ID",
+  "ok": true,
+  "got": [
+   null
+  ],
+  "want": [
+   null
+  ]
+ },
+ {
+  "scenario": "rename_restart",
+  "check": "alone-cold: strip",
+  "ok": true,
+  "got": [
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "rename_restart",
+  "check": "alone-cold: sidebar",
+  "ok": true,
+  "got": [
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2"
+  ]
+ },
+ {
+  "scenario": "rename_restart",
+  "check": "alone-cold: switcher",
+  "ok": true,
+  "got": [],
+  "want": []
+ },
+ {
+  "scenario": "rename_restart",
+  "check": "alone-cold: no live session before a tab is opened",
+  "ok": true,
+  "got": [],
+  "want": []
+ },
+ {
+  "scenario": "rename_restart",
+  "check": "alone-cold-new: strip",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "scenario": "rename_restart",
+  "check": "alone-cold-new: sidebar",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "scenario": "rename_restart",
+  "check": "alone-cold-new: switcher",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3"
+  ]
+ },
+ {
+  "scenario": "concurrent",
+  "check": "text in the rename field",
+  "ok": true,
+  "got": "Antigravity 2",
+  "want": "Antigravity 2"
+ },
+ {
+  "scenario": "concurrent",
+  "check": "three IPC launches overlap",
+  "ok": true,
+  "got": true,
+  "want": true
+ },
+ {
+  "scenario": "concurrent",
+  "check": "three IPC launches get distinct names",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 3",
+   "Antigravity 4"
+  ],
+  "want": [
+   "Antigravity 3",
+   "Antigravity 4",
+   "Antigravity 5"
+  ]
+ },
+ {
+  "scenario": "burst",
+  "check": "text in the rename field",
+  "ok": true,
+  "got": "Antigravity 2",
+  "want": "Antigravity 2"
+ },
+ {
+  "scenario": "burst",
+  "check": "three rapid UI opens: strip",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2",
+   "Antigravity 3",
+   "Antigravity 4"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3",
+   "Antigravity 4",
+   "Antigravity 5"
+  ]
+ },
+ {
+  "scenario": "burst",
+  "check": "three rapid UI opens: sidebar",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2",
+   "Antigravity 3",
+   "Antigravity 4"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3",
+   "Antigravity 4",
+   "Antigravity 5"
+  ]
+ },
+ {
+  "scenario": "burst",
+  "check": "three rapid UI opens: switcher",
+  "ok": false,
+  "got": [
+   "Antigravity 2",
+   "Antigravity 2",
+   "Antigravity 3",
+   "Antigravity 4"
+  ],
+  "want": [
+   "Antigravity 2",
+   "Antigravity 3",
+   "Antigravity 4",
+   "Antigravity 5"
+  ]
+ }
+]
